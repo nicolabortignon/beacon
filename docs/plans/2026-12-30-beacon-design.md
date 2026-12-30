@@ -1,0 +1,232 @@
+# Beacon: system design (v0 → MVP)
+
+> Status: design baseline, 2026-12-30. The owner asked for autonomous decisions ("decide autonomously, ask only what's critical"), so this records decisions and their rationale rather than waiting for sign-off. Each decision can be revisited.
+> Research behind it lives in `docs/research/`.
+
+## 1. Product
+
+**Beacon** is a self-hosted company communications platform: groups, feeds, announcements, chat, people directory and admin governance. It targets organisations of up to ~3,000 people now, with a path to tens of thousands.
+- It's an original product. Workplace from Meta (shut down in 2025–26) is a reference for which capabilities companies relied on, not for its look, names or copy.
+- **Clients:** web, iOS, Android.
+- **Design language:** Adobe Spectrum 2, with Beacon's own brand and typefaces (Switzer for text ≥ 14px, Geist Mono for ≤ 12px, nothing below 11px).
+- **Scope:** the MVP is P0 features F01–F35 in `docs/research/workplace-features.md`. The P1/P2 backlog is in the same table.
+- **Principles:**
+  - **Calm and clear.** Chronological feed by default. Announcements pinned until acknowledged. Sensible notification defaults.
+  - **One app.** Feed, groups and chat together on every platform.
+  - **Fast and findable.** Instant UI with optimistic updates; permission-aware search everywhere.
+  - **Governed.** Least-privilege roles, audit trail, soft deletes, private stays private.
+  - **Self-hosted for real.** No third-party calls at runtime: no CDNs, analytics or font services, and no vendor push relays.
+  - **Easy to run.** `docker compose up` with two containers, automatic migrations, backups and updates.
+
+## 2. Architecture overview
+
+```
+ Web (React + S2)   iOS/Android (Expo)            Admin (web)
+        │  HTTPS (REST /api/v1, WebSocket /api/v1/realtime)  │
+        └───────────────────────┬────────────────────────────┘
+                                │
+                ┌───────────────▼────────────────┐
+                │ beacon-server (Rust, one binary)│
+                │  HTTP API · WebSocket hub       │
+                │  auth · policy · domain services│
+                │  jobs (in-process workers)      │
+                │  media processing · search      │
+                │  serves the web SPA + assets    │
+                └───────┬─────────────┬───────────┘
+                        │             │
+              ┌─────────▼──┐   ┌──────▼─────────────┐
+              │ PostgreSQL │   │ Media storage      │
+              │ (data, FTS,│   │ local volume (S3-  │
+              │ jobs, NOTIFY)│ │ compatible later)  │
+              └────────────┘   └────────────────────┘
+   outbound: SMTP · APNs · FCM · OIDC IdP (all optional, all configured by the org)
+```
+
+- **Modular monolith.** One Rust binary keeps operations trivial. Its internal modules have clear boundaries, so pieces can split out later if ever needed.
+- **Stateless app nodes.** Sessions live in Postgres and media goes through a storage abstraction, so more replicas can sit behind a load balancer later.
+- **PostgreSQL** holds all state, full-text search (tsvector + pg_trgm), the job queue (`FOR UPDATE SKIP LOCKED`) and cross-replica realtime fan-out (`LISTEN/NOTIFY`). One dependency covers everything for a 3,000-person org; NATS, S3 and a dedicated search engine are upgrade paths, not day-one requirements.
+
+## 3. Backend (Rust)
+
+Crate versions are pinned at scaffold time (see `docs/research/backend-stack.md`).
+
+| Concern | Decision |
+|---|---|
+| HTTP | Axum on Tokio, tower-http (tracing, compression, timeouts, request IDs, CORS off by default since the SPA is same-origin) |
+| DB | PostgreSQL (current major); SQLx with compile-time checked queries and committed `.sqlx` offline data so Docker builds need no database; SQLx migrations embedded and run on startup |
+| IDs | UUIDv7 everywhere (time-ordered, index-friendly, safe to expose) |
+| API | REST JSON under `/api/v1`; OpenAPI 3.1 generated from code (utoipa) and served at `/api/v1/openapi.json`; cursor pagination; RFC 9457 problem+json errors; `Idempotency-Key` on creates (mobile outbox) |
+| Realtime | One WebSocket per device. A per-user event stream with monotonically increasing event IDs (`user_events` table) lets a client resume from the last ID after reconnecting. An in-process broadcast hub fans out; Postgres `LISTEN/NOTIFY` fans out across replicas. Presence and typing are ephemeral (memory, not persisted). |
+| Auth | Argon2id passwords. Opaque 256-bit session tokens stored hashed: HttpOnly Secure SameSite=Lax cookie for web, bearer token for mobile. CSRF covered by SameSite plus an Origin check on state-changing requests. OIDC SSO (Entra ID, Google, Okta, generic) with just-in-time accounts and a domain allow-list. TOTP and passkeys in P1. |
+| Authorization | Org roles map to capabilities (RBAC), plus resource checks (group membership/role, chat membership, secret-group visibility) in one `policy` module with exhaustive unit tests. Every admin/moderator action writes an append-only audit record. |
+| Jobs | Postgres-backed queue, in-process workers (link previews, thumbnails, notification fan-out, email, push, digests, retention) |
+| Search | Postgres FTS (weighted tsvector per document type, `websearch_to_tsquery`) plus pg_trgm for names and typeahead. Results are filtered by visibility in SQL, so search never leaks private content. |
+| Media | Upload → validate (size, magic bytes) → strip EXIF/GPS → store the original plus WebP thumbnails (pure-Rust image crates, no C dependencies). Served through session-checked or signed short-lived URLs. ffmpeg (video posters/transcode) arrives in P1. |
+| Link previews | Server-side fetch with SSRF protection: resolve DNS, block private/loopback/link-local ranges, limit size and time, no redirects to private ranges |
+| Notifications | In-app (realtime); push straight to APNs (token-based JWT) and FCM HTTP v1, using credentials the org configures; email over SMTP (lettre) |
+| Observability | `tracing` JSON logs; `/api/health` (liveness + version + git SHA); `/api/ready` (DB check); Prometheus `/metrics` (off by default, or behind a token) |
+| Config | Environment variables (`BEACON_*`) with optional file; secrets via env or `*_FILE` paths |
+| Workspace | `crates/server` (binary: HTTP, WebSocket, wiring), `crates/domain` (entities, services, policy), `crates/db` (SQLx queries, migrations), `crates/content` (Beacon Markdown parser, shared fixtures with TypeScript) |
+
+**Capacity:** a 3,000-person org means roughly 1,500 concurrent sockets at peak, tens of writes per second and hundreds of reads. That fits comfortably in one app container plus Postgres on an Intel N100 with 8–16 GB RAM. Horizontal scaling is a design property we keep, not something we build now.
+
+## 4. Clients
+
+See `docs/research/client-stack.md`.
+
+**Web**
+- React 19 + Vite + TanStack Router + TanStack Query + React Spectrum S2.
+- Served by the Rust server.
+- Installable PWA later.
+
+**Mobile**
+- Expo SDK 58 / React Native 0.89 with Expo Router.
+- `packages/ui-native`: a Spectrum-style kit generated from `@adobe/spectrum-tokens`.
+- Native push tokens; the server sends notifications directly.
+
+**Shared packages**
+- `api`: types and a fetch client generated from OpenAPI.
+- `core`: domain types and the Beacon Markdown parser.
+- `realtime`: WebSocket client with resume.
+- `tokens`, `i18n`.
+
+**Content format:** "Beacon Markdown", a CommonMark subset plus `@[Name](user:ID)` mentions and `#hashtags`, with no raw HTML. Parsers exist in TypeScript and Rust and share conformance fixtures.
+
+## 5. Design system and UX
+
+See `docs/research/spectrum-*.md`.
+
+**Visual system**
+- Spectrum 2 foundations: colour, layers, spacing, radii, motion, states, sentence-case content.
+- Medium scale on desktop, large scale on touch.
+
+**Typography**
+- Switzer: `--s2-font-family-sans` on web; bundled on mobile.
+- Geist Mono for metadata and small text (12/11px).
+- S2's Adobe font loader is stubbed out, and the CSP forbids external fonts.
+
+**App shell**
+
+| Platform | Layout |
+|---|---|
+| Desktop web | S2 SideNav (Home, Groups, Chat, People, Knowledge later, Admin), a top bar with global search and the user menu, and a content column; chat opens in a split view |
+| Mobile | Bottom tab bar (Home, Groups, Chat, Notifications, Me), native stack navigation, trays instead of popovers |
+
+**Core surfaces**
+- **Home feed:** announcements strip pinned until acknowledged, then a chronological feed.
+- **Post card:** author, group, time (Geist Mono); body; attachments grid; link preview; poll; reactions bar; "seen by"; comments with one level of replies.
+- **Composer:**
+  - Web: Lexical WYSIWYG.
+  - Mobile: a Markdown toolbar.
+  - Both: mention and hashtag autocomplete, and "who can see this" stated before posting.
+- **Group:** header with cover, privacy and members; tabs for Posts, About, Members, Files (P1).
+- **Chat:** list with unread counts and presence; conversation view with day separators, grouped bubbles, receipts and typing.
+- **Admin console** (web): people, groups, moderation queue, audit log and settings, built on S2 TableView with filters and bulk actions behind confirmations.
+
+**Gap components**, built on React Aria plus the S2 style macro: reaction picker, chat thread and composer, mention autocomplete, media lightbox, mobile web tab bar.
+
+**Brand:** the name Beacon with a neutral wordmark for now. The owner's earlier rings logo can be restored from backup if wanted.
+
+## 6. Roles and governance
+
+Defined in `docs/research/workplace-features.md` §4:
+
+- **Org roles:** owner, admin, people admin, comms admin, moderator, security admin, compliance officer, analyst, integrations admin, member, guest (P1), frontline (P2), bot (P1).
+- **Group roles:** admin, moderator, member.
+- **Safeguards:** audit everything; the last owner can't be removed; 30-day soft delete; admins can't read private chats or secret groups except through an audited compliance flow; mass actions need explicit confirmation.
+
+**First-run setup:** the first person to open a fresh instance creates the organisation and becomes its owner. A one-time setup token, printed in the server log, guards this so nobody else on the network can claim the instance.
+
+## 7. Repository, branching, versioning
+
+**Layout**
+```
+crates/      Rust workspace (server, domain, db, content)
+apps/web     apps/mobile
+packages/    api, core, realtime, tokens, ui-native, i18n
+deploy/      Dockerfile, compose files, nas/ (updater)
+scripts/     dev env, release, deploy-nas, nas/bootstrap
+docs/        research/, plans/, adr/, ops/
+fonts/       Switzer (local only, licence pending), Geist Mono (OFL)
+```
+
+**Branches** (git-flow, kept light)
+
+| Branch | Role |
+|---|---|
+| `main` | Released versions only. Every commit is tagged `vX.Y.Z`, and the NAS deploys it automatically. |
+| `develop` | Integration branch; features merge here. |
+| `feature/<topic>` | Branched from `develop`, merged back with `--no-ff` once tests pass. Agents work in separate worktrees, one feature each. |
+| `release/X.Y.Z` | Optional stabilisation branch for bigger releases. |
+| `hotfix/X.Y.Z` | From `main`; merged into both `main` and `develop`. |
+
+**Versioning:** SemVer from **0.0.1**.
+- 0.0.x for each meaningful increment towards the MVP; 0.1.0 is the MVP; 1.0.0 is production-ready.
+- `VERSION` is the single source. `scripts/release.sh` syncs it into Cargo, every package.json and Expo `app.json` (version, iOS buildNumber, Android versionCode), updates `CHANGELOG.md` (Keep a Changelog), merges `develop` into `main`, tags, and pushes.
+
+**Commits:** Conventional Commits (`feat:`, `fix:`, `docs:`, `chore:`…), small and frequent, pushed after each change.
+
+## 8. Build and deployment
+
+Details are finalised with `docs/research/deployment-release.md`.
+
+**Image** (`deploy/Dockerfile`, multi-stage)
+- The SPA builds on `$BUILDPLATFORM` (Node 26).
+- Rust builds on `$BUILDPLATFORM` and cross-compiles to the target (amd64 for the NAS) without emulation, with dependency-layer caching.
+- The runtime is a minimal image with the static binary, the SPA assets and the fonts, running as non-root with a healthcheck.
+
+**Compose:** `beacon` plus `postgres`, with named directories under `/volume1/docker/beacon-staging/` on the NAS (postgres, media, backups) and healthchecks.
+
+**Push deploy from the Mac** (`scripts/deploy-nas.sh`, which the agent can run)
+1. Build linux/amd64 locally.
+2. Ship the image to the NAS (through a registry reached over an SSH tunnel, or `docker save | docker load`).
+3. On the NAS, under a lock: take a `pg_dump` backup, start the new version, wait until `/api/health` reports the new SHA, and roll back to the previous tag if it doesn't.
+
+**Pull deploy on the NAS** (`deploy/nas/updater`): a small container
+- polls `main` over SSH with a read-only GitHub deploy key every 60s;
+- on a new commit, fetches the source, builds the image on the NAS with a warm build cache, and runs the same backup → start → health → rollback sequence;
+- skips the build if that commit is already running (for example after a push deploy).
+
+**NAS layout:** the new stack lives in `/volume1/docker/beacon-staging` on its own port. The old app (port 8090) is left alone until the owner retires it.
+
+**Setup still needed:**
+- **Owner:** NAS bootstrap (`scripts/nas/bootstrap.sh`), a GitHub deploy key for the updater (after the repo is recreated), Android Studio.
+- **Later:** an Apple Developer account (device builds and APNs), a Firebase project (FCM), SMTP credentials, an SSO app registration.
+
+## 9. Quality
+
+**Tests**
+- **Rust:** unit tests (policy, content parser) and integration tests against real Postgres (`sqlx::test`) over HTTP/WebSocket.
+- **TypeScript:** Vitest unit tests.
+- **Web E2E:** Playwright against the composed stack.
+- **Mobile:** jest-expo component tests and Maestro flows.
+
+**Every merge to `develop`:** `cargo fmt/clippy/test`, web typecheck/lint/test/build, mobile typecheck and test.
+
+**Security:**
+- CSP and secure headers.
+- Rate limits and upload validation.
+- SSRF-safe fetching.
+- `cargo deny` and `npm audit`.
+- No secrets in git.
+
+**Accessibility:** WCAG 2.2 AA. S2 and React Aria cover most of it; we test keyboard and screen-reader flows for the custom components.
+
+**Performance:** a 3,000-user load test (sockets, feed reads, message sends) before 0.1.0.
+
+## 10. Milestones
+
+| Version | Content |
+|---|---|
+| 0.0.1 | Walking skeleton: workspace scaffold; server with health/version, config, migrations, OpenAPI; web shell (S2, fonts, app shell, sign-in screen); mobile shell (tokens, kit start, sign-in screen); Docker image, compose, push deploy, NAS updater, release script; running on the NAS |
+| 0.0.2 | First-run setup and owner, local sign-in, sessions, invites, profiles, people list |
+| 0.0.3 | Groups (privacy, membership, roles), posts in Beacon Markdown, mentions and hashtags, group and home feeds |
+| 0.0.4 | Comments, reactions, seen-by, image and file attachments, link previews, polls |
+| 0.0.5 | Realtime events, in-app notifications, company announcements with acknowledgement |
+| 0.0.6 | Chat: 1:1 and group, typing, receipts, presence |
+| 0.0.7 | Search and directory; push notifications (needs Apple/Firebase credentials) |
+| 0.0.8 | Admin console (people, CSV import, groups, moderation queue, audit log, settings); OIDC SSO |
+| 0.0.9 | Hardening: security baseline, backups and restore drill, accessibility pass, 3k-user load test, mobile polish |
+| 0.1.0 | MVP |
+
+**Parallelism:** after 0.0.1 fixes the contracts (OpenAPI, tokens, content format), each milestone runs as parallel feature branches (backend, web, mobile), each in its own worktree. Integration happens on `develop` and releases go to `main`.
