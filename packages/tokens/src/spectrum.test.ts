@@ -1,0 +1,87 @@
+import { describe, expect, it } from 'vitest';
+import {
+  baseHeight,
+  borderWidth,
+  colors,
+  cornerRadius,
+  focusRing,
+  fontSize,
+  fontWeight,
+  lineHeight,
+  shadows,
+  spacing,
+} from './generated/spectrum';
+
+const CSS_COLOR = /^rgba?\(\d{1,3}, \d{1,3}, \d{1,3}(, (0|1|0?\.\d+))?\)$/;
+
+describe('generated Spectrum tokens', () => {
+  it('has spacing-100 = 8 and the rest of the spacing scale', () => {
+    expect(spacing[100]).toBe(8);
+    expect(Object.values(spacing)).toEqual([1, 2, 4, 6, 8, 12, 16, 20, 24, 32, 40, 48, 64, 80, 96]);
+  });
+
+  it('has numeric font sizes for both scales, larger on mobile', () => {
+    expect(fontSize.desktop[100]).toBe(14);
+    expect(fontSize.mobile[100]).toBe(17);
+    expect(Object.keys(fontSize.mobile)).toEqual(Object.keys(fontSize.desktop));
+    expect(Object.keys(lineHeight.desktop)).toEqual(Object.keys(fontSize.desktop));
+    expect(Object.keys(lineHeight.mobile)).toEqual(Object.keys(fontSize.desktop));
+    const desktopSizes = Object.values(fontSize.desktop);
+    const mobileSizes = Object.values(fontSize.mobile);
+    desktopSizes.forEach((size, index) => {
+      expect(typeof size).toBe('number');
+      expect(mobileSizes[index]).toBeGreaterThan(size);
+    });
+  });
+
+  it('defines the same colour roles for light and dark', () => {
+    expect(Object.keys(colors.dark)).toEqual(Object.keys(colors.light));
+    expect(Object.keys(colors.dark.gray)).toEqual(['25', '50', '75', '100', '200', '300', '400', '500', '600', '700', '800', '900', '1000']);
+  });
+
+  it('resolves every colour to a CSS colour string', () => {
+    for (const palette of [colors.light, colors.dark]) {
+      const { gray, ...roles } = palette;
+      for (const value of [...Object.values(roles), ...Object.values(gray)]) {
+        expect(value).toMatch(CSS_COLOR);
+      }
+    }
+  });
+
+  it('maps semantic roles to the Spectrum aliases per scheme', () => {
+    expect(colors.light.backgroundBase).toBe(colors.light.gray[25]);
+    expect(colors.dark.backgroundBase).toBe(colors.dark.gray[25]);
+    expect(colors.light.backgroundBase).not.toBe(colors.dark.backgroundBase);
+    expect(colors.dark.backgroundLayer2).toBe(colors.dark.gray[75]);
+    expect(colors.light.bodyText).toBe(colors.light.gray[800]);
+    expect(colors.light.headingText).toBe(colors.light.gray[900]);
+    // Accent is Spectrum blue: blue-900 in light, blue-800 in dark.
+    expect(colors.light.accentBackground).toBe('rgb(59, 99, 251)');
+    expect(colors.dark.accentBackground).toBe('rgb(64, 105, 253)');
+    expect(colors.light.disabledContent).toBe(colors.light.gray[400]);
+  });
+
+  it('reads weights, radii, borders, the focus ring and control heights as numbers', () => {
+    expect(fontWeight).toEqual({ light: 300, regular: 400, medium: 500, bold: 700, extraBold: 800, black: 900 });
+    expect(cornerRadius).toEqual({ none: 0, small: 4, medium: 8, large: 10, extraLarge: 16 });
+    expect(borderWidth).toEqual({ 100: 1, 200: 2, 400: 4 });
+    expect(focusRing).toEqual({ thickness: 2, gap: 2 });
+    expect(baseHeight.desktop.medium).toBe(32);
+    expect(baseHeight.mobile.medium).toBe(40);
+  });
+
+  it('resolves drop shadows into numeric layers per scheme', () => {
+    expect(shadows.light.elevated).toHaveLength(3);
+    for (const layer of [...shadows.light.elevated, ...shadows.dark.dragged]) {
+      expect(layer).toEqual({
+        x: expect.any(Number),
+        y: expect.any(Number),
+        blur: expect.any(Number),
+        spread: expect.any(Number),
+        color: expect.stringMatching(CSS_COLOR),
+      });
+    }
+    // Dark shadows are stronger than light ones.
+    expect(shadows.dark.elevated[0]?.color).not.toBe(shadows.light.elevated[0]?.color);
+  });
+});
