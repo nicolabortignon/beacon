@@ -1020,7 +1020,8 @@
             "format": "password",
             "description": "At least 12 characters, not the email address, not a common password."
           }
-        }
+        },
+        "additionalProperties": false
       },
       "ApiErrorCode": {
         "type": "string",
@@ -1123,7 +1124,8 @@
             "$ref": "#/components/schemas/InviteRole",
             "description": "Defaults to `member`. Only owners can invite admins."
           }
-        }
+        },
+        "additionalProperties": false
       },
       "CreateInviteResponse": {
         "type": "object",
@@ -1302,7 +1304,8 @@
             "type": "string",
             "format": "password"
           }
-        }
+        },
+        "additionalProperties": false
       },
       "NotReady": {
         "type": "object",
@@ -1527,7 +1530,8 @@
             "format": "password",
             "description": "At least 12 characters, not the email address, not a common password."
           }
-        }
+        },
+        "additionalProperties": false
       },
       "SetupRequest": {
         "type": "object",
@@ -1554,7 +1558,8 @@
             "description": "The one-time setup token from the server log (or `beacon-server setup-token`).",
             "example": "7K3M-Q9TX-B2WD-E4HN-R8CJ-Z5FP"
           }
-        }
+        },
+        "additionalProperties": false
       },
       "SetupStatus": {
         "type": "object",

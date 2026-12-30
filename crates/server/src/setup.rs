@@ -16,10 +16,10 @@ use time::OffsetDateTime;
 use utoipa::ToSchema;
 
 use crate::audit::{self, Action};
-use crate::auth::password;
 use crate::auth::rate_limit::{self, Limit};
 use crate::auth::session::{self, AuthResponse, ClientKind};
 use crate::auth::token::{self, SetupToken};
+use crate::auth::{Secret, password};
 use crate::http::{ApiError, ApiJson, Db, FieldError, Problem, RequestMeta};
 use crate::users::{self, CreateUserError, NewLocalUser, OrgRole};
 use crate::{AppState, validate};
@@ -36,11 +36,11 @@ pub struct SetupStatus {
 
 /// First-run setup: the organisation and its owner.
 #[derive(Debug, Deserialize, ToSchema)]
-#[serde(rename_all = "camelCase")]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct SetupRequest {
     /// The one-time setup token from the server log (or `beacon-server setup-token`).
-    #[schema(example = "7K3M-Q9TX-B2WD-E4HN-R8CJ-Z5FP")]
-    pub setup_token: String,
+    #[schema(value_type = String, example = "7K3M-Q9TX-B2WD-E4HN-R8CJ-Z5FP")]
+    pub setup_token: Secret,
     #[schema(example = "Example Ltd")]
     pub org_name: String,
     pub owner: SetupOwner,
@@ -49,15 +49,15 @@ pub struct SetupRequest {
 
 /// The organisation's first owner.
 #[derive(Debug, Deserialize, ToSchema)]
-#[serde(rename_all = "camelCase")]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct SetupOwner {
     #[schema(example = "ada@example.com")]
     pub email: String,
     #[schema(example = "Ada Lovelace")]
     pub display_name: String,
     /// At least 12 characters, not the email address, not a common password.
-    #[schema(format = Password)]
-    pub password: String,
+    #[schema(value_type = String, format = Password)]
+    pub password: Secret,
 }
 
 #[derive(sqlx::FromRow)]
@@ -134,7 +134,7 @@ pub(crate) async fn complete(
     if instance.setup_completed_at.is_some() {
         return Err(ApiError::SetupCompleted);
     }
-    let presented = token::hash_setup_token(&request.setup_token);
+    let presented = token::hash_setup_token(request.setup_token.expose());
     if presented.is_none() || presented.map(Vec::from) != instance.setup_token_hash {
         return Err(ApiError::InvalidSetupToken);
     }
@@ -153,10 +153,13 @@ pub(crate) async fn complete(
     let (Some(org_name), Some(display_name), Some(email)) = (org_name, display_name, email) else {
         return Err(ApiError::Validation(errors));
     };
-    password::check_rules(&request.owner.password, &email)
+    password::check_rules(request.owner.password.expose(), &email)
         .map_err(|message| ApiError::WeakPassword(FieldError::new("owner.password", message)))?;
 
-    let password_hash = state.passwords().hash(request.owner.password).await?;
+    let password_hash = state
+        .passwords()
+        .hash(request.owner.password.into_inner())
+        .await?;
 
     let mut tx = db.begin().await?;
     // Lock the instance row so two setups can't both succeed.
@@ -241,5 +244,48 @@ pub async fn announce_setup_token(db: &PgPool) {
         ),
         Ok(None) => {}
         Err(error) => tracing::error!(%error, "can't create a setup token"),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn debug_output_hides_the_setup_token_and_password() {
+        let request: SetupRequest = serde_json::from_value(json!({
+            "setupToken": "7K3M-Q9TX-B2WD-E4HN-R8CJ-Z5FP",
+            "orgName": "Example Ltd",
+            "owner": {"email": "ada@example.com", "displayName": "Ada", "password": "correct horse battery"},
+            "client": "web",
+        }))
+        .unwrap();
+
+        let debug = format!("{request:?}");
+
+        assert!(!debug.contains("7K3M"), "{debug}");
+        assert!(!debug.contains("correct horse"), "{debug}");
+        assert!(debug.contains("Example Ltd"), "{debug}");
+    }
+
+    #[test]
+    fn unknown_fields_are_rejected_at_every_level() {
+        let body = |extra_top: bool, extra_owner: bool| {
+            let mut body = json!({
+                "setupToken": "x", "orgName": "x", "client": "web",
+                "owner": {"email": "x", "displayName": "x", "password": "x"},
+            });
+            if extra_top {
+                body["orgRole"] = json!("owner");
+            }
+            if extra_owner {
+                body["owner"]["role"] = json!("admin");
+            }
+            serde_json::from_value::<SetupRequest>(body)
+        };
+
+        assert!(body(false, false).is_ok());
+        assert!(body(true, false).is_err());
+        assert!(body(false, true).is_err());
     }
 }

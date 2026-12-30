@@ -240,6 +240,31 @@ async fn invites_are_validated(db: PgPool) {
 
 #[sqlx::test(migrator = "beacon_server::db::MIGRATOR")]
 #[cfg_attr(not(db_tests), ignore = "needs Postgres: set DATABASE_URL")]
+async fn a_misspelt_field_is_rejected_rather_than_ignored(db: PgPool) {
+    let app = TestApp::new(db);
+    let owner = app.set_up().await;
+
+    let response = app
+        .send(
+            Call::post("/api/v1/invites")
+                .bearer(&owner.token)
+                .json(json!({"email": "grace@example.com", "role": "admin"})),
+        )
+        .await;
+
+    assert_eq!(response.status(), StatusCode::UNPROCESSABLE_ENTITY);
+    let problem = body_json(response).await;
+    assert_eq!(problem["code"], "validation_failed");
+    assert_eq!(problem["errors"][0]["field"], "role");
+    let invites: i64 = sqlx::query_scalar("select count(*) from invites")
+        .fetch_one(&app.db)
+        .await
+        .unwrap();
+    assert_eq!(invites, 0, "no member invite was made by mistake");
+}
+
+#[sqlx::test(migrator = "beacon_server::db::MIGRATOR")]
+#[cfg_attr(not(db_tests), ignore = "needs Postgres: set DATABASE_URL")]
 async fn pending_invites_are_listed_newest_first(db: PgPool) {
     let app = TestApp::new(db);
     let owner = app.set_up().await;

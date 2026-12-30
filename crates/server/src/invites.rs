@@ -16,10 +16,10 @@ use utoipa::ToSchema;
 use uuid::Uuid;
 
 use crate::audit::{self, Action};
-use crate::auth::password;
 use crate::auth::rate_limit::{self, Limit};
 use crate::auth::session::{self, AuthResponse, AuthSession, ClientKind};
 use crate::auth::token::{self, Token, TokenHash};
+use crate::auth::{Secret, password};
 use crate::http::{ApiError, ApiJson, Db, FieldError, Problem, RequestMeta};
 use crate::users::{self, CreateUserError, NewLocalUser, OrgRole, UserSummary};
 use crate::{AppState, policy, validate};
@@ -124,7 +124,7 @@ macro_rules! select_invites {
 
 /// Invite someone.
 #[derive(Debug, Deserialize, ToSchema)]
-#[serde(rename_all = "camelCase")]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct CreateInviteRequest {
     #[schema(example = "grace@example.com")]
     pub email: String,
@@ -163,13 +163,13 @@ pub struct InvitePreview {
 
 /// Accept an invite by creating the account.
 #[derive(Debug, Deserialize, ToSchema)]
-#[serde(rename_all = "camelCase")]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct AcceptInviteRequest {
     #[schema(example = "Grace Hopper")]
     pub display_name: String,
     /// At least 12 characters, not the email address, not a common password.
-    #[schema(format = Password)]
-    pub password: String,
+    #[schema(value_type = String, format = Password)]
+    pub password: Secret,
     pub client: ClientKind,
 }
 
@@ -495,9 +495,12 @@ pub(crate) async fn accept(
     let invite = usable_invite(&db, hash).await?;
     let display_name = validate::required_line(&request.display_name, validate::MAX_LINE)
         .map_err(|message| ApiError::Validation(vec![FieldError::new("displayName", message)]))?;
-    password::check_rules(&request.password, &invite.email)
+    password::check_rules(request.password.expose(), &invite.email)
         .map_err(|message| ApiError::WeakPassword(FieldError::new("password", message)))?;
-    let password_hash = state.passwords().hash(request.password).await?;
+    let password_hash = state
+        .passwords()
+        .hash(request.password.into_inner())
+        .await?;
 
     let mut tx = db.begin().await?;
     let still_open: bool = sqlx::query_scalar(
@@ -557,4 +560,22 @@ pub(crate) async fn accept(
 
 fn hex(bytes: &[u8]) -> String {
     bytes.iter().map(|byte| format!("{byte:02x}")).collect()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn debug_output_hides_the_password() {
+        let request: AcceptInviteRequest = serde_json::from_value(json!({
+            "displayName": "Grace Hopper", "password": "correct horse battery", "client": "mobile",
+        }))
+        .unwrap();
+
+        let debug = format!("{request:?}");
+
+        assert!(!debug.contains("correct horse"), "{debug}");
+        assert!(debug.contains("Grace Hopper"), "{debug}");
+    }
 }

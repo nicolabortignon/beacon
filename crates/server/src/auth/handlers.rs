@@ -9,6 +9,7 @@ use serde_json::json;
 use utoipa::ToSchema;
 use uuid::Uuid;
 
+use super::Secret;
 use super::rate_limit::{self, Limit};
 use super::session::{self, AuthResponse, AuthSession, ClientKind, Credential, Session};
 use crate::AppState;
@@ -21,12 +22,12 @@ const MAX_EMAIL_LEN: usize = 254;
 
 /// Sign in with an email address and password.
 #[derive(Debug, Deserialize, ToSchema)]
-#[serde(rename_all = "camelCase")]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct LoginRequest {
     #[schema(example = "ada@example.com")]
     pub email: String,
-    #[schema(format = Password)]
-    pub password: String,
+    #[schema(value_type = String, format = Password)]
+    pub password: Secret,
     pub client: ClientKind,
 }
 
@@ -107,7 +108,10 @@ pub(crate) async fn login(
         None
     };
     let hash = found.as_ref().map(|found| found.password_hash.clone());
-    let matches = state.passwords().verify(request.password, hash).await?;
+    let matches = state
+        .passwords()
+        .verify(request.password.into_inner(), hash)
+        .await?;
     let (true, Some(found)) = (matches, found) else {
         return Err(ApiError::InvalidCredentials);
     };
@@ -300,4 +304,31 @@ pub(crate) async fn revoke_other_sessions(
     Ok(Json(RevokeOthersResponse {
         revoked: revoked.len() as u64,
     }))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn debug_output_hides_the_password() {
+        let request: LoginRequest = serde_json::from_value(json!({
+            "email": "ada@example.com", "password": "correct horse battery", "client": "web",
+        }))
+        .unwrap();
+
+        let debug = format!("{request:?}");
+
+        assert!(!debug.contains("correct horse"), "{debug}");
+        assert!(debug.contains("ada@example.com"), "{debug}");
+    }
+
+    #[test]
+    fn unknown_fields_are_rejected() {
+        let typo = serde_json::from_value::<LoginRequest>(json!({
+            "email": "ada@example.com", "password": "x", "client": "web", "remember": true,
+        }));
+
+        assert!(typo.is_err());
+    }
 }
