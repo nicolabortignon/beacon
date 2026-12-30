@@ -19,7 +19,7 @@ pub use problem::{ApiError, ErrorCode, FieldError, Problem};
 use utoipa_axum::router::OpenApiRouter;
 use utoipa_axum::routes;
 
-use crate::auth::{csrf, session};
+use crate::auth::{csrf, handlers as auth, session};
 use crate::{AppState, openapi, setup};
 
 /// Where the JSON API is mounted.
@@ -51,6 +51,12 @@ pub(crate) fn documented_api_routes() -> OpenApiRouter<AppState> {
         .routes(routes!(health::health))
         .routes(routes!(health::ready))
         .routes(routes!(setup::status, setup::complete))
+        .routes(routes!(auth::login))
+        .routes(routes!(auth::logout))
+        .routes(routes!(auth::current))
+        .routes(routes!(auth::list_sessions))
+        .routes(routes!(auth::revoke_session))
+        .routes(routes!(auth::revoke_other_sessions))
 }
 
 async fn openapi_json() -> impl IntoResponse {

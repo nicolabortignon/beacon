@@ -2,6 +2,7 @@
 //! CSRF checks and rate limits.
 
 pub mod csrf;
+pub(crate) mod handlers;
 pub mod password;
 pub mod rate_limit;
 pub mod session;

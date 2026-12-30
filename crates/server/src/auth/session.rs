@@ -98,6 +98,16 @@ pub struct Session {
     pub current: bool,
 }
 
+/// The columns of [`Session`] for a query on `sessions s` with the caller's session ID as `$1`,
+/// as a literal for `concat!`.
+macro_rules! session_columns {
+    () => {
+        "s.id, s.client, s.user_agent, host(s.ip) as ip, s.created_at, s.last_seen_at, \
+         s.expires_at, s.id = $1 as current"
+    };
+}
+pub(crate) use session_columns;
+
 /// Signed in: the account and, for mobile clients, the session token. Web clients get an
 /// HttpOnly `beacon_session` cookie instead.
 #[derive(Debug, Serialize, ToSchema)]
