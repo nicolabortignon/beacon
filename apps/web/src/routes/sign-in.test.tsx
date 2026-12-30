@@ -1,4 +1,4 @@
-import {screen, waitFor} from '@testing-library/react';
+import {screen, waitFor, within} from '@testing-library/react';
 import {describe, expect, it} from 'vitest';
 import {renderApp} from '../test/renderApp';
 
@@ -34,5 +34,13 @@ describe('sign-in page', () => {
 
     await screen.findByRole('heading', {name: 'Sign in'});
     expect(screen.queryByRole('navigation')).toBeNull();
+  });
+
+  it('puts the form in the main landmark', async () => {
+    renderApp('/sign-in');
+
+    const main = await screen.findByRole('main');
+    expect(within(main).getByRole('heading', {level: 1, name: 'Sign in'})).toBeDefined();
+    expect(within(main).getByRole('textbox', {name: 'Email'})).toBeDefined();
   });
 });

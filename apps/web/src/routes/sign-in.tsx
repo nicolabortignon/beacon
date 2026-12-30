@@ -42,7 +42,7 @@ export function SignInPage() {
   return (
     <div className={page}>
       <title>Sign in · Beacon</title>
-      <Provider background="layer-2" styles={card}>
+      <Provider background="layer-2" elementType="main" styles={card}>
         <span className={wordmark}>Beacon</span>
         <PageHeading styles={heading}>Sign in</PageHeading>
         <Form onSubmit={cancelSubmission}>
