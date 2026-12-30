@@ -58,7 +58,8 @@ export default function ConnectScreen() {
       return;
     }
     setConnected(outcome.health);
-    AccessibilityInfo.announceForAccessibility(`Connected to Beacon ${outcome.health.version}`);
+    // Queued, so VoiceOver finishes reading the button press instead of cutting this off.
+    AccessibilityInfo.announceForAccessibilityWithOptions(`Connected to Beacon ${outcome.health.version}`, { queue: true });
     continueTimer.current = setTimeout(goToSignIn, CONFIRMATION_MS);
   };
 
@@ -102,7 +103,7 @@ export default function ConnectScreen() {
         enterKeyHint="go"
       />
       {connected !== null ? (
-        <View accessibilityLiveRegion="polite" style={{ flexDirection: 'row', alignItems: 'center', gap: spacing[100] }}>
+        <View style={{ flexDirection: 'row', alignItems: 'center', gap: spacing[100] }}>
           <Icon name="check" color={colors.positiveVisual} size={20} />
           <Text variant="metaStrong" tone="positive">{`Connected to Beacon ${connected.version}`}</Text>
         </View>
