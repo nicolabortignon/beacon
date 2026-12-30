@@ -1,10 +1,12 @@
-//! `GET /api/health`: liveness and build identity, no database needed.
+//! `GET /api/health` (liveness and build identity, no database needed) and the
+//! problem+json responses for API requests that match no endpoint.
 
 mod common;
 
-use axum::http::{StatusCode, header};
+use axum::body::Body;
+use axum::http::{HeaderValue, Request, StatusCode, header};
 use beacon_server::{AppState, app};
-use common::{body_json, get};
+use common::{body_json, get, send};
 use time::OffsetDateTime;
 use time::format_description::well_known::Rfc3339;
 
@@ -22,4 +24,39 @@ async fn health_reports_the_build_identity() {
     assert!(!commit.is_empty());
     let started_at = body["startedAt"].as_str().expect("startedAt is a string");
     OffsetDateTime::parse(started_at, &Rfc3339).expect("startedAt is RFC 3339");
+}
+
+#[tokio::test]
+async fn unknown_api_paths_get_a_404_problem() {
+    for uri in ["/api/nope", "/api/v1/nope", "/api/", "/api"] {
+        let response = get(app(AppState::for_tests()), uri).await;
+
+        assert_eq!(response.status(), StatusCode::NOT_FOUND, "{uri}");
+        assert_eq!(
+            response.headers().get(header::CONTENT_TYPE),
+            Some(&HeaderValue::from_static("application/problem+json")),
+            "{uri}"
+        );
+        let body = body_json(response).await;
+        assert_eq!(body["type"], "about:blank", "{uri}");
+        assert_eq!(body["title"], "Not Found", "{uri}");
+        assert_eq!(body["status"], 404, "{uri}");
+    }
+}
+
+#[tokio::test]
+async fn unsupported_methods_get_a_405_problem() {
+    let request = Request::post("/api/health").body(Body::empty()).unwrap();
+
+    let response = send(app(AppState::for_tests()), request).await;
+
+    assert_eq!(response.status(), StatusCode::METHOD_NOT_ALLOWED);
+    assert_eq!(response.headers()[header::ALLOW], "GET,HEAD");
+    assert_eq!(
+        response.headers()[header::CONTENT_TYPE],
+        "application/problem+json"
+    );
+    let body = body_json(response).await;
+    assert_eq!(body["title"], "Method Not Allowed");
+    assert_eq!(body["status"], 405);
 }
