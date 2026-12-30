@@ -1,6 +1,7 @@
 import {Button, Form, Provider, TextField} from '@react-spectrum/s2';
 import {style} from '@react-spectrum/s2/style' with {type: 'macro'};
 import type {FormEvent} from 'react';
+import {PageHeading} from '../app/PageHeading';
 import {VersionFooter} from '../app/VersionFooter';
 
 const page = style({
@@ -43,7 +44,7 @@ export function SignInPage() {
       <title>Sign in · Beacon</title>
       <Provider background="layer-2" styles={card}>
         <span className={wordmark}>Beacon</span>
-        <h1 className={heading}>Sign in</h1>
+        <PageHeading styles={heading}>Sign in</PageHeading>
         <Form onSubmit={cancelSubmission}>
           <TextField label="Email" name="email" type="email" autoComplete="username" />
           <TextField

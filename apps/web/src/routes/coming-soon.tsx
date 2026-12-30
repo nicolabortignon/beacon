@@ -1,5 +1,6 @@
-import {Content, Heading, IllustratedMessage} from '@react-spectrum/s2';
+import {Content, IllustratedMessage} from '@react-spectrum/s2';
 import {style} from '@react-spectrum/s2/style' with {type: 'macro'};
+import {PageHeading} from '../app/PageHeading';
 
 const page = style({
   display: 'flex',
@@ -25,7 +26,7 @@ export function ComingSoon({title, heading, description}: ComingSoonProps) {
     <div className={page}>
       <title>{`${title} · Beacon`}</title>
       <IllustratedMessage>
-        <Heading level={1}>{heading}</Heading>
+        <PageHeading>{heading}</PageHeading>
         <Content>{description}</Content>
       </IllustratedMessage>
     </div>

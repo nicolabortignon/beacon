@@ -28,8 +28,9 @@ import {
   useLocation,
   useRouter
 } from '@tanstack/react-router';
-import {useState} from 'react';
+import {useEffect, useState} from 'react';
 import {RouterProvider} from 'react-aria-components';
+import {PAGE_HEADING_ID} from './PageHeading';
 import {VersionFooter} from './VersionFooter';
 
 // S2 and React Aria links take router paths as `href` (type-checked against the route tree) and
@@ -60,9 +61,20 @@ function sectionOf(pathname: string): string {
  * browser's language, mislabel the page for screen readers and translate its own labels. The
  * RouterProvider, the same one behind the Provider's `router` prop, sends S2 link navigation
  * through the router, so links don't reload the page.
+ *
+ * After in-app navigation, focus moves to the new page's heading, so screen readers announce the
+ * page instead of staying silent. Not on the first load (the browser handles that), and not when
+ * only the hash or query changes within a page.
  */
 export function AppRoot() {
   const router = useRouter();
+  useEffect(
+    () =>
+      router.subscribe('onResolved', ({fromLocation, pathChanged}) => {
+        if (fromLocation && pathChanged) document.getElementById(PAGE_HEADING_ID)?.focus();
+      }),
+    [router]
+  );
   return (
     <RouterProvider
       navigate={(to, options) => router.navigate({...options, to})}
@@ -163,7 +175,7 @@ export function AppShell() {
   const section = sectionOf(pathname);
   return (
     <div className={shell}>
-      <a href="#main" className={skipLink}>
+      <a href={`#${PAGE_HEADING_ID}`} className={skipLink}>
         Skip to content
       </a>
       <header className={header}>
@@ -177,7 +189,7 @@ export function AppShell() {
       <nav aria-label="Main" className={navColumn}>
         <MainNav selectedRoute={section} />
       </nav>
-      <Provider background="layer-2" elementType="main" id="main" styles={mainPanel}>
+      <Provider background="layer-2" elementType="main" styles={mainPanel}>
         <Outlet />
       </Provider>
       <div className={style({gridArea: 'footer'})}>

@@ -35,15 +35,28 @@ describe('AppShell', () => {
     expect(within(main).getByRole('heading', {name: 'Your feed is on its way'})).toBeDefined();
   });
 
-  it('starts the tab order with a link that skips to the main content', async () => {
+  it("starts the tab order with a link that skips to the page's heading", async () => {
     const {user} = renderApp('/');
-    const main = await screen.findByRole('main');
+    const heading = await screen.findByRole('heading', {level: 1, name: 'Your feed is on its way'});
 
     await user.tab();
 
     const skipLink = screen.getByRole('link', {name: 'Skip to content'});
     expect(document.activeElement).toBe(skipLink);
-    expect(skipLink.getAttribute('href')).toBe(`#${main.id}`);
+    expect(skipLink.getAttribute('href')).toBe(`#${heading.id}`);
+    expect(heading.getAttribute('tabindex')).toBe('-1');
+  });
+
+  it("moves focus to the new page's heading after navigating, but not on the first load", async () => {
+    const {user} = renderApp('/');
+    const home = await screen.findByRole('heading', {level: 1, name: 'Your feed is on its way'});
+    expect(document.activeElement).not.toBe(home);
+
+    const nav = screen.getByRole('navigation', {name: 'Main'});
+    await user.click(within(nav).getByRole('link', {name: 'Groups'}));
+
+    const groups = await screen.findByRole('heading', {level: 1, name: 'Groups are on their way'});
+    await waitFor(() => expect(document.activeElement).toBe(groups));
   });
 
   it('shows the running server version in the page footer, outside the main content', async () => {

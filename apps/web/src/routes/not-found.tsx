@@ -1,5 +1,6 @@
-import {ButtonGroup, Content, Heading, IllustratedMessage, LinkButton} from '@react-spectrum/s2';
+import {ButtonGroup, Content, IllustratedMessage, LinkButton} from '@react-spectrum/s2';
 import {style} from '@react-spectrum/s2/style' with {type: 'macro'};
+import {PageHeading} from '../app/PageHeading';
 
 const page = style({
   display: 'flex',
@@ -14,7 +15,7 @@ export function NotFoundPage() {
     <div className={page}>
       <title>Page not found · Beacon</title>
       <IllustratedMessage>
-        <Heading level={1}>Page not found</Heading>
+        <PageHeading>Page not found</PageHeading>
         <Content>This page doesn't exist or has moved. Check the address, or start again from Home.</Content>
         <ButtonGroup>
           <LinkButton href="/" variant="secondary">
