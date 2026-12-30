@@ -55,7 +55,9 @@ function sectionOf(pathname: string): string {
 }
 
 /**
- * Root route. S2's Provider follows the system colour scheme (no `colorScheme` prop). The
+ * Root route. S2's Provider follows the system colour scheme (no `colorScheme` prop). Its locale
+ * is fixed to British English, the language of Beacon's copy; otherwise S2 would take the
+ * browser's language, mislabel the page for screen readers and translate its own labels. The
  * RouterProvider, the same one behind the Provider's `router` prop, sends S2 link navigation
  * through the router, so links don't reload the page.
  */
@@ -65,7 +67,7 @@ export function AppRoot() {
     <RouterProvider
       navigate={(to, options) => router.navigate({...options, to})}
       useHref={to => router.buildLocation({to}).href}>
-      <Provider>
+      <Provider locale="en-GB">
         <Outlet />
       </Provider>
     </RouterProvider>

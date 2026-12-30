@@ -73,6 +73,33 @@ describe('AppShell', () => {
     expect(await screen.findByRole('menuitem', {name: 'Sign out'})).toBeDefined();
   });
 
+  it("speaks British English whatever the browser's language", async () => {
+    const browserLanguage = vi.spyOn(navigator, 'language', 'get').mockReturnValue('it-IT');
+    try {
+      const {user} = renderApp('/');
+      await screen.findByRole('main');
+      // React Aria re-reads the browser's language when this fires.
+      act(() => {
+        window.dispatchEvent(new Event('languagechange'));
+      });
+
+      const languages = Array.from(document.querySelectorAll('[lang]'), element =>
+        element.getAttribute('lang')
+      );
+      expect(languages.length).toBeGreaterThan(0);
+      expect(new Set(languages)).toEqual(new Set(['en-GB']));
+
+      // S2's built-in labels follow the same language.
+      await user.type(screen.getByRole('searchbox', {name: 'Search Beacon'}), 'handbook');
+      expect(screen.getByRole('button', {name: 'Clear search'})).toBeDefined();
+    } finally {
+      browserLanguage.mockRestore();
+      act(() => {
+        window.dispatchEvent(new Event('languagechange'));
+      });
+    }
+  });
+
   it('navigates between sections inside the app, without a page load', async () => {
     const {user, router} = renderApp('/');
 
