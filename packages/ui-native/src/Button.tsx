@@ -10,10 +10,8 @@ import {
   type StyleProp,
   type ViewStyle,
 } from 'react-native';
-import { useTheme, type Theme } from './theme';
-
-export type ButtonVariant = 'accent' | 'primary' | 'secondary' | 'negative';
-export type ButtonFillStyle = 'fill' | 'outline';
+import { buttonColors, pressInScale, type ButtonFillStyle, type ButtonVariant } from './buttonStyle';
+import { useTheme } from './theme';
 
 export interface ButtonProps extends Omit<PressableProps, 'children' | 'style'> {
   /** The label: a verb, in sentence case, without a full stop. */
@@ -24,58 +22,6 @@ export interface ButtonProps extends Omit<PressableProps, 'children' | 'style'> 
   /** Ignores presses and, after a second, shows a spinner in place of the label. */
   isPending?: boolean;
   style?: StyleProp<ViewStyle>;
-}
-
-interface ButtonColors {
-  background: string;
-  border: string;
-  label: string;
-}
-
-function buttonColors(theme: Theme, variant: ButtonVariant, fillStyle: ButtonFillStyle, pressed: boolean, disabled: boolean): ButtonColors {
-  const c = theme.colors;
-  if (disabled) {
-    return fillStyle === 'fill'
-      ? { background: c.disabledBackground, border: c.disabledBackground, label: c.disabledContent }
-      : { background: 'transparent', border: c.disabledBorder, label: c.disabledContent };
-  }
-  if (fillStyle === 'fill') {
-    switch (variant) {
-      case 'accent': {
-        const background = pressed ? c.accentBackgroundDown : c.accentBackground;
-        return { background, border: background, label: c.staticWhite };
-      }
-      case 'negative': {
-        const background = pressed ? c.negativeBackgroundDown : c.negativeBackground;
-        return { background, border: background, label: c.staticWhite };
-      }
-      case 'primary': {
-        const background = pressed ? c.neutralBackgroundDown : c.neutralBackground;
-        return { background, border: background, label: c.gray[25] };
-      }
-      case 'secondary': {
-        const background = pressed ? c.gray[200] : c.gray[100];
-        return { background, border: background, label: c.neutralContent };
-      }
-    }
-  }
-  switch (variant) {
-    case 'accent':
-      return { background: pressed ? c.accentSubtleBackground : 'transparent', border: c.accentBackground, label: c.accentContent };
-    case 'negative':
-      return { background: pressed ? c.negativeSubtleBackground : 'transparent', border: c.negativeBackground, label: c.negativeContent };
-    case 'primary':
-      return { background: pressed ? c.gray[100] : 'transparent', border: pressed ? c.neutralBackgroundDown : c.neutralBackground, label: c.neutralContent };
-    case 'secondary':
-      return { background: pressed ? c.gray[100] : 'transparent', border: pressed ? c.gray[400] : c.border, label: c.neutralContent };
-  }
-}
-
-/** Spectrum's "pressed-in" effect: a 2px push away from the viewer, as a scale factor. */
-function pressInScale(layout: LayoutRectangle | null): number {
-  if (layout === null) return 0.97;
-  const depth = Math.max(layout.height, layout.width / 3, 24);
-  return depth / (depth + 2);
 }
 
 const PENDING_SPINNER_DELAY_MS = 1000;
@@ -116,12 +62,13 @@ export function Button({
       onLayout={(event) => setLayout(event.nativeEvent.layout)}
       style={({ pressed }) => {
         const active = pressed && !isPending;
-        const colors = buttonColors(theme, variant, fillStyle, active, isDisabled);
+        const colors = buttonColors(theme.colors, variant, fillStyle, { pressed: active, disabled: isDisabled });
         return [
           styles.base,
           {
             minHeight: theme.minTouchTarget,
             paddingHorizontal: theme.spacing[400],
+            paddingVertical: theme.spacing[100],
             borderWidth: theme.borderWidth[200],
             backgroundColor: colors.background,
             borderColor: colors.border,
@@ -133,12 +80,12 @@ export function Button({
       {...props}
     >
       {({ pressed }) => {
-        const colors = buttonColors(theme, variant, fillStyle, pressed && !isPending, isDisabled);
+        const colors = buttonColors(theme.colors, variant, fillStyle, { pressed: pressed && !isPending, disabled: isDisabled });
         return (
           <View>
+            {/* No line limit: labels wrap at large Dynamic Type sizes, as in Spectrum 2. */}
             <NativeText
-              numberOfLines={1}
-              style={[theme.textStyle('ui', 700), { color: colors.label, opacity: showSpinner ? 0 : 1 }]}
+              style={[theme.textStyle('ui', 700), { color: colors.label, textAlign: 'center', opacity: showSpinner ? 0 : 1 }]}
             >
               {children}
             </NativeText>
