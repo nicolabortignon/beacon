@@ -30,7 +30,6 @@ async fn setup_token_command(url: &str) -> Output {
         std::process::Command::new(env!("CARGO_BIN_EXE_beacon-server"))
             .arg("setup-token")
             .env("BEACON_DATABASE_URL", url)
-            .env("BEACON_LOG", "warn")
             .output()
             .expect("the binary runs")
     })
@@ -59,6 +58,11 @@ async fn the_command_prints_a_token_that_replaces_the_last(
     assert!(first.status.success(), "{first:?}");
     let first = String::from_utf8(first.stdout).unwrap();
     let second = String::from_utf8(second.stdout).unwrap();
+    assert_eq!(
+        first.lines().count(),
+        1,
+        "stdout is the token alone: {first:?}"
+    );
     let (first, second) = (first.trim(), second.trim());
     assert_eq!(first.split('-').count(), 6, "{first}");
     assert_ne!(first, second);

@@ -71,8 +71,8 @@ fn run(command: Command) -> anyhow::Result<ExitCode> {
         }
         Command::Openapi => print!("{}", openapi::to_json()),
         Command::SetupToken => {
+            // No logging: stdout carries the token alone, so scripts can capture it.
             let config = Config::from_env()?;
-            init_tracing(&config)?;
             let url = config
                 .database_url
                 .context("BEACON_DATABASE_URL must be set to make a setup token")?;
