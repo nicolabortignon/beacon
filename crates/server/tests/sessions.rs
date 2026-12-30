@@ -223,3 +223,49 @@ async fn session_changes_by_cookie_need_the_web_client_header(db: PgPool) {
         .await;
     assert_eq!(phone_now.status(), StatusCode::OK);
 }
+
+#[sqlx::test(migrator = "beacon_server::db::MIGRATOR")]
+#[cfg_attr(not(db_tests), ignore = "needs Postgres: set DATABASE_URL")]
+async fn sessions_ended_over_a_week_ago_are_pruned(db: PgPool) {
+    let app = TestApp::new(db);
+    let owner = app.set_up().await;
+    let session = |label: &'static str, expires: &'static str, revoked: Option<&'static str>| {
+        let db = app.db.clone();
+        let user = owner.id();
+        async move {
+            sqlx::query(
+                "insert into sessions (user_id, token_hash, client, user_agent, expires_at, revoked_at) \
+                 values ($1, sha256($2::bytea), 'web', $2, now() + $3::interval, now() + $4::interval)",
+            )
+            .bind(user)
+            .bind(label)
+            .bind(expires)
+            .bind(revoked)
+            .execute(&db)
+            .await
+            .unwrap();
+        }
+    };
+    session("expired long ago", "-8 days", None).await;
+    session("expired yesterday", "-1 day", None).await;
+    session("revoked long ago", "20 days", Some("-8 days")).await;
+    session("revoked just now", "20 days", Some("-1 hour")).await;
+
+    let pruned = beacon_server::auth::session::prune(&app.db).await.unwrap();
+
+    assert_eq!(pruned, 2);
+    let kept: Vec<Option<String>> =
+        sqlx::query_scalar("select user_agent from sessions order by user_agent nulls first")
+            .fetch_all(&app.db)
+            .await
+            .unwrap();
+    assert_eq!(
+        kept,
+        [
+            None,
+            Some("expired yesterday".into()),
+            Some("revoked just now".into())
+        ],
+        "the owner's setup session and the recent ones stay"
+    );
+}

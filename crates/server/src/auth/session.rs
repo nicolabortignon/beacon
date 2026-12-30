@@ -30,6 +30,8 @@ pub const WEB_LIFETIME: Duration = Duration::from_secs(30 * 24 * 60 * 60);
 pub const MOBILE_LIFETIME: Duration = Duration::from_secs(90 * 24 * 60 * 60);
 /// `last_seen_at` (and with it the expiry) is refreshed at most this often.
 const REFRESH_EVERY: Duration = Duration::from_secs(60);
+/// How often ended sessions are pruned.
+const PRUNE_EVERY: Duration = Duration::from_secs(60 * 60);
 
 /// The kind of app a session belongs to.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, ToSchema)]
@@ -354,6 +356,31 @@ pub(crate) async fn create(
     .execute(conn)
     .await?;
     Ok(token)
+}
+
+/// Deletes sessions that expired or were revoked more than a week ago (kept that long so the
+/// list of signed-in devices can still explain a recent sign-out). Returns how many went.
+pub async fn prune(db: &PgPool) -> Result<u64, sqlx::Error> {
+    let deleted = sqlx::query(
+        "delete from sessions \
+         where expires_at < now() - interval '7 days' or revoked_at < now() - interval '7 days'",
+    )
+    .execute(db)
+    .await?;
+    Ok(deleted.rows_affected())
+}
+
+/// Prunes ended sessions now and then every hour, until the task is aborted.
+pub async fn prune_periodically(db: PgPool) {
+    let mut every_hour = tokio::time::interval(PRUNE_EVERY);
+    loop {
+        every_hour.tick().await;
+        match prune(&db).await {
+            Ok(0) => {}
+            Ok(pruned) => tracing::info!(pruned, "pruned ended sessions"),
+            Err(error) => tracing::warn!(%error, "can't prune ended sessions"),
+        }
+    }
 }
 
 /// The response to signing in (setup, sign-in, accepting an invite): the account, plus the

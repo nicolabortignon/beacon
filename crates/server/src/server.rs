@@ -7,7 +7,7 @@ use std::net::SocketAddr;
 use anyhow::Context;
 use tokio::net::TcpListener;
 
-use crate::auth::password;
+use crate::auth::{password, session};
 use crate::config::Config;
 use crate::{AppState, VERSION, app, db, setup};
 
@@ -33,6 +33,8 @@ pub async fn run(config: Config) -> anyhow::Result<()> {
                 db::connect_loop(state.clone(), options).await;
                 if let Some(pool) = state.db() {
                     setup::announce_setup_token(pool).await;
+                    // Runs until shutdown aborts this task.
+                    session::prune_periodically(pool.clone()).await;
                 }
             }))
         }
