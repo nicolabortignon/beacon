@@ -31,16 +31,18 @@ import {
 } from '@tanstack/react-router';
 import {useEffect, useState} from 'react';
 import {RouterProvider} from 'react-aria-components';
+import type {PersonHref} from '../lib/links';
 import {useSignOut} from '../lib/useSignOut';
 import {PAGE_HEADING_ID} from './PageHeading';
 import {VersionFooter} from './VersionFooter';
 
-// S2 and React Aria links take router paths as `href` (type-checked against the route tree) and
-// navigate through the router's RouterProvider in AppRoot.
+// S2 and React Aria links take app paths as `href`: route paths (type-checked against the route
+// tree), profile addresses, or mailto: links. App paths navigate through the router's
+// RouterProvider in AppRoot; anything on another origin is left to the browser.
 declare module 'react-aria-components' {
   interface RouterConfig {
-    href: ToOptions['to'];
-    routerOptions: Omit<NavigateOptions, keyof ToOptions>;
+    href: ToOptions['to'] | PersonHref | `mailto:${string}`;
+    routerOptions: Omit<NavigateOptions, keyof ToOptions | 'href'>;
   }
 }
 
@@ -78,9 +80,7 @@ export function AppRoot() {
     [router]
   );
   return (
-    <RouterProvider
-      navigate={(to, options) => router.navigate({...options, to})}
-      useHref={to => router.buildLocation({to}).href}>
+    <RouterProvider navigate={(href, options) => router.navigate({...options, href})}>
       <Provider locale="en-GB">
         <Outlet />
         <ToastContainer placement="bottom" />
@@ -244,11 +244,10 @@ function NavigationOverlay({pathname, selectedRoute}: {pathname: string; selecte
         <Popover aria-label="Navigation" placement="bottom start" hideArrow>
           {/* Choosing a section closes the overlay, even when it's the page already open. */}
           <RouterProvider
-            navigate={(to, options) => {
+            navigate={(href, options) => {
               setIsOpen(false);
-              router.navigate({...options, to});
-            }}
-            useHref={to => router.buildLocation({to}).href}>
+              void router.navigate({...options, href});
+            }}>
             <MainNav selectedRoute={selectedRoute} />
           </RouterProvider>
         </Popover>

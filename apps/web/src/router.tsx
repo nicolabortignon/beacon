@@ -13,6 +13,8 @@ import {RouteError} from './routes/error';
 import {HomePage} from './routes/home';
 import {InvitePage} from './routes/invite';
 import {NotFoundPage} from './routes/not-found';
+import {PeoplePage} from './routes/people';
+import {PersonPage, profileQuery} from './routes/person';
 import {SetupPage} from './routes/setup';
 import {SignInPage} from './routes/sign-in';
 
@@ -80,13 +82,22 @@ const chatRoute = createRoute({
 const peopleRoute = createRoute({
   getParentRoute: () => shellRoute,
   path: 'people',
-  component: () => (
-    <ComingSoon
-      title="People"
-      heading="The people directory is on its way"
-      description="You'll be able to find anyone in your organisation here."
-    />
-  )
+  // The router merges what this returns over the raw parameters, so every key is set explicitly.
+  // (A search for "123" arrives as a number, since parameters are parsed as JSON.)
+  validateSearch: (search: Record<string, unknown>): {q?: string} => {
+    const q = search.q == null ? '' : String(search.q).trim();
+    return {q: q === '' ? undefined : q};
+  },
+  component: PeoplePage
+});
+
+const personRoute = createRoute({
+  getParentRoute: () => shellRoute,
+  path: 'people/$id',
+  // Loaded before the page shows, so its heading (the focus target) is there on arrival. Errors
+  // are left to the page, which explains them.
+  loader: ({context: {queryClient}, params: {id}}) => queryClient.prefetchQuery(profileQuery(id)),
+  component: PersonPage
 });
 
 const adminRoute = createRoute({
@@ -152,6 +163,7 @@ const routeTree = rootRoute.addChildren([
     groupsRoute,
     chatRoute,
     peopleRoute,
+    personRoute,
     adminRoute,
     unknownPageRoute
   ]),

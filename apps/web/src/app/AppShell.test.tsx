@@ -1,5 +1,6 @@
 import {act, screen, waitFor, within} from '@testing-library/react';
 import {describe, expect, it, vi} from 'vitest';
+import {problem} from '../test/mockApi';
 import {renderApp} from '../test/renderApp';
 
 const SECTIONS = ['Home', 'Groups', 'Chat', 'People', 'Admin'];
@@ -87,6 +88,20 @@ describe('AppShell', () => {
     const [logout] = api.calls('POST /api/v1/auth/logout');
     expect(logout?.headers.get('X-Beacon-Client')).toBe('web');
     expect(await screen.findByText('You’ve signed out.')).toBeDefined();
+  });
+
+  it('goes to the sign-in page, and back afterwards, when the session ends while in use', async () => {
+    const {user, api, router} = renderApp('/groups');
+    await screen.findByRole('heading', {name: 'Groups are on their way'});
+    // Revoked from another device: every request is now refused.
+    api.setUser(null);
+    api.on('GET /api/v1/users', () => problem(401, 'unauthorized'));
+
+    const nav = screen.getByRole('navigation', {name: 'Main'});
+    await user.click(within(nav).getByRole('link', {name: 'People'}));
+
+    expect(await screen.findByRole('heading', {level: 1, name: 'Sign in'})).toBeDefined();
+    expect(router.state.location.search).toEqual({redirect: '/people'});
   });
 
   it("speaks British English whatever the browser's language", async () => {
