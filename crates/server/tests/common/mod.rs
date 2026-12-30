@@ -1,6 +1,8 @@
 //! Helpers shared by the integration tests.
 #![allow(dead_code)] // Each test binary uses a different subset.
 
+pub mod accounts;
+
 use axum::Router;
 use axum::body::{Body, Bytes, to_bytes};
 use axum::http::{Request, Response};
@@ -28,10 +30,10 @@ pub async fn body_json(response: Response<Body>) -> serde_json::Value {
     serde_json::from_slice(&body_bytes(response).await).expect("the body is JSON")
 }
 
-/// Counts, per level, the events logged on the current thread from now on, with the default
-/// `info` filter. One global subscriber is installed on first use: subscribers set per thread
-/// can miss events when tests run in parallel, because tracing caches callsite interest globally.
-pub fn record_log_levels() -> LogLevels {
+/// Installs, on first use, one global subscriber with the default `info` filter that records
+/// what is logged on each thread. Subscribers set per thread can miss events when tests run in
+/// parallel, because tracing caches callsite interest globally.
+fn install_recorder() {
     static INSTALL: std::sync::Once = std::sync::Once::new();
     INSTALL.call_once(|| {
         use tracing_subscriber::layer::SubscriberExt;
@@ -39,9 +41,14 @@ pub fn record_log_levels() -> LogLevels {
 
         tracing_subscriber::registry()
             .with(tracing_subscriber::EnvFilter::new("info"))
-            .with(ThreadLevels)
+            .with(ThreadRecorder)
             .init();
     });
+}
+
+/// Counts, per level, the events logged on the current thread from now on.
+pub fn record_log_levels() -> LogLevels {
+    install_recorder();
     LEVELS.with_borrow_mut(Vec::clear);
     LogLevels
 }
@@ -55,14 +62,68 @@ impl LogLevels {
     }
 }
 
-thread_local! {
-    static LEVELS: std::cell::RefCell<Vec<tracing::Level>> = const { std::cell::RefCell::new(Vec::new()) };
+/// Records the text of everything logged on the current thread from now on: each event's and
+/// each new span's fields, one line per event or span.
+pub fn record_logs() -> LogText {
+    install_recorder();
+    LINES.with_borrow_mut(Vec::clear);
+    LogText
 }
 
-struct ThreadLevels;
+pub struct LogText;
 
-impl<S: tracing::Subscriber> tracing_subscriber::Layer<S> for ThreadLevels {
+impl LogText {
+    pub fn lines(&self) -> Vec<String> {
+        LINES.with_borrow(Clone::clone)
+    }
+
+    pub fn contains(&self, needle: &str) -> bool {
+        LINES.with_borrow(|lines| lines.iter().any(|line| line.contains(needle)))
+    }
+
+    pub fn count(&self, needle: &str) -> usize {
+        LINES.with_borrow(|lines| lines.iter().filter(|line| line.contains(needle)).count())
+    }
+}
+
+thread_local! {
+    static LEVELS: std::cell::RefCell<Vec<tracing::Level>> = const { std::cell::RefCell::new(Vec::new()) };
+    static LINES: std::cell::RefCell<Vec<String>> = const { std::cell::RefCell::new(Vec::new()) };
+}
+
+struct ThreadRecorder;
+
+impl<S: tracing::Subscriber> tracing_subscriber::Layer<S> for ThreadRecorder {
     fn on_event(&self, event: &tracing::Event<'_>, _: tracing_subscriber::layer::Context<'_, S>) {
         LEVELS.with_borrow_mut(|levels| levels.push(*event.metadata().level()));
+        let mut line = FieldText::default();
+        event.record(&mut line);
+        LINES.with_borrow_mut(|lines| lines.push(line.0));
+    }
+
+    fn on_new_span(
+        &self,
+        attributes: &tracing::span::Attributes<'_>,
+        _: &tracing::span::Id,
+        _: tracing_subscriber::layer::Context<'_, S>,
+    ) {
+        let mut line = FieldText::default();
+        attributes.record(&mut line);
+        LINES.with_borrow_mut(|lines| lines.push(line.0));
+    }
+}
+
+#[derive(Default)]
+struct FieldText(String);
+
+impl tracing::field::Visit for FieldText {
+    fn record_debug(&mut self, field: &tracing::field::Field, value: &dyn std::fmt::Debug) {
+        use std::fmt::Write;
+        let _ = write!(self.0, "{}={:?} ", field.name(), value);
+    }
+
+    fn record_str(&mut self, field: &tracing::field::Field, value: &str) {
+        use std::fmt::Write;
+        let _ = write!(self.0, "{}={} ", field.name(), value);
     }
 }

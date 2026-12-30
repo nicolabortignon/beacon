@@ -1,13 +1,18 @@
 //! Beacon's server: the HTTP API, database access and web app hosting behind the
 //! `beacon-server` binary.
 
+pub mod audit;
+pub mod auth;
 pub mod config;
 pub mod db;
 pub mod healthcheck;
 pub mod http;
 pub mod openapi;
 mod server;
+pub mod setup;
 mod state;
+pub mod users;
+mod validate;
 
 pub use http::app;
 pub use server::{run, serve};

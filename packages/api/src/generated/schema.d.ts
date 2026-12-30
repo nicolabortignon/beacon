@@ -45,10 +45,93 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/setup": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Setup status
+         * @description Whether the organisation still has to be set up, and its name once it has.
+         */
+        get: operations["getSetupStatus"];
+        put?: never;
+        /**
+         * Complete setup
+         * @description Names the organisation and creates its owner, who is signed in straight away: web clients
+         *     get the session cookie, mobile clients a token. Needs the one-time setup token from the
+         *     server log. Limited to 5 attempts a minute per IP address and per email.
+         */
+        post: operations["completeSetup"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
 }
 export type webhooks = Record<string, never>;
 export interface components {
     schemas: {
+        /**
+         * @description The kinds of problems clients handle, as the `code` member of a problem.
+         * @enum {string}
+         */
+        ApiErrorCode: "unauthorized" | "invalid_credentials" | "setup_required" | "setup_completed" | "invalid_setup_token" | "invite_invalid" | "invite_expired" | "weak_password" | "email_taken" | "forbidden" | "not_found" | "rate_limited" | "validation_failed";
+        /** @description An RFC 9457 problem details response. */
+        ApiProblem: {
+            /** @description What went wrong, for programs. */
+            code?: components["schemas"]["ApiErrorCode"];
+            /** @description What went wrong in this case, for people. */
+            detail?: string;
+            /** @description Which fields were rejected and why (with `validation_failed` and `weak_password`). */
+            errors?: components["schemas"]["FieldError"][];
+            /**
+             * Format: int32
+             * @description The HTTP status code.
+             * @example 401
+             */
+            status: number;
+            /**
+             * @description Short summary of the kind of problem.
+             * @example Unauthorized
+             */
+            title: string;
+            /**
+             * @description URI identifying the kind of problem: `about:blank`, since `code` names the kind.
+             * @example about:blank
+             */
+            type: string;
+        };
+        /**
+         * @description Signed in: the account and, for mobile clients, the session token. Web clients get an
+         *     HttpOnly `beacon_session` cookie instead.
+         */
+        AuthResponse: {
+            /** @description The bearer token, for mobile clients only. */
+            token?: string;
+            user: components["schemas"]["User"];
+        };
+        /**
+         * @description The kind of app a session belongs to.
+         * @enum {string}
+         */
+        ClientKind: "web" | "mobile";
+        /** @description One rejected field of a request. */
+        FieldError: {
+            /**
+             * @description The field, as a dotted path in the request (`owner.email`), or the query parameter.
+             * @example displayName
+             */
+            field: string;
+            /**
+             * @description Why it was rejected.
+             * @example Enter a name of up to 100 characters.
+             */
+            message: string;
+        };
         /** @description The server is up. */
         Health: {
             /**
@@ -85,11 +168,81 @@ export interface components {
             /** @enum {string} */
             status: "unavailable";
         };
+        /**
+         * @description An organisation-wide role.
+         * @enum {string}
+         */
+        OrgRole: "owner" | "admin" | "member";
         /** @description The server can serve requests. */
         Ready: {
             /** @enum {string} */
             status: "ready";
         };
+        /** @description The organisation's first owner. */
+        SetupOwner: {
+            /** @example Ada Lovelace */
+            displayName: string;
+            /** @example ada@example.com */
+            email: string;
+            /**
+             * Format: password
+             * @description At least 12 characters, not the email address, not a common password.
+             */
+            password: string;
+        };
+        /** @description First-run setup: the organisation and its owner. */
+        SetupRequest: {
+            client: components["schemas"]["ClientKind"];
+            /** @example Example Ltd */
+            orgName: string;
+            owner: components["schemas"]["SetupOwner"];
+            /**
+             * @description The one-time setup token from the server log (or `beacon-server setup-token`).
+             * @example 7K3M-Q9TX-B2WD-E4HN-R8CJ-Z5FP
+             */
+            setupToken: string;
+        };
+        /** @description Whether this Beacon still needs first-run setup. */
+        SetupStatus: {
+            needsSetup: boolean;
+            /**
+             * @description The organisation's name, once set up.
+             * @example Example Ltd
+             */
+            orgName: string | null;
+        };
+        /** @description A person in the organisation. */
+        User: {
+            bio: string | null;
+            /** Format: date-time */
+            createdAt: string;
+            /** @example Engines */
+            department: string | null;
+            /** @example Ada Lovelace */
+            displayName: string;
+            /** @example ada@example.com */
+            email: string;
+            /** Format: uuid */
+            id: string;
+            /** @example Analyst */
+            jobTitle: string | null;
+            /** @example London */
+            location: string | null;
+            orgRole: components["schemas"]["OrgRole"];
+            /** @example she/her */
+            pronouns: string | null;
+            status: components["schemas"]["UserStatus"];
+            /**
+             * @description IANA time zone name.
+             * @example Europe/London
+             */
+            timeZone: string | null;
+        };
+        /**
+         * @description Whether an account can be used.
+         * @enum {string}
+         */
+        UserStatus: "active" | "deactivated";
     };
     responses: never;
     parameters: never;
@@ -144,6 +297,95 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["NotReady"];
+                };
+            };
+        };
+    };
+    getSetupStatus: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Setup status. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SetupStatus"];
+                };
+            };
+            /** @description No database yet. */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ApiProblem"];
+                };
+            };
+        };
+    };
+    completeSetup: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["SetupRequest"];
+            };
+        };
+        responses: {
+            /** @description Set up; the owner is signed in. */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AuthResponse"];
+                };
+            };
+            /** @description `invalid_setup_token`. */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ApiProblem"];
+                };
+            };
+            /** @description `setup_completed`. */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ApiProblem"];
+                };
+            };
+            /** @description `validation_failed` or `weak_password`. */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ApiProblem"];
+                };
+            };
+            /** @description `rate_limited`. */
+            429: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ApiProblem"];
                 };
             };
         };
