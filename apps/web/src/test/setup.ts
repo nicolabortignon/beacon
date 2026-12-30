@@ -1,0 +1,33 @@
+import {cleanup} from '@testing-library/react';
+import {afterEach, beforeEach, vi} from 'vitest';
+
+beforeEach(() => {
+  // No test may reach a real server (something could be listening on localhost). Tests that need
+  // API responses stub fetch themselves; vitest restores globals after each test.
+  vi.stubGlobal(
+    'fetch',
+    vi.fn(async () => {
+      throw new TypeError('Network access is disabled in tests. Stub fetch in the test.');
+    })
+  );
+  // Browser APIs that jsdom lacks: React Aria collections (e.g. S2 menus) watch a load-more
+  // sentinel, and the router scrolls the window after navigating.
+  vi.stubGlobal(
+    'IntersectionObserver',
+    class {
+      observe() {}
+      unobserve() {}
+      disconnect() {}
+      takeRecords() {
+        return [];
+      }
+    }
+  );
+  vi.stubGlobal('scrollTo', () => {});
+});
+
+// Testing Library only auto-cleans when the test runner exposes globals; Beacon's tests import
+// from 'vitest' explicitly, so unmount rendered trees here.
+afterEach(() => {
+  cleanup();
+});
