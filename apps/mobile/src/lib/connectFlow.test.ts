@@ -58,6 +58,18 @@ describe('connectToServer', () => {
     expect(d.save).not.toHaveBeenCalled();
   });
 
+  it('reports an attempt abandoned while the address was being saved as stale, so the screen does not continue', async () => {
+    let current = true;
+    const d = deps({
+      save: vi.fn(async () => {
+        current = false; // the user left the screen while the address was being stored
+      }),
+      isCurrent: () => current,
+    });
+    expect(await connectToServer('beacon.example.com', d)).toEqual({ kind: 'stale' });
+    expect(d.save).toHaveBeenCalledTimes(1);
+  });
+
   it('does not report errors for an abandoned attempt', async () => {
     const d = deps({
       check: vi.fn(async (): Promise<ServerCheckResult> => ({ ok: false, error: { kind: 'timeout' } })),
