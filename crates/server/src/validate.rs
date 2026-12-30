@@ -10,13 +10,23 @@ pub const MAX_PRONOUNS: usize = 40;
 
 const INVALID_EMAIL: &str = "Enter a valid email address, such as name@example.com.";
 
-/// A required single line of text, such as a name: trimmed, 1 to `max` characters, without
-/// control characters.
+/// A required name (a person's or the organisation's): trimmed, 1 to `max` characters, without
+/// control characters, and without invisible or text-direction formatting characters, which
+/// could make one name look like another's.
 pub fn required_line(value: &str, max: usize) -> Result<String, String> {
+    if value.chars().any(is_invisible_formatting) {
+        return Err("Remove invisible formatting characters.".to_owned());
+    }
     match optional_line(value, max)? {
         Some(line) => Ok(line),
         None => Err("This can't be empty.".to_owned()),
     }
+}
+
+/// Zero-width characters and marks (U+200B–U+200F), bidirectional embeddings and overrides
+/// (U+202A–U+202E), bidirectional isolates (U+2066–U+2069) and the byte order mark (U+FEFF).
+fn is_invisible_formatting(c: char) -> bool {
+    matches!(c, '\u{200B}'..='\u{200F}' | '\u{202A}'..='\u{202E}' | '\u{2066}'..='\u{2069}' | '\u{FEFF}')
 }
 
 /// An optional single line of text: trimmed; empty means none.
@@ -109,6 +119,25 @@ mod tests {
             Err("Use at most 100 characters.".to_owned())
         );
         assert!(required_line(&"é".repeat(100), MAX_LINE).is_ok());
+    }
+
+    #[test]
+    fn names_reject_invisible_and_direction_formatting() {
+        for c in [
+            '\u{200B}', '\u{200C}', '\u{200D}', '\u{200E}', '\u{200F}', '\u{202A}', '\u{202E}',
+            '\u{2066}', '\u{2069}', '\u{FEFF}',
+        ] {
+            let name = format!("Ada{c}Lovelace");
+            assert_eq!(
+                required_line(&name, MAX_LINE),
+                Err("Remove invisible formatting characters.".to_owned()),
+                "U+{:04X}",
+                u32::from(c)
+            );
+        }
+        for name in ["Zoë Ångström", "李小龍", "محمد", "Ada Lovelace-King"] {
+            assert!(required_line(name, MAX_LINE).is_ok(), "{name}");
+        }
     }
 
     #[test]

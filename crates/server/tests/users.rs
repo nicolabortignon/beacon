@@ -158,6 +158,7 @@ async fn profile_updates_are_validated(db: PgPool) {
     let cases = [
         (json!({"displayName": ""}), "displayName"),
         (json!({"displayName": null}), "displayName"),
+        (json!({"displayName": "Olive\u{202E}renwO"}), "displayName"),
         (json!({"jobTitle": "x".repeat(101)}), "jobTitle"),
         (json!({"location": "two\nlines"}), "location"),
         (json!({"pronouns": "x".repeat(41)}), "pronouns"),
