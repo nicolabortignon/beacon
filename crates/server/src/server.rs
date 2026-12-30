@@ -14,7 +14,8 @@ use crate::{AppState, VERSION, app, db, setup};
 /// HTTP, then lets in-flight requests finish before returning.
 pub async fn run(config: Config) -> anyhow::Result<()> {
     let state = AppState::new(config.git_sha.clone(), config.web_dir.clone())
-        .with_public_url(config.public_url.clone());
+        .with_public_url(config.public_url.clone())
+        .with_trusted_proxies(config.trusted_proxies.clone());
     let index = state.web_dir().join("index.html");
     if !index.is_file() {
         tracing::warn!(

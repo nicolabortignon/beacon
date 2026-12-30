@@ -17,7 +17,7 @@ use uuid::Uuid;
 
 use crate::audit::{self, Action};
 use crate::auth::password;
-use crate::auth::rate_limit::Limit;
+use crate::auth::rate_limit::{self, Limit};
 use crate::auth::session::{self, AuthResponse, AuthSession, ClientKind};
 use crate::auth::token::{self, Token, TokenHash};
 use crate::http::{ApiError, ApiJson, Db, FieldError, Problem, RequestMeta};
@@ -470,7 +470,7 @@ pub(crate) async fn accept(
     ApiJson(request): ApiJson<AcceptInviteRequest>,
 ) -> Result<Response, ApiError> {
     let hash = token::hash_token(&token);
-    let mut keys: Vec<String> = meta.ip.map(|ip| format!("ip:{ip}")).into_iter().collect();
+    let mut keys: Vec<String> = meta.ip.map(rate_limit::ip_key).into_iter().collect();
     if let Some(hash) = hash {
         keys.push(format!("invite:{}", hex(&hash[..8])));
     }

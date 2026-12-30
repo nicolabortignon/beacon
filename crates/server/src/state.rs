@@ -9,7 +9,7 @@ use time::format_description::well_known::Rfc3339;
 
 use crate::auth::password::Passwords;
 use crate::auth::rate_limit::RateLimiter;
-use crate::config::PublicUrl;
+use crate::config::{PublicUrl, TrustedProxies};
 
 /// Shared application state. Clones are cheap and share the same data.
 #[derive(Clone, Debug)]
@@ -24,6 +24,7 @@ struct Inner {
     web_dir: PathBuf,
     db: OnceLock<PgPool>,
     public_url: Option<PublicUrl>,
+    trusted_proxies: TrustedProxies,
     passwords: Passwords,
     rate_limiter: RateLimiter,
 }
@@ -45,6 +46,7 @@ impl AppState {
                 web_dir: web_dir.into(),
                 db: OnceLock::new(),
                 public_url: None,
+                trusted_proxies: TrustedProxies::default(),
                 passwords: Passwords::default(),
                 rate_limiter: RateLimiter::default(),
             }),
@@ -82,6 +84,20 @@ impl AppState {
     /// The database pool, once connected and migrated.
     pub fn db(&self) -> Option<&PgPool> {
         self.inner.db.get()
+    }
+
+    /// Sets the reverse proxies whose forwarding headers are believed
+    /// (`BEACON_TRUSTED_PROXIES`). Call before sharing the state.
+    pub fn with_trusted_proxies(mut self, trusted_proxies: TrustedProxies) -> Self {
+        Arc::get_mut(&mut self.inner)
+            .expect("trusted proxies are set before the state is shared")
+            .trusted_proxies = trusted_proxies;
+        self
+    }
+
+    /// The reverse proxies whose forwarding headers are believed.
+    pub fn trusted_proxies(&self) -> &TrustedProxies {
+        &self.inner.trusted_proxies
     }
 
     /// Where people reach Beacon, if configured.

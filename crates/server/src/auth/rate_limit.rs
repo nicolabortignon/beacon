@@ -3,6 +3,7 @@
 //! sliding one-minute window. Limits are per server process, which is fine for one replica.
 
 use std::collections::{HashMap, VecDeque};
+use std::net::{IpAddr, Ipv6Addr};
 use std::sync::Mutex;
 use std::time::{Duration, Instant};
 
@@ -29,6 +30,18 @@ impl Limit {
         match self {
             Self::Login | Self::InviteAccept => 10,
             Self::Setup => 5,
+        }
+    }
+}
+
+/// The key that limits a client address. IPv6 clients are grouped by /64, the block a single
+/// network is usually given, so hopping between one's own addresses doesn't reset the count.
+pub fn ip_key(ip: IpAddr) -> String {
+    match ip.to_canonical() {
+        IpAddr::V4(ip) => format!("ip:{ip}"),
+        IpAddr::V6(ip) => {
+            let network = Ipv6Addr::from(u128::from(ip) & !(u128::MAX >> 64));
+            format!("ip:{network}/64")
         }
     }
 }
@@ -106,6 +119,20 @@ mod tests {
 
     fn keys(keys: &[&str]) -> Vec<String> {
         keys.iter().map(|key| (*key).to_owned()).collect()
+    }
+
+    #[test]
+    fn ipv6_clients_are_limited_per_64() {
+        let key = |ip: &str| ip_key(ip.parse().unwrap());
+
+        assert_eq!(key("192.0.2.1"), "ip:192.0.2.1");
+        assert_eq!(key("::ffff:192.0.2.1"), "ip:192.0.2.1");
+        assert_eq!(key("2001:db8:1:2:aaaa::1"), "ip:2001:db8:1:2::/64");
+        assert_eq!(
+            key("2001:db8:1:2:bbbb:cccc:dddd:eeee"),
+            key("2001:db8:1:2::9")
+        );
+        assert_ne!(key("2001:db8:1:2::1"), key("2001:db8:1:3::1"));
     }
 
     #[test]

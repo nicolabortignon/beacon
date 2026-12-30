@@ -9,7 +9,7 @@ use serde_json::json;
 use utoipa::ToSchema;
 use uuid::Uuid;
 
-use super::rate_limit::Limit;
+use super::rate_limit::{self, Limit};
 use super::session::{self, AuthResponse, AuthSession, ClientKind, Credential, Session};
 use crate::AppState;
 use crate::audit::{self, Action};
@@ -84,7 +84,7 @@ pub(crate) async fn login(
 ) -> Result<Response, ApiError> {
     let email = request.email.trim();
     let mut keys = vec![format!("email:{}", email.to_lowercase())];
-    keys.extend(meta.ip.map(|ip| format!("ip:{ip}")));
+    keys.extend(meta.ip.map(rate_limit::ip_key));
     state.rate_limiter().check(Limit::Login, &keys)?;
 
     let set_up: bool = sqlx::query_scalar("select setup_completed_at is not null from instance")

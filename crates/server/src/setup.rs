@@ -17,7 +17,7 @@ use utoipa::ToSchema;
 
 use crate::audit::{self, Action};
 use crate::auth::password;
-use crate::auth::rate_limit::Limit;
+use crate::auth::rate_limit::{self, Limit};
 use crate::auth::session::{self, AuthResponse, ClientKind};
 use crate::auth::token::{self, SetupToken};
 use crate::http::{ApiError, ApiJson, Db, FieldError, Problem, RequestMeta};
@@ -123,7 +123,7 @@ pub(crate) async fn complete(
         "email:{}",
         request.owner.email.trim().to_lowercase()
     )];
-    keys.extend(meta.ip.map(|ip| format!("ip:{ip}")));
+    keys.extend(meta.ip.map(rate_limit::ip_key));
     state.rate_limiter().check(Limit::Setup, &keys)?;
 
     let instance = sqlx::query_as::<_, InstanceRow>(

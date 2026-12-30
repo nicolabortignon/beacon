@@ -12,6 +12,7 @@ use sqlx::PgPool;
 
 use super::problem::{ApiError, FieldError};
 use crate::AppState;
+use crate::config::TrustedProxies;
 
 /// Longest `User-Agent` kept with a session.
 const MAX_USER_AGENT_LEN: usize = 512;
@@ -127,8 +128,8 @@ impl<T: DeserializeOwned, S: Send + Sync> FromRequestParts<S> for ApiQuery<T> {
 pub struct RequestMeta {
     pub ip: Option<IpAddr>,
     pub user_agent: Option<String>,
-    /// Whether the client connected over HTTPS: `BEACON_PUBLIC_URL` is https, or the reverse
-    /// proxy said so with `X-Forwarded-Proto`.
+    /// Whether the client connected over HTTPS: `BEACON_PUBLIC_URL` is https, or a trusted
+    /// reverse proxy said so with `X-Forwarded-Proto`.
     pub https: bool,
     /// The origin people reach Beacon at, for links: `BEACON_PUBLIC_URL`, else the request's
     /// own origin.
@@ -142,14 +143,16 @@ impl RequestMeta {
             .extensions
             .get::<ConnectInfo<SocketAddr>>()
             .map(|ConnectInfo(address)| address.ip());
-        let forwarded_https =
-            forwarded_proto(headers).is_some_and(|proto| proto.eq_ignore_ascii_case("https"));
+        let trusted = state.trusted_proxies();
+        // Only a trusted proxy may say the client used HTTPS.
+        let forwarded_https = peer.is_some_and(|peer| trusted.contains(peer))
+            && forwarded_proto(headers).is_some_and(|proto| proto.eq_ignore_ascii_case("https"));
         let public_url = state.public_url();
         let origin = public_url
             .map(|url| url.origin().to_owned())
             .or_else(|| crate::auth::csrf::request_origin(parts, forwarded_https));
         Self {
-            ip: client_ip(peer, headers),
+            ip: client_ip(peer, headers, trusted),
             user_agent: headers
                 .get(header::USER_AGENT)
                 .and_then(|value| value.to_str().ok())
@@ -187,30 +190,47 @@ fn forwarded_proto(headers: &HeaderMap) -> Option<&str> {
         .map(str::trim)
 }
 
-/// The client's address. A peer on a loopback or private network is taken to be a reverse
-/// proxy, and the address it appended to `X-Forwarded-For` (the last one) is used instead.
-/// Public peers are clients themselves: their `X-Forwarded-For` could be forged and is ignored.
-pub(crate) fn client_ip(peer: Option<IpAddr>, headers: &HeaderMap) -> Option<IpAddr> {
-    let peer = peer.map(|ip| ip.to_canonical())?;
-    if !is_proxy_network(peer) {
+/// The client's address. `X-Forwarded-For` is believed only when the connection comes from a
+/// trusted proxy (`BEACON_TRUSTED_PROXIES`): walking it from the nearest hop outward, trusted
+/// proxies are skipped and the first other address is the client. Anyone else could forge the
+/// header, so otherwise the connecting address is the client.
+pub(crate) fn client_ip(
+    peer: Option<IpAddr>,
+    headers: &HeaderMap,
+    trusted: &TrustedProxies,
+) -> Option<IpAddr> {
+    let peer = peer?.to_canonical();
+    if !trusted.contains(peer) {
         return Some(peer);
     }
-    let forwarded = headers
+    let hops: Vec<&str> = headers
         .get_all("x-forwarded-for")
         .iter()
         .filter_map(|value| value.to_str().ok())
         .flat_map(|value| value.split(','))
-        .last()
-        .and_then(|last| last.trim().parse::<IpAddr>().ok());
-    Some(forwarded.map_or(peer, |ip| ip.to_canonical()))
+        .map(str::trim)
+        .collect();
+    let mut client = peer;
+    for hop in hops.iter().rev() {
+        // Past an unreadable entry nothing can be trusted: keep the last good hop.
+        let Some(ip) = parse_hop(hop) else {
+            break;
+        };
+        client = ip;
+        if !trusted.contains(ip) {
+            break;
+        }
+    }
+    Some(client)
 }
 
-/// Loopback, private and link-local networks, where a reverse proxy in front of Beacon lives.
-fn is_proxy_network(ip: IpAddr) -> bool {
-    match ip {
-        IpAddr::V4(ip) => ip.is_loopback() || ip.is_private() || ip.is_link_local(),
-        IpAddr::V6(ip) => ip.is_loopback() || ip.is_unique_local() || ip.is_unicast_link_local(),
-    }
+/// An `X-Forwarded-For` entry: an address, possibly with a port (`198.51.100.7:51234`,
+/// `[2001:db8::1]:443`).
+fn parse_hop(hop: &str) -> Option<IpAddr> {
+    hop.parse::<IpAddr>()
+        .or_else(|_| hop.parse::<SocketAddr>().map(|address| address.ip()))
+        .ok()
+        .map(|ip| ip.to_canonical())
 }
 
 #[cfg(test)]
@@ -231,53 +251,148 @@ mod tests {
         Some(text.parse().unwrap())
     }
 
+    fn trusting(proxies: &str) -> TrustedProxies {
+        proxies.parse().unwrap()
+    }
+
     #[test]
-    fn public_peers_are_the_client() {
-        let headers = forwarded_for(&["203.0.113.9"]);
+    fn without_trusted_proxies_the_peer_is_the_client_whatever_it_claims() {
+        let forged = forwarded_for(&["8.8.8.8"]);
+        let nobody = TrustedProxies::default();
 
         assert_eq!(
-            client_ip(ip("198.51.100.20"), &headers),
+            client_ip(ip("192.168.1.50"), &forged, &nobody),
+            ip("192.168.1.50")
+        );
+        assert_eq!(
+            client_ip(ip("127.0.0.1"), &forged, &nobody),
+            ip("127.0.0.1")
+        );
+        assert_eq!(
+            client_ip(ip("198.51.100.20"), &forged, &nobody),
             ip("198.51.100.20")
         );
     }
 
     #[test]
-    fn a_local_proxy_reports_the_client_it_appended() {
-        let headers = forwarded_for(&["203.0.113.9, 198.51.100.20"]);
+    fn untrusted_peers_are_the_client_even_with_proxies_configured() {
+        let forged = forwarded_for(&["8.8.8.8"]);
 
-        assert_eq!(client_ip(ip("127.0.0.1"), &headers), ip("198.51.100.20"));
-        assert_eq!(client_ip(ip("172.18.0.3"), &headers), ip("198.51.100.20"));
-        assert_eq!(client_ip(ip("::1"), &headers), ip("198.51.100.20"));
-    }
-
-    #[test]
-    fn the_last_of_several_headers_counts() {
-        let headers = forwarded_for(&["203.0.113.9", "192.168.1.50"]);
-
-        assert_eq!(client_ip(ip("10.0.0.2"), &headers), ip("192.168.1.50"));
-    }
-
-    #[test]
-    fn local_peers_without_a_usable_header_are_the_client() {
         assert_eq!(
-            client_ip(ip("192.168.1.50"), &HeaderMap::new()),
+            client_ip(ip("192.168.1.50"), &forged, &trusting("172.18.0.0/16")),
             ip("192.168.1.50")
         );
-        let garbage = forwarded_for(&["not an address"]);
-        assert_eq!(client_ip(ip("192.168.1.50"), &garbage), ip("192.168.1.50"));
+    }
+
+    #[test]
+    fn a_trusted_proxy_reports_the_client_it_appended() {
+        let headers = forwarded_for(&["8.8.8.8, 198.51.100.20"]);
+        let proxies = trusting("172.18.0.0/16, ::1");
+
+        assert_eq!(
+            client_ip(ip("172.18.0.3"), &headers, &proxies),
+            ip("198.51.100.20")
+        );
+        assert_eq!(
+            client_ip(ip("::1"), &headers, &proxies),
+            ip("198.51.100.20")
+        );
+    }
+
+    #[test]
+    fn trusted_hops_are_skipped_across_headers() {
+        let headers = forwarded_for(&["8.8.8.8, 198.51.100.20, 10.0.0.7", "10.0.0.5"]);
+
+        assert_eq!(
+            client_ip(ip("10.0.0.2"), &headers, &trusting("10.0.0.0/8")),
+            ip("198.51.100.20")
+        );
+    }
+
+    #[test]
+    fn when_every_hop_is_trusted_the_first_is_the_client() {
+        let headers = forwarded_for(&["10.1.2.3, 10.0.0.7"]);
+
+        assert_eq!(
+            client_ip(ip("10.0.0.2"), &headers, &trusting("10.0.0.0/8")),
+            ip("10.1.2.3")
+        );
+    }
+
+    #[test]
+    fn unreadable_entries_stop_the_walk() {
+        let proxies = trusting("10.0.0.0/8");
+        let garbage_last = forwarded_for(&["198.51.100.20, not an address"]);
+        let garbage_first = forwarded_for(&["not an address, 198.51.100.20"]);
+
+        assert_eq!(
+            client_ip(ip("10.0.0.2"), &garbage_last, &proxies),
+            ip("10.0.0.2")
+        );
+        assert_eq!(
+            client_ip(ip("10.0.0.2"), &garbage_first, &proxies),
+            ip("198.51.100.20")
+        );
+        assert_eq!(
+            client_ip(ip("10.0.0.2"), &HeaderMap::new(), &proxies),
+            ip("10.0.0.2")
+        );
+    }
+
+    #[test]
+    fn forwarded_ports_are_dropped() {
+        let proxies = trusting("10.0.0.0/8");
+
+        let v4 = forwarded_for(&["198.51.100.20:51234"]);
+        let v6 = forwarded_for(&["[2001:db8::1]:443"]);
+        assert_eq!(
+            client_ip(ip("10.0.0.2"), &v4, &proxies),
+            ip("198.51.100.20")
+        );
+        assert_eq!(client_ip(ip("10.0.0.2"), &v6, &proxies), ip("2001:db8::1"));
     }
 
     #[test]
     fn ipv4_mapped_addresses_are_shown_as_ipv4() {
+        let nobody = TrustedProxies::default();
+
         assert_eq!(
-            client_ip(ip("::ffff:198.51.100.20"), &HeaderMap::new()),
+            client_ip(ip("::ffff:198.51.100.20"), &HeaderMap::new(), &nobody),
             ip("198.51.100.20")
         );
     }
 
     #[test]
     fn no_peer_means_no_address() {
-        assert_eq!(client_ip(None, &forwarded_for(&["203.0.113.9"])), None);
+        let headers = forwarded_for(&["203.0.113.9"]);
+
+        assert_eq!(client_ip(None, &headers, &trusting("0.0.0.0/0")), None);
+    }
+
+    fn meta(peer: &str, proto: &str, state: &AppState) -> RequestMeta {
+        let mut request = axum::http::Request::get("/api/v1/auth/session")
+            .header("host", "beacon.test")
+            .header("x-forwarded-proto", proto)
+            .body(())
+            .unwrap();
+        request
+            .extensions_mut()
+            .insert(ConnectInfo(SocketAddr::new(peer.parse().unwrap(), 40_000)));
+        RequestMeta::from_parts(&request.into_parts().0, state)
+    }
+
+    #[test]
+    fn only_trusted_proxies_say_the_client_used_https() {
+        let state = AppState::for_tests().with_trusted_proxies(trusting("127.0.0.1"));
+
+        assert!(meta("127.0.0.1", "https", &state).https);
+        assert!(!meta("127.0.0.1", "http", &state).https);
+        assert!(
+            !meta("192.168.1.50", "https", &state).https,
+            "untrusted peer"
+        );
+        let origin = meta("127.0.0.1", "https", &state).origin;
+        assert_eq!(origin.as_deref(), Some("https://beacon.test"));
     }
 
     #[test]
