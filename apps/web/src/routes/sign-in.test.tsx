@@ -96,6 +96,24 @@ describe('sign-in page', () => {
     expect(queryClient.getQueryData(['invites'])).toBeUndefined();
   });
 
+  it("explains when the browser didn't keep the sign-in cookie", async () => {
+    // The login succeeds, but the session cookie never comes back (e.g. a Secure cookie over
+    // plain HTTP), so the server still sees nobody.
+    const {user, router} = renderApp('/sign-in', {
+      ...signedOut,
+      routes: {'POST /api/v1/auth/login': () => json({user: owner})}
+    });
+
+    await fillIn(user, 'maya@northwind.example', 'correct horse battery staple');
+    await user.click(screen.getByRole('button', {name: 'Sign in'}));
+
+    expect((await screen.findByRole('alert')).textContent).toContain(
+      'Your browser didn’t keep the sign-in. If you’re using http://, ask your admin to check ' +
+        'BEACON_PUBLIC_URL.'
+    );
+    expect(router.state.location.pathname).toBe('/sign-in');
+  });
+
   it('says only that the email or password is wrong, and keeps what was typed', async () => {
     const {user, router} = renderApp('/sign-in', {
       ...signedOut,

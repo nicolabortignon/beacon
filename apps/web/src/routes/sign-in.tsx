@@ -7,12 +7,20 @@ import {AuthLayout} from '../app/AuthLayout';
 import {accountsApi} from '../lib/accounts';
 import {errorMessage} from '../lib/errors';
 import {formatWait} from '../lib/format';
-import {problemOf} from '../lib/http';
-import {clearAccountData, setupStatusQuery} from '../lib/session';
+import {isUnauthorized, problemOf} from '../lib/http';
+import {clearAccountData, sessionQuery, setupStatusQuery} from '../lib/session';
 import {emailError, required} from '../lib/validation';
 
 /** One message for every wrong email or password, so it never reveals who has an account. */
 export const INVALID_CREDENTIALS_MESSAGE = 'Your email address or password is incorrect.';
+
+/**
+ * The sign-in worked but the browser didn't send the session cookie back. The server marks it
+ * Secure when BEACON_PUBLIC_URL is https, and browsers drop Secure cookies over plain HTTP.
+ */
+export const COOKIE_DROPPED_MESSAGE =
+  'Your browser didn’t keep the sign-in. If you’re using http://, ask your admin to check ' +
+  'BEACON_PUBLIC_URL.';
 
 function signInErrorMessage(error: unknown): string {
   const problem = problemOf(error);
@@ -37,9 +45,16 @@ export function SignInPage() {
   const signIn = useMutation({
     mutationFn: (request: LoginRequest) => accountsApi.login(request),
     onSuccess: async () => {
-      // The server set the session cookie: nothing cached for anyone before may show, and the
-      // app frame loads the new session on its way in.
+      // Nothing cached for anyone before may show. Then the new session is loaded before going
+      // on: if the browser dropped the cookie the server set, it would only bounce back here.
       clearAccountData(queryClient);
+      try {
+        await queryClient.fetchQuery(sessionQuery);
+      } catch (error) {
+        const message = isUnauthorized(error) ? COOKIE_DROPPED_MESSAGE : errorMessage(error);
+        setFailure(previous => ({id: (previous?.id ?? 0) + 1, message}));
+        return;
+      }
       await router.navigate({href: returnPath ?? '/', replace: true});
     },
     onError: error => {
