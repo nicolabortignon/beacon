@@ -5,8 +5,8 @@
 #
 # Every INTERVAL seconds (plus up to 15 s of jitter) it asks the repository for the latest
 # commit on BRANCH with `git ls-remote`. When the branch has moved since the commit it last
-# handled, it checks that commit out in /stack/src, builds beacon:<version>-<sha7> with the
-# NAS's Docker daemon, and deploys it with /stack/beaconctl (backup, health check, rollback).
+# handled, it checks that commit out in /stack/src, builds beacon-staging:<version>-<sha7> on
+# the NAS, and deploys it with /stack/beaconctl (backup, health check, rollback).
 #
 # - It acts only when the branch moves (state: /stack/updater/last-main). It doesn't compare
 #   the branch with the running commit, so a push from the Mac or a manual rollback isn't
@@ -15,9 +15,15 @@
 #   until the branch moves again, or until someone deletes that file.
 # - If the commit is already running (pushed from the Mac), or its image already exists, the
 #   build is skipped.
+# - Builds must not starve the NAS's other services. No build starts while MemAvailable is
+#   below MIN_AVAILABLE_MB (it waits for the next poll instead). Builds run in a dedicated
+#   BuildKit container capped at BUILD_MEMORY, one step at a time, with CARGO_BUILD_JOBS rustc
+#   jobs and LTO set to CARGO_LTO. If the cap is hit, the build fails; nothing else is affected.
 #
 # Environment (set in compose.yaml): REPO_SSH_URL, BRANCH (main), INTERVAL (60 seconds),
-# CARGO_BUILD_JOBS (2), DOCKER (docker), BUILD_CACHE_LIMIT (20gb; empty disables pruning).
+# CARGO_BUILD_JOBS (2), CARGO_LTO (off), BUILD_MEMORY (1536m; empty uses Docker's default
+# builder without a cap), MIN_AVAILABLE_MB (1536), BUILD_CACHE_LIMIT (10gb, for the dedicated
+# builder only), DOCKER (docker).
 set -uo pipefail
 
 STACK=/stack
@@ -30,7 +36,14 @@ REPO="${REPO_SSH_URL:-}"
 BRANCH="${BRANCH:-main}"
 INTERVAL="${INTERVAL:-60}"
 JOBS="${CARGO_BUILD_JOBS:-2}"
-BUILD_CACHE_LIMIT="${BUILD_CACHE_LIMIT-20gb}"
+LTO="${CARGO_LTO-off}"
+BUILD_MEMORY="${BUILD_MEMORY-1536m}"
+MIN_AVAILABLE_MB="${MIN_AVAILABLE_MB:-1536}"
+BUILD_CACHE_LIMIT="${BUILD_CACHE_LIMIT-10gb}"
+IMAGE_REPO="beacon-staging"
+BUILDER="beacon-staging-builder"
+# buildx keeps its builder list here, so the dedicated builder survives updater restarts.
+export BUILDX_CONFIG="${BUILDX_CONFIG:-$STATE/buildx}"
 export DOCKER="${DOCKER:-docker}"
 read -r -a DOCKER_CMD <<< "$DOCKER"
 
@@ -38,6 +51,8 @@ log() { printf '%s %s\n' "$(date -u +%Y-%m-%dT%H:%M:%SZ)" "$*"; }
 
 # Repeated states (up to date, waiting for a key...) are logged once, not on every poll.
 LAST_NOTE=""
+ANNOUNCED=""
+POSTPONED=""
 note() {
   if [ "$*" != "$LAST_NOTE" ]; then log "$*"; fi
   LAST_NOTE="$*"
@@ -106,8 +121,10 @@ running_commit() {
   curl -fsS --max-time 5 "http://127.0.0.1:$port/api/health" 2>/dev/null | jq -r '.commit // empty' 2>/dev/null || true
 }
 
-image_revision() {
-  "${DOCKER_CMD[@]}" image inspect --format '{{ index .Config.Labels "org.opencontainers.image.revision" }}' "$1" 2>/dev/null || true
+# built_image <sha>: an existing beacon-staging:<version>-<sha7> image of that commit, if any.
+built_image() {
+  "${DOCKER_CMD[@]}" image ls "$IMAGE_REPO" --filter "label=org.opencontainers.image.revision=$1" \
+    --format '{{.Tag}}' 2>/dev/null | grep -E -- "-${1:0:7}\$" | head -n 1 | sed "s|^|$IMAGE_REPO:|"
 }
 
 checkout() {  # <sha>
@@ -152,17 +169,58 @@ warn_stack_drift() {
   fi
 }
 
+mem_available_mb() { awk '/^MemAvailable:/ { printf "%d", $2 / 1024 }' /proc/meminfo 2>/dev/null; }
+
+to_bytes() {  # 1536m -> 1610612736
+  local number="${1%[kKmMgG]}" unit="${1##*[0-9]}"
+  [[ "$number" =~ ^[0-9]+$ ]] || return 1
+  case "$unit" in
+    "") echo "$number" ;;
+    k | K) echo $((number * 1024)) ;;
+    m | M) echo $((number * 1024 * 1024)) ;;
+    g | G) echo $((number * 1024 * 1024 * 1024)) ;;
+    *) return 1 ;;
+  esac
+}
+
+# The dedicated BuildKit container: memory capped (no swap), one build step at a time. Its cache
+# lives in a Docker volume, kept when the container is recreated for a new limit.
+ensure_builder() {
+  local want have
+  want="$(to_bytes "$BUILD_MEMORY")" || { log "BUILD_MEMORY must look like 1536m or 2g, not '$BUILD_MEMORY'"; return 1; }
+  have="$("${DOCKER_CMD[@]}" inspect --format '{{.HostConfig.Memory}}' "buildx_buildkit_${BUILDER}0" 2>/dev/null || true)"
+  if [ "$have" = "$want" ] && "${DOCKER_CMD[@]}" buildx inspect "$BUILDER" > /dev/null 2>&1; then return 0; fi
+  if [ -n "$have" ] || "${DOCKER_CMD[@]}" buildx inspect "$BUILDER" > /dev/null 2>&1; then
+    "${DOCKER_CMD[@]}" buildx rm --keep-state "$BUILDER" > /dev/null 2>&1 ||
+      "${DOCKER_CMD[@]}" rm --force "buildx_buildkit_${BUILDER}0" > /dev/null 2>&1
+  fi
+  printf '[worker.oci]\n  max-parallelism = 1\n' > "$STATE/buildkitd.toml"
+  if ! "${DOCKER_CMD[@]}" buildx create --name "$BUILDER" --driver docker-container \
+    --driver-opt "memory=$BUILD_MEMORY" --driver-opt "memory-swap=$BUILD_MEMORY" \
+    --buildkitd-config "$STATE/buildkitd.toml" --bootstrap > /dev/null 2>&1; then
+    log "Couldn't start the build container $BUILDER"
+    return 1
+  fi
+  log "Build container $BUILDER is ready (memory limit $BUILD_MEMORY, one step at a time)"
+}
+
 build() {  # <sha> <version> <image>
   local sha="$1" version="$2" image="$3" logfile="$STATE/build-${1:0:7}.log" start free_kb old
+  local builder_args=()
   free_kb="$(df -Pk "$STACK" 2>/dev/null | awk 'NR == 2 { print $4 }')"
   if [ "${free_kb:-0}" -lt $((10 * 1024 * 1024)) ]; then
     log "Warning: less than 10 GB free on the stack's volume"
   fi
-  log "Building $image with $JOBS cargo jobs (log: updater/$(basename "$logfile"))"
+  if [ -n "$BUILD_MEMORY" ]; then
+    ensure_builder || return 1
+    builder_args=(--builder "$BUILDER")
+  fi
+  log "Building $image: $JOBS cargo jobs, LTO ${LTO:-as in Cargo.toml}, memory limit ${BUILD_MEMORY:-none} (log: updater/$(basename "$logfile"))"
   start="$(date +%s)"
-  if ! "${DOCKER_CMD[@]}" buildx build --load --provenance=false --sbom=false --progress=plain \
-    --build-arg GIT_SHA="$sha" --build-arg VERSION="$version" \
-    --build-arg BUILD_SOURCE=nas --build-arg CARGO_BUILD_JOBS="$JOBS" \
+  if ! "${DOCKER_CMD[@]}" buildx build ${builder_args[@]+"${builder_args[@]}"} --load \
+    --provenance=false --sbom=false --progress=plain \
+    --build-arg GIT_SHA="$sha" --build-arg VERSION="$version" --build-arg BUILD_SOURCE=nas \
+    --build-arg CARGO_BUILD_JOBS="$JOBS" --build-arg CARGO_PROFILE_RELEASE_LTO="$LTO" \
     --tag "$image" --file "$SRC/deploy/Dockerfile" "$SRC" > "$logfile" 2>&1; then
     chown "$(stack_owner)" "$logfile" 2>/dev/null || true
     log "Build failed after $(duration $(($(date +%s) - start))). Last lines of the log:"
@@ -175,14 +233,15 @@ build() {  # <sha> <version> <image>
   for old in $(ls -1t "$STATE"/build-*.log 2>/dev/null | tail -n +6); do rm -f "$old"; done
 }
 
+# Trims the dedicated builder's cache only; other apps' build caches on the NAS stay untouched.
 prune_build_cache() {
-  [ -n "$BUILD_CACHE_LIMIT" ] || return 0
-  "${DOCKER_CMD[@]}" buildx prune --force --max-used-space "$BUILD_CACHE_LIMIT" > /dev/null 2>&1 ||
-    log "Note: couldn't prune the build cache"
+  [ -n "$BUILD_MEMORY" ] && [ -n "$BUILD_CACHE_LIMIT" ] || return 0
+  "${DOCKER_CMD[@]}" buildx prune --builder "$BUILDER" --force --max-used-space "$BUILD_CACHE_LIMIT" > /dev/null 2>&1 ||
+    log "Note: couldn't trim the build cache"
 }
 
 cycle() {
-  local remote sha last failed version tag image rc
+  local remote sha last failed version tag image rc avail
   setup_ok || return 0
   if ! remote="$(GIT_SSH_COMMAND="$(ssh_command)" git ls-remote "$REPO" "refs/heads/$BRANCH" 2>&1)"; then
     note "Can't reach the repository: $(printf '%s' "$remote" | tail -n 1)"
@@ -203,10 +262,13 @@ cycle() {
     note "$BRANCH is at ${sha:0:7}, which failed: waiting for a new commit (delete updater/failed to retry)"
     return 0
   fi
-  if [ -n "$last" ]; then
-    log "$BRANCH moved to ${sha:0:7} (last handled: ${last:0:7})"
-  else
-    log "$BRANCH is at ${sha:0:7} (nothing handled yet)"
+  if [ "$sha" != "$ANNOUNCED" ]; then
+    if [ -n "$last" ]; then
+      log "$BRANCH moved to ${sha:0:7} (last handled: ${last:0:7})"
+    else
+      log "$BRANCH is at ${sha:0:7} (nothing handled yet)"
+    fi
+    ANNOUNCED="$sha"
   fi
 
   if [ "$(running_commit)" = "$sha" ]; then
@@ -215,25 +277,36 @@ cycle() {
     return 0
   fi
 
-  export GIT_SSH_COMMAND
-  GIT_SSH_COMMAND="$(ssh_command)"
-  if ! checkout "$sha"; then
-    log "Couldn't check out ${sha:0:7}; trying again on the next poll"
-    return 1
-  fi
-  version="$(tr -d '[:space:]' < "$SRC/VERSION" 2>/dev/null || true)"
-  if ! [[ "$version" =~ ^[0-9]+\.[0-9]+\.[0-9]+([.-][0-9A-Za-z.-]+)?$ ]]; then
-    log "${sha:0:7} has no valid VERSION file"
-    write_state "$FAILED" "$sha"
-    return 1
-  fi
-  tag="$version-${sha:0:7}"
-  image="beacon:$tag"
-  warn_stack_drift
-
-  if [ "$(image_revision "$image")" = "$sha" ]; then
+  image="$(built_image "$sha")"
+  if [ -n "$image" ]; then
     log "$image is already built: skipping the build"
   else
+    # Checked before anything else, so a postponed build costs nothing but this check.
+    avail="$(mem_available_mb)"
+    if [ -n "$avail" ] && [ "$avail" -lt "$MIN_AVAILABLE_MB" ]; then
+      if [ "$POSTPONED" != "$sha" ]; then
+        log "Postponing the build of ${sha:0:7}: the NAS has $avail MiB of memory available and builds wait for $MIN_AVAILABLE_MB MiB"
+        POSTPONED="$sha"
+      fi
+      return 0
+    fi
+    if [ "$POSTPONED" = "$sha" ]; then log "Memory is available again ($avail MiB)"; fi
+    POSTPONED=""
+    export GIT_SSH_COMMAND
+    GIT_SSH_COMMAND="$(ssh_command)"
+    if ! checkout "$sha"; then
+      log "Couldn't check out ${sha:0:7}; trying again on the next poll"
+      return 1
+    fi
+    version="$(tr -d '[:space:]' < "$SRC/VERSION" 2>/dev/null || true)"
+    if ! [[ "$version" =~ ^[0-9]+\.[0-9]+\.[0-9]+([.-][0-9A-Za-z.-]+)?$ ]]; then
+      log "${sha:0:7} has no valid VERSION file"
+      write_state "$FAILED" "$sha"
+      return 1
+    fi
+    tag="$version-${sha:0:7}"
+    image="$IMAGE_REPO:$tag"
+    warn_stack_drift
     copy_fonts
     if ! build "$sha" "$version" "$image"; then
       write_state "$FAILED" "$sha"

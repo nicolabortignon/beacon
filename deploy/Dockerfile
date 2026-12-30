@@ -17,7 +17,9 @@
 # Build args:
 #   VERSION, GIT_SHA   build identity (labels, and the commit reported by /api/health)
 #   BUILD_SOURCE       who built the image: mac, nas or manual
-#   CARGO_BUILD_JOBS   parallel rustc jobs; empty means all cores (the NAS passes 2 for its 8 GB)
+#   CARGO_BUILD_JOBS   parallel rustc jobs; empty means all cores (the NAS updater passes 2)
+#   CARGO_PROFILE_RELEASE_LTO  overrides the release profile's LTO setting; empty keeps it (the
+#                      NAS updater passes "off" to keep memory use low)
 
 ARG NODE_VERSION=26
 # Keep in step with rust-toolchain.toml.
@@ -61,8 +63,11 @@ RUN set -eu; \
 RUN rustup target add x86_64-unknown-linux-musl aarch64-unknown-linux-musl
 ARG CARGO_CHEF_VERSION=0.1.79
 ARG CARGO_ZIGBUILD_VERSION=0.25.1
+# The job limit applies here too: compiling these tools is as hungry as compiling Beacon.
+ARG CARGO_BUILD_JOBS=""
 RUN --mount=type=cache,target=/usr/local/cargo/registry,sharing=locked \
     --mount=type=cache,target=/usr/local/cargo/git,sharing=locked \
+    if [ -z "$CARGO_BUILD_JOBS" ]; then unset CARGO_BUILD_JOBS; fi; \
     cargo install --locked "cargo-chef@${CARGO_CHEF_VERSION}" "cargo-zigbuild@${CARGO_ZIGBUILD_VERSION}"
 # Docker's TARGETARCH -> Rust target triple.
 RUN printf '%s\n' '#!/bin/sh' \
@@ -81,6 +86,7 @@ RUN cargo chef prepare --recipe-path recipe.json
 FROM chef AS builder
 ARG TARGETARCH
 ARG CARGO_BUILD_JOBS=""
+ARG CARGO_PROFILE_RELEASE_LTO=""
 # Compile-time checked queries use the committed .sqlx data; the build never needs a database.
 ENV SQLX_OFFLINE=true
 COPY --from=planner /src/recipe.json recipe.json
@@ -90,6 +96,7 @@ RUN --mount=type=cache,target=/usr/local/cargo/registry,sharing=locked \
     set -eu; \
     target="$(rust-target "$TARGETARCH")"; \
     if [ -z "$CARGO_BUILD_JOBS" ]; then unset CARGO_BUILD_JOBS; fi; \
+    if [ -z "$CARGO_PROFILE_RELEASE_LTO" ]; then unset CARGO_PROFILE_RELEASE_LTO; fi; \
     cargo chef cook --release --zigbuild --target "$target" --recipe-path recipe.json
 COPY --exclude=apps --exclude=packages --exclude=fonts . .
 RUN --mount=type=cache,target=/usr/local/cargo/registry,sharing=locked \
@@ -97,6 +104,7 @@ RUN --mount=type=cache,target=/usr/local/cargo/registry,sharing=locked \
     set -eu; \
     target="$(rust-target "$TARGETARCH")"; \
     if [ -z "$CARGO_BUILD_JOBS" ]; then unset CARGO_BUILD_JOBS; fi; \
+    if [ -z "$CARGO_PROFILE_RELEASE_LTO" ]; then unset CARGO_PROFILE_RELEASE_LTO; fi; \
     cargo zigbuild --release --locked --target "$target" -p beacon-server; \
     install -D -m 0755 "target/$target/release/beacon-server" /out/beacon-server
 
@@ -119,7 +127,7 @@ ARG VERSION=dev
 ARG GIT_SHA=dev
 ARG BUILD_SOURCE=manual
 ARG SOURCE_URL=https://github.com/nicolabortignon/beacon
-LABEL org.opencontainers.image.title="Beacon" \
+LABEL org.opencontainers.image.title="beacon-server" \
       org.opencontainers.image.description="Self-hosted company communications: web app and API server" \
       org.opencontainers.image.version="${VERSION}" \
       org.opencontainers.image.revision="${GIT_SHA}" \
