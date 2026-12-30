@@ -244,7 +244,9 @@ cycle() {
   local remote sha last failed version tag image rc avail
   setup_ok || return 0
   if ! remote="$(GIT_SSH_COMMAND="$(ssh_command)" git ls-remote "$REPO" "refs/heads/$BRANCH" 2>&1)"; then
-    note "Can't reach the repository: $(printf '%s' "$remote" | tail -n 1)"
+    # git ends with a generic "...and the repository exists."; the first line has the cause,
+    # such as "Permission denied (publickey)".
+    note "Can't reach the repository: $(printf '%s\n' "$remote" | grep -v '^[[:space:]]*$' | head -n 1) (is updater/deploy_key.pub added under the repository's Settings → Deploy keys?)"
     return 1
   fi
   sha="${remote%%[[:space:]]*}"
