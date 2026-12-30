@@ -37,7 +37,8 @@ export function TextField({
   // Screen readers don't read text that appears later on their own, so announce each new error.
   useEffect(() => {
     if (errorMessage !== undefined && errorMessage !== '' && errorMessage !== announcedError.current) {
-      AccessibilityInfo.announceForAccessibility(errorMessage);
+      // Queued, so VoiceOver doesn't cut it off right after the button press that caused it.
+      AccessibilityInfo.announceForAccessibilityWithOptions(errorMessage, { queue: true });
     }
     announcedError.current = errorMessage === '' ? undefined : errorMessage;
   }, [errorMessage]);
