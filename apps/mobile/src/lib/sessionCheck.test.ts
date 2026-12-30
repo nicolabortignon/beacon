@@ -2,8 +2,30 @@ import { describe, expect, it } from 'vitest';
 import { createApiClient, type ApiFetch } from './api';
 import { actionForCheck, checkSession, isForegroundTransition } from './sessionCheck';
 
-const user = { id: 'u1', displayName: 'Ada Lovelace' };
-const session = { id: 's1', current: true };
+const user = {
+  id: 'u1',
+  email: 'ada@example.com',
+  displayName: 'Ada Lovelace',
+  jobTitle: null,
+  department: null,
+  location: null,
+  pronouns: null,
+  bio: null,
+  timeZone: null,
+  orgRole: 'member',
+  status: 'active',
+  createdAt: '2026-12-30T10:00:00Z',
+};
+const session = {
+  id: 's1',
+  client: 'mobile',
+  userAgent: 'Beacon/0.0.2 (iOS 18.2; iPhone)',
+  ip: null,
+  createdAt: '2026-12-30T10:00:00Z',
+  lastSeenAt: '2026-12-30T10:00:00Z',
+  expiresAt: '2027-03-30T10:00:00Z',
+  current: true,
+};
 
 function clientAnswering(answer: { status: number; body?: unknown } | 'offline') {
   const fetch: ApiFetch = async () => {

@@ -5,7 +5,7 @@ import { formatLocalTime } from './time';
 
 /** "Engineer · Research", or null when neither is set. */
 export function jobLine(person: Pick<UserSummary, 'jobTitle' | 'department'>): string | null {
-  const parts = [person.jobTitle, person.department].filter((part): part is string => part !== null && part.trim() !== '');
+  const parts = [person.jobTitle, person.department].filter(present);
   return parts.length > 0 ? parts.join(' · ') : null;
 }
 
@@ -43,6 +43,7 @@ export function profileFacts(user: Pick<User, 'email' | 'pronouns' | 'location' 
   return facts;
 }
 
-function present(value: string | null): value is string {
-  return value !== null && value.trim() !== '';
+/** Set and not blank. Also guards against fields a server left out. */
+function present(value: string | null | undefined): value is string {
+  return typeof value === 'string' && value.trim() !== '';
 }
