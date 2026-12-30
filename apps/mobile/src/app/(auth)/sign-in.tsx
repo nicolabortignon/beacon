@@ -15,7 +15,7 @@ function useServerLabel(url: string, knownVersion: string | undefined): string {
   useEffect(() => {
     setVersion(knownVersion);
     setUnreachable(false);
-    if (knownVersion !== undefined) return;
+    if (url === '' || knownVersion !== undefined) return;
     let active = true;
     checkServer(url).then((result) => {
       if (!active) return;
