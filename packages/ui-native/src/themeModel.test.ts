@@ -1,4 +1,4 @@
-import { colors, typeRamp } from '@beacon/tokens';
+import { TYPE_WEIGHTS, colors, typeRamp, type TypeStyleName } from '@beacon/tokens';
 import { describe, expect, it } from 'vitest';
 import { buildTheme } from './themeModel';
 
@@ -23,6 +23,15 @@ describe('buildTheme', () => {
     });
     expect(theme.textStyle('ui', 700)).toMatchObject({ fontFamily: 'Switzer-Bold', fontSize: typeRamp.mobile.ui.fontSize });
     expect(theme.textStyle('meta')).toMatchObject({ fontFamily: 'Menlo', fontWeight: '400', fontSize: 12 });
+  });
+
+  it('has a style for every ramp style at every weight in TYPE_WEIGHTS', () => {
+    const theme = buildTheme('light', fonts, ios);
+    for (const name of Object.keys(typeRamp.mobile) as TypeStyleName[]) {
+      for (const weight of TYPE_WEIGHTS) {
+        expect(theme.textStyle(name, weight), `${name} ${weight}`).toMatchObject({ fontSize: typeRamp.mobile[name].fontSize });
+      }
+    }
   });
 
   it('returns the same precomputed style object on every call', () => {
