@@ -22,9 +22,9 @@ const REVALIDATE: &str = "no-cache";
 /// `/assets/*` and `/fonts/*` from the web directory; any other path gets `index.html`, and the
 /// web app's router takes it from there.
 pub(crate) fn routes(web_dir: &Path) -> Router<AppState> {
-    let assets = ServeDir::new(web_dir.join("assets"));
-    let fonts = ServeDir::new(web_dir.join("fonts"));
-    let app = ServeDir::new(web_dir).fallback(ServeFile::new(web_dir.join("index.html")));
+    let assets = files_in(web_dir.join("assets"));
+    let fonts = files_in(web_dir.join("fonts"));
+    let app = files_in(web_dir.to_owned()).fallback(ServeFile::new(web_dir.join("index.html")));
 
     Router::new()
         .nest_service("/assets", cache_on_success(assets, CACHE_FOREVER))
@@ -34,6 +34,12 @@ pub(crate) fn routes(web_dir: &Path) -> Router<AppState> {
             web_dir.to_owned(),
             require_web_app,
         ))
+}
+
+/// Files under `dir`, without directory redirects: for a path such as `//assets` the redirect
+/// would be `Location: //assets/`, which browsers read as another host (an open redirect).
+fn files_in(dir: PathBuf) -> ServeDir {
+    ServeDir::new(dir).redirect_to_trailing_slash(false)
 }
 
 /// Answers 503 with an explanation while the web app isn't built or `BEACON_WEB_DIR` is wrong.

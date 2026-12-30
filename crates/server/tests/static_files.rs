@@ -162,3 +162,50 @@ async fn missing_web_app_is_unavailable_with_an_explanation() {
         );
     }
 }
+
+#[tokio::test]
+async fn protocol_relative_paths_are_never_redirected() {
+    let web_app = built_web_app();
+    std::fs::create_dir(web_app.path().join("assets/images")).unwrap();
+
+    // A `Location: //assets/` would send browsers to a host called "assets".
+    for uri in ["//assets", "//fonts", "/assets//images", "/assets/images"] {
+        let response = get(serving(web_app.path()), uri).await;
+
+        assert!(
+            !response.status().is_redirection(),
+            "{uri}: {}",
+            response.status()
+        );
+        assert_eq!(header(&response, header::LOCATION), None, "{uri}");
+    }
+}
+
+#[tokio::test]
+async fn paths_cannot_escape_the_web_directory() {
+    let root = tempfile::tempdir().unwrap();
+    let web_dir = root.path().join("web");
+    std::fs::create_dir_all(web_dir.join("assets")).unwrap();
+    std::fs::create_dir_all(web_dir.join("fonts")).unwrap();
+    std::fs::write(web_dir.join("index.html"), INDEX_HTML).unwrap();
+    std::fs::write(root.path().join("secret.txt"), "TOP SECRET").unwrap();
+
+    for uri in [
+        "/assets/..%2f..%2fsecret.txt",
+        "/assets/../../secret.txt",
+        "/fonts/..%2f..%2fsecret.txt",
+        "/..%2fsecret.txt",
+        "/../secret.txt",
+        "/%2e%2e/secret.txt",
+    ] {
+        let response = get(serving(&web_dir), uri).await;
+        let status = response.status();
+
+        assert!(
+            !body_text(response).await.contains("TOP SECRET"),
+            "{uri} leaked ({status})"
+        );
+    }
+    let escaped = get(serving(&web_dir), "/assets/..%2f..%2fsecret.txt").await;
+    assert_eq!(escaped.status(), StatusCode::NOT_FOUND);
+}
