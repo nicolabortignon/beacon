@@ -204,18 +204,34 @@ function MainNav({selectedRoute}: {selectedRoute: string}) {
 
 /** Below 768px the side column is hidden and the navigation opens from the header instead. */
 function NavigationOverlay({pathname, selectedRoute}: {pathname: string; selectedRoute: string}) {
-  // Remember the page the overlay was opened on, so navigating to another page closes it.
-  const [openOn, setOpenOn] = useState<string | null>(null);
+  const router = useRouter();
+  const [isOpen, setIsOpen] = useState(false);
+
+  // The overlay belongs to the page it was opened on, so any change of page closes it, Back and
+  // Forward included. Resetting while rendering (not in an effect) means it never shows, even for
+  // a frame, on the new page.
+  const [page, setPage] = useState(pathname);
+  if (page !== pathname) {
+    setPage(pathname);
+    setIsOpen(false);
+  }
+
   return (
     <div className={style({display: {default: 'contents', md: 'none'}})}>
-      <DialogTrigger
-        isOpen={openOn === pathname}
-        onOpenChange={isOpen => setOpenOn(isOpen ? pathname : null)}>
+      <DialogTrigger isOpen={isOpen} onOpenChange={setIsOpen}>
         <ActionButton isQuiet aria-label="Open navigation">
           <MenuHamburgerIcon />
         </ActionButton>
         <Popover aria-label="Navigation" placement="bottom start" hideArrow>
-          <MainNav selectedRoute={selectedRoute} />
+          {/* Choosing a section closes the overlay, even when it's the page already open. */}
+          <RouterProvider
+            navigate={(to, options) => {
+              setIsOpen(false);
+              router.navigate({...options, to});
+            }}
+            useHref={to => router.buildLocation({to}).href}>
+            <MainNav selectedRoute={selectedRoute} />
+          </RouterProvider>
         </Popover>
       </DialogTrigger>
     </div>

@@ -1,4 +1,4 @@
-import {screen, waitFor, within} from '@testing-library/react';
+import {act, screen, waitFor, within} from '@testing-library/react';
 import {describe, expect, it, vi} from 'vitest';
 import {renderApp} from '../test/renderApp';
 
@@ -80,5 +80,58 @@ describe('AppShell', () => {
 
     await waitFor(() => expect(router.state.location.pathname).toBe('/groups'));
     expect(await screen.findByRole('heading', {name: 'Groups are on their way'})).toBeDefined();
+  });
+});
+
+// Below 768px the navigation opens from a header button instead of the side column. jsdom applies
+// no media queries, so the button is always present here.
+describe('navigation overlay', () => {
+  const overlay = () => screen.queryByRole('dialog', {name: 'Navigation'});
+
+  it('opens from the header with every section, and Escape closes it and returns focus', async () => {
+    const {user} = renderApp('/');
+    const button = await screen.findByRole('button', {name: 'Open navigation'});
+
+    await user.click(button);
+
+    const dialog = await screen.findByRole('dialog', {name: 'Navigation'});
+    for (const name of SECTIONS) {
+      expect(within(dialog).getByRole('link', {name})).toBeDefined();
+    }
+
+    await user.keyboard('{Escape}');
+
+    await waitFor(() => expect(overlay()).toBeNull());
+    await waitFor(() => expect(document.activeElement).toBe(button));
+  });
+
+  it('closes when a section is chosen, including the one already open', async () => {
+    const {user, router} = renderApp('/');
+    const button = await screen.findByRole('button', {name: 'Open navigation'});
+
+    await user.click(button);
+    const onHome = await screen.findByRole('dialog', {name: 'Navigation'});
+    await user.click(within(onHome).getByRole('link', {name: 'Home'}));
+    await waitFor(() => expect(overlay()).toBeNull());
+
+    await user.click(button);
+    const toGroups = await screen.findByRole('dialog', {name: 'Navigation'});
+    await user.click(within(toGroups).getByRole('link', {name: 'Groups'}));
+    await waitFor(() => expect(router.state.location.pathname).toBe('/groups'));
+    await waitFor(() => expect(overlay()).toBeNull());
+  });
+
+  it('stays closed after going back to the page it was opened on', async () => {
+    const {user, router} = renderApp('/');
+    await user.click(await screen.findByRole('button', {name: 'Open navigation'}));
+    const dialog = await screen.findByRole('dialog', {name: 'Navigation'});
+    await user.click(within(dialog).getByRole('link', {name: 'Groups'}));
+    await screen.findByRole('heading', {name: 'Groups are on their way'});
+    expect(overlay()).toBeNull();
+
+    await act(async () => router.history.back());
+
+    await screen.findByRole('heading', {name: 'Your feed is on its way'});
+    expect(overlay()).toBeNull();
   });
 });
