@@ -119,6 +119,10 @@ describe('safeReturnPath', () => {
   it('refuses other sites, odd values and the sign-in page itself', () => {
     for (const value of [
       '//evil.example/',
+      // These normalise to a protocol-relative "//evil.example/x".
+      '/.//evil.example/x',
+      '/..//evil.example/x',
+      '/%2e//evil.example/x',
       '/\\evil.example',
       'https://evil.example/',
       'javascript:alert(1)',

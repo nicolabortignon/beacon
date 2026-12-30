@@ -94,5 +94,8 @@ export function safeReturnPath(value: unknown): string | undefined {
     return undefined;
   }
   if (url.origin !== window.location.origin || url.pathname === '/sign-in') return undefined;
+  // Dot segments can normalise to a protocol-relative path ("/.//evil.example" → "//evil.example"),
+  // which would name another host wherever it's used as an address.
+  if (url.pathname.startsWith('//')) return undefined;
   return `${url.pathname}${url.search}${url.hash}`;
 }
