@@ -1,0 +1,43 @@
+# OS and editors
+.DS_Store
+*.swp
+.idea/
+.vscode/*
+!.vscode/extensions.json
+
+# Local tooling state and secrets
+.claude/
+.secrets/
+*.log
+*.p8
+*.p12
+*.jks
+*.mobileprovision
+google-services.json
+GoogleService-Info.plist
+
+# Environment files (examples are committed)
+.env
+.env.*
+!.env.example
+
+# Rust
+target/
+
+# Node / TypeScript
+node_modules/
+dist/
+coverage/
+*.tsbuildinfo
+.vite/
+
+# Web
+apps/web/public/fonts/
+playwright-report/
+test-results/
+
+# Mobile: Expo generates the native projects (continuous native generation)
+.expo/
+apps/mobile/ios/
+apps/mobile/android/
+apps/mobile/assets/fonts/

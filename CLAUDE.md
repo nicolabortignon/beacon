@@ -1,0 +1,47 @@
+# Beacon: notes for coding agents
+
+Beacon is an original, self-hosted company communications platform: groups, feeds, announcements, chat, a people directory and admin governance, for web, iOS and Android.
+
+Read before working:
+- `docs/plans/2026-12-30-beacon-design.md`: architecture and decisions
+- the current plan in `docs/plans/`, especially its **Contracts** table
+- `docs/research/`: feature priorities and roles, Spectrum 2, client and backend stacks
+
+## Environment (owner's Mac)
+- Run `source scripts/dev/env.sh` first, in every shell. It puts Node 26 LTS (`~/.local/node26`) and Rust (`~/.cargo`) on PATH, and works around Docker config access in sandboxes.
+- Don't install anything with Homebrew (its prefix isn't writable), don't install global npm packages, and don't use `sudo`. Use npm workspaces (no pnpm or yarn).
+- Development and test Postgres runs in Docker: `docker compose -f deploy/compose.dev.yaml up -d`.
+- The NAS (staging, linux/amd64): connection settings are in `~/.config/beacon/nas.env`. Never touch the old app on NAS port 8090.
+
+## Layout
+`crates/` Rust workspace · `apps/web` · `apps/mobile` · `packages/{api,core,realtime,tokens,ui-native,i18n}` · `deploy/` · `scripts/` · `docs/` · `fonts/`
+
+## Commands
+- Rust: `cargo fmt --all`, `cargo clippy --all-targets -- -D warnings`, `cargo test`
+- TypeScript: `npm install`, `npm run typecheck`, `npm test`, `npm run build:web`, `npm run dev:web`
+- After changing API types: `UPDATE_CONTRACTS=1 cargo test -p beacon-server --test openapi_drift`, then regenerate `packages/api`.
+
+## Git
+- **Branches.** `main` holds releases only (tagged `vX.Y.Z`, auto-deployed to the NAS). `develop` is for integration. Work on `feature/<topic>` branched from `develop`; hotfixes on `hotfix/X.Y.Z` from `main`.
+- **No direct commits.** Never commit straight to `main` or `develop`: work on a feature branch and merge with `--no-ff`.
+- **Commits.** Conventional Commits (`feat:`, `fix:`, `docs:`, `chore:`, `refactor:`, `test:`). Keep them small and push after each.
+- **Staging.** Stage explicit paths; never `git add -A` or `git add .`.
+- **History.** Never force-push or rewrite `main` or `develop`.
+- **Lockfile conflicts.** If `package-lock.json` conflicts on merge, take `develop`'s copy, re-run `npm install` and commit.
+- **Releases.** Only through `scripts/release.sh X.Y.Z`, which bumps `VERSION` and every manifest, updates the changelog and tags.
+
+## Product rules
+- **Design.**
+  - Adobe Spectrum 2 throughout.
+  - Web: use React Spectrum S2 components and its style macro; no other CSS frameworks; custom pieces go on React Aria Components.
+  - Mobile: use `packages/ui-native`, themed from `packages/tokens`.
+- **Typography.**
+  - Switzer for text of 14px and up; Geist Mono for 12px and below (metadata, helper text, code, values); never below 11px.
+  - Switzer files are local-only (licence pending), so every build must work without them.
+- **No third-party calls at runtime.** No CDNs, web fonts, analytics or trackers. S2's Adobe font loader is stubbed out, and the web build fails if `typekit` appears in its output.
+- **Security.**
+  - No secrets in git; use rustls (no OpenSSL).
+  - Validate every input; permission checks live in the policy module; every admin action is audited.
+- **Content.** Posts, comments and messages use "Beacon Markdown" (see the design doc). Never render raw HTML from users.
+- **Accessibility.** WCAG 2.2 AA: every interactive element works with keyboard and screen readers.
+- **Testing.** TDD. Rust integration tests run against real Postgres; TypeScript uses Vitest. Keep all checks green before pushing.
