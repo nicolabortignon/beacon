@@ -184,21 +184,26 @@ Details are finalised with `docs/research/deployment-release.md`.
 **Image** (`deploy/Dockerfile`, multi-stage)
 - The SPA builds on `$BUILDPLATFORM` (Node 26).
 - Rust builds on `$BUILDPLATFORM` and cross-compiles to the target (amd64 for the NAS) without emulation, with dependency-layer caching.
-- The runtime is a minimal image with the static binary, the SPA assets and the fonts, running as non-root with a healthcheck.
+- The runtime is `gcr.io/distroless/static-debian13:nonroot` with the static binary, the SPA assets and the fonts, running as non-root with a healthcheck. Images that are saved and loaded are built with `--provenance=false --sbom=false`.
 
-**Compose:** `beacon` plus `postgres`, with named directories under `/volume1/docker/beacon-staging/` on the NAS (postgres, media, backups) and healthchecks.
+**Compose:** `beacon` plus `postgres:19` (Debian image; the data volume is mounted at `/var/lib/postgresql`, because Postgres 18+ keeps its data in a versioned subdirectory), with named directories under `/volume1/docker/beacon-staging/` on the NAS (postgres, media, backups) and healthchecks.
 
 **Push deploy from the Mac** (`scripts/deploy-nas.sh`, which the agent can run)
 1. Build linux/amd64 locally.
 2. Ship the image to the NAS (through a registry reached over an SSH tunnel, or `docker save | docker load`).
-3. On the NAS, under a lock: take a `pg_dump` backup, start the new version, wait until `/api/health` reports the new SHA, and roll back to the previous tag if it doesn't.
+3. On the NAS, under a lock: take a `pg_dump` backup, stop the old version, start the new one (it migrates on boot) and wait until `/api/health` reports the new SHA. On failure, restore the dump into a fresh database and start the previous tag. Because the old version was stopped before the dump, the restore loses nothing.
 
 **Pull deploy on the NAS** (`deploy/nas/updater`): a small container
 - polls `main` over SSH with a read-only GitHub deploy key every 60s;
 - on a new commit, fetches the source, builds the image on the NAS with a warm build cache, and runs the same backup → start → health → rollback sequence;
-- skips the build if that commit is already running (for example after a push deploy).
+- acts only when `main` has moved since the last SHA it handled, so it never overwrites a test build pushed from the Mac, and it skips SHAs that already failed.
 
 **NAS layout:** the new stack lives in `/volume1/docker/beacon-staging` on its own port. The old app (port 8090) is left alone until the owner retires it.
+
+**Later** (from `docs/research/deployment-release.md`):
+- A separate preview stack (any branch, its own database), so test builds never touch staging.
+- An inbox model: the Mac only drops image tarballs, and the updater (the only container with the Docker socket) loads and deploys them, so the SSH user needs no Docker rights.
+- Changelog fragments, so parallel agents don't conflict on `CHANGELOG.md`.
 
 **Setup still needed:**
 - **Owner:** NAS bootstrap (`scripts/nas/bootstrap.sh`), a GitHub deploy key for the updater (after the repo is recreated), Android Studio.
