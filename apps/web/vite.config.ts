@@ -37,6 +37,9 @@ export default defineConfig({
     {...stubS2Fonts(), enforce: 'pre'}
   ],
   optimizeDeps: {
+    // The style macro runs at build time, in Node; browsers never load it. Without this, the
+    // dependency scan tries to resolve it for the browser, fails, and skips pre-bundling.
+    exclude: ['@react-spectrum/s2/style'],
     rolldownOptions: {
       plugins: [stubS2Fonts()]
     }
