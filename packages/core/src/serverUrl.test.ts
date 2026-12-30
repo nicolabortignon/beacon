@@ -1,9 +1,23 @@
-import { describe, expect, it } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { URL as ExpoNativeURL } from 'whatwg-url-minimum';
 import { normalizeServerUrl } from './serverUrl';
 
 const accepts = (input: string, url: string) => expect(normalizeServerUrl(input)).toEqual({ ok: true, url });
 
-describe('normalizeServerUrl', () => {
+// Expo installs whatwg-url-minimum as the global URL on iOS and Android, so every case runs
+// against it as well as against Node's URL.
+describe.each([
+  ['Node', globalThis.URL],
+  ['Expo native (whatwg-url-minimum)', ExpoNativeURL as unknown as typeof URL],
+])('normalizeServerUrl with the %s URL implementation', (_name, implementation) => {
+  beforeEach(() => {
+    vi.stubGlobal('URL', implementation);
+  });
+
+  afterEach(() => {
+    vi.unstubAllGlobals();
+  });
+
   it('adds https:// when no scheme is given', () => {
     accepts('beacon.example.com', 'https://beacon.example.com');
   });
