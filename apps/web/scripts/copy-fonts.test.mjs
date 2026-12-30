@@ -1,5 +1,5 @@
 // @vitest-environment node
-import {existsSync, mkdirSync, mkdtempSync, readdirSync, rmSync, writeFileSync} from 'node:fs';
+import {existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync} from 'node:fs';
 import {tmpdir} from 'node:os';
 import path from 'node:path';
 import {afterEach, beforeEach, describe, expect, it} from 'vitest';
@@ -24,6 +24,11 @@ describe('copyFonts', () => {
     writeFileSync(file, 'wOF2');
   }
 
+  /** The generated stylesheet that declares the copied fonts. */
+  function fontFaces() {
+    return readFileSync(path.join(publicFontsDir, 'fonts.css'), 'utf8');
+  }
+
   beforeEach(() => {
     root = mkdtempSync(path.join(tmpdir(), 'beacon-fonts-'));
     fontsDir = path.join(root, 'fonts');
@@ -34,7 +39,7 @@ describe('copyFonts', () => {
     rmSync(root, {recursive: true, force: true});
   });
 
-  it('copies Geist Mono and both Switzer files when they are all present', () => {
+  it('copies and declares Geist Mono and both Switzer files when they are all present', () => {
     [GEIST_MONO, SWITZER, SWITZER_ITALIC].forEach(addFont);
 
     const result = copyFonts({fontsDir, publicFontsDir});
@@ -43,20 +48,28 @@ describe('copyFonts', () => {
     expect(readdirSync(publicFontsDir).sort()).toEqual([
       'GeistMono-Variable.woff2',
       'Switzer-Variable.woff2',
-      'Switzer-VariableItalic.woff2'
+      'Switzer-VariableItalic.woff2',
+      'fonts.css'
     ]);
+    const css = fontFaces();
+    expect(css).toContain('url("/fonts/GeistMono-Variable.woff2")');
+    expect(css).toContain('url("/fonts/Switzer-Variable.woff2")');
+    expect(css).toContain('url("/fonts/Switzer-VariableItalic.woff2")');
+    expect(css).toContain('font-style: italic');
   });
 
-  it('works without Switzer, which is local-only, and reports what it skipped', () => {
+  it('works without Switzer, which is local-only, and declares only Geist Mono', () => {
     addFont(GEIST_MONO);
 
     const result = copyFonts({fontsDir, publicFontsDir});
 
-    expect(readdirSync(publicFontsDir)).toEqual(['GeistMono-Variable.woff2']);
+    expect(readdirSync(publicFontsDir).sort()).toEqual(['GeistMono-Variable.woff2', 'fonts.css']);
     expect(result.missing).toEqual(['Switzer-Variable.woff2', 'Switzer-VariableItalic.woff2']);
+    expect(fontFaces()).toContain('url("/fonts/GeistMono-Variable.woff2")');
+    expect(fontFaces()).not.toContain('Switzer');
   });
 
-  it('removes a previously copied Switzer file once its source is gone, so it is not shipped', () => {
+  it('drops a previously copied Switzer once its source is gone, so it is neither shipped nor declared', () => {
     [GEIST_MONO, SWITZER, SWITZER_ITALIC].forEach(addFont);
     copyFonts({fontsDir, publicFontsDir});
     rmSync(path.join(fontsDir, 'Switzer_Complete'), {recursive: true});
@@ -65,6 +78,7 @@ describe('copyFonts', () => {
 
     expect(existsSync(path.join(publicFontsDir, 'Switzer-Variable.woff2'))).toBe(false);
     expect(existsSync(path.join(publicFontsDir, 'Switzer-VariableItalic.woff2'))).toBe(false);
+    expect(fontFaces()).not.toContain('Switzer');
   });
 
   it('fails when Geist Mono, which is tracked in git, is missing', () => {

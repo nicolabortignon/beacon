@@ -1,5 +1,4 @@
 import '@react-spectrum/s2/page.css';
-import './styles/fonts.css';
 import './styles/global.css';
 import {QueryClient} from '@tanstack/react-query';
 import {RouterProvider} from '@tanstack/react-router';
