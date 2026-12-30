@@ -9,7 +9,7 @@
     "dev": "vite",
     "prebuild": "node scripts/copy-fonts.mjs",
     "build": "vite build",
-    "postbuild": "node scripts/check-no-typekit.mjs",
+    "postbuild": "node scripts/check-no-external.mjs",
     "preview": "vite preview",
     "typecheck": "tsc --noEmit && tsc --noEmit -p tsconfig.node.json",
     "test": "vitest run"
