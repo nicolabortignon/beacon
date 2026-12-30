@@ -85,6 +85,15 @@ function httpErrorMessage(error: Extract<ApiError, { kind: 'http' }>): ErrorMess
   return { title: 'Something went wrong', detail: `The server answered with an error (HTTP ${error.status}). Try again.` };
 }
 
+/**
+ * A dialog for an action that failed, such as signing out of a device: shown wherever the person
+ * has scrolled to, unlike a message at the top of a long list.
+ */
+export function failureDialog(title: string, error: ApiError): { readonly title: string; readonly message: string } {
+  const reason = apiErrorMessage(error);
+  return { title, message: `${reason.title}. ${reason.detail}` };
+}
+
 /** Sign-in failures. Wrong details get one message: the server doesn't say which was wrong. */
 export function signInErrorMessage(error: ApiError): ErrorMessage {
   if (error.kind === 'http' && error.code === 'invalid_credentials') {

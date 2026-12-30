@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import type { ApiError } from './api';
-import { apiErrorMessage, retryAfterText, signInErrorMessage } from './messages';
+import { apiErrorMessage, failureDialog, retryAfterText, signInErrorMessage } from './messages';
 
 const http = (status: number, code: Extract<ApiError, { kind: 'http' }>['code'] = null, retryAfterSeconds: number | null = null): ApiError => ({
   kind: 'http',
@@ -54,5 +54,14 @@ describe('signInErrorMessage', () => {
 
   it('explains an instance that has not been set up', () => {
     expect(signInErrorMessage(http(409, 'setup_required')).title).toBe("This server isn't set up yet");
+  });
+});
+
+describe('failureDialog', () => {
+  it('names the action that failed and explains why', () => {
+    expect(failureDialog("Couldn't sign out of iPhone", { kind: 'network' })).toEqual({
+      title: "Couldn't sign out of iPhone",
+      message: "Can't reach the server. Check your connection, then try again.",
+    });
   });
 });

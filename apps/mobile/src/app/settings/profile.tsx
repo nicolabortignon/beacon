@@ -1,15 +1,23 @@
 import type { User } from '@beacon/core';
 import { Button, InlineAlert, ProgressCircle, Text, TextField, useTheme } from '@beacon/ui-native';
 import { usePreventRemove, useRouter } from 'expo-router';
-import { useEffect, useState } from 'react';
-import { AccessibilityInfo, Alert, View } from 'react-native';
+import { useEffect, useRef, useState, type ComponentRef } from 'react';
+import { AccessibilityInfo, Alert, View, type ScrollView, type TextInput } from 'react-native';
 import { StackScroll } from '@/components/Screen';
 import { updateProfile } from '@/lib/accountsApi';
 import { saveProfile } from '@/lib/forms';
 import type { ErrorMessage } from '@/lib/messages';
 import { useApi, useSession } from '@/lib/session';
 import { deviceTimeZone } from '@/lib/time';
-import { profileChanges, profileDraft, type FieldErrors, type ProfileDraft, type ProfileField } from '@/lib/validation';
+import {
+  PROFILE_FIELDS,
+  firstInvalidField,
+  profileChanges,
+  profileDraft,
+  type FieldErrors,
+  type ProfileDraft,
+  type ProfileField,
+} from '@/lib/validation';
 
 /** Edit profile (`PATCH /users/me`). Pushed from the Me tab. */
 export default function EditProfileScreen() {
@@ -49,6 +57,11 @@ function EditProfileForm({ user }: { user: User }) {
   const [alert, setAlert] = useState<ErrorMessage | null>(null);
   const [saving, setSaving] = useState(false);
   const [leaving, setLeaving] = useState(false);
+  // The person is at Save, at the bottom of a form taller than the screen, when errors come back:
+  // the first invalid field is focused and scrolled into view once the errors have rendered.
+  const [reveal, setReveal] = useState<{ readonly field: ProfileField; readonly attempt: number } | null>(null);
+  const scrollRef = useRef<ComponentRef<typeof ScrollView>>(null);
+  const inputs = useRef<Partial<Record<ProfileField, ComponentRef<typeof TextInput> | null>>>({});
   const deviceZone = deviceTimeZone();
   const dirty = Object.keys(profileChanges(user, draft)).length > 0;
 
@@ -66,6 +79,18 @@ function EditProfileForm({ user }: { user: User }) {
       },
     ]);
   });
+
+  useEffect(() => {
+    if (reveal === null) return;
+    const input = inputs.current[reveal.field];
+    if (input === null || input === undefined) return;
+    input.focus();
+    const scroll = scrollRef.current;
+    const content = scroll?.getInnerViewRef();
+    if (scroll === null || content === null || content === undefined) return;
+    // Leaves room above the input for its label.
+    input.measureLayout(content, (_x, y) => scroll.scrollTo({ y: Math.max(0, y - spacing[700]), animated: true }), () => undefined);
+  }, [reveal, spacing]);
 
   // Go back once saved, after the render that lifts the unsaved-changes guard.
   useEffect(() => {
@@ -93,22 +118,27 @@ function EditProfileForm({ user }: { user: User }) {
         setLeaving(true);
         AccessibilityInfo.announceForAccessibilityWithOptions('Profile saved', { queue: true });
         return;
-      case 'failed':
+      case 'failed': {
         setFieldErrors(outcome.fieldErrors);
         setAlert(outcome.alert);
+        const first = firstInvalidField(outcome.fieldErrors, PROFILE_FIELDS);
+        if (first !== null) setReveal((previous) => ({ field: first, attempt: (previous?.attempt ?? 0) + 1 }));
         return;
+      }
     }
   };
 
-  const field = (name: ProfileField) => ({ value: draft[name], onChangeText: change(name), errorMessage: fieldErrors[name] });
+  const field = (name: ProfileField) => ({
+    ref: (input: ComponentRef<typeof TextInput> | null) => {
+      inputs.current[name] = input;
+    },
+    value: draft[name],
+    onChangeText: change(name),
+    errorMessage: fieldErrors[name],
+  });
 
   return (
-    <StackScroll>
-      {alert !== null ? (
-        <InlineAlert variant="negative" title={alert.title}>
-          {alert.detail}
-        </InlineAlert>
-      ) : null}
+    <StackScroll scrollRef={scrollRef}>
       <View style={{ gap: spacing[400] }}>
         <TextField label="Name" description="Shown to everyone in your organisation." autoComplete="name" textContentType="name" {...field('displayName')} />
         <TextField label="Job title" textContentType="jobTitle" {...field('jobTitle')} />
@@ -138,6 +168,12 @@ function EditProfileForm({ user }: { user: User }) {
           <Text variant="meta">Your email address can't be changed here.</Text>
         </View>
       </View>
+      {/* Next to Save, where the person is when it appears. */}
+      {alert !== null ? (
+        <InlineAlert variant="negative" title={alert.title}>
+          {alert.detail}
+        </InlineAlert>
+      ) : null}
       <Button variant="accent" isPending={saving} disabled={!dirty} onPress={submit}>
         Save changes
       </Button>

@@ -100,6 +100,11 @@ export function profileChanges(user: User, draft: ProfileDraft): ProfileUpdate {
   return changes;
 }
 
+/** The first field with an error, in the order the form shows them; null when none has one. */
+export function firstInvalidField<F extends string>(errors: FieldErrors<F>, order: readonly F[]): F | null {
+  return order.find((field) => errors[field] !== undefined && errors[field] !== '') ?? null;
+}
+
 /**
  * Splits the server's field errors into those for this form's fields (camelCase or snake_case)
  * and the rest, which the form shows in one message.
