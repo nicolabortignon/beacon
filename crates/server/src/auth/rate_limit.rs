@@ -1,6 +1,10 @@
 //! In-memory rate limits for the public endpoints that check secrets: sign-in, setup and invite
-//! acceptance. Each attempt counts against every key it carries (per IP and per email), over a
-//! sliding one-minute window. Limits are per server process, which is fine for one replica.
+//! acceptance. An attempt counts against every (limit, key) it carries, each over its own
+//! sliding window. Limits are per server process, which is fine for one replica.
+//!
+//! Sign-in counts failures only (a successful attempt is forgiven), and limits each email per
+//! IP address strictly but each email overall only loosely, so a colleague guessing someone's
+//! password locks out only themselves.
 
 use std::collections::{HashMap, VecDeque};
 use std::net::{IpAddr, Ipv6Addr};
@@ -9,27 +13,38 @@ use std::time::{Duration, Instant};
 
 use crate::http::ApiError;
 
-/// The window each limit counts attempts over.
-const WINDOW: Duration = Duration::from_secs(60);
 /// Every this many checks, keys without recent attempts are dropped.
 const PRUNE_EVERY: u64 = 1024;
+const MINUTE: Duration = Duration::from_secs(60);
 
 /// What is being limited.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum Limit {
-    /// `POST /auth/login`: 10 a minute.
-    Login,
-    /// `POST /setup`: 5 a minute.
+    /// Failed sign-ins from one IP address: 10 a minute.
+    LoginPerIp,
+    /// Failed sign-ins to one email from one IP address: 10 a minute.
+    LoginPerAccountIp,
+    /// Failed sign-ins to one email from anywhere: 50 every 15 minutes.
+    LoginPerAccount,
+    /// `POST /setup`, per IP address and per email: 5 a minute.
     Setup,
-    /// `POST /invites/{token}/accept`: 10 a minute.
+    /// `POST /invites/{token}/accept`, per IP address and per invite: 10 a minute.
     InviteAccept,
 }
 
 impl Limit {
-    fn per_window(self) -> usize {
+    fn allowed(self) -> usize {
         match self {
-            Self::Login | Self::InviteAccept => 10,
+            Self::LoginPerIp | Self::LoginPerAccountIp | Self::InviteAccept => 10,
+            Self::LoginPerAccount => 50,
             Self::Setup => 5,
+        }
+    }
+
+    fn window(self) -> Duration {
+        match self {
+            Self::LoginPerAccount => 15 * MINUTE,
+            _ => MINUTE,
         }
     }
 }
@@ -46,7 +61,7 @@ pub fn ip_key(ip: IpAddr) -> String {
     }
 }
 
-/// Counts recent attempts per key.
+/// Counts recent attempts per limit and key.
 #[derive(Debug, Default)]
 pub struct RateLimiter {
     state: Mutex<State>,
@@ -59,57 +74,77 @@ struct State {
 }
 
 impl RateLimiter {
-    /// Records an attempt against every key, or answers `rate_limited` (with the seconds until a
-    /// retry can succeed) if any key is at its limit. Refused attempts aren't recorded, so a
-    /// client that backs off isn't penalised further.
-    pub fn check(&self, limit: Limit, keys: &[String]) -> Result<(), ApiError> {
-        self.check_at(limit, keys, Instant::now())
+    /// Records an attempt against every (limit, key), or answers `rate_limited` (with the
+    /// seconds until a retry can succeed) if any is at its limit. Refused attempts aren't
+    /// recorded, so a client that backs off isn't penalised further. Recording up front keeps
+    /// concurrent attempts from slipping past the limit together.
+    pub fn check(&self, attempts: &[(Limit, String)]) -> Result<(), ApiError> {
+        self.check_at(attempts, Instant::now())
             .map_err(|retry_after| ApiError::RateLimited {
                 retry_after_secs: retry_after.as_secs_f64().ceil().max(1.0) as u64,
             })
     }
 
-    fn check_at(&self, limit: Limit, keys: &[String], now: Instant) -> Result<(), Duration> {
-        let mut state = self
-            .state
-            .lock()
-            .unwrap_or_else(|poisoned| poisoned.into_inner());
+    /// Takes back an attempt recorded by [`check`](Self::check), for one that shouldn't count
+    /// (a successful sign-in).
+    pub fn forgive(&self, attempts: &[(Limit, String)]) {
+        let mut state = self.lock();
+        for (limit, key) in attempts {
+            let entry = (*limit, key.clone());
+            if let Some(times) = state.attempts.get_mut(&entry) {
+                times.pop_back();
+                if times.is_empty() {
+                    state.attempts.remove(&entry);
+                }
+            }
+        }
+    }
+
+    fn check_at(&self, attempts: &[(Limit, String)], now: Instant) -> Result<(), Duration> {
+        let mut state = self.lock();
         state.checks += 1;
         if state.checks.is_multiple_of(PRUNE_EVERY) {
-            state.attempts.retain(|_, times| {
+            state.attempts.retain(|(limit, _), times| {
                 times
                     .back()
-                    .is_some_and(|last| now.duration_since(*last) < WINDOW)
+                    .is_some_and(|last| now.duration_since(*last) < limit.window())
             });
         }
 
         let mut retry_after = None;
-        for key in keys {
-            let Some(times) = state.attempts.get_mut(&(limit, key.clone())) else {
+        for (limit, key) in attempts {
+            let Some(times) = state.attempts.get_mut(&(*limit, key.clone())) else {
                 continue;
             };
+            let window = limit.window();
             while times
                 .front()
-                .is_some_and(|first| now.duration_since(*first) >= WINDOW)
+                .is_some_and(|first| now.duration_since(*first) >= window)
             {
                 times.pop_front();
             }
-            if times.len() >= limit.per_window() {
-                let wait = WINDOW - now.duration_since(times[0]);
+            if times.len() >= limit.allowed() {
+                let wait = window - now.duration_since(times[0]);
                 retry_after = Some(retry_after.map_or(wait, |longest: Duration| longest.max(wait)));
             }
         }
         if let Some(wait) = retry_after {
             return Err(wait);
         }
-        for key in keys {
+        for (limit, key) in attempts {
             state
                 .attempts
-                .entry((limit, key.clone()))
+                .entry((*limit, key.clone()))
                 .or_default()
                 .push_back(now);
         }
         Ok(())
+    }
+
+    fn lock(&self) -> std::sync::MutexGuard<'_, State> {
+        self.state
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner())
     }
 }
 
@@ -117,8 +152,8 @@ impl RateLimiter {
 mod tests {
     use super::*;
 
-    fn keys(keys: &[&str]) -> Vec<String> {
-        keys.iter().map(|key| (*key).to_owned()).collect()
+    fn on(limit: Limit, keys: &[&str]) -> Vec<(Limit, String)> {
+        keys.iter().map(|key| (limit, (*key).to_owned())).collect()
     }
 
     #[test]
@@ -139,18 +174,14 @@ mod tests {
     fn allows_up_to_the_limit_then_says_when_to_retry() {
         let limiter = RateLimiter::default();
         let start = Instant::now();
-        let ip = keys(&["ip:192.0.2.1"]);
+        let ip = on(Limit::Setup, &["ip:192.0.2.1"]);
 
         for second in 0..5 {
             let at = start + Duration::from_secs(second);
-            assert_eq!(
-                limiter.check_at(Limit::Setup, &ip, at),
-                Ok(()),
-                "attempt {second}"
-            );
+            assert_eq!(limiter.check_at(&ip, at), Ok(()), "attempt {second}");
         }
 
-        let refused = limiter.check_at(Limit::Setup, &ip, start + Duration::from_secs(10));
+        let refused = limiter.check_at(&ip, start + Duration::from_secs(10));
         assert_eq!(refused, Err(Duration::from_secs(50)));
     }
 
@@ -158,71 +189,119 @@ mod tests {
     fn the_window_slides() {
         let limiter = RateLimiter::default();
         let start = Instant::now();
-        let ip = keys(&["ip:192.0.2.1"]);
+        let ip = on(Limit::LoginPerIp, &["ip:192.0.2.1"]);
         for _ in 0..10 {
-            limiter.check_at(Limit::Login, &ip, start).unwrap();
+            limiter.check_at(&ip, start).unwrap();
         }
 
         assert!(
             limiter
-                .check_at(Limit::Login, &ip, start + Duration::from_secs(59))
+                .check_at(&ip, start + Duration::from_secs(59))
                 .is_err()
         );
-        assert_eq!(limiter.check_at(Limit::Login, &ip, start + WINDOW), Ok(()));
+        assert_eq!(limiter.check_at(&ip, start + MINUTE), Ok(()));
+    }
+
+    #[test]
+    fn each_email_has_a_looser_fifteen_minute_cap() {
+        let limiter = RateLimiter::default();
+        let start = Instant::now();
+        let account = on(Limit::LoginPerAccount, &["email:ada@example.com"]);
+        for n in 0..50 {
+            let at = start + Duration::from_secs(n * 10);
+            assert_eq!(limiter.check_at(&account, at), Ok(()), "attempt {n}");
+        }
+
+        let refused = limiter.check_at(&account, start + Duration::from_secs(500));
+        assert_eq!(refused, Err(Duration::from_secs(400)));
+        assert_eq!(limiter.check_at(&account, start + 15 * MINUTE), Ok(()));
     }
 
     #[test]
     fn any_exhausted_key_refuses_the_attempt() {
         let limiter = RateLimiter::default();
         let now = Instant::now();
-        for n in 0..10 {
-            let from_many_ips = keys(&[&format!("ip:192.0.2.{n}"), "email:ada@example.com"]);
-            limiter.check_at(Limit::Login, &from_many_ips, now).unwrap();
+        for n in 0..5 {
+            let attempt = on(
+                Limit::Setup,
+                &[&format!("ip:192.0.2.{n}"), "email:ada@example.com"],
+            );
+            limiter.check_at(&attempt, now).unwrap();
         }
 
-        let fresh_ip = keys(&["ip:198.51.100.7", "email:ada@example.com"]);
-        assert!(limiter.check_at(Limit::Login, &fresh_ip, now).is_err());
-        let other_email = keys(&["ip:198.51.100.7", "email:grace@example.com"]);
-        assert_eq!(limiter.check_at(Limit::Login, &other_email, now), Ok(()));
+        let fresh_ip = on(Limit::Setup, &["ip:198.51.100.7", "email:ada@example.com"]);
+        assert!(limiter.check_at(&fresh_ip, now).is_err());
+        let other_email = on(
+            Limit::Setup,
+            &["ip:198.51.100.7", "email:grace@example.com"],
+        );
+        assert_eq!(limiter.check_at(&other_email, now), Ok(()));
     }
 
     #[test]
     fn limits_are_counted_separately() {
         let limiter = RateLimiter::default();
         let now = Instant::now();
-        let ip = keys(&["ip:192.0.2.1"]);
         for _ in 0..5 {
-            limiter.check_at(Limit::Setup, &ip, now).unwrap();
+            limiter
+                .check_at(&on(Limit::Setup, &["ip:192.0.2.1"]), now)
+                .unwrap();
         }
 
-        assert!(limiter.check_at(Limit::Setup, &ip, now).is_err());
-        assert_eq!(limiter.check_at(Limit::Login, &ip, now), Ok(()));
+        assert!(
+            limiter
+                .check_at(&on(Limit::Setup, &["ip:192.0.2.1"]), now)
+                .is_err()
+        );
+        assert_eq!(
+            limiter.check_at(&on(Limit::LoginPerIp, &["ip:192.0.2.1"]), now),
+            Ok(())
+        );
     }
 
     #[test]
     fn refused_attempts_do_not_extend_the_wait() {
         let limiter = RateLimiter::default();
         let start = Instant::now();
-        let ip = keys(&["ip:192.0.2.1"]);
+        let ip = on(Limit::Setup, &["ip:192.0.2.1"]);
         for _ in 0..5 {
-            limiter.check_at(Limit::Setup, &ip, start).unwrap();
+            limiter.check_at(&ip, start).unwrap();
         }
         for second in 1..60 {
-            let _ = limiter.check_at(Limit::Setup, &ip, start + Duration::from_secs(second));
+            let _ = limiter.check_at(&ip, start + Duration::from_secs(second));
         }
 
-        assert_eq!(limiter.check_at(Limit::Setup, &ip, start + WINDOW), Ok(()));
+        assert_eq!(limiter.check_at(&ip, start + MINUTE), Ok(()));
+    }
+
+    #[test]
+    fn forgiven_attempts_do_not_count() {
+        let limiter = RateLimiter::default();
+        let now = Instant::now();
+        let attempt = on(
+            Limit::LoginPerAccountIp,
+            &["email:ada@example.com|ip:192.0.2.1"],
+        );
+        for _ in 0..25 {
+            limiter.check_at(&attempt, now).unwrap();
+            limiter.forgive(&attempt);
+        }
+
+        for _ in 0..10 {
+            limiter.check_at(&attempt, now).unwrap();
+        }
+        assert!(limiter.check_at(&attempt, now).is_err());
     }
 
     #[test]
     fn retry_after_is_whole_seconds_and_at_least_one() {
         let limiter = RateLimiter::default();
-        let ip = keys(&["ip:192.0.2.1"]);
+        let ip = on(Limit::Setup, &["ip:192.0.2.1"]);
         for _ in 0..5 {
-            limiter.check(Limit::Setup, &ip).unwrap();
+            limiter.check(&ip).unwrap();
         }
 
-        match limiter.check(Limit::Setup, &ip) {
+        match limiter.check(&ip) {
             Err(ApiError::RateLimited { retry_after_secs }) => {
                 assert!((1..=60).contains(&retry_after_secs), "{retry_after_secs}");
             }

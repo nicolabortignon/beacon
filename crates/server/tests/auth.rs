@@ -493,22 +493,87 @@ async fn forged_forwarding_headers_are_ignored(db: PgPool) {
 
 #[sqlx::test(migrator = "beacon_server::db::MIGRATOR")]
 #[cfg_attr(not(db_tests), ignore = "needs Postgres: set DATABASE_URL")]
-async fn sign_in_attempts_are_limited_per_email(db: PgPool) {
+async fn guessing_a_colleagues_password_locks_out_only_the_guesser(db: PgPool) {
     let app = TestApp::new(db);
     app.set_up().await;
-    for n in 0..10 {
-        let attempt = login("owner@example.com", "not the password", "web")
-            .with_ip(&format!("198.51.100.{n}"));
-        assert_eq!(app.send(attempt).await.status(), StatusCode::UNAUTHORIZED);
+    let guesser = "198.51.100.66";
+    for _ in 0..10 {
+        let guess = login("owner@example.com", "not the password", "web").with_ip(guesser);
+        assert_eq!(app.send(guess).await.status(), StatusCode::UNAUTHORIZED);
+    }
+
+    let guesser_again = app
+        .send(login("owner@example.com", PASSWORD, "web").with_ip(guesser))
+        .await;
+    let owner = app.send(login("owner@example.com", PASSWORD, "web")).await;
+
+    assert_eq!(guesser_again.status(), StatusCode::TOO_MANY_REQUESTS);
+    assert!(guesser_again.headers().contains_key(header::RETRY_AFTER));
+    assert_eq!(body_json(guesser_again).await["code"], "rate_limited");
+    assert_eq!(
+        owner.status(),
+        StatusCode::OK,
+        "the owner signs in from their own address"
+    );
+}
+
+#[sqlx::test(migrator = "beacon_server::db::MIGRATOR")]
+#[cfg_attr(not(db_tests), ignore = "needs Postgres: set DATABASE_URL")]
+async fn failed_sign_ins_to_one_email_are_capped_across_addresses(db: PgPool) {
+    let app = TestApp::new(db);
+    app.set_up().await;
+    for n in 0..50 {
+        let guess = login("owner@example.com", "not the password", "web")
+            .with_ip(&format!("198.51.100.{}", n / 10));
+        assert_eq!(
+            app.send(guess).await.status(),
+            StatusCode::UNAUTHORIZED,
+            "guess {n}"
+        );
     }
 
     let limited = app
-        .send(login("owner@example.com", PASSWORD, "web").with_ip("198.51.100.200"))
+        .send(login("owner@example.com", PASSWORD, "web").with_ip("203.0.113.200"))
         .await;
 
     assert_eq!(limited.status(), StatusCode::TOO_MANY_REQUESTS);
-    assert!(limited.headers().contains_key(header::RETRY_AFTER));
-    assert_eq!(body_json(limited).await["code"], "rate_limited");
+    let retry_after: u64 = limited.headers()[header::RETRY_AFTER]
+        .to_str()
+        .unwrap()
+        .parse()
+        .unwrap();
+    assert!((60..=900).contains(&retry_after), "{retry_after}");
+}
+
+#[sqlx::test(migrator = "beacon_server::db::MIGRATOR")]
+#[cfg_attr(not(db_tests), ignore = "needs Postgres: set DATABASE_URL")]
+async fn successful_sign_ins_do_not_count(db: PgPool) {
+    let app = TestApp::new(db);
+    app.set_up().await;
+    for _ in 0..9 {
+        let guess = login("owner@example.com", "not the password", "mobile");
+        assert_eq!(app.send(guess).await.status(), StatusCode::UNAUTHORIZED);
+    }
+
+    for n in 0..15 {
+        let response = app
+            .send(login("owner@example.com", PASSWORD, "mobile"))
+            .await;
+        assert_eq!(response.status(), StatusCode::OK, "sign-in {n}");
+    }
+    let last_guess = app
+        .send(login("owner@example.com", "not the password", "mobile"))
+        .await;
+    let after_ten_failures = app
+        .send(login("owner@example.com", PASSWORD, "mobile"))
+        .await;
+
+    assert_eq!(
+        last_guess.status(),
+        StatusCode::UNAUTHORIZED,
+        "the tenth failure"
+    );
+    assert_eq!(after_ten_failures.status(), StatusCode::TOO_MANY_REQUESTS);
 }
 
 #[sqlx::test(migrator = "beacon_server::db::MIGRATOR")]

@@ -486,11 +486,15 @@ pub(crate) async fn accept(
     ApiJson(request): ApiJson<AcceptInviteRequest>,
 ) -> Result<Response, ApiError> {
     let hash = token::hash_token(&token);
-    let mut keys: Vec<String> = meta.ip.map(rate_limit::ip_key).into_iter().collect();
+    let mut attempts: Vec<(Limit, String)> = meta
+        .ip
+        .map(|ip| (Limit::InviteAccept, rate_limit::ip_key(ip)))
+        .into_iter()
+        .collect();
     if let Some(hash) = hash {
-        keys.push(format!("invite:{}", hex(&hash[..8])));
+        attempts.push((Limit::InviteAccept, format!("invite:{}", hex(&hash[..8]))));
     }
-    state.rate_limiter().check(Limit::InviteAccept, &keys)?;
+    state.rate_limiter().check(&attempts)?;
 
     let invite = usable_invite(&db, hash).await?;
     let display_name = validate::required_line(&request.display_name, validate::MAX_LINE)

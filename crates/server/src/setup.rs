@@ -119,12 +119,12 @@ pub(crate) async fn complete(
     meta: RequestMeta,
     ApiJson(request): ApiJson<SetupRequest>,
 ) -> Result<Response, ApiError> {
-    let mut keys = vec![format!(
-        "email:{}",
-        request.owner.email.trim().to_lowercase()
+    let mut attempts = vec![(
+        Limit::Setup,
+        format!("email:{}", request.owner.email.trim().to_lowercase()),
     )];
-    keys.extend(meta.ip.map(rate_limit::ip_key));
-    state.rate_limiter().check(Limit::Setup, &keys)?;
+    attempts.extend(meta.ip.map(|ip| (Limit::Setup, rate_limit::ip_key(ip))));
+    state.rate_limiter().check(&attempts)?;
 
     let instance = sqlx::query_as::<_, InstanceRow>(
         "select name, setup_completed_at, setup_token_hash from instance",

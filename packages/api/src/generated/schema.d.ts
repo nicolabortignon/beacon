@@ -58,7 +58,8 @@ export interface paths {
          * Sign in
          * @description Signs in with an email address and password. Web clients get the `beacon_session` cookie,
          *     mobile clients a bearer token. A wrong email and a wrong password get the same answer.
-         *     Limited to 10 attempts a minute per IP address and per email.
+         *     Failed attempts are limited: 10 a minute per IP address, 10 a minute per email from one IP
+         *     address, and 50 every 15 minutes per email.
          */
         post: operations["login"];
         delete?: never;
