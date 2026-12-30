@@ -349,7 +349,7 @@
           "invites"
         ],
         "summary": "Revoke an invite",
-        "description": "Stops a pending invite's link from working. For owners and admins.",
+        "description": "Stops a pending invite's link from working. Owners revoke any invite, admins invites for\nmembers.",
         "operationId": "revokeInvite",
         "parameters": [
           {
@@ -378,7 +378,7 @@
             }
           },
           "403": {
-            "description": "`forbidden`: not an owner or admin.",
+            "description": "`forbidden`: not an owner or admin, or an admin revoking an admin invite.",
             "content": {
               "application/problem+json": {
                 "schema": {

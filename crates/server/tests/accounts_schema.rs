@@ -159,3 +159,40 @@ async fn deactivating_someone_revokes_all_their_sessions(pool: PgPool) {
             .unwrap();
     assert_eq!(open, [grace]);
 }
+
+#[sqlx::test(migrator = "beacon_server::db::MIGRATOR")]
+#[cfg_attr(not(db_tests), ignore = "needs Postgres: set DATABASE_URL")]
+async fn deactivating_someone_revokes_their_pending_invites(pool: PgPool) {
+    let ada = insert_user(&pool, "ada@example.com", "Ada").await.unwrap();
+    let grace = insert_user(&pool, "grace@example.com", "Grace")
+        .await
+        .unwrap();
+    let invite = |by: Uuid, email: &'static str, accepted: bool| {
+        sqlx::query(
+            "insert into invites (email, org_role, invited_by, token_hash, expires_at, accepted_at) \
+             values ($1, 'member', $2, sha256($1::bytea), now() + interval '7 days', \
+                     case when $3 then now() end)",
+        )
+        .bind(email)
+        .bind(by)
+        .bind(accepted)
+        .execute(&pool)
+    };
+    invite(ada, "pending@example.com", false).await.unwrap();
+    invite(ada, "accepted@example.com", true).await.unwrap();
+    invite(grace, "graces@example.com", false).await.unwrap();
+
+    sqlx::query("update users set status = 'deactivated', deactivated_at = now() where id = $1")
+        .bind(ada)
+        .execute(&pool)
+        .await
+        .unwrap();
+
+    let revoked: Vec<String> = sqlx::query_scalar(
+        "select email::text from invites where revoked_at is not null order by email",
+    )
+    .fetch_all(&pool)
+    .await
+    .unwrap();
+    assert_eq!(revoked, ["pending@example.com"]);
+}

@@ -326,7 +326,8 @@ pub(crate) async fn list(auth: AuthSession) -> Result<Json<InviteList>, ApiError
 
 /// Revoke an invite
 ///
-/// Stops a pending invite's link from working. For owners and admins.
+/// Stops a pending invite's link from working. Owners revoke any invite, admins invites for
+/// members.
 #[utoipa::path(
     delete,
     path = "/v1/invites/{id}",
@@ -337,7 +338,7 @@ pub(crate) async fn list(auth: AuthSession) -> Result<Json<InviteList>, ApiError
     responses(
         (status = 204, description = "Revoked."),
         (status = 401, description = "`unauthorized`.", body = Problem, content_type = "application/problem+json"),
-        (status = 403, description = "`forbidden`: not an owner or admin.", body = Problem, content_type = "application/problem+json"),
+        (status = 403, description = "`forbidden`: not an owner or admin, or an admin revoking an admin invite.", body = Problem, content_type = "application/problem+json"),
         (status = 404, description = "`not_found`: no such pending invite.", body = Problem, content_type = "application/problem+json"),
     ),
 )]
@@ -352,17 +353,27 @@ pub(crate) async fn revoke(
     }
     let id: Uuid = id.parse().map_err(|_| ApiError::NotFound)?;
     let mut tx = auth.db.begin().await?;
-    let revoked: Option<(String, String)> = sqlx::query_as(
-        "update invites set revoked_at = now() \
+    let pending: Option<(String, String)> = sqlx::query_as(
+        "select email::text, org_role from invites \
          where id = $1 and accepted_at is null and revoked_at is null and expires_at > now() \
-         returning email::text, org_role",
+         for update",
     )
     .bind(id)
     .fetch_optional(&mut *tx)
     .await?;
-    let Some((email, role)) = revoked else {
+    let Some((email, role)) = pending else {
         return Err(ApiError::NotFound);
     };
+    let invite_role = InviteRole::try_from(role.clone()).map_err(anyhow::Error::msg)?;
+    if !policy::can_revoke_invite(auth.user.org_role, invite_role) {
+        return Err(ApiError::Forbidden(
+            "Only owners can revoke invites for admins.",
+        ));
+    }
+    sqlx::query("update invites set revoked_at = now() where id = $1")
+        .bind(id)
+        .execute(&mut *tx)
+        .await?;
     audit::record(
         &mut tx,
         audit::Entry {
@@ -388,24 +399,29 @@ struct OpenInvite {
     accepted: bool,
     revoked: bool,
     expired: bool,
+    inviter_active: bool,
 }
 
-/// The invite a link's token belongs to, if it can still be used.
+/// The invite a link's token belongs to, if it can still be used. An invite carries its
+/// inviter's authority, so it dies with their account.
 async fn usable_invite(db: &PgPool, hash: Option<TokenHash>) -> Result<OpenInvite, ApiError> {
     let Some(hash) = hash else {
         return Err(ApiError::InviteInvalid);
     };
     let invite = sqlx::query_as::<_, OpenInvite>(
-        "select id, email::text as email, org_role, accepted_at is not null as accepted, \
-                revoked_at is not null as revoked, expires_at <= now() as expired \
-         from invites where token_hash = $1",
+        "select i.id, i.email::text as email, i.org_role, i.accepted_at is not null as accepted, \
+                i.revoked_at is not null as revoked, i.expires_at <= now() as expired, \
+                b.status = 'active' as inviter_active \
+         from invites i join users b on b.id = i.invited_by where i.token_hash = $1",
     )
     .bind(&hash[..])
     .fetch_optional(db)
     .await?;
     match invite {
         None => Err(ApiError::InviteInvalid),
-        Some(invite) if invite.accepted || invite.revoked => Err(ApiError::InviteInvalid),
+        Some(invite) if invite.accepted || invite.revoked || !invite.inviter_active => {
+            Err(ApiError::InviteInvalid)
+        }
         Some(invite) if invite.expired => Err(ApiError::InviteExpired),
         Some(invite) => Ok(invite),
     }
@@ -485,8 +501,9 @@ pub(crate) async fn accept(
 
     let mut tx = db.begin().await?;
     let still_open: bool = sqlx::query_scalar(
-        "select accepted_at is null and revoked_at is null and expires_at > now() \
-         from invites where id = $1 for update",
+        "select i.accepted_at is null and i.revoked_at is null and i.expires_at > now() \
+                and b.status = 'active' \
+         from invites i join users b on b.id = i.invited_by where i.id = $1 for update of i",
     )
     .bind(invite.id)
     .fetch_one(&mut *tx)

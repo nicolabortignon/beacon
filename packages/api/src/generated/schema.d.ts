@@ -145,7 +145,8 @@ export interface paths {
         post?: never;
         /**
          * Revoke an invite
-         * @description Stops a pending invite's link from working. For owners and admins.
+         * @description Stops a pending invite's link from working. Owners revoke any invite, admins invites for
+         *     members.
          */
         delete: operations["revokeInvite"];
         options?: never;
@@ -978,7 +979,7 @@ export interface operations {
                     "application/problem+json": components["schemas"]["ApiProblem"];
                 };
             };
-            /** @description `forbidden`: not an owner or admin. */
+            /** @description `forbidden`: not an owner or admin, or an admin revoking an admin invite. */
             403: {
                 headers: {
                     [name: string]: unknown;

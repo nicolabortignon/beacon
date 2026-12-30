@@ -19,6 +19,12 @@ pub fn can_invite_as(actor: OrgRole, role: InviteRole) -> bool {
     }
 }
 
+/// Whether `actor` may revoke a pending invite for `role`: whoever may send it, so only owners
+/// revoke invites for admins.
+pub fn can_revoke_invite(actor: OrgRole, role: InviteRole) -> bool {
+    can_invite_as(actor, role)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -56,6 +62,20 @@ mod tests {
                 (OrgRole::Member, false, false),
             ]
         );
+    }
+
+    #[test]
+    fn invites_are_revoked_by_those_who_may_send_them() {
+        for actor in ROLES {
+            for role in [InviteRole::Admin, InviteRole::Member] {
+                assert_eq!(
+                    can_revoke_invite(actor, role),
+                    can_invite_as(actor, role),
+                    "{actor:?} revoking a {role:?} invite"
+                );
+            }
+        }
+        assert!(!can_revoke_invite(OrgRole::Admin, InviteRole::Admin));
     }
 
     #[test]
