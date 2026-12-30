@@ -71,6 +71,10 @@ describe('submitSignIn', () => {
     expect(outcome).toEqual({ kind: 'failed', fieldErrors: { email: 'Enter a valid email address.' }, alert: null });
   });
 
+  it('treats a sign-in cancelled by a server change as cancelled, with no message', async () => {
+    expect(await submitSignIn({ email: 'ada@example.com', password: 'pw' }, failing({ kind: 'aborted' }))).toEqual({ kind: 'cancelled' });
+  });
+
   it('explains an unreachable server', async () => {
     const outcome = await submitSignIn({ email: 'ada@example.com', password: 'pw' }, failing({ kind: 'network' }));
     expect(outcome).toMatchObject({ alert: { title: "Can't reach the server" } });

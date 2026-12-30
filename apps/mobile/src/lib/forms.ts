@@ -42,7 +42,11 @@ export function formFailure<F extends string>(
   return { kind: 'failed', fieldErrors: {}, alert: message(error) };
 }
 
-export type SignInOutcome = { readonly kind: 'signed-in' } | FormFailure<SignInField>;
+export type SignInOutcome =
+  | { readonly kind: 'signed-in' }
+  /** Abandoned, because the app connected to another server meanwhile: nothing to report. */
+  | { readonly kind: 'cancelled' }
+  | FormFailure<SignInField>;
 
 export async function submitSignIn(
   values: SignInValues,
@@ -51,7 +55,9 @@ export async function submitSignIn(
   const fieldErrors = validateSignIn(values);
   if (hasErrors(fieldErrors)) return { kind: 'failed', fieldErrors, alert: null };
   const result = await signIn({ email: values.email.trim(), password: values.password });
-  return result.ok ? { kind: 'signed-in' } : formFailure(result.error, SIGN_IN_FIELDS, signInErrorMessage);
+  if (result.ok) return { kind: 'signed-in' };
+  if (result.error.kind === 'aborted') return { kind: 'cancelled' };
+  return formFailure(result.error, SIGN_IN_FIELDS, signInErrorMessage);
 }
 
 export type SaveProfileOutcome =

@@ -3,7 +3,7 @@
 // them against React, the Keychain and the network.
 
 import type { User } from '@beacon/core';
-import { createContext, useCallback, useContext, useEffect, useMemo, useReducer, type ReactNode } from 'react';
+import { createContext, useCallback, useContext, useEffect, useMemo, useReducer, useRef, type ReactNode } from 'react';
 import { AppState } from 'react-native';
 import { login, logout } from './accountsApi';
 import { createApiClient, type ApiClient, type ApiResult } from './api';
@@ -11,6 +11,7 @@ import { USER_AGENT } from './deviceInfo';
 import { installMarker } from './installMarker';
 import { secureStore } from './secureStore';
 import { actionForCheck, checkSession, isForegroundTransition } from './sessionCheck';
+import { signInToServer } from './signInFlow';
 import { initialSessionState, sessionReducer, type ServerConnection, type SessionCheck } from './sessionState';
 import { SERVER_URL_KEY, clearSessionToken, createSerialQueue, loadStoredSession, saveSessionToken } from './storedSession';
 
@@ -48,6 +49,11 @@ export function SessionProvider({ children }: { children: ReactNode }) {
   const { ready, server, auth } = state;
   const serverUrl = server?.url ?? null;
   const token = auth.status === 'signed-in' ? auth.token : null;
+  // The current server for async work that outlives a render, such as a sign-in in flight.
+  const currentServer = useRef(serverUrl);
+  useEffect(() => {
+    currentServer.current = serverUrl;
+  }, [serverUrl]);
 
   // Launch: clear secrets left by a previous installation, then read the server and its token.
   useEffect(() => {
@@ -105,20 +111,21 @@ export function SessionProvider({ children }: { children: ReactNode }) {
 
   const connect = useCallback(async (next: ServerConnection) => {
     await enqueue(() => secureStore.setItem(SERVER_URL_KEY, next.url));
+    currentServer.current = next.url;
     dispatch({ type: 'connected', server: next });
   }, []);
 
   const signIn = useCallback(
     async (credentials: { readonly email: string; readonly password: string }): Promise<ApiResult<User>> => {
       if (serverUrl === null) return { ok: false, error: { kind: 'network' } };
-      const result = await login(createApiClient({ baseUrl: serverUrl, userAgent: USER_AGENT }), credentials);
+      const result = await signInToServer(serverUrl, credentials, {
+        login: (server, details) => login(createApiClient({ baseUrl: server, userAgent: USER_AGENT }), details),
+        currentServer: () => currentServer.current,
+        saveToken: (server, newToken) => enqueue(() => saveSessionToken(secureStore, installMarker, server, newToken)),
+        revoke: (server, newToken) => logout(createApiClient({ baseUrl: server, token: newToken, userAgent: USER_AGENT })),
+      });
       if (!result.ok) return result;
       const { user, token: newToken } = result.data;
-      try {
-        await enqueue(() => saveSessionToken(secureStore, installMarker, serverUrl, newToken));
-      } catch {
-        // The Keychain refused the token: signed in until the app is closed, then asked again.
-      }
       dispatch({ type: 'signed-in', server: serverUrl, token: newToken, user, at: Date.now() });
       return { ok: true, data: user };
     },

@@ -60,6 +60,7 @@ export default function SignInScreen() {
     // Signed in: the navigator replaces this screen with the app.
     if (outcome.kind === 'signed-in') return;
     setPending(false);
+    if (outcome.kind === 'cancelled') return;
     setFieldErrors(outcome.fieldErrors);
     setAlert(outcome.alert);
   };
@@ -70,7 +71,8 @@ export default function SignInScreen() {
   return (
     <FormScreen
       footer={
-        <Button variant="secondary" fillStyle="outline" onPress={() => router.push('/connect')}>
+        // Not while signing in: the answer would belong to the server being left.
+        <Button variant="secondary" fillStyle="outline" disabled={pending} onPress={() => router.push('/connect')}>
           Change server
         </Button>
       }
