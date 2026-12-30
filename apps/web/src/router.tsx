@@ -11,7 +11,7 @@ import {HomePage} from './routes/home';
 import {NotFoundPage} from './routes/not-found';
 import {SignInPage} from './routes/sign-in';
 
-export interface RouterContext {
+interface RouterContext {
   queryClient: QueryClient;
 }
 
@@ -99,7 +99,7 @@ const signInRoute = createRoute({
   component: SignInPage
 });
 
-export const routeTree = rootRoute.addChildren([
+const routeTree = rootRoute.addChildren([
   shellRoute.addChildren([
     homeRoute,
     groupsRoute,
