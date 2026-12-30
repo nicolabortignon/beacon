@@ -2,8 +2,11 @@ import {
   ActionButton,
   Avatar,
   DialogTrigger,
+  Header,
+  Heading,
   Menu,
   MenuItem,
+  MenuSection,
   MenuTrigger,
   Popover,
   Provider,
@@ -31,7 +34,8 @@ import {
 } from '@tanstack/react-router';
 import {useEffect, useState} from 'react';
 import {RouterProvider} from 'react-aria-components';
-import type {PersonHref} from '../lib/links';
+import {type PersonHref, personHref} from '../lib/links';
+import {useCurrentUser} from '../lib/session';
 import {useSignOut} from '../lib/useSignOut';
 import {PAGE_HEADING_ID} from './PageHeading';
 import {VersionFooter} from './VersionFooter';
@@ -47,11 +51,11 @@ declare module 'react-aria-components' {
 }
 
 const SECTIONS = [
-  {href: '/', label: 'Home', Icon: HomeIcon},
-  {href: '/groups', label: 'Groups', Icon: UserGroupIcon},
-  {href: '/chat', label: 'Chat', Icon: ChatIcon},
-  {href: '/people', label: 'People', Icon: PeopleIcon},
-  {href: '/admin', label: 'Admin', Icon: SettingsIcon}
+  {id: '/', href: '/', label: 'Home', Icon: HomeIcon},
+  {id: '/groups', href: '/groups', label: 'Groups', Icon: UserGroupIcon},
+  {id: '/chat', href: '/chat', label: 'Chat', Icon: ChatIcon},
+  {id: '/people', href: '/people', label: 'People', Icon: PeopleIcon},
+  {id: '/admin', href: '/admin', label: 'Admin', Icon: SettingsIcon}
 ] as const;
 
 /** The top-level section a path belongs to, e.g. "/groups/42" → "/groups". */
@@ -207,8 +211,8 @@ export function AppShell() {
 function MainNav({selectedRoute}: {selectedRoute: string}) {
   return (
     <SideNav aria-label="Main" selectedRoute={selectedRoute}>
-      {SECTIONS.map(({href, label, Icon}) => (
-        <SideNavItem key={href} id={href} href={href} textValue={label}>
+      {SECTIONS.map(({id, href, label, Icon}) => (
+        <SideNavItem key={id} id={id} href={href} textValue={label}>
           <SideNavItemContent>
             <SideNavItemLink>
               <Icon />
@@ -256,8 +260,9 @@ function NavigationOverlay({pathname, selectedRoute}: {pathname: string; selecte
   );
 }
 
-/** The signed-in person's menu. */
+/** The signed-in person's menu: their profile, their settings and signing out. */
 function AccountMenu() {
+  const user = useCurrentUser();
   const signOut = useSignOut();
   return (
     <MenuTrigger align="end">
@@ -269,7 +274,25 @@ function AccountMenu() {
         onAction={key => {
           if (key === 'sign-out') signOut.mutate();
         }}>
-        <MenuItem id="sign-out">Sign out</MenuItem>
+        <MenuSection>
+          {user && (
+            <Header>
+              <Heading>{user.displayName}</Heading>
+              <Text slot="description">{user.email}</Text>
+            </Header>
+          )}
+          {user && (
+            <MenuItem id="profile" href={personHref(user.id)}>
+              Profile
+            </MenuItem>
+          )}
+          <MenuItem id="settings" href="/settings/profile">
+            Settings
+          </MenuItem>
+        </MenuSection>
+        <MenuSection>
+          <MenuItem id="sign-out">Sign out</MenuItem>
+        </MenuSection>
       </Menu>
     </MenuTrigger>
   );

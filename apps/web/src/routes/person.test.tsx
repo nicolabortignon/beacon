@@ -70,6 +70,18 @@ describe('person page', () => {
     await waitFor(() => expect(document.activeElement).toBe(heading));
   });
 
+  it('offers to edit only your own profile', async () => {
+    renderPerson(owner.id);
+    const edit = await screen.findByRole('link', {name: 'Edit profile'});
+    expect(edit.getAttribute('href')).toBe('/settings/profile');
+  });
+
+  it('has no edit link on someone else’s profile', async () => {
+    renderPerson(member.id);
+    await screen.findByRole('heading', {level: 1, name: 'Theo Mensah'});
+    expect(screen.queryByRole('link', {name: 'Edit profile'})).toBeNull();
+  });
+
   it('explains when the person is not in the directory', async () => {
     renderPerson('0190a5d2-0000-7000-8000-999999999999');
 

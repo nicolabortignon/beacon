@@ -1,0 +1,193 @@
+import type {Session} from '@beacon/core';
+import {
+  AlertDialog,
+  Badge,
+  Button,
+  ButtonGroup,
+  Content,
+  DialogTrigger,
+  Heading,
+  IllustratedMessage,
+  ProgressCircle
+} from '@react-spectrum/s2';
+import DeviceDesktopIcon from '@react-spectrum/s2/icons/DeviceDesktop';
+import DevicePhoneIcon from '@react-spectrum/s2/icons/DevicePhone';
+import {iconStyle, style} from '@react-spectrum/s2/style' with {type: 'macro'};
+import {queryOptions, useMutation, useQuery, useQueryClient} from '@tanstack/react-query';
+import {PageLayout, PageSection} from '../app/PageLayout';
+import {accountsApi} from '../lib/accounts';
+import {describeDevice} from '../lib/device';
+import {errorMessage} from '../lib/errors';
+import {formatDate, formatLastActive, plural} from '../lib/format';
+import {toast} from '../lib/toast';
+import {useSignOut} from '../lib/useSignOut';
+
+export const sessionsQuery = queryOptions({
+  queryKey: ['me', 'sessions'],
+  queryFn: ({signal}) => accountsApi.sessions(signal),
+  // This device first, then the most recently active.
+  select: ({items}) =>
+    [...items].sort(
+      (a, b) => Number(b.current) - Number(a.current) || b.lastSeenAt.localeCompare(a.lastSeenAt)
+    )
+});
+
+const list = style({
+  listStyleType: 'none',
+  margin: 0,
+  padding: 0,
+  display: 'flex',
+  flexDirection: 'column',
+  borderRadius: 'lg',
+  borderWidth: 1,
+  borderStyle: 'solid',
+  borderColor: 'gray-200'
+});
+
+const row = style({
+  display: 'flex',
+  flexWrap: 'wrap',
+  alignItems: 'center',
+  gap: 16,
+  padding: 16,
+  borderTopWidth: {default: 1, ':first-child': 0},
+  borderTopStyle: 'solid',
+  borderColor: 'gray-200'
+});
+
+const deviceName = style({font: 'title', color: 'heading', margin: 0});
+
+// Metadata: Geist Mono at a fixed 12px.
+const metadata = style({
+  fontFamily: '--beacon-font-mono',
+  fontSize: '[12px]',
+  lineHeight: '[16px]',
+  color: 'gray-700',
+  margin: 0,
+  marginTop: 4
+});
+
+const icon = iconStyle({size: 'L', color: 'neutral'});
+
+/** Where you're signed in, with ways to sign out of other devices or this one. */
+export function SecuritySettingsPage() {
+  const signOut = useSignOut();
+  return (
+    <PageLayout
+      title="Security"
+      description={
+        'These are the devices signed in to your account. If you don’t recognise one, sign it ' +
+        'out.'
+      }
+      actions={
+        <Button variant="secondary" onPress={() => signOut.mutate()} isPending={signOut.isPending}>
+          Sign out
+        </Button>
+      }>
+      <PageSection heading="Signed-in devices">
+        <SessionList />
+      </PageSection>
+    </PageLayout>
+  );
+}
+
+function SessionList() {
+  const queryClient = useQueryClient();
+  const sessions = useQuery(sessionsQuery);
+
+  const revokeOthers = useMutation({
+    mutationFn: accountsApi.revokeOtherSessions,
+    onSuccess: ({revoked}) => {
+      toast('positive', `Signed out of ${plural(revoked, 'other device', 'other devices')}.`);
+    },
+    onError: error =>
+      toast('negative', `Other devices weren’t signed out. ${errorMessage(error)}`),
+    onSettled: () => queryClient.invalidateQueries({queryKey: sessionsQuery.queryKey})
+  });
+
+  if (sessions.isPending) return <ProgressCircle isIndeterminate aria-label="Loading devices" />;
+  if (sessions.isError) {
+    return (
+      <IllustratedMessage>
+        <Heading>Your devices couldn’t be loaded</Heading>
+        <Content>{errorMessage(sessions.error)}</Content>
+        <ButtonGroup>
+          <Button variant="secondary" onPress={() => void sessions.refetch()}>
+            Try again
+          </Button>
+        </ButtonGroup>
+      </IllustratedMessage>
+    );
+  }
+
+  const others = sessions.data.filter(session => !session.current);
+  return (
+    <>
+      <ul className={list} aria-label="Signed-in devices">
+        {sessions.data.map(session => (
+          <SessionRow key={session.id} session={session} />
+        ))}
+      </ul>
+      {others.length > 0 && (
+        <div>
+          <DialogTrigger>
+            <Button variant="secondary" isPending={revokeOthers.isPending}>
+              Sign out of other devices
+            </Button>
+            <AlertDialog
+              title={`Sign out of ${plural(others.length, 'other device', 'other devices')}?`}
+              variant="destructive"
+              primaryActionLabel="Sign out"
+              cancelLabel="Cancel"
+              onPrimaryAction={() => revokeOthers.mutate()}>
+              Everywhere except this device will need to sign in again.
+            </AlertDialog>
+          </DialogTrigger>
+        </div>
+      )}
+    </>
+  );
+}
+
+function SessionRow({session}: {session: Session}) {
+  const queryClient = useQueryClient();
+  const device = describeDevice(session);
+  const revoke = useMutation({
+    mutationFn: () => accountsApi.revokeSession(session.id),
+    onSuccess: () => toast('positive', `Signed out of ${device}.`),
+    onError: error => toast('negative', `${device} wasn’t signed out. ${errorMessage(error)}`),
+    onSettled: () => queryClient.invalidateQueries({queryKey: sessionsQuery.queryKey})
+  });
+  const Icon = session.client === 'mobile' ? DevicePhoneIcon : DeviceDesktopIcon;
+  const details = [
+    session.current ? 'Active now' : formatLastActive(session.lastSeenAt),
+    session.ip,
+    `Signed in ${formatDate(session.createdAt)}`
+  ].filter(Boolean);
+  return (
+    <li className={row}>
+      <Icon styles={icon} />
+      <div className={style({flexGrow: 1, minWidth: 0})}>
+        <div className={style({display: 'flex', alignItems: 'center', gap: 8})}>
+          <p className={deviceName}>{device}</p>
+          {session.current && (
+            <Badge variant="neutral" fillStyle="subtle">
+              This device
+            </Badge>
+          )}
+        </div>
+        <p className={metadata}>{details.join(' · ')}</p>
+      </div>
+      {!session.current && (
+        <Button
+          variant="secondary"
+          size="S"
+          onPress={() => revoke.mutate()}
+          isPending={revoke.isPending}
+          aria-label={`Sign out of ${device}`}>
+          Sign out
+        </Button>
+      )}
+    </li>
+  );
+}

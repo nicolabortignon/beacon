@@ -1,5 +1,6 @@
 import {act, screen, waitFor, within} from '@testing-library/react';
 import {describe, expect, it, vi} from 'vitest';
+import {owner} from '../test/fixtures';
 import {problem} from '../test/mockApi';
 import {renderApp} from '../test/renderApp';
 
@@ -69,12 +70,21 @@ describe('AppShell', () => {
     expect(footer.textContent).toBe('Beacon 0.0.2 · dev');
   });
 
-  it('opens the account menu from the avatar button', async () => {
+  it("opens the account menu with the person's name, Profile, Settings and Sign out", async () => {
     const {user} = renderApp('/');
 
     await user.click(await screen.findByRole('button', {name: 'Account'}));
 
-    expect(await screen.findByRole('menuitem', {name: 'Sign out'})).toBeDefined();
+    const menu = await screen.findByRole('menu');
+    expect(within(menu).getByText('Maya Lindqvist')).toBeDefined();
+    expect(within(menu).getByText('maya@northwind.example')).toBeDefined();
+    expect(within(menu).getByRole('menuitem', {name: 'Profile'}).getAttribute('href')).toBe(
+      `/people/${owner.id}`
+    );
+    expect(within(menu).getByRole('menuitem', {name: 'Settings'}).getAttribute('href')).toBe(
+      '/settings/profile'
+    );
+    expect(within(menu).getByRole('menuitem', {name: 'Sign out'})).toBeDefined();
   });
 
   it('signs out from the account menu and lands on the sign-in page', async () => {

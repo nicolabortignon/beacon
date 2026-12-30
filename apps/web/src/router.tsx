@@ -15,6 +15,9 @@ import {InvitePage} from './routes/invite';
 import {NotFoundPage} from './routes/not-found';
 import {PeoplePage} from './routes/people';
 import {PersonPage, profileQuery} from './routes/person';
+import {SettingsLayout} from './routes/settings';
+import {ProfileSettingsPage} from './routes/settings-profile';
+import {SecuritySettingsPage} from './routes/settings-security';
 import {SetupPage} from './routes/setup';
 import {SignInPage} from './routes/sign-in';
 
@@ -100,6 +103,32 @@ const personRoute = createRoute({
   component: PersonPage
 });
 
+const settingsRoute = createRoute({
+  getParentRoute: () => shellRoute,
+  path: 'settings',
+  component: SettingsLayout
+});
+
+const settingsIndexRoute = createRoute({
+  getParentRoute: () => settingsRoute,
+  path: '/',
+  beforeLoad: () => {
+    throw redirect({to: '/settings/profile', replace: true});
+  }
+});
+
+const profileSettingsRoute = createRoute({
+  getParentRoute: () => settingsRoute,
+  path: 'profile',
+  component: ProfileSettingsPage
+});
+
+const securitySettingsRoute = createRoute({
+  getParentRoute: () => settingsRoute,
+  path: 'security',
+  component: SecuritySettingsPage
+});
+
 const adminRoute = createRoute({
   getParentRoute: () => shellRoute,
   path: 'admin',
@@ -164,6 +193,7 @@ const routeTree = rootRoute.addChildren([
     chatRoute,
     peopleRoute,
     personRoute,
+    settingsRoute.addChildren([settingsIndexRoute, profileSettingsRoute, securitySettingsRoute]),
     adminRoute,
     unknownPageRoute
   ]),

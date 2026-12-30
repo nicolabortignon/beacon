@@ -8,8 +8,10 @@ import {
   LabeledValue,
   Link,
   LinkButton,
-  ProgressCircle
+  ProgressCircle,
+  Text
 } from '@react-spectrum/s2';
+import EditIcon from '@react-spectrum/s2/icons/Edit';
 import {style} from '@react-spectrum/s2/style' with {type: 'macro'};
 import {queryOptions, useQuery} from '@tanstack/react-query';
 import {useParams} from '@tanstack/react-router';
@@ -21,6 +23,7 @@ import {errorMessage} from '../lib/errors';
 import {formatDate, formatLocalTime} from '../lib/format';
 import {problemOf} from '../lib/http';
 import {personHref} from '../lib/links';
+import {useCurrentUser} from '../lib/session';
 import {roleLine} from './people';
 
 export function profileQuery(id: string) {
@@ -131,6 +134,7 @@ export function PersonPage() {
 }
 
 function Profile({person}: {person: UserProfile}) {
+  const isMe = useCurrentUser()?.id === person.id;
   const localTime = person.timeZone ? formatLocalTime(person.timeZone) : null;
   const role = person.orgRole === 'member' ? null : ROLE_LABELS[person.orgRole];
   return (
@@ -152,6 +156,12 @@ function Profile({person}: {person: UserProfile}) {
             </div>
           )}
         </div>
+        {isMe && (
+          <LinkButton href="/settings/profile" variant="secondary">
+            <EditIcon />
+            <Text>Edit profile</Text>
+          </LinkButton>
+        )}
       </div>
 
       {person.bio && (
