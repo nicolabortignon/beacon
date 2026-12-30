@@ -11,6 +11,7 @@
 #   rollback                deploy the previous image again (the database stays as it is)
 #   backup                  dump the database into backups/
 #   restore <file> --yes    replace the database with a dump, then restart the running version
+#   setup-token             print the one-time token for the first-run /setup page
 #   status                  running version, containers, last deploy, backups, updater
 #   logs [service] [args]   recent logs; extra arguments go to `docker compose logs` (e.g. -f)
 #   compose <args>          docker compose for this stack (e.g. `compose ps`)
@@ -490,6 +491,27 @@ cmd_restore() {
   return 2
 }
 
+# The token comes from the running server (beacon-server setup-token, since 0.0.2). Distroless
+# has no shell, so the binary is run directly.
+cmd_setup_token() {
+  [ $# -eq 0 ] || usage_error "setup-token takes no arguments"
+  require_stack
+  beacon_running || die "Beacon isn't running. Deploy it first (see: beaconctl status)"
+  local out
+  if out="$(compose exec -T beacon /app/beacon-server setup-token 2>&1)"; then
+    printf '%s\n' "$out"
+    return 0
+  fi
+  err "The server couldn't print a setup token:"
+  printf '%s\n' "$out" | grep -v '^[[:space:]]*$' | head -n 3 | sed 's/^/  /' >&2
+  case "$out" in
+    *nrecognized* | *nknown* | *nvalid\ subcommand*)
+      err "This Beacon version has no setup-token command (it arrives with 0.0.2)." ;;
+  esac
+  err "The server also logs the token once when it starts: beaconctl logs beacon"
+  exit 1
+}
+
 cmd_status() {
   local tag prev port body commit count newest last_main failed
   [ -f "$ENV_FILE" ] || die "No .env in $STACK_DIR: nothing has been deployed here yet"
@@ -534,6 +556,7 @@ main() {
     rollback) cmd_rollback "$@" ;;
     backup) cmd_backup "$@" ;;
     restore) cmd_restore "$@" ;;
+    setup-token) cmd_setup_token "$@" ;;
     status) cmd_status "$@" ;;
     logs) cmd_logs "$@" ;;
     compose) compose "$@" ;;

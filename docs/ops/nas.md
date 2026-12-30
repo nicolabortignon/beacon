@@ -55,7 +55,8 @@ Deploying the version that's already running and healthy does nothing. A push de
 
 1. **SSH on the NAS.** In UGOS, Control Panel → Terminal: turn SSH on and keep it LAN-only. Turn off the auto-disable timer, or a long-lived push setup will break silently.
 2. **Mac → NAS access.** Run `scripts/nas/bootstrap.sh` once in a terminal. It creates `~/.config/beacon/nas.env` (`NAS_HOST`, `NAS_USER`, `NAS_KEY`, `NAS_DOCKER`) and makes Docker usable over SSH without a password.
-3. **First deploy.** Run `scripts/deploy-nas.sh` from a clean checkout. It creates the stack directory and `.env` (a random hex database password, and the first free port from 8100), then deploys. Open `http://<NAS address>:8100`.
+3. **First deploy.** Run `scripts/deploy-nas.sh` from a clean checkout. It creates the stack directory and `.env` (a random hex database password, and the first free port from 8100), then deploys.
+   Then claim the instance: run `beaconctl setup-token` (it prints the one-time setup token; the server also logs it once at startup, see `beaconctl logs beacon`), open `http://<NAS address>:8100/setup` and create the organisation and its owner. The setup token arrives with 0.0.2: on 0.0.1 the command says so.
 4. **Auto-updater** (optional, but needed for pull deploys):
    1. Create the updater's deploy key on the NAS. It stays there and is used only for reading this repository:
       ```sh
@@ -93,6 +94,7 @@ beaconctl() { (. ~/.config/beacon/nas.env && ssh -i "$NAS_KEY" -o LogLevel=ERROR
 | `beaconctl status` | Running version, commit, readiness, last deploy, backups, updater state, containers |
 | `beaconctl logs [service] [-f]` | Recent logs of `beacon`, `postgres` or `updater` (default: all, last 200 lines) |
 | `beaconctl rollback` | Deploy the previous version again, with the same checks. The database stays as it is (see below). |
+| `beaconctl setup-token` | Print the one-time token for the first-run `/setup` page (0.0.2 and later) |
 | `beaconctl backup` | Dump the database into `backups/` now |
 | `beaconctl restore <file> --yes` | Replace the database with a dump (see [Restoring a backup](#restoring-a-backup)) |
 | `beaconctl deploy beacon-staging:<tag>` | Deploy an image that's already on the NAS |
@@ -151,6 +153,7 @@ gunzip -c backups/<file>.sql.gz | ./beaconctl compose exec -T postgres \
 | `UPDATER_BUILD_MEMORY` | `1536m` | Memory cap of the build container (empty: Docker's default builder, uncapped) |
 | `UPDATER_MIN_AVAILABLE_MB` | `1536` | MemAvailable a build waits for before it starts |
 | `BEACON_LOG` | `info` | Server log filter |
+| `BEACON_PUBLIC_URL` | empty | The address people use, if it isn't `http://<nas>:<port>` (e.g. behind a proxy). Requests from that origin pass the server's origin check. |
 
 After changing updater settings, run `beaconctl compose --profile updater up -d updater`. A new `UPDATER_BUILD_MEMORY` recreates the build container and keeps its cache. If NAS builds keep hitting the memory cap, raise `UPDATER_BUILD_MEMORY` and `UPDATER_MIN_AVAILABLE_MB` together, or deploy from the Mac. `scripts/deploy-nas.sh` reads `NAS_PORT` (default 22), `NAS_STACK_DIR` and `NAS_PLATFORM` (default `linux/amd64`) from `nas.env` when they're set.
 
