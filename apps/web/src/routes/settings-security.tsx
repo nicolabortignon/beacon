@@ -178,7 +178,7 @@ function SessionRow({session, onSignedOut}: {session: Session; onSignedOut: () =
         <div className={style({display: 'flex', alignItems: 'center', gap: 8})}>
           <p className={deviceName}>{device}</p>
           {session.current && (
-            <Badge variant="neutral" fillStyle="subtle">
+            <Badge variant="neutral" fillStyle="subtle" size="M">
               This device
             </Badge>
           )}
@@ -188,7 +188,6 @@ function SessionRow({session, onSignedOut}: {session: Session; onSignedOut: () =
       {!session.current && (
         <Button
           variant="secondary"
-          size="S"
           onPress={() => revoke.mutate()}
           isPending={revoke.isPending}
           aria-label={`Sign out of ${device}`}>

@@ -307,7 +307,6 @@ function RevokeInvite({invite, onRevoked}: {invite: Invite; onRevoked: () => voi
   return (
     <DialogTrigger>
       <ActionButton
-        size="S"
         isPending={revoke.isPending}
         aria-label={`Revoke invite for ${invite.email}`}>
         Revoke
