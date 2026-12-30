@@ -30,6 +30,7 @@ import {
 } from '@tanstack/react-router';
 import {useState} from 'react';
 import {RouterProvider} from 'react-aria-components';
+import {VersionFooter} from './VersionFooter';
 
 // S2 and React Aria links take router paths as `href` (type-checked against the route tree) and
 // navigate through the router's RouterProvider in AppRoot.
@@ -74,14 +75,14 @@ export function AppRoot() {
 const shell = style({
   display: 'grid',
   gridTemplateAreas: {
-    default: ['header', 'main'],
-    md: ['header header', 'nav main']
+    default: ['header', 'main', 'footer'],
+    md: ['header header', 'nav main', 'nav footer']
   },
   gridTemplateColumns: {
     default: ['1fr'],
     md: ['auto', '1fr']
   },
-  gridTemplateRows: ['auto', '1fr'],
+  gridTemplateRows: ['auto', '1fr', 'auto'],
   minHeight: 'screen'
 });
 
@@ -147,13 +148,13 @@ const mainPanel = style({
   flexDirection: 'column',
   minWidth: 0,
   borderRadius: {default: 'none', md: 'lg'},
-  marginEnd: {default: 0, md: 16},
-  marginBottom: {default: 0, md: 16}
+  marginEnd: {default: 0, md: 16}
 });
 
 /**
  * The app frame: a header with search and the account menu, the main navigation (a side column
- * from 768px, an overlay opened from the header below that) and the current page in `main`.
+ * from 768px, an overlay opened from the header below that), the current page in `main`, and the
+ * server version underneath.
  */
 export function AppShell() {
   const pathname = useLocation({select: location => location.pathname});
@@ -177,6 +178,9 @@ export function AppShell() {
       <Provider background="layer-2" elementType="main" id="main" styles={mainPanel}>
         <Outlet />
       </Provider>
+      <div className={style({gridArea: 'footer'})}>
+        <VersionFooter />
+      </div>
     </div>
   );
 }

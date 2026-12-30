@@ -1,5 +1,5 @@
 import {screen, waitFor, within} from '@testing-library/react';
-import {describe, expect, it} from 'vitest';
+import {describe, expect, it, vi} from 'vitest';
 import {renderApp} from '../test/renderApp';
 
 const SECTIONS = ['Home', 'Groups', 'Chat', 'People', 'Admin'];
@@ -44,6 +44,25 @@ describe('AppShell', () => {
     const skipLink = screen.getByRole('link', {name: 'Skip to content'});
     expect(document.activeElement).toBe(skipLink);
     expect(skipLink.getAttribute('href')).toBe(`#${main.id}`);
+  });
+
+  it('shows the running server version in the page footer, outside the main content', async () => {
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async (_request: Request) =>
+        Response.json({
+          status: 'ok',
+          name: 'Beacon',
+          version: '0.0.1',
+          commit: 'dev',
+          startedAt: '2026-12-30T12:00:00Z'
+        })
+      )
+    );
+    renderApp('/');
+
+    const footer = await screen.findByRole('contentinfo');
+    expect(footer.textContent).toBe('Beacon 0.0.1 · dev');
   });
 
   it('opens the account menu from the avatar button', async () => {

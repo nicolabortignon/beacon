@@ -1,6 +1,7 @@
 import {Button, Form, Provider, TextField} from '@react-spectrum/s2';
 import {style} from '@react-spectrum/s2/style' with {type: 'macro'};
 import type {FormEvent} from 'react';
+import {VersionFooter} from '../app/VersionFooter';
 
 const page = style({
   display: 'flex',
@@ -56,6 +57,7 @@ export function SignInPage() {
           </Button>
         </Form>
       </Provider>
+      <VersionFooter />
     </div>
   );
 }
