@@ -1,6 +1,8 @@
 import { createContext, useCallback, useContext, useEffect, useMemo, useReducer, type ReactNode } from 'react';
-import { loadServerUrl, saveServerUrl } from './serverStore';
+import { installMarker } from './installMarker';
+import { secureStore } from './secureStore';
 import { initialSessionState, sessionReducer, type ServerConnection, type SessionState } from './sessionState';
+import { SERVER_URL_KEY, loadStoredSession } from './storedSession';
 
 export type { ServerConnection } from './sessionState';
 
@@ -17,18 +19,16 @@ export function SessionProvider({ children }: { children: ReactNode }) {
 
   useEffect(() => {
     let active = true;
-    loadServerUrl()
-      .catch(() => null)
-      .then((url) => {
-        if (active) dispatch({ type: 'loaded', url });
-      });
+    loadStoredSession(secureStore, installMarker).then(({ serverUrl }) => {
+      if (active) dispatch({ type: 'loaded', url: serverUrl });
+    });
     return () => {
       active = false;
     };
   }, []);
 
   const connect = useCallback(async (server: ServerConnection) => {
-    await saveServerUrl(server.url);
+    await secureStore.setItem(SERVER_URL_KEY, server.url);
     dispatch({ type: 'connected', server });
   }, []);
 
