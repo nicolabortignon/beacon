@@ -17,7 +17,7 @@ Read before working:
 `crates/` Rust workspace · `apps/web` · `apps/mobile` · `packages/{api,core,realtime,tokens,ui-native,i18n}` · `deploy/` · `scripts/` · `docs/` · `fonts/`
 
 ## Commands
-- Rust: `cargo fmt --all`, `cargo clippy --all-targets -- -D warnings`, `cargo test`
+- Rust: `cargo fmt --all`, `cargo clippy --all-targets -- -D warnings`, `cargo test`. Database tests are skipped unless `DATABASE_URL=postgres://beacon:beacon@localhost:5432/beacon` is set; with it, each test gets its own temporary database (`#[sqlx::test]`).
 - TypeScript: `npm install`, `npm run typecheck`, `npm test`, `npm run build:web`, `npm run dev:web`
 - After changing API types: `UPDATE_CONTRACTS=1 cargo test -p beacon-server --test openapi_drift`, then regenerate `packages/api`.
 
