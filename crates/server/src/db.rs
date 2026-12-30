@@ -47,7 +47,10 @@ async fn connect_and_migrate_with(options: PgConnectOptions) -> Result<PgPool, D
         .connect_with(options)
         .await
         .map_err(DbError::Connect)?;
-    MIGRATOR.run(&pool).await.map_err(DbError::Migrate)?;
+    if let Err(error) = MIGRATOR.run(&pool).await {
+        pool.close().await;
+        return Err(DbError::Migrate(error));
+    }
     Ok(pool)
 }
 
