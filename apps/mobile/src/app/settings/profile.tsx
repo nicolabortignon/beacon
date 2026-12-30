@@ -1,0 +1,145 @@
+import type { User } from '@beacon/core';
+import { Button, InlineAlert, ProgressCircle, Text, TextField, useTheme } from '@beacon/ui-native';
+import { usePreventRemove, useRouter } from 'expo-router';
+import { useEffect, useState } from 'react';
+import { AccessibilityInfo, Alert, View } from 'react-native';
+import { StackScroll } from '@/components/Screen';
+import { updateProfile } from '@/lib/accountsApi';
+import { saveProfile } from '@/lib/forms';
+import type { ErrorMessage } from '@/lib/messages';
+import { useApi, useSession } from '@/lib/session';
+import { deviceTimeZone } from '@/lib/time';
+import { profileChanges, profileDraft, type FieldErrors, type ProfileDraft, type ProfileField } from '@/lib/validation';
+
+/** Edit profile (`PATCH /users/me`). Pushed from the Me tab. */
+export default function EditProfileScreen() {
+  const { user, check, refresh } = useSession();
+  const { spacing } = useTheme();
+  if (user !== null) return <EditProfileForm key={user.id} user={user} />;
+  return (
+    <StackScroll>
+      {check === 'unreachable' ? (
+        <InlineAlert
+          variant="notice"
+          title="Can't reach the server"
+          action={
+            <Button variant="secondary" onPress={refresh}>
+              Try again
+            </Button>
+          }
+        >
+          Your profile can be edited once Beacon can reach your organisation's server.
+        </InlineAlert>
+      ) : (
+        <View style={{ alignItems: 'center', paddingVertical: spacing[600] }}>
+          <ProgressCircle label="Loading your profile" />
+        </View>
+      )}
+    </StackScroll>
+  );
+}
+
+function EditProfileForm({ user }: { user: User }) {
+  const api = useApi();
+  const { updateUser } = useSession();
+  const router = useRouter();
+  const { spacing } = useTheme();
+  const [draft, setDraft] = useState<ProfileDraft>(() => profileDraft(user));
+  const [fieldErrors, setFieldErrors] = useState<FieldErrors<ProfileField>>({});
+  const [alert, setAlert] = useState<ErrorMessage | null>(null);
+  const [saving, setSaving] = useState(false);
+  const [leaving, setLeaving] = useState(false);
+  const deviceZone = deviceTimeZone();
+  const dirty = Object.keys(profileChanges(user, draft)).length > 0;
+
+  usePreventRemove(dirty && !saving && !leaving, ({ repeat }) => {
+    Alert.alert('Discard your changes?', "Your profile changes haven't been saved.", [
+      { text: 'Keep editing', style: 'cancel' },
+      {
+        text: 'Discard',
+        style: 'destructive',
+        onPress: () => {
+          setLeaving(true);
+          repeat();
+        },
+      },
+    ]);
+  });
+
+  // Go back once saved, after the render that lifts the unsaved-changes guard.
+  useEffect(() => {
+    if (leaving && !dirty) router.back();
+  }, [leaving, dirty, router]);
+
+  const change = (field: ProfileField) => (text: string) => {
+    setDraft((current) => ({ ...current, [field]: text }));
+    setFieldErrors(({ [field]: _cleared, ...rest }) => rest);
+  };
+
+  const submit = async () => {
+    if (saving) return;
+    setSaving(true);
+    setAlert(null);
+    const outcome = await saveProfile(user, draft, (changes) => updateProfile(api, changes));
+    setSaving(false);
+    switch (outcome.kind) {
+      case 'unchanged':
+        router.back();
+        return;
+      case 'saved':
+        updateUser(outcome.user);
+        setDraft(profileDraft(outcome.user));
+        setLeaving(true);
+        AccessibilityInfo.announceForAccessibilityWithOptions('Profile saved', { queue: true });
+        return;
+      case 'failed':
+        setFieldErrors(outcome.fieldErrors);
+        setAlert(outcome.alert);
+        return;
+    }
+  };
+
+  const field = (name: ProfileField) => ({ value: draft[name], onChangeText: change(name), errorMessage: fieldErrors[name] });
+
+  return (
+    <StackScroll>
+      {alert !== null ? (
+        <InlineAlert variant="negative" title={alert.title}>
+          {alert.detail}
+        </InlineAlert>
+      ) : null}
+      <View style={{ gap: spacing[400] }}>
+        <TextField label="Name" description="Shown to everyone in your organisation." autoComplete="name" textContentType="name" {...field('displayName')} />
+        <TextField label="Job title" textContentType="jobTitle" {...field('jobTitle')} />
+        <TextField label="Department" {...field('department')} />
+        <TextField label="Location" description="For example London office, or Remote." {...field('location')} />
+        <TextField label="Pronouns" description="For example she/her, he/him or they/them." autoCapitalize="none" {...field('pronouns')} />
+        <View style={{ gap: spacing[200] }}>
+          <TextField
+            label="Time zone"
+            description="For example Europe/London. Colleagues see your local time."
+            autoCapitalize="none"
+            autoCorrect={false}
+            {...field('timeZone')}
+          />
+          {deviceZone !== null && deviceZone !== draft.timeZone.trim() ? (
+            <Button variant="secondary" fillStyle="outline" style={{ alignSelf: 'flex-start' }} onPress={() => change('timeZone')(deviceZone)}>
+              {`Use ${deviceZone}`}
+            </Button>
+          ) : null}
+        </View>
+        <TextField label="About" description="A few lines about your work and interests." multiline {...field('bio')} />
+        <View accessible accessibilityLabel={`Email: ${user.email}. Your email address can't be changed here.`} style={{ gap: spacing[50] }}>
+          <Text variant="ui" tone="subdued">
+            Email
+          </Text>
+          <Text>{user.email}</Text>
+          <Text variant="meta">Your email address can't be changed here.</Text>
+        </View>
+      </View>
+      <Button variant="accent" isPending={saving} disabled={!dirty} onPress={submit}>
+        Save changes
+      </Button>
+    </StackScroll>
+  );
+}

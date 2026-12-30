@@ -1,6 +1,8 @@
-import { Button, InlineAlert, ProgressCircle, Text, useTheme } from '@beacon/ui-native';
+import { Button, InlineAlert, ListGroup, ListItem, ProgressCircle, Text, useTheme } from '@beacon/ui-native';
+import { useRouter } from 'expo-router';
 import { useEffect, useState } from 'react';
 import { Alert, View } from 'react-native';
+import { Icon } from '@/components/Icon';
 import { ProfileFacts, ProfileHeader } from '@/components/Profile';
 import { ScrollScreen } from '@/components/Screen';
 import { displayHost } from '@/lib/serverAddress';
@@ -8,7 +10,8 @@ import { useSession } from '@/lib/session';
 
 export default function MeScreen() {
   const { user, check, server, signOut, refresh } = useSession();
-  const { spacing } = useTheme();
+  const { spacing, colors } = useTheme();
+  const router = useRouter();
   // The spinner only follows a pull: checks that start on their own (launch, foreground) stay quiet.
   const [pulled, setPulled] = useState(false);
   const busy = check === 'due' || check === 'checking';
@@ -31,11 +34,18 @@ export default function MeScreen() {
         refresh();
       }}
     >
+      {user !== null ? <ProfileHeader user={user} /> : null}
+      <ListGroup>
+        <ListItem
+          title="Edit profile"
+          leading={<Icon name="edit" color={colors.neutralContent} />}
+          chevron
+          onPress={() => router.push('/settings/profile')}
+          accessibilityHint="Opens your profile for editing"
+        />
+      </ListGroup>
       {user !== null ? (
-        <>
-          <ProfileHeader user={user} />
-          <ProfileFacts user={user} />
-        </>
+        <ProfileFacts user={user} />
       ) : check === 'unreachable' ? (
         <InlineAlert
           variant="notice"

@@ -4,7 +4,7 @@
 import type { ColorValue } from 'react-native';
 import Svg, { Circle, Path } from 'react-native-svg';
 
-export type IconName = 'home' | 'groups' | 'chat' | 'notifications' | 'me' | 'check';
+export type IconName = 'home' | 'groups' | 'chat' | 'notifications' | 'me' | 'check' | 'people' | 'devices' | 'edit' | 'mail';
 
 export interface IconProps {
   name: IconName;
@@ -60,6 +60,35 @@ export function Icon({ name, color, size = 24, filled = false }: IconProps) {
         <>
           <Circle cx={10} cy={10} r={7.25} />
           <Path d="m6.75 10.25 2.25 2.25 4.25-4.75" />
+        </>
+      )}
+      {name === 'people' && (
+        // The directory: a contact card with binder tabs. Only drawn as an outline.
+        <>
+          <Path
+            d="M6.25 3h8.5a1.5 1.5 0 0 1 1.5 1.5v11a1.5 1.5 0 0 1-1.5 1.5h-8.5a1.5 1.5 0 0 1-1.5-1.5v-11A1.5 1.5 0 0 1 6.25 3Z"
+          />
+          <Path d="M3.25 6.5h3M3.25 10h3M3.25 13.5h3" />
+          <Circle cx={10.5} cy={8.25} r={2.25} />
+          <Path d="M7.25 14.25c.45-1.7 1.7-2.75 3.25-2.75s2.8 1.05 3.25 2.75" />
+        </>
+      )}
+      {name === 'devices' && (
+        <>
+          <Path fill={fill} d="M7 2.75h6a1.5 1.5 0 0 1 1.5 1.5v11.5a1.5 1.5 0 0 1-1.5 1.5H7a1.5 1.5 0 0 1-1.5-1.5V4.25A1.5 1.5 0 0 1 7 2.75Z" />
+          <Path d="M9 14.5h2" />
+        </>
+      )}
+      {name === 'edit' && (
+        <>
+          <Path d="M12.9 3.85a1.75 1.75 0 0 1 2.5 0l.75.75a1.75 1.75 0 0 1 0 2.5L7.5 15.75l-3.75.75.75-3.75Z" />
+          <Path d="m11.5 5.25 3.25 3.25" />
+        </>
+      )}
+      {name === 'mail' && (
+        <>
+          <Path d="M3.75 4.75h12.5a1 1 0 0 1 1 1v8.5a1 1 0 0 1-1 1H3.75a1 1 0 0 1-1-1v-8.5a1 1 0 0 1 1-1Z" />
+          <Path d="m3.25 5.5 6.75 5.25 6.75-5.25" />
         </>
       )}
     </Svg>
