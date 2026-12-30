@@ -3,17 +3,33 @@ import {
   createRootRouteWithContext,
   createRoute,
   createRouter,
+  redirect,
   type RouterHistory
 } from '@tanstack/react-router';
 import {AppRoot, AppShell} from './app/AppShell';
+import {loadSession, safeReturnPath, setupStatusQuery, watchForSignOut} from './lib/session';
+import {AdminLayout, AdminPeoplePage} from './routes/admin-people';
 import {ComingSoon} from './routes/coming-soon';
 import {RouteError} from './routes/error';
 import {HomePage} from './routes/home';
+import {InvitePage} from './routes/invite';
 import {NotFoundPage} from './routes/not-found';
+import {PeoplePage} from './routes/people';
+import {PersonPage, profileQuery} from './routes/person';
+import {SettingsLayout} from './routes/settings';
+import {ProfileSettingsPage} from './routes/settings-profile';
+import {SecuritySettingsPage} from './routes/settings-security';
+import {SetupPage} from './routes/setup';
 import {SignInPage} from './routes/sign-in';
 
 interface RouterContext {
   queryClient: QueryClient;
+}
+
+/** Sends every page to the setup wizard until the organisation has been created. */
+async function requireCompletedSetup(queryClient: QueryClient) {
+  const {needsSetup} = await queryClient.ensureQueryData(setupStatusQuery);
+  if (needsSetup) throw redirect({to: '/setup', replace: true});
 }
 
 const rootRoute = createRootRouteWithContext<RouterContext>()({
@@ -21,10 +37,19 @@ const rootRoute = createRootRouteWithContext<RouterContext>()({
   notFoundComponent: NotFoundPage
 });
 
-/** Pages inside the app frame (navigation, search, account menu). */
+/**
+ * Pages inside the app frame (navigation, search, account menu). They need a signed-in person:
+ * anyone else goes to the sign-in page, which brings them back here afterwards.
+ */
 const shellRoute = createRoute({
   getParentRoute: () => rootRoute,
   id: 'shell',
+  beforeLoad: async ({context: {queryClient}, location}) => {
+    await requireCompletedSetup(queryClient);
+    if (!(await loadSession(queryClient))) {
+      throw redirect({to: '/sign-in', search: {redirect: location.href}, replace: true});
+    }
+  },
   component: AppShell
 });
 
@@ -61,25 +86,69 @@ const chatRoute = createRoute({
 const peopleRoute = createRoute({
   getParentRoute: () => shellRoute,
   path: 'people',
-  component: () => (
-    <ComingSoon
-      title="People"
-      heading="The people directory is on its way"
-      description="You'll be able to find anyone in your organisation here."
-    />
-  )
+  // The router merges what this returns over the raw parameters, so every key is set explicitly.
+  // (A search for "123" arrives as a number, since parameters are parsed as JSON.)
+  validateSearch: (search: Record<string, unknown>): {q?: string} => {
+    const q = search.q == null ? '' : String(search.q).trim();
+    return {q: q === '' ? undefined : q};
+  },
+  component: PeoplePage
 });
 
+const personRoute = createRoute({
+  getParentRoute: () => shellRoute,
+  path: 'people/$id',
+  // Loaded before the page shows, so its heading (the focus target) is there on arrival. Errors
+  // are left to the page, which explains them.
+  loader: ({context: {queryClient}, params: {id}}) => queryClient.prefetchQuery(profileQuery(id)),
+  component: PersonPage
+});
+
+const settingsRoute = createRoute({
+  getParentRoute: () => shellRoute,
+  path: 'settings',
+  component: SettingsLayout
+});
+
+const settingsIndexRoute = createRoute({
+  getParentRoute: () => settingsRoute,
+  path: '/',
+  beforeLoad: () => {
+    throw redirect({to: '/settings/profile', replace: true});
+  }
+});
+
+const profileSettingsRoute = createRoute({
+  getParentRoute: () => settingsRoute,
+  path: 'profile',
+  component: ProfileSettingsPage
+});
+
+const securitySettingsRoute = createRoute({
+  getParentRoute: () => settingsRoute,
+  path: 'security',
+  component: SecuritySettingsPage
+});
+
+/** Organisation admin, for owners and admins only. */
 const adminRoute = createRoute({
   getParentRoute: () => shellRoute,
   path: 'admin',
-  component: () => (
-    <ComingSoon
-      title="Admin"
-      heading="Admin tools are on their way"
-      description="People, groups and settings for your organisation will be managed here."
-    />
-  )
+  component: AdminLayout
+});
+
+const adminIndexRoute = createRoute({
+  getParentRoute: () => adminRoute,
+  path: '/',
+  beforeLoad: () => {
+    throw redirect({to: '/admin/people', replace: true});
+  }
+});
+
+const adminPeopleRoute = createRoute({
+  getParentRoute: () => adminRoute,
+  path: 'people',
+  component: AdminPeoplePage
 });
 
 /**
@@ -93,11 +162,38 @@ const unknownPageRoute = createRoute({
   component: NotFoundPage
 });
 
-/** Outside the app frame. */
+/** Outside the app frame. Someone already signed in goes straight on. */
 const signInRoute = createRoute({
   getParentRoute: () => rootRoute,
   path: 'sign-in',
+  // Set explicitly even when refused: the router merges this over the raw parameters.
+  validateSearch: (search: Record<string, unknown>): {redirect?: string} => ({
+    redirect: safeReturnPath(search.redirect)
+  }),
+  beforeLoad: async ({context: {queryClient}, search}) => {
+    await requireCompletedSetup(queryClient);
+    if (await loadSession(queryClient)) {
+      throw redirect({href: search.redirect ?? '/', replace: true});
+    }
+  },
   component: SignInPage
+});
+
+/** First-run setup, only while the instance has no organisation yet. */
+const setupRoute = createRoute({
+  getParentRoute: () => rootRoute,
+  path: 'setup',
+  beforeLoad: async ({context: {queryClient}}) => {
+    const {needsSetup} = await queryClient.ensureQueryData(setupStatusQuery);
+    if (!needsSetup) throw redirect({to: '/sign-in', replace: true});
+  },
+  component: SetupPage
+});
+
+const inviteRoute = createRoute({
+  getParentRoute: () => rootRoute,
+  path: 'invite/$token',
+  component: InvitePage
 });
 
 const routeTree = rootRoute.addChildren([
@@ -106,10 +202,14 @@ const routeTree = rootRoute.addChildren([
     groupsRoute,
     chatRoute,
     peopleRoute,
-    adminRoute,
+    personRoute,
+    settingsRoute.addChildren([settingsIndexRoute, profileSettingsRoute, securitySettingsRoute]),
+    adminRoute.addChildren([adminIndexRoute, adminPeopleRoute]),
     unknownPageRoute
   ]),
-  signInRoute
+  signInRoute,
+  setupRoute,
+  inviteRoute
 ]);
 
 export function createAppRouter({
@@ -119,14 +219,24 @@ export function createAppRouter({
   queryClient: QueryClient;
   history?: RouterHistory;
 }) {
-  return createRouter({
+  const router = createRouter({
     routeTree,
     history,
     context: {queryClient},
-    // Routes don't inherit a parent's errorComponent, so the default covers the root and every page.
+    // Routes don't inherit a parent's errorComponent, so the default covers the root and every
+    // page.
     defaultErrorComponent: RouteError,
     Wrap: ({children}) => <QueryClientProvider client={queryClient}>{children}</QueryClientProvider>
   });
+  // A session that expires or is revoked while the app is open: back to sign-in, then back here.
+  watchForSignOut(queryClient, () => {
+    void router.navigate({
+      to: '/sign-in',
+      search: {redirect: router.state.location.href},
+      replace: true
+    });
+  });
+  return router;
 }
 
 declare module '@tanstack/react-router' {
