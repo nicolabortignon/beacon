@@ -1,0 +1,282 @@
+#!/usr/bin/env bash
+#
+# Beacon NAS updater, running in the `updater` container of the staging stack
+# (deploy/nas/compose.yaml). The stack directory is mounted at /stack.
+#
+# Every INTERVAL seconds (plus up to 15 s of jitter) it asks the repository for the latest
+# commit on BRANCH with `git ls-remote`. When the branch has moved since the commit it last
+# handled, it checks that commit out in /stack/src, builds beacon:<version>-<sha7> with the
+# NAS's Docker daemon, and deploys it with /stack/beaconctl (backup, health check, rollback).
+#
+# - It acts only when the branch moves (state: /stack/updater/last-main). It doesn't compare
+#   the branch with the running commit, so a push from the Mac or a manual rollback isn't
+#   undone a minute later.
+# - A commit whose build or deploy failed goes into /stack/updater/failed and isn't retried
+#   until the branch moves again, or until someone deletes that file.
+# - If the commit is already running (pushed from the Mac), or its image already exists, the
+#   build is skipped.
+#
+# Environment (set in compose.yaml): REPO_SSH_URL, BRANCH (main), INTERVAL (60 seconds),
+# CARGO_BUILD_JOBS (2), DOCKER (docker), BUILD_CACHE_LIMIT (20gb; empty disables pruning).
+set -uo pipefail
+
+STACK=/stack
+STATE="$STACK/updater"
+SRC="$STACK/src"
+KEY="$STATE/deploy_key"
+LAST_MAIN="$STATE/last-main"
+FAILED="$STATE/failed"
+REPO="${REPO_SSH_URL:-}"
+BRANCH="${BRANCH:-main}"
+INTERVAL="${INTERVAL:-60}"
+JOBS="${CARGO_BUILD_JOBS:-2}"
+BUILD_CACHE_LIMIT="${BUILD_CACHE_LIMIT-20gb}"
+export DOCKER="${DOCKER:-docker}"
+read -r -a DOCKER_CMD <<< "$DOCKER"
+
+log() { printf '%s %s\n' "$(date -u +%Y-%m-%dT%H:%M:%SZ)" "$*"; }
+
+# Repeated states (up to date, waiting for a key...) are logged once, not on every poll.
+LAST_NOTE=""
+note() {
+  if [ "$*" != "$LAST_NOTE" ]; then log "$*"; fi
+  LAST_NOTE="$*"
+}
+
+STOP=0
+trap 'STOP=1; log "Stop requested: exiting after the current step"' TERM INT
+
+pause() {
+  sleep "$((INTERVAL + RANDOM % 15))" &
+  wait "$!" 2>/dev/null || kill "$!" 2>/dev/null
+}
+
+duration() { printf '%dm%02ds' "$(($1 / 60))" "$(($1 % 60))"; }
+
+stack_owner() { stat -c '%u:%g' "$STACK" 2>/dev/null; }
+
+# Write a state file atomically, owned like the stack directory, so the NAS user can
+# delete it (e.g. updater/failed, to retry a commit).
+write_state() {
+  printf '%s\n' "$2" > "$1.tmp" && mv -f "$1.tmp" "$1"
+  chown "$(stack_owner)" "$1" 2>/dev/null || true
+}
+
+# The branch's commit is live: remember it, and forget an older failure.
+handled() {
+  write_state "$LAST_MAIN" "$1"
+  rm -f "$FAILED"
+}
+
+ssh_command() {
+  local cmd="ssh -o BatchMode=yes -o ConnectTimeout=20 -o StrictHostKeyChecking=accept-new"
+  cmd="$cmd -o UserKnownHostsFile=$STATE/known_hosts"
+  if [ -f "$KEY" ]; then cmd="$cmd -i $KEY -o IdentitiesOnly=yes"; fi
+  printf '%s' "$cmd"
+}
+
+setup_ok() {
+  if [ -z "$REPO" ]; then
+    note "REPO_SSH_URL isn't set in $STACK/.env: nothing to watch"
+    return 1
+  fi
+  case "$REPO" in
+    *@*:* | ssh://*)
+      if [ ! -r "$KEY" ]; then
+        note "No deploy key at $KEY yet: see docs/ops/nas.md (Auto-updater)"
+        return 1
+      fi
+      ;;
+  esac
+  if [ ! -x "$STACK/beaconctl" ] || [ ! -f "$STACK/.env" ]; then
+    note "The stack isn't set up yet (no beaconctl or .env): run scripts/deploy-nas.sh once"
+    return 1
+  fi
+  if ! "${DOCKER_CMD[@]}" version > /dev/null 2>&1; then
+    note "Docker isn't reachable (is /var/run/docker.sock mounted?)"
+    return 1
+  fi
+  return 0
+}
+
+running_commit() {
+  local port
+  port="$(sed -n 's/^BEACON_HOST_PORT=//p' "$STACK/.env" 2>/dev/null | tail -n 1 | tr -d '"')"
+  [ -n "$port" ] || return 0
+  curl -fsS --max-time 5 "http://127.0.0.1:$port/api/health" 2>/dev/null | jq -r '.commit // empty' 2>/dev/null || true
+}
+
+image_revision() {
+  "${DOCKER_CMD[@]}" image inspect --format '{{ index .Config.Labels "org.opencontainers.image.revision" }}' "$1" 2>/dev/null || true
+}
+
+checkout() {  # <sha>
+  local sha="$1" fetched
+  if [ ! -d "$SRC/.git" ]; then
+    mkdir -p "$SRC" && git init --quiet "$SRC" || return 1
+  fi
+  git -C "$SRC" remote remove origin > /dev/null 2>&1
+  git -C "$SRC" remote add origin "$REPO" || return 1
+  git -C "$SRC" fetch --quiet --depth 1 --no-tags origin "+refs/heads/$BRANCH:refs/remotes/origin/$BRANCH" || return 1
+  fetched="$(git -C "$SRC" rev-parse "refs/remotes/origin/$BRANCH")" || return 1
+  if [ "$fetched" != "$sha" ]; then
+    log "$BRANCH moved again while fetching (now ${fetched:0:7}); taking it on the next poll"
+    return 1
+  fi
+  git -C "$SRC" checkout --quiet --force --detach "$sha" || return 1
+  git -C "$SRC" clean --quiet -ffdx || return 1
+}
+
+# The Switzer fonts aren't in git; scripts/deploy-nas.sh keeps a copy in /stack/fonts.
+copy_fonts() {
+  local dest="$SRC/fonts/Switzer_Complete/Fonts/WEB/fonts" count
+  count="$(find "$STACK/fonts" -maxdepth 1 -type f 2>/dev/null | wc -l | tr -d ' ')"
+  if [ "${count:-0}" -gt 0 ]; then
+    mkdir -p "$dest" && cp -f "$STACK"/fonts/* "$dest/" && log "Added $count Switzer font file(s)"
+  else
+    log "No Switzer fonts in $STACK/fonts: the web app will use the system font"
+  fi
+}
+
+# Stack files are installed by scripts/deploy-nas.sh, not by the updater. Say so when the
+# repository has newer ones.
+warn_stack_drift() {
+  local f
+  for f in compose.yaml beaconctl; do
+    if [ -f "$SRC/deploy/nas/$f" ] && ! cmp -s "$SRC/deploy/nas/$f" "$STACK/$f"; then
+      log "Note: deploy/nas/$f on $BRANCH differs from $STACK/$f; run scripts/deploy-nas.sh to update the stack files"
+    fi
+  done
+  if [ -f "$SRC/deploy/nas/updater/updater.sh" ] && ! cmp -s "$SRC/deploy/nas/updater/updater.sh" "$0"; then
+    log "Note: the updater on $BRANCH is newer than this one; scripts/deploy-nas.sh rebuilds it"
+  fi
+}
+
+build() {  # <sha> <version> <image>
+  local sha="$1" version="$2" image="$3" logfile="$STATE/build-${1:0:7}.log" start free_kb old
+  free_kb="$(df -Pk "$STACK" 2>/dev/null | awk 'NR == 2 { print $4 }')"
+  if [ "${free_kb:-0}" -lt $((10 * 1024 * 1024)) ]; then
+    log "Warning: less than 10 GB free on the stack's volume"
+  fi
+  log "Building $image with $JOBS cargo jobs (log: updater/$(basename "$logfile"))"
+  start="$(date +%s)"
+  if ! "${DOCKER_CMD[@]}" buildx build --load --provenance=false --sbom=false --progress=plain \
+    --build-arg GIT_SHA="$sha" --build-arg VERSION="$version" \
+    --build-arg BUILD_SOURCE=nas --build-arg CARGO_BUILD_JOBS="$JOBS" \
+    --tag "$image" --file "$SRC/deploy/Dockerfile" "$SRC" > "$logfile" 2>&1; then
+    chown "$(stack_owner)" "$logfile" 2>/dev/null || true
+    log "Build failed after $(duration $(($(date +%s) - start))). Last lines of the log:"
+    tail -n 30 "$logfile" | sed 's/^/  | /'
+    return 1
+  fi
+  chown "$(stack_owner)" "$logfile" 2>/dev/null || true
+  log "Built $image in $(duration $(($(date +%s) - start)))"
+  # Keep the five newest build logs.
+  for old in $(ls -1t "$STATE"/build-*.log 2>/dev/null | tail -n +6); do rm -f "$old"; done
+}
+
+prune_build_cache() {
+  [ -n "$BUILD_CACHE_LIMIT" ] || return 0
+  "${DOCKER_CMD[@]}" buildx prune --force --max-used-space "$BUILD_CACHE_LIMIT" > /dev/null 2>&1 ||
+    log "Note: couldn't prune the build cache"
+}
+
+cycle() {
+  local remote sha last failed version tag image rc
+  setup_ok || return 0
+  if ! remote="$(GIT_SSH_COMMAND="$(ssh_command)" git ls-remote "$REPO" "refs/heads/$BRANCH" 2>&1)"; then
+    note "Can't reach the repository: $(printf '%s' "$remote" | tail -n 1)"
+    return 1
+  fi
+  sha="${remote%%[[:space:]]*}"
+  if ! [[ "$sha" =~ ^[0-9a-f]{40}$ ]]; then
+    note "Branch $BRANCH not found in $REPO"
+    return 1
+  fi
+  last="$(cat "$LAST_MAIN" 2>/dev/null || true)"
+  failed="$(cat "$FAILED" 2>/dev/null || true)"
+  if [ "$sha" = "$last" ]; then
+    note "Up to date: $BRANCH is at ${sha:0:7}"
+    return 0
+  fi
+  if [ "$sha" = "$failed" ]; then
+    note "$BRANCH is at ${sha:0:7}, which failed: waiting for a new commit (delete updater/failed to retry)"
+    return 0
+  fi
+  if [ -n "$last" ]; then
+    log "$BRANCH moved to ${sha:0:7} (last handled: ${last:0:7})"
+  else
+    log "$BRANCH is at ${sha:0:7} (nothing handled yet)"
+  fi
+
+  if [ "$(running_commit)" = "$sha" ]; then
+    log "${sha:0:7} is already running (pushed from the Mac): nothing to build"
+    handled "$sha"
+    return 0
+  fi
+
+  export GIT_SSH_COMMAND
+  GIT_SSH_COMMAND="$(ssh_command)"
+  if ! checkout "$sha"; then
+    log "Couldn't check out ${sha:0:7}; trying again on the next poll"
+    return 1
+  fi
+  version="$(tr -d '[:space:]' < "$SRC/VERSION" 2>/dev/null || true)"
+  if ! [[ "$version" =~ ^[0-9]+\.[0-9]+\.[0-9]+([.-][0-9A-Za-z.-]+)?$ ]]; then
+    log "${sha:0:7} has no valid VERSION file"
+    write_state "$FAILED" "$sha"
+    return 1
+  fi
+  tag="$version-${sha:0:7}"
+  image="beacon:$tag"
+  warn_stack_drift
+
+  if [ "$(image_revision "$image")" = "$sha" ]; then
+    log "$image is already built: skipping the build"
+  else
+    copy_fonts
+    if ! build "$sha" "$version" "$image"; then
+      write_state "$FAILED" "$sha"
+      return 1
+    fi
+  fi
+  [ "$STOP" = 0 ] || return 0
+
+  if [ "$(running_commit)" = "$sha" ]; then
+    log "${sha:0:7} started running while it was building (pushed from the Mac): nothing to deploy"
+    handled "$sha"
+    return 0
+  fi
+
+  "$STACK/beaconctl" deploy "$image"
+  rc=$?
+  case "$rc" in
+    0)
+      handled "$sha"
+      log "Deployed $image"
+      prune_build_cache
+      ;;
+    75)
+      log "Another deploy held the lock for too long; trying again on the next poll"
+      return 1
+      ;;
+    *)
+      write_state "$FAILED" "$sha"
+      log "Deploying $image failed (exit $rc, details above); ${sha:0:7} won't be retried"
+      return 1
+      ;;
+  esac
+}
+
+main() {
+  mkdir -p "$STATE"
+  log "Beacon updater: watching ${REPO:-<REPO_SSH_URL not set>} ($BRANCH) every ${INTERVAL}s"
+  while [ "$STOP" = 0 ]; do
+    cycle || true
+    [ "$STOP" = 0 ] || break
+    pause
+  done
+  log "Updater stopped"
+}
+
+main "$@"
