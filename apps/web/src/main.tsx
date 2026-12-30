@@ -1,4 +1,6 @@
 import '@react-spectrum/s2/page.css';
+import './styles/fonts.css';
+import './styles/global.css';
 import {Heading, Provider} from '@react-spectrum/s2';
 import {StrictMode} from 'react';
 import {createRoot} from 'react-dom/client';
