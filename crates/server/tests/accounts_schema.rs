@@ -126,3 +126,36 @@ async fn the_instance_starts_without_a_setup_token(pool: PgPool) {
 
     assert_eq!((name, completed, token), (None, None, None));
 }
+
+#[sqlx::test(migrator = "beacon_server::db::MIGRATOR")]
+#[cfg_attr(not(db_tests), ignore = "needs Postgres: set DATABASE_URL")]
+async fn deactivating_someone_revokes_all_their_sessions(pool: PgPool) {
+    let ada = insert_user(&pool, "ada@example.com", "Ada").await.unwrap();
+    let grace = insert_user(&pool, "grace@example.com", "Grace")
+        .await
+        .unwrap();
+    for (user, token) in [(ada, "a1"), (ada, "a2"), (grace, "g1")] {
+        sqlx::query(
+            "insert into sessions (user_id, token_hash, client, expires_at) \
+             values ($1, sha256($2::bytea), 'web', now() + interval '1 day')",
+        )
+        .bind(user)
+        .bind(token)
+        .execute(&pool)
+        .await
+        .unwrap();
+    }
+
+    sqlx::query("update users set status = 'deactivated', deactivated_at = now() where id = $1")
+        .bind(ada)
+        .execute(&pool)
+        .await
+        .unwrap();
+
+    let open: Vec<Uuid> =
+        sqlx::query_scalar("select user_id from sessions where revoked_at is null")
+            .fetch_all(&pool)
+            .await
+            .unwrap();
+    assert_eq!(open, [grace]);
+}

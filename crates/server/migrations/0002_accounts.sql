@@ -72,6 +72,22 @@ create table sessions (
 
 create index sessions_user_idx on sessions (user_id) where revoked_at is null;
 
+-- Deactivating someone signs them out everywhere, whichever code path deactivates them (the
+-- admin console, directory sync, SCIM).
+create function revoke_sessions_of_deactivated_user() returns trigger
+language plpgsql as $$
+begin
+    update sessions set revoked_at = now() where user_id = new.id and revoked_at is null;
+    return new;
+end;
+$$;
+
+create trigger users_deactivated_revoke_sessions
+    after update of status on users
+    for each row
+    when (new.status = 'deactivated' and old.status is distinct from 'deactivated')
+    execute function revoke_sessions_of_deactivated_user();
+
 -- Invitations to join, shared as links. Only the SHA-256 of each invite token is stored.
 create table invites (
     id uuid primary key default uuidv7(),
