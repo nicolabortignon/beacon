@@ -119,22 +119,34 @@ describe('answer parsing', () => {
     expect(await listUsers(page.api, {})).toEqual({ ok: true, data: { items: [grace], nextCursor: null } });
   });
 
-  it('checks users and sessions in session answers', async () => {
+  describe('sessions', () => {
     const session = {
       id: 's1',
       client: 'mobile',
-      userAgent: null,
-      ip: null,
+      userAgent: 'Beacon/0.0.2 (iOS 18.2; iPhone)',
+      ip: '192.168.1.20',
       createdAt: '2026-12-30T10:00:00Z',
       lastSeenAt: '2026-12-30T10:00:00Z',
       expiresAt: '2027-03-30T10:00:00Z',
       current: true,
     };
-    const good = clientAnswering(200, { user, session });
-    expect(await getSession(good.api)).toEqual({ ok: true, data: { user, session } });
-    const badSession = clientAnswering(200, { user, session: { ...session, current: 'yes' } });
-    expect(await getSession(badSession.api)).toMatchObject({ ok: false, error: { kind: 'invalid-response' } });
-    const sessions = clientAnswering(200, { items: [session, { ...session, id: 3 }] });
-    expect(await listSessions(sessions.api)).toEqual({ ok: true, data: { items: [session] } });
+
+    it('reads the user and session of a session answer', async () => {
+      const { api } = clientAnswering(200, { user, session });
+      expect(await getSession(api)).toEqual({ ok: true, data: { user, session } });
+    });
+
+    it('keeps a device with malformed details, reading them as unknown and the device as another one', async () => {
+      const { api } = clientAnswering(200, { items: [session, { ...session, id: 's2', current: 'yes', ip: 42, userAgent: {} }] });
+      expect(await listSessions(api)).toEqual({
+        ok: true,
+        data: { items: [session, { ...session, id: 's2', current: false, ip: null, userAgent: null }] },
+      });
+    });
+
+    it('fails the whole list when a device has no ID, rather than hiding it', async () => {
+      const { api } = clientAnswering(200, { items: [session, { ...session, id: 3 }] });
+      expect(await listSessions(api)).toEqual({ ok: false, error: { kind: 'invalid-response', status: 200 } });
+    });
   });
 });

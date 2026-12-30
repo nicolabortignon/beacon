@@ -65,7 +65,8 @@ export function listSessions(api: ApiClient, signal?: AbortSignal): Promise<ApiR
   return api.request('GET', '/me/sessions', {
     signal,
     parse: (data) => {
-      const items = isRecord(data) ? parseList(data.items, parseSession) : undefined;
+      // All or nothing: a device missing from this list would look safely signed out.
+      const items = isRecord(data) ? parseEvery(data.items, parseSession) : undefined;
       return items === undefined ? undefined : { items };
     },
   });
@@ -115,7 +116,8 @@ export function getUser(api: ApiClient, id: string, signal?: AbortSignal): Promi
 }
 
 // Parsing. Optional fields a server leaves out read as null; text fields of the wrong type make the
-// answer malformed. Lists drop malformed entries, so one bad record doesn't hide the rest.
+// answer malformed. People lists (directory, reports) drop malformed entries, so one bad record
+// doesn't hide the rest; the sessions list is all or nothing (see listSessions).
 
 /** Missing or null is null; text is text; anything else is malformed (undefined). */
 function nullableText(value: unknown): string | null | undefined {
@@ -130,6 +132,12 @@ function parseList<T>(value: unknown, parseItem: (item: unknown) => T | undefine
     const parsed = parseItem(item);
     return parsed === undefined ? [] : [parsed];
   });
+}
+
+/** Every entry parsed, or undefined when `value` isn't a list or any entry fails. */
+function parseEvery<T>(value: unknown, parseItem: (item: unknown) => T | undefined): T[] | undefined {
+  const parsed = parseList(value, parseItem);
+  return parsed !== undefined && Array.isArray(value) && parsed.length === value.length ? parsed : undefined;
 }
 
 const ORG_ROLES: readonly string[] = ['owner', 'admin', 'member'] satisfies OrgRole[];
@@ -173,20 +181,23 @@ export function parseUserProfile(data: unknown): UserProfile | undefined {
   return { ...user, manager, reports: parseList(data.reports, parseUserSummary) ?? [] };
 }
 
+/**
+ * A session needs only its ID: every other field falls back to unknown, so a malformed field never
+ * hides a signed-in device. A session not clearly marked as this one counts as another device,
+ * which keeps "Sign out of all other devices" available.
+ */
 export function parseSession(data: unknown): Session | undefined {
-  if (!isRecord(data) || typeof data.id !== 'string' || typeof data.current !== 'boolean') return undefined;
-  const userAgent = nullableText(data.userAgent);
-  const ip = nullableText(data.ip);
-  if (userAgent === undefined || ip === undefined) return undefined;
+  if (!isRecord(data) || typeof data.id !== 'string') return undefined;
+  const text = (value: unknown) => (typeof value === 'string' ? value : null);
   const time = (value: unknown) => (typeof value === 'string' ? value : '');
   return {
     id: data.id,
     client: data.client === 'mobile' ? 'mobile' : 'web',
-    userAgent,
-    ip,
+    userAgent: text(data.userAgent),
+    ip: text(data.ip),
     createdAt: time(data.createdAt),
     lastSeenAt: time(data.lastSeenAt),
     expiresAt: time(data.expiresAt),
-    current: data.current,
+    current: data.current === true,
   };
 }
