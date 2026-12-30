@@ -228,7 +228,7 @@ pub(crate) async fn create(
         }
         Some(_) => {
             return Err(ApiError::EmailTaken(
-                "A deactivated account uses this email address. Reactivate it instead of inviting.",
+                "A deactivated account uses this email address, so it can't be invited again.",
             ));
         }
         None => {}
