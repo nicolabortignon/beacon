@@ -73,10 +73,16 @@ describe.each([
     });
   });
 
-  it('rejects a scheme that is missing its colon', () => {
-    for (const input of ['http//beacon.example.com', 'https//192.168.1.103:8100', 'HTTPS//beacon.example.com/']) {
+  it('rejects http or https that is missing its colon', () => {
+    for (const input of ['http//x', 'https//x', 'https//192.168.1.103:8100', 'HTTPS//beacon.example.com/']) {
       expect(normalizeServerUrl(input), input).toEqual({ ok: false, error: { kind: 'invalid' } });
     }
+  });
+
+  it('accepts a host followed by a double slash', () => {
+    accepts('beacon.example.com//feed', 'https://beacon.example.com');
+    accepts('nas.local//groups', 'https://nas.local');
+    accepts('localhost//', 'https://localhost');
   });
 
   it('rejects input that is not a server address', () => {
