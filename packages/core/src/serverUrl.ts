@@ -11,6 +11,7 @@ export type NormalizeServerUrlResult =
 
 const SCHEME = /^([a-z][a-z0-9+.-]*):/i;
 const PORT_AFTER_COLON = /^\d+(?:[/?#]|$)/;
+const SCHEME_MISSING_COLON = /^[a-z][a-z0-9+.-]*\/\//i;
 
 /**
  * Turns user input such as `beacon.example.com/feed` or `192.168.1.103:8100` into a server
@@ -29,6 +30,8 @@ export function normalizeServerUrl(input: string): NormalizeServerUrlResult {
   if (scheme !== undefined && scheme !== 'http' && scheme !== 'https') {
     return failure({ kind: 'unsupported-scheme', scheme });
   }
+  // A scheme without its colon ("http//host") would otherwise become the host "http".
+  if (scheme === undefined && SCHEME_MISSING_COLON.test(trimmed)) return failure({ kind: 'invalid' });
 
   // The part after "scheme:" (and its slashes) must start with a host. Without this check the
   // URL parser would read "/groups" or "https:///groups" as the host "groups".

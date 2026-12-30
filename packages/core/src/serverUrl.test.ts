@@ -73,6 +73,12 @@ describe.each([
     });
   });
 
+  it('rejects a scheme that is missing its colon', () => {
+    for (const input of ['http//beacon.example.com', 'https//192.168.1.103:8100', 'HTTPS//beacon.example.com/']) {
+      expect(normalizeServerUrl(input), input).toEqual({ ok: false, error: { kind: 'invalid' } });
+    }
+  });
+
   it('rejects input that is not a server address', () => {
     for (const input of ['https://', 'http://', 'beacon example.com', '192.168.1.103:99999', '/groups', 'https:///groups', '[::1']) {
       expect(normalizeServerUrl(input), input).toEqual({ ok: false, error: { kind: 'invalid' } });
