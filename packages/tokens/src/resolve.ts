@@ -69,6 +69,31 @@ export function resolveAliases(
   return resolved;
 }
 
+const ALL_CONTEXTS: readonly ResolveContext[] = [
+  { colorScheme: 'light', scale: 'desktop' },
+  { colorScheme: 'light', scale: 'mobile' },
+  { colorScheme: 'dark', scale: 'desktop' },
+  { colorScheme: 'dark', scale: 'mobile' },
+];
+
+/**
+ * Resolves a token that should be the same for every colour scheme and scale (spacing, radii,
+ * weights) and throws if it isn't, so a scale-specific value is never silently flattened.
+ */
+export function resolveInvariant(tokens: TokenDictionary, name: string): TokenValue {
+  const [first, ...rest] = ALL_CONTEXTS.map((context) => ({ context, value: resolveToken(tokens, name, context) }));
+  const expected = JSON.stringify(first?.value);
+  const different = rest.find(({ value }) => JSON.stringify(value) !== expected);
+  if (first === undefined || different !== undefined) {
+    const where = different === undefined ? '' : ` (${different.context.colorScheme}/${different.context.scale})`;
+    throw new TokenResolutionError(
+      name,
+      `Token "${name}" differs between desktop/mobile or light/dark${where}; resolve it per scale or scheme instead`,
+    );
+  }
+  return first.value;
+}
+
 function resolveNamed(tokens: TokenDictionary, name: string, context: ResolveContext, chain: readonly string[]): TokenValue {
   const path = [...chain, name];
   if (chain.includes(name)) {
@@ -142,7 +167,7 @@ const FONT_WEIGHTS: Record<string, number> = {
 /** Maps a Spectrum font weight name (`"extra-bold"`) or number to a numeric CSS weight. */
 export function parseFontWeight(value: TokenValue): number {
   if (typeof value === 'number' && Number.isInteger(value) && value >= 1 && value <= 1000) return value;
-  if (typeof value === 'string') {
+  if (typeof value === 'string' && Object.hasOwn(FONT_WEIGHTS, value)) {
     const weight = FONT_WEIGHTS[value];
     if (weight !== undefined) return weight;
   }

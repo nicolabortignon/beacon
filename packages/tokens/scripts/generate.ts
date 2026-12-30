@@ -10,6 +10,7 @@ import {
   mergeTokenFiles,
   parseDimension,
   parseFontWeight,
+  resolveInvariant,
   resolveToken,
   type ColorScheme,
   type ResolveContext,
@@ -164,9 +165,11 @@ export function loadSpectrumTokens(): SpectrumSource {
 /** Resolves the token subset Beacon uses into plain numbers and colour strings. */
 export function buildSpectrumModel({ version, tokens }: SpectrumSource): SpectrumModel {
   const at = (name: string, context: ResolveContext): TokenValue => resolveToken(tokens, name, context);
-  const any: ResolveContext = { colorScheme: 'light', scale: 'desktop' };
   const color = (name: string, colorScheme: ColorScheme): string => asColor(at(name, { colorScheme, scale: 'desktop' }), name);
-  const dimension = (name: string, context: ResolveContext = any): number => parseDimension(at(name, context));
+  const dimension = (name: string, scale: Scale): number => parseDimension(at(name, { colorScheme: 'light', scale }));
+  // Values emitted once (not per scale or scheme) must really be the same everywhere.
+  const invariant = (name: string): TokenValue => resolveInvariant(tokens, name);
+  const invariantDimension = (name: string): number => parseDimension(invariant(name));
 
   return {
     version,
@@ -174,21 +177,21 @@ export function buildSpectrumModel({ version, tokens }: SpectrumSource): Spectru
       ...mapValues(COLOR_ROLES, (name) => color(name, scheme)),
       gray: Object.fromEntries(GRAY_STEPS.map((step) => [step, color(`gray-${step}`, scheme)])),
     })),
-    spacing: numberedScale(tokens, /^spacing-(\d+)$/, (name) => dimension(name)),
-    cornerRadius: mapValues(CORNER_RADII, (name) => dimension(name)),
-    borderWidth: numberedScale(tokens, /^border-width-(\d+)$/, (name) => dimension(name)),
-    focusRing: { thickness: dimension('focus-indicator-thickness'), gap: dimension('focus-ring-gap') },
+    spacing: numberedScale(tokens, /^spacing-(\d+)$/, invariantDimension),
+    cornerRadius: mapValues(CORNER_RADII, invariantDimension),
+    borderWidth: numberedScale(tokens, /^border-width-(\d+)$/, invariantDimension),
+    focusRing: { thickness: invariantDimension('focus-indicator-thickness'), gap: invariantDimension('focus-ring-gap') },
     baseHeight: perScale((scale) =>
-      namedScale(tokens, /^base-height-(.+)$/, (name) => dimension(name, { colorScheme: 'light', scale })),
+      namedScale(tokens, /^base-height-(.+)$/, (name) => dimension(name, scale)),
     ),
     fontSize: perScale((scale) =>
-      numberedScale(tokens, /^font-size-(\d+)$/, (name) => dimension(name, { colorScheme: 'light', scale })),
+      numberedScale(tokens, /^font-size-(\d+)$/, (name) => dimension(name, scale)),
     ),
     lineHeight: perScale((scale) =>
-      numberedScale(tokens, /^line-height-font-size-(\d+)$/, (name) => dimension(name, { colorScheme: 'light', scale })),
+      numberedScale(tokens, /^line-height-font-size-(\d+)$/, (name) => dimension(name, scale)),
     ),
-    lineHeightMultiplier: numberedScale(tokens, /^line-height-(\d+)$/, (name) => asNumber(at(name, any), name)),
-    fontWeight: mapValues(FONT_WEIGHTS, (name) => parseFontWeight(at(name, any))),
+    lineHeightMultiplier: numberedScale(tokens, /^line-height-(\d+)$/, (name) => asNumber(invariant(name), name)),
+    fontWeight: mapValues(FONT_WEIGHTS, (name) => parseFontWeight(invariant(name))),
     shadows: perScheme((colorScheme) =>
       mapValues(SHADOWS, (name) => asShadow(at(name, { colorScheme, scale: 'desktop' }), name)),
     ),

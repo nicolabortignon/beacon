@@ -5,6 +5,7 @@ import {
   parseDimension,
   parseFontWeight,
   resolveAliases,
+  resolveInvariant,
   resolveToken,
   type TokenDictionary,
 } from './resolve';
@@ -169,5 +170,26 @@ describe('parseFontWeight', () => {
   it('accepts numeric weights and rejects unknown names', () => {
     expect(parseFontWeight(600)).toBe(600);
     expect(() => parseFontWeight('heavy')).toThrow();
+  });
+
+  it('does not treat inherited object properties as weight names', () => {
+    expect(() => parseFontWeight('constructor')).toThrow();
+    expect(() => parseFontWeight('toString')).toThrow();
+  });
+});
+
+describe('resolveInvariant', () => {
+  it('returns the value of a token that is the same for every scheme and scale', () => {
+    expect(resolveInvariant(tokens, 'spacing-100')).toBe('8px');
+    const sameEverywhere: TokenDictionary = { a: { sets: { desktop: { value: '4px' }, mobile: { value: '4px' } } } };
+    expect(resolveInvariant(sameEverywhere, 'a')).toBe('4px');
+  });
+
+  it('fails loudly when desktop and mobile differ', () => {
+    expect(() => resolveInvariant(tokens, 'font-size-100')).toThrow(/font-size-100.*desktop.*mobile|differs/);
+  });
+
+  it('fails loudly when light and dark differ', () => {
+    expect(() => resolveInvariant(tokens, 'gray-800')).toThrow(TokenResolutionError);
   });
 });
