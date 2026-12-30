@@ -22,10 +22,12 @@ describe('AppShell', () => {
     expect(within(nav).getByRole('link', {name: 'Home'}).getAttribute('aria-current')).toBeNull();
   });
 
-  it('has a search field labelled "Search Beacon"', async () => {
+  it('has a search field labelled "Search Beacon" in a search landmark', async () => {
     renderApp('/');
 
-    expect(await screen.findByRole('searchbox', {name: 'Search Beacon'})).toBeDefined();
+    const searchbox = await screen.findByRole('searchbox', {name: 'Search Beacon'});
+    // <search> is the search landmark; Testing Library's role table doesn't map it yet.
+    expect(searchbox.closest('search')).not.toBeNull();
   });
 
   it('renders the current page inside the main landmark', async () => {

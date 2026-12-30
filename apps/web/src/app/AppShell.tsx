@@ -183,7 +183,9 @@ export function AppShell() {
           <NavigationOverlay pathname={pathname} selectedRoute={section} />
           <span className={wordmark}>Beacon</span>
         </div>
-        <SearchField aria-label="Search Beacon" styles={style({flexGrow: 1, maxWidth: 480})} />
+        <search className={style({flexGrow: 1, maxWidth: 480})}>
+          <SearchField aria-label="Search Beacon" styles={style({width: 'full'})} />
+        </search>
         <AccountMenu />
       </header>
       <nav aria-label="Main" className={navColumn}>
