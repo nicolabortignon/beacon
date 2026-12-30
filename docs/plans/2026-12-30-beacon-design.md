@@ -233,7 +233,7 @@ Details are finalised with `docs/research/deployment-release.md`.
 - on a new commit, fetches the source, builds the image on the NAS with a warm build cache, and runs the same backup → start → health → rollback sequence;
 - acts only when `main` has moved since the last SHA it handled, so it never overwrites a test build pushed from the Mac, and it skips SHAs that already failed.
 
-**NAS layout:** the new stack lives in `/volume1/docker/beacon-staging` on its own port. The old app (port 8090) is left alone until the owner retires it.
+**NAS layout:** the new stack lives in `/volume1/docker/beacon-staging` on its own port. The old app (port 8090) was retired on 2026-12-30. Its containers and images are gone; its files in `/volume1/docker/beacon` and `/volume1/docker/beacon-stack` are kept and left alone.
 
 **Later** (from `docs/research/deployment-release.md`):
 - A separate preview stack (any branch, its own database), so test builds never touch staging.
