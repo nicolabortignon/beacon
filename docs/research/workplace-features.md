@@ -87,7 +87,7 @@ Complexity notes assume a self-hosted rebuild in Rust plus TypeScript clients.
 
 What a ~3,000-person company needs on day one to run its internal comms on Beacon:
 
-1. **Sign-in that IT accepts.** OIDC SSO (Entra ID / Google / Okta), plus local accounts with invites for small orgs and bootstrapping.
+1. **Identity from Microsoft Entra ID** (owner requirement). Entra sign-in (OIDC) plus directory sync from Microsoft Graph, so people, attributes, managers and leavers are managed in Entra. Local accounts with invites cover first-run setup, break-glass access and orgs without Entra.
 2. **People.** Profiles and a searchable directory with manager and department info.
 3. **Groups.** Open/closed/secret, group admins and moderators, announcement-only groups, and an "everyone" group everyone is automatically in.
 4. **Posts that carry real comms.** Formatting, mentions, hashtags, photos, files, link previews, polls, comments with replies, reactions, "seen by".
@@ -112,7 +112,7 @@ Ordered by priority, then by build order.
 |---|---|---|---|---|---|---|
 | F01 | Local accounts: email + password (argon2id), invite links/emails, password reset | Identity | P0 | M | SMTP optional | Admin-issued reset links when SMTP isn't set up |
 | F02 | Sessions: web cookie + mobile bearer, session list, log out everywhere | Identity | P0 | S | F01 | Opaque tokens, hashed at rest |
-| F03 | OIDC SSO (Entra ID, Google, Okta, generic) with just-in-time accounts and domain allow-list | Identity | P0 | M | F01 | SAML deferred (F71) |
+| F03 | Microsoft Entra ID sign-in (OIDC + PKCE, handled by the server for web and mobile); generic OIDC (Google, Okta) on the same code path | Identity | P0 | M | F01 | Primary identity provider (owner requirement); SAML deferred (F71) |
 | F04 | Org roles and permissions (owner, admin, granular admin roles, member, guest) | Governance | P0 | M | — | See section 4 |
 | F05 | Profiles: photo, cover, title, department, location, manager, contact, pronouns, bio, time zone | People | P0 | M | media | |
 | F06 | Directory: search and filters, profile pages, manager chain on profile | People | P0 | S | F05, F22 | |
@@ -145,7 +145,8 @@ Ordered by priority, then by build order.
 | F33 | Self-hosting: Docker Compose, scheduled backups + restore, health/metrics, auto-update | Ops | P0 | L | — | NAS is the test bed |
 | F34 | Security baseline: rate limits, CSP/headers, CSRF, upload validation, lockout, password policy | Security | P0 | M | — | |
 | F35 | Accessibility (WCAG 2.2 AA) and i18n-ready strings (English first) | Clients | P0 | M | — | Ongoing |
-| F36 | SCIM 2.0 provisioning (users and groups) for Entra ID / Okta | Identity | P1 | L | F04 | |
+| F77 | Entra directory sync via Microsoft Graph: users, attributes, manager, photo, enabled state, group-scoped; deprovisioning revokes sessions | Identity | P0 | L | F03, F05 | Pull-based (outbound HTTPS only), so it works behind NAT; SCIM (F36) is the push alternative |
+| F36 | SCIM 2.0 provisioning (users and groups) | Identity | P1 | L | F04 | For IdPs other than Entra, or Entra when the server is reachable from Microsoft's cloud |
 | F37 | Auto-membership rules (groups by department/location/custom field) | Groups | P1 | M | F36 or F39 | |
 | F38 | Interactive org chart | People | P1 | M | F05 | |
 | F39 | Custom profile fields (admin-defined) | People | P1 | M | F05 | |
@@ -186,6 +187,7 @@ Ordered by priority, then by build order.
 | F74 | Org branding: accent colour, logo, app name | Admin | P2 | S | F29 | Within Spectrum's rules |
 | F75 | Goals/OKRs | Culture | P2 | L | — | |
 | F76 | Optional AI assistance (summaries, smart search) with a self-hosted model | Platform | P2 | L | F22 | Opt-in only |
+| F78 | Microsoft 365 integrations: Teams notifications/links, Outlook calendar for events, SharePoint/OneDrive link previews | Integrations | P2 | L | F03, F46 | |
 | — | Marketplace, fundraisers, stories, VR rooms | — | P3 | — | — | Out of scope |
 
 ## 4. Recommended role model
