@@ -1,88 +1,19 @@
-import {
-  baseHeight,
-  borderWidth,
-  colors,
-  cornerRadius,
-  focusRing,
-  spacing,
-  typeRamp,
-  type ColorPalette,
-  type ColorScheme,
-  type TypeRamp,
-  type TypeStyle,
-  type TypeStyleName,
-  type TypeWeight,
-} from '@beacon/tokens';
+import type { ColorScheme } from '@beacon/tokens';
 import { createContext, useContext, useMemo, type ReactNode } from 'react';
-import { Platform, useColorScheme, type TextStyle } from 'react-native';
+import { Platform, useColorScheme } from 'react-native';
+import type { FontFamilies } from './fontStyle';
+import { buildTheme, type Theme } from './themeModel';
 
-/**
- * Registered font family names per weight, for the font files that loaded (one static file per
- * weight, e.g. `{ 700: 'Switzer-Bold' }`). Weights without a family use the system font.
- */
-export interface FontFamilies {
-  readonly sans?: Partial<Record<TypeWeight, string>>;
-  readonly mono?: Partial<Record<TypeWeight, string>>;
-}
+export type { Theme } from './themeModel';
 
-export interface Theme {
-  readonly colorScheme: ColorScheme;
-  readonly colors: ColorPalette;
-  readonly spacing: typeof spacing;
-  readonly cornerRadius: typeof cornerRadius;
-  readonly borderWidth: typeof borderWidth;
-  readonly focusRing: typeof focusRing;
-  /** Spectrum control heights at the large (touch) scale. */
-  readonly controlHeight: (typeof baseHeight)['mobile'];
-  /** Minimum hit area: 44pt on iOS, 48dp on Android. */
-  readonly minTouchTarget: number;
-  /** Beacon's type ramp at the mobile (large) scale. */
-  readonly type: TypeRamp;
-  readonly fonts: FontFamilies;
-  /** React Native text style for a ramp style, optionally at another weight (e.g. `ui` at 700 for buttons). */
-  textStyle(name: TypeStyleName, weight?: TypeWeight): TextStyle;
-}
-
+/** Minimum hit area: 44pt on iOS, 48dp on Android. */
 export const MIN_TOUCH_TARGET: number = Platform.select({ android: 48, default: 44 });
 
-const SYSTEM_MONO = Platform.select({ ios: 'Menlo', default: 'monospace' });
-
-/** Font family and weight for a style: the registered static font if loaded, else the system font. */
-export function fontStyle(style: TypeStyle, fonts: FontFamilies, weight: TypeWeight = style.fontWeight): TextStyle {
-  const family = fonts[style.font]?.[weight];
-  if (family !== undefined) {
-    // The file already has the right weight; also setting fontWeight can make Android fake bold.
-    return { fontFamily: family };
-  }
-  return {
-    fontFamily: style.font === 'mono' ? SYSTEM_MONO : undefined,
-    fontWeight: String(weight) as NonNullable<TextStyle['fontWeight']>,
-  };
-}
+/** The platform's monospace font, used for Geist Mono roles when Geist Mono isn't bundled. */
+export const SYSTEM_MONO: string = Platform.select({ ios: 'Menlo', default: 'monospace' });
 
 export function createTheme(colorScheme: ColorScheme, fonts: FontFamilies = {}): Theme {
-  const type = typeRamp.mobile;
-  return {
-    colorScheme,
-    colors: colors[colorScheme],
-    spacing,
-    cornerRadius,
-    borderWidth,
-    focusRing,
-    controlHeight: baseHeight.mobile,
-    minTouchTarget: MIN_TOUCH_TARGET,
-    type,
-    fonts,
-    textStyle(name, weight) {
-      const style = type[name];
-      return {
-        ...fontStyle(style, fonts, weight),
-        fontSize: style.fontSize,
-        lineHeight: style.lineHeight,
-        letterSpacing: style.letterSpacing,
-      };
-    },
-  };
+  return buildTheme(colorScheme, fonts, { minTouchTarget: MIN_TOUCH_TARGET, systemMono: SYSTEM_MONO });
 }
 
 const ThemeContext = createContext<Theme>(createTheme('light'));
