@@ -1,4 +1,4 @@
-import type { ColorPalette, TypeStyleName } from '@beacon/tokens';
+import type { ColorPalette, ColorRole, TypeStyleName } from '@beacon/tokens';
 import { Text as NativeText, type TextProps as NativeTextProps } from 'react-native';
 import { useTheme } from './theme';
 
@@ -22,7 +22,7 @@ function defaultColor(variant: TypeStyleName, colors: ColorPalette): string {
   return colors.bodyText;
 }
 
-const TONES: Record<Exclude<TextTone, 'default'>, keyof ColorPalette> = {
+const TONES: Record<Exclude<TextTone, 'default'>, ColorRole> = {
   subdued: 'neutralSubduedContent',
   accent: 'accentContent',
   negative: 'negativeContent',
@@ -33,7 +33,7 @@ const TONES: Record<Exclude<TextTone, 'default'>, keyof ColorPalette> = {
 /** Text set in Beacon's type ramp and colours. Headings are exposed to screen readers as headers. */
 export function Text({ variant = 'bodySm', tone = 'default', style, accessibilityRole, ...props }: TextProps) {
   const theme = useTheme();
-  const color = tone === 'default' ? defaultColor(variant, theme.colors) : (theme.colors[TONES[tone]] as string);
+  const color = tone === 'default' ? defaultColor(variant, theme.colors) : theme.colors[TONES[tone]];
   return (
     <NativeText
       accessibilityRole={accessibilityRole ?? (variant.startsWith('heading') ? 'header' : undefined)}

@@ -67,7 +67,7 @@ function buttonColors(theme: Theme, variant: ButtonVariant, fillStyle: ButtonFil
     case 'primary':
       return { background: pressed ? c.gray[100] : 'transparent', border: pressed ? c.neutralBackgroundDown : c.neutralBackground, label: c.neutralContent };
     case 'secondary':
-      return { background: pressed ? c.gray[100] : 'transparent', border: pressed ? c.gray[400] : c.gray[300], label: c.neutralContent };
+      return { background: pressed ? c.gray[100] : 'transparent', border: pressed ? c.gray[400] : c.border, label: c.neutralContent };
   }
 }
 

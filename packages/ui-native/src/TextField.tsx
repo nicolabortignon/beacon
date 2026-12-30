@@ -33,10 +33,10 @@ export function TextField({
   const invalid = errorMessage !== undefined && errorMessage !== '';
   const helper = invalid ? errorMessage : description;
 
-  let borderColor: string = colors.gray[300];
+  let borderColor: string = colors.border;
   if (disabled) borderColor = colors.disabledBorder;
   else if (invalid) borderColor = focused ? colors.negativeBorderFocus : colors.negativeBorder;
-  else if (focused) borderColor = colors.gray[800];
+  else if (focused) borderColor = colors.borderStrong;
 
   return (
     <View style={[{ gap: spacing[85], alignSelf: 'stretch' }, style]}>
