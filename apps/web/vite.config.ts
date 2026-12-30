@@ -1,5 +1,6 @@
 import path from 'node:path';
 import {fileURLToPath} from 'node:url';
+import optimizeLocales from '@react-aria/optimize-locales-plugin';
 import react from '@vitejs/plugin-react';
 import macros from 'unplugin-parcel-macros';
 import {defineConfig} from 'vitest/config';
@@ -34,7 +35,11 @@ export default defineConfig({
     // other plugins transform the module.
     macros.vite(),
     react(),
-    {...stubS2Fonts(), enforce: 'pre'}
+    {...stubS2Fonts(), enforce: 'pre'},
+    // Beacon is in British English (the S2 Provider's locale), so the other languages S2 and
+    // React Aria ship are dropped. Their English strings exist only as en-US, which they also use
+    // for en-GB, so en-US is kept too.
+    optimizeLocales.vite({locales: ['en-GB', 'en-US']})
   ],
   optimizeDeps: {
     // The style macro runs at build time, in Node; browsers never load it. Without this, the
