@@ -5,7 +5,7 @@ import { AccessibilityInfo, Alert, View } from 'react-native';
 import { Icon } from '@/components/Icon';
 import { StackScroll } from '@/components/Screen';
 import { listSessions, revokeOtherSessions, revokeSession } from '@/lib/accountsApi';
-import { describeDevice, lastActiveLabel, revokedOthersMessage, signedInLabel, sortSessions } from '@/lib/devices';
+import { describeDevice, lastActiveLabel, revokedOthersMessage, signOutLabel, signedInLabel, sortSessions } from '@/lib/devices';
 import { apiErrorMessage, type ErrorMessage } from '@/lib/messages';
 import { useApi } from '@/lib/session';
 
@@ -172,7 +172,7 @@ function DeviceRow({ session, now, busy, onRevoke }: { session: Session; now: nu
             fillStyle="outline"
             isPending={busy}
             onPress={onRevoke}
-            accessibilityLabel={`Sign out of ${device.name}`}
+            accessibilityLabel={signOutLabel(session, now)}
             style={{ alignSelf: 'center' }}
           >
             Sign out
