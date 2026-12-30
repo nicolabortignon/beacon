@@ -1,5 +1,5 @@
-import { useState, type ComponentRef, type Ref } from 'react';
-import { TextInput, View, type StyleProp, type TextInputProps, type ViewStyle } from 'react-native';
+import { useEffect, useRef, useState, type ComponentRef, type Ref } from 'react';
+import { AccessibilityInfo, TextInput, View, type StyleProp, type TextInputProps, type ViewStyle } from 'react-native';
 import { Text } from './Text';
 import { useTheme } from './theme';
 
@@ -32,6 +32,15 @@ export function TextField({
   const [focused, setFocused] = useState(false);
   const invalid = errorMessage !== undefined && errorMessage !== '';
   const helper = invalid ? errorMessage : description;
+  const announcedError = useRef<string | undefined>(undefined);
+
+  // Screen readers don't read text that appears later on their own, so announce each new error.
+  useEffect(() => {
+    if (errorMessage !== undefined && errorMessage !== '' && errorMessage !== announcedError.current) {
+      AccessibilityInfo.announceForAccessibility(errorMessage);
+    }
+    announcedError.current = errorMessage === '' ? undefined : errorMessage;
+  }, [errorMessage]);
 
   let borderColor: string = colors.border;
   if (disabled) borderColor = colors.disabledBorder;
@@ -40,7 +49,9 @@ export function TextField({
 
   return (
     <View style={[{ gap: spacing[85], alignSelf: 'stretch' }, style]}>
-      <Text variant="ui" tone={disabled ? 'disabled' : 'subdued'} importantForAccessibility="no">
+      {/* The input carries the label and helper text for screen readers (once each), so the
+          visible copies are hidden from them on both platforms. */}
+      <Text variant="ui" tone={disabled ? 'disabled' : 'subdued'} aria-hidden>
         {label}
       </Text>
       <TextInput
@@ -79,7 +90,7 @@ export function TextField({
         {...props}
       />
       {helper !== undefined && helper !== '' ? (
-        <Text variant="meta" tone={invalid ? 'negative' : 'default'} accessibilityLiveRegion={invalid ? 'polite' : 'none'}>
+        <Text variant="meta" tone={invalid ? 'negative' : 'default'} aria-hidden>
           {helper}
         </Text>
       ) : null}
