@@ -7,6 +7,7 @@ import {
 } from '@tanstack/react-router';
 import {AppRoot, AppShell} from './app/AppShell';
 import {ComingSoon} from './routes/coming-soon';
+import {RouteError} from './routes/error';
 import {HomePage} from './routes/home';
 import {NotFoundPage} from './routes/not-found';
 import {SignInPage} from './routes/sign-in';
@@ -122,6 +123,8 @@ export function createAppRouter({
     routeTree,
     history,
     context: {queryClient},
+    // Routes don't inherit a parent's errorComponent, so the default covers the root and every page.
+    defaultErrorComponent: RouteError,
     Wrap: ({children}) => <QueryClientProvider client={queryClient}>{children}</QueryClientProvider>
   });
 }
