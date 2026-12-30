@@ -13,9 +13,10 @@ export interface paths {
         };
         /**
          * Liveness and build identity
-         * @description Answers without touching the database.
+         * @description Answers without touching the database, so it works as a liveness probe. Clients also use it
+         *     to recognise a Beacon server and show its version.
          */
-        get: operations["health"];
+        get: operations["getHealth"];
         put?: never;
         post?: never;
         delete?: never;
@@ -31,8 +32,11 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        /** Readiness (database reachable) */
-        get: operations["ready"];
+        /**
+         * Readiness
+         * @description Ready once the database is connected, migrated and answering queries.
+         */
+        get: operations["getReadiness"];
         put?: never;
         post?: never;
         delete?: never;
@@ -45,30 +49,46 @@ export interface paths {
 export type webhooks = Record<string, never>;
 export interface components {
     schemas: {
+        /** @description The server is up. */
         Health: {
-            /** @enum {string} */
-            status: "ok";
-            /** @example Beacon */
-            name: string;
-            /** @example 0.0.1 */
-            version: string;
             /**
-             * @description Git commit the server was built from, or "dev".
-             * @example dev
+             * @description Git commit the server was built from, or `dev` for local builds.
+             * @example 548b888
              */
             commit: string;
-            /** Format: date-time */
+            /**
+             * @description Always `Beacon`.
+             * @example Beacon
+             */
+            name: string;
+            /**
+             * Format: date-time
+             * @description When the server process started.
+             * @example 2026-12-30T20:15:00Z
+             */
             startedAt: string;
+            /** @enum {string} */
+            status: "ok";
+            /**
+             * @description Server version (SemVer).
+             * @example 0.0.1
+             */
+            version: string;
         };
+        /** @description The server is running but can't serve requests yet. */
+        NotReady: {
+            /**
+             * @description What isn't ready: `database` while it's unreachable or being migrated.
+             * @enum {string}
+             */
+            reason: "database";
+            /** @enum {string} */
+            status: "unavailable";
+        };
+        /** @description The server can serve requests. */
         Ready: {
             /** @enum {string} */
             status: "ready";
-        };
-        Unavailable: {
-            /** @enum {string} */
-            status: "unavailable";
-            /** @example database */
-            reason: string;
         };
     };
     responses: never;
@@ -79,7 +99,7 @@ export interface components {
 }
 export type $defs = Record<string, never>;
 export interface operations {
-    health: {
+    getHealth: {
         parameters: {
             query?: never;
             header?: never;
@@ -99,7 +119,7 @@ export interface operations {
             };
         };
     };
-    ready: {
+    getReadiness: {
         parameters: {
             query?: never;
             header?: never;
@@ -108,7 +128,7 @@ export interface operations {
         };
         requestBody?: never;
         responses: {
-            /** @description The server can serve requests. */
+            /** @description Ready to serve requests. */
             200: {
                 headers: {
                     [name: string]: unknown;
@@ -117,13 +137,13 @@ export interface operations {
                     "application/json": components["schemas"]["Ready"];
                 };
             };
-            /** @description A dependency, such as the database, is unavailable. */
+            /** @description Not ready yet. */
             503: {
                 headers: {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["Unavailable"];
+                    "application/json": components["schemas"]["NotReady"];
                 };
             };
         };
