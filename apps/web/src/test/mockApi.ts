@@ -1,4 +1,4 @@
-import type {ApiErrorCode, ApiProblem, User} from '@beacon/core';
+import {type ApiErrorCode, type ApiProblem, CLIENT_HEADER, type User} from '@beacon/core';
 import {vi} from 'vitest';
 import {health, ORG_NAME, owner, sessionFor} from './fixtures';
 
@@ -50,6 +50,8 @@ export function problem(
   });
 }
 
+const UNSAFE_METHODS: ReadonlySet<string> = new Set(['POST', 'PUT', 'PATCH', 'DELETE']);
+
 /** What the mock server remembers between requests. */
 interface MockState {
   user: User | null;
@@ -88,7 +90,8 @@ async function readBody(request: Request): Promise<unknown> {
 
 /**
  * Replaces fetch with an in-memory Beacon server for one test. By default setup is complete, the
- * owner is signed in, and unknown routes answer 404. Every request is recorded.
+ * owner is signed in, and unknown routes answer 404. Unsafe requests without
+ * `X-Beacon-Client: web` answer 403, as the server does. Every request is recorded.
  */
 export function mockApi(options: MockApiOptions = {}) {
   const state: MockState = {user: options.user === undefined ? owner : options.user};
@@ -109,6 +112,10 @@ export function mockApi(options: MockApiOptions = {}) {
         body: await readBody(request)
       };
       requests.push(recorded);
+      // Like the server's CSRF guard, so a page test fails if anything bypasses apiFetch.
+      if (UNSAFE_METHODS.has(request.method) && request.headers.get(CLIENT_HEADER) !== 'web') {
+        return problem(403, 'forbidden', {detail: `${CLIENT_HEADER}: web is required.`});
+      }
       for (const [key, handler] of routes) {
         const [method, pattern = ''] = key.split(' ');
         if (method !== request.method) continue;
