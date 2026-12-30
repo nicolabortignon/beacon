@@ -1,12 +1,15 @@
 import { checkServer } from '@beacon/core';
-import { Button, Text, TextField, useTheme } from '@beacon/ui-native';
+import { Button, InlineAlert, Text, TextField, useTheme } from '@beacon/ui-native';
 import { useRouter } from 'expo-router';
-import { useEffect, useState } from 'react';
-import { View } from 'react-native';
+import { useEffect, useRef, useState, type ComponentRef } from 'react';
+import { View, type TextInput } from 'react-native';
 import { BrandTile } from '@/components/BrandTile';
 import { FormScreen } from '@/components/Screen';
+import { submitSignIn } from '@/lib/forms';
+import type { ErrorMessage } from '@/lib/messages';
 import { displayHost } from '@/lib/serverAddress';
 import { useSession } from '@/lib/session';
+import type { FieldErrors, SignInField } from '@/lib/validation';
 
 /** Shows the server's version: known right after connecting, otherwise checked in the background. */
 function useServerLabel(url: string, knownVersion: string | undefined): string {
@@ -33,16 +36,36 @@ function useServerLabel(url: string, knownVersion: string | undefined): string {
   return unreachable ? `${host} · not reachable right now` : host;
 }
 
-// Placeholder: accounts and sessions arrive in 0.0.2. Until then the form opens the app shell.
+const SESSION_ENDED: ErrorMessage = { title: 'Your session has ended', detail: 'Sign in again to continue.' };
+
 export default function SignInScreen() {
   const { spacing } = useTheme();
   const router = useRouter();
-  const { server, signIn } = useSession();
+  const { server, signIn, signedOutReason } = useSession();
   const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
+  const [fieldErrors, setFieldErrors] = useState<FieldErrors<SignInField>>({});
+  const [alert, setAlert] = useState<ErrorMessage | null>(null);
+  const [pending, setPending] = useState(false);
+  const passwordInput = useRef<ComponentRef<typeof TextInput>>(null);
   const serverLabel = useServerLabel(server?.url ?? '', server?.version);
 
   if (server === null) return null;
+
+  const submit = async () => {
+    if (pending) return;
+    setPending(true);
+    setAlert(null);
+    const outcome = await submitSignIn({ email, password }, signIn);
+    // Signed in: the navigator replaces this screen with the app.
+    if (outcome.kind === 'signed-in') return;
+    setPending(false);
+    setFieldErrors(outcome.fieldErrors);
+    setAlert(outcome.alert);
+  };
+
+  // One message at a time: a sign-in error replaces the "session ended" notice.
+  const notice = alert ?? (signedOutReason === 'expired' ? SESSION_ENDED : null);
 
   return (
     <FormScreen
@@ -57,33 +80,49 @@ export default function SignInScreen() {
         <Text variant="headingLg">Sign in</Text>
         <Text variant="meta">{serverLabel}</Text>
       </View>
+      {notice !== null ? (
+        // Neutral for the notice, so the Sign in button stays the only accent on the screen.
+        <InlineAlert variant={alert !== null ? 'negative' : 'neutral'} title={notice.title}>
+          {notice.detail}
+        </InlineAlert>
+      ) : null}
       <TextField
         label="Email"
         value={email}
-        onChangeText={setEmail}
+        onChangeText={(text) => {
+          setEmail(text);
+          setFieldErrors(({ email: _cleared, ...rest }) => rest);
+        }}
+        errorMessage={fieldErrors.email}
         autoCapitalize="none"
         autoCorrect={false}
         autoComplete="email"
         keyboardType="email-address"
         textContentType="username"
         returnKeyType="next"
+        submitBehavior="submit"
+        onSubmitEditing={() => passwordInput.current?.focus()}
       />
       <TextField
+        ref={passwordInput}
         label="Password"
         value={password}
-        onChangeText={setPassword}
+        onChangeText={(text) => {
+          setPassword(text);
+          setFieldErrors(({ password: _cleared, ...rest }) => rest);
+        }}
+        errorMessage={fieldErrors.password}
         secureTextEntry
+        autoCapitalize="none"
+        autoCorrect={false}
         autoComplete="current-password"
         textContentType="password"
         returnKeyType="go"
-        onSubmitEditing={signIn}
+        onSubmitEditing={submit}
       />
-      <Button variant="accent" onPress={signIn}>
+      <Button variant="accent" isPending={pending} onPress={submit}>
         Sign in
       </Button>
-      <Text variant="meta" tone="subdued">
-        Accounts aren't available in this preview yet, so signing in opens the app without checking your details.
-      </Text>
     </FormScreen>
   );
 }
