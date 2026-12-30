@@ -497,10 +497,20 @@ pub(crate) async fn accept(
     state.rate_limiter().check(&attempts)?;
 
     let invite = usable_invite(&db, hash).await?;
-    let display_name = validate::required_line(&request.display_name, validate::MAX_LINE)
-        .map_err(|message| ApiError::Validation(vec![FieldError::new("displayName", message)]))?;
-    password::check_rules(request.password.expose(), &invite.email)
-        .map_err(|message| ApiError::WeakPassword(FieldError::new("password", message)))?;
+    let display_name = validate::required_line(&request.display_name, validate::MAX_LINE);
+    let weak = password::check_rules(request.password.expose(), &invite.email)
+        .err()
+        .map(|message| FieldError::new("password", message));
+    let name_error = display_name
+        .as_ref()
+        .err()
+        .map(|message| FieldError::new("displayName", message.clone()));
+    if let Some(problem) = ApiError::form(name_error.into_iter().collect(), weak) {
+        return Err(problem);
+    }
+    let Ok(display_name) = display_name else {
+        return Err(anyhow::anyhow!("the display name was invalid without an error").into());
+    };
     let password_hash = state
         .passwords()
         .hash(request.password.into_inner())

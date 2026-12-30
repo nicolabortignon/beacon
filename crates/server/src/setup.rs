@@ -150,11 +150,15 @@ pub(crate) async fn complete(
     let email = validate::email(&request.owner.email)
         .map_err(|message| errors.push(FieldError::new("owner.email", message)))
         .ok();
+    let weak = password::check_rules(request.owner.password.expose(), &request.owner.email)
+        .err()
+        .map(|message| FieldError::new("owner.password", message));
+    if let Some(problem) = ApiError::form(errors, weak) {
+        return Err(problem);
+    }
     let (Some(org_name), Some(display_name), Some(email)) = (org_name, display_name, email) else {
-        return Err(ApiError::Validation(errors));
+        return Err(anyhow::anyhow!("a setup field was invalid without an error").into());
     };
-    password::check_rules(request.owner.password.expose(), &email)
-        .map_err(|message| ApiError::WeakPassword(FieldError::new("owner.password", message)))?;
 
     let password_hash = state
         .passwords()

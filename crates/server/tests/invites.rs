@@ -576,6 +576,10 @@ async fn accepting_checks_the_name_and_password(db: PgPool) {
         assert_eq!(weak["code"], "weak_password");
         assert_eq!(weak["errors"][0]["field"], "password");
     }
+    let both = body_json(app.send(attempt("", "too short")).await).await;
+    assert_eq!(both["code"], "validation_failed", "everything in one round");
+    assert_eq!(both["errors"][0]["field"], "displayName");
+    assert_eq!(both["errors"][1]["field"], "password");
     let preview = app
         .send(Call::get(&format!("/api/v1/invites/{token}/preview")))
         .await;

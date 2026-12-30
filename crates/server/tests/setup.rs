@@ -269,6 +269,29 @@ async fn setup_rejects_weak_passwords(db: PgPool) {
 
 #[sqlx::test(migrator = "beacon_server::db::MIGRATOR")]
 #[cfg_attr(not(db_tests), ignore = "needs Postgres: set DATABASE_URL")]
+async fn setup_reports_every_problem_at_once(db: PgPool) {
+    let app = TestApp::new(db);
+    let token = issue_token(&app).await;
+    let mut body = setup_body(&token);
+    body["orgName"] = json!("");
+    body["owner"]["password"] = json!("short");
+
+    let response = app.send(Call::post("/api/v1/setup").json(body)).await;
+
+    assert_eq!(response.status(), StatusCode::UNPROCESSABLE_ENTITY);
+    let body = body_json(response).await;
+    assert_eq!(body["code"], "validation_failed");
+    let fields: Vec<&str> = body["errors"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|error| error["field"].as_str().unwrap())
+        .collect();
+    assert_eq!(fields, ["orgName", "owner.password"]);
+}
+
+#[sqlx::test(migrator = "beacon_server::db::MIGRATOR")]
+#[cfg_attr(not(db_tests), ignore = "needs Postgres: set DATABASE_URL")]
 async fn setup_attempts_are_rate_limited(db: PgPool) {
     let app = TestApp::new(db);
     let wrong = setup_body("0000-0000-0000-0000-0000-0000");
