@@ -44,6 +44,13 @@ export default function MeScreen() {
           accessibilityHint="Opens your profile for editing"
         />
         <ListItem
+          title="People"
+          leading={<Icon name="people" color={colors.neutralContent} />}
+          chevron
+          onPress={() => router.push('/people')}
+          accessibilityHint="Opens your organisation's directory"
+        />
+        <ListItem
           title="Signed-in devices"
           leading={<Icon name="devices" color={colors.neutralContent} />}
           chevron
