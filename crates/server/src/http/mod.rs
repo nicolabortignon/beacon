@@ -1,7 +1,8 @@
-//! HTTP routing: the JSON API lives under `/api`.
+//! HTTP routing: the JSON API under `/api`, the web app for every other path.
 
 mod health;
 mod problem;
+mod static_files;
 
 use axum::Router;
 use axum::routing::{any, get};
@@ -14,6 +15,7 @@ pub fn app(state: AppState) -> Router {
         .nest("/api", api_routes())
         // The nested fallback covers `/api` and `/api/<anything>` but not `/api/` itself.
         .route("/api/", any(problem::not_found))
+        .merge(static_files::routes(state.web_dir()))
         .with_state(state)
 }
 

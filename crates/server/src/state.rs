@@ -1,5 +1,6 @@
 //! State shared by every request handler.
 
+use std::path::{Path, PathBuf};
 use std::sync::{Arc, OnceLock};
 
 use sqlx::PgPool;
@@ -16,12 +17,14 @@ pub struct AppState {
 struct Inner {
     commit: String,
     started_at: String,
+    web_dir: PathBuf,
     db: OnceLock<PgPool>,
 }
 
 impl AppState {
-    /// Creates the state for a server built from `commit`, without a database yet.
-    pub fn new(commit: impl Into<String>) -> Self {
+    /// Creates the state for a server built from `commit` that serves the web app in `web_dir`.
+    /// The database is added later, once connected.
+    pub fn new(commit: impl Into<String>, web_dir: impl Into<PathBuf>) -> Self {
         let now = OffsetDateTime::now_utc();
         let started_at = now
             .replace_nanosecond(0)
@@ -32,14 +35,15 @@ impl AppState {
             inner: Arc::new(Inner {
                 commit: commit.into(),
                 started_at,
+                web_dir: web_dir.into(),
                 db: OnceLock::new(),
             }),
         }
     }
 
-    /// State for tests: commit `test` and no database.
+    /// State for tests: commit `test`, no database and no web app.
     pub fn for_tests() -> Self {
-        Self::new("test")
+        Self::new("test", "/nonexistent/beacon/web")
     }
 
     /// Git commit the server was built from.
@@ -50,6 +54,11 @@ impl AppState {
     /// When the server started, as an RFC 3339 timestamp in UTC.
     pub fn started_at(&self) -> &str {
         &self.inner.started_at
+    }
+
+    /// Directory of the built web app.
+    pub fn web_dir(&self) -> &Path {
+        &self.inner.web_dir
     }
 
     /// The database pool, once connected and migrated.

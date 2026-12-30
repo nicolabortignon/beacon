@@ -14,10 +14,12 @@ serde = { version = "1.0.230", features = ["derive"] }
 serde_json = "1.0.158"
 # rustls (ring + webpki roots) only: no OpenSSL, so the release binary links statically against musl.
 sqlx = { version = "0.9.1", default-features = false, features = ["postgres", "runtime-tokio", "tls-rustls", "migrate", "macros", "uuid", "time"] }
+tempfile = "3.27.0"
 thiserror = "2.0.27"
 time = { version = "0.3.55", features = ["formatting", "parsing"] }
 tokio = { version = "1.55.1", features = ["full"] }
 tower = { version = "0.5.3", features = ["util"] }
+tower-http = { version = "0.7.1", features = ["fs", "set-header"] }
 tracing = "0.1.45"
 
 [workspace.lints.rust]
