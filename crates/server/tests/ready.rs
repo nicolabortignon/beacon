@@ -1,7 +1,8 @@
 //! `GET /api/ready`: the database is reachable and migrated.
 //!
-//! Tests marked "needs Postgres" run only when `BEACON_TEST_DATABASE_URL` is set, e.g.
-//! `postgres://beacon:beacon@localhost:5432/beacon` with `deploy/compose.dev.yaml` running.
+//! The `#[sqlx::test]` tests need Postgres: with `deploy/compose.dev.yaml` running, set
+//! `DATABASE_URL=postgres://beacon:beacon@localhost:5432/beacon`. Each test gets a fresh database;
+//! without the variable they're reported as ignored.
 
 mod common;
 
@@ -13,21 +14,12 @@ use axum::http::{StatusCode, header};
 use beacon_server::{AppState, app, db};
 use common::{body_json, get};
 use serde_json::json;
-use sqlx::postgres::PgPoolOptions;
+use sqlx::PgPool;
+use sqlx::postgres::{PgConnectOptions, PgPoolOptions};
 use tokio::net::TcpListener;
 
 /// A port on which nothing listens, so connections are refused.
 const UNREACHABLE_DATABASE_URL: &str = "postgres://beacon:beacon@127.0.0.1:1/beacon";
-
-fn test_database_url() -> Option<String> {
-    let url = std::env::var("BEACON_TEST_DATABASE_URL")
-        .ok()
-        .filter(|url| !url.trim().is_empty());
-    if url.is_none() {
-        eprintln!("skipped: set BEACON_TEST_DATABASE_URL to run the tests that need Postgres");
-    }
-    url
-}
 
 async fn assert_not_ready(state: AppState) {
     let response = get(app(state), "/api/ready").await;
@@ -106,14 +98,10 @@ async fn connect_loop_retries_promptly_after_immediate_failures() {
     task.abort();
 }
 
-#[tokio::test]
-async fn ready_once_connected_and_migrated() {
-    // Needs Postgres.
-    let Some(url) = test_database_url() else {
-        return;
-    };
+#[sqlx::test(migrator = "beacon_server::db::MIGRATOR")]
+#[cfg_attr(not(db_tests), ignore = "needs Postgres: set DATABASE_URL")]
+async fn ready_once_connected_and_migrated(pool: PgPool) {
     let state = AppState::for_tests();
-    let pool = db::connect_and_migrate(&url).await.unwrap();
     state.set_db(pool).unwrap();
 
     let response = get(app(state), "/api/ready").await;
@@ -122,15 +110,15 @@ async fn ready_once_connected_and_migrated() {
     assert_eq!(body_json(response).await, json!({"status": "ready"}));
 }
 
-#[tokio::test]
-async fn connect_loop_makes_the_server_ready() {
-    // Needs Postgres.
-    let Some(url) = test_database_url() else {
-        return;
-    };
+#[sqlx::test(migrations = false)]
+#[cfg_attr(not(db_tests), ignore = "needs Postgres: set DATABASE_URL")]
+async fn connect_loop_migrates_and_makes_the_server_ready(
+    _: PgPoolOptions,
+    options: PgConnectOptions,
+) {
     let state = AppState::for_tests();
 
-    let task = db::spawn_connect_loop(state.clone(), db::connect_options(&url).unwrap());
+    let task = db::spawn_connect_loop(state.clone(), options);
 
     let deadline = Instant::now() + Duration::from_secs(10);
     while get(app(state.clone()), "/api/ready").await.status() != StatusCode::OK {
@@ -141,18 +129,22 @@ async fn connect_loop_makes_the_server_ready() {
         .await
         .expect("the loop ends once connected")
         .unwrap();
+    let pool = state.db().unwrap();
+    let instances: i64 = sqlx::query_scalar("select count(*) from instance")
+        .fetch_one(pool)
+        .await
+        .expect("the loop applied the migrations");
+    assert_eq!(instances, 1);
+    pool.close().await;
 }
 
-#[tokio::test]
-async fn migrations_set_up_extensions_and_the_instance_row() {
-    // Needs Postgres.
-    let Some(url) = test_database_url() else {
-        return;
-    };
-    let pool = db::connect_and_migrate(&url).await.unwrap();
-    db::connect_and_migrate(&url)
+#[sqlx::test(migrator = "beacon_server::db::MIGRATOR")]
+#[cfg_attr(not(db_tests), ignore = "needs Postgres: set DATABASE_URL")]
+async fn migrations_set_up_extensions_and_the_instance_row(pool: PgPool) {
+    db::MIGRATOR
+        .run(&pool)
         .await
-        .expect("migrating twice is a no-op");
+        .expect("migrating again is a no-op");
 
     let extensions: Vec<String> = sqlx::query_scalar(
         "select extname::text from pg_extension \
