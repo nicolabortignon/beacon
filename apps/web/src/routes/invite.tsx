@@ -18,7 +18,7 @@ import {focusFirstInvalid} from '../app/focusFirstInvalid';
 import {accountsApi} from '../lib/accounts';
 import {errorMessage} from '../lib/errors';
 import {problemOf} from '../lib/http';
-import {sessionQueryKey} from '../lib/session';
+import {clearAccountData} from '../lib/session';
 import {toast} from '../lib/toast';
 import {newPasswordError, PASSWORD_RULES, required, WEAK_PASSWORD_MESSAGE} from '../lib/validation';
 
@@ -130,7 +130,7 @@ function AcceptInvite({
   const accept = useMutation({
     mutationFn: (request: AcceptInviteRequest) => accountsApi.acceptInvite(token, request),
     onSuccess: async () => {
-      queryClient.removeQueries({queryKey: sessionQueryKey});
+      clearAccountData(queryClient);
       await router.navigate({to: '/', replace: true});
       toast('positive', `Welcome to ${invite.orgName}.`);
     },

@@ -17,7 +17,7 @@ import {focusFirstInvalid} from '../app/focusFirstInvalid';
 import {accountsApi} from '../lib/accounts';
 import {errorMessage} from '../lib/errors';
 import {problemOf} from '../lib/http';
-import {sessionQueryKey, setupQueryKey} from '../lib/session';
+import {clearAccountData, setupQueryKey} from '../lib/session';
 import {toast} from '../lib/toast';
 import {
   emailError,
@@ -119,7 +119,7 @@ export function SetupPage() {
         needsSetup: false,
         orgName: request.orgName
       });
-      queryClient.removeQueries({queryKey: sessionQueryKey});
+      clearAccountData(queryClient);
       await router.navigate({to: '/', replace: true});
       toast('positive', `${request.orgName} is ready. Invite your colleagues from Admin.`);
     },

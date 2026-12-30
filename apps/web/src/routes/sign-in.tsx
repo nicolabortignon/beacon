@@ -8,7 +8,7 @@ import {accountsApi} from '../lib/accounts';
 import {errorMessage} from '../lib/errors';
 import {formatWait} from '../lib/format';
 import {problemOf} from '../lib/http';
-import {sessionQueryKey, setupStatusQuery} from '../lib/session';
+import {clearAccountData, setupStatusQuery} from '../lib/session';
 import {emailError, required} from '../lib/validation';
 
 /** One message for every wrong email or password, so it never reveals who has an account. */
@@ -37,8 +37,9 @@ export function SignInPage() {
   const signIn = useMutation({
     mutationFn: (request: LoginRequest) => accountsApi.login(request),
     onSuccess: async () => {
-      // The server set the session cookie; the app frame loads the session on its way in.
-      queryClient.removeQueries({queryKey: sessionQueryKey});
+      // The server set the session cookie: nothing cached for anyone before may show, and the
+      // app frame loads the new session on its way in.
+      clearAccountData(queryClient);
       await router.navigate({href: returnPath ?? '/', replace: true});
     },
     onError: error => {

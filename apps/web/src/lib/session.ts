@@ -34,8 +34,11 @@ export async function loadSession(queryClient: QueryClient): Promise<SessionResp
   }
 }
 
-/** Queries that don't belong to the signed-in person, so they survive signing out. */
-const SHARED_QUERIES: ReadonlySet<unknown> = new Set(['health', 'setup']);
+/**
+ * Queries that don't belong to the signed-in person, so they survive signing in and out: the
+ * server's identity, its setup status and (public) invite previews.
+ */
+const SHARED_QUERIES: ReadonlySet<unknown> = new Set(['health', 'setup', 'invite']);
 
 /** Forgets the session and everything that was loaded on the signed-in person's behalf. */
 export function clearAccountData(queryClient: QueryClient): void {

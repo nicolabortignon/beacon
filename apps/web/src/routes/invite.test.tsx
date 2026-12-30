@@ -58,6 +58,22 @@ describe('invite page', () => {
     expect(await screen.findByText('Welcome to Northwind.')).toBeDefined();
   });
 
+  it('starts the new session without anything cached for someone else', async () => {
+    const {user, api, queryClient} = renderInvite({
+      'POST /api/v1/invites/:token/accept': () => {
+        api.setUser(member);
+        return json({user: member}, {status: 201});
+      }
+    });
+    await screen.findByRole('heading', {name: 'Join Northwind'});
+    queryClient.setQueryData(['me', 'sessions'], {items: []});
+
+    await accept(user);
+
+    await screen.findByRole('heading', {name: 'Your feed is on its way'});
+    expect(queryClient.getQueryData(['me', 'sessions'])).toBeUndefined();
+  });
+
   it('explains an invite link that does not work', async () => {
     renderApp('/invite/wrong-token', {
       user: null,

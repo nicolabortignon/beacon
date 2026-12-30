@@ -101,10 +101,13 @@ describe('clearAccountData', () => {
     queryClient.setQueryData(['setup'], {needsSetup: false, orgName: 'Northwind'});
     queryClient.setQueryData(sessionQueryKey, sessionFor(owner));
     queryClient.setQueryData(['invites'], {items: []});
+    queryClient.setQueryData(['invite', 'token'], {orgName: 'Northwind', email: 'a@example.com'});
 
     clearAccountData(queryClient);
 
     expect(queryClient.getQueryData(['setup'])).toBeDefined();
+    // Invite previews are public, and the invite page still shows one while signing in.
+    expect(queryClient.getQueryData(['invite', 'token'])).toBeDefined();
     expect(queryClient.getQueryData(sessionQueryKey)).toBeUndefined();
     expect(queryClient.getQueryData(['invites'])).toBeUndefined();
   });
