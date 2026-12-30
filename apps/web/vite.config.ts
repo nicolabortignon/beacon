@@ -1,33 +1,8 @@
-import path from 'node:path';
-import {fileURLToPath} from 'node:url';
 import optimizeLocales from '@react-aria/optimize-locales-plugin';
 import react from '@vitejs/plugin-react';
 import macros from 'unplugin-parcel-macros';
 import {defineConfig} from 'vitest/config';
-
-const S2_FONTS_MODULE = /@react-spectrum[\\/]s2[\\/]dist[\\/]private[\\/]Fonts\.(mjs|cjs)$/;
-const FONTS_STUB = fileURLToPath(new URL('./src/vendor/s2-fonts-stub.ts', import.meta.url));
-
-/**
- * S2's Provider always renders an internal `Fonts` component that loads Adobe Clean from Typekit:
- * an @font-face stylesheet, a preload link and, for CJK locales, Typekit scripts. Beacon serves
- * its own fonts and makes no third-party calls, so S2's relative import of that module is
- * redirected to a no-op stub. A `resolve.alias` can't do this, because aliases don't apply to
- * relative imports inside node_modules.
- *
- * The same resolver runs in Vite's pipeline (build, and unbundled modules in dev) and in the
- * dependency optimiser, which pre-bundles S2 for `vite dev` without running Vite plugins.
- */
-function stubS2Fonts() {
-  return {
-    name: 'beacon:stub-s2-fonts',
-    resolveId(source: string, importer: string | undefined) {
-      if (!importer || !/^\.{1,2}\/.*Fonts\.(mjs|cjs)$/.test(source)) return null;
-      const target = path.resolve(path.dirname(importer.split('?')[0] ?? importer), source);
-      return S2_FONTS_MODULE.test(target) ? FONTS_STUB : null;
-    }
-  };
-}
+import {stubS2Fonts} from './plugins/stub-s2-fonts';
 
 export default defineConfig({
   plugins: [
@@ -35,6 +10,7 @@ export default defineConfig({
     // other plugins transform the module.
     macros.vite(),
     react(),
+    // Replaces S2's Adobe font loader; see plugins/stub-s2-fonts.ts.
     {...stubS2Fonts(), enforce: 'pre'},
     // Beacon is in British English (the S2 Provider's locale), so the other languages S2 and
     // React Aria ship are dropped. Their English strings exist only as en-US, which they also use
@@ -46,6 +22,7 @@ export default defineConfig({
     // dependency scan tries to resolve it for the browser, fails, and skips pre-bundling.
     exclude: ['@react-spectrum/s2/style'],
     rolldownOptions: {
+      // The optimiser doesn't run Vite plugins, so it needs its own copy of the stub.
       plugins: [stubS2Fonts()]
     }
   },
@@ -77,7 +54,7 @@ export default defineConfig({
   test: {
     environment: 'jsdom',
     setupFiles: ['./src/test/setup.ts'],
-    include: ['src/**/*.test.{ts,tsx}', 'scripts/**/*.test.mjs'],
+    include: ['src/**/*.test.{ts,tsx}', 'scripts/**/*.test.mjs', 'plugins/**/*.test.ts'],
     restoreMocks: true,
     unstubGlobals: true,
     // The macro plugin keeps the CSS it generates in memory while transforming a file. A module
