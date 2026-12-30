@@ -1,0 +1,175 @@
+# Staging on the NAS
+
+Beacon's staging copy runs on the NAS (UGREEN DXP2800, Intel N100, linux/amd64) as the Docker Compose project `beacon-staging`, on port **8100**. It gets new versions in two ways, and both end in the same deploy command, `beaconctl deploy`:
+
+| Path | Trigger | Where the image is built |
+|---|---|---|
+| **Push** | `scripts/deploy-nas.sh` on the Mac (you or an agent) | On the Mac: fast, cross-compiled for amd64 |
+| **Pull** | A new commit on `main` (every release) | On the NAS, by the auto-updater: slow and frugal |
+
+Only `/volume1/docker/beacon-staging` belongs to Beacon. Leave `/volume1/docker/beacon` and `/volume1/docker/beacon-stack` alone: they hold a retired app's files.
+
+## The stack
+
+`/volume1/docker/beacon-staging/`:
+
+| Path | What it is |
+|---|---|
+| `compose.yaml` | The stack: `postgres`, `beacon`, and the optional `updater`. A copy of `deploy/nas/compose.yaml`. |
+| `.env` | Settings and secrets (mode 600), created by the first push deploy. See [Settings](#settings). |
+| `beaconctl` | Deploys and day-to-day operations. A copy of `deploy/nas/beaconctl`. |
+| `data/postgres/` | PostgreSQL 19 data (`/var/lib/postgresql` in the container) |
+| `data/media/` | Reserved for uploaded media (not used yet) |
+| `backups/` | Database dumps: `beacon-<UTC time>-<tag that was running>.sql.gz`, newest 14 kept |
+| `logs/` | Output of each push deploy (`deploy-<UTC time>.log`) |
+| `deploy.log` | Deploy history, one line per deploy, rollback or restore |
+| `deploy.lock` | Makes sure only one deploy runs at a time |
+| `fonts/` | The Switzer web fonts (local-only, not in git), copied by the push deploy for NAS builds |
+| `src/` | The updater's checkout of `main` |
+| `updater/` | The updater's build files, deploy key, `known_hosts`, state (`last-main`, `failed`) and build logs |
+
+Containers: `beacon-staging-postgres-1` (no host port), `beacon-staging-beacon-1` (port 8100 → 8080) and, when enabled, `beacon-staging-updater-1`. Images are called `beacon-staging:<version>-<sha7>` (for example `beacon-staging:0.0.1-abc1234`), plus the moving tags `beacon-staging:current` and `beacon-staging:previous`.
+
+### How a deploy works
+
+`beaconctl deploy beacon-staging:<tag>` runs these steps, under `deploy.lock`:
+
+1. Check the image: it exists, it's built for the NAS's architecture, and it carries its commit in the `org.opencontainers.image.revision` label. Start PostgreSQL if it isn't running.
+2. Stop the running version. From here on, nothing writes to the database.
+3. Dump the database into `backups/`. If the dump fails, start the old version again and stop.
+4. Start the new version. It applies its database migrations on startup.
+5. Wait up to 120 s until `/api/health` reports the image's commit **and** `/api/ready` answers 200 (database connected, migrations applied). A release whose migration fails never counts as deployed.
+
+If step 5 fails, Beacon rolls back automatically:
+
+- stop the new version;
+- restore the dump into a fresh database (drop it, recreate it, load the dump), which also removes whatever the new version's migrations created;
+- start the previous version and check it the same way;
+- exit with status 1 and say so.
+
+The old version was stopped before the dump, so nothing was written between dump and restore, and **the rollback loses no data**. On success, the images are retagged `current` and `previous`, and old images are pruned (the newest 5 version tags are kept, plus the running and previous ones).
+
+Deploying the version that's already running and healthy does nothing. A push deploy runs `beaconctl` on the NAS under `nohup`, so a dropped connection or an interrupted script doesn't stop it halfway. `beaconctl` itself ignores hang-ups and Ctrl-C while it deploys.
+
+## One-time setup
+
+1. **SSH on the NAS.** In UGOS, Control Panel → Terminal: turn SSH on and keep it LAN-only. Turn off the auto-disable timer, or a long-lived push setup will break silently.
+2. **Mac → NAS access.** Run `scripts/nas/bootstrap.sh` once in a terminal. It creates `~/.config/beacon/nas.env` (`NAS_HOST`, `NAS_USER`, `NAS_KEY`, `NAS_DOCKER`) and makes Docker usable over SSH without a password.
+3. **First deploy.** Run `scripts/deploy-nas.sh` from a clean checkout. It creates the stack directory and `.env` (a random hex database password, and the first free port from 8100), then deploys.
+   Then claim the instance: run `beaconctl setup-token` (it prints the one-time setup token; the server also logs it once at startup, see `beaconctl logs beacon`), open `http://<NAS address>:8100/setup` and create the organisation and its owner. The setup token arrives with 0.0.2: on 0.0.1 the command says so.
+4. **Auto-updater** (optional, but needed for pull deploys):
+   1. Create the updater's deploy key on the NAS. It stays there and is used only for reading this repository:
+      ```sh
+      cd /volume1/docker/beacon-staging
+      ssh-keygen -t ed25519 -N "" -C beacon-staging-updater -f updater/deploy_key
+      cat updater/deploy_key.pub
+      ```
+      (If the NAS has no `ssh-keygen`, use the updater image: `./beaconctl compose --profile updater run --rm --no-deps --entrypoint ssh-keygen updater -t ed25519 -N "" -C beacon-staging-updater -f /stack/updater/deploy_key`.)
+   2. On GitHub, go to the repository's Settings → Deploy keys → Add deploy key. Paste `deploy_key.pub`, title it `beacon-staging NAS updater`, and leave **Allow write access** off. With the GitHub CLI: `gh repo deploy-key add deploy_key.pub --title "beacon-staging NAS updater"`, which is read-only by default.
+   3. Check that `REPO_SSH_URL` in `.env` is the repository's SSH address (`git@github.com:<owner>/<repo>.git`). The first deploy fills it in from the Mac checkout's `origin`.
+   4. Start the updater: `./beaconctl compose --profile updater up -d --build updater`, then watch it with `./beaconctl logs updater`.
+
+## Everyday use
+
+**From the Mac:**
+
+```sh
+source scripts/dev/env.sh
+scripts/deploy-nas.sh --dry-run      # show the plan; builds nothing and doesn't connect
+scripts/deploy-nas.sh                # build, upload and deploy the current commit
+scripts/deploy-nas.sh --allow-dirty  # deploy uncommitted work (tag ends in -dirty-<time>)
+```
+
+To run `beaconctl` from the Mac, add this helper to your shell:
+
+```sh
+beaconctl() { (. ~/.config/beacon/nas.env && ssh -i "$NAS_KEY" -o LogLevel=ERROR "$NAS_USER@$NAS_HOST" \
+  "DOCKER='$NAS_DOCKER' /volume1/docker/beacon-staging/beaconctl $*"); }
+```
+
+(`LogLevel=ERROR` hides the warning that the NAS's SSH server lacks post-quantum key exchange.) On the NAS itself, run `cd /volume1/docker/beacon-staging` and then `./beaconctl …`.
+
+| Command | What it does |
+|---|---|
+| `beaconctl status` | Running version, commit, readiness, last deploy, backups, updater state, containers |
+| `beaconctl logs [service] [-f]` | Recent logs of `beacon`, `postgres` or `updater` (default: all, last 200 lines) |
+| `beaconctl rollback` | Deploy the previous version again, with the same checks. The database stays as it is (see below). |
+| `beaconctl setup-token` | Print the one-time token for the first-run `/setup` page (0.0.2 and later) |
+| `beaconctl backup` | Dump the database into `backups/` now |
+| `beaconctl restore <file> --yes` | Replace the database with a dump (see [Restoring a backup](#restoring-a-backup)) |
+| `beaconctl deploy beacon-staging:<tag>` | Deploy an image that's already on the NAS |
+| `beaconctl compose <args>` | Docker Compose for this stack, e.g. `compose ps` or `compose --profile updater restart updater` |
+
+`rollback` doesn't touch the database. If the newer version changed it in a way the older one can't handle, the rollback fails safely and the newer version starts again. To return to the data as it was before an upgrade, restore that upgrade's dump: it's named after the version that was running when it was taken.
+
+### The auto-updater
+
+- It polls `main` every 60 s, and acts only when `main` **moves** past the commit it last handled (`updater/last-main`). A push from the Mac or a manual rollback stays in place until the next release.
+- If `main`'s commit is already running (because you pushed it from the Mac) or already built, it skips the build.
+- **Frugal builds.** The NAS's memory is shared with many other services, so a build never starts while the NAS has less than 1.5 GiB available. It waits for a later poll and logs once that it's waiting. Builds run in their own BuildKit container (`beacon-staging-builder`), capped at 1.5 GiB without swap, one build step at a time, with 2 cargo jobs and no LTO. If a build hits the cap, that build fails ("cannot allocate memory" in its log) and nothing else on the NAS is affected. The builder's cache is trimmed to 10 GB, and other apps' build caches are never touched.
+- A commit whose build or deploy failed is written to `updater/failed` and isn't retried until `main` moves again. To retry it, delete that file: `rm updater/failed`. To redeploy `main` from scratch, delete `updater/last-main`.
+- Each build's log goes to `updater/build-<sha7>.log` (the newest 5 are kept).
+- The updater only builds and deploys images. Changes to `compose.yaml`, `beaconctl` or the updater itself arrive with the next `scripts/deploy-nas.sh`; until then the updater logs a note that they differ.
+- To pause it: `beaconctl compose --profile updater stop updater` (it comes back after a NAS reboot). To turn it off until you start it again: `beaconctl compose --profile updater rm --stop --force updater`.
+
+## Restoring a backup
+
+Dumps are in `backups/`. The name says when the dump was taken (UTC) and which version was running, e.g. `beacon-20261230T221500Z-0.0.1-abc1234.sql.gz`. Every deploy, rollback and restore takes one first, and `beaconctl backup` takes one on demand. The newest 14 are kept: copy them off the NAS for anything longer, e.g. with a UGOS backup job on the `docker` shared folder, or `ssh … "tar -C /volume1/docker/beacon-staging -cf - backups" | tar -xf - -C ~/beacon-backups`.
+
+1. Pick the dump and restore it:
+   ```sh
+   beaconctl restore backups/beacon-20261230T221500Z-0.0.1-abc1234.sql.gz --yes
+   ```
+   It takes a safety dump of the current database first (`…-pre-restore.sql.gz`), stops Beacon, restores into a fresh database, starts the current version again and checks it. A newer version can run on an older dump, because it migrates the database forward on startup.
+2. If the dump comes from a **newer** version than the one running, the restore reports that Beacon isn't healthy. Deploy the version named in the file instead: `beaconctl deploy beacon-staging:<that tag>`. If that image is no longer on the NAS, check out that commit on the Mac and run `scripts/deploy-nas.sh`.
+3. To undo the restore, restore the safety dump the same way.
+
+By hand, from `/volume1/docker/beacon-staging` (the same steps `beaconctl restore` runs):
+
+```sh
+./beaconctl compose stop beacon
+./beaconctl compose exec -T postgres psql -U beacon -d postgres \
+  -c 'DROP DATABASE IF EXISTS beacon WITH (FORCE)' -c 'CREATE DATABASE beacon OWNER beacon'
+gunzip -c backups/<file>.sql.gz | ./beaconctl compose exec -T postgres \
+  psql -U beacon -d beacon -v ON_ERROR_STOP=1 --single-transaction -q
+./beaconctl compose up -d beacon
+```
+
+## Settings
+
+`.env` in the stack directory:
+
+| Key | Default | Meaning |
+|---|---|---|
+| `BEACON_STACK_DIR` | `/volume1/docker/beacon-staging` | The stack's absolute path. Bind mounts use it, so they also work when Compose runs inside the updater, which sees the stack at `/stack`. |
+| `BEACON_HOST_PORT` | `8100` | Port of the web app and API |
+| `POSTGRES_PASSWORD` | random, hex | Database password. Use hex only: it goes inside a URL, where `/ # ? @ :` break parsing and `%XX` silently changes it. |
+| `BEACON_IMAGE_TAG`, `BEACON_PREVIOUS_TAG` | set by `beaconctl` | Running and previous image tags |
+| `REPO_SSH_URL` | from the Mac's `origin` | Repository the updater watches |
+| `UPDATER_BRANCH` | `main` | Branch the updater deploys |
+| `UPDATER_INTERVAL` | `60` | Seconds between polls (plus up to 15 s of jitter) |
+| `UPDATER_CARGO_JOBS` | `2` | Parallel rustc jobs in NAS builds |
+| `UPDATER_CARGO_LTO` | `off` | Release LTO setting for NAS builds (`off`, `thin`, or empty to keep `Cargo.toml`'s) |
+| `UPDATER_BUILD_MEMORY` | `1536m` | Memory cap of the build container (empty: Docker's default builder, uncapped) |
+| `UPDATER_MIN_AVAILABLE_MB` | `1536` | MemAvailable a build waits for before it starts |
+| `BEACON_LOG` | `info` | Server log filter |
+| `BEACON_PUBLIC_URL` | empty | The address people use, if it isn't `http://<nas>:<port>` (e.g. behind a proxy). Requests from that origin pass the server's origin check. |
+
+After changing updater settings, run `beaconctl compose --profile updater up -d updater`. A new `UPDATER_BUILD_MEMORY` recreates the build container and keeps its cache. If NAS builds keep hitting the memory cap, raise `UPDATER_BUILD_MEMORY` and `UPDATER_MIN_AVAILABLE_MB` together, or deploy from the Mac. `scripts/deploy-nas.sh` reads `NAS_PORT` (default 22), `NAS_STACK_DIR` and `NAS_PLATFORM` (default `linux/amd64`) from `nas.env` when they're set.
+
+## Build times
+
+| Build | Mac (Docker Desktop, cross-compiled to amd64) | NAS (N100, 2 jobs, capped) |
+|---|---|---|
+| Cold, with a stub server (toolchain set-up: Zig download 46 s, cargo-chef and cargo-zigbuild 18 s) | 83 s | not measured yet |
+| Code-only change (dependency layers cached) | 1–3 s with the stub | not measured yet |
+
+Record real numbers here after the first full build of the server. The research estimate for the N100 with 2 jobs is 25–45 min cold and 4–10 min for a code-only change.
+
+## Troubleshooting
+
+- **A deploy failed.** Its output says which step failed. The push deploy's full output is in `logs/deploy-<time>.log`, the history in `deploy.log`, and the failed version's last log lines are printed before the rollback. `beaconctl status` shows what's running now.
+- **"Another deploy is running".** `beaconctl` waits up to 15 minutes for the lock, then exits with status 75. The updater retries on its next poll.
+- **Beacon isn't answering after a NAS reboot.** All containers use `restart: always`. Check with `beaconctl status`, then `beaconctl compose up -d`.
+- **The updater does nothing.** `beaconctl logs updater` says why: no deploy key yet, `REPO_SSH_URL` unset, a failed commit waiting for a new one, or a build waiting for memory.
+- **Disk space.** Images: `docker image ls beacon-staging`. The updater's build cache: `beaconctl compose --profile updater exec updater docker buildx du --builder beacon-staging-builder`.
