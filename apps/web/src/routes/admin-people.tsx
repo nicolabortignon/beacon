@@ -83,6 +83,7 @@ export function AdminLayout() {
 /** Inviting people by link, and the invites still waiting to be used. */
 export function AdminPeoplePage() {
   const user = useCurrentUser();
+  const pendingHeading = useRef<HTMLHeadingElement>(null);
   const orgName = useQuery(setupStatusQuery).data?.orgName ?? 'your organisation';
   return (
     <PageLayout
@@ -96,8 +97,9 @@ export function AdminPeoplePage() {
       </PageSection>
       <PageSection
         heading="Pending invites"
-        description="Each link works once and expires after 7 days.">
-        <PendingInvites />
+        description="Each link works once and expires after 7 days."
+        headingRef={pendingHeading}>
+        <PendingInvites onRevoked={() => pendingHeading.current?.focus()} />
       </PageSection>
     </PageLayout>
   );
@@ -239,7 +241,8 @@ function CreatedInvite({invite, inviteUrl}: CreateInviteResponse) {
   );
 }
 
-function PendingInvites() {
+/** `onRevoked` runs once an invite is revoked, when its row (and focused button) goes away. */
+function PendingInvites({onRevoked}: {onRevoked: () => void}) {
   const invites = useQuery(invitesQuery);
   if (invites.isPending) return <ProgressCircle isIndeterminate aria-label="Loading invites" />;
   if (invites.isError) {
@@ -281,7 +284,7 @@ function PendingInvites() {
               <span className={mono}>{formatDate(invite.expiresAt)}</span>
             </Cell>
             <Cell>
-              <RevokeInvite invite={invite} />
+              <RevokeInvite invite={invite} onRevoked={onRevoked} />
             </Cell>
           </Row>
         )}
@@ -290,11 +293,14 @@ function PendingInvites() {
   );
 }
 
-function RevokeInvite({invite}: {invite: Invite}) {
+function RevokeInvite({invite, onRevoked}: {invite: Invite; onRevoked: () => void}) {
   const queryClient = useQueryClient();
   const revoke = useMutation({
     mutationFn: () => accountsApi.revokeInvite(invite.id),
-    onSuccess: () => toast('positive', `Invite for ${invite.email} revoked.`),
+    onSuccess: () => {
+      onRevoked();
+      toast('positive', `Invite for ${invite.email} revoked.`);
+    },
     onError: error => toast('negative', `The invite wasn’t revoked. ${errorMessage(error)}`),
     onSettled: () => queryClient.invalidateQueries({queryKey: invitesQuery.queryKey})
   });

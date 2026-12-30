@@ -14,6 +14,7 @@ import DeviceDesktopIcon from '@react-spectrum/s2/icons/DeviceDesktop';
 import DevicePhoneIcon from '@react-spectrum/s2/icons/DevicePhone';
 import {iconStyle, style} from '@react-spectrum/s2/style' with {type: 'macro'};
 import {queryOptions, useMutation, useQuery, useQueryClient} from '@tanstack/react-query';
+import {useRef} from 'react';
 import {PageLayout, PageSection} from '../app/PageLayout';
 import {accountsApi} from '../lib/accounts';
 import {describeDevice} from '../lib/device';
@@ -72,6 +73,7 @@ const icon = iconStyle({size: 'L', color: 'neutral'});
 /** Where you're signed in, with ways to sign out of other devices or this one. */
 export function SecuritySettingsPage() {
   const signOut = useSignOut();
+  const devicesHeading = useRef<HTMLHeadingElement>(null);
   return (
     <PageLayout
       title="Security"
@@ -84,20 +86,22 @@ export function SecuritySettingsPage() {
           Sign out
         </Button>
       }>
-      <PageSection heading="Signed-in devices">
-        <SessionList />
+      <PageSection heading="Signed-in devices" headingRef={devicesHeading}>
+        {/* Signing a device out removes its row, and the button that had focus with it. */}
+        <SessionList onSignedOut={() => devicesHeading.current?.focus()} />
       </PageSection>
     </PageLayout>
   );
 }
 
-function SessionList() {
+function SessionList({onSignedOut}: {onSignedOut: () => void}) {
   const queryClient = useQueryClient();
   const sessions = useQuery(sessionsQuery);
 
   const revokeOthers = useMutation({
     mutationFn: accountsApi.revokeOtherSessions,
     onSuccess: ({revoked}) => {
+      onSignedOut();
       toast('positive', `Signed out of ${plural(revoked, 'other device', 'other devices')}.`);
     },
     onError: error =>
@@ -125,7 +129,7 @@ function SessionList() {
     <>
       <ul className={list} aria-label="Signed-in devices">
         {sessions.data.map(session => (
-          <SessionRow key={session.id} session={session} />
+          <SessionRow key={session.id} session={session} onSignedOut={onSignedOut} />
         ))}
       </ul>
       {others.length > 0 && (
@@ -149,12 +153,15 @@ function SessionList() {
   );
 }
 
-function SessionRow({session}: {session: Session}) {
+function SessionRow({session, onSignedOut}: {session: Session; onSignedOut: () => void}) {
   const queryClient = useQueryClient();
   const device = describeDevice(session);
   const revoke = useMutation({
     mutationFn: () => accountsApi.revokeSession(session.id),
-    onSuccess: () => toast('positive', `Signed out of ${device}.`),
+    onSuccess: () => {
+      onSignedOut();
+      toast('positive', `Signed out of ${device}.`);
+    },
     onError: error => toast('negative', `${device} wasn’t signed out. ${errorMessage(error)}`),
     onSettled: () => queryClient.invalidateQueries({queryKey: sessionsQuery.queryKey})
   });
