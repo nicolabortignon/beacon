@@ -9,7 +9,7 @@ mod static_files;
 use std::sync::LazyLock;
 
 use axum::Router;
-use axum::extract::Request;
+use axum::extract::{OriginalUri, Request};
 use axum::http::{HeaderValue, header};
 use axum::middleware::{Next, from_fn, from_fn_with_state};
 use axum::response::{IntoResponse, Response};
@@ -20,7 +20,7 @@ use utoipa_axum::router::OpenApiRouter;
 use utoipa_axum::routes;
 
 use crate::auth::{csrf, handlers as auth, session};
-use crate::{AppState, openapi, setup, users};
+use crate::{AppState, invites, openapi, setup, users};
 
 /// Where the JSON API is mounted.
 pub(crate) const API_PREFIX: &str = "/api";
@@ -60,6 +60,10 @@ pub(crate) fn documented_api_routes() -> OpenApiRouter<AppState> {
         .routes(routes!(users::update_me))
         .routes(routes!(users::list))
         .routes(routes!(users::get))
+        .routes(routes!(invites::create, invites::list))
+        .routes(routes!(invites::revoke))
+        .routes(routes!(invites::preview))
+        .routes(routes!(invites::accept))
 }
 
 async fn openapi_json() -> impl IntoResponse {
@@ -70,7 +74,12 @@ async fn openapi_json() -> impl IntoResponse {
 /// Version 1 responses carry personal data and secrets: no cache may keep them. The
 /// operational endpoints keep their own headers.
 async fn no_store_for_v1(request: Request, next: Next) -> Response {
-    let v1 = request.uri().path().starts_with("/api/v1/");
+    // Inside the nested API router the path has lost its `/api` prefix.
+    let path = request
+        .extensions()
+        .get::<OriginalUri>()
+        .map_or(request.uri().path(), |original| original.path());
+    let v1 = path.starts_with("/api/v1/");
     let mut response = next.run(request).await;
     if v1 {
         response

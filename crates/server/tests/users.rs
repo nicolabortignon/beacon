@@ -440,3 +440,25 @@ async fn unknown_profiles_are_not_found(db: PgPool) {
         assert_eq!(body_json(response).await["code"], "not_found", "{id}");
     }
 }
+
+#[sqlx::test(migrator = "beacon_server::db::MIGRATOR")]
+#[cfg_attr(not(db_tests), ignore = "needs Postgres: set DATABASE_URL")]
+async fn personal_data_is_never_cached(db: PgPool) {
+    let app = TestApp::new(db);
+    let owner = app.set_up().await;
+
+    let directory = app
+        .send(Call::get("/api/v1/users").bearer(&owner.token))
+        .await;
+    let health = app.send(Call::get("/api/health")).await;
+
+    assert_eq!(
+        directory.headers()[axum::http::header::CACHE_CONTROL],
+        "no-store"
+    );
+    assert_eq!(
+        health.headers().get(axum::http::header::CACHE_CONTROL),
+        None,
+        "probes are unchanged"
+    );
+}

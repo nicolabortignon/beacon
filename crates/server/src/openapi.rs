@@ -25,6 +25,7 @@ use crate::http::{API_PREFIX, documented_api_routes};
         (name = "auth", description = "Signing in and out."),
         (name = "sessions", description = "The caller's signed-in devices."),
         (name = "people", description = "Profiles and the people directory."),
+        (name = "invites", description = "Inviting people by link."),
     ),
     modifiers(&SecuritySchemes),
 )]

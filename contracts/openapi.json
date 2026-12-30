@@ -215,6 +215,345 @@
         ]
       }
     },
+    "/api/v1/invites": {
+      "get": {
+        "tags": [
+          "invites"
+        ],
+        "summary": "Pending invites",
+        "description": "Invites that haven't been accepted, revoked or expired, newest first. For owners and\nadmins.",
+        "operationId": "listInvites",
+        "responses": {
+          "200": {
+            "description": "Pending invites.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/InviteList"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "`unauthorized`.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiProblem"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "`forbidden`: not an owner or admin.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiProblem"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "session": []
+          },
+          {
+            "bearer": []
+          }
+        ]
+      },
+      "post": {
+        "tags": [
+          "invites"
+        ],
+        "summary": "Invite someone",
+        "description": "Creates an invite and returns its link, valid for 7 days. Owners and admins can invite;\nonly owners can invite admins.",
+        "operationId": "createInvite",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/CreateInviteRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "201": {
+            "description": "Invited.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CreateInviteResponse"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "`unauthorized`.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiProblem"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "`forbidden`: not an owner or admin, or an admin inviting an admin.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiProblem"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "`email_taken`: an account or a pending invite has this email.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiProblem"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "`validation_failed`.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiProblem"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "session": []
+          },
+          {
+            "bearer": []
+          }
+        ]
+      }
+    },
+    "/api/v1/invites/{id}": {
+      "delete": {
+        "tags": [
+          "invites"
+        ],
+        "summary": "Revoke an invite",
+        "description": "Stops a pending invite's link from working. For owners and admins.",
+        "operationId": "revokeInvite",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "description": "The invite's ID.",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": "Revoked."
+          },
+          "401": {
+            "description": "`unauthorized`.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiProblem"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "`forbidden`: not an owner or admin.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiProblem"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "`not_found`: no such pending invite.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiProblem"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "session": []
+          },
+          {
+            "bearer": []
+          }
+        ]
+      }
+    },
+    "/api/v1/invites/{token}/accept": {
+      "post": {
+        "tags": [
+          "invites"
+        ],
+        "summary": "Accept an invite",
+        "description": "Creates the invitee's account with the invite's email and role, and signs them in: web\nclients get the session cookie, mobile clients a token. Limited to 10 attempts a minute per\nIP address and per invite.",
+        "operationId": "acceptInvite",
+        "parameters": [
+          {
+            "name": "token",
+            "in": "path",
+            "description": "The token from the invite link.",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/AcceptInviteRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "201": {
+            "description": "The account was created and signed in.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AuthResponse"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "`invite_invalid`: unknown, used or revoked.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiProblem"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "`email_taken`: an account already has this email.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiProblem"
+                }
+              }
+            }
+          },
+          "410": {
+            "description": "`invite_expired`.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiProblem"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "`validation_failed` or `weak_password`.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiProblem"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "`rate_limited`.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiProblem"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/invites/{token}/preview": {
+      "get": {
+        "tags": [
+          "invites"
+        ],
+        "summary": "Preview an invite",
+        "description": "The organisation and email address an invite link is for, so the invitee can check before\ncreating their account.",
+        "operationId": "previewInvite",
+        "parameters": [
+          {
+            "name": "token",
+            "in": "path",
+            "description": "The token from the invite link.",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "The invite can be accepted.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/InvitePreview"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "`invite_invalid`: unknown, used or revoked.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiProblem"
+                }
+              }
+            }
+          },
+          "410": {
+            "description": "`invite_expired`.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiProblem"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/v1/me/sessions": {
       "get": {
         "tags": [
@@ -660,6 +999,29 @@
   },
   "components": {
     "schemas": {
+      "AcceptInviteRequest": {
+        "type": "object",
+        "description": "Accept an invite by creating the account.",
+        "required": [
+          "displayName",
+          "password",
+          "client"
+        ],
+        "properties": {
+          "client": {
+            "$ref": "#/components/schemas/ClientKind"
+          },
+          "displayName": {
+            "type": "string",
+            "example": "Grace Hopper"
+          },
+          "password": {
+            "type": "string",
+            "format": "password",
+            "description": "At least 12 characters, not the email address, not a common password."
+          }
+        }
+      },
       "ApiErrorCode": {
         "type": "string",
         "description": "The kinds of problems clients handle, as the `code` member of a problem.",
@@ -746,6 +1108,41 @@
           "mobile"
         ]
       },
+      "CreateInviteRequest": {
+        "type": "object",
+        "description": "Invite someone.",
+        "required": [
+          "email"
+        ],
+        "properties": {
+          "email": {
+            "type": "string",
+            "example": "grace@example.com"
+          },
+          "orgRole": {
+            "$ref": "#/components/schemas/InviteRole",
+            "description": "Defaults to `member`. Only owners can invite admins."
+          }
+        }
+      },
+      "CreateInviteResponse": {
+        "type": "object",
+        "description": "The new invite and the link to share with the invitee.",
+        "required": [
+          "invite",
+          "inviteUrl"
+        ],
+        "properties": {
+          "invite": {
+            "$ref": "#/components/schemas/Invite"
+          },
+          "inviteUrl": {
+            "type": "string",
+            "description": "The invite link. It's shown only now; Beacon keeps no copy it can show again.",
+            "example": "https://beacon.example.com/invite/q3kX…"
+          }
+        }
+      },
       "FieldError": {
         "type": "object",
         "description": "One rejected field of a request.",
@@ -805,6 +1202,85 @@
             "example": "0.0.1"
           }
         }
+      },
+      "Invite": {
+        "type": "object",
+        "description": "A pending invite.",
+        "required": [
+          "id",
+          "email",
+          "orgRole",
+          "invitedBy",
+          "createdAt",
+          "expiresAt"
+        ],
+        "properties": {
+          "createdAt": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "email": {
+            "type": "string",
+            "example": "grace@example.com"
+          },
+          "expiresAt": {
+            "type": "string",
+            "format": "date-time",
+            "description": "The link stops working after this."
+          },
+          "id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "invitedBy": {
+            "$ref": "#/components/schemas/UserSummary"
+          },
+          "orgRole": {
+            "$ref": "#/components/schemas/InviteRole"
+          }
+        }
+      },
+      "InviteList": {
+        "type": "object",
+        "description": "Pending invites.",
+        "required": [
+          "items"
+        ],
+        "properties": {
+          "items": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/Invite"
+            },
+            "description": "Newest first."
+          }
+        }
+      },
+      "InvitePreview": {
+        "type": "object",
+        "description": "What an invite link is for, shown before accepting.",
+        "required": [
+          "orgName",
+          "email"
+        ],
+        "properties": {
+          "email": {
+            "type": "string",
+            "example": "grace@example.com"
+          },
+          "orgName": {
+            "type": "string",
+            "example": "Example Ltd"
+          }
+        }
+      },
+      "InviteRole": {
+        "type": "string",
+        "description": "The role an invite grants.",
+        "enum": [
+          "admin",
+          "member"
+        ]
       },
       "LoginRequest": {
         "type": "object",
@@ -1320,6 +1796,10 @@
     {
       "name": "people",
       "description": "Profiles and the people directory."
+    },
+    {
+      "name": "invites",
+      "description": "Inviting people by link."
     }
   ]
 }
