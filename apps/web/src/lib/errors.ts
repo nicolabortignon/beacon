@@ -23,7 +23,7 @@ export function errorMessage(
     case 'forbidden':
       return 'You don’t have permission to do that.';
     case 'validation_failed':
-      return 'Some details need correcting. Check the highlighted fields.';
+      return 'Some details weren’t accepted. Check them and try again.';
     default:
       return problem.status >= 500
         ? 'Beacon ran into a problem. Try again in a moment.'

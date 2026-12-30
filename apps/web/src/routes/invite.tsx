@@ -5,6 +5,7 @@ import {
   Content,
   Form,
   InlineAlert,
+  Link,
   LinkButton,
   ProgressCircle,
   TextField
@@ -187,7 +188,11 @@ function AcceptInvite({
   const [displayName, setDisplayName] = useState('');
   const [password, setPassword] = useState('');
   const [fieldErrors, setFieldErrors] = useState<Record<string, string>>({});
-  const [failure, setFailure] = useState<{id: number; message: string} | null>(null);
+  const [failure, setFailure] = useState<{
+    id: number;
+    message: string;
+    offerSignIn?: boolean;
+  } | null>(null);
 
   // Server errors on fields: focus the first one, so its message is read out.
   const fields = useRef<HTMLDivElement>(null);
@@ -209,10 +214,20 @@ function AcceptInvite({
         return;
       }
       const problem = problemOf(error);
-      if (problem?.code === 'weak_password') {
-        setFieldErrors({password: WEAK_PASSWORD_MESSAGE});
-      } else if (problem?.code === 'validation_failed') {
-        setFieldErrors(problem.fieldErrors);
+      const errors =
+        problem?.code === 'weak_password'
+          ? {password: WEAK_PASSWORD_MESSAGE}
+          : problem?.code === 'validation_failed'
+            ? problem.fieldErrorsIn(['displayName', 'password'])
+            : {};
+      if (Object.keys(errors).length > 0) {
+        setFieldErrors(errors);
+      } else if (problem?.code === 'email_taken') {
+        setFailure(previous => ({
+          id: (previous?.id ?? 0) + 1,
+          message: `There’s already an account for ${invite.email}. Sign in with it instead.`,
+          offerSignIn: true
+        }));
       } else {
         setFailure(previous => ({id: (previous?.id ?? 0) + 1, message: errorMessage(error)}));
       }
@@ -235,7 +250,15 @@ function AcceptInvite({
       }>
       {failure && (
         <InlineAlert key={failure.id} variant="negative" autoFocus>
-          <Content>{failure.message}</Content>
+          <Content>
+            {failure.message}
+            {failure.offerSignIn && (
+              <>
+                {' '}
+                <Link href="/sign-in">Go to sign in</Link>
+              </>
+            )}
+          </Content>
         </InlineAlert>
       )}
       <div ref={fields}>

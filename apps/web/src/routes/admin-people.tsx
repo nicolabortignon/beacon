@@ -127,13 +127,14 @@ function InviteForm({canInviteAdmins}: {canInviteAdmins: boolean}) {
     },
     onError: error => {
       const problem = problemOf(error);
-      if (problem?.code === 'email_taken') {
-        setFieldErrors({email: 'This person already has an account or a pending invite.'});
-      } else if (
-        problem?.code === 'validation_failed' &&
-        Object.keys(problem.fieldErrors).length > 0
-      ) {
-        setFieldErrors(problem.fieldErrors);
+      const errors =
+        problem?.code === 'email_taken'
+          ? {email: 'This person already has an account or a pending invite.'}
+          : problem?.code === 'validation_failed'
+            ? problem.fieldErrorsIn(canInviteAdmins ? ['email', 'orgRole'] : ['email'])
+            : {};
+      if (Object.keys(errors).length > 0) {
+        setFieldErrors(errors);
       } else {
         const message = errorMessage(error, {
           forbidden:

@@ -1,4 +1,4 @@
-import {screen, waitFor} from '@testing-library/react';
+import {screen, waitFor, within} from '@testing-library/react';
 import {describe, expect, it} from 'vitest';
 import type {User} from '@beacon/core';
 import {member, owner} from '../test/fixtures';
@@ -148,6 +148,35 @@ describe('invite page', () => {
 
     expect(await screen.findByText(/This password is too easy to guess/)).toBeDefined();
     await waitFor(() => expect(document.activeElement).toBe(screen.getByLabelText('Password')));
+  });
+
+  it('explains when the email address already has an account', async () => {
+    const {user} = renderInvite({
+      'POST /api/v1/invites/:token/accept': () => problem(409, 'email_taken')
+    });
+
+    await accept(user);
+
+    const alert = await screen.findByRole('alert');
+    expect(alert.textContent).toContain(
+      'There’s already an account for theo@northwind.example. Sign in with it instead.'
+    );
+    expect(within(alert).getByRole('link', {name: 'Go to sign in'}).getAttribute('href')).toBe(
+      '/sign-in'
+    );
+  });
+
+  it('still says something when the server rejects a detail the form doesn’t show', async () => {
+    const {user} = renderInvite({
+      'POST /api/v1/invites/:token/accept': () =>
+        problem(422, 'validation_failed', {errors: [{field: 'client', message: 'Unknown client.'}]})
+    });
+
+    await accept(user);
+
+    expect((await screen.findByRole('alert')).textContent).toContain(
+      'Some details weren’t accepted. Check them and try again.'
+    );
   });
 
   it('refuses a password that is the email address before sending it', async () => {

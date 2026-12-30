@@ -45,6 +45,16 @@ export class ApiProblemError extends ApiError {
     }
     return errors;
   }
+
+  /**
+   * The field errors for `fields` only: a form can show errors only on the fields it has, and
+   * must say something else about the rest.
+   */
+  fieldErrorsIn(fields: readonly string[]): Record<string, string> {
+    return Object.fromEntries(
+      Object.entries(this.fieldErrors).filter(([field]) => fields.includes(field))
+    );
+  }
 }
 
 /** The problem the server answered with, if `error` came from an API response. */
