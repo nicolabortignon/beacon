@@ -38,7 +38,9 @@ services:
       POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?missing in .env}
     volumes:
       # PostgreSQL 18+ keeps its data in /var/lib/postgresql/<major>/docker: mount the parent.
-      - ${BEACON_STACK_DIR:?missing in .env}/data/postgres:/var/lib/postgresql
+      # A Docker volume, not a folder in the share: UGOS's shared-folder permissions stop the
+      # database's own user (uid 999) from using a bind-mounted folder, so it never starts.
+      - pgdata:/var/lib/postgresql
     healthcheck:
       test: ["CMD", "pg_isready", "-h", "127.0.0.1", "-U", "beacon", "-d", "beacon"]
       interval: 5s
@@ -109,3 +111,7 @@ services:
     # Lets a deploy in progress finish when the updater is stopped.
     stop_grace_period: 5m
     logging: *logging
+
+volumes:
+  # beacon-staging_pgdata. Back it up with `beaconctl backup` (SQL dumps in backups/).
+  pgdata:

@@ -103,7 +103,7 @@ if [ "$DRY_RUN" = 1 ]; then
     NAS      $NAS_USER@$NAS_HOST:$NAS_PORT, stack $STACK, Docker via '$NAS_DOCKER'
     1. Build    ${BUILD[*]}
     2. Upload   docker save $IMAGE | gzip | ssh $NAS_USER@$NAS_HOST '$NAS_DOCKER load'
-    3. Stack    create $STACK/{data/postgres,data/media,backups,fonts,src,updater,logs}
+    3. Stack    create $STACK/{backups,fonts,src,updater,logs}
                 install compose.yaml, beaconctl, updater/{Dockerfile,updater.sh,.dockerignore}
                 and ${#FONTS[@]} Switzer font file(s) into fonts/
     4. Config   only if $STACK/.env doesn't exist yet: create it with a random hex
@@ -169,7 +169,7 @@ ok "Uploaded in $(($(date +%s) - start))s"
 # ---------------------------------------------------------------- stack files
 
 say "Installing the stack files in $STACK"
-nas "mkdir -p '$STACK/data/postgres' '$STACK/data/media' '$STACK/backups' '$STACK/fonts' '$STACK/src' '$STACK/updater' '$STACK/logs'" ||
+nas "mkdir -p '$STACK/backups' '$STACK/fonts' '$STACK/src' '$STACK/updater' '$STACK/logs'" ||
   die "Couldn't create $STACK on the NAS (is $(dirname "$STACK") writable by $NAS_USER?)"
 STAGE="$(mktemp -d /tmp/beacon-stack.XXXXXX)"
 mkdir -p "$STAGE/updater" "$STAGE/fonts"

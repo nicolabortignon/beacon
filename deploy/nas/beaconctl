@@ -164,7 +164,7 @@ require_stack() {
 
 ensure_dirs() {
   local dir
-  for dir in data/postgres data/media backups; do
+  for dir in backups; do
     if [ ! -d "$STACK_DIR/$dir" ]; then
       mkdir -p "$STACK_DIR/$dir"
       fix_owner "$STACK_DIR/$dir"

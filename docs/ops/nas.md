@@ -18,8 +18,6 @@ Only `/volume1/docker/beacon-staging` belongs to Beacon. Leave `/volume1/docker/
 | `compose.yaml` | The stack: `postgres`, `beacon`, and the optional `updater`. A copy of `deploy/nas/compose.yaml`. |
 | `.env` | Settings and secrets (mode 600), created by the first push deploy. See [Settings](#settings). |
 | `beaconctl` | Deploys and day-to-day operations. A copy of `deploy/nas/beaconctl`. |
-| `data/postgres/` | PostgreSQL 19 data (`/var/lib/postgresql` in the container) |
-| `data/media/` | Reserved for uploaded media (not used yet) |
 | `backups/` | Database dumps: `beacon-<UTC time>-<tag that was running>.sql.gz`, newest 14 kept |
 | `logs/` | Output of each push deploy (`deploy-<UTC time>.log`) |
 | `deploy.log` | Deploy history, one line per deploy, rollback or restore |
@@ -27,6 +25,8 @@ Only `/volume1/docker/beacon-staging` belongs to Beacon. Leave `/volume1/docker/
 | `fonts/` | The Switzer web fonts (local-only, not in git), copied by the push deploy for NAS builds |
 | `src/` | The updater's checkout of `main` |
 | `updater/` | The updater's build files, deploy key, `known_hosts`, state (`last-main`, `failed`) and build logs |
+
+PostgreSQL's data lives in the Docker volume `beacon-staging_pgdata`, not in this folder: UGOS's shared-folder permissions stop the database's own user (uid 999) from using a bind-mounted folder. The dumps in `backups/` are plain SQL you can copy anywhere.
 
 Containers: `beacon-staging-postgres-1` (no host port), `beacon-staging-beacon-1` (port 8100 → 8080) and, when enabled, `beacon-staging-updater-1`. Images are called `beacon-staging:<version>-<sha7>` (for example `beacon-staging:0.0.1-abc1234`), plus the moving tags `beacon-staging:current` and `beacon-staging:previous`.
 
