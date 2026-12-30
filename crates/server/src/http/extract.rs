@@ -4,7 +4,7 @@
 use std::net::{IpAddr, SocketAddr};
 
 use axum::body::Bytes;
-use axum::extract::{ConnectInfo, FromRequest, FromRequestParts, Query, Request};
+use axum::extract::{ConnectInfo, FromRequest, FromRequestParts, Request};
 use axum::http::request::Parts;
 use axum::http::{HeaderMap, header};
 use serde::de::DeserializeOwned;
@@ -69,18 +69,10 @@ fn is_json(headers: &HeaderMap) -> bool {
         || (essence.starts_with("application/") && essence.ends_with("+json"))
 }
 
-/// Turns a deserialization error into the field it concerns and a short explanation.
+/// Turns a JSON deserialization error into the field it concerns and a short explanation.
 fn describe_json_error(error: serde_path_to_error::Error<serde_json::Error>) -> FieldError {
-    let path = error.path().to_string();
-    let path = if path == "." { String::new() } else { path };
+    let path = path_text(error.path());
     let inner = error.into_inner();
-    let join = |name: &str| {
-        if path.is_empty() {
-            name.to_owned()
-        } else {
-            format!("{path}.{name}")
-        }
-    };
     if !inner.is_data() {
         return FieldError::new(path, "The request body isn't valid JSON.");
     }
@@ -89,6 +81,28 @@ fn describe_json_error(error: serde_path_to_error::Error<serde_json::Error>) -> 
     let message = message
         .rsplit_once(" at line ")
         .map_or(message.as_str(), |(message, _)| message);
+    describe_field_error(path, message)
+}
+
+/// `owner.email`, or empty for the request as a whole.
+fn path_text(path: &serde_path_to_error::Path) -> String {
+    let path = path.to_string();
+    if path == "." { String::new() } else { path }
+}
+
+/// The field a deserialization error at `path` concerns, and a short explanation. Errors about a
+/// struct's fields are reported at the struct, so the field is taken from the message.
+fn describe_field_error(path: String, message: &str) -> FieldError {
+    let join = |name: &str| {
+        if path.is_empty() {
+            name.to_owned()
+        } else {
+            format!("{path}.{name}")
+        }
+    };
+    if let Some(name) = quoted_name(message, "duplicate field `") {
+        return FieldError::new(join(name), "Give this only once.");
+    }
     if let Some(name) = quoted_name(message, "missing field `") {
         return FieldError::new(join(name), "This field is required.");
     }
@@ -116,9 +130,16 @@ impl<T: DeserializeOwned, S: Send + Sync> FromRequestParts<S> for ApiQuery<T> {
     type Rejection = ApiError;
 
     async fn from_request_parts(parts: &mut Parts, _: &S) -> Result<Self, ApiError> {
-        Query::<T>::try_from_uri(&parts.uri)
-            .map(|Query(value)| ApiQuery(value))
-            .map_err(|rejection| ApiError::invalid("", rejection.body_text()))
+        let query = parts.uri.query().unwrap_or_default();
+        let deserializer =
+            serde_urlencoded::Deserializer::new(form_urlencoded::parse(query.as_bytes()));
+        serde_path_to_error::deserialize(deserializer)
+            .map(ApiQuery)
+            .map_err(|error| {
+                let path = path_text(error.path());
+                let message = error.into_inner().to_string();
+                ApiError::Validation(vec![describe_field_error(path, &message)])
+            })
     }
 }
 
@@ -453,6 +474,37 @@ mod tests {
                 .message
                 .starts_with("Invalid value: invalid type"),
             "{wrong_type:?}"
+        );
+    }
+
+    #[derive(Debug, serde::Deserialize)]
+    #[allow(dead_code)] // Only deserialized.
+    struct Params {
+        q: Option<String>,
+        limit: Option<u32>,
+    }
+
+    async fn query_error(uri: &str) -> FieldError {
+        let request = axum::http::Request::get(uri).body(()).unwrap();
+        let mut parts = request.into_parts().0;
+        match ApiQuery::<Params>::from_request_parts(&mut parts, &()).await {
+            Err(ApiError::Validation(errors)) => errors[0].clone(),
+            Err(other) => panic!("expected validation_failed, got {other:?}"),
+            Ok(_) => panic!("{uri} was accepted"),
+        }
+    }
+
+    #[tokio::test]
+    async fn query_errors_name_the_parameter() {
+        assert_eq!(
+            query_error("/users?q=a&q=b").await,
+            FieldError::new("q", "Give this only once.")
+        );
+        let bad_number = query_error("/users?limit=ten").await;
+        assert_eq!(bad_number.field, "limit");
+        assert!(
+            bad_number.message.starts_with("Invalid value"),
+            "{bad_number:?}"
         );
     }
 
