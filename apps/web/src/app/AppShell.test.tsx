@@ -62,22 +62,10 @@ describe('AppShell', () => {
   });
 
   it('shows the running server version in the page footer, outside the main content', async () => {
-    vi.stubGlobal(
-      'fetch',
-      vi.fn(async (_request: Request) =>
-        Response.json({
-          status: 'ok',
-          name: 'Beacon',
-          version: '0.0.1',
-          commit: 'dev',
-          startedAt: '2026-12-30T12:00:00Z'
-        })
-      )
-    );
     renderApp('/');
 
     const footer = await screen.findByRole('contentinfo');
-    expect(footer.textContent).toBe('Beacon 0.0.1 · dev');
+    expect(footer.textContent).toBe('Beacon 0.0.2 · dev');
   });
 
   it('opens the account menu from the avatar button', async () => {
