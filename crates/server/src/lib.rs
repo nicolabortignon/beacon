@@ -4,6 +4,7 @@
 pub mod config;
 pub mod db;
 pub mod http;
+pub mod openapi;
 mod state;
 
 pub use http::app;

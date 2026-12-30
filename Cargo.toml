@@ -21,6 +21,8 @@ tokio = { version = "1.55.1", features = ["full"] }
 tower = { version = "0.5.3", features = ["util"] }
 tower-http = { version = "0.7.1", features = ["fs", "set-header"] }
 tracing = "0.1.45"
+utoipa = "6.0.0"
+utoipa-axum = "0.3.0"
 
 [workspace.lints.rust]
 unsafe_code = "forbid"
