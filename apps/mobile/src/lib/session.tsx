@@ -1,52 +1,174 @@
+// The session for the whole app: the connected server, the stored token and the signed-in person.
+// The rules live in pure modules (sessionState, sessionCheck, storedSession); this provider runs
+// them against React, the Keychain and the network.
+
+import type { User } from '@beacon/core';
 import { createContext, useCallback, useContext, useEffect, useMemo, useReducer, type ReactNode } from 'react';
-import { loadServerUrl, saveServerUrl } from './serverStore';
-import { initialSessionState, sessionReducer, type ServerConnection, type SessionState } from './sessionState';
+import { AppState } from 'react-native';
+import { login, logout } from './accountsApi';
+import { createApiClient, type ApiClient, type ApiResult } from './api';
+import { USER_AGENT } from './deviceInfo';
+import { installMarker } from './installMarker';
+import { secureStore } from './secureStore';
+import { actionForCheck, checkSession, isForegroundTransition } from './sessionCheck';
+import { initialSessionState, sessionReducer, type ServerConnection, type SessionCheck } from './sessionState';
+import { SERVER_URL_KEY, SESSION_TOKEN_KEY, createSerialQueue, loadStoredSession, saveSessionToken } from './storedSession';
 
 export type { ServerConnection } from './sessionState';
 
-interface Session extends SessionState {
+export interface SessionContextValue {
+  /** False until stored data has been read; the splash screen stays up until then. */
+  readonly ready: boolean;
+  readonly server: ServerConnection | null;
+  readonly signedIn: boolean;
+  /** The signed-in person; null until the server has confirmed the session in this launch. */
+  readonly user: User | null;
+  /** Progress of confirming the session with the server; null when signed out. */
+  readonly check: SessionCheck | null;
+  /** Set when the server ended the session, for a notice on the sign-in screen. */
+  readonly signedOutReason: 'expired' | null;
+  /** Client for the connected server, authenticated while signed in. Null without a server. */
+  readonly api: ApiClient | null;
   connect(server: ServerConnection): Promise<void>;
-  signIn(): void;
+  signIn(credentials: { readonly email: string; readonly password: string }): Promise<ApiResult<User>>;
   signOut(): void;
+  /** Asks the server about the session again: pull to refresh, "Try again". */
+  refresh(): void;
+  /** Records the person's profile after they edit it. */
+  updateUser(user: User): void;
 }
 
-const SessionContext = createContext<Session | null>(null);
+const SessionContext = createContext<SessionContextValue | null>(null);
+
+/** Keychain operations run one at a time, in order (see createSerialQueue). */
+const enqueue = createSerialQueue();
 
 export function SessionProvider({ children }: { children: ReactNode }) {
   const [state, dispatch] = useReducer(sessionReducer, initialSessionState);
+  const { ready, server, auth } = state;
+  const serverUrl = server?.url ?? null;
+  const token = auth.status === 'signed-in' ? auth.token : null;
 
+  // Launch: clear secrets left by a previous installation, then read the server and its token.
   useEffect(() => {
     let active = true;
-    loadServerUrl()
-      .catch(() => null)
-      .then((url) => {
-        if (active) dispatch({ type: 'loaded', url });
-      });
+    enqueue(() => loadStoredSession(secureStore, installMarker)).then(
+      (stored) => {
+        if (active) dispatch({ type: 'loaded', url: stored.serverUrl, token: stored.token });
+      },
+      () => {
+        if (active) dispatch({ type: 'loaded', url: null, token: null });
+      },
+    );
     return () => {
       active = false;
     };
   }, []);
 
-  const connect = useCallback(async (server: ServerConnection) => {
-    await saveServerUrl(server.url);
-    dispatch({ type: 'connected', server });
+  // A signed-out app keeps no token: this covers signing out, a rejected token and a new server.
+  const signedOut = ready && auth.status === 'signed-out';
+  useEffect(() => {
+    if (!signedOut) return;
+    enqueue(() => secureStore.deleteItem(SESSION_TOKEN_KEY)).catch(() => {
+      // Left behind, the token is ignored: it's only read at launch, and the server has revoked it
+      // or will reject it.
+    });
+  }, [signedOut]);
+
+  const api = useMemo(
+    () =>
+      serverUrl === null
+        ? null
+        : createApiClient({
+            baseUrl: serverUrl,
+            token,
+            userAgent: USER_AGENT,
+            onUnauthorized: (rejected) => dispatch({ type: 'unauthorized', token: rejected }),
+          }),
+    [serverUrl, token],
+  );
+
+  // Confirm the session when a check is due: after launch, back in the foreground, or on request.
+  const checkDue = auth.status === 'signed-in' && auth.check === 'due';
+  useEffect(() => {
+    if (!checkDue || token === null || api === null) return;
+    dispatch({ type: 'check-started', token, at: Date.now() });
+    checkSession(api).then((outcome) => dispatch(actionForCheck(token, outcome)));
+  }, [checkDue, token, api]);
+
+  // Coming back to the foreground checks again (the reducer limits how often).
+  useEffect(() => {
+    let previous: string | null = AppState.currentState ?? null;
+    const subscription = AppState.addEventListener('change', (next) => {
+      if (isForegroundTransition(previous, next)) dispatch({ type: 'foregrounded', at: Date.now() });
+      previous = next;
+    });
+    return () => subscription.remove();
   }, []);
 
-  const value = useMemo<Session>(
+  const connect = useCallback(async (next: ServerConnection) => {
+    await enqueue(() => secureStore.setItem(SERVER_URL_KEY, next.url));
+    dispatch({ type: 'connected', server: next });
+  }, []);
+
+  const signIn = useCallback(
+    async (credentials: { readonly email: string; readonly password: string }): Promise<ApiResult<User>> => {
+      if (serverUrl === null) return { ok: false, error: { kind: 'network' } };
+      const result = await login(createApiClient({ baseUrl: serverUrl, userAgent: USER_AGENT }), credentials);
+      if (!result.ok) return result;
+      const { user, token: newToken } = result.data;
+      try {
+        await enqueue(() => saveSessionToken(secureStore, installMarker, serverUrl, newToken));
+      } catch {
+        // The Keychain refused the token: signed in until the app is closed, then asked again.
+      }
+      dispatch({ type: 'signed-in', server: serverUrl, token: newToken, user, at: Date.now() });
+      return { ok: true, data: user };
+    },
+    [serverUrl],
+  );
+
+  const signOut = useCallback(() => {
+    dispatch({ type: 'signed-out' });
+    // End the session on the server too. Best effort: the token is already gone from this device.
+    if (serverUrl !== null && token !== null) {
+      logout(createApiClient({ baseUrl: serverUrl, token, userAgent: USER_AGENT })).catch(() => undefined);
+    }
+  }, [serverUrl, token]);
+
+  const refresh = useCallback(() => dispatch({ type: 'check-requested' }), []);
+  const updateUser = useCallback((user: User) => dispatch({ type: 'user-updated', user }), []);
+
+  const value = useMemo<SessionContextValue>(
     () => ({
-      ...state,
+      ready,
+      server,
+      signedIn: auth.status === 'signed-in',
+      user: auth.status === 'signed-in' ? auth.user : null,
+      check: auth.status === 'signed-in' ? auth.check : null,
+      signedOutReason: auth.status === 'signed-out' ? auth.reason : null,
+      api,
       connect,
-      signIn: () => dispatch({ type: 'signed-in' }),
-      signOut: () => dispatch({ type: 'signed-out' }),
+      signIn,
+      signOut,
+      refresh,
+      updateUser,
     }),
-    [state, connect],
+    [ready, server, auth, api, connect, signIn, signOut, refresh, updateUser],
   );
 
   return <SessionContext.Provider value={value}>{children}</SessionContext.Provider>;
 }
 
-export function useSession(): Session {
+export function useSession(): SessionContextValue {
   const session = useContext(SessionContext);
   if (session === null) throw new Error('useSession must be used inside <SessionProvider>');
   return session;
+}
+
+/** The API client on screens that need a server (everything after connecting). */
+export function useApi(): ApiClient {
+  const { api } = useSession();
+  if (api === null) throw new Error('useApi needs a connected server');
+  return api;
 }

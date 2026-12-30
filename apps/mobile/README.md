@@ -27,7 +27,20 @@ React Native can't reliably choose weights from a variable font on both platform
 
 ## Connecting to a server
 
-The first screen asks for the server address, normalises it (`@beacon/core`), checks `GET /api/health` (10-second timeout) and stores the address with `expo-secure-store`. Sign-in is a placeholder until accounts arrive in 0.0.2.
+The first screen asks for the server address, normalises it (`@beacon/core`), checks `GET /api/health` (10-second timeout) and stores the address with `expo-secure-store`.
 
 - iOS allows plain `http://` only for local network addresses (`NSAllowsLocalNetworking`), and asks for local network permission the first time.
 - Android release builds block plain `http://`; debug builds allow it. Production servers should use HTTPS.
+
+## Accounts and sessions
+
+The rules live in pure modules under `src/lib/` with Vitest tests; screens and `session.tsx` only wire them to React, the Keychain and the network.
+
+- **API calls** go through one helper (`api.ts`). It sends `Authorization: Bearer <token>` and never cookies, applies a 15-second limit, and turns problem+json errors (`code`, `errors[]`, `Retry-After`) into typed results. A 401 `unauthorized` ends the session, but only for the token that was sent. Typed calls for the accounts endpoints are in `accountsApi.ts`. Requests identify the device as `Beacon/<version> (<OS> <version>; <model>)`, which names it under "Signed-in devices".
+- **Sign-in** posts to `/api/v1/auth/login` with `client: "mobile"` and receives the session token.
+- **The token** is stored with `expo-secure-store` (`AFTER_FIRST_UNLOCK_THIS_DEVICE_ONLY`), together with the server it belongs to, and is never sent to another server (`storedSession.ts`).
+- **After a reinstall:** iOS keeps Keychain items when an app is deleted, so a marker file in the documents folder, which is deleted with the app, identifies the first launch of an installation. That launch clears stored secrets before anything reads them. The server address isn't secret and is kept. The `expo-secure-store` config plugin keeps SecureStore data out of Android Auto Backup.
+- **Session checks:** a stored token opens the app straight away. `GET /api/v1/auth/session` then confirms it on launch and on returning to the foreground (at most every 30 seconds). Only a 401 signs out: the saved server is kept and sign-in shows a notice. If the server can't be reached, the person stays signed in.
+- **Screens:**
+  - Me: profile, edit profile, signed-in devices, sign out.
+  - People: directory search with an endless `FlatList` (FlashList isn't a dependency), and profiles with manager and reports. Reached from Me and from the Home header.

@@ -5,6 +5,7 @@ import * as SplashScreen from 'expo-splash-screen';
 import { StatusBar } from 'expo-status-bar';
 import { useEffect, useMemo } from 'react';
 import { SafeAreaProvider } from 'react-native-safe-area-context';
+import { usePushedScreenOptions } from '@/components/navigation';
 import { SessionProvider, useSession } from '@/lib/session';
 import { bundledFamilies, fontSources } from '@/theme/fonts';
 
@@ -32,6 +33,7 @@ export default function RootLayout() {
 function RootNavigator({ fontsSettled }: { fontsSettled: boolean }) {
   const session = useSession();
   const theme = useTheme();
+  const pushed = usePushedScreenOptions();
   const ready = fontsSettled && session.ready;
 
   useEffect(() => {
@@ -62,8 +64,13 @@ function RootNavigator({ fontsSettled }: { fontsSettled: boolean }) {
     <NavigationThemeProvider value={navigationTheme}>
       <StatusBar style="auto" />
       <Stack screenOptions={{ headerShown: false, contentStyle: { backgroundColor: theme.colors.backgroundBase } }}>
+        {/* Every signed-in screen is listed here, so signing out (or a rejected token) removes them all. */}
         <Stack.Protected guard={session.signedIn}>
           <Stack.Screen name="(tabs)" />
+          <Stack.Screen name="settings/profile" options={{ ...pushed, title: 'Edit profile' }} />
+          <Stack.Screen name="settings/security" options={{ ...pushed, title: 'Signed-in devices' }} />
+          <Stack.Screen name="people/index" options={{ ...pushed, title: 'People' }} />
+          <Stack.Screen name="people/[id]" options={{ ...pushed, title: 'Profile' }} />
         </Stack.Protected>
         <Stack.Protected guard={!session.signedIn}>
           <Stack.Screen name="(auth)" />
