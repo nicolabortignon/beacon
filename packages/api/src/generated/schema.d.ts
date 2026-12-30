@@ -194,6 +194,68 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/users": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * People directory
+         * @description Active people, by name, or the best matches first when searching with `q`. Paginated with
+         *     `cursor` and `limit`.
+         */
+        get: operations["listUsers"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/users/me": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        /**
+         * Update my profile
+         * @description Changes the caller's own profile fields and returns the updated account. Changes are
+         *     audited by field name, never by value.
+         */
+        patch: operations["updateMyProfile"];
+        trace?: never;
+    };
+    "/api/v1/users/{id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * A person's profile
+         * @description Anyone's profile by ID, with their manager and the people who report to them.
+         */
+        get: operations["getUser"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
 }
 export type webhooks = Record<string, never>;
 export interface components {
@@ -304,6 +366,28 @@ export interface components {
          * @enum {string}
          */
         OrgRole: "owner" | "admin" | "member";
+        /**
+         * @description Changes to the caller's profile. Fields left out stay as they are; `null` (or an empty
+         *     string) clears an optional field.
+         */
+        ProfileUpdate: {
+            bio?: string | null;
+            /** @example Engines */
+            department?: string | null;
+            /** @example Ada Lovelace */
+            displayName?: string;
+            /** @example Analyst */
+            jobTitle?: string | null;
+            /** @example London */
+            location?: string | null;
+            /** @example she/her */
+            pronouns?: string | null;
+            /**
+             * @description IANA time zone name.
+             * @example Europe/London
+             */
+            timeZone?: string | null;
+        };
         /** @description The server can serve requests. */
         Ready: {
             /** @enum {string} */
@@ -408,11 +492,34 @@ export interface components {
              */
             timeZone: string | null;
         };
+        /** @description A page of the people directory. */
+        UserPage: {
+            items: components["schemas"]["UserSummary"][];
+            /** @description Pass as `cursor` for the next page; `null` on the last page. */
+            nextCursor: string | null;
+        };
+        /** @description A person's profile: their account plus their reporting line. */
+        UserProfile: components["schemas"]["User"] & {
+            manager: components["schemas"]["UserSummary"] | null;
+            /** @description Active people who report to them, by name. */
+            reports: components["schemas"]["UserSummary"][];
+        };
         /**
          * @description Whether an account can be used.
          * @enum {string}
          */
         UserStatus: "active" | "deactivated";
+        /** @description A person as listed in the directory, an invite or a reporting line. */
+        UserSummary: {
+            /** @example Engines */
+            department: string | null;
+            /** @example Ada Lovelace */
+            displayName: string;
+            /** Format: uuid */
+            id: string;
+            /** @example Analyst */
+            jobTitle: string | null;
+        };
     };
     responses: never;
     parameters: never;
@@ -773,6 +880,137 @@ export interface operations {
             };
             /** @description `rate_limited`. */
             429: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ApiProblem"];
+                };
+            };
+        };
+    };
+    listUsers: {
+        parameters: {
+            query?: {
+                /**
+                 * @description Search: matches names, emails, job titles and departments, forgiving typos.
+                 * @example ada
+                 */
+                q?: string;
+                /** @description The `nextCursor` of the previous page. */
+                cursor?: string;
+                /** @description Page size, 1 to 100 (default 25). */
+                limit?: number;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description A page of people. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["UserPage"];
+                };
+            };
+            /** @description `unauthorized`. */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ApiProblem"];
+                };
+            };
+            /** @description `validation_failed`: a bad `limit`, `cursor` or `q`. */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ApiProblem"];
+                };
+            };
+        };
+    };
+    updateMyProfile: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ProfileUpdate"];
+            };
+        };
+        responses: {
+            /** @description The updated account. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["User"];
+                };
+            };
+            /** @description `unauthorized`. */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ApiProblem"];
+                };
+            };
+            /** @description `validation_failed`. */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ApiProblem"];
+                };
+            };
+        };
+    };
+    getUser: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The person's ID. */
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The profile. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["UserProfile"];
+                };
+            };
+            /** @description `unauthorized`. */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ApiProblem"];
+                };
+            };
+            /** @description `not_found`. */
+            404: {
                 headers: {
                     [name: string]: unknown;
                 };

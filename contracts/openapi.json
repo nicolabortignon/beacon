@@ -451,6 +451,211 @@
           }
         }
       }
+    },
+    "/api/v1/users": {
+      "get": {
+        "tags": [
+          "people"
+        ],
+        "summary": "People directory",
+        "description": "Active people, by name, or the best matches first when searching with `q`. Paginated with\n`cursor` and `limit`.",
+        "operationId": "listUsers",
+        "parameters": [
+          {
+            "name": "q",
+            "in": "query",
+            "description": "Search: matches names, emails, job titles and departments, forgiving typos.",
+            "required": false,
+            "schema": {
+              "type": "string"
+            },
+            "example": "ada"
+          },
+          {
+            "name": "cursor",
+            "in": "query",
+            "description": "The `nextCursor` of the previous page.",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "limit",
+            "in": "query",
+            "description": "Page size, 1 to 100 (default 25).",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "format": "int32",
+              "maximum": 100,
+              "minimum": 1
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "A page of people.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/UserPage"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "`unauthorized`.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiProblem"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "`validation_failed`: a bad `limit`, `cursor` or `q`.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiProblem"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "session": []
+          },
+          {
+            "bearer": []
+          }
+        ]
+      }
+    },
+    "/api/v1/users/me": {
+      "patch": {
+        "tags": [
+          "people"
+        ],
+        "summary": "Update my profile",
+        "description": "Changes the caller's own profile fields and returns the updated account. Changes are\naudited by field name, never by value.",
+        "operationId": "updateMyProfile",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ProfileUpdate"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "The updated account.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/User"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "`unauthorized`.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiProblem"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "`validation_failed`.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiProblem"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "session": []
+          },
+          {
+            "bearer": []
+          }
+        ]
+      }
+    },
+    "/api/v1/users/{id}": {
+      "get": {
+        "tags": [
+          "people"
+        ],
+        "summary": "A person's profile",
+        "description": "Anyone's profile by ID, with their manager and the people who report to them.",
+        "operationId": "getUser",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "description": "The person's ID.",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "The profile.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/UserProfile"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "`unauthorized`.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiProblem"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "`not_found`.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiProblem"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "session": []
+          },
+          {
+            "bearer": []
+          }
+        ]
+      }
     }
   },
   "components": {
@@ -654,6 +859,59 @@
           "admin",
           "member"
         ]
+      },
+      "ProfileUpdate": {
+        "type": "object",
+        "description": "Changes to the caller's profile. Fields left out stay as they are; `null` (or an empty\nstring) clears an optional field.",
+        "properties": {
+          "bio": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "department": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "example": "Engines"
+          },
+          "displayName": {
+            "type": "string",
+            "example": "Ada Lovelace"
+          },
+          "jobTitle": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "example": "Analyst"
+          },
+          "location": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "example": "London"
+          },
+          "pronouns": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "example": "she/her"
+          },
+          "timeZone": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "IANA time zone name.",
+            "example": "Europe/London"
+          }
+        },
+        "additionalProperties": false
       },
       "Ready": {
         "type": "object",
@@ -927,6 +1185,64 @@
           }
         }
       },
+      "UserPage": {
+        "type": "object",
+        "description": "A page of the people directory.",
+        "required": [
+          "items",
+          "nextCursor"
+        ],
+        "properties": {
+          "items": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/UserSummary"
+            }
+          },
+          "nextCursor": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Pass as `cursor` for the next page; `null` on the last page."
+          }
+        }
+      },
+      "UserProfile": {
+        "allOf": [
+          {
+            "$ref": "#/components/schemas/User"
+          },
+          {
+            "type": "object",
+            "required": [
+              "manager",
+              "reports"
+            ],
+            "properties": {
+              "manager": {
+                "oneOf": [
+                  {
+                    "$ref": "#/components/schemas/UserSummary",
+                    "description": "Their manager, if they have one who is active."
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              },
+              "reports": {
+                "type": "array",
+                "items": {
+                  "$ref": "#/components/schemas/UserSummary"
+                },
+                "description": "Active people who report to them, by name."
+              }
+            }
+          }
+        ],
+        "description": "A person's profile: their account plus their reporting line."
+      },
       "UserStatus": {
         "type": "string",
         "description": "Whether an account can be used.",
@@ -934,6 +1250,40 @@
           "active",
           "deactivated"
         ]
+      },
+      "UserSummary": {
+        "type": "object",
+        "description": "A person as listed in the directory, an invite or a reporting line.",
+        "required": [
+          "id",
+          "displayName",
+          "jobTitle",
+          "department"
+        ],
+        "properties": {
+          "department": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "example": "Engines"
+          },
+          "displayName": {
+            "type": "string",
+            "example": "Ada Lovelace"
+          },
+          "id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "jobTitle": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "example": "Analyst"
+          }
+        }
       }
     },
     "securitySchemes": {
@@ -966,6 +1316,10 @@
     {
       "name": "sessions",
       "description": "The caller's signed-in devices."
+    },
+    {
+      "name": "people",
+      "description": "Profiles and the people directory."
     }
   ]
 }

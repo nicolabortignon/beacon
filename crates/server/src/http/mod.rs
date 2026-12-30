@@ -20,7 +20,7 @@ use utoipa_axum::router::OpenApiRouter;
 use utoipa_axum::routes;
 
 use crate::auth::{csrf, handlers as auth, session};
-use crate::{AppState, openapi, setup};
+use crate::{AppState, openapi, setup, users};
 
 /// Where the JSON API is mounted.
 pub(crate) const API_PREFIX: &str = "/api";
@@ -57,6 +57,9 @@ pub(crate) fn documented_api_routes() -> OpenApiRouter<AppState> {
         .routes(routes!(auth::list_sessions))
         .routes(routes!(auth::revoke_session))
         .routes(routes!(auth::revoke_other_sessions))
+        .routes(routes!(users::update_me))
+        .routes(routes!(users::list))
+        .routes(routes!(users::get))
 }
 
 async fn openapi_json() -> impl IntoResponse {

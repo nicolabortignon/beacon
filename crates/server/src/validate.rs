@@ -3,6 +3,10 @@
 
 /// Longest name (people, organisation) and single-line profile field, in characters.
 pub const MAX_LINE: usize = 100;
+/// Longest bio, in characters.
+pub const MAX_BIO: usize = 1000;
+/// Longest pronouns field, in characters.
+pub const MAX_PRONOUNS: usize = 40;
 
 const INVALID_EMAIL: &str = "Enter a valid email address, such as name@example.com.";
 
@@ -23,6 +27,29 @@ pub fn optional_line(value: &str, max: usize) -> Result<Option<String>, String> 
     }
     check_length(line, max)?;
     Ok((!line.is_empty()).then(|| line.to_owned()))
+}
+
+/// Optional text that may span lines: trimmed, with Windows line endings normalised; empty means
+/// none.
+pub fn optional_text(value: &str, max: usize) -> Result<Option<String>, String> {
+    let text = value.trim().replace("\r\n", "\n");
+    if text
+        .chars()
+        .any(|c| c.is_control() && c != '\n' && c != '\t')
+    {
+        return Err("Remove control characters.".to_owned());
+    }
+    check_length(&text, max)?;
+    Ok((!text.is_empty()).then_some(text))
+}
+
+/// Whether `name` looks like an IANA time zone name (`Europe/London`, `UTC`). Whether it exists
+/// is for the database to say.
+pub fn time_zone_shape(name: &str) -> bool {
+    (1..=64).contains(&name.len())
+        && name
+            .bytes()
+            .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'/' | b'_' | b'+' | b'-'))
 }
 
 fn check_length(value: &str, max: usize) -> Result<(), String> {
@@ -91,6 +118,35 @@ mod tests {
             optional_line(" Engines ", MAX_LINE),
             Ok(Some("Engines".to_owned()))
         );
+    }
+
+    #[test]
+    fn text_keeps_line_breaks() {
+        assert_eq!(
+            optional_text("First line\r\nSecond line\n", MAX_BIO),
+            Ok(Some("First line\nSecond line".to_owned()))
+        );
+        assert!(optional_text("bell \u{7}", MAX_BIO).is_err());
+    }
+
+    #[test]
+    fn time_zones_look_like_iana_names() {
+        for name in [
+            "Europe/London",
+            "UTC",
+            "America/Argentina/Buenos_Aires",
+            "Etc/GMT+1",
+        ] {
+            assert!(time_zone_shape(name), "{name}");
+        }
+        for name in [
+            "",
+            "Europe/London; drop table users",
+            "Mars Time",
+            &"A".repeat(65),
+        ] {
+            assert!(!time_zone_shape(name), "{name}");
+        }
     }
 
     #[test]

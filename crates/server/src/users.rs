@@ -1,10 +1,20 @@
 //! People: accounts, profiles and the directory.
 
+use axum::Json;
+use axum::extract::Path;
+use base64::Engine;
+use base64::engine::general_purpose::URL_SAFE_NO_PAD;
 use serde::{Deserialize, Serialize};
-use sqlx::PgConnection;
+use serde_json::json;
+use sqlx::{PgConnection, PgPool};
 use time::OffsetDateTime;
-use utoipa::ToSchema;
+use utoipa::{IntoParams, ToSchema};
 use uuid::Uuid;
+
+use crate::audit::{self, Action};
+use crate::auth::session::AuthSession;
+use crate::http::{ApiError, ApiJson, ApiQuery, FieldError, Problem};
+use crate::validate;
 
 /// An organisation-wide role.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, ToSchema)]
@@ -168,4 +178,504 @@ pub(crate) async fn create_local_user(
         .execute(&mut *conn)
         .await?;
     Ok(user)
+}
+
+/// A person's profile: their account plus their reporting line.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, ToSchema)]
+#[serde(rename_all = "camelCase")]
+pub struct UserProfile {
+    #[serde(flatten)]
+    pub user: User,
+    /// Their manager, if they have one who is active.
+    #[schema(required = true)]
+    pub manager: Option<UserSummary>,
+    /// Active people who report to them, by name.
+    pub reports: Vec<UserSummary>,
+}
+
+/// A page of the people directory.
+#[derive(Debug, Serialize, ToSchema)]
+#[serde(rename_all = "camelCase")]
+pub struct UserPage {
+    pub items: Vec<UserSummary>,
+    /// Pass as `cursor` for the next page; `null` on the last page.
+    #[schema(required = true)]
+    pub next_cursor: Option<String>,
+}
+
+/// Changes to the caller's profile. Fields left out stay as they are; `null` (or an empty
+/// string) clears an optional field.
+#[derive(Debug, Default, Deserialize, ToSchema)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct ProfileUpdate {
+    #[serde(default, deserialize_with = "present")]
+    #[schema(value_type = String, example = "Ada Lovelace")]
+    pub display_name: Option<Option<String>>,
+    #[serde(default, deserialize_with = "present")]
+    #[schema(value_type = Option<String>, example = "Analyst")]
+    pub job_title: Option<Option<String>>,
+    #[serde(default, deserialize_with = "present")]
+    #[schema(value_type = Option<String>, example = "Engines")]
+    pub department: Option<Option<String>>,
+    #[serde(default, deserialize_with = "present")]
+    #[schema(value_type = Option<String>, example = "London")]
+    pub location: Option<Option<String>>,
+    #[serde(default, deserialize_with = "present")]
+    #[schema(value_type = Option<String>, example = "she/her")]
+    pub pronouns: Option<Option<String>>,
+    #[serde(default, deserialize_with = "present")]
+    #[schema(value_type = Option<String>)]
+    pub bio: Option<Option<String>>,
+    /// IANA time zone name.
+    #[serde(default, deserialize_with = "present")]
+    #[schema(value_type = Option<String>, example = "Europe/London")]
+    pub time_zone: Option<Option<String>>,
+}
+
+/// Tells a field sent as `null` (`Some(None)`) from one left out (`None`, via `default`).
+fn present<'de, D, T>(deserializer: D) -> Result<Option<Option<T>>, D::Error>
+where
+    D: serde::Deserializer<'de>,
+    T: Deserialize<'de>,
+{
+    Option::<T>::deserialize(deserializer).map(Some)
+}
+
+/// Update my profile
+///
+/// Changes the caller's own profile fields and returns the updated account. Changes are
+/// audited by field name, never by value.
+#[utoipa::path(
+    patch,
+    path = "/v1/users/me",
+    tag = "people",
+    operation_id = "updateMyProfile",
+    security(("session" = []), ("bearer" = [])),
+    request_body = ProfileUpdate,
+    responses(
+        (status = 200, description = "The updated account.", body = User),
+        (status = 401, description = "`unauthorized`.", body = Problem, content_type = "application/problem+json"),
+        (status = 422, description = "`validation_failed`.", body = Problem, content_type = "application/problem+json"),
+    ),
+)]
+pub(crate) async fn update_me(
+    auth: AuthSession,
+    ApiJson(update): ApiJson<ProfileUpdate>,
+) -> Result<Json<User>, ApiError> {
+    const UNKNOWN_ZONE: &str = "Choose a time zone from the list, such as Europe/London.";
+    let mut errors = Vec::new();
+    let display_name = patch_field(&mut errors, "displayName", update.display_name, |name| {
+        validate::required_line(name, validate::MAX_LINE).map(Some)
+    });
+    let line = |max| move |value: &str| validate::optional_line(value, max);
+    let job_title = patch_field(
+        &mut errors,
+        "jobTitle",
+        update.job_title,
+        line(validate::MAX_LINE),
+    );
+    let department = patch_field(
+        &mut errors,
+        "department",
+        update.department,
+        line(validate::MAX_LINE),
+    );
+    let location = patch_field(
+        &mut errors,
+        "location",
+        update.location,
+        line(validate::MAX_LINE),
+    );
+    let pronouns = patch_field(
+        &mut errors,
+        "pronouns",
+        update.pronouns,
+        line(validate::MAX_PRONOUNS),
+    );
+    let bio = patch_field(&mut errors, "bio", update.bio, |bio| {
+        validate::optional_text(bio, validate::MAX_BIO)
+    });
+    let time_zone = patch_field(&mut errors, "timeZone", update.time_zone, |zone| {
+        let zone = zone.trim();
+        if zone.is_empty() {
+            Ok(None)
+        } else if validate::time_zone_shape(zone) {
+            Ok(Some(zone.to_owned()))
+        } else {
+            Err(UNKNOWN_ZONE.to_owned())
+        }
+    });
+    if let Some(Some(zone)) = &time_zone
+        && !time_zone_exists(&auth.db, zone).await?
+    {
+        errors.push(FieldError::new("timeZone", UNKNOWN_ZONE));
+    }
+    if !errors.is_empty() {
+        return Err(ApiError::Validation(errors));
+    }
+
+    let mut tx = auth.db.begin().await?;
+    let current = sqlx::query_as::<_, User>(concat!(
+        "select ",
+        user_columns!(),
+        " from users u where u.id = $1 for update"
+    ))
+    .bind(auth.user.id)
+    .fetch_one(&mut *tx)
+    .await?;
+    let mut next = current.clone();
+    let mut changed = Vec::new();
+    let mut apply =
+        |field: &'static str, slot: &mut Option<String>, value: Option<Option<String>>| {
+            if let Some(value) = value
+                && *slot != value
+            {
+                *slot = value;
+                changed.push(field);
+            }
+        };
+    let mut name = Some(next.display_name.clone());
+    apply("displayName", &mut name, display_name);
+    next.display_name = name.unwrap_or_default();
+    apply("jobTitle", &mut next.job_title, job_title);
+    apply("department", &mut next.department, department);
+    apply("location", &mut next.location, location);
+    apply("pronouns", &mut next.pronouns, pronouns);
+    apply("bio", &mut next.bio, bio);
+    apply("timeZone", &mut next.time_zone, time_zone);
+    if changed.is_empty() {
+        return Ok(Json(current));
+    }
+
+    let updated = sqlx::query_as::<_, User>(concat!(
+        "update users as u set display_name = $2, job_title = $3, department = $4, location = $5, \
+         pronouns = $6, bio = $7, time_zone = $8, updated_at = now() where u.id = $1 returning ",
+        user_columns!()
+    ))
+    .bind(next.id)
+    .bind(&next.display_name)
+    .bind(&next.job_title)
+    .bind(&next.department)
+    .bind(&next.location)
+    .bind(&next.pronouns)
+    .bind(&next.bio)
+    .bind(&next.time_zone)
+    .fetch_one(&mut *tx)
+    .await?;
+    audit::record(
+        &mut tx,
+        audit::Entry {
+            actor: Some(auth.user.id),
+            action: Action::UserUpdated,
+            target_type: "user",
+            target_id: Some(auth.user.id),
+            details: json!({"fields": changed}),
+            ip: auth.meta.ip,
+        },
+    )
+    .await?;
+    tx.commit().await?;
+    Ok(Json(updated))
+}
+
+/// Checks one field of a profile update: `None` if it was left out (or was invalid, with the
+/// error recorded), otherwise the new value, where `None` clears the field. `null` is checked
+/// like an empty string.
+fn patch_field(
+    errors: &mut Vec<FieldError>,
+    field: &str,
+    value: Option<Option<String>>,
+    check: impl Fn(&str) -> Result<Option<String>, String>,
+) -> Option<Option<String>> {
+    match check(value?.as_deref().unwrap_or_default()) {
+        Ok(cleaned) => Some(cleaned),
+        Err(message) => {
+            errors.push(FieldError::new(field, message));
+            None
+        }
+    }
+}
+
+async fn time_zone_exists(db: &PgPool, name: &str) -> Result<bool, sqlx::Error> {
+    sqlx::query_scalar("select exists (select 1 from pg_timezone_names where name = $1)")
+        .bind(name)
+        .fetch_one(db)
+        .await
+}
+
+/// Directory query parameters.
+#[derive(Debug, Deserialize, IntoParams)]
+#[into_params(parameter_in = Query)]
+pub struct DirectoryQuery {
+    /// Search: matches names, emails, job titles and departments, forgiving typos.
+    #[param(example = "ada")]
+    pub q: Option<String>,
+    /// The `nextCursor` of the previous page.
+    pub cursor: Option<String>,
+    /// Page size, 1 to 100 (default 25).
+    #[param(value_type = Option<u32>, minimum = 1, maximum = 100)]
+    pub limit: Option<String>,
+}
+
+/// Default directory page size.
+const DEFAULT_PAGE: i64 = 25;
+/// Largest directory page.
+const MAX_PAGE: i64 = 100;
+/// Longest search query, in characters.
+const MAX_QUERY: usize = 100;
+/// How close a fuzzy match must be (pg_trgm word similarity, 0 to 1).
+const FUZZY_THRESHOLD: &str = "0.4";
+
+/// Where a directory page ends. Opaque to clients: base64url-encoded JSON.
+#[derive(Debug, Serialize, Deserialize)]
+struct Cursor {
+    #[serde(rename = "v")]
+    version: u8,
+    /// Search relevance of the last item (searches only).
+    #[serde(rename = "s", default, skip_serializing_if = "Option::is_none")]
+    score: Option<f32>,
+    /// Sort name (lowercase display name) of the last item.
+    #[serde(rename = "n")]
+    name: String,
+    #[serde(rename = "i")]
+    id: Uuid,
+}
+
+impl Cursor {
+    const VERSION: u8 = 1;
+
+    fn encode(&self) -> String {
+        URL_SAFE_NO_PAD.encode(serde_json::to_vec(self).expect("cursors serialize"))
+    }
+
+    fn decode(text: &str) -> Option<Self> {
+        let bytes = URL_SAFE_NO_PAD.decode(text).ok()?;
+        let cursor: Self = serde_json::from_slice(&bytes).ok()?;
+        (cursor.version == Self::VERSION).then_some(cursor)
+    }
+}
+
+#[derive(sqlx::FromRow)]
+struct DirectoryRow {
+    #[sqlx(flatten)]
+    summary: UserSummary,
+    sort_name: String,
+    score: Option<f32>,
+}
+
+/// People directory
+///
+/// Active people, by name, or the best matches first when searching with `q`. Paginated with
+/// `cursor` and `limit`.
+#[utoipa::path(
+    get,
+    path = "/v1/users",
+    tag = "people",
+    operation_id = "listUsers",
+    security(("session" = []), ("bearer" = [])),
+    params(DirectoryQuery),
+    responses(
+        (status = 200, description = "A page of people.", body = UserPage),
+        (status = 401, description = "`unauthorized`.", body = Problem, content_type = "application/problem+json"),
+        (status = 422, description = "`validation_failed`: a bad `limit`, `cursor` or `q`.", body = Problem, content_type = "application/problem+json"),
+    ),
+)]
+pub(crate) async fn list(
+    auth: AuthSession,
+    ApiQuery(query): ApiQuery<DirectoryQuery>,
+) -> Result<Json<UserPage>, ApiError> {
+    let limit = match query.limit.as_deref().map(str::trim) {
+        None | Some("") => DEFAULT_PAGE,
+        Some(limit) => limit
+            .parse::<i64>()
+            .ok()
+            .filter(|limit| (1..=MAX_PAGE).contains(limit))
+            .ok_or_else(|| ApiError::invalid("limit", "Use a number from 1 to 100."))?,
+    };
+    let search = query
+        .q
+        .as_deref()
+        .map(str::trim)
+        .filter(|q| !q.is_empty())
+        .map(str::to_lowercase);
+    if search
+        .as_ref()
+        .is_some_and(|q| q.chars().count() > MAX_QUERY)
+    {
+        return Err(ApiError::invalid("q", "Use at most 100 characters."));
+    }
+    let cursor = match query.cursor.as_deref().filter(|cursor| !cursor.is_empty()) {
+        None => None,
+        Some(text) => Some(
+            Cursor::decode(text)
+                .filter(|cursor| cursor.score.is_some() == search.is_some())
+                .ok_or_else(|| {
+                    ApiError::invalid("cursor", "This cursor isn't valid for this list.")
+                })?,
+        ),
+    };
+
+    let rows = match &search {
+        None => directory_page(&auth.db, cursor.as_ref(), limit + 1).await?,
+        Some(q) => search_page(&auth.db, q, cursor.as_ref(), limit + 1).await?,
+    };
+    let more = rows.len() as i64 > limit;
+    let page: Vec<DirectoryRow> = rows.into_iter().take(limit as usize).collect();
+    let next_cursor = more.then(|| page.last()).flatten().map(|last| {
+        Cursor {
+            version: Cursor::VERSION,
+            score: last.score,
+            name: last.sort_name.clone(),
+            id: last.summary.id,
+        }
+        .encode()
+    });
+    Ok(Json(UserPage {
+        items: page.into_iter().map(|row| row.summary).collect(),
+        next_cursor,
+    }))
+}
+
+/// Active people in name order, after `cursor`.
+async fn directory_page(
+    db: &PgPool,
+    cursor: Option<&Cursor>,
+    limit: i64,
+) -> Result<Vec<DirectoryRow>, sqlx::Error> {
+    match cursor {
+        None => {
+            sqlx::query_as(
+                "select u.id, u.display_name, u.job_title, u.department, \
+                    lower(u.display_name) as sort_name, null::real as score \
+             from users u where u.status = 'active' \
+             order by lower(u.display_name), u.id limit $1",
+            )
+            .bind(limit)
+            .fetch_all(db)
+            .await
+        }
+        Some(cursor) => {
+            sqlx::query_as(
+                "select u.id, u.display_name, u.job_title, u.department, \
+                    lower(u.display_name) as sort_name, null::real as score \
+             from users u where u.status = 'active' \
+               and (lower(u.display_name), u.id) > ($2, $3) \
+             order by lower(u.display_name), u.id limit $1",
+            )
+            .bind(limit)
+            .bind(&cursor.name)
+            .bind(cursor.id)
+            .fetch_all(db)
+            .await
+        }
+    }
+}
+
+/// The directory search for active people matching `$1` (the lowercase query) with `$2` (its
+/// LIKE pattern), best first, after the cursor `($4, $5, $6)`, at most `$3`.
+macro_rules! search_sql {
+    ($matches:literal) => {
+        concat!(
+            "select * from ( \
+                 select u.id, u.display_name, u.job_title, u.department, \
+                        lower(u.display_name) as sort_name, \
+                        word_similarity($1, u.search_text) as score \
+                 from users u where u.status = 'active' and (",
+            $matches,
+            ")) matches \
+             where $4::real is null or score < $4 or (score = $4 and (sort_name, id) > ($5, $6)) \
+             order by score desc, sort_name, id limit $3"
+        )
+    };
+}
+
+/// Active people matching `q` (lowercase), best first, after `cursor`: substring matches on
+/// name, email, job title and department, plus trigram matches that forgive typos. A query
+/// with `@` is an email address and must match exactly: everyone shares the domain, which
+/// would make every address a close match.
+async fn search_page(
+    db: &PgPool,
+    q: &str,
+    cursor: Option<&Cursor>,
+    limit: i64,
+) -> Result<Vec<DirectoryRow>, sqlx::Error> {
+    let pattern = format!(
+        "%{}%",
+        q.replace('\\', "\\\\")
+            .replace('%', "\\%")
+            .replace('_', "\\_")
+    );
+    let sql = if q.contains('@') {
+        search_sql!("u.search_text like $2")
+    } else {
+        search_sql!("u.search_text like $2 or $1 <% u.search_text")
+    };
+    let mut tx = db.begin().await?;
+    sqlx::query("select set_config('pg_trgm.word_similarity_threshold', $1, true)")
+        .bind(FUZZY_THRESHOLD)
+        .execute(&mut *tx)
+        .await?;
+    let rows = sqlx::query_as(sql)
+        .bind(q)
+        .bind(pattern)
+        .bind(limit)
+        .bind(cursor.and_then(|cursor| cursor.score))
+        .bind(cursor.map(|cursor| cursor.name.as_str()))
+        .bind(cursor.map(|cursor| cursor.id))
+        .fetch_all(&mut *tx)
+        .await?;
+    tx.commit().await?;
+    Ok(rows)
+}
+
+/// A person's profile
+///
+/// Anyone's profile by ID, with their manager and the people who report to them.
+#[utoipa::path(
+    get,
+    path = "/v1/users/{id}",
+    tag = "people",
+    operation_id = "getUser",
+    security(("session" = []), ("bearer" = [])),
+    params(("id" = Uuid, Path, description = "The person's ID.")),
+    responses(
+        (status = 200, description = "The profile.", body = UserProfile),
+        (status = 401, description = "`unauthorized`.", body = Problem, content_type = "application/problem+json"),
+        (status = 404, description = "`not_found`.", body = Problem, content_type = "application/problem+json"),
+    ),
+)]
+pub(crate) async fn get(
+    auth: AuthSession,
+    Path(id): Path<String>,
+) -> Result<Json<UserProfile>, ApiError> {
+    let id: Uuid = id.parse().map_err(|_| ApiError::NotFound)?;
+    let user = sqlx::query_as::<_, User>(concat!(
+        "select ",
+        user_columns!(),
+        " from users u where u.id = $1"
+    ))
+    .bind(id)
+    .fetch_optional(&auth.db)
+    .await?
+    .ok_or(ApiError::NotFound)?;
+    let manager = sqlx::query_as::<_, UserSummary>(
+        "select m.id, m.display_name, m.job_title, m.department \
+         from users u join users m on m.id = u.manager_id \
+         where u.id = $1 and m.status = 'active'",
+    )
+    .bind(id)
+    .fetch_optional(&auth.db)
+    .await?;
+    let reports = sqlx::query_as::<_, UserSummary>(
+        "select u.id, u.display_name, u.job_title, u.department from users u \
+         where u.manager_id = $1 and u.status = 'active' order by lower(u.display_name), u.id",
+    )
+    .bind(id)
+    .fetch_all(&auth.db)
+    .await?;
+    Ok(Json(UserProfile {
+        user,
+        manager,
+        reports,
+    }))
 }
