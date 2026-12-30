@@ -2,7 +2,7 @@ import optimizeLocales from '@react-aria/optimize-locales-plugin';
 import react from '@vitejs/plugin-react';
 import macros from 'unplugin-parcel-macros';
 import {defineConfig} from 'vitest/config';
-import {stubS2Fonts} from './plugins/stub-s2-fonts';
+import {stubS2Fonts} from './plugins/stub-s2-fonts.ts';
 
 export default defineConfig({
   plugins: [
