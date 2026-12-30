@@ -4,7 +4,7 @@
 #
 #   scripts/deploy-nas.sh [--dry-run] [--allow-dirty]
 #
-# 1. Builds beacon:<version>-<sha7> for linux/amd64 (cross-compiled, no emulation).
+# 1. Builds beacon-staging:<version>-<sha7> for linux/amd64 (cross-compiled, no emulation).
 # 2. Streams the image to the NAS: docker save | gzip | ssh ... docker load.
 # 3. Installs the stack files in /volume1/docker/beacon-staging: compose.yaml, beaconctl, the
 #    updater and, when present here, the local-only Switzer fonts. The first run also creates
@@ -58,7 +58,7 @@ else
   GIT_SHA="$SHA"
   TAG="$VERSION-$SHA7"
 fi
-IMAGE="beacon:$TAG"
+IMAGE="beacon-staging:$TAG"
 
 say "Beacon $VERSION from $BRANCH at $SHA7 -> $IMAGE"
 if [ "$DIRTY" = 1 ] && [ "$ALLOW_DIRTY" = 0 ]; then
@@ -124,7 +124,9 @@ docker buildx version > /dev/null 2>&1 || die "docker buildx isn't available (is
 
 CTL_DIR="$(mktemp -d /tmp/beacon-ssh.XXXXXX)"
 STAGE=""
-SSH_OPTS=(-i "$NAS_KEY" -p "$NAS_PORT" -o IdentitiesOnly=yes -o BatchMode=yes -o ConnectTimeout=10
+# LogLevel=ERROR: the NAS's OpenSSH lacks post-quantum key exchange, and newer ssh clients warn
+# about that on every connection.
+SSH_OPTS=(-i "$NAS_KEY" -p "$NAS_PORT" -o IdentitiesOnly=yes -o BatchMode=yes -o LogLevel=ERROR -o ConnectTimeout=10
   -o ServerAliveInterval=15 -o ServerAliveCountMax=4 -o StrictHostKeyChecking=accept-new
   -o ControlMaster=auto -o "ControlPath=$CTL_DIR/%C" -o ControlPersist=120)
 nas() { ssh "${SSH_OPTS[@]}" "$NAS_USER@$NAS_HOST" "$@"; }
@@ -202,12 +204,11 @@ repo_ssh_url() {
 }
 
 # Runs on the NAS: the first free TCP port from 8100, i.e. not listening and not published by
-# a container. 8080 and 8090 are skipped outright (the NAS's other apps use them).
+# a container.
 free_port_script() {
   cat <<'REMOTE'
 used="$( { ss -Htln 2>/dev/null || netstat -tln 2>/dev/null; } | awk '{ print $4 }'; $1 ps --format '{{.Ports}}' 2>/dev/null)"
 for port in $(seq 8100 8199); do
-  case "$port" in 8080 | 8090) continue ;; esac
   printf '%s\n' "$used" | grep -Eq "[:.]$port(\$|->|[^0-9])" || { echo "$port"; exit 0; }
 done
 exit 1
@@ -261,7 +262,7 @@ set -e
 
 if [ "$rc" = 255 ]; then
   err "Lost the SSH connection. The deploy carries on by itself on the NAS; check it with:"
-  err "  ssh -i $NAS_KEY -p $NAS_PORT $NAS_USER@$NAS_HOST \"DOCKER='$NAS_DOCKER' $STACK/beaconctl status\""
+  err "  ssh -i $NAS_KEY -p $NAS_PORT -o LogLevel=ERROR $NAS_USER@$NAS_HOST \"DOCKER='$NAS_DOCKER' $STACK/beaconctl status\""
   exit 1
 fi
 

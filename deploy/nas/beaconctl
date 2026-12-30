@@ -7,7 +7,7 @@
 # which sees the stack directory at /stack.
 #
 # Usage: beaconctl <command> [arguments]
-#   deploy <image>          deploy beacon:<tag>; rolls back automatically if it isn't healthy
+#   deploy <image>          deploy beacon-staging:<tag>; rolls back if it isn't healthy
 #   rollback                deploy the previous image again (the database stays as it is)
 #   backup                  dump the database into backups/
 #   restore <file> --yes    replace the database with a dump, then restart the running version
@@ -45,6 +45,7 @@ LOCK_TIMEOUT="${LOCK_TIMEOUT:-900}"
 KEEP_BACKUPS="${KEEP_BACKUPS:-14}"
 KEEP_IMAGES="${KEEP_IMAGES:-5}"
 REVISION_LABEL="org.opencontainers.image.revision"
+IMAGE_REPO="beacon-staging"
 read -r -a DOCKER_CMD <<< "${DOCKER:-docker}"
 
 # ---------------------------------------------------------------- output
@@ -125,21 +126,18 @@ image_label() {  # <image> <label>
 beacon_container() { compose ps --quiet beacon 2>/dev/null | head -n 1; }
 beacon_running() { [ -n "$(compose ps --status running --quiet beacon 2>/dev/null)" ]; }
 
-# "beacon:0.0.1-abc1234" or "0.0.1-abc1234" -> "0.0.1-abc1234"
+# "beacon-staging:0.0.1-abc1234" or "0.0.1-abc1234" -> "0.0.1-abc1234"
 parse_tag() {
   local ref="$1" repo tag
   case "$ref" in
     *@*) die "Deploy a tag, not a digest: $ref" ;;
     *:*) repo="${ref%%:*}"; tag="${ref#*:}" ;;
-    *) repo="beacon"; tag="$ref" ;;
+    *) repo="$IMAGE_REPO"; tag="$ref" ;;
   esac
-  case "$repo" in
-    beacon | docker.io/library/beacon) ;;
-    *) die "Only beacon:<tag> images can be deployed (got $ref)" ;;
-  esac
+  [ "$repo" = "$IMAGE_REPO" ] || die "Only $IMAGE_REPO:<tag> images can be deployed (got $ref)"
   [[ "$tag" =~ ^[A-Za-z0-9_][A-Za-z0-9_.-]{0,127}$ ]] || die "Invalid image tag: $tag"
   case "$tag" in
-    current | previous | none) die "Deploy a version tag such as beacon:0.0.1-abc1234 (to go back: beaconctl rollback)" ;;
+    current | previous | none) die "Deploy a version tag such as $IMAGE_REPO:0.0.1-abc1234 (to go back: beaconctl rollback)" ;;
   esac
   printf '%s' "$tag"
 }
@@ -290,28 +288,28 @@ already_running() {  # <tag> <revision>
   cid="$(compose ps --status running --quiet beacon 2>/dev/null | head -n 1)"
   [ -n "$cid" ] || return 1
   [ "$(docker_ inspect --format '{{.Image}}' "$cid" 2>/dev/null)" = \
-    "$(docker_ image inspect --format '{{.Id}}' "beacon:$1" 2>/dev/null)" ] || return 1
+    "$(docker_ image inspect --format '{{.Id}}' "$IMAGE_REPO:$1" 2>/dev/null)" ] || return 1
   [ "$(health_commit)" = "$2" ] && ready_ok
 }
 
-# Remove old deploy images (tags like 0.0.1-abc1234), newest KEEP_IMAGES kept. Other tags
-# (current, previous, local, latest...) are never touched.
+# Remove old deploy images (beacon-staging:0.0.1-abc1234 and so on), newest KEEP_IMAGES kept.
+# Other tags (current, previous...) and other repositories are never touched.
 prune_images() {
   local cur prev n=0 tag
   cur="$(env_get BEACON_IMAGE_TAG)"
   prev="$(env_get BEACON_PREVIOUS_TAG)"
-  for tag in $(docker_ image ls beacon --format '{{.CreatedAt}}|{{.Tag}}' 2>/dev/null | sort -r | cut -d'|' -f2); do
+  for tag in $(docker_ image ls "$IMAGE_REPO" --format '{{.CreatedAt}}|{{.Tag}}' 2>/dev/null | sort -r | cut -d'|' -f2); do
     [[ "$tag" =~ ^[0-9]+\.[0-9]+\.[0-9]+.*-[0-9a-f]{7}(-dirty-[0-9]+)?$ ]] || continue
     n=$((n + 1))
     if [ "$n" -le "$KEEP_IMAGES" ] || [ "$tag" = "$cur" ] || [ "$tag" = "$prev" ]; then continue; fi
-    if docker_ image rm "beacon:$tag" > /dev/null 2>&1; then log "Removed old image beacon:$tag"; fi
+    if docker_ image rm "$IMAGE_REPO:$tag" > /dev/null 2>&1; then log "Removed old image $IMAGE_REPO:$tag"; fi
   done
-  docker_ image prune --force --filter "label=org.opencontainers.image.title=Beacon" > /dev/null 2>&1 || true
+  docker_ image prune --force --filter "label=org.opencontainers.image.title=beacon-server" > /dev/null 2>&1 || true
 }
 
 # deploy_tag <tag> <kind>: the shared deploy sequence. The caller holds the lock.
 deploy_tag() {
-  local tag="$1" kind="$2" image="beacon:$1" revision from_tag from_revision backup_file
+  local tag="$1" kind="$2" image="$IMAGE_REPO:$1" revision from_tag from_revision backup_file
   local arch host_arch old_running=0
 
   docker_ image inspect "$image" > /dev/null 2>&1 ||
@@ -347,7 +345,7 @@ deploy_tag() {
     err "Backup failed: the deploy is cancelled"
     if [ "$old_running" = 1 ]; then
       log "Starting the previous version again"
-      compose up --detach --no-deps beacon || err "Couldn't restart beacon:$from_tag"
+      compose up --detach --no-deps beacon || err "Couldn't restart $IMAGE_REPO:$from_tag"
     fi
     record "$kind" "$from_tag" "$tag" "failed (backup)"
     return 1
@@ -357,11 +355,11 @@ deploy_tag() {
   env_set BEACON_IMAGE_TAG "$tag"
   log "Starting $image (it migrates the database on startup)"
   if compose up --detach --no-deps beacon && wait_healthy "$revision"; then
-    docker_ tag "$image" beacon:current
+    docker_ tag "$image" "$IMAGE_REPO:current"
     if [ -n "$from_tag" ] && [ "$from_tag" != "$tag" ]; then
       env_set BEACON_PREVIOUS_TAG "$from_tag"
-      if docker_ image inspect "beacon:$from_tag" > /dev/null 2>&1; then
-        docker_ tag "beacon:$from_tag" beacon:previous
+      if docker_ image inspect "$IMAGE_REPO:$from_tag" > /dev/null 2>&1; then
+        docker_ tag "$IMAGE_REPO:$from_tag" "$IMAGE_REPO:previous"
       fi
     fi
     record "$kind" "$from_tag" "$tag" "ok"
@@ -392,22 +390,22 @@ deploy_tag() {
   fi
 
   env_set BEACON_IMAGE_TAG "$from_tag"
-  from_revision="$(image_label "beacon:$from_tag" "$REVISION_LABEL")"
-  log "Starting the previous version beacon:$from_tag"
+  from_revision="$(image_label "$IMAGE_REPO:$from_tag" "$REVISION_LABEL")"
+  log "Starting the previous version $IMAGE_REPO:$from_tag"
   if compose up --detach --no-deps beacon && wait_healthy "$from_revision"; then
     record "$kind" "$from_tag" "$tag" "failed (rolled back to $from_tag)"
-    err "Deploy of $image failed; beacon:$from_tag is running again with the database as it was."
+    err "Deploy of $image failed; $IMAGE_REPO:$from_tag is running again with the database as it was."
     return 1
   fi
   record "$kind" "$from_tag" "$tag" "failed (previous version unhealthy too)"
-  err "beacon:$from_tag didn't become healthy either. See: beaconctl logs beacon"
+  err "$IMAGE_REPO:$from_tag didn't become healthy either. See: beaconctl logs beacon"
   return 2
 }
 
 # ---------------------------------------------------------------- commands
 
 cmd_deploy() {
-  [ $# -eq 1 ] || usage_error "deploy needs one image, e.g. beaconctl deploy beacon:0.0.1-abc1234"
+  [ $# -eq 1 ] || usage_error "deploy needs one image, e.g. beaconctl deploy $IMAGE_REPO:0.0.1-abc1234"
   local tag
   tag="$(parse_tag "$1")"
   require_stack
@@ -422,8 +420,8 @@ cmd_rollback() {
   local prev
   prev="$(env_get BEACON_PREVIOUS_TAG)"
   [ -n "$prev" ] || die "No previous version is recorded in $ENV_FILE"
-  log "Rolling back to beacon:$prev. The database isn't rolled back: if the newer version"
-  log "changed it in a way beacon:$prev can't handle, this fails safely and you can restore an"
+  log "Rolling back to $IMAGE_REPO:$prev. The database isn't rolled back: if the newer version"
+  log "changed it in a way $IMAGE_REPO:$prev can't handle, this fails safely and you can restore an"
   log "older dump with 'beaconctl restore'."
   deploy_tag "$prev" rollback
 }
@@ -480,14 +478,14 @@ cmd_restore() {
     log "No version is deployed yet: run beaconctl deploy <image>"
     return 0
   fi
-  log "Starting beacon:$tag"
-  if compose up --detach --no-deps beacon && wait_healthy "$(image_label "beacon:$tag" "$REVISION_LABEL")"; then
+  log "Starting $IMAGE_REPO:$tag"
+  if compose up --detach --no-deps beacon && wait_healthy "$(image_label "$IMAGE_REPO:$tag" "$REVISION_LABEL")"; then
     record restore "$tag" "$(basename "$file")" "ok"
-    log "Restored $(basename "$file") and beacon:$tag is running"
+    log "Restored $(basename "$file") and $IMAGE_REPO:$tag is running"
     return 0
   fi
-  record restore "$tag" "$(basename "$file")" "restored, but beacon:$tag is unhealthy"
-  err "beacon:$tag isn't healthy with this database. If the dump comes from another version,"
+  record restore "$tag" "$(basename "$file")" "restored, but $IMAGE_REPO:$tag is unhealthy"
+  err "$IMAGE_REPO:$tag isn't healthy with this database. If the dump comes from another version,"
   err "deploy that version (its tag is in the file name), or restore ${safety#"$STACK_DIR"/}."
   return 2
 }
@@ -501,12 +499,12 @@ cmd_status() {
   body="$(health_json)"
   echo "Stack      $(env_get BEACON_STACK_DIR) (Compose project beacon-staging)"
   echo "URL        http://<nas>:$port"
-  echo "Image      beacon:${tag:-none}  (previous: ${prev:+beacon:}${prev:-none})"
+  echo "Image      $IMAGE_REPO:${tag:-none}  (previous: ${prev:+$IMAGE_REPO:}${prev:-none})"
   if [ -n "$body" ]; then
     commit="$(json_string "$body" commit)"
     echo "Running    Beacon $(json_string "$body" version), commit $commit, started $(json_string "$body" startedAt)"
-    if [ -n "$tag" ] && [ "$commit" != "$(image_label "beacon:$tag" "$REVISION_LABEL")" ]; then
-      echo "           (not the commit of beacon:$tag)"
+    if [ -n "$tag" ] && [ "$commit" != "$(image_label "$IMAGE_REPO:$tag" "$REVISION_LABEL")" ]; then
+      echo "           (not the commit of $IMAGE_REPO:$tag)"
     fi
     if ready_ok; then echo "Ready      yes"; else echo "Ready      no (/api/ready isn't 200: database unreachable or migrating)"; fi
   else

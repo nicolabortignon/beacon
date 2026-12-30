@@ -13,6 +13,8 @@
 #   POSTGRES_PASSWORD    database password
 #   BEACON_IMAGE_TAG     running image tag, BEACON_PREVIOUS_TAG the one before (set by beaconctl)
 #   REPO_SSH_URL         repository the updater watches (git@github.com:<owner>/<repo>.git)
+#
+# Images: beacon-staging:<version>-<sha7>, plus beacon-staging:current and :previous.
 
 # A fixed project name, so the stack is the same whether Compose runs here or in the updater.
 name: beacon-staging
@@ -48,7 +50,7 @@ services:
 
   beacon:
     # Images are built on the Mac (scripts/deploy-nas.sh) or by the updater, never pulled.
-    image: beacon:${BEACON_IMAGE_TAG:-none}
+    image: beacon-staging:${BEACON_IMAGE_TAG:-none}
     pull_policy: never
     restart: always
     init: true
@@ -72,11 +74,14 @@ services:
 
   # Polls the repository's main branch and builds and deploys each new commit. Optional: it
   # needs a GitHub deploy key in updater/deploy_key, so it only starts with --profile updater.
+  # Builds are frugal, because the NAS's other services need its memory: two cargo jobs, no
+  # LTO, one build step at a time in a builder capped at BUILD_MEMORY, and no build starts
+  # while the NAS has less than MIN_AVAILABLE_MB of memory available.
   updater:
     profiles: ["updater"]
     build:
       context: ./updater
-    image: beacon-updater:local
+    image: beacon-staging-updater:local
     restart: always
     init: true
     # Host networking lets beaconctl reach the published port on 127.0.0.1 from inside the
@@ -87,6 +92,11 @@ services:
       BRANCH: ${UPDATER_BRANCH:-main}
       INTERVAL: ${UPDATER_INTERVAL:-60}
       CARGO_BUILD_JOBS: ${UPDATER_CARGO_JOBS:-2}
+      CARGO_LTO: ${UPDATER_CARGO_LTO:-off}
+      BUILD_MEMORY: ${UPDATER_BUILD_MEMORY:-1536m}
+      MIN_AVAILABLE_MB: ${UPDATER_MIN_AVAILABLE_MB:-1536}
+      # Where buildx remembers the dedicated builder (survives updater restarts).
+      BUILDX_CONFIG: /stack/updater/buildx
       DOCKER: docker
     volumes:
       # Docker socket access is root-equivalent on the NAS: the updater runs only our scripts.
