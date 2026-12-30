@@ -1,0 +1,7 @@
+# Fonts are ignored unless their licence allows redistribution.
+*
+!.gitignore
+!README.md
+# Geist Mono: SIL Open Font License
+!GeistMono/
+!GeistMono/**
