@@ -1,28 +1,68 @@
-import { Button, Text, useTheme } from '@beacon/ui-native';
-import { EmptyState } from '@/components/EmptyState';
-import { Screen } from '@/components/Screen';
+import { Button, InlineAlert, ProgressCircle, Text, useTheme } from '@beacon/ui-native';
+import { useEffect, useState } from 'react';
+import { Alert, View } from 'react-native';
+import { ProfileFacts, ProfileHeader } from '@/components/Profile';
+import { ScrollScreen } from '@/components/Screen';
 import { displayHost } from '@/lib/serverAddress';
 import { useSession } from '@/lib/session';
 
 export default function MeScreen() {
-  const { server, signOut } = useSession();
+  const { user, check, server, signOut, refresh } = useSession();
   const { spacing } = useTheme();
+  // The spinner only follows a pull: checks that start on their own (launch, foreground) stay quiet.
+  const [pulled, setPulled] = useState(false);
+  const busy = check === 'due' || check === 'checking';
+  useEffect(() => {
+    if (!busy) setPulled(false);
+  }, [busy]);
+
+  const confirmSignOut = () =>
+    Alert.alert('Sign out of Beacon?', "You'll need your email and password to sign in again.", [
+      { text: 'Cancel', style: 'cancel' },
+      { text: 'Sign out', style: 'destructive', onPress: signOut },
+    ]);
+
   return (
-    <Screen title="Me">
-      <EmptyState
-        icon="me"
-        title="Your profile is on its way"
-        description="Your details and settings will appear here."
-      >
+    <ScrollScreen
+      title="Me"
+      refreshing={pulled && busy}
+      onRefresh={() => {
+        setPulled(true);
+        refresh();
+      }}
+    >
+      {user !== null ? (
+        <>
+          <ProfileHeader user={user} />
+          <ProfileFacts user={user} />
+        </>
+      ) : check === 'unreachable' ? (
+        <InlineAlert
+          variant="notice"
+          title="Can't reach the server"
+          action={
+            <Button variant="secondary" onPress={refresh}>
+              Try again
+            </Button>
+          }
+        >
+          Your profile will appear once Beacon can reach your organisation's server.
+        </InlineAlert>
+      ) : (
+        <View style={{ alignItems: 'center', paddingVertical: spacing[600] }}>
+          <ProgressCircle label="Loading your profile" />
+        </View>
+      )}
+      <View style={{ gap: spacing[300] }}>
+        <Button variant="secondary" fillStyle="outline" onPress={confirmSignOut}>
+          Sign out
+        </Button>
         {server !== null ? (
           <Text variant="meta" style={{ textAlign: 'center' }}>
             {server.version !== undefined ? `Beacon ${server.version} · ${displayHost(server.url)}` : displayHost(server.url)}
           </Text>
         ) : null}
-        <Button variant="secondary" fillStyle="outline" onPress={signOut} style={{ marginTop: spacing[300], alignSelf: 'center' }}>
-          Sign out
-        </Button>
-      </EmptyState>
-    </Screen>
+      </View>
+    </ScrollScreen>
   );
 }
