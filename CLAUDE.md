@@ -11,7 +11,7 @@ Read before working:
 - Run `source scripts/dev/env.sh` first, in every shell. It puts Node 26 LTS (`~/.local/node26`) and Rust (`~/.cargo`) on PATH, and works around Docker config access in sandboxes.
 - Don't install anything with Homebrew (its prefix isn't writable), don't install global npm packages, and don't use `sudo`. Use npm workspaces (no pnpm or yarn).
 - Development and test Postgres runs in Docker: `docker compose -f deploy/compose.dev.yaml up -d`.
-- The NAS (staging, linux/amd64): connection settings are in `~/.config/beacon/nas.env`. Touch only Beacon's stack in `/volume1/docker/beacon-staging`. The NAS also runs the owner's other apps, and keeps the retired old app's files in `/volume1/docker/beacon` and `/volume1/docker/beacon-stack`.
+- The NAS (staging, linux/amd64): connection settings are in `~/.config/beacon/nas.env`. Touch only Beacon's stack in `/volume1/docker/beacon-staging`; the NAS also runs the owner's other apps.
 
 ## Layout
 `crates/` Rust workspace · `apps/web` · `apps/mobile` · `packages/{api,core,realtime,tokens,ui-native,i18n}` · `deploy/` · `scripts/` · `docs/` · `fonts/`
