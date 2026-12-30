@@ -8,6 +8,7 @@ import {
 } from '@tanstack/react-router';
 import {AppRoot, AppShell} from './app/AppShell';
 import {loadSession, safeReturnPath, setupStatusQuery, watchForSignOut} from './lib/session';
+import {AdminLayout, AdminPeoplePage} from './routes/admin-people';
 import {ComingSoon} from './routes/coming-soon';
 import {RouteError} from './routes/error';
 import {HomePage} from './routes/home';
@@ -129,16 +130,25 @@ const securitySettingsRoute = createRoute({
   component: SecuritySettingsPage
 });
 
+/** Organisation admin, for owners and admins only. */
 const adminRoute = createRoute({
   getParentRoute: () => shellRoute,
   path: 'admin',
-  component: () => (
-    <ComingSoon
-      title="Admin"
-      heading="Admin tools are on their way"
-      description="People, groups and settings for your organisation will be managed here."
-    />
-  )
+  component: AdminLayout
+});
+
+const adminIndexRoute = createRoute({
+  getParentRoute: () => adminRoute,
+  path: '/',
+  beforeLoad: () => {
+    throw redirect({to: '/admin/people', replace: true});
+  }
+});
+
+const adminPeopleRoute = createRoute({
+  getParentRoute: () => adminRoute,
+  path: 'people',
+  component: AdminPeoplePage
 });
 
 /**
@@ -194,7 +204,7 @@ const routeTree = rootRoute.addChildren([
     peopleRoute,
     personRoute,
     settingsRoute.addChildren([settingsIndexRoute, profileSettingsRoute, securitySettingsRoute]),
-    adminRoute,
+    adminRoute.addChildren([adminIndexRoute, adminPeopleRoute]),
     unknownPageRoute
   ]),
   signInRoute,

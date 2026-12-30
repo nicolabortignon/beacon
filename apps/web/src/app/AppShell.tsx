@@ -35,7 +35,7 @@ import {
 import {useEffect, useState} from 'react';
 import {RouterProvider} from 'react-aria-components';
 import {type PersonHref, personHref} from '../lib/links';
-import {useCurrentUser} from '../lib/session';
+import {isAdminRole, useCurrentUser} from '../lib/session';
 import {useSignOut} from '../lib/useSignOut';
 import {PAGE_HEADING_ID} from './PageHeading';
 import {VersionFooter} from './VersionFooter';
@@ -55,7 +55,7 @@ const SECTIONS = [
   {id: '/groups', href: '/groups', label: 'Groups', Icon: UserGroupIcon},
   {id: '/chat', href: '/chat', label: 'Chat', Icon: ChatIcon},
   {id: '/people', href: '/people', label: 'People', Icon: PeopleIcon},
-  {id: '/admin', href: '/admin', label: 'Admin', Icon: SettingsIcon}
+  {id: '/admin', href: '/admin/people', label: 'Admin', Icon: SettingsIcon, isAdminOnly: true}
 ] as const;
 
 /** The top-level section a path belongs to, e.g. "/groups/42" → "/groups". */
@@ -209,9 +209,11 @@ export function AppShell() {
 }
 
 function MainNav({selectedRoute}: {selectedRoute: string}) {
+  const isAdmin = isAdminRole(useCurrentUser()?.orgRole);
+  const sections = SECTIONS.filter(section => !('isAdminOnly' in section) || isAdmin);
   return (
     <SideNav aria-label="Main" selectedRoute={selectedRoute}>
-      {SECTIONS.map(({id, href, label, Icon}) => (
+      {sections.map(({id, href, label, Icon}) => (
         <SideNavItem key={id} id={id} href={href} textValue={label}>
           <SideNavItemContent>
             <SideNavItemLink>

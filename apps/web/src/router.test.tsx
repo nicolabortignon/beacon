@@ -45,6 +45,17 @@ describe('route guards', () => {
     expect(router.state.location.pathname).toBe('/invite/abc');
   });
 
+  it('open Settings and Admin at their first page', async () => {
+    const settings = renderApp('/settings');
+    expect(await screen.findByRole('heading', {level: 1, name: 'Edit profile'})).toBeDefined();
+    expect(settings.router.state.location.pathname).toBe('/settings/profile');
+    settings.unmount();
+
+    const admin = renderApp('/admin');
+    expect(await screen.findByRole('heading', {level: 1, name: 'Manage people'})).toBeDefined();
+    expect(admin.router.state.location.pathname).toBe('/admin/people');
+  });
+
   it('show the error page when the server cannot say whether setup is done', async () => {
     vi.spyOn(console, 'error').mockImplementation(() => {});
     renderApp('/', {

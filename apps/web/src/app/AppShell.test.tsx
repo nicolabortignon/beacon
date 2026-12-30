@@ -1,6 +1,6 @@
 import {act, screen, waitFor, within} from '@testing-library/react';
 import {describe, expect, it, vi} from 'vitest';
-import {owner} from '../test/fixtures';
+import {member, owner} from '../test/fixtures';
 import {problem} from '../test/mockApi';
 import {renderApp} from '../test/renderApp';
 
@@ -98,6 +98,14 @@ describe('AppShell', () => {
     const [logout] = api.calls('POST /api/v1/auth/logout');
     expect(logout?.headers.get('X-Beacon-Client')).toBe('web');
     expect(await screen.findByText('You’ve signed out.')).toBeDefined();
+  });
+
+  it('shows Admin only to owners and admins', async () => {
+    renderApp('/', {user: member});
+
+    const nav = await screen.findByRole('navigation', {name: 'Main'});
+    expect(within(nav).getByRole('link', {name: 'People'})).toBeDefined();
+    expect(within(nav).queryByRole('link', {name: 'Admin'})).toBeNull();
   });
 
   it('goes to the sign-in page, and back afterwards, when the session ends while in use', async () => {
