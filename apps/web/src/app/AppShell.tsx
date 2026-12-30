@@ -1,0 +1,233 @@
+import {
+  ActionButton,
+  Avatar,
+  DialogTrigger,
+  Menu,
+  MenuItem,
+  MenuTrigger,
+  Popover,
+  Provider,
+  SearchField,
+  SideNav,
+  SideNavItem,
+  SideNavItemContent,
+  SideNavItemLink,
+  Text
+} from '@react-spectrum/s2';
+import ChatIcon from '@react-spectrum/s2/icons/Chat';
+import HomeIcon from '@react-spectrum/s2/icons/Home';
+import MenuHamburgerIcon from '@react-spectrum/s2/icons/MenuHamburger';
+import PeopleIcon from '@react-spectrum/s2/icons/People';
+import SettingsIcon from '@react-spectrum/s2/icons/Settings';
+import UserGroupIcon from '@react-spectrum/s2/icons/UserGroup';
+import {style} from '@react-spectrum/s2/style' with {type: 'macro'};
+import {
+  type NavigateOptions,
+  Outlet,
+  type ToOptions,
+  useLocation,
+  useRouter
+} from '@tanstack/react-router';
+import {useState} from 'react';
+import {RouterProvider} from 'react-aria-components';
+
+// S2 and React Aria links take router paths as `href` (type-checked against the route tree) and
+// navigate through the router's RouterProvider in AppRoot.
+declare module 'react-aria-components' {
+  interface RouterConfig {
+    href: ToOptions['to'];
+    routerOptions: Omit<NavigateOptions, keyof ToOptions>;
+  }
+}
+
+const SECTIONS = [
+  {href: '/', label: 'Home', Icon: HomeIcon},
+  {href: '/groups', label: 'Groups', Icon: UserGroupIcon},
+  {href: '/chat', label: 'Chat', Icon: ChatIcon},
+  {href: '/people', label: 'People', Icon: PeopleIcon},
+  {href: '/admin', label: 'Admin', Icon: SettingsIcon}
+] as const;
+
+/** The top-level section a path belongs to, e.g. "/groups/42" → "/groups". */
+function sectionOf(pathname: string): string {
+  return `/${pathname.split('/')[1] ?? ''}`;
+}
+
+/**
+ * Root route. S2's Provider follows the system colour scheme (no `colorScheme` prop). The
+ * RouterProvider, the same one behind the Provider's `router` prop, sends S2 link navigation
+ * through the router, so links don't reload the page.
+ */
+export function AppRoot() {
+  const router = useRouter();
+  return (
+    <RouterProvider
+      navigate={(to, options) => router.navigate({...options, to})}
+      useHref={to => router.buildLocation({to}).href}>
+      <Provider>
+        <Outlet />
+      </Provider>
+    </RouterProvider>
+  );
+}
+
+const shell = style({
+  display: 'grid',
+  gridTemplateAreas: {
+    default: ['header', 'main'],
+    md: ['header header', 'nav main']
+  },
+  gridTemplateColumns: {
+    default: ['1fr'],
+    md: ['auto', '1fr']
+  },
+  gridTemplateRows: ['auto', '1fr'],
+  minHeight: 'screen'
+});
+
+const skipLink = style({
+  position: 'absolute',
+  top: 8,
+  insetStart: 8,
+  zIndex: 2,
+  paddingX: 16,
+  paddingY: 8,
+  borderRadius: 'full',
+  backgroundColor: 'neutral',
+  color: 'gray-25',
+  font: 'ui',
+  fontWeight: 'bold',
+  textDecoration: 'none',
+  transform: {
+    default: 'translateY(-200%)',
+    ':focus': 'none'
+  }
+});
+
+const header = style({
+  gridArea: 'header',
+  position: 'sticky',
+  top: 0,
+  zIndex: 1,
+  display: 'flex',
+  alignItems: 'center',
+  gap: 16,
+  height: 56,
+  paddingX: 16,
+  boxSizing: 'border-box',
+  backgroundColor: 'layer-1'
+});
+
+const brand = style({
+  display: 'flex',
+  alignItems: 'center',
+  gap: 8,
+  flexShrink: 0,
+  // Line the search field up with the content column next to the navigation.
+  width: {md: 208}
+});
+
+const wordmark = style({font: 'title-lg', color: 'heading'});
+
+const navColumn = style({
+  gridArea: 'nav',
+  display: {default: 'none', md: 'block'},
+  position: 'sticky',
+  top: 56,
+  alignSelf: 'start',
+  width: 240,
+  boxSizing: 'border-box',
+  paddingX: 12,
+  paddingBottom: 16
+});
+
+const mainPanel = style({
+  gridArea: 'main',
+  display: 'flex',
+  flexDirection: 'column',
+  minWidth: 0,
+  borderRadius: {default: 'none', md: 'lg'},
+  marginEnd: {default: 0, md: 16},
+  marginBottom: {default: 0, md: 16}
+});
+
+/**
+ * The app frame: a header with search and the account menu, the main navigation (a side column
+ * from 768px, an overlay opened from the header below that) and the current page in `main`.
+ */
+export function AppShell() {
+  const pathname = useLocation({select: location => location.pathname});
+  const section = sectionOf(pathname);
+  return (
+    <div className={shell}>
+      <a href="#main" className={skipLink}>
+        Skip to content
+      </a>
+      <header className={header}>
+        <div className={brand}>
+          <NavigationOverlay pathname={pathname} selectedRoute={section} />
+          <span className={wordmark}>Beacon</span>
+        </div>
+        <SearchField aria-label="Search Beacon" styles={style({flexGrow: 1, maxWidth: 480})} />
+        <AccountMenu />
+      </header>
+      <nav aria-label="Main" className={navColumn}>
+        <MainNav selectedRoute={section} />
+      </nav>
+      <Provider background="layer-2" elementType="main" id="main" styles={mainPanel}>
+        <Outlet />
+      </Provider>
+    </div>
+  );
+}
+
+function MainNav({selectedRoute}: {selectedRoute: string}) {
+  return (
+    <SideNav aria-label="Main" selectedRoute={selectedRoute}>
+      {SECTIONS.map(({href, label, Icon}) => (
+        <SideNavItem key={href} id={href} href={href} textValue={label}>
+          <SideNavItemContent>
+            <SideNavItemLink>
+              <Icon />
+              <Text>{label}</Text>
+            </SideNavItemLink>
+          </SideNavItemContent>
+        </SideNavItem>
+      ))}
+    </SideNav>
+  );
+}
+
+/** Below 768px the side column is hidden and the navigation opens from the header instead. */
+function NavigationOverlay({pathname, selectedRoute}: {pathname: string; selectedRoute: string}) {
+  // Remember the page the overlay was opened on, so navigating to another page closes it.
+  const [openOn, setOpenOn] = useState<string | null>(null);
+  return (
+    <div className={style({display: {default: 'contents', md: 'none'}})}>
+      <DialogTrigger
+        isOpen={openOn === pathname}
+        onOpenChange={isOpen => setOpenOn(isOpen ? pathname : null)}>
+        <ActionButton isQuiet aria-label="Open navigation">
+          <MenuHamburgerIcon />
+        </ActionButton>
+        <Popover aria-label="Navigation" placement="bottom start" hideArrow>
+          <MainNav selectedRoute={selectedRoute} />
+        </Popover>
+      </DialogTrigger>
+    </div>
+  );
+}
+
+function AccountMenu() {
+  return (
+    <MenuTrigger align="end">
+      <ActionButton isQuiet aria-label="Account" styles={style({marginStart: 'auto'})}>
+        {/* No signed-in person yet, so S2's empty avatar stands in for their photo. */}
+        <Avatar alt="" />
+      </ActionButton>
+      <Menu>
+        <MenuItem href="/sign-in">Sign out</MenuItem>
+      </Menu>
+    </MenuTrigger>
+  );
+}

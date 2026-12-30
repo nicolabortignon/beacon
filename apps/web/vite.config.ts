@@ -72,6 +72,10 @@ export default defineConfig({
     include: ['src/**/*.test.{ts,tsx}', 'scripts/**/*.test.mjs'],
     restoreMocks: true,
     unstubGlobals: true,
+    // The macro plugin keeps the CSS it generates in memory while transforming a file. A module
+    // restored from Vitest's on-disk cache skips that transform, so its macro-*.css import can't
+    // be resolved.
+    fsModuleCache: false,
     server: {
       deps: {
         // S2's modules import CSS. Inlining sends them through Vite, which handles the CSS and
