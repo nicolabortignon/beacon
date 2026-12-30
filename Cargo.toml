@@ -9,7 +9,10 @@ rust-version = "1.101"
 publish = false
 
 [workspace.dependencies]
+anyhow = "1.0.105"
 axum = "0.8.9"
+clap = { version = "4.6.10", features = ["derive"] }
+mimalloc = "3.7.3"
 serde = { version = "1.0.230", features = ["derive"] }
 serde_json = "1.0.158"
 # rustls (ring + webpki roots) only: no OpenSSL, so the release binary links statically against musl.
@@ -21,6 +24,7 @@ tokio = { version = "1.55.1", features = ["full"] }
 tower = { version = "0.5.3", features = ["util"] }
 tower-http = { version = "0.7.1", features = ["fs", "set-header"] }
 tracing = "0.1.45"
+tracing-subscriber = { version = "0.3.24", features = ["env-filter", "json"] }
 utoipa = "6.0.0"
 utoipa-axum = "0.3.0"
 

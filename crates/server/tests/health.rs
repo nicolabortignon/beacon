@@ -3,12 +3,16 @@
 
 mod common;
 
+use std::time::Duration;
+
 use axum::body::Body;
 use axum::http::{HeaderValue, Request, StatusCode, header};
-use beacon_server::{AppState, app};
+use beacon_server::{AppState, app, healthcheck, serve};
 use common::{body_json, get, send};
 use time::OffsetDateTime;
 use time::format_description::well_known::Rfc3339;
+use tokio::net::TcpListener;
+use tokio::sync::oneshot;
 
 #[tokio::test]
 async fn health_reports_the_build_identity() {
@@ -59,4 +63,30 @@ async fn unsupported_methods_get_a_405_problem() {
     let body = body_json(response).await;
     assert_eq!(body["title"], "Method Not Allowed");
     assert_eq!(body["status"], 405);
+}
+
+#[tokio::test]
+async fn health_probe_passes_against_a_running_server_until_shutdown() {
+    let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let addr = listener.local_addr().unwrap();
+    let (stop, stopped) = oneshot::channel::<()>();
+    let server = tokio::spawn(serve(listener, AppState::for_tests(), async {
+        stopped.await.ok();
+    }));
+
+    let probe = tokio::task::spawn_blocking(move || healthcheck::check(addr))
+        .await
+        .unwrap();
+    assert!(probe.is_ok(), "{probe:?}");
+
+    stop.send(()).unwrap();
+    tokio::time::timeout(Duration::from_secs(5), server)
+        .await
+        .expect("the server stops after the shutdown signal")
+        .unwrap()
+        .unwrap();
+    let after_shutdown = tokio::task::spawn_blocking(move || healthcheck::check(addr))
+        .await
+        .unwrap();
+    assert!(after_shutdown.is_err(), "still serving after shutdown");
 }
