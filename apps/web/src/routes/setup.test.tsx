@@ -72,9 +72,12 @@ describe('setup wizard', () => {
     await user.type(await screen.findByRole('textbox', {name: 'Setup token'}), 'token-from-log');
     await user.click(screen.getByRole('button', {name: 'Continue'}));
 
-    const step2 = await screen.findByRole('heading', {level: 2, name: 'Name your organisation'});
+    // The focused heading names the step too, so screen readers say where you are.
+    const step2 = await screen.findByRole('heading', {
+      level: 2,
+      name: 'Step 2 of 3 Name your organisation'
+    });
     await waitFor(() => expect(document.activeElement).toBe(step2));
-    expect(screen.getByText('Step 2 of 3')).toBeDefined();
 
     await user.click(screen.getByRole('button', {name: 'Back'}));
 
