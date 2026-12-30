@@ -45,10 +45,394 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/auth/login": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Sign in
+         * @description Signs in with an email address and password. Web clients get the `beacon_session` cookie,
+         *     mobile clients a bearer token. A wrong email and a wrong password get the same answer.
+         *     Limited to 10 attempts a minute per IP address and per email.
+         */
+        post: operations["login"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/auth/logout": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Sign out
+         * @description Ends the session making the request and removes the session cookie.
+         */
+        post: operations["logout"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/auth/session": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Current session
+         * @description Who is signed in, and the session making the request. Answers `401` when signed out.
+         */
+        get: operations["getSession"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/invites": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Pending invites
+         * @description Invites that haven't been accepted, revoked or expired, newest first. For owners and
+         *     admins.
+         */
+        get: operations["listInvites"];
+        put?: never;
+        /**
+         * Invite someone
+         * @description Creates an invite and returns its link, valid for 7 days. Owners and admins can invite;
+         *     only owners can invite admins.
+         */
+        post: operations["createInvite"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/invites/{id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post?: never;
+        /**
+         * Revoke an invite
+         * @description Stops a pending invite's link from working. For owners and admins.
+         */
+        delete: operations["revokeInvite"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/invites/{token}/accept": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Accept an invite
+         * @description Creates the invitee's account with the invite's email and role, and signs them in: web
+         *     clients get the session cookie, mobile clients a token. Limited to 10 attempts a minute per
+         *     IP address and per invite.
+         */
+        post: operations["acceptInvite"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/invites/{token}/preview": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Preview an invite
+         * @description The organisation and email address an invite link is for, so the invitee can check before
+         *     creating their account.
+         */
+        get: operations["previewInvite"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/me/sessions": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Signed-in devices
+         * @description The caller's active sessions, most recently used first. The session making the request has
+         *     `current: true`.
+         */
+        get: operations["listMySessions"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/me/sessions/revoke-others": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Sign out other devices
+         * @description Ends every session of the caller's except the one making the request.
+         */
+        post: operations["revokeMyOtherSessions"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/me/sessions/{id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post?: never;
+        /**
+         * Sign out a device
+         * @description Ends one of the caller's sessions. Ending the current one signs the caller out.
+         */
+        delete: operations["revokeMySession"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/setup": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Setup status
+         * @description Whether the organisation still has to be set up, and its name once it has.
+         */
+        get: operations["getSetupStatus"];
+        put?: never;
+        /**
+         * Complete setup
+         * @description Names the organisation and creates its owner, who is signed in straight away: web clients
+         *     get the session cookie, mobile clients a token. Needs the one-time setup token from the
+         *     server log. Limited to 5 attempts a minute per IP address and per email.
+         */
+        post: operations["completeSetup"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/users": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * People directory
+         * @description Active people, by name, or the best matches first when searching with `q`. Paginated with
+         *     `cursor` and `limit`.
+         */
+        get: operations["listUsers"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/users/me": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        /**
+         * Update my profile
+         * @description Changes the caller's own profile fields and returns the updated account. Changes are
+         *     audited by field name, never by value.
+         */
+        patch: operations["updateMyProfile"];
+        trace?: never;
+    };
+    "/api/v1/users/{id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * A person's profile
+         * @description Anyone's profile by ID, with their manager and the people who report to them.
+         */
+        get: operations["getUser"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
 }
 export type webhooks = Record<string, never>;
 export interface components {
     schemas: {
+        /** @description Accept an invite by creating the account. */
+        AcceptInviteRequest: {
+            client: components["schemas"]["ClientKind"];
+            /** @example Grace Hopper */
+            displayName: string;
+            /**
+             * Format: password
+             * @description At least 12 characters, not the email address, not a common password.
+             */
+            password: string;
+        };
+        /**
+         * @description The kinds of problems clients handle, as the `code` member of a problem.
+         * @enum {string}
+         */
+        ApiErrorCode: "unauthorized" | "invalid_credentials" | "setup_required" | "setup_completed" | "invalid_setup_token" | "invite_invalid" | "invite_expired" | "weak_password" | "email_taken" | "forbidden" | "not_found" | "rate_limited" | "validation_failed";
+        /** @description An RFC 9457 problem details response. */
+        ApiProblem: {
+            /** @description What went wrong, for programs. */
+            code?: components["schemas"]["ApiErrorCode"];
+            /** @description What went wrong in this case, for people. */
+            detail?: string;
+            /** @description Which fields were rejected and why (with `validation_failed` and `weak_password`). */
+            errors?: components["schemas"]["FieldError"][];
+            /**
+             * Format: int32
+             * @description The HTTP status code.
+             * @example 401
+             */
+            status: number;
+            /**
+             * @description Short summary of the kind of problem.
+             * @example Unauthorized
+             */
+            title: string;
+            /**
+             * @description URI identifying the kind of problem: `about:blank`, since `code` names the kind.
+             * @example about:blank
+             */
+            type: string;
+        };
+        /**
+         * @description Signed in: the account and, for mobile clients, the session token. Web clients get an
+         *     HttpOnly `beacon_session` cookie instead.
+         */
+        AuthResponse: {
+            /** @description The bearer token, for mobile clients only. */
+            token?: string;
+            user: components["schemas"]["User"];
+        };
+        /**
+         * @description The kind of app a session belongs to.
+         * @enum {string}
+         */
+        ClientKind: "web" | "mobile";
+        /** @description Invite someone. */
+        CreateInviteRequest: {
+            /** @example grace@example.com */
+            email: string;
+            /** @description Defaults to `member`. Only owners can invite admins. */
+            orgRole?: components["schemas"]["InviteRole"];
+        };
+        /** @description The new invite and the link to share with the invitee. */
+        CreateInviteResponse: {
+            invite: components["schemas"]["Invite"];
+            /**
+             * @description The invite link. It's shown only now; Beacon keeps no copy it can show again.
+             * @example https://beacon.example.com/invite/q3kX…
+             */
+            inviteUrl: string;
+        };
+        /** @description One rejected field of a request. */
+        FieldError: {
+            /**
+             * @description The field, as a dotted path in the request (`owner.email`), or the query parameter.
+             * @example displayName
+             */
+            field: string;
+            /**
+             * @description Why it was rejected.
+             * @example Enter a name of up to 100 characters.
+             */
+            message: string;
+        };
         /** @description The server is up. */
         Health: {
             /**
@@ -75,6 +459,47 @@ export interface components {
              */
             version: string;
         };
+        /** @description A pending invite. */
+        Invite: {
+            /** Format: date-time */
+            createdAt: string;
+            /** @example grace@example.com */
+            email: string;
+            /**
+             * Format: date-time
+             * @description The link stops working after this.
+             */
+            expiresAt: string;
+            /** Format: uuid */
+            id: string;
+            invitedBy: components["schemas"]["UserSummary"];
+            orgRole: components["schemas"]["InviteRole"];
+        };
+        /** @description Pending invites. */
+        InviteList: {
+            /** @description Newest first. */
+            items: components["schemas"]["Invite"][];
+        };
+        /** @description What an invite link is for, shown before accepting. */
+        InvitePreview: {
+            /** @example grace@example.com */
+            email: string;
+            /** @example Example Ltd */
+            orgName: string;
+        };
+        /**
+         * @description The role an invite grants.
+         * @enum {string}
+         */
+        InviteRole: "admin" | "member";
+        /** @description Sign in with an email address and password. */
+        LoginRequest: {
+            client: components["schemas"]["ClientKind"];
+            /** @example ada@example.com */
+            email: string;
+            /** Format: password */
+            password: string;
+        };
         /** @description The server is running but can't serve requests yet. */
         NotReady: {
             /**
@@ -85,10 +510,164 @@ export interface components {
             /** @enum {string} */
             status: "unavailable";
         };
+        /**
+         * @description An organisation-wide role.
+         * @enum {string}
+         */
+        OrgRole: "owner" | "admin" | "member";
+        /**
+         * @description Changes to the caller's profile. Fields left out stay as they are; `null` (or an empty
+         *     string) clears an optional field.
+         */
+        ProfileUpdate: {
+            bio?: string | null;
+            /** @example Engines */
+            department?: string | null;
+            /** @example Ada Lovelace */
+            displayName?: string;
+            /** @example Analyst */
+            jobTitle?: string | null;
+            /** @example London */
+            location?: string | null;
+            /** @example she/her */
+            pronouns?: string | null;
+            /**
+             * @description IANA time zone name.
+             * @example Europe/London
+             */
+            timeZone?: string | null;
+        };
         /** @description The server can serve requests. */
         Ready: {
             /** @enum {string} */
             status: "ready";
+        };
+        /** @description How many sessions were signed out. */
+        RevokeOthersResponse: {
+            /** Format: int64 */
+            revoked: number;
+        };
+        /** @description A signed-in device. */
+        Session: {
+            client: components["schemas"]["ClientKind"];
+            /** Format: date-time */
+            createdAt: string;
+            /** @description True for the session making the request. */
+            current: boolean;
+            /**
+             * Format: date-time
+             * @description When the session ends unless it's used before then.
+             */
+            expiresAt: string;
+            /** Format: uuid */
+            id: string;
+            /**
+             * @description Where the session was last used from.
+             * @example 192.0.2.10
+             */
+            ip: string | null;
+            /** Format: date-time */
+            lastSeenAt: string;
+            /** @description The browser or app that signed in. */
+            userAgent: string | null;
+        };
+        /** @description The signed-in devices of the caller. */
+        SessionList: {
+            /** @description Most recently used first. */
+            items: components["schemas"]["Session"][];
+        };
+        /** @description The signed-in person and the session making the request. */
+        SessionResponse: {
+            session: components["schemas"]["Session"];
+            user: components["schemas"]["User"];
+        };
+        /** @description The organisation's first owner. */
+        SetupOwner: {
+            /** @example Ada Lovelace */
+            displayName: string;
+            /** @example ada@example.com */
+            email: string;
+            /**
+             * Format: password
+             * @description At least 12 characters, not the email address, not a common password.
+             */
+            password: string;
+        };
+        /** @description First-run setup: the organisation and its owner. */
+        SetupRequest: {
+            client: components["schemas"]["ClientKind"];
+            /** @example Example Ltd */
+            orgName: string;
+            owner: components["schemas"]["SetupOwner"];
+            /**
+             * @description The one-time setup token from the server log (or `beacon-server setup-token`).
+             * @example 7K3M-Q9TX-B2WD-E4HN-R8CJ-Z5FP
+             */
+            setupToken: string;
+        };
+        /** @description Whether this Beacon still needs first-run setup. */
+        SetupStatus: {
+            needsSetup: boolean;
+            /**
+             * @description The organisation's name, once set up.
+             * @example Example Ltd
+             */
+            orgName: string | null;
+        };
+        /** @description A person in the organisation. */
+        User: {
+            bio: string | null;
+            /** Format: date-time */
+            createdAt: string;
+            /** @example Engines */
+            department: string | null;
+            /** @example Ada Lovelace */
+            displayName: string;
+            /** @example ada@example.com */
+            email: string;
+            /** Format: uuid */
+            id: string;
+            /** @example Analyst */
+            jobTitle: string | null;
+            /** @example London */
+            location: string | null;
+            orgRole: components["schemas"]["OrgRole"];
+            /** @example she/her */
+            pronouns: string | null;
+            status: components["schemas"]["UserStatus"];
+            /**
+             * @description IANA time zone name.
+             * @example Europe/London
+             */
+            timeZone: string | null;
+        };
+        /** @description A page of the people directory. */
+        UserPage: {
+            items: components["schemas"]["UserSummary"][];
+            /** @description Pass as `cursor` for the next page; `null` on the last page. */
+            nextCursor: string | null;
+        };
+        /** @description A person's profile: their account plus their reporting line. */
+        UserProfile: components["schemas"]["User"] & {
+            manager: components["schemas"]["UserSummary"] | null;
+            /** @description Active people who report to them, by name. */
+            reports: components["schemas"]["UserSummary"][];
+        };
+        /**
+         * @description Whether an account can be used.
+         * @enum {string}
+         */
+        UserStatus: "active" | "deactivated";
+        /** @description A person as listed in the directory, an invite or a reporting line. */
+        UserSummary: {
+            /** @example Engines */
+            department: string | null;
+            /** @example Ada Lovelace */
+            displayName: string;
+            /** Format: uuid */
+            id: string;
+            /** @example Analyst */
+            jobTitle: string | null;
         };
     };
     responses: never;
@@ -144,6 +723,707 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["NotReady"];
+                };
+            };
+        };
+    };
+    login: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["LoginRequest"];
+            };
+        };
+        responses: {
+            /** @description Signed in. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AuthResponse"];
+                };
+            };
+            /** @description `invalid_credentials`. */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ApiProblem"];
+                };
+            };
+            /** @description `setup_required`: nobody can sign in before setup. */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ApiProblem"];
+                };
+            };
+            /** @description `validation_failed`. */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ApiProblem"];
+                };
+            };
+            /** @description `rate_limited`. */
+            429: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ApiProblem"];
+                };
+            };
+        };
+    };
+    logout: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Signed out. */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description `unauthorized`. */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ApiProblem"];
+                };
+            };
+            /** @description `forbidden`: a cookie request without `X-Beacon-Client: web`. */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ApiProblem"];
+                };
+            };
+        };
+    };
+    getSession: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Signed in. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SessionResponse"];
+                };
+            };
+            /** @description `unauthorized`. */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ApiProblem"];
+                };
+            };
+        };
+    };
+    listInvites: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Pending invites. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["InviteList"];
+                };
+            };
+            /** @description `unauthorized`. */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ApiProblem"];
+                };
+            };
+            /** @description `forbidden`: not an owner or admin. */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ApiProblem"];
+                };
+            };
+        };
+    };
+    createInvite: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["CreateInviteRequest"];
+            };
+        };
+        responses: {
+            /** @description Invited. */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CreateInviteResponse"];
+                };
+            };
+            /** @description `unauthorized`. */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ApiProblem"];
+                };
+            };
+            /** @description `forbidden`: not an owner or admin, or an admin inviting an admin. */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ApiProblem"];
+                };
+            };
+            /** @description `email_taken`: an account or a pending invite has this email. */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ApiProblem"];
+                };
+            };
+            /** @description `validation_failed`. */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ApiProblem"];
+                };
+            };
+        };
+    };
+    revokeInvite: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The invite's ID. */
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Revoked. */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description `unauthorized`. */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ApiProblem"];
+                };
+            };
+            /** @description `forbidden`: not an owner or admin. */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ApiProblem"];
+                };
+            };
+            /** @description `not_found`: no such pending invite. */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ApiProblem"];
+                };
+            };
+        };
+    };
+    acceptInvite: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The token from the invite link. */
+                token: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["AcceptInviteRequest"];
+            };
+        };
+        responses: {
+            /** @description The account was created and signed in. */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AuthResponse"];
+                };
+            };
+            /** @description `invite_invalid`: unknown, used or revoked. */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ApiProblem"];
+                };
+            };
+            /** @description `email_taken`: an account already has this email. */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ApiProblem"];
+                };
+            };
+            /** @description `invite_expired`. */
+            410: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ApiProblem"];
+                };
+            };
+            /** @description `validation_failed` or `weak_password`. */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ApiProblem"];
+                };
+            };
+            /** @description `rate_limited`. */
+            429: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ApiProblem"];
+                };
+            };
+        };
+    };
+    previewInvite: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The token from the invite link. */
+                token: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The invite can be accepted. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["InvitePreview"];
+                };
+            };
+            /** @description `invite_invalid`: unknown, used or revoked. */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ApiProblem"];
+                };
+            };
+            /** @description `invite_expired`. */
+            410: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ApiProblem"];
+                };
+            };
+        };
+    };
+    listMySessions: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The caller's sessions. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SessionList"];
+                };
+            };
+            /** @description `unauthorized`. */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ApiProblem"];
+                };
+            };
+        };
+    };
+    revokeMyOtherSessions: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The other sessions were ended. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["RevokeOthersResponse"];
+                };
+            };
+            /** @description `unauthorized`. */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ApiProblem"];
+                };
+            };
+        };
+    };
+    revokeMySession: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The session's ID. */
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Signed out. */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description `unauthorized`. */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ApiProblem"];
+                };
+            };
+            /** @description `not_found`: no such active session of the caller's. */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ApiProblem"];
+                };
+            };
+        };
+    };
+    getSetupStatus: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Setup status. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SetupStatus"];
+                };
+            };
+            /** @description No database yet. */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ApiProblem"];
+                };
+            };
+        };
+    };
+    completeSetup: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["SetupRequest"];
+            };
+        };
+        responses: {
+            /** @description Set up; the owner is signed in. */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AuthResponse"];
+                };
+            };
+            /** @description `invalid_setup_token`. */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ApiProblem"];
+                };
+            };
+            /** @description `setup_completed`. */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ApiProblem"];
+                };
+            };
+            /** @description `validation_failed` or `weak_password`. */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ApiProblem"];
+                };
+            };
+            /** @description `rate_limited`. */
+            429: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ApiProblem"];
+                };
+            };
+        };
+    };
+    listUsers: {
+        parameters: {
+            query?: {
+                /**
+                 * @description Search: matches names, emails, job titles and departments, forgiving typos.
+                 * @example ada
+                 */
+                q?: string;
+                /** @description The `nextCursor` of the previous page. */
+                cursor?: string;
+                /** @description Page size, 1 to 100 (default 25). */
+                limit?: number;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description A page of people. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["UserPage"];
+                };
+            };
+            /** @description `unauthorized`. */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ApiProblem"];
+                };
+            };
+            /** @description `validation_failed`: a bad `limit`, `cursor` or `q`. */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ApiProblem"];
+                };
+            };
+        };
+    };
+    updateMyProfile: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ProfileUpdate"];
+            };
+        };
+        responses: {
+            /** @description The updated account. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["User"];
+                };
+            };
+            /** @description `unauthorized`. */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ApiProblem"];
+                };
+            };
+            /** @description `validation_failed`. */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ApiProblem"];
+                };
+            };
+        };
+    };
+    getUser: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The person's ID. */
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The profile. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["UserProfile"];
+                };
+            };
+            /** @description `unauthorized`. */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ApiProblem"];
+                };
+            };
+            /** @description `not_found`. */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ApiProblem"];
                 };
             };
         };

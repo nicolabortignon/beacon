@@ -137,7 +137,8 @@ impl MakeRequestId for MakeRequestUuidV7 {
 
 /// The span for one request. It records the matched route template rather than the URI, whose
 /// IDs and query string may carry personal data or tokens. Requests without a route (the web
-/// app, unknown paths) record the path, still without the query string.
+/// app, unknown paths) record the path, still without the query string and with anything that
+/// looks like a token (such as the web app's `/invite/<token>` page) redacted.
 fn request_span(request: &Request<Body>) -> Span {
     let method = request.method();
     let request_id = request
@@ -155,10 +156,28 @@ fn request_span(request: &Request<Body>) -> Span {
         }
         Some(route) => tracing::info_span!("request", %method, route, request_id),
         None => {
-            let path = request.uri().path();
+            let path = redact_tokens(request.uri().path());
             tracing::info_span!("request", %method, path, request_id)
         }
     }
+}
+
+/// Path segments this long are taken to be secrets: session, invite and setup tokens are 43
+/// characters, while UUIDs (36) and ordinary words stay readable.
+const MIN_TOKEN_SEGMENT: usize = 40;
+
+/// `/invite/q3kX…` → `/invite/{redacted}`.
+fn redact_tokens(path: &str) -> String {
+    path.split('/')
+        .map(|segment| {
+            if segment.len() >= MIN_TOKEN_SEGMENT {
+                "{redacted}"
+            } else {
+                segment
+            }
+        })
+        .collect::<Vec<_>>()
+        .join("/")
 }
 
 /// Logs each response with its status and latency: server errors as warnings, the rest at info.
@@ -245,6 +264,21 @@ mod tests {
             .oneshot(Request::get(uri).body(Body::empty()).unwrap())
             .await
             .unwrap()
+    }
+
+    #[test]
+    fn token_like_path_segments_are_redacted() {
+        let token = "q3kXyV8t0aB1cD2eF3gH4iJ5kL6mN7oP8qR9sT0uV1w";
+
+        assert_eq!(
+            redact_tokens(&format!("/invite/{token}")),
+            "/invite/{redacted}"
+        );
+        assert_eq!(
+            redact_tokens("/people/0194e0c2-8a4b-7c3d-9e5f-0a1b2c3d4e5f"),
+            "/people/0194e0c2-8a4b-7c3d-9e5f-0a1b2c3d4e5f"
+        );
+        assert_eq!(redact_tokens("/"), "/");
     }
 
     #[tokio::test(start_paused = true)]

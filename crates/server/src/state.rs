@@ -7,6 +7,10 @@ use sqlx::PgPool;
 use time::OffsetDateTime;
 use time::format_description::well_known::Rfc3339;
 
+use crate::auth::password::Passwords;
+use crate::auth::rate_limit::RateLimiter;
+use crate::config::PublicUrl;
+
 /// Shared application state. Clones are cheap and share the same data.
 #[derive(Clone, Debug)]
 pub struct AppState {
@@ -19,6 +23,9 @@ struct Inner {
     started_at: String,
     web_dir: PathBuf,
     db: OnceLock<PgPool>,
+    public_url: Option<PublicUrl>,
+    passwords: Passwords,
+    rate_limiter: RateLimiter,
 }
 
 impl AppState {
@@ -37,8 +44,19 @@ impl AppState {
                 started_at,
                 web_dir: web_dir.into(),
                 db: OnceLock::new(),
+                public_url: None,
+                passwords: Passwords::default(),
+                rate_limiter: RateLimiter::default(),
             }),
         }
+    }
+
+    /// Sets where people reach Beacon (`BEACON_PUBLIC_URL`). Call before sharing the state.
+    pub fn with_public_url(mut self, public_url: Option<PublicUrl>) -> Self {
+        Arc::get_mut(&mut self.inner)
+            .expect("the public URL is set before the state is shared")
+            .public_url = public_url;
+        self
     }
 
     /// State for tests: commit `test`, no database and no web app.
@@ -64,6 +82,21 @@ impl AppState {
     /// The database pool, once connected and migrated.
     pub fn db(&self) -> Option<&PgPool> {
         self.inner.db.get()
+    }
+
+    /// Where people reach Beacon, if configured.
+    pub fn public_url(&self) -> Option<&PublicUrl> {
+        self.inner.public_url.as_ref()
+    }
+
+    /// Password hashing, a few at a time.
+    pub fn passwords(&self) -> &Passwords {
+        &self.inner.passwords
+    }
+
+    /// Attempt counters for sign-in, setup and invite acceptance.
+    pub fn rate_limiter(&self) -> &RateLimiter {
+        &self.inner.rate_limiter
     }
 
     /// Makes a connected, migrated pool available to handlers. A pool can be set only once;
