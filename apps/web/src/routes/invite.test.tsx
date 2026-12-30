@@ -1,15 +1,16 @@
 import {screen, waitFor} from '@testing-library/react';
 import {describe, expect, it} from 'vitest';
-import {member} from '../test/fixtures';
+import type {User} from '@beacon/core';
+import {member, owner} from '../test/fixtures';
 import {json, type MockRoutes, problem} from '../test/mockApi';
 import {renderApp} from '../test/renderApp';
 
 const TOKEN = 'invite-token-123';
 const PASSWORD = 'quiet harbour lantern';
 
-function renderInvite(routes: MockRoutes = {}) {
+function renderInvite(routes: MockRoutes = {}, {user = null}: {user?: User | null} = {}) {
   return renderApp(`/invite/${TOKEN}`, {
-    user: null,
+    user,
     routes: {
       'GET /api/v1/invites/:token/preview': ({params}) =>
         params.token === TOKEN
@@ -20,9 +21,9 @@ function renderInvite(routes: MockRoutes = {}) {
   });
 }
 
-type User = ReturnType<typeof renderApp>['user'];
+type UserEvents = ReturnType<typeof renderApp>['user'];
 
-async function accept(user: User, password = PASSWORD) {
+async function accept(user: UserEvents, password = PASSWORD) {
   await user.type(await screen.findByRole('textbox', {name: 'Full name'}), 'Theo Mensah');
   await user.type(screen.getByLabelText('Password'), password);
   await user.click(screen.getByRole('button', {name: 'Join Northwind'}));
@@ -72,6 +73,38 @@ describe('invite page', () => {
 
     await screen.findByRole('heading', {name: 'Your feed is on its way'});
     expect(queryClient.getQueryData(['me', 'sessions'])).toBeUndefined();
+  });
+
+  it('says who is signed in, and offers to sign out before accepting', async () => {
+    const {user, api, router} = renderInvite({}, {user: owner});
+
+    expect(await screen.findByRole('heading', {level: 1, name: 'Join Northwind'})).toBeDefined();
+    expect(
+      screen.getByText(
+        'You’re signed in as Maya Lindqvist (maya@northwind.example). To accept this invite for ' +
+          'theo@northwind.example, sign out first.'
+      )
+    ).toBeDefined();
+    expect(screen.queryByRole('textbox', {name: 'Full name'})).toBeNull();
+    expect(screen.getByRole('link', {name: 'Go to Beacon'}).getAttribute('href')).toBe('/');
+
+    await user.click(screen.getByRole('button', {name: 'Sign out and continue'}));
+
+    expect(await screen.findByRole('textbox', {name: 'Full name'})).toBeDefined();
+    expect(api.calls('POST /api/v1/auth/logout')).toHaveLength(1);
+    expect(router.state.location.pathname).toBe(`/invite/${TOKEN}`);
+  });
+
+  it('carries on when the session had already ended before signing out', async () => {
+    const {user, router} = renderInvite(
+      {'POST /api/v1/auth/logout': () => problem(401, 'unauthorized')},
+      {user: owner}
+    );
+
+    await user.click(await screen.findByRole('button', {name: 'Sign out and continue'}));
+
+    expect(await screen.findByRole('textbox', {name: 'Full name'})).toBeDefined();
+    expect(router.state.location.pathname).toBe(`/invite/${TOKEN}`);
   });
 
   it('explains an invite link that does not work', async () => {

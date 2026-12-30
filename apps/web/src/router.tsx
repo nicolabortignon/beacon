@@ -190,9 +190,11 @@ const setupRoute = createRoute({
   component: SetupPage
 });
 
+/** Invites are public; someone already signed in is asked to sign out before accepting. */
 const inviteRoute = createRoute({
   getParentRoute: () => rootRoute,
   path: 'invite/$token',
+  loader: ({context: {queryClient}}) => loadSession(queryClient).catch(() => null),
   component: InvitePage
 });
 
@@ -229,7 +231,9 @@ export function createAppRouter({
     Wrap: ({children}) => <QueryClientProvider client={queryClient}>{children}</QueryClientProvider>
   });
   // A session that expires or is revoked while the app is open: back to sign-in, then back here.
+  // Pages outside the app frame (sign-in, setup, invites) handle their own 401s.
   watchForSignOut(queryClient, () => {
+    if (!router.state.matches.some(match => match.routeId === shellRoute.id)) return;
     void router.navigate({
       to: '/sign-in',
       search: {redirect: router.state.location.href},
