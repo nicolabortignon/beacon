@@ -242,7 +242,7 @@ Details are finalised with `docs/research/deployment-release.md`.
 
 **Setup still needed:**
 - **Owner:** NAS bootstrap (`scripts/nas/bootstrap.sh`), a GitHub deploy key for the updater (after the repo is recreated), Android Studio.
-- **For 0.0.3:** an Entra app registration in the owner's tenant (steps to be provided), and an HTTPS hostname for the NAS staging stack.
+- **Before 0.1.0** (the owner deferred Entra testing on 2026-12-30): an Entra app registration in the owner's tenant (steps to be provided), and an HTTPS hostname for the NAS staging stack.
 - **Later:** an Apple Developer account (device builds and APNs), a Firebase project (FCM), SMTP credentials.
 
 ## 9. Quality
@@ -271,15 +271,15 @@ Details are finalised with `docs/research/deployment-release.md`.
 | Version | Content |
 |---|---|
 | 0.0.1 | Walking skeleton: workspace scaffold; server with health/version, config, migrations, OpenAPI; web shell (S2, fonts, app shell, sign-in screen); mobile shell (tokens, kit start, sign-in screen); Docker image, compose, push deploy, NAS updater, release script; running on the NAS |
-| 0.0.2 | First-run setup and owner, local sign-in, sessions, invites, profiles, people list |
-| 0.0.3 | Microsoft Entra ID: OIDC sign-in on web and mobile; Graph directory sync (users, attributes, managers, photos, leavers, group scope); tested against a mock OIDC provider, then the owner's tenant |
-| 0.0.4 | Groups (privacy, membership, roles), posts in Beacon Markdown, mentions and hashtags, group and home feeds |
-| 0.0.5 | Comments, reactions, seen-by, image and file attachments, link previews, polls |
-| 0.0.6 | Realtime events, in-app notifications, company announcements with acknowledgement |
-| 0.0.7 | Chat: 1:1 and group, typing, receipts, presence |
-| 0.0.8 | Search and directory; push notifications (needs Apple/Firebase credentials) |
+| 0.0.2 | First-run setup and owner, local sign-in, sessions, invites, profiles, people list; accounts keyed on provider + tenant + subject so external identities slot in later |
+| 0.0.3 | Groups (privacy, membership, roles), posts in Beacon Markdown, mentions and hashtags, group and home feeds |
+| 0.0.4 | Comments, reactions, seen-by, image and file attachments, link previews, polls |
+| 0.0.5 | Realtime events, in-app notifications, company announcements with acknowledgement |
+| 0.0.6 | Chat: 1:1 and group, typing, receipts, presence |
+| 0.0.7 | Search and directory; push notifications (needs Apple/Firebase credentials) |
+| 0.0.8 | Microsoft Entra ID: OIDC sign-in on web and mobile; Graph directory sync (users, attributes, managers, photos, leavers, group scope); built and tested against a mock OIDC provider and recorded Graph responses |
 | 0.0.9 | Admin console (people, CSV import, groups, moderation queue, audit log, settings including the Entra configuration) |
-| 0.0.10 | Hardening: security baseline, backups and restore drill, accessibility pass, 3k-user load test, mobile polish |
+| 0.0.10 | Hardening: security baseline, backups and restore drill, accessibility pass, 3k-user load test, mobile polish; end-to-end Entra test with the owner's tenant |
 | 0.1.0 | MVP |
 
 **Parallelism:** after 0.0.1 fixes the contracts (OpenAPI, tokens, content format), each milestone runs as parallel feature branches (backend, web, mobile), each in its own worktree. Integration happens on `develop` and releases go to `main`.
