@@ -48,22 +48,22 @@
 
 ## 3. Backend (Rust)
 
-Crate versions are pinned at scaffold time (see `docs/research/backend-stack.md`).
+Crate versions are pinned at scaffold time (see `docs/research/backend-stack.md`). As of 2026-12-30 that means axum 0.8.9, tower-http 0.7.1, tokio 1.55, SQLx 0.9.1 and utoipa 6. Keep axum-specific code in the `server` crate, because axum 0.9 has breaking changes queued.
 
 | Concern | Decision |
 |---|---|
 | HTTP | Axum on Tokio, tower-http (tracing, compression, timeouts, request IDs, CORS off by default since the SPA is same-origin) |
-| DB | PostgreSQL (current major); SQLx with compile-time checked queries and committed `.sqlx` offline data so Docker builds need no database; SQLx migrations embedded and run on startup |
+| DB | PostgreSQL 19, Debian-based official image. The research suggested 18.7 until 19.2; we start on 19 to avoid a major upgrade soon after launch, since we're months from production. SQLx with compile-time checked queries and committed `.sqlx` offline data so Docker builds need no database; SQLx migrations embedded and run on startup |
 | IDs | UUIDv7 everywhere (time-ordered, index-friendly, safe to expose) |
-| API | REST JSON under `/api/v1`; OpenAPI 3.1 generated from code (utoipa) and served at `/api/v1/openapi.json`; cursor pagination; RFC 9457 problem+json errors; `Idempotency-Key` on creates (mobile outbox) |
-| Realtime | One WebSocket per device. A per-user event stream with monotonically increasing event IDs (`user_events` table) lets a client resume from the last ID after reconnecting. An in-process broadcast hub fans out; Postgres `LISTEN/NOTIFY` fans out across replicas. Presence and typing are ephemeral (memory, not persisted). |
+| API | REST JSON under `/api/v1`; OpenAPI 3.1 generated from code (utoipa) and served at `/api/v1/openapi.json`; TypeScript client generated with openapi-typescript + openapi-fetch for 0.0.1, with orval (TanStack Query hooks shared by web and mobile) evaluated in 0.0.2; cursor pagination; RFC 9457 problem+json errors; `Idempotency-Key` on creates (mobile outbox) |
+| Realtime | One WebSocket per device. A per-user event stream with monotonically increasing event IDs (`user_events` table) lets a client resume from the last ID after reconnecting. Writes add events to an outbox table inside the same transaction. A single sequencer task assigns the per-user event IDs and fans them out through an in-process hub. Only the sequencer issues `NOTIFY`, and at a low rate, because a commit that sends `NOTIFY` takes a cluster-wide lock. NATS is the upgrade path for many replicas. WebSocket read/write buffers are tuned to about 6.5 KB per connection (defaults are about 137 KB). Presence and typing are ephemeral (memory, not persisted). |
 | Auth | Argon2id passwords. Opaque 256-bit session tokens stored hashed: HttpOnly Secure SameSite=Lax cookie for web, bearer token for mobile. CSRF covered by SameSite plus an Origin check on state-changing requests. OIDC SSO (Entra ID, Google, Okta, generic) with just-in-time accounts and a domain allow-list. TOTP and passkeys in P1. |
 | Authorization | Org roles map to capabilities (RBAC), plus resource checks (group membership/role, chat membership, secret-group visibility) in one `policy` module with exhaustive unit tests. Every admin/moderator action writes an append-only audit record. |
 | Jobs | Postgres-backed queue, in-process workers (link previews, thumbnails, notification fan-out, email, push, digests, retention) |
 | Search | Postgres FTS (weighted tsvector per document type, `websearch_to_tsquery`) plus pg_trgm for names and typeahead. Results are filtered by visibility in SQL, so search never leaks private content. |
-| Media | Upload → validate (size, magic bytes) → strip EXIF/GPS → store the original plus WebP thumbnails (pure-Rust image crates, no C dependencies). Served through session-checked or signed short-lived URLs. ffmpeg (video posters/transcode) arrives in P1. |
+| Media | Upload → validate (size, magic bytes) → strip EXIF/GPS → store the original plus WebP thumbnails (pure-Rust image crates, no C dependencies). Served through session-checked or signed short-lived URLs. ffmpeg (video posters/transcode) arrives in P1. S3-compatible storage is optional, but not MinIO, whose community edition is archived: use e.g. Garage, SeaweedFS or a cloud S3. ClamAV scanning is optional and off by default, since it needs 3–4 GiB of RAM. |
 | Link previews | Server-side fetch with SSRF protection: resolve DNS, block private/loopback/link-local ranges, limit size and time, no redirects to private ranges |
-| Notifications | In-app (realtime); push straight to APNs (token-based JWT) and FCM HTTP v1, using credentials the org configures; email over SMTP (lettre) |
+| Notifications | In-app (realtime); push straight to APNs (token-based JWT) and FCM HTTP v1. Each organisation builds and signs its own app, so its server holds its own APNs/FCM credentials and no relay is needed. A relay mode would only be added if one shared store app ever served many servers. Email over SMTP (lettre). |
 | Observability | `tracing` JSON logs; `/api/health` (liveness + version + git SHA); `/api/ready` (DB check); Prometheus `/metrics` (off by default, or behind a token) |
 | Config | Environment variables (`BEACON_*`) with optional file; secrets via env or `*_FILE` paths |
 | Workspace | `crates/server` (binary: HTTP, WebSocket, wiring), `crates/domain` (entities, services, policy), `crates/db` (SQLx queries, migrations), `crates/content` (Beacon Markdown parser, shared fixtures with TypeScript) |
