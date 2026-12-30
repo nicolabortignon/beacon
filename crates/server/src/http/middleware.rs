@@ -1,0 +1,187 @@
+//! Middleware applied to every request, outermost first: request IDs, tracing, panic recovery,
+//! compression and a timeout.
+
+use std::any::Any;
+use std::time::Duration;
+
+use axum::Router;
+use axum::body::Body;
+use axum::extract::MatchedPath;
+use axum::http::{HeaderValue, Request, Response, StatusCode};
+use axum::response::IntoResponse;
+use tower::ServiceBuilder;
+use tower_http::catch_panic::CatchPanicLayer;
+use tower_http::compression::predicate::{DefaultPredicate, NotForContentType, Predicate};
+use tower_http::compression::{CompressionLayer, CompressionLevel};
+use tower_http::request_id::{
+    MakeRequestId, PropagateRequestIdLayer, RequestId, SetRequestIdLayer,
+};
+use tower_http::timeout::TimeoutLayer;
+use tower_http::trace::{OnResponse, TraceLayer};
+use tracing::Span;
+use uuid::Uuid;
+
+use super::problem::Problem;
+
+/// How long a handler may take to start its response. WebSocket upgrades answer at once, so
+/// long-lived sockets aren't affected.
+const REQUEST_TIMEOUT: Duration = Duration::from_secs(30);
+/// Cheap enough for on-the-fly compression; brotli's default level (11) is far too slow.
+const COMPRESSION_LEVEL: CompressionLevel = CompressionLevel::Precise(4);
+/// Longest request ID accepted from a client or reverse proxy.
+const MAX_REQUEST_ID_LEN: usize = 128;
+/// Probes log at debug level, so container health checks don't flood the logs.
+const PROBE_ROUTES: [&str; 2] = ["/api/health", "/api/ready"];
+
+/// Wraps every route of `router`, fallbacks included, in the middleware stack.
+pub(super) fn wrap<S: Clone + Send + Sync + 'static>(router: Router<S>) -> Router<S> {
+    router.layer(
+        ServiceBuilder::new()
+            .map_request(drop_unusable_request_id)
+            .layer(SetRequestIdLayer::x_request_id(MakeRequestUuidV7))
+            .layer(
+                TraceLayer::new_for_http()
+                    .make_span_with(request_span)
+                    .on_response(LogResponse),
+            )
+            .layer(PropagateRequestIdLayer::x_request_id())
+            .layer(CatchPanicLayer::custom(panic_response))
+            .layer(
+                CompressionLayer::new()
+                    .quality(COMPRESSION_LEVEL)
+                    // Fonts (woff2) are compressed already.
+                    .compress_when(
+                        DefaultPredicate::new().and(NotForContentType::const_new("font/")),
+                    ),
+            )
+            .layer(TimeoutLayer::with_status_code(
+                StatusCode::SERVICE_UNAVAILABLE,
+                REQUEST_TIMEOUT,
+            )),
+    )
+}
+
+/// Drops an `x-request-id` that is too long or contains spaces or control characters, so a
+/// fresh one is generated. Well-formed IDs from a reverse proxy are kept for log correlation.
+fn drop_unusable_request_id(mut request: Request<Body>) -> Request<Body> {
+    let usable = |id: &HeaderValue| {
+        (1..=MAX_REQUEST_ID_LEN).contains(&id.len())
+            && id.as_bytes().iter().all(u8::is_ascii_graphic)
+    };
+    if request
+        .headers()
+        .get("x-request-id")
+        .is_some_and(|id| !usable(id))
+    {
+        request.headers_mut().remove("x-request-id");
+    }
+    request
+}
+
+/// Request IDs are UUIDv7, like every other ID in Beacon: time-ordered and safe to expose.
+#[derive(Clone, Copy)]
+struct MakeRequestUuidV7;
+
+impl MakeRequestId for MakeRequestUuidV7 {
+    fn make_request_id<B>(&mut self, _request: &Request<B>) -> Option<RequestId> {
+        let id = Uuid::now_v7().hyphenated().to_string();
+        HeaderValue::from_str(&id).ok().map(RequestId::new)
+    }
+}
+
+/// The span for one request. It records the matched route template rather than the URI, whose
+/// IDs and query string may carry personal data or tokens. Requests without a route (the web
+/// app, unknown paths) record the path, still without the query string.
+fn request_span(request: &Request<Body>) -> Span {
+    let method = request.method();
+    let request_id = request
+        .headers()
+        .get("x-request-id")
+        .and_then(|id| id.to_str().ok())
+        .unwrap_or_default();
+    match request
+        .extensions()
+        .get::<MatchedPath>()
+        .map(MatchedPath::as_str)
+    {
+        Some(route) if PROBE_ROUTES.contains(&route) => {
+            tracing::debug_span!("request", %method, route, request_id)
+        }
+        Some(route) => tracing::info_span!("request", %method, route, request_id),
+        None => {
+            let path = request.uri().path();
+            tracing::info_span!("request", %method, path, request_id)
+        }
+    }
+}
+
+/// Logs each response with its status and latency, unless its request span is disabled (a
+/// probe, below the configured log level).
+#[derive(Clone, Copy)]
+struct LogResponse;
+
+impl<B> OnResponse<B> for LogResponse {
+    fn on_response(self, response: &Response<B>, latency: Duration, span: &Span) {
+        if span.is_disabled() {
+            return;
+        }
+        tracing::info!(
+            status = response.status().as_u16(),
+            latency_ms = latency.as_secs_f64() * 1000.0,
+            "request finished"
+        );
+    }
+}
+
+/// A handler panicked: log it and answer 500 rather than dropping the connection.
+fn panic_response(panic: Box<dyn Any + Send + 'static>) -> Response<Body> {
+    let message = panic
+        .downcast_ref::<&str>()
+        .copied()
+        .or_else(|| panic.downcast_ref::<String>().map(String::as_str))
+        .unwrap_or("(no message)");
+    tracing::error!(panic = message, "request handler panicked");
+    Problem::from_status(StatusCode::INTERNAL_SERVER_ERROR).into_response()
+}
+
+#[cfg(test)]
+mod tests {
+    use axum::http::header;
+    use axum::routing::get;
+    use tower::ServiceExt;
+
+    use super::*;
+
+    async fn get_from(router: Router, uri: &str) -> axum::response::Response {
+        router
+            .oneshot(Request::get(uri).body(Body::empty()).unwrap())
+            .await
+            .unwrap()
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn slow_requests_time_out_with_503() {
+        let router = wrap(Router::new().route(
+            "/slow",
+            get(|| async { tokio::time::sleep(Duration::from_secs(3600)).await }),
+        ));
+
+        let response = get_from(router, "/slow").await;
+
+        assert_eq!(response.status(), StatusCode::SERVICE_UNAVAILABLE);
+    }
+
+    #[tokio::test]
+    async fn panics_become_500_problems() {
+        let router = wrap(Router::new().route("/panic", get(|| async { panic!("a handler bug") })));
+
+        let response = get_from(router, "/panic").await;
+
+        assert_eq!(response.status(), StatusCode::INTERNAL_SERVER_ERROR);
+        assert_eq!(
+            response.headers()[header::CONTENT_TYPE],
+            "application/problem+json"
+        );
+        assert!(response.headers().contains_key("x-request-id"));
+    }
+}

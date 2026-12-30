@@ -1,6 +1,7 @@
 //! HTTP routing: the JSON API under `/api`, the web app for every other path.
 
 mod health;
+mod middleware;
 mod problem;
 mod static_files;
 
@@ -26,12 +27,12 @@ pub fn app(state: AppState) -> Router {
         .fallback(problem::not_found)
         .method_not_allowed_fallback(problem::method_not_allowed);
 
-    Router::new()
+    let router = Router::new()
         .nest(API_PREFIX, api)
         // The nested fallback covers `/api` and `/api/<anything>` but not `/api/` itself.
         .route("/api/", any(problem::not_found))
-        .merge(static_files::routes(state.web_dir()))
-        .with_state(state)
+        .merge(static_files::routes(state.web_dir()));
+    middleware::wrap(router).with_state(state)
 }
 
 /// The API endpoints described in the OpenAPI document, relative to [`API_PREFIX`]. Routes and

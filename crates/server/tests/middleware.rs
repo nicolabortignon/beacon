@@ -1,0 +1,87 @@
+//! Middleware on every response: request IDs and compression.
+
+mod common;
+
+use axum::body::Body;
+use axum::http::{Request, StatusCode, header};
+use axum::response::Response;
+use beacon_server::{AppState, app, openapi};
+use common::{body_bytes, get, send};
+use uuid::Uuid;
+
+const REQUEST_ID: &str = "x-request-id";
+
+fn request_id(response: &Response) -> &str {
+    response
+        .headers()
+        .get(REQUEST_ID)
+        .expect("the response has an x-request-id")
+        .to_str()
+        .unwrap()
+}
+
+fn get_with_header(uri: &str, name: &str, value: &str) -> Request<Body> {
+    Request::get(uri)
+        .header(name, value)
+        .body(Body::empty())
+        .unwrap()
+}
+
+#[tokio::test]
+async fn every_response_carries_a_uuid_v7_request_id() {
+    for uri in ["/api/health", "/api/nope", "/"] {
+        let response = get(app(AppState::for_tests()), uri).await;
+
+        let id = Uuid::parse_str(request_id(&response)).unwrap();
+        assert_eq!(id.get_version_num(), 7, "{uri}");
+    }
+}
+
+#[tokio::test]
+async fn a_request_id_from_a_proxy_is_kept() {
+    let request = get_with_header("/api/health", REQUEST_ID, "edge-7f3a91");
+
+    let response = send(app(AppState::for_tests()), request).await;
+
+    assert_eq!(request_id(&response), "edge-7f3a91");
+}
+
+#[tokio::test]
+async fn an_unusable_request_id_is_replaced() {
+    for unusable in ["x".repeat(200), "two words".to_owned()] {
+        let request = get_with_header("/api/health", REQUEST_ID, &unusable);
+
+        let response = send(app(AppState::for_tests()), request).await;
+
+        let id = request_id(&response);
+        assert_ne!(id, unusable);
+        assert_eq!(Uuid::parse_str(id).unwrap().get_version_num(), 7);
+    }
+}
+
+#[tokio::test]
+async fn responses_are_compressed_for_clients_that_accept_it() {
+    for encoding in ["gzip", "br"] {
+        let request = get_with_header("/api/v1/openapi.json", "accept-encoding", encoding);
+
+        let response = send(app(AppState::for_tests()), request).await;
+
+        assert_eq!(response.status(), StatusCode::OK);
+        assert_eq!(response.headers()[header::CONTENT_ENCODING], encoding);
+        assert!(body_bytes(response).await.len() < openapi::to_json().len());
+    }
+}
+
+#[tokio::test]
+async fn fonts_are_not_compressed_again() {
+    let web_app = tempfile::tempdir().unwrap();
+    std::fs::write(web_app.path().join("index.html"), "<!doctype html>").unwrap();
+    std::fs::create_dir(web_app.path().join("fonts")).unwrap();
+    std::fs::write(web_app.path().join("fonts/Font.woff2"), [b'w'; 4096]).unwrap();
+    let request = get_with_header("/fonts/Font.woff2", "accept-encoding", "gzip, br");
+
+    let response = send(app(AppState::new("test", web_app.path())), request).await;
+
+    assert_eq!(response.status(), StatusCode::OK);
+    assert_eq!(response.headers().get(header::CONTENT_ENCODING), None);
+}
