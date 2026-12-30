@@ -1,0 +1,67 @@
+import { describe, expect, it } from 'vitest';
+import { normalizeServerUrl } from './serverUrl';
+
+const accepts = (input: string, url: string) => expect(normalizeServerUrl(input)).toEqual({ ok: true, url });
+
+describe('normalizeServerUrl', () => {
+  it('adds https:// when no scheme is given', () => {
+    accepts('beacon.example.com', 'https://beacon.example.com');
+  });
+
+  it('trims surrounding whitespace', () => {
+    accepts('  beacon.example.com \n', 'https://beacon.example.com');
+  });
+
+  it('keeps an explicit http:// or https://', () => {
+    accepts('http://beacon.local', 'http://beacon.local');
+    accepts('https://beacon.example.com', 'https://beacon.example.com');
+  });
+
+  it('lower-cases the scheme and host', () => {
+    accepts('HTTPS://Beacon.Example.COM', 'https://beacon.example.com');
+  });
+
+  it('strips trailing slashes, paths, query strings and fragments', () => {
+    accepts('https://beacon.example.com///', 'https://beacon.example.com');
+    accepts('beacon.example.com/groups/42?tab=posts#top', 'https://beacon.example.com');
+  });
+
+  it('supports IP addresses with ports', () => {
+    accepts('192.168.1.103:8100', 'https://192.168.1.103:8100');
+    accepts('http://192.168.1.103:8100/', 'http://192.168.1.103:8100');
+    accepts('localhost:8080', 'https://localhost:8080');
+    accepts('[::1]:8080', 'https://[::1]:8080');
+  });
+
+  it('drops default ports and credentials', () => {
+    accepts('https://beacon.example.com:443', 'https://beacon.example.com');
+    accepts('http://beacon.local:80/', 'http://beacon.local');
+    accepts('https://someone:secret@beacon.example.com', 'https://beacon.example.com');
+  });
+
+  it('rejects empty input', () => {
+    expect(normalizeServerUrl('')).toEqual({ ok: false, error: { kind: 'empty' } });
+    expect(normalizeServerUrl('   ')).toEqual({ ok: false, error: { kind: 'empty' } });
+  });
+
+  it('rejects schemes other than http and https', () => {
+    expect(normalizeServerUrl('ftp://beacon.example.com')).toEqual({
+      ok: false,
+      error: { kind: 'unsupported-scheme', scheme: 'ftp' },
+    });
+    expect(normalizeServerUrl('mailto:someone@example.com')).toEqual({
+      ok: false,
+      error: { kind: 'unsupported-scheme', scheme: 'mailto' },
+    });
+    expect(normalizeServerUrl('javascript:alert(1)')).toEqual({
+      ok: false,
+      error: { kind: 'unsupported-scheme', scheme: 'javascript' },
+    });
+  });
+
+  it('rejects input that is not a server address', () => {
+    for (const input of ['https://', 'http://', 'beacon example.com', '192.168.1.103:99999', '/groups', 'https:///groups', '[::1']) {
+      expect(normalizeServerUrl(input), input).toEqual({ ok: false, error: { kind: 'invalid' } });
+    }
+  });
+});
