@@ -1,12 +1,12 @@
 import '@react-spectrum/s2/page.css';
 import './styles/global.css';
-import {QueryClient} from '@tanstack/react-query';
 import {RouterProvider} from '@tanstack/react-router';
 import {StrictMode} from 'react';
 import {createRoot} from 'react-dom/client';
+import {createQueryClient} from './lib/queryClient';
 import {createAppRouter} from './router';
 
-const queryClient = new QueryClient();
+const queryClient = createQueryClient();
 const router = createAppRouter({queryClient});
 
 const container = document.getElementById('root');

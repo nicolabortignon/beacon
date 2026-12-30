@@ -1,7 +1,8 @@
 import type {Health} from '@beacon/api';
-import {QueryClient, QueryClientProvider} from '@tanstack/react-query';
+import {QueryClientProvider} from '@tanstack/react-query';
 import {render, screen, waitFor} from '@testing-library/react';
 import {describe, expect, it, vi} from 'vitest';
+import {createQueryClient} from '../lib/queryClient';
 import {healthQueryKey} from '../lib/useHealth';
 import {VersionFooter} from './VersionFooter';
 
@@ -14,7 +15,7 @@ const health: Health = {
 };
 
 function renderFooter() {
-  const queryClient = new QueryClient({defaultOptions: {queries: {retry: false}}});
+  const queryClient = createQueryClient({maxRetries: 0});
   const result = render(
     <QueryClientProvider client={queryClient}>
       <VersionFooter />

@@ -1,4 +1,4 @@
-import type {Health} from '@beacon/api';
+import {ApiError, type Health} from '@beacon/api';
 import {useQuery} from '@tanstack/react-query';
 import {api} from './api';
 
@@ -9,8 +9,8 @@ export function useHealth() {
   return useQuery({
     queryKey: healthQueryKey,
     queryFn: async ({signal}): Promise<Health> => {
-      const {data, response} = await api.GET('/api/health', {signal});
-      if (!data) throw new Error(`GET /api/health answered HTTP ${response.status}`);
+      const {data, error, response} = await api.GET('/api/health', {signal});
+      if (!data) throw new ApiError(response.status, error);
       return data;
     },
     // The version only changes with a deploy, so there's no need to ask often.

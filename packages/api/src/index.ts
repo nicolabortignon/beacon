@@ -8,6 +8,20 @@ export type Health = paths['/api/health']['get']['responses'][200]['content']['a
 
 export type ApiClient = Client<paths>;
 
+/** A response from the Beacon API with an error status (4xx or 5xx). */
+export class ApiError extends Error {
+  override readonly name = 'ApiError';
+  readonly status: number;
+  /** The parsed error body, if the server sent one. */
+  readonly body: unknown;
+
+  constructor(status: number, body?: unknown) {
+    super(`The Beacon API answered HTTP ${status}`);
+    this.status = status;
+    this.body = body;
+  }
+}
+
 export interface ApiClientOptions {
   /**
    * Origin of the Beacon server, e.g. `https://beacon.example.com`. API paths already start with
