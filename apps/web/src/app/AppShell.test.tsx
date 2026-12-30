@@ -76,6 +76,19 @@ describe('AppShell', () => {
     expect(await screen.findByRole('menuitem', {name: 'Sign out'})).toBeDefined();
   });
 
+  it('signs out from the account menu and lands on the sign-in page', async () => {
+    const {user, api, router} = renderApp('/groups');
+
+    await user.click(await screen.findByRole('button', {name: 'Account'}));
+    await user.click(await screen.findByRole('menuitem', {name: 'Sign out'}));
+
+    expect(await screen.findByRole('heading', {level: 1, name: 'Sign in'})).toBeDefined();
+    expect(router.state.location.pathname).toBe('/sign-in');
+    const [logout] = api.calls('POST /api/v1/auth/logout');
+    expect(logout?.headers.get('X-Beacon-Client')).toBe('web');
+    expect(await screen.findByText('You’ve signed out.')).toBeDefined();
+  });
+
   it("speaks British English whatever the browser's language", async () => {
     const browserLanguage = vi.spyOn(navigator, 'language', 'get').mockReturnValue('it-IT');
     try {

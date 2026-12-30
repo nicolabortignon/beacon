@@ -12,7 +12,8 @@ import {
   SideNavItem,
   SideNavItemContent,
   SideNavItemLink,
-  Text
+  Text,
+  ToastContainer
 } from '@react-spectrum/s2';
 import ChatIcon from '@react-spectrum/s2/icons/Chat';
 import HomeIcon from '@react-spectrum/s2/icons/Home';
@@ -30,6 +31,7 @@ import {
 } from '@tanstack/react-router';
 import {useEffect, useState} from 'react';
 import {RouterProvider} from 'react-aria-components';
+import {useSignOut} from '../lib/useSignOut';
 import {PAGE_HEADING_ID} from './PageHeading';
 import {VersionFooter} from './VersionFooter';
 
@@ -81,6 +83,7 @@ export function AppRoot() {
       useHref={to => router.buildLocation({to}).href}>
       <Provider locale="en-GB">
         <Outlet />
+        <ToastContainer placement="bottom" />
       </Provider>
     </RouterProvider>
   );
@@ -254,15 +257,20 @@ function NavigationOverlay({pathname, selectedRoute}: {pathname: string; selecte
   );
 }
 
+/** The signed-in person's menu. */
 function AccountMenu() {
+  const signOut = useSignOut();
   return (
     <MenuTrigger align="end">
       <ActionButton isQuiet aria-label="Account" styles={style({marginStart: 'auto'})}>
-        {/* No signed-in person yet, so S2's empty avatar stands in for their photo. */}
+        {/* Beacon has no profile photos yet, so S2's empty avatar stands in for one. */}
         <Avatar alt="" />
       </ActionButton>
-      <Menu>
-        <MenuItem href="/sign-in">Sign out</MenuItem>
+      <Menu
+        onAction={key => {
+          if (key === 'sign-out') signOut.mutate();
+        }}>
+        <MenuItem id="sign-out">Sign out</MenuItem>
       </Menu>
     </MenuTrigger>
   );

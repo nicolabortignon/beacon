@@ -1,0 +1,56 @@
+import {screen} from '@testing-library/react';
+import {describe, expect, it, vi} from 'vitest';
+import {problem} from './test/mockApi';
+import {renderApp} from './test/renderApp';
+
+describe('route guards', () => {
+  it('send every page to setup until the organisation exists', async () => {
+    const {router} = renderApp('/people', {needsSetup: true, user: null});
+
+    expect(await screen.findByRole('heading', {level: 1, name: 'Set up Beacon'})).toBeDefined();
+    expect(router.state.location.pathname).toBe('/setup');
+  });
+
+  it('send the sign-in page to setup too', async () => {
+    const {router} = renderApp('/sign-in', {needsSetup: true, user: null});
+
+    await screen.findByRole('heading', {name: 'Set up Beacon'});
+    expect(router.state.location.pathname).toBe('/setup');
+  });
+
+  it('send signed-out visitors to sign in, remembering where they were going', async () => {
+    const {router} = renderApp('/people?q=maya', {user: null});
+
+    expect(await screen.findByRole('heading', {level: 1, name: 'Sign in'})).toBeDefined();
+    expect(router.state.location.pathname).toBe('/sign-in');
+    expect(router.state.location.search).toEqual({redirect: '/people?q=maya'});
+  });
+
+  it('close setup once it is done', async () => {
+    const {router} = renderApp('/setup', {user: null});
+
+    await screen.findByRole('heading', {name: 'Sign in'});
+    expect(router.state.location.pathname).toBe('/sign-in');
+  });
+
+  it('leave invite links open to visitors', async () => {
+    const {router} = renderApp('/invite/abc', {
+      user: null,
+      routes: {'GET /api/v1/invites/:token/preview': () => problem(404, 'invite_invalid')}
+    });
+
+    expect(
+      await screen.findByRole('heading', {name: 'This invite link doesn’t work'})
+    ).toBeDefined();
+    expect(router.state.location.pathname).toBe('/invite/abc');
+  });
+
+  it('show the error page when the server cannot say whether setup is done', async () => {
+    vi.spyOn(console, 'error').mockImplementation(() => {});
+    renderApp('/', {
+      routes: {'GET /api/v1/setup': () => new Response('Service unavailable', {status: 503})}
+    });
+
+    expect(await screen.findByRole('heading', {name: 'Something went wrong'})).toBeDefined();
+  });
+});
