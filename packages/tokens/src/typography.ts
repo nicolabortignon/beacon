@@ -11,7 +11,9 @@ import { fontSize, fontWeight, lineHeight, lineHeightMultiplier } from './genera
 
 export type TypeScale = 'desktop' | 'mobile';
 export type FontRole = 'sans' | 'mono';
-export type TypeWeight = 400 | 500 | 700 | 800;
+/** The weights the type ramp and components use; native apps bundle one font file per weight. */
+export const TYPE_WEIGHTS = [400, 500, 700, 800] as const;
+export type TypeWeight = (typeof TYPE_WEIGHTS)[number];
 type FontSizeStep = keyof typeof fontSize.desktop;
 
 export interface TypeStyle {

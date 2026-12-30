@@ -18,6 +18,7 @@ export {
 } from './generated/spectrum';
 
 export {
+  TYPE_WEIGHTS,
   fontFamilies,
   typeRamp,
   typeRules,
