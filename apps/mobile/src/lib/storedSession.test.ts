@@ -3,6 +3,7 @@ import {
   SERVER_URL_KEY,
   SESSION_TOKEN_KEY,
   clearSecretsAfterReinstall,
+  clearSessionToken,
   createSerialQueue,
   loadStoredSession,
   saveSessionToken,
@@ -124,6 +125,29 @@ describe('saveSessionToken', () => {
     const { store, items } = memoryStore();
     await saveSessionToken(store, memoryMarker(false, { failCreate: true }).marker, SERVER, 'tok');
     expect(items.has(SESSION_TOKEN_KEY)).toBe(true);
+  });
+});
+
+describe('clearSessionToken', () => {
+  it('deletes the token', async () => {
+    const { store, items } = keychainWithSession();
+    expect(await clearSessionToken(store)).toBe('deleted');
+    expect(items.has(SESSION_TOKEN_KEY)).toBe(false);
+  });
+
+  it('overwrites the token when the Keychain refuses to delete it, so the next launch cannot revive the session', async () => {
+    const { store } = memoryStore({ [SERVER_URL_KEY]: SERVER, [SESSION_TOKEN_KEY]: serializeSessionToken(SERVER, 'ended') }, true);
+    expect(await clearSessionToken(store)).toBe('overwritten');
+    expect(await loadStoredSession(store, memoryMarker(true).marker)).toEqual({ serverUrl: SERVER, token: null });
+  });
+
+  it('reports when the token can be neither deleted nor overwritten', async () => {
+    const stuck: KeyValueStore = {
+      getItem: async () => null,
+      setItem: async () => Promise.reject(new Error('keychain unavailable')),
+      deleteItem: async () => Promise.reject(new Error('keychain unavailable')),
+    };
+    expect(await clearSessionToken(stuck)).toBe('failed');
   });
 });
 

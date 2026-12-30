@@ -86,6 +86,29 @@ export async function saveSessionToken(store: KeyValueStore, marker: InstallMark
   await store.setItem(SESSION_TOKEN_KEY, serializeSessionToken(server, token));
 }
 
+/** Written over the token when the Keychain won't delete it. `tokenForServer` never accepts it. */
+export const SIGNED_OUT_TOMBSTONE = JSON.stringify({ v: 1, signedOut: true });
+
+/**
+ * Removes the stored token after a sign-out or a rejected token. If the Keychain refuses to delete
+ * it, the token is overwritten with a tombstone instead: the next launch reads the token, so leaving
+ * it would bring back a session the person ended (and, offline, the server never heard about).
+ */
+export async function clearSessionToken(store: KeyValueStore): Promise<'deleted' | 'overwritten' | 'failed'> {
+  try {
+    await store.deleteItem(SESSION_TOKEN_KEY);
+    return 'deleted';
+  } catch {
+    // Fall back to overwriting it.
+  }
+  try {
+    await store.setItem(SESSION_TOKEN_KEY, SIGNED_OUT_TOMBSTONE);
+    return 'overwritten';
+  } catch {
+    return 'failed';
+  }
+}
+
 export function serializeSessionToken(server: string, token: string): string {
   return JSON.stringify({ v: 1, server, token });
 }

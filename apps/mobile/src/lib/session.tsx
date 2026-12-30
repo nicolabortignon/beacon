@@ -12,7 +12,7 @@ import { installMarker } from './installMarker';
 import { secureStore } from './secureStore';
 import { actionForCheck, checkSession, isForegroundTransition } from './sessionCheck';
 import { initialSessionState, sessionReducer, type ServerConnection, type SessionCheck } from './sessionState';
-import { SERVER_URL_KEY, SESSION_TOKEN_KEY, createSerialQueue, loadStoredSession, saveSessionToken } from './storedSession';
+import { SERVER_URL_KEY, clearSessionToken, createSerialQueue, loadStoredSession, saveSessionToken } from './storedSession';
 
 export type { ServerConnection } from './sessionState';
 
@@ -66,13 +66,10 @@ export function SessionProvider({ children }: { children: ReactNode }) {
   }, []);
 
   // A signed-out app keeps no token: this covers signing out, a rejected token and a new server.
+  // If the Keychain won't delete it, it's overwritten so the next launch can't sign back in.
   const signedOut = ready && auth.status === 'signed-out';
   useEffect(() => {
-    if (!signedOut) return;
-    enqueue(() => secureStore.deleteItem(SESSION_TOKEN_KEY)).catch(() => {
-      // Left behind, the token is ignored: it's only read at launch, and the server has revoked it
-      // or will reject it.
-    });
+    if (signedOut) enqueue(() => clearSessionToken(secureStore));
   }, [signedOut]);
 
   const api = useMemo(
