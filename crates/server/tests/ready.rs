@@ -5,6 +5,8 @@
 
 mod common;
 
+use std::sync::Arc;
+use std::sync::atomic::{AtomicUsize, Ordering};
 use std::time::{Duration, Instant};
 
 use axum::http::{StatusCode, header};
@@ -12,6 +14,7 @@ use beacon_server::{AppState, app, db};
 use common::{body_json, get};
 use serde_json::json;
 use sqlx::postgres::PgPoolOptions;
+use tokio::net::TcpListener;
 
 /// A port on which nothing listens, so connections are refused.
 const UNREACHABLE_DATABASE_URL: &str = "postgres://beacon:beacon@127.0.0.1:1/beacon";
@@ -55,14 +58,50 @@ async fn not_ready_when_the_database_stops_answering() {
 }
 
 #[tokio::test]
-async fn connect_loop_keeps_retrying_an_unreachable_database() {
+async fn a_refused_connection_fails_at_once_naming_the_server() {
+    let port = {
+        let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        listener.local_addr().unwrap().port()
+    }; // closed again, so connections are refused
+    let url = format!("postgres://beacon:s3cret@127.0.0.1:{port}/beacon_db");
+
+    let attempt = tokio::time::timeout(Duration::from_secs(2), db::connect_and_migrate(&url))
+        .await
+        .expect("a refused connection is reported at once");
+
+    let message = attempt.unwrap_err().to_string();
+    assert!(message.contains(&format!("127.0.0.1:{port}")), "{message}");
+    assert!(message.contains("beacon_db"), "{message}");
+    assert!(!message.contains("s3cret"), "{message}");
+}
+
+#[tokio::test]
+async fn connect_loop_retries_promptly_after_immediate_failures() {
+    // A "server" that accepts connections and drops them at once: every attempt fails
+    // immediately, so only the loop's backoff (0.5 s, 1 s, …) spaces them out.
+    let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let url = format!(
+        "postgres://beacon:beacon@{}/beacon",
+        listener.local_addr().unwrap()
+    );
+    let accepted = Arc::new(AtomicUsize::new(0));
+    let counter = accepted.clone();
+    tokio::spawn(async move {
+        while let Ok((connection, _)) = listener.accept().await {
+            counter.fetch_add(1, Ordering::SeqCst);
+            drop(connection);
+        }
+    });
     let state = AppState::for_tests();
-    let options = db::connect_options(UNREACHABLE_DATABASE_URL).unwrap();
 
-    let task = db::spawn_connect_loop(state.clone(), options);
-    tokio::time::sleep(Duration::from_millis(300)).await;
+    let task = db::spawn_connect_loop(state.clone(), db::connect_options(&url).unwrap());
+    tokio::time::sleep(Duration::from_secs(2)).await;
 
-    assert!(!task.is_finished(), "the loop gave up");
+    let attempts = accepted.load(Ordering::SeqCst);
+    assert!(
+        attempts >= 2,
+        "{attempts} connection attempt(s) in 2 seconds"
+    );
     assert_not_ready(state).await;
     task.abort();
 }

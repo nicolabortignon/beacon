@@ -2,9 +2,9 @@
 
 use std::time::Duration;
 
-use sqlx::PgPool;
 use sqlx::migrate::{MigrateError, Migrator};
 use sqlx::postgres::{PgConnectOptions, PgPoolOptions};
+use sqlx::{Connection, PgConnection, PgPool};
 use tokio::task::JoinHandle;
 
 use crate::AppState;
@@ -18,13 +18,15 @@ const READY_TIMEOUT: Duration = Duration::from_secs(2);
 const FIRST_RETRY_DELAY: Duration = Duration::from_millis(500);
 const MAX_RETRY_DELAY: Duration = Duration::from_secs(30);
 
-/// Why the database couldn't be used.
+/// Why the database couldn't be used. Messages name the server and database, never the password.
 #[derive(Debug, thiserror::Error)]
 pub enum DbError {
     #[error("BEACON_DATABASE_URL isn't a valid Postgres URL: {0}")]
     InvalidUrl(sqlx::Error),
-    #[error("can't connect to the database: {0}")]
-    Connect(sqlx::Error),
+    #[error("can't connect to {server}: {error}")]
+    Connect { server: String, error: sqlx::Error },
+    #[error("can't connect to {server}: no answer within {} s", ACQUIRE_TIMEOUT.as_secs())]
+    ConnectTimeout { server: String },
     #[error("can't apply the database migrations: {0}")]
     Migrate(MigrateError),
 }
@@ -41,17 +43,39 @@ pub async fn connect_and_migrate(url: &str) -> Result<PgPool, DbError> {
 }
 
 async fn connect_and_migrate_with(options: PgConnectOptions) -> Result<PgPool, DbError> {
+    let server = describe(&options);
+    // Check with one direct connection first: a pool retries refused connections until its
+    // acquire timeout, then reports only "pool timed out", hiding the cause and delaying the
+    // next attempt.
+    let connecting = PgConnection::connect_with(&options);
+    match tokio::time::timeout(ACQUIRE_TIMEOUT, connecting).await {
+        Ok(Ok(connection)) => {
+            // Ignored: the server answered, which is all this connection was for.
+            let _ = connection.close().await;
+        }
+        Ok(Err(error)) => return Err(DbError::Connect { server, error }),
+        Err(_) => return Err(DbError::ConnectTimeout { server }),
+    }
+
     let pool = PgPoolOptions::new()
         .max_connections(MAX_CONNECTIONS)
         .acquire_timeout(ACQUIRE_TIMEOUT)
-        .connect_with(options)
-        .await
-        .map_err(DbError::Connect)?;
+        .connect_lazy_with(options);
     if let Err(error) = MIGRATOR.run(&pool).await {
         pool.close().await;
         return Err(DbError::Migrate(error));
     }
     Ok(pool)
+}
+
+/// `database beacon on localhost:5432`: where to look, without credentials.
+fn describe(options: &PgConnectOptions) -> String {
+    format!(
+        "database {} on {}:{}",
+        options.get_database().unwrap_or("(default)"),
+        options.get_host(),
+        options.get_port()
+    )
 }
 
 /// Connects and migrates in the background, retrying with exponential backoff (at most 30 s
