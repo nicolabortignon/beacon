@@ -19,8 +19,8 @@ export const INVALID_CREDENTIALS_MESSAGE = 'Your email address or password is in
  * Secure when BEACON_PUBLIC_URL is https, and browsers drop Secure cookies over plain HTTP.
  */
 export const COOKIE_DROPPED_MESSAGE =
-  'Your browser didn’t keep the sign-in. If you’re using http://, ask your admin to check ' +
-  'BEACON_PUBLIC_URL.';
+  'Your browser didn’t keep the sign-in. If this address starts with http: rather than https:, ' +
+  'ask your admin to check BEACON_PUBLIC_URL.';
 
 function signInErrorMessage(error: unknown): string {
   const problem = problemOf(error);

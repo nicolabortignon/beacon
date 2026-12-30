@@ -108,8 +108,8 @@ describe('sign-in page', () => {
     await user.click(screen.getByRole('button', {name: 'Sign in'}));
 
     expect((await screen.findByRole('alert')).textContent).toContain(
-      'Your browser didn’t keep the sign-in. If you’re using http://, ask your admin to check ' +
-        'BEACON_PUBLIC_URL.'
+      'Your browser didn’t keep the sign-in. If this address starts with http: rather than ' +
+        'https:, ask your admin to check BEACON_PUBLIC_URL.'
     );
     expect(router.state.location.pathname).toBe('/sign-in');
   });
