@@ -8,6 +8,7 @@ use axum::Router;
 use axum::body::Body;
 use axum::extract::MatchedPath;
 use axum::http::{HeaderValue, Request, Response, StatusCode};
+use axum::middleware::{self, Next};
 use axum::response::IntoResponse;
 use tower::ServiceBuilder;
 use tower_http::catch_panic::CatchPanicLayer;
@@ -16,7 +17,6 @@ use tower_http::compression::{CompressionLayer, CompressionLevel};
 use tower_http::request_id::{
     MakeRequestId, PropagateRequestIdLayer, RequestId, SetRequestIdLayer,
 };
-use tower_http::timeout::TimeoutLayer;
 use tower_http::trace::{OnResponse, TraceLayer};
 use tracing::Span;
 use uuid::Uuid;
@@ -57,11 +57,30 @@ pub(super) fn wrap<S: Clone + Send + Sync + 'static>(router: Router<S>) -> Route
                         DefaultPredicate::new().and(NotForContentType::const_new("font/")),
                     ),
             )
-            .layer(TimeoutLayer::with_status_code(
-                StatusCode::SERVICE_UNAVAILABLE,
-                REQUEST_TIMEOUT,
-            )),
+            .layer(middleware::from_fn(time_out_slow_requests)),
     )
+}
+
+/// Answers 503 when a handler takes longer than [`REQUEST_TIMEOUT`] to start its response: a
+/// problem under `/api`, plain text elsewhere.
+async fn time_out_slow_requests(request: Request<Body>, next: Next) -> Response<Body> {
+    let path = request.uri().path();
+    let api = path == "/api" || path.starts_with("/api/");
+    match tokio::time::timeout(REQUEST_TIMEOUT, next.run(request)).await {
+        Ok(response) => response,
+        Err(_) if api => Problem::from_status(StatusCode::SERVICE_UNAVAILABLE)
+            .with_title("Request timed out")
+            .with_detail(format!(
+                "The server didn't respond within {} seconds. Try again.",
+                REQUEST_TIMEOUT.as_secs()
+            ))
+            .into_response(),
+        Err(_) => (
+            StatusCode::SERVICE_UNAVAILABLE,
+            "The request timed out. Try again.\n",
+        )
+            .into_response(),
+    }
 }
 
 /// Drops an `x-request-id` that is too long or contains spaces or control characters, so a
@@ -201,14 +220,36 @@ mod tests {
 
     #[tokio::test(start_paused = true)]
     async fn slow_requests_time_out_with_503() {
-        let router = wrap(Router::new().route(
-            "/slow",
-            get(|| async { tokio::time::sleep(Duration::from_secs(3600)).await }),
-        ));
+        let slow = get(|| async { tokio::time::sleep(Duration::from_secs(3600)).await });
+        let router = wrap(
+            Router::new()
+                .route("/api/slow", slow.clone())
+                .route("/slow", slow),
+        );
 
-        let response = get_from(router, "/slow").await;
+        let api = get_from(router.clone(), "/api/slow").await;
+        let page = get_from(router, "/slow").await;
 
-        assert_eq!(response.status(), StatusCode::SERVICE_UNAVAILABLE);
+        assert_eq!(api.status(), StatusCode::SERVICE_UNAVAILABLE);
+        assert_eq!(
+            api.headers()[header::CONTENT_TYPE],
+            "application/problem+json"
+        );
+        let problem: serde_json::Value = serde_json::from_slice(
+            &axum::body::to_bytes(api.into_body(), usize::MAX)
+                .await
+                .unwrap(),
+        )
+        .unwrap();
+        assert_eq!(problem["status"], 503);
+        assert_eq!(problem["title"], "Request timed out");
+        assert_eq!(page.status(), StatusCode::SERVICE_UNAVAILABLE);
+        assert!(
+            page.headers()[header::CONTENT_TYPE]
+                .to_str()
+                .unwrap()
+                .starts_with("text/plain")
+        );
     }
 
     #[tokio::test]

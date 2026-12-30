@@ -31,6 +31,12 @@ impl Problem {
         }
     }
 
+    /// Replaces the status phrase with a clearer summary of the kind of problem.
+    pub fn with_title(mut self, title: &'static str) -> Self {
+        self.title = title;
+        self
+    }
+
     /// Adds a human-readable explanation of this occurrence.
     pub fn with_detail(mut self, detail: impl Into<String>) -> Self {
         self.detail = Some(detail.into());

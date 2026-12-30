@@ -23,7 +23,7 @@ time = { version = "0.3.55", features = ["formatting", "parsing"] }
 tokio = { version = "1.55.1", features = ["full"] }
 tower = { version = "0.5.3", features = ["util"] }
 # Pure-Rust codecs only (gzip, brotli): zstd would pull in C code.
-tower-http = { version = "0.7.1", features = ["catch-panic", "compression-br", "compression-gzip", "fs", "request-id", "set-header", "timeout", "trace"] }
+tower-http = { version = "0.7.1", features = ["catch-panic", "compression-br", "compression-gzip", "fs", "request-id", "set-header", "trace"] }
 tracing = "0.1.45"
 tracing-subscriber = { version = "0.3.24", features = ["env-filter", "json"] }
 utoipa = "6.0.0"
