@@ -8,6 +8,18 @@ function stubFetch(response: () => Response) {
   return fetch;
 }
 
+/** The ApiProblemError that `promise` rejects with. */
+async function rejection(promise: Promise<unknown>): Promise<ApiProblemError> {
+  const error: unknown = await promise.then(
+    () => undefined,
+    (reason: unknown) => reason
+  );
+  if (!(error instanceof ApiProblemError)) {
+    throw new Error(`Expected an ApiProblemError, got ${String(error)}`);
+  }
+  return error;
+}
+
 function problem(status: number, body: object, headers: Record<string, string> = {}) {
   return new Response(JSON.stringify({type: 'about:blank', title: 'Error', status, ...body}), {
     status,
@@ -85,9 +97,8 @@ describe('apiFetch', () => {
       })
     );
 
-    const error = await apiFetch('/users/me', {method: 'PATCH', body: {}}).catch(e => e);
+    const error = await rejection(apiFetch('/users/me', {method: 'PATCH', body: {}}));
 
-    expect(error).toBeInstanceOf(ApiProblemError);
     expect(error).toBeInstanceOf(ApiError);
     expect(error.status).toBe(422);
     expect(error.code).toBe('validation_failed');
@@ -101,7 +112,7 @@ describe('apiFetch', () => {
   it('reads Retry-After on 429 responses', async () => {
     stubFetch(() => problem(429, {code: 'rate_limited'}, {'Retry-After': '42'}));
 
-    const error = await apiFetch('/auth/login', {method: 'POST', body: {}}).catch(e => e);
+    const error = await rejection(apiFetch('/auth/login', {method: 'POST', body: {}}));
 
     expect(error.code).toBe('rate_limited');
     expect(error.retryAfterSeconds).toBe(42);
@@ -110,9 +121,8 @@ describe('apiFetch', () => {
   it('rejects with an ApiProblemError without details when the error body is not JSON', async () => {
     stubFetch(() => new Response('Bad gateway', {status: 502}));
 
-    const error = await apiFetch('/users').catch(e => e);
+    const error = await rejection(apiFetch('/users'));
 
-    expect(error).toBeInstanceOf(ApiProblemError);
     expect(error.status).toBe(502);
     expect(error.problem).toBeUndefined();
     expect(error.code).toBeUndefined();
