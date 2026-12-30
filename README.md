@@ -37,6 +37,43 @@ DATABASE_URL=postgres://beacon:beacon@localhost:5432/beacon cargo test   # serve
 npm run dev:web                                    # web app on http://localhost:5173
 ```
 
+`npm run dev:web` sends `/api` to a server on port 8080. To run one that also serves the built web app:
+
+```sh
+npm run build:web
+BEACON_DATABASE_URL=postgres://beacon:beacon@localhost:5432/beacon BEACON_BIND=127.0.0.1:8080 \
+  BEACON_WEB_DIR=apps/web/dist BEACON_LOG_FORMAT=pretty cargo run -p beacon-server
+```
+
+## Running the server
+
+`beacon-server` serves the API and the web app. It reads these environment variables:
+
+| Variable | Default | Purpose |
+|---|---|---|
+| `BEACON_DATABASE_URL` | none | Postgres URL. Without it the server starts but reports that it isn't ready. |
+| `BEACON_BIND` | `0.0.0.0:8080` | Listen address |
+| `BEACON_WEB_DIR` | `/app/web` | The built web app (`apps/web/dist` in development) |
+| `BEACON_PUBLIC_URL` | none | Optional: where people reach Beacon, such as `https://beacon.example.com` (see below) |
+| `BEACON_LOG` | `info` | Log filter, such as `info,beacon_server=debug` |
+| `BEACON_LOG_FORMAT` | `json` | `json`, or `pretty` for development |
+| `BEACON_GIT_SHA` | `dev` | The commit `/api/health` reports (set when the image is built) |
+
+`BEACON_PUBLIC_URL` is an origin, without a path. Set it when Beacon is behind a reverse proxy. When it's set:
+- Requests from the web app that change something are accepted when their `Origin` header exactly matches it (scheme, host and port), even if the proxy rewrites the `Host` header. Without it, the `Origin` must match the `Host` the request was sent to.
+- Invite links start with it. Without it, they use the address of the request that created the invite.
+- Session cookies are `Secure` when it's an `https` URL. Without it, they're `Secure` only when the proxy sends `X-Forwarded-Proto: https`.
+
+### First-run setup
+
+A new Beacon has no organisation until someone completes setup at `/setup`. Setup asks for a one-time setup token, so nobody else on the network can claim the server:
+- While setup is incomplete, the server logs a new token at startup, in the `setup_token` field.
+- `beacon-server setup-token` prints a new token, which replaces any earlier one. It needs `BEACON_DATABASE_URL`. It prints only the token on stdout, so scripts can capture it, and it fails once setup is complete.
+
+```sh
+BEACON_DATABASE_URL=postgres://beacon:beacon@localhost:5432/beacon cargo run -p beacon-server -- setup-token
+```
+
 ## Branches and releases
 
 | Branch | Purpose |
