@@ -127,6 +127,17 @@ See `docs/research/spectrum-*.md`.
 
 **Brand:** the name Beacon with a neutral wordmark for now. The owner's earlier rings logo can be restored from backup if wanted.
 
+**Design decisions** (2026-12-30), from the open questions in `docs/research/spectrum-foundations.md`:
+1. Metadata, helper text and values use Geist Mono at a fixed 12px (11px minimum) on every platform. They are never scaled up by the ×1.25 touch scale.
+2. Inline code and code blocks use Geist Mono at 12px.
+3. Headings keep Spectrum 2's weights with Switzer: ExtraBold 800 for headings, Bold 700 for titles, Regular 400 for body. We'll check this on screenshots.
+4. The native apps use the `mobile` set from `@adobe/spectrum-tokens` (≈ ×1.25), not Spectrum's separate iOS sizes.
+5. The accent is Spectrum blue. Per-org accent colours come with branding (F74).
+6. Each view has one high-emphasis (accent) element. Selection is grey, not blue.
+7. Minimum touch targets are 44pt on iOS and 48dp on Android.
+8. Interface copy is British English (en-GB is the source locale). Code identifiers stay in US English.
+9. Spectrum icons may be used under Apache-2.0, credited in NOTICE and the in-app licences screen.
+
 ## 6. Roles and governance
 
 Defined in `docs/research/workplace-features.md` §4:
