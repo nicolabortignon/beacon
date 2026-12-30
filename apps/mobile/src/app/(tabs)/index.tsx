@@ -11,7 +11,7 @@ export default function HomeScreen() {
     <Screen
       title="Home"
       headerAction={
-        <ActionButton label="People" onPress={() => router.push('/people')}>
+        <ActionButton label="People" accessibilityHint="Opens your organisation's directory" onPress={() => router.push('/people')}>
           <Icon name="people" color={colors.neutralContent} />
         </ActionButton>
       }

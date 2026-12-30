@@ -41,7 +41,7 @@ export default function EditProfileScreen() {
 
 function EditProfileForm({ user }: { user: User }) {
   const api = useApi();
-  const { updateUser } = useSession();
+  const { updateUser, signedIn } = useSession();
   const router = useRouter();
   const { spacing } = useTheme();
   const [draft, setDraft] = useState<ProfileDraft>(() => profileDraft(user));
@@ -52,7 +52,8 @@ function EditProfileForm({ user }: { user: User }) {
   const deviceZone = deviceTimeZone();
   const dirty = Object.keys(profileChanges(user, draft)).length > 0;
 
-  usePreventRemove(dirty && !saving && !leaving, ({ repeat }) => {
+  // Never holds the screen once the session has ended: signing out must always leave it.
+  usePreventRemove(dirty && !saving && !leaving && signedIn, ({ repeat }) => {
     Alert.alert('Discard your changes?', "Your profile changes haven't been saved.", [
       { text: 'Keep editing', style: 'cancel' },
       {

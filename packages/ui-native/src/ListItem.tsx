@@ -65,8 +65,9 @@ export function ListItem({
           {title}
         </Text>
         {description !== undefined && description !== null && description !== '' ? <Text tone="subdued">{description}</Text> : null}
-        {metaLines.map((line) => (
-          <Text key={line} variant="meta">
+        {metaLines.map((line, index) => (
+          // Lines can repeat, so their position is the key.
+          <Text key={index} variant="meta">
             {line}
           </Text>
         ))}
