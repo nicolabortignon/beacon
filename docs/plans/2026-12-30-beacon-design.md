@@ -57,7 +57,7 @@ Crate versions are pinned at scaffold time (see `docs/research/backend-stack.md`
 | IDs | UUIDv7 everywhere (time-ordered, index-friendly, safe to expose) |
 | API | REST JSON under `/api/v1`; OpenAPI 3.1 generated from code (utoipa) and served at `/api/v1/openapi.json`; TypeScript client generated with openapi-typescript + openapi-fetch for 0.0.1, with orval (TanStack Query hooks shared by web and mobile) evaluated in 0.0.2; cursor pagination; RFC 9457 problem+json errors; `Idempotency-Key` on creates (mobile outbox) |
 | Realtime | One WebSocket per device. A per-user event stream with monotonically increasing event IDs (`user_events` table) lets a client resume from the last ID after reconnecting. Writes add events to an outbox table inside the same transaction. A single sequencer task assigns the per-user event IDs and fans them out through an in-process hub. Only the sequencer issues `NOTIFY`, and at a low rate, because a commit that sends `NOTIFY` takes a cluster-wide lock. NATS is the upgrade path for many replicas. WebSocket read/write buffers are tuned to about 6.5 KB per connection (defaults are about 137 KB). Presence and typing are ephemeral (memory, not persisted). |
-| Auth | Argon2id passwords. Opaque 256-bit session tokens stored hashed: HttpOnly Secure SameSite=Lax cookie for web, bearer token for mobile. CSRF covered by SameSite plus an Origin check on state-changing requests. OIDC SSO (Entra ID, Google, Okta, generic) with just-in-time accounts and a domain allow-list. TOTP and passkeys in P1. |
+| Auth | Argon2id passwords. Opaque 256-bit session tokens stored hashed: HttpOnly Secure SameSite=Lax cookie for web, bearer token for mobile. CSRF covered by SameSite plus an Origin check on state-changing requests. Microsoft Entra ID is the primary identity provider (see §3a); generic OIDC (Google, Okta) uses the same code path. TOTP and passkeys in P1. |
 | Authorization | Org roles map to capabilities (RBAC), plus resource checks (group membership/role, chat membership, secret-group visibility) in one `policy` module with exhaustive unit tests. Every admin/moderator action writes an append-only audit record. |
 | Jobs | Postgres-backed queue, in-process workers (link previews, thumbnails, notification fan-out, email, push, digests, retention) |
 | Search | Postgres FTS (weighted tsvector per document type, `websearch_to_tsquery`) plus pg_trgm for names and typeahead. Results are filtered by visibility in SQL, so search never leaks private content. |
@@ -69,6 +69,41 @@ Crate versions are pinned at scaffold time (see `docs/research/backend-stack.md`
 | Workspace | `crates/server` (binary: HTTP, WebSocket, wiring), `crates/domain` (entities, services, policy), `crates/db` (SQLx queries, migrations), `crates/content` (Beacon Markdown parser, shared fixtures with TypeScript) |
 
 **Capacity:** a 3,000-person org means roughly 1,500 concurrent sockets at peak, tens of writes per second and hundreds of reads. That fits comfortably in one app container plus Postgres on an Intel N100 with 8–16 GB RAM. Horizontal scaling is a design property we keep, not something we build now.
+
+## 3a. Identity: Microsoft Entra ID
+
+**Owner requirement** (2026-12-30): Beacon integrates with Microsoft Entra ID for identity and sign-in. Entra is the primary identity provider. Local accounts exist only for first-run setup, a break-glass owner account, and organisations without Entra.
+
+**Sign-in (OIDC, handled by the server)**
+- **Flow.** Authorization code with PKCE against `https://login.microsoftonline.com/{tenant}/v2.0`. Each deployment registers its own single-tenant app as a confidential client (a certificate is preferred over a client secret). Scopes: `openid profile email offline_access`.
+- **Token checks.** The server validates the ID token: issuer for the configured tenant, audience = client ID, `tid`, nonce, and signature via the tenant's JWKS.
+- **Account key.** Accounts are keyed on the immutable object ID (`tid` + `oid`), never on email or UPN, because those can change.
+- **Web:** `/api/v1/auth/entra/start` → Entra → `/api/v1/auth/entra/callback` → Beacon session cookie.
+- **Mobile:**
+  1. The app opens the same start URL in the system auth session (ASWebAuthenticationSession on iOS, Custom Tabs on Android).
+  2. After the callback, the server redirects to `beacon://auth/callback?code=<one-time code>`.
+  3. The app exchanges that code for a Beacon session token.
+
+  The Entra secret never leaves the server, and the app needs no Entra registration of its own.
+- **MFA and Conditional Access** are enforced by Entra. Users who are disabled or removed lose their Beacon sessions at the next directory sync.
+- **Optional role mapping.** Entra app roles or group membership map to Beacon org roles (e.g. "Beacon Admins" → admin), so admin rights can be governed in Entra.
+
+**Directory sync (Microsoft Graph, pull)**
+- **Why pull.** Self-hosted servers often sit behind NAT, where Entra's SCIM provisioning (which calls the app from Microsoft's cloud) can't reach them. So Beacon pulls instead.
+- **Mechanism.** A background job authenticates with client credentials (application permissions `User.Read.All` and `GroupMember.Read.All`, admin-consented) and runs Graph delta queries every few minutes.
+- **What's synced.** Display name, given name and surname, mail, UPN, job title, department, office location, employee ID, manager, account-enabled state, and profile photo (cached by ETag).
+- **Scope.** Members of a configured Entra group (e.g. "Beacon users"), or the whole tenant.
+- **Leavers.** Users who are disabled or fall out of scope are deactivated in Beacon and their sessions revoked. Their content stays, per the governance rules.
+- **Groups.** Selected Entra groups drive Beacon's mandatory-group membership (F37).
+- **SCIM 2.0** (F36) remains the push alternative, for other identity providers (Okta) or for Entra when the server is reachable from Microsoft's cloud.
+
+**Configuration.** Done in the admin console (security admin role), or via environment variables on first boot: tenant ID, client ID, secret or certificate, and the sync group. Secrets are encrypted at rest.
+
+**Testing.**
+- CI uses a mock OIDC provider and recorded Graph responses. The owner's real tenant validates the whole flow end to end.
+- Entra allows `http://` redirect URIs only for `localhost`. Local development on the Mac therefore works as is, but the NAS staging stack needs an HTTPS hostname before Entra sign-in can be tested there, for example Tailscale's HTTPS certificates, or a domain with a certificate behind a reverse proxy.
+
+**Later (P2):** Microsoft 365 integrations: Teams notifications and links, Outlook calendar for events, SharePoint/OneDrive link previews.
 
 ## 4. Clients
 
@@ -207,7 +242,8 @@ Details are finalised with `docs/research/deployment-release.md`.
 
 **Setup still needed:**
 - **Owner:** NAS bootstrap (`scripts/nas/bootstrap.sh`), a GitHub deploy key for the updater (after the repo is recreated), Android Studio.
-- **Later:** an Apple Developer account (device builds and APNs), a Firebase project (FCM), SMTP credentials, an SSO app registration.
+- **For 0.0.3:** an Entra app registration in the owner's tenant (steps to be provided), and an HTTPS hostname for the NAS staging stack.
+- **Later:** an Apple Developer account (device builds and APNs), a Firebase project (FCM), SMTP credentials.
 
 ## 9. Quality
 
@@ -236,13 +272,14 @@ Details are finalised with `docs/research/deployment-release.md`.
 |---|---|
 | 0.0.1 | Walking skeleton: workspace scaffold; server with health/version, config, migrations, OpenAPI; web shell (S2, fonts, app shell, sign-in screen); mobile shell (tokens, kit start, sign-in screen); Docker image, compose, push deploy, NAS updater, release script; running on the NAS |
 | 0.0.2 | First-run setup and owner, local sign-in, sessions, invites, profiles, people list |
-| 0.0.3 | Groups (privacy, membership, roles), posts in Beacon Markdown, mentions and hashtags, group and home feeds |
-| 0.0.4 | Comments, reactions, seen-by, image and file attachments, link previews, polls |
-| 0.0.5 | Realtime events, in-app notifications, company announcements with acknowledgement |
-| 0.0.6 | Chat: 1:1 and group, typing, receipts, presence |
-| 0.0.7 | Search and directory; push notifications (needs Apple/Firebase credentials) |
-| 0.0.8 | Admin console (people, CSV import, groups, moderation queue, audit log, settings); OIDC SSO |
-| 0.0.9 | Hardening: security baseline, backups and restore drill, accessibility pass, 3k-user load test, mobile polish |
+| 0.0.3 | Microsoft Entra ID: OIDC sign-in on web and mobile; Graph directory sync (users, attributes, managers, photos, leavers, group scope); tested against a mock OIDC provider, then the owner's tenant |
+| 0.0.4 | Groups (privacy, membership, roles), posts in Beacon Markdown, mentions and hashtags, group and home feeds |
+| 0.0.5 | Comments, reactions, seen-by, image and file attachments, link previews, polls |
+| 0.0.6 | Realtime events, in-app notifications, company announcements with acknowledgement |
+| 0.0.7 | Chat: 1:1 and group, typing, receipts, presence |
+| 0.0.8 | Search and directory; push notifications (needs Apple/Firebase credentials) |
+| 0.0.9 | Admin console (people, CSV import, groups, moderation queue, audit log, settings including the Entra configuration) |
+| 0.0.10 | Hardening: security baseline, backups and restore drill, accessibility pass, 3k-user load test, mobile polish |
 | 0.1.0 | MVP |
 
 **Parallelism:** after 0.0.1 fixes the contracts (OpenAPI, tokens, content format), each milestone runs as parallel feature branches (backend, web, mobile), each in its own worktree. Integration happens on `develop` and releases go to `main`.
