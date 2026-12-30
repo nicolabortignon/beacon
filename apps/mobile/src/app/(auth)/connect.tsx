@@ -1,4 +1,4 @@
-import { checkServer, normalizeServerUrl, type ServerHealth } from '@beacon/core';
+import { checkServer, type ServerHealth } from '@beacon/core';
 import { Button, Text, TextField, useTheme } from '@beacon/ui-native';
 import Constants from 'expo-constants';
 import { useRouter } from 'expo-router';
@@ -7,8 +7,9 @@ import { AccessibilityInfo, Platform, View } from 'react-native';
 import { BrandTile } from '@/components/BrandTile';
 import { Icon } from '@/components/Icon';
 import { FormScreen } from '@/components/Screen';
-import { serverCheckErrorMessage, serverUrlErrorMessage } from '@/lib/messages';
-import { displayHost, useSession } from '@/lib/session';
+import { connectToServer } from '@/lib/connectFlow';
+import { addressForEditing } from '@/lib/serverAddress';
+import { useSession } from '@/lib/session';
 
 /** How long the "Connected" confirmation stays before moving on to sign-in. */
 const CONFIRMATION_MS = 900;
@@ -17,15 +18,22 @@ export default function ConnectScreen() {
   const { colors, spacing } = useTheme();
   const router = useRouter();
   const session = useSession();
-  const [address, setAddress] = useState(session.server !== null ? displayHost(session.server.url) : '');
+  const [address, setAddress] = useState(session.server !== null ? addressForEditing(session.server.url) : '');
   const [error, setError] = useState<string>();
   const [checking, setChecking] = useState(false);
   const [connected, setConnected] = useState<ServerHealth | null>(null);
-  // Ignores answers to an earlier attempt once the address has changed.
+  // Each attempt gets a number; editing the address or leaving the screen starts a new one, so a
+  // late answer to an abandoned attempt is ignored instead of changing the session.
   const attempt = useRef(0);
   const continueTimer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
 
-  useEffect(() => () => clearTimeout(continueTimer.current), []);
+  useEffect(
+    () => () => {
+      attempt.current += 1;
+      clearTimeout(continueTimer.current);
+    },
+    [],
+  );
 
   const goToSignIn = () => {
     clearTimeout(continueTimer.current);
@@ -35,39 +43,33 @@ export default function ConnectScreen() {
 
   const connect = async () => {
     if (checking || connected !== null) return;
-    const normalized = normalizeServerUrl(address);
-    if (!normalized.ok) {
-      setError(serverUrlErrorMessage(normalized.error));
-      return;
-    }
     const current = ++attempt.current;
     setError(undefined);
     setChecking(true);
-    const result = await checkServer(normalized.url);
-    if (current !== attempt.current) return;
-    if (!result.ok) {
-      setChecking(false);
-      setError(serverCheckErrorMessage(result.error));
-      return;
-    }
-    try {
-      await session.connect({ url: normalized.url, version: result.health.version });
-    } catch {
-      setChecking(false);
-      setError("Couldn't save the server address on this device. Try again.");
-      return;
-    }
+    const outcome = await connectToServer(address, {
+      check: (url) => checkServer(url),
+      save: session.connect,
+      isCurrent: () => current === attempt.current,
+    });
+    if (outcome.kind === 'stale') return;
     setChecking(false);
-    setConnected(result.health);
-    AccessibilityInfo.announceForAccessibility(`Connected to Beacon ${result.health.version}`);
+    if (outcome.kind === 'error') {
+      setError(outcome.message);
+      return;
+    }
+    setConnected(outcome.health);
+    AccessibilityInfo.announceForAccessibility(`Connected to Beacon ${outcome.health.version}`);
     continueTimer.current = setTimeout(goToSignIn, CONFIRMATION_MS);
   };
 
   const onChangeAddress = (text: string) => {
+    // Abandon any check in flight and any pending auto-continue for the previous address.
     attempt.current += 1;
+    clearTimeout(continueTimer.current);
     setAddress(text);
     setError(undefined);
     setChecking(false);
+    setConnected(null);
   };
 
   return (

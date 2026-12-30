@@ -5,7 +5,8 @@ import { useEffect, useState } from 'react';
 import { View } from 'react-native';
 import { BrandTile } from '@/components/BrandTile';
 import { FormScreen } from '@/components/Screen';
-import { displayHost, useSession } from '@/lib/session';
+import { displayHost } from '@/lib/serverAddress';
+import { useSession } from '@/lib/session';
 
 /** Shows the server's version: known right after connecting, otherwise checked in the background. */
 function useServerLabel(url: string, knownVersion: string | undefined): string {

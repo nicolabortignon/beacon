@@ -1,19 +1,10 @@
-import { createContext, useCallback, useContext, useEffect, useMemo, useState, type ReactNode } from 'react';
+import { createContext, useCallback, useContext, useEffect, useMemo, useReducer, type ReactNode } from 'react';
 import { loadServerUrl, saveServerUrl } from './serverStore';
+import { initialSessionState, sessionReducer, type ServerConnection, type SessionState } from './sessionState';
 
-export interface ServerConnection {
-  /** Normalised origin, e.g. https://beacon.example.com */
-  readonly url: string;
-  /** Server version from /api/health, known once checked in this session. */
-  readonly version?: string;
-}
+export type { ServerConnection } from './sessionState';
 
-interface Session {
-  /** False until the stored server address has been read. */
-  readonly ready: boolean;
-  readonly server: ServerConnection | null;
-  /** Placeholder until accounts and sessions exist (0.0.2): true after the sign-in form is sent. */
-  readonly signedIn: boolean;
+interface Session extends SessionState {
   connect(server: ServerConnection): Promise<void>;
   signIn(): void;
   signOut(): void;
@@ -22,40 +13,33 @@ interface Session {
 const SessionContext = createContext<Session | null>(null);
 
 export function SessionProvider({ children }: { children: ReactNode }) {
-  const [ready, setReady] = useState(false);
-  const [server, setServer] = useState<ServerConnection | null>(null);
-  const [signedIn, setSignedIn] = useState(false);
+  const [state, dispatch] = useReducer(sessionReducer, initialSessionState);
 
   useEffect(() => {
     let active = true;
     loadServerUrl()
       .catch(() => null)
       .then((url) => {
-        if (!active) return;
-        if (url !== null) setServer({ url });
-        setReady(true);
+        if (active) dispatch({ type: 'loaded', url });
       });
     return () => {
       active = false;
     };
   }, []);
 
-  const connect = useCallback(async (next: ServerConnection) => {
-    await saveServerUrl(next.url);
-    setServer(next);
-    setSignedIn(false);
+  const connect = useCallback(async (server: ServerConnection) => {
+    await saveServerUrl(server.url);
+    dispatch({ type: 'connected', server });
   }, []);
 
   const value = useMemo<Session>(
     () => ({
-      ready,
-      server,
-      signedIn,
+      ...state,
       connect,
-      signIn: () => setSignedIn(true),
-      signOut: () => setSignedIn(false),
+      signIn: () => dispatch({ type: 'signed-in' }),
+      signOut: () => dispatch({ type: 'signed-out' }),
     }),
-    [ready, server, signedIn, connect],
+    [state, connect],
   );
 
   return <SessionContext.Provider value={value}>{children}</SessionContext.Provider>;
@@ -65,9 +49,4 @@ export function useSession(): Session {
   const session = useContext(SessionContext);
   if (session === null) throw new Error('useSession must be used inside <SessionProvider>');
   return session;
-}
-
-/** "beacon.example.com" or "192.168.1.103:8100", for display. */
-export function displayHost(url: string): string {
-  return url.replace(/^https?:\/\//, '');
 }

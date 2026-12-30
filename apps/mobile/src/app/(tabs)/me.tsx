@@ -1,10 +1,12 @@
-import { Button, Text } from '@beacon/ui-native';
+import { Button, Text, useTheme } from '@beacon/ui-native';
 import { EmptyState } from '@/components/EmptyState';
 import { Screen } from '@/components/Screen';
-import { displayHost, useSession } from '@/lib/session';
+import { displayHost } from '@/lib/serverAddress';
+import { useSession } from '@/lib/session';
 
 export default function MeScreen() {
   const { server, signOut } = useSession();
+  const { spacing } = useTheme();
   return (
     <Screen title="Me">
       <EmptyState
@@ -17,7 +19,7 @@ export default function MeScreen() {
             {server.version !== undefined ? `Beacon ${server.version} · ${displayHost(server.url)}` : displayHost(server.url)}
           </Text>
         ) : null}
-        <Button variant="secondary" fillStyle="outline" onPress={signOut} style={{ marginTop: 16, alignSelf: 'center' }}>
+        <Button variant="secondary" fillStyle="outline" onPress={signOut} style={{ marginTop: spacing[300], alignSelf: 'center' }}>
           Sign out
         </Button>
       </EmptyState>
