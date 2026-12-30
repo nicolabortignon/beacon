@@ -78,3 +78,21 @@ export async function saveProfile(
   const result = await update(changes);
   return result.ok ? { kind: 'saved', user: result.data } : formFailure(result.error, PROFILE_FIELDS);
 }
+
+/** Shown on sign-in after the server ended the session. */
+export const SESSION_ENDED: ErrorMessage = { title: 'Your session has ended', detail: 'Sign in again to continue.' };
+
+/**
+ * The one message on the sign-in screen: the last attempt's alert, which stays until the next
+ * outcome replaces it, or else the session-ended notice, only until the first attempt, so that
+ * retries don't read it out again.
+ */
+export function signInNotice(
+  alert: ErrorMessage | null,
+  signedOutReason: 'expired' | null,
+  attempts: number,
+): { readonly message: ErrorMessage; readonly tone: 'error' | 'notice' } | null {
+  if (alert !== null) return { message: alert, tone: 'error' };
+  if (signedOutReason === 'expired' && attempts === 0) return { message: SESSION_ENDED, tone: 'notice' };
+  return null;
+}
