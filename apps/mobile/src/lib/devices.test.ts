@@ -1,6 +1,6 @@
 import type { Session } from '@beacon/core';
 import { describe, expect, it } from 'vitest';
-import { describeDevice, lastActiveLabel, mobileUserAgent, sortSessions } from './devices';
+import { describeDevice, lastActiveLabel, mobileUserAgent, revokedOthersMessage, sortSessions } from './devices';
 
 const session = (overrides: Partial<Session>): Session => ({
   id: 's',
@@ -68,5 +68,13 @@ describe('lastActiveLabel', () => {
     expect(lastActiveLabel(session({ lastSeenAt: '2026-12-30T11:59:30Z' }), now)).toBe('Active just now');
     expect(lastActiveLabel(session({ lastSeenAt: '2026-12-30T09:00:00Z' }), now)).toBe('Active 3 hours ago');
     expect(lastActiveLabel(session({ lastSeenAt: 'not a date' }), now)).toBe('Last active time unknown');
+  });
+});
+
+describe('revokedOthersMessage', () => {
+  it('counts the devices that were signed out', () => {
+    expect(revokedOthersMessage(0)).toBe('No other devices were signed in.');
+    expect(revokedOthersMessage(1)).toBe('Signed out of 1 other device.');
+    expect(revokedOthersMessage(3)).toBe('Signed out of 3 other devices.');
   });
 });

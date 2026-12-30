@@ -43,6 +43,13 @@ export default function MeScreen() {
           onPress={() => router.push('/settings/profile')}
           accessibilityHint="Opens your profile for editing"
         />
+        <ListItem
+          title="Signed-in devices"
+          leading={<Icon name="devices" color={colors.neutralContent} />}
+          chevron
+          onPress={() => router.push('/settings/security')}
+          accessibilityHint="Shows where you're signed in, and lets you sign out of other devices"
+        />
       </ListGroup>
       {user !== null ? (
         <ProfileFacts user={user} />

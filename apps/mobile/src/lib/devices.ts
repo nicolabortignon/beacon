@@ -88,3 +88,9 @@ export function signedInLabel(session: Session): string | null {
   const created = parseTime(session.createdAt);
   return created === null ? null : `Signed in ${formatDate(created)}`;
 }
+
+/** Read out after "Sign out of all other devices". */
+export function revokedOthersMessage(revoked: number): string {
+  if (revoked <= 0) return 'No other devices were signed in.';
+  return revoked === 1 ? 'Signed out of 1 other device.' : `Signed out of ${revoked} other devices.`;
+}

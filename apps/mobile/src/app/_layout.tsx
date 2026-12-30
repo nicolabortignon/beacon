@@ -68,6 +68,7 @@ function RootNavigator({ fontsSettled }: { fontsSettled: boolean }) {
         <Stack.Protected guard={session.signedIn}>
           <Stack.Screen name="(tabs)" />
           <Stack.Screen name="settings/profile" options={{ ...pushed, title: 'Edit profile' }} />
+          <Stack.Screen name="settings/security" options={{ ...pushed, title: 'Signed-in devices' }} />
         </Stack.Protected>
         <Stack.Protected guard={!session.signedIn}>
           <Stack.Screen name="(auth)" />

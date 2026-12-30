@@ -4,7 +4,7 @@
 import type { ColorValue } from 'react-native';
 import Svg, { Circle, Path } from 'react-native-svg';
 
-export type IconName = 'home' | 'groups' | 'chat' | 'notifications' | 'me' | 'check' | 'people' | 'devices' | 'edit' | 'mail';
+export type IconName = 'home' | 'groups' | 'chat' | 'notifications' | 'me' | 'check' | 'people' | 'devices' | 'computer' | 'edit' | 'mail';
 
 export interface IconProps {
   name: IconName;
@@ -77,6 +77,12 @@ export function Icon({ name, color, size = 24, filled = false }: IconProps) {
         <>
           <Path fill={fill} d="M7 2.75h6a1.5 1.5 0 0 1 1.5 1.5v11.5a1.5 1.5 0 0 1-1.5 1.5H7a1.5 1.5 0 0 1-1.5-1.5V4.25A1.5 1.5 0 0 1 7 2.75Z" />
           <Path d="M9 14.5h2" />
+        </>
+      )}
+      {name === 'computer' && (
+        <>
+          <Path fill={fill} d="M3.75 4h12.5a1 1 0 0 1 1 1v8a1 1 0 0 1-1 1H3.75a1 1 0 0 1-1-1V5a1 1 0 0 1 1-1Z" />
+          <Path d="M7.25 16.75h5.5M10 14v2.75" />
         </>
       )}
       {name === 'edit' && (
