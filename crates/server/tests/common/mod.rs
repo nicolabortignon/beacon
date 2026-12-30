@@ -32,13 +32,19 @@ pub async fn body_json(response: Response<Body>) -> serde_json::Value {
 /// `info` filter. One global subscriber is installed on first use: subscribers set per thread
 /// can miss events when tests run in parallel, because tracing caches callsite interest globally.
 pub fn record_log_levels() -> LogLevels {
+    record_log_levels_with("info")
+}
+
+/// Like [`record_log_levels`], with another filter. The first call in a test binary installs the
+/// subscriber, so every test in one binary must use the same filter.
+pub fn record_log_levels_with(filter: &'static str) -> LogLevels {
     static INSTALL: std::sync::Once = std::sync::Once::new();
     INSTALL.call_once(|| {
         use tracing_subscriber::layer::SubscriberExt;
         use tracing_subscriber::util::SubscriberInitExt;
 
         tracing_subscriber::registry()
-            .with(tracing_subscriber::EnvFilter::new("info"))
+            .with(tracing_subscriber::EnvFilter::new(filter))
             .with(ThreadLevels)
             .init();
     });
