@@ -3,7 +3,7 @@ import { Button, Text, TextField, useTheme } from '@beacon/ui-native';
 import Constants from 'expo-constants';
 import { useRouter } from 'expo-router';
 import { useEffect, useRef, useState } from 'react';
-import { AccessibilityInfo, View } from 'react-native';
+import { AccessibilityInfo, Platform, View } from 'react-native';
 import { BrandTile } from '@/components/BrandTile';
 import { Icon } from '@/components/Icon';
 import { FormScreen } from '@/components/Screen';
@@ -74,7 +74,7 @@ export default function ConnectScreen() {
     <FormScreen
       footer={
         <Text variant="metaSmall" tone="subdued" style={{ textAlign: 'center' }}>
-          {`Beacon for ${Constants.platform?.ios !== undefined ? 'iOS' : 'Android'} · version ${Constants.expoConfig?.version ?? 'unknown'}`}
+          {`Beacon for ${Platform.OS === 'ios' ? 'iOS' : 'Android'} · version ${Constants.expoConfig?.version ?? 'unknown'}`}
         </Text>
       }
     >

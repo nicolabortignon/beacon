@@ -5,7 +5,7 @@
   "description": "Beacon for iOS and Android (Expo).",
   "main": "expo-router/entry",
   "scripts": {
-    "postinstall": "node scripts/copy-fonts.mjs",
+    "postinstall": "if [ -f scripts/copy-fonts.mjs ]; then node scripts/copy-fonts.mjs; fi",
     "fonts": "node scripts/copy-fonts.mjs",
     "prestart": "node scripts/copy-fonts.mjs",
     "start": "expo start",
