@@ -232,6 +232,13 @@ async fn unsafe_requests_from_other_sites_are_refused(db: PgPool) {
                 .header(header::ORIGIN, "https://evil.example"),
         )
         .await;
+    let other_credentials_from_elsewhere = app
+        .send(
+            login("owner@example.com", PASSWORD, "web")
+                .header(header::AUTHORIZATION, "Basic b3duZXI6c2VjcmV0")
+                .header(header::ORIGIN, "https://evil.example"),
+        )
+        .await;
     let same_site = app
         .send(
             Call::post("/api/v1/auth/logout")
@@ -247,6 +254,11 @@ async fn unsafe_requests_from_other_sites_are_refused(db: PgPool) {
     assert_eq!(
         problem_code(cross_site_login).await,
         (StatusCode::FORBIDDEN, json!("forbidden"))
+    );
+    assert_eq!(
+        problem_code(other_credentials_from_elsewhere).await,
+        (StatusCode::FORBIDDEN, json!("forbidden")),
+        "only bearer tokens are exempt"
     );
     assert_eq!(bearer_from_anywhere.status(), StatusCode::OK);
     assert_eq!(same_site.status(), StatusCode::NO_CONTENT);
