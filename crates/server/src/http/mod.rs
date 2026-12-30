@@ -13,5 +13,7 @@ pub fn app(state: AppState) -> Router {
 }
 
 fn api_routes() -> Router<AppState> {
-    Router::new().route("/health", get(health::health))
+    Router::new()
+        .route("/health", get(health::health))
+        .route("/ready", get(health::ready))
 }

@@ -2,6 +2,7 @@
 //! `beacon-server` binary.
 
 pub mod config;
+pub mod db;
 pub mod http;
 mod state;
 
