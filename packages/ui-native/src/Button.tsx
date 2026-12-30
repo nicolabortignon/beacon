@@ -1,0 +1,109 @@
+import { useEffect, useState } from 'react';
+import {
+  ActivityIndicator,
+  Pressable,
+  StyleSheet,
+  Text as NativeText,
+  View,
+  type LayoutRectangle,
+  type PressableProps,
+  type StyleProp,
+  type ViewStyle,
+} from 'react-native';
+import { buttonColors, pressInScale, type ButtonFillStyle, type ButtonVariant } from './buttonStyle';
+import { useTheme } from './theme';
+
+export interface ButtonProps extends Omit<PressableProps, 'children' | 'style'> {
+  /** The label: a verb, in sentence case, without a full stop. */
+  children: string;
+  /** `accent` is the one high-emphasis action on a screen; most buttons are `primary` or `secondary`. */
+  variant?: ButtonVariant;
+  fillStyle?: ButtonFillStyle;
+  /** Ignores presses and, after a second, shows a spinner in place of the label. */
+  isPending?: boolean;
+  style?: StyleProp<ViewStyle>;
+}
+
+const PENDING_SPINNER_DELAY_MS = 1000;
+
+/** Spectrum 2 style pill button with a platform-sized hit area (44pt iOS, 48dp Android). */
+export function Button({
+  children,
+  variant = 'primary',
+  fillStyle = 'fill',
+  isPending = false,
+  disabled,
+  onPress,
+  style,
+  accessibilityState,
+  ...props
+}: ButtonProps) {
+  const theme = useTheme();
+  const [layout, setLayout] = useState<LayoutRectangle | null>(null);
+  const [showSpinner, setShowSpinner] = useState(false);
+  const isDisabled = disabled === true;
+
+  useEffect(() => {
+    if (!isPending) {
+      setShowSpinner(false);
+      return;
+    }
+    const timer = setTimeout(() => setShowSpinner(true), PENDING_SPINNER_DELAY_MS);
+    return () => clearTimeout(timer);
+  }, [isPending]);
+
+  return (
+    <Pressable
+      accessibilityRole="button"
+      accessibilityLabel={children}
+      accessibilityState={{ ...accessibilityState, disabled: isDisabled, busy: isPending }}
+      disabled={isDisabled}
+      onPress={isPending ? undefined : onPress}
+      onLayout={(event) => setLayout(event.nativeEvent.layout)}
+      style={({ pressed }) => {
+        const active = pressed && !isPending;
+        const colors = buttonColors(theme.colors, variant, fillStyle, { pressed: active, disabled: isDisabled });
+        return [
+          styles.base,
+          {
+            minHeight: theme.minTouchTarget,
+            paddingHorizontal: theme.spacing[400],
+            paddingVertical: theme.spacing[100],
+            borderWidth: theme.borderWidth[200],
+            backgroundColor: colors.background,
+            borderColor: colors.border,
+            transform: [{ scale: active ? pressInScale(layout) : 1 }],
+          },
+          style,
+        ];
+      }}
+      {...props}
+    >
+      {({ pressed }) => {
+        const colors = buttonColors(theme.colors, variant, fillStyle, { pressed: pressed && !isPending, disabled: isDisabled });
+        return (
+          <View>
+            {/* No line limit: labels wrap at large Dynamic Type sizes, as in Spectrum 2. */}
+            <NativeText
+              style={[theme.textStyle('ui', 700), { color: colors.label, textAlign: 'center', opacity: showSpinner ? 0 : 1 }]}
+            >
+              {children}
+            </NativeText>
+            {showSpinner ? <ActivityIndicator color={colors.label} style={StyleSheet.absoluteFill} /> : null}
+          </View>
+        );
+      }}
+    </Pressable>
+  );
+}
+
+const styles = StyleSheet.create({
+  base: {
+    alignItems: 'center',
+    justifyContent: 'center',
+    alignSelf: 'stretch',
+    // A pill at any height: React Native clamps the radius to half the shorter side.
+    borderRadius: 9999,
+    borderCurve: 'continuous',
+  },
+});
