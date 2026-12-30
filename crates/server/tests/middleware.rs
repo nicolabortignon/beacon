@@ -109,3 +109,42 @@ async fn other_server_errors_are_logged_once_as_warnings() {
     assert_eq!(logs.count(Level::ERROR), 0);
     assert_eq!(logs.count(Level::WARN), 1);
 }
+
+const SECURITY_HEADERS: [(&str, &str); 4] = [
+    ("x-content-type-options", "nosniff"),
+    ("referrer-policy", "strict-origin-when-cross-origin"),
+    ("x-frame-options", "DENY"),
+    (
+        "content-security-policy",
+        "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; \
+         img-src 'self' data: blob:; font-src 'self'; connect-src 'self'; object-src 'none'; \
+         base-uri 'self'; form-action 'self'; frame-ancestors 'none'",
+    ),
+];
+
+#[tokio::test]
+async fn every_response_carries_the_security_headers() {
+    let web_app = tempfile::tempdir().unwrap();
+    std::fs::write(web_app.path().join("index.html"), "<!doctype html>").unwrap();
+    let with_web_app = || app(AppState::new("test", web_app.path()));
+    let cases = [
+        (with_web_app(), "/api/health"),
+        (with_web_app(), "/api/nope"),
+        (with_web_app(), "/"),
+        (with_web_app(), "/groups/123"),
+        (with_web_app(), "/assets/gone.js"),
+        (app(AppState::for_tests()), "/"), // 503: no web app
+    ];
+
+    for (app, uri) in cases {
+        let response = get(app, uri).await;
+
+        for (name, value) in SECURITY_HEADERS {
+            let actual = response
+                .headers()
+                .get(name)
+                .map(|value| value.to_str().unwrap());
+            assert_eq!(actual, Some(value), "{uri} ({}): {name}", response.status());
+        }
+    }
+}

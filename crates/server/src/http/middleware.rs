@@ -7,7 +7,7 @@ use std::time::Duration;
 use axum::Router;
 use axum::body::Body;
 use axum::extract::MatchedPath;
-use axum::http::{HeaderValue, Request, Response, StatusCode};
+use axum::http::{HeaderName, HeaderValue, Request, Response, StatusCode, header};
 use axum::middleware::{self, Next};
 use axum::response::IntoResponse;
 use tower::ServiceBuilder;
@@ -17,6 +17,7 @@ use tower_http::compression::{CompressionLayer, CompressionLevel};
 use tower_http::request_id::{
     MakeRequestId, PropagateRequestIdLayer, RequestId, SetRequestIdLayer,
 };
+use tower_http::set_header::SetResponseHeaderLayer;
 use tower_http::trace::{OnResponse, TraceLayer};
 use tracing::Span;
 use uuid::Uuid;
@@ -30,6 +31,14 @@ const REQUEST_TIMEOUT: Duration = Duration::from_secs(30);
 const COMPRESSION_LEVEL: CompressionLevel = CompressionLevel::Precise(4);
 /// Longest request ID accepted from a client or reverse proxy.
 const MAX_REQUEST_ID_LEN: usize = 128;
+/// Same-origin everything: the web app loads no third-party code, fonts or styles, and this
+/// policy is the backstop if a dependency tries (S2's Adobe font loader is stubbed out at build
+/// time; see docs/research/spectrum-implementation.md). Inline styles stay allowed for React
+/// Spectrum.
+const CONTENT_SECURITY_POLICY: &str = "default-src 'self'; script-src 'self'; \
+    style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; font-src 'self'; \
+    connect-src 'self'; object-src 'none'; base-uri 'self'; form-action 'self'; \
+    frame-ancestors 'none'";
 /// Probes log at debug level, so container health checks don't flood the logs.
 const PROBE_ROUTES: [&str; 2] = ["/api/health", "/api/ready"];
 
@@ -48,6 +57,16 @@ pub(super) fn wrap<S: Clone + Send + Sync + 'static>(router: Router<S>) -> Route
                     .on_failure(()),
             )
             .layer(PropagateRequestIdLayer::x_request_id())
+            .layer(security_header(header::X_CONTENT_TYPE_OPTIONS, "nosniff"))
+            .layer(security_header(
+                header::REFERRER_POLICY,
+                "strict-origin-when-cross-origin",
+            ))
+            .layer(security_header(header::X_FRAME_OPTIONS, "DENY"))
+            .layer(security_header(
+                header::CONTENT_SECURITY_POLICY,
+                CONTENT_SECURITY_POLICY,
+            ))
             .layer(CatchPanicLayer::custom(panic_response))
             .layer(
                 CompressionLayer::new()
@@ -59,6 +78,11 @@ pub(super) fn wrap<S: Clone + Send + Sync + 'static>(router: Router<S>) -> Route
             )
             .layer(middleware::from_fn(time_out_slow_requests)),
     )
+}
+
+/// Adds a security header to every response that doesn't set its own.
+fn security_header(name: HeaderName, value: &'static str) -> SetResponseHeaderLayer<HeaderValue> {
+    SetResponseHeaderLayer::if_not_present(name, HeaderValue::from_static(value))
 }
 
 /// Answers 503 when a handler takes longer than [`REQUEST_TIMEOUT`] to start its response: a
