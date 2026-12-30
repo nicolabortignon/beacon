@@ -7,6 +7,7 @@ use std::net::SocketAddr;
 use anyhow::Context;
 use tokio::net::TcpListener;
 
+use crate::auth::password;
 use crate::config::Config;
 use crate::{AppState, VERSION, app, db, setup};
 
@@ -42,6 +43,11 @@ pub async fn run(config: Config) -> anyhow::Result<()> {
             None
         }
     };
+
+    // Ready before the first sign-in, so unknown emails take as long as known ones from the start.
+    tokio::task::spawn_blocking(password::warm_up)
+        .await
+        .context("can't prepare password hashing")?;
 
     let listener = TcpListener::bind(config.bind)
         .await

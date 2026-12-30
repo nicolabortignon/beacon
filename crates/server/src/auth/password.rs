@@ -123,35 +123,28 @@ impl Default for Passwords {
         // Each hash takes 19 MiB and most of a core for tens of milliseconds: half the cores
         // (two on a four-core NAS), at most four.
         let cores = std::thread::available_parallelism().map_or(2, usize::from);
-        Self {
-            permits: Arc::new(Semaphore::new((cores / 2).clamp(1, 4))),
-        }
+        Self::with_limit((cores / 2).clamp(1, 4))
     }
 }
 
 impl Passwords {
+    /// Runs at most `limit` hashes at once.
+    pub fn with_limit(limit: usize) -> Self {
+        Self {
+            permits: Arc::new(Semaphore::new(limit)),
+        }
+    }
+
     /// Hashes a new password.
     pub async fn hash(&self, password: String) -> anyhow::Result<String> {
-        let _permit = self
-            .permits
-            .acquire()
-            .await
-            .context("password hashing stopped")?;
-        tokio::task::spawn_blocking(move || hash_blocking(&password))
-            .await
-            .context("password hashing panicked")?
+        self.run(move || hash_blocking(&password)).await?
     }
 
     /// Whether `password` matches `hash`. Without a hash (no such account) it still spends the
     /// same time on a dummy hash and answers `false`, so response times don't reveal which
     /// emails have accounts.
     pub async fn verify(&self, password: String, hash: Option<String>) -> anyhow::Result<bool> {
-        let _permit = self
-            .permits
-            .acquire()
-            .await
-            .context("password hashing stopped")?;
-        tokio::task::spawn_blocking(move || match hash {
+        self.run(move || match hash {
             Some(hash) => verify_blocking(&password, &hash),
             None => {
                 verify_blocking(&password, dummy_hash());
@@ -159,17 +152,45 @@ impl Passwords {
             }
         })
         .await
-        .context("password verification panicked")
+    }
+
+    /// Runs `work` on the blocking pool once a permit is free. The permit goes with the work and
+    /// is released only when the work ends, even if the request was abandoned meanwhile (the
+    /// client went away or timed out): abandoned requests can't push hashing past the limit.
+    async fn run<T: Send + 'static>(
+        &self,
+        work: impl FnOnce() -> T + Send + 'static,
+    ) -> anyhow::Result<T> {
+        let permit = self
+            .permits
+            .clone()
+            .acquire_owned()
+            .await
+            .context("password hashing stopped")?;
+        tokio::task::spawn_blocking(move || {
+            let _permit = permit;
+            work()
+        })
+        .await
+        .context("password hashing panicked")
     }
 }
 
-/// A hash of a random password that nobody knows, computed once.
+/// A hash of a random password that nobody knows.
+static DUMMY_HASH: OnceLock<String> = OnceLock::new();
+
+/// The dummy hash, computed on first use.
 fn dummy_hash() -> &'static str {
-    static DUMMY: OnceLock<String> = OnceLock::new();
-    DUMMY.get_or_init(|| {
+    DUMMY_HASH.get_or_init(|| {
         let random = super::token::Token::generate();
         hash_blocking(random.as_str()).expect("hashing a random password works")
     })
+}
+
+/// Computes the dummy hash now (blocking), so the first sign-in with an unknown email takes as
+/// long as any other. Called at startup.
+pub fn warm_up() {
+    dummy_hash();
 }
 
 #[cfg(test)]
@@ -252,6 +273,95 @@ mod tests {
                 "{password}"
             );
         }
+    }
+
+    /// Holds blocking work until opened.
+    #[derive(Clone, Default)]
+    struct Gate(Arc<(std::sync::Mutex<bool>, std::sync::Condvar)>);
+
+    impl Gate {
+        fn wait(&self) {
+            let (open, opened) = &*self.0;
+            let mut open = open.lock().unwrap();
+            while !*open {
+                open = opened.wait(open).unwrap();
+            }
+        }
+
+        fn open(&self) {
+            let (open, opened) = &*self.0;
+            *open.lock().unwrap() = true;
+            opened.notify_all();
+        }
+    }
+
+    /// Opens the gate when dropped, so a failing test still lets its blocked work finish
+    /// instead of hanging the runtime's shutdown.
+    struct OpenOnDrop(Gate);
+
+    impl Drop for OpenOnDrop {
+        fn drop(&mut self) {
+            self.0.open();
+        }
+    }
+
+    async fn eventually(condition: impl Fn() -> bool) {
+        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(5);
+        while !condition() {
+            assert!(std::time::Instant::now() < deadline, "timed out");
+            tokio::time::sleep(std::time::Duration::from_millis(1)).await;
+        }
+    }
+
+    #[tokio::test]
+    async fn abandoned_requests_never_push_hashing_past_the_limit() {
+        use std::sync::atomic::{AtomicUsize, Ordering::SeqCst};
+
+        let passwords = Passwords::with_limit(2);
+        let gate = Gate::default();
+        let _unblock = OpenOnDrop(gate.clone());
+        let running = Arc::new(AtomicUsize::new(0));
+        let peak = Arc::new(AtomicUsize::new(0));
+        let request = || {
+            let (passwords, gate) = (passwords.clone(), gate.clone());
+            let (running, peak) = (running.clone(), peak.clone());
+            tokio::spawn(async move {
+                passwords
+                    .run(move || {
+                        peak.fetch_max(running.fetch_add(1, SeqCst) + 1, SeqCst);
+                        gate.wait();
+                        running.fetch_sub(1, SeqCst);
+                    })
+                    .await
+            })
+        };
+
+        // Eight requests: two start hashing, six queue; then every one is abandoned.
+        let abandoned: Vec<_> = (0..8).map(|_| request()).collect();
+        eventually(|| running.load(SeqCst) == 2).await;
+        for task in &abandoned {
+            task.abort();
+        }
+        for task in abandoned {
+            assert!(task.await.unwrap_err().is_cancelled());
+        }
+        assert_eq!(
+            passwords.permits.available_permits(),
+            0,
+            "the hashes still run"
+        );
+
+        // Fresh requests wait for the abandoned hashes instead of running alongside them.
+        let fresh: Vec<_> = (0..2).map(|_| request()).collect();
+        tokio::time::sleep(std::time::Duration::from_millis(50)).await;
+        assert_eq!(running.load(SeqCst), 2);
+        gate.open();
+        for task in fresh {
+            task.await.unwrap().unwrap();
+        }
+
+        assert_eq!(peak.load(SeqCst), 2);
+        eventually(|| passwords.permits.available_permits() == 2).await;
     }
 
     #[tokio::test]
