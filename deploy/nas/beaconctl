@@ -163,13 +163,13 @@ require_stack() {
 }
 
 ensure_dirs() {
-  local dir
-  for dir in backups; do
-    if [ ! -d "$STACK_DIR/$dir" ]; then
-      mkdir -p "$STACK_DIR/$dir"
-      fix_owner "$STACK_DIR/$dir"
-    fi
-  done
+  if [ ! -d "$BACKUP_DIR" ]; then
+    mkdir -p "$BACKUP_DIR"
+    fix_owner "$BACKUP_DIR"
+  fi
+  # Dumps hold the whole database. UGOS's shared-folder ACLs ignore umask, so new files and
+  # folders come out world-readable unless they are chmod-ed explicitly.
+  chmod 700 "$BACKUP_DIR" 2> /dev/null || true
 }
 
 acquire_lock() {
@@ -209,6 +209,11 @@ backup_db() {
   local label="$1" file tmp
   file="$BACKUP_DIR/beacon-$(date -u +%Y%m%dT%H%M%SZ)-$label.sql.gz"
   tmp="$file.partial"
+  # Private before any data goes in (see ensure_dirs: umask alone isn't enough on UGOS).
+  if ! { : > "$tmp" && chmod 600 "$tmp"; }; then
+    err "Can't create $tmp"
+    return 1
+  fi
   if ! compose exec -T postgres pg_dump --username=beacon --dbname=beacon | gzip > "$tmp"; then
     rm -f "$tmp"
     err "pg_dump failed"

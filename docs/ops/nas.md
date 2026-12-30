@@ -62,6 +62,7 @@ Deploying the version that's already running and healthy does nothing. A push de
       ```sh
       cd /volume1/docker/beacon-staging
       ssh-keygen -t ed25519 -N "" -C beacon-staging-updater -f updater/deploy_key
+      chmod 600 updater/deploy_key   # UGOS's shared-folder ACLs ignore umask: without this the key is world-readable
       cat updater/deploy_key.pub
       ```
       (If the NAS has no `ssh-keygen`, use the updater image: `./beaconctl compose --profile updater run --rm --no-deps --entrypoint ssh-keygen updater -t ed25519 -N "" -C beacon-staging-updater -f /stack/updater/deploy_key`.)

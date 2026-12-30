@@ -231,7 +231,7 @@ else
     echo "BEACON_PREVIOUS_TAG="
     echo "# Repository the auto-updater watches (it also needs updater/deploy_key: see docs/ops/nas.md)."
     echo "REPO_SSH_URL=$(repo_ssh_url)"
-  } | nas "umask 077 && set -o noclobber && cat > '$STACK/.env'"
+  } | nas "umask 077 && set -o noclobber && cat > '$STACK/.env' && chmod 600 '$STACK/.env'"
   ok "Created .env (port $PORT, random database password)"
 fi
 
