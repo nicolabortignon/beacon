@@ -61,6 +61,13 @@ describe('generated Spectrum tokens', () => {
     expect(colors.light.disabledContent).toBe(colors.light.gray[400]);
   });
 
+  it('defines Beacon border roles on the gray scale (Spectrum has no semantic border token)', () => {
+    for (const scheme of ['light', 'dark'] as const) {
+      expect(colors[scheme].border).toBe(colors[scheme].gray[300]);
+      expect(colors[scheme].borderStrong).toBe(colors[scheme].gray[800]);
+    }
+  });
+
   it('reads weights, radii, borders, the focus ring and control heights as numbers', () => {
     expect(fontWeight).toEqual({ light: 300, regular: 400, medium: 500, bold: 700, extraBold: 800, black: 900 });
     expect(cornerRadius).toEqual({ none: 0, small: 4, medium: 8, large: 10, extraLarge: 16 });

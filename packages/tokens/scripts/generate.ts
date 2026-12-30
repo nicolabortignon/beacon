@@ -78,6 +78,11 @@ export const COLOR_ROLES = {
   positiveContent: 'positive-color-900',
   positiveVisual: 'positive-visual-color',
 
+  // Spectrum has no semantic neutral border token; its fields and outline controls use gray-300
+  // by default and gray-800 for active, high-contrast borders.
+  border: 'gray-300',
+  borderStrong: 'gray-800',
+
   disabledBackground: 'disabled-background-color',
   disabledBorder: 'disabled-border-color',
   disabledContent: 'disabled-content-color',

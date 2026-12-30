@@ -54,6 +54,8 @@ export interface ColorPalette {
   readonly positiveSubtleBackground: string;
   readonly positiveContent: string;
   readonly positiveVisual: string;
+  readonly border: string;
+  readonly borderStrong: string;
   readonly disabledBackground: string;
   readonly disabledBorder: string;
   readonly disabledContent: string;
@@ -122,6 +124,8 @@ export const colors: Readonly<Record<'light' | 'dark', ColorPalette>> = {
     positiveSubtleBackground: 'rgb(215, 247, 225)',
     positiveContent: 'rgb(5, 131, 78)',
     positiveVisual: 'rgb(7, 147, 85)',
+    border: 'rgb(218, 218, 218)',
+    borderStrong: 'rgb(41, 41, 41)',
     disabledBackground: 'rgb(233, 233, 233)',
     disabledBorder: 'rgb(218, 218, 218)',
     disabledContent: 'rgb(198, 198, 198)',
@@ -191,6 +195,8 @@ export const colors: Readonly<Record<'light' | 'dark', ColorPalette>> = {
     positiveSubtleBackground: 'rgb(0, 51, 38)',
     positiveContent: 'rgb(9, 157, 89)',
     positiveVisual: 'rgb(9, 157, 89)',
+    border: 'rgb(57, 57, 57)',
+    borderStrong: 'rgb(219, 219, 219)',
     disabledBackground: 'rgb(44, 44, 44)',
     disabledBorder: 'rgb(57, 57, 57)',
     disabledContent: 'rgb(68, 68, 68)',
