@@ -16,8 +16,13 @@ type DevicesState =
 
 const announce = (message: string) => AccessibilityInfo.announceForAccessibilityWithOptions(message, { queue: true });
 
-/** Failed actions open a dialog, which is seen wherever the list is scrolled to. */
-const showFailure = (dialog: { readonly title: string; readonly message: string }) => Alert.alert(dialog.title, dialog.message);
+/**
+ * Failed actions open a dialog, which is seen wherever the list is scrolled to; Back closes it on
+ * Android. Nothing opens when the session ended: sign-in is already showing.
+ */
+const showFailure = (dialog: { readonly title: string; readonly message: string } | null) => {
+  if (dialog !== null) Alert.alert(dialog.title, dialog.message, undefined, { cancelable: true });
+};
 
 /**
  * "Signed-in devices" (the web app's /settings/security): every session on the account, with
@@ -87,10 +92,15 @@ export default function SignedInDevicesScreen() {
 
   // Signing out of several devices at once is confirmed first.
   const confirmRevokeOthers = () =>
-    Alert.alert('Sign out of all other devices?', "You'll stay signed in on this device.", [
-      { text: 'Cancel', style: 'cancel' },
-      { text: 'Sign out', style: 'destructive', onPress: revokeOthers },
-    ]);
+    Alert.alert(
+      'Sign out of all other devices?',
+      "You'll stay signed in on this device.",
+      [
+        { text: 'Cancel', style: 'cancel' },
+        { text: 'Sign out', style: 'destructive', onPress: revokeOthers },
+      ],
+      { cancelable: true },
+    );
 
   const now = Date.now();
   const hasOthers = state.status === 'loaded' && state.sessions.some((session) => !session.current);

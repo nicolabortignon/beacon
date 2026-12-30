@@ -67,17 +67,23 @@ function EditProfileForm({ user }: { user: User }) {
 
   // Never holds the screen once the session has ended: signing out must always leave it.
   usePreventRemove(dirty && !saving && !leaving && signedIn, ({ repeat }) => {
-    Alert.alert('Discard your changes?', "Your profile changes haven't been saved.", [
-      { text: 'Keep editing', style: 'cancel' },
-      {
-        text: 'Discard',
-        style: 'destructive',
-        onPress: () => {
-          setLeaving(true);
-          repeat();
+    Alert.alert(
+      'Discard your changes?',
+      "Your profile changes haven't been saved.",
+      [
+        { text: 'Keep editing', style: 'cancel' },
+        {
+          text: 'Discard',
+          style: 'destructive',
+          onPress: () => {
+            setLeaving(true);
+            repeat();
+          },
         },
-      },
-    ]);
+      ],
+      // Back closes it on Android and keeps editing.
+      { cancelable: true },
+    );
   });
 
   useEffect(() => {

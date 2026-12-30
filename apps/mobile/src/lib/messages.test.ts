@@ -58,6 +58,10 @@ describe('signInErrorMessage', () => {
 });
 
 describe('failureDialog', () => {
+  it('has nothing to say when the session ended, because sign-in is already showing', () => {
+    expect(failureDialog("Couldn't sign out of iPhone", http(401, 'unauthorized'))).toBeNull();
+  });
+
   it('names the action that failed and explains why', () => {
     expect(failureDialog("Couldn't sign out of iPhone", { kind: 'network' })).toEqual({
       title: "Couldn't sign out of iPhone",

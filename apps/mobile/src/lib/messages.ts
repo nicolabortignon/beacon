@@ -1,7 +1,7 @@
 // User-facing copy for errors (British English; say what happened, then how to fix it).
 
 import { SERVER_CHECK_TIMEOUT_MS, type ServerCheckError, type ServerUrlError } from '@beacon/core';
-import type { ApiError } from './api';
+import { endsSession, type ApiError } from './api';
 
 export function serverUrlErrorMessage(error: ServerUrlError): string {
   switch (error.kind) {
@@ -87,9 +87,11 @@ function httpErrorMessage(error: Extract<ApiError, { kind: 'http' }>): ErrorMess
 
 /**
  * A dialog for an action that failed, such as signing out of a device: shown wherever the person
- * has scrolled to, unlike a message at the top of a long list.
+ * has scrolled to, unlike a message at the top of a long list. Null when the session has ended,
+ * because the app is already back on sign-in with its own notice.
  */
-export function failureDialog(title: string, error: ApiError): { readonly title: string; readonly message: string } {
+export function failureDialog(title: string, error: ApiError): { readonly title: string; readonly message: string } | null {
+  if (endsSession(error)) return null;
   const reason = apiErrorMessage(error);
   return { title, message: `${reason.title}. ${reason.detail}` };
 }

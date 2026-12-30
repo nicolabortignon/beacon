@@ -20,10 +20,16 @@ export default function MeScreen() {
   }, [busy]);
 
   const confirmSignOut = () =>
-    Alert.alert('Sign out of Beacon?', "You'll need your email and password to sign in again.", [
-      { text: 'Cancel', style: 'cancel' },
-      { text: 'Sign out', style: 'destructive', onPress: signOut },
-    ]);
+    Alert.alert(
+      'Sign out of Beacon?',
+      "You'll need your email and password to sign in again.",
+      [
+        { text: 'Cancel', style: 'cancel' },
+        { text: 'Sign out', style: 'destructive', onPress: signOut },
+      ],
+      // Back closes it on Android, as Cancel does.
+      { cancelable: true },
+    );
 
   return (
     <ScrollScreen

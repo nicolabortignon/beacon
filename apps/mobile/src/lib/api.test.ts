@@ -1,5 +1,5 @@
 import { describe, expect, it, vi } from 'vitest';
-import { apiUrl, createApiClient, parseRetryAfter, type ApiFetch, type ApiRequestInit } from './api';
+import { apiUrl, createApiClient, endsSession, parseRetryAfter, type ApiError, type ApiFetch, type ApiRequestInit } from './api';
 
 interface FakeAnswer {
   status: number;
@@ -225,5 +225,28 @@ describe('parseRetryAfter', () => {
     expect(parseRetryAfter(null, now)).toBeNull();
     expect(parseRetryAfter('  ', now)).toBeNull();
     expect(parseRetryAfter('soon', now)).toBeNull();
+  });
+});
+
+describe('endsSession', () => {
+  const http = (status: number, code: Extract<ApiError, { kind: 'http' }>['code']): ApiError => ({
+    kind: 'http',
+    status,
+    code,
+    title: null,
+    detail: null,
+    fieldErrors: [],
+    retryAfterSeconds: null,
+  });
+
+  it('is true for a 401 that rejects the token, with or without a problem body', () => {
+    expect(endsSession(http(401, 'unauthorized'))).toBe(true);
+    expect(endsSession(http(401, null))).toBe(true);
+  });
+
+  it('is false for wrong sign-in details, other statuses and failures without an answer', () => {
+    expect(endsSession(http(401, 'invalid_credentials'))).toBe(false);
+    expect(endsSession(http(403, 'forbidden'))).toBe(false);
+    expect(endsSession({ kind: 'network' })).toBe(false);
   });
 });
