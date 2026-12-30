@@ -6,7 +6,8 @@ use axum::body::Body;
 use axum::http::{Request, StatusCode, header};
 use axum::response::Response;
 use beacon_server::{AppState, app, openapi};
-use common::{body_bytes, get, send};
+use common::{body_bytes, get, record_log_levels, send};
+use tracing::Level;
 use uuid::Uuid;
 
 const REQUEST_ID: &str = "x-request-id";
@@ -84,4 +85,27 @@ async fn fonts_are_not_compressed_again() {
 
     assert_eq!(response.status(), StatusCode::OK);
     assert_eq!(response.headers().get(header::CONTENT_ENCODING), None);
+}
+
+#[tokio::test]
+async fn a_failing_readiness_probe_logs_no_warnings_or_errors() {
+    let logs = record_log_levels();
+
+    let response = get(app(AppState::for_tests()), "/api/ready").await;
+
+    assert_eq!(response.status(), StatusCode::SERVICE_UNAVAILABLE);
+    assert_eq!(logs.count(Level::ERROR), 0);
+    assert_eq!(logs.count(Level::WARN), 0);
+}
+
+#[tokio::test]
+async fn other_server_errors_are_logged_once_as_warnings() {
+    let logs = record_log_levels();
+
+    // No web app is built for AppState::for_tests().
+    let response = get(app(AppState::for_tests()), "/").await;
+
+    assert_eq!(response.status(), StatusCode::SERVICE_UNAVAILABLE);
+    assert_eq!(logs.count(Level::ERROR), 0);
+    assert_eq!(logs.count(Level::WARN), 1);
 }

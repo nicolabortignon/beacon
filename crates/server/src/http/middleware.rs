@@ -42,7 +42,10 @@ pub(super) fn wrap<S: Clone + Send + Sync + 'static>(router: Router<S>) -> Route
             .layer(
                 TraceLayer::new_for_http()
                     .make_span_with(request_span)
-                    .on_response(LogResponse),
+                    .on_response(LogResponse)
+                    // LogResponse covers server errors; the default would add an ERROR for every
+                    // 5xx, failing probes included.
+                    .on_failure(()),
             )
             .layer(PropagateRequestIdLayer::x_request_id())
             .layer(CatchPanicLayer::custom(panic_response))
@@ -115,8 +118,10 @@ fn request_span(request: &Request<Body>) -> Span {
     }
 }
 
-/// Logs each response with its status and latency, unless its request span is disabled (a
-/// probe, below the configured log level).
+/// Logs each response with its status and latency: server errors as warnings, the rest at info.
+/// Requests whose span is disabled stay silent, so a probe below the configured log level (such
+/// as `/api/ready` answering 503 while the database is down) logs nothing. Panics are also
+/// logged where they're caught, with their message.
 #[derive(Clone, Copy)]
 struct LogResponse;
 
@@ -125,11 +130,13 @@ impl<B> OnResponse<B> for LogResponse {
         if span.is_disabled() {
             return;
         }
-        tracing::info!(
-            status = response.status().as_u16(),
-            latency_ms = (latency.as_secs_f64() * 100_000.0).round() / 100.0,
-            "request finished"
-        );
+        let status = response.status().as_u16();
+        let latency_ms = (latency.as_secs_f64() * 100_000.0).round() / 100.0;
+        if response.status().is_server_error() {
+            tracing::warn!(status, latency_ms, "request failed");
+        } else {
+            tracing::info!(status, latency_ms, "request finished");
+        }
     }
 }
 
@@ -146,11 +153,44 @@ fn panic_response(panic: Box<dyn Any + Send + 'static>) -> Response<Body> {
 
 #[cfg(test)]
 mod tests {
+    use std::cell::Cell;
+    use std::sync::Once;
+
     use axum::http::header;
     use axum::routing::get;
     use tower::ServiceExt;
+    use tracing::{Event, Level, Subscriber};
+    use tracing_subscriber::layer::{Context, Layer, SubscriberExt};
+    use tracing_subscriber::util::SubscriberInitExt;
 
     use super::*;
+
+    thread_local! {
+        static ERRORS: Cell<usize> = const { Cell::new(0) };
+    }
+
+    /// Counts the ERROR events logged on this thread, with the default `info` filter, through one
+    /// global subscriber (per-thread subscribers miss events when tests run in parallel).
+    struct CountErrors;
+
+    impl<S: Subscriber> Layer<S> for CountErrors {
+        fn on_event(&self, event: &Event<'_>, _: Context<'_, S>) {
+            if *event.metadata().level() == Level::ERROR {
+                ERRORS.set(ERRORS.get() + 1);
+            }
+        }
+    }
+
+    fn count_errors_from_now() {
+        static INSTALL: Once = Once::new();
+        INSTALL.call_once(|| {
+            tracing_subscriber::registry()
+                .with(tracing_subscriber::EnvFilter::new("info"))
+                .with(CountErrors)
+                .init();
+        });
+        ERRORS.set(0);
+    }
 
     async fn get_from(router: Router, uri: &str) -> axum::response::Response {
         router
@@ -183,5 +223,16 @@ mod tests {
             "application/problem+json"
         );
         assert!(response.headers().contains_key("x-request-id"));
+    }
+
+    #[tokio::test]
+    async fn a_panic_is_logged_as_one_error() {
+        count_errors_from_now();
+        let router = wrap(Router::new().route("/panic", get(|| async { panic!("a handler bug") })));
+
+        let response = get_from(router, "/panic").await;
+
+        assert_eq!(response.status(), StatusCode::INTERNAL_SERVER_ERROR);
+        assert_eq!(ERRORS.get(), 1);
     }
 }

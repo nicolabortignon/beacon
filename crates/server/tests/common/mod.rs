@@ -27,3 +27,42 @@ pub async fn body_text(response: Response<Body>) -> String {
 pub async fn body_json(response: Response<Body>) -> serde_json::Value {
     serde_json::from_slice(&body_bytes(response).await).expect("the body is JSON")
 }
+
+/// Counts, per level, the events logged on the current thread from now on, with the default
+/// `info` filter. One global subscriber is installed on first use: subscribers set per thread
+/// can miss events when tests run in parallel, because tracing caches callsite interest globally.
+pub fn record_log_levels() -> LogLevels {
+    static INSTALL: std::sync::Once = std::sync::Once::new();
+    INSTALL.call_once(|| {
+        use tracing_subscriber::layer::SubscriberExt;
+        use tracing_subscriber::util::SubscriberInitExt;
+
+        tracing_subscriber::registry()
+            .with(tracing_subscriber::EnvFilter::new("info"))
+            .with(ThreadLevels)
+            .init();
+    });
+    LEVELS.with_borrow_mut(Vec::clear);
+    LogLevels
+}
+
+/// Reads the levels recorded on the current thread (`#[tokio::test]` runs everything there).
+pub struct LogLevels;
+
+impl LogLevels {
+    pub fn count(&self, level: tracing::Level) -> usize {
+        LEVELS.with_borrow(|levels| levels.iter().filter(|logged| **logged == level).count())
+    }
+}
+
+thread_local! {
+    static LEVELS: std::cell::RefCell<Vec<tracing::Level>> = const { std::cell::RefCell::new(Vec::new()) };
+}
+
+struct ThreadLevels;
+
+impl<S: tracing::Subscriber> tracing_subscriber::Layer<S> for ThreadLevels {
+    fn on_event(&self, event: &tracing::Event<'_>, _: tracing_subscriber::layer::Context<'_, S>) {
+        LEVELS.with_borrow_mut(|levels| levels.push(*event.metadata().level()));
+    }
+}
