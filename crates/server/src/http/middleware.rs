@@ -127,7 +127,7 @@ impl<B> OnResponse<B> for LogResponse {
         }
         tracing::info!(
             status = response.status().as_u16(),
-            latency_ms = latency.as_secs_f64() * 1000.0,
+            latency_ms = (latency.as_secs_f64() * 100_000.0).round() / 100.0,
             "request finished"
         );
     }
