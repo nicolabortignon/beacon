@@ -274,6 +274,31 @@ export function forgetPost(queryClient: QueryClient, postId: string): void {
   queryClient.removeQueries({queryKey: postKeys.detail(postId), exact: true});
 }
 
+/**
+ * Forgets what the reader may no longer see after leaving a group, or being removed from it: its
+ * feeds (with their background checks), its posts in other cached feeds and its cached posts.
+ * When the group's posts stay readable (an open group), only the home feed, which is made of the
+ * reader's own groups, loses them.
+ */
+export function forgetGroupPosts(
+  queryClient: QueryClient,
+  groupId: string,
+  {stillReadable = false}: {stillReadable?: boolean} = {}
+): void {
+  const notInGroup = (posts: Post[]) => posts.filter(post => post.group.id !== groupId);
+  const applies = (key: QueryKey) => key[1] === 'home' || (!stillReadable && key[1] === 'hashtag');
+  updateFeeds(queryClient, (data, key) =>
+    applies(key) ? mapPages(data, page => mapPosts(page, notInGroup)) : data
+  );
+  updateLatest(queryClient, (page, key) => (applies(key) ? mapPosts(page, notInGroup) : page));
+  if (stillReadable) return;
+  queryClient.removeQueries({queryKey: feedKey({kind: 'group', groupId})});
+  queryClient.removeQueries({queryKey: ['feed-latest', 'group', groupId]});
+  for (const [key, post] of queryClient.getQueriesData<Post>({queryKey: ['posts']})) {
+    if (post?.group.id === groupId) queryClient.removeQueries({queryKey: key, exact: true});
+  }
+}
+
 const PENDING_PREFIX = 'pending:';
 
 /** Whether `post` is one being sent, shown before the server has confirmed it. */

@@ -152,7 +152,12 @@ function GroupFeed({group}: {group: Group}) {
       label={`Posts in ${group.name}`}
       showGroup={false}
       renderError={error =>
-        problemOf(error)?.status === 403 ? (
+        problemOf(error)?.status === 404 ? (
+          <IllustratedMessage>
+            <Heading>{`Posts in ${group.name} aren’t available`}</Heading>
+            <Content>The group may have been archived, made secret or deleted.</Content>
+          </IllustratedMessage>
+        ) : problemOf(error)?.status === 403 ? (
           <IllustratedMessage>
             <Heading>{`Only members can see posts in ${group.name}`}</Heading>
             <Content>

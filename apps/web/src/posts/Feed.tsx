@@ -20,10 +20,12 @@ import {
 } from '@tanstack/react-query';
 import {type KeyboardEvent, type ReactNode, useEffect, useRef, useState} from 'react';
 import {errorMessage} from '../lib/errors';
+import {problemOf} from '../lib/http';
 import {
   type FeedPageData,
   type FeedSource,
   feedQuery,
+  forgetGroupPosts,
   hasUnseenPosts,
   isNewer,
   latestPostsQuery,
@@ -110,6 +112,18 @@ export function Feed({source, label, emptyState, showGroup = true, renderError}:
   const feed = useInfiniteQuery(feedQuery(source));
   const feedRef = useRef<HTMLDivElement>(null);
 
+  // A 403 or 404 means the reader may no longer see these posts (they left the group, were
+  // removed, or it went): the cached ones go too, from this feed and the others.
+  const refusal = problemOf(feed.error)?.status;
+  const isRefused = feed.isError && (refusal === 403 || refusal === 404);
+  const hasCachedPosts = feed.data !== undefined;
+  const refusedGroupId = source.kind === 'group' && isRefused ? source.groupId : null;
+  useEffect(() => {
+    // Only while there's something cached to forget: forgetting refetches, and that answer
+    // (refused again, with nothing cached) must not start it all over.
+    if (refusedGroupId !== null && hasCachedPosts) forgetGroupPosts(queryClient, refusedGroupId);
+  }, [queryClient, refusedGroupId, hasCachedPosts]);
+
   const firstPage = feed.data?.pages[0];
   const pinned = firstPage?.pinned ?? [];
   const items = feed.data?.pages.flatMap(page => page.items) ?? [];
@@ -192,7 +206,7 @@ export function Feed({source, label, emptyState, showGroup = true, renderError}:
   }
 
   if (feed.isPending) return <FeedSkeleton label={label} />;
-  if (feed.isError && !feed.data) {
+  if (feed.isError && (!feed.data || isRefused)) {
     return (
       renderError?.(feed.error) ?? (
         <IllustratedMessage styles={style({marginY: 32})}>

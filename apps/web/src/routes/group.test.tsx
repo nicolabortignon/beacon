@@ -1,5 +1,5 @@
-import type {Group, GroupMember, JoinRequest} from '@beacon/core';
-import {screen, waitFor, within} from '@testing-library/react';
+import type {Group, GroupMember, JoinRequest, Post} from '@beacon/core';
+import {act, screen, waitFor, within} from '@testing-library/react';
 import {describe, expect, it} from 'vitest';
 import {
   admin,
@@ -7,6 +7,7 @@ import {
   design,
   everyone,
   groupFixture,
+  groupRefOf,
   leadership,
   member,
   owner,
@@ -15,6 +16,7 @@ import {
   summaryOf,
   viewerAs
 } from '../test/fixtures';
+import {type FeedData, type FeedPageData, feedKey} from '../lib/posts';
 import {json, type MockRoutes, noContent, problem} from '../test/mockApi';
 import {renderApp} from '../test/renderApp';
 
@@ -209,6 +211,109 @@ describe('group page', () => {
 
     expect(await screen.findByText('You left Design.')).toBeDefined();
     expect(api.calls('DELETE /api/v1/groups/:id/members/:userId')[0]?.params.userId).toBe(owner.id);
+  });
+
+  describe('a closed group’s posts', () => {
+    const board = groupFixture(7, {name: 'Board', privacy: 'closed'});
+    const boardPosts = postsFixture(2, 2, {group: groupRefOf(board)});
+    const elsewhere = postFixture(9, {group: groupRefOf(design)});
+    const homeKey = feedKey({kind: 'home'});
+    const hashtagKey = feedKey({kind: 'hashtag', tag: 'launch'});
+
+    /** Home and hashtag feeds that already hold the group's posts, as after visiting them. */
+    function cacheOtherFeeds(queryClient: ReturnType<typeof renderApp>['queryClient']) {
+      const page = (items: Post[]) => ({items, nextCursor: null, seenPostId: null});
+      queryClient.setQueryData<FeedData>(homeKey, {
+        pages: [page([...boardPosts, elsewhere])],
+        pageParams: [null]
+      });
+      queryClient.setQueryData<FeedData>(hashtagKey, {
+        pages: [page([boardPosts[0]!, elsewhere])],
+        pageParams: [null]
+      });
+      queryClient.setQueryData<FeedPageData>(['feed-latest', 'home'], page([...boardPosts, elsewhere]));
+    }
+
+    function cachedIds(queryClient: ReturnType<typeof renderApp>['queryClient']) {
+      const ids = (data: FeedData | undefined) =>
+        data?.pages.flatMap(page => page.items.map(post => post.id));
+      return {
+        home: ids(queryClient.getQueryData<FeedData>(homeKey)),
+        hashtag: ids(queryClient.getQueryData<FeedData>(hashtagKey)),
+        latestHome: queryClient
+          .getQueryData<FeedPageData>(['feed-latest', 'home'])
+          ?.items.map(post => post.id)
+      };
+    }
+
+    it('disappear once the reader leaves, here and in other feeds', async () => {
+      let isMember = true;
+      const {user, queryClient} = renderGroup(board, {
+        'GET /api/v1/groups/:id': () =>
+          json(
+            isMember
+              ? board
+              : {...board, viewerRole: null, viewer: {...viewerAs.outsider, canJoin: false}}
+          ),
+        'GET /api/v1/groups/:id/posts': () =>
+          isMember
+            ? json({pinned: [], items: boardPosts, nextCursor: null})
+            : problem(403, 'forbidden'),
+        'DELETE /api/v1/groups/:id/members/:userId': () => {
+          isMember = false;
+          return noContent();
+        }
+      });
+      cacheOtherFeeds(queryClient);
+      const feed = await screen.findByRole('feed', {name: 'Posts in Board'});
+      expect(within(feed).getAllByRole('article')).toHaveLength(2);
+
+      await user.click(
+        within(await openMoreActions(user)).getByRole('menuitem', {name: 'Leave group…'})
+      );
+      await user.click(
+        within(await screen.findByRole('alertdialog')).getByRole('button', {name: 'Leave'})
+      );
+
+      expect(
+        await screen.findByRole('heading', {name: 'Only members can see posts in Board'})
+      ).toBeDefined();
+      expect(screen.queryByRole('feed', {name: 'Posts in Board'})).toBeNull();
+      expect(cachedIds(queryClient)).toEqual({
+        home: [elsewhere.id],
+        hashtag: [elsewhere.id],
+        latestHome: [elsewhere.id]
+      });
+    });
+
+    it('disappear when the server refuses them on a refetch, as after being removed', async () => {
+      let removed = false;
+      const {queryClient} = renderGroup(board, {
+        'GET /api/v1/groups/:id/posts': () =>
+          removed
+            ? problem(403, 'forbidden')
+            : json({pinned: [], items: boardPosts, nextCursor: null})
+      });
+      cacheOtherFeeds(queryClient);
+      await screen.findByRole('feed', {name: 'Posts in Board'});
+
+      removed = true;
+      await act(() =>
+        queryClient.invalidateQueries({queryKey: feedKey({kind: 'group', groupId: board.id})})
+      );
+
+      expect(
+        await screen.findByRole('heading', {name: 'Only members can see posts in Board'})
+      ).toBeDefined();
+      expect(screen.queryByRole('feed', {name: 'Posts in Board'})).toBeNull();
+      await waitFor(() =>
+        expect(cachedIds(queryClient)).toEqual({
+          home: [elsewhere.id],
+          hashtag: [elsewhere.id],
+          latestHome: [elsewhere.id]
+        })
+      );
+    });
   });
 
   it('explains why the last admin can’t leave', async () => {

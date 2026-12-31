@@ -20,7 +20,7 @@ import {PageHeading} from '../app/PageHeading';
 import {errorMessage} from '../lib/errors';
 import {plural} from '../lib/format';
 import {groupKeys, groupsApi, storeGroup} from '../lib/groups';
-import {feedKey} from '../lib/posts';
+import {feedKey, forgetGroupPosts} from '../lib/posts';
 import {useCurrentUser} from '../lib/session';
 import {toast} from '../lib/toast';
 import {metadata} from '../posts/RelativeTime';
@@ -99,6 +99,8 @@ export function GroupHeader({group}: {group: Group}) {
   const leave = useMutation({
     mutationFn: () => groupsApi.removeMember(group.id, me?.id ?? ''),
     onSuccess: () => {
+      // Members-only posts mustn't stay on screen, here or in other feeds.
+      forgetGroupPosts(queryClient, group.id, {stillReadable: group.privacy === 'open'});
       refreshMembership();
       toast('positive', `You left ${group.name}.`);
     },

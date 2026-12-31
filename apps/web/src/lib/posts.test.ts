@@ -5,6 +5,7 @@ import {
   type FeedData,
   type FeedPageData,
   feedKey,
+  forgetGroupPosts,
   forgetPost,
   hasUnseenPosts,
   insertOptimistically,
@@ -48,6 +49,28 @@ describe('hasUnseenPosts', () => {
   it('counts pinned posts as shown', () => {
     const [ten, nine, eight] = shown;
     expect(hasUnseenPosts(page([ten!, eight!], [nine!]), shown)).toBe(false);
+  });
+});
+
+describe('forgetGroupPosts', () => {
+  it('only takes an open group’s posts out of the home feed, as they stay readable', () => {
+    const queryClient = createQueryClient();
+    const open = postFixture(5, {group: groupRefOf(design)});
+    const other = postFixture(4, {group: groupRefOf(everyone)});
+    const page = {items: [open, other], nextCursor: null};
+    queryClient.setQueryData(feedKey({kind: 'home'}), feed(page));
+    queryClient.setQueryData(feedKey({kind: 'hashtag', tag: 'launch'}), feed(page));
+    queryClient.setQueryData(feedKey({kind: 'group', groupId: design.id}), feed(page));
+    queryClient.setQueryData(postKeys.detail(open.id), open);
+
+    forgetGroupPosts(queryClient, design.id, {stillReadable: true});
+
+    const itemsOf = (source: Parameters<typeof feedKey>[0]) =>
+      ids(queryClient.getQueryData<FeedData>(feedKey(source))?.pages[0]?.items);
+    expect(itemsOf({kind: 'home'})).toEqual([other.id]);
+    expect(itemsOf({kind: 'hashtag', tag: 'launch'})).toEqual([open.id, other.id]);
+    expect(itemsOf({kind: 'group', groupId: design.id})).toEqual([open.id, other.id]);
+    expect(queryClient.getQueryData(postKeys.detail(open.id))).toEqual(open);
   });
 });
 
