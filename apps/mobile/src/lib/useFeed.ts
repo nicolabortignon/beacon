@@ -14,6 +14,7 @@ import {
   feedReducer,
   feedRows,
   initialFeedState,
+  isUnreadable,
   seenMarkerToSend,
   type FeedAction,
   type FeedPageData,
@@ -96,15 +97,20 @@ export function useFeed({ scope, load, pinnedSection = false, markSeen, enabled 
     };
   }, [enabled, run]);
 
-  /** A quiet first-page fetch: newer posts wait behind "New posts"; failures are ignored. */
+  /**
+   * A quiet first-page fetch: newer posts wait behind "New posts", and most failures are ignored.
+   * A feed that can no longer be read starts again, which empties it and says why.
+   */
   const check = useCallback(async () => {
     if (!enabled || !latest.current.loaded || latest.current.status === 'loading') return;
     checking.current?.abort();
     const controller = new AbortController();
     checking.current = controller;
     const result = await load(null, controller.signal);
-    if (result.ok && !controller.signal.aborted) dispatch({ type: 'checked', page: result.data });
-  }, [dispatch, enabled, load]);
+    if (controller.signal.aborted) return;
+    if (result.ok) dispatch({ type: 'checked', page: result.data });
+    else if (isUnreadable(result.error)) run('initial', null);
+  }, [dispatch, enabled, load, run]);
 
   const focusedBefore = useRef(false);
   useFocusEffect(

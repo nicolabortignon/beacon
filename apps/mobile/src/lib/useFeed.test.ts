@@ -56,6 +56,11 @@ const page = (posts: readonly Post[], extra: Partial<FeedPageData> = {}): ApiRes
   data: { items: posts, nextCursor: null, ...extra },
 });
 
+const forbidden: ApiResult<FeedPageData> = {
+  ok: false,
+  error: { kind: 'http', status: 403, code: 'forbidden', title: null, detail: null, fieldErrors: [], retryAfterSeconds: null },
+};
+
 interface Request {
   readonly cursor: string | null;
   readonly signal: AbortSignal;
@@ -226,6 +231,18 @@ describe('useFeed', () => {
       expect(feed().state.pending).toBeNull();
       expect(ids(feed().state.items)).toEqual([6, 4]);
     });
+  });
+
+  it('starts again when a check finds the feed can no longer be read', async () => {
+    const { server, feed } = renderFeed({ scope: { kind: 'group', groupId: 'g-1' }, pinnedSection: true, markSeen: undefined });
+    await server.last.answer(page([post(5), post(4)], { pinned: [post(3, { pinned: true })] }));
+    await refocus();
+    await server.last.answer(forbidden);
+    expect(server.requests).toHaveLength(3);
+    expect(server.last.cursor).toBeNull();
+    expect(feed().state).toMatchObject({ loaded: false, items: [], pinned: [] });
+    await server.last.answer(forbidden);
+    expect(feed().state).toMatchObject({ loaded: false, status: 'error', error: { status: 403 } });
   });
 
   it('applies the person’s own changes from other screens', async () => {

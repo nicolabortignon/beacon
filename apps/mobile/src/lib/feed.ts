@@ -101,8 +101,14 @@ export function feedReducer(state: FeedState, action: FeedAction): FeedState {
       return { ...firstPage(state, action.page), status: 'done', error: null };
     }
     case 'failed':
-      // The feed stays as it was, so a failed refresh or next page doesn't empty it.
-      return action.requestId === state.requestId ? { ...state, status: 'error', error: action.error } : state;
+      if (action.requestId !== state.requestId) return state;
+      // No longer readable (the person left or was removed, or the group became secret): the posts
+      // on screen go too, and the feed says why.
+      if (isUnreadable(action.error)) {
+        return { ...initialFeedState({ pinnedSection: state.pinnedSection }), requestId: state.requestId, status: 'error', error: action.error };
+      }
+      // Otherwise the feed stays as it was, so a failed refresh or next page doesn't empty it.
+      return { ...state, status: 'error', error: action.error };
     case 'checked': {
       // A first page that is loading, or failed, will be replaced anyway.
       if (!state.loaded) return state;
@@ -208,6 +214,11 @@ export function missingFrom(page: FeedPageData, newestFetchedId: string | null):
     if (page.nextCursor === null) return true;
     return oldest !== undefined && !isNewer(oldest.id, post.id);
   };
+}
+
+/** The answer when a feed can no longer be read: forbidden (a closed group), or not found (secret). */
+export function isUnreadable(error: ApiError): boolean {
+  return error.kind === 'http' && (error.status === 403 || error.status === 404);
 }
 
 /** True when the list can ask for its next page. */

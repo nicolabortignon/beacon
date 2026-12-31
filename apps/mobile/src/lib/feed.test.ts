@@ -1,4 +1,5 @@
 import type { Post } from '@beacon/core';
+import type { ApiError } from './api';
 import { describe, expect, it } from 'vitest';
 import {
   canLoadMore,
@@ -99,6 +100,26 @@ describe('paging', () => {
     );
     expect(ids(refreshed.items)).toEqual([11, 10]);
     expect(refreshed).toMatchObject({ status: 'done', seenPostId: pid(10) });
+  });
+
+  it('empties the feed when a refresh or next page finds it can no longer be read', () => {
+    const forbidden: ApiError = { kind: 'http', status: 403, code: 'forbidden', title: null, detail: null, fieldErrors: [], retryAfterSeconds: null };
+    const refreshed = run(
+      [
+        { type: 'start', request: 'refresh', requestId: 2 },
+        { type: 'failed', requestId: 2, error: forbidden },
+      ],
+      groupLoaded(),
+    );
+    expect(refreshed).toMatchObject({ loaded: false, status: 'error', error: forbidden, pinned: [], items: [], pinnedSection: true });
+    const paged = run(
+      [
+        { type: 'start', request: 'load-more', requestId: 2 },
+        { type: 'failed', requestId: 2, error: { ...forbidden, status: 404, code: 'not_found' } },
+      ],
+      homeLoaded(),
+    );
+    expect(paged).toMatchObject({ loaded: false, status: 'error', items: [] });
   });
 
   it('shows pinned posts in their own section on group feeds only, never twice', () => {
