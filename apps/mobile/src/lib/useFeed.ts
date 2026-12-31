@@ -4,7 +4,7 @@
 // feed, moving the "seen" marker once the newest post has been shown.
 
 import { useFocusEffect } from 'expo-router';
-import { useCallback, useEffect, useMemo, useReducer, useRef } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { AppState } from 'react-native';
 import type { ApiResult } from './api';
 import { appEvents, feedActionFor, type FeedScope } from './events';
@@ -15,6 +15,7 @@ import {
   feedRows,
   initialFeedState,
   seenMarkerToSend,
+  type FeedAction,
   type FeedPageData,
   type FeedRequest,
   type FeedRow,
@@ -49,29 +50,40 @@ export interface Feed {
 }
 
 export function useFeed({ scope, load, pinnedSection = false, markSeen, enabled = true }: UseFeedOptions): Feed {
-  const [state, dispatch] = useReducer(feedReducer, pinnedSection, (pinned) => initialFeedState({ pinnedSection: pinned }));
+  const [state, setState] = useState(() => initialFeedState({ pinnedSection }));
   const requestCount = useRef(0);
   const inFlight = useRef<AbortController | null>(null);
   const checking = useRef<AbortController | null>(null);
-  // The latest state for callbacks that outlive a render (timers, list callbacks).
+  // The feed as of the last action, ahead of the next render, so calls made in the same moment (two
+  // "load more" calls, a refresh and the end of the list) see each other's changes.
   const latest = useRef(state);
-  useEffect(() => {
-    latest.current = state;
-  }, [state]);
 
-  /** One request at a time: a newer one cancels the older, and the reducer ignores stale answers. */
+  /** Applies an action; false when it changed nothing (a next page while one is loading). */
+  const dispatch = useCallback((action: FeedAction): boolean => {
+    const next = feedReducer(latest.current, action);
+    if (next === latest.current) return false;
+    latest.current = next;
+    setState(next);
+    return true;
+  }, []);
+
+  /**
+   * One request at a time: a newer one cancels the older, and the reducer ignores stale answers. A
+   * request the feed turns down (a next page while one is loading) leaves the one in flight alone.
+   */
   const run = useCallback(
     async (request: FeedRequest, cursor: string | null) => {
+      const requestId = requestCount.current + 1;
+      if (!dispatch({ type: 'start', request, requestId })) return;
+      requestCount.current = requestId;
       inFlight.current?.abort();
       const controller = new AbortController();
       inFlight.current = controller;
-      const requestId = ++requestCount.current;
-      dispatch({ type: 'start', request, requestId });
       const result = await load(cursor, controller.signal);
       if (result.ok) dispatch({ type: 'page', requestId, page: result.data });
       else if (result.error.kind !== 'aborted') dispatch({ type: 'failed', requestId, error: result.error });
     },
-    [load],
+    [dispatch, load],
   );
 
   useEffect(() => {
@@ -90,7 +102,7 @@ export function useFeed({ scope, load, pinnedSection = false, markSeen, enabled 
     checking.current = controller;
     const result = await load(null, controller.signal);
     if (result.ok && !controller.signal.aborted) dispatch({ type: 'checked', page: result.data });
-  }, [enabled, load]);
+  }, [dispatch, enabled, load]);
 
   const focusedBefore = useRef(false);
   useFocusEffect(
@@ -123,7 +135,7 @@ export function useFeed({ scope, load, pinnedSection = false, markSeen, enabled 
         const action = feedActionFor(scopeRef.current, event);
         if (action !== null) dispatch(action);
       }),
-    [scopeKey],
+    [dispatch, scopeKey],
   );
 
   const sent = useRef<string | null>(null);
@@ -161,10 +173,12 @@ export function useFeed({ scope, load, pinnedSection = false, markSeen, enabled 
       run('initial', null);
     }, [run]),
     showPending: useCallback(() => {
+      const requestId = requestCount.current + 1;
+      if (!dispatch({ type: 'show-pending', requestId })) return;
+      requestCount.current = requestId;
       // A next page still loading belongs to the old list.
       inFlight.current?.abort();
-      dispatch({ type: 'show-pending', requestId: ++requestCount.current });
-    }, []),
+    }, [dispatch]),
     postsShown,
   };
 }

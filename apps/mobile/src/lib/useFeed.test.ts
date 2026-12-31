@@ -125,6 +125,32 @@ describe('useFeed', () => {
     expect(feed().state.status).toBe('done');
   });
 
+  it('asks for the next page once when two calls arrive together, and finishes loading', async () => {
+    const { server, feed } = renderFeed();
+    await server.last.answer(page([post(5), post(4)], { nextCursor: 'c2' }));
+    act(() => {
+      feed().loadMore();
+      feed().loadMore();
+    });
+    expect(server.requests.filter((request) => request.cursor === 'c2')).toHaveLength(1);
+    await server.last.answer(page([post(3)]));
+    expect(feed().state.status).toBe('done');
+    expect(ids(feed().state.items)).toEqual([5, 4, 3]);
+  });
+
+  it('keeps a refresh going when the end of the list asks for more in the same moment', async () => {
+    const { server, feed } = renderFeed();
+    await server.last.answer(page([post(5), post(4)], { nextCursor: 'c2' }));
+    act(() => {
+      feed().refresh();
+      feed().loadMore();
+    });
+    expect(server.last.cursor).toBeNull();
+    await server.last.answer(page([post(6), post(5), post(4)], { nextCursor: 'c2' }));
+    expect(feed().state.status).toBe('done');
+    expect(ids(feed().state.items)).toEqual([6, 5, 4]);
+  });
+
   it('loads nothing while disabled', () => {
     const { server } = renderFeed({ enabled: false });
     expect(server.requests).toHaveLength(0);
