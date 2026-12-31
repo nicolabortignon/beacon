@@ -302,7 +302,8 @@ export interface paths {
         put?: never;
         /**
          * Approve a join request
-         * @description Lets the person in as a member. For the group's admins and moderators. Audited.
+         * @description Lets the person in as a member. For the group's admins and moderators; only requests from
+         *     active people can be approved. Audited.
          */
         post: operations["approveJoinRequest"];
         delete?: never;
@@ -2091,6 +2092,15 @@ export interface operations {
             };
             /** @description `not_found`: no such group or pending request. */
             404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ApiProblem"];
+                };
+            };
+            /** @description `validation_failed`: the person who asked is no longer active. */
+            422: {
                 headers: {
                     [name: string]: unknown;
                 };

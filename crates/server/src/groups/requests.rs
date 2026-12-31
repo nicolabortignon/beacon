@@ -175,7 +175,8 @@ pub(crate) async fn list(
 
 /// Approve a join request
 ///
-/// Lets the person in as a member. For the group's admins and moderators. Audited.
+/// Lets the person in as a member. For the group's admins and moderators; only requests from
+/// active people can be approved. Audited.
 #[utoipa::path(
     post,
     path = "/v1/groups/{id}/join-requests/{requestId}/approve",
@@ -191,6 +192,7 @@ pub(crate) async fn list(
         (status = 401, description = "`unauthorized`.", body = Problem, content_type = "application/problem+json"),
         (status = 403, description = "`forbidden`: not a group admin or moderator.", body = Problem, content_type = "application/problem+json"),
         (status = 404, description = "`not_found`: no such group or pending request.", body = Problem, content_type = "application/problem+json"),
+        (status = 422, description = "`validation_failed`: the person who asked is no longer active.", body = Problem, content_type = "application/problem+json"),
     ),
 )]
 pub(crate) async fn approve(
@@ -238,15 +240,23 @@ async fn decide(
     policy::manage_members(&facts, &actor)?;
     let request_id = parse_id(request_id)?;
     // Locked, so a cancel at the same moment waits and then finds nothing to cancel.
-    let user: Uuid = sqlx::query_scalar(
-        "select user_id from group_join_requests \
-         where id = $1 and group_id = $2 and status = 'pending' for update",
+    let (user, active): (Uuid, bool) = sqlx::query_as(
+        "select r.user_id, u.status = 'active' \
+         from group_join_requests r join users u on u.id = r.user_id \
+         where r.id = $1 and r.group_id = $2 and r.status = 'pending' for update of r",
     )
     .bind(request_id)
     .bind(group.id)
     .fetch_optional(&mut *tx)
     .await?
     .ok_or(ApiError::NotFound)?;
+    if approve && !active {
+        // As when adding them directly: only active people become members.
+        return Err(ApiError::invalid(
+            "requestId",
+            "The person who asked is no longer active.",
+        ));
+    }
     if approve {
         // Adding them closes the request as approved.
         super::add_member(&mut tx, group.id, user, GroupRole::Member, auth.user.id).await?;

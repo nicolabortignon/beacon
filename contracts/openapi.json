@@ -975,7 +975,7 @@
           "groups"
         ],
         "summary": "Approve a join request",
-        "description": "Lets the person in as a member. For the group's admins and moderators. Audited.",
+        "description": "Lets the person in as a member. For the group's admins and moderators; only requests from\nactive people can be approved. Audited.",
         "operationId": "approveJoinRequest",
         "parameters": [
           {
@@ -1025,6 +1025,16 @@
           },
           "404": {
             "description": "`not_found`: no such group or pending request.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiProblem"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "`validation_failed`: the person who asked is no longer active.",
             "content": {
               "application/problem+json": {
                 "schema": {

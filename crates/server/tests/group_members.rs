@@ -189,6 +189,44 @@ async fn requests_can_be_declined_or_cancelled(db: PgPool) {
 
 #[sqlx::test(migrator = "beacon_server::db::MIGRATOR")]
 #[cfg_attr(not(db_tests), ignore = "needs Postgres: set DATABASE_URL")]
+async fn requests_from_deactivated_people_can_be_declined_but_not_approved(db: PgPool) {
+    let app = TestApp::new(db);
+    let _owner = app.organisation().await;
+    let ada = app.person("Ada", "member").await;
+    let grace = app.person("Grace", "member").await;
+    let group = app.group(&ada, "Engines", "closed").await;
+    let (_, asked) = answer(app.send(grace.post(&group_uri(&group, "/join"))).await).await;
+    let request = asked["request"]["id"].as_str().unwrap().to_owned();
+    app.deactivate(&grace).await;
+
+    let approve = ada.post(&group_uri(
+        &group,
+        &format!("/join-requests/{request}/approve"),
+    ));
+    let (status, problem) = answer(app.send(approve).await).await;
+
+    assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY);
+    assert_eq!(problem["errors"][0]["field"], "requestId");
+    let (_, group_now) = answer(app.send(ada.get(&group_uri(&group, ""))).await).await;
+    assert_eq!(group_now["memberCount"], 1);
+    let member: bool = sqlx::query_scalar(
+        "select exists (select 1 from group_members where group_id = $1 and user_id = $2)",
+    )
+    .bind(id_of(&group))
+    .bind(grace.id)
+    .fetch_one(&app.db)
+    .await
+    .unwrap();
+    assert!(!member);
+    let decline = ada.post(&group_uri(
+        &group,
+        &format!("/join-requests/{request}/decline"),
+    ));
+    assert_eq!(app.send(decline).await.status(), StatusCode::NO_CONTENT);
+}
+
+#[sqlx::test(migrator = "beacon_server::db::MIGRATOR")]
+#[cfg_attr(not(db_tests), ignore = "needs Postgres: set DATABASE_URL")]
 async fn making_a_group_secret_cancels_its_pending_requests(db: PgPool) {
     let app = TestApp::new(db);
     let _owner = app.organisation().await;
