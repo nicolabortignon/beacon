@@ -1,6 +1,6 @@
 import { typeRamp } from '@beacon/tokens';
 import { describe, expect, it } from 'vitest';
-import type { Inline } from './ast';
+import type { Inline } from '@beacon/core';
 import { flattenInlines, headingVariant, isIndented, listMarker, safeLinkHref, type TextMarks, type TextRun } from './renderModel';
 
 const text = (value: string): Inline => ({ type: 'text', text: value });
@@ -109,6 +109,7 @@ describe('flattenInlines', () => {
         kind: 'link',
         href: 'https://example.com/setup',
         label: 'the setup guide',
+        showsDestination: false,
         children: [run('the ', { em: true }), run('setup', { em: true, strong: true }), run(' guide', { em: true })],
       },
       run('.'),
@@ -117,8 +118,8 @@ describe('flattenInlines', () => {
 
   it('shows the destination of a link without visible text, so it is never invisible or unnamed', () => {
     expect(flattenInlines([link('https://example.com/a'), link('mailto:ada@example.com', text(' '))])).toEqual([
-      { kind: 'link', href: 'https://example.com/a', label: 'https://example.com/a', children: [run('https://example.com/a')] },
-      { kind: 'link', href: 'mailto:ada@example.com', label: 'mailto:ada@example.com', children: [run('mailto:ada@example.com')] },
+      { kind: 'link', href: 'https://example.com/a', label: 'https://example.com/a', showsDestination: true, children: [run('https://example.com/a')] },
+      { kind: 'link', href: 'mailto:ada@example.com', label: 'mailto:ada@example.com', showsDestination: true, children: [run('mailto:ada@example.com')] },
     ]);
   });
 
@@ -134,7 +135,7 @@ describe('flattenInlines', () => {
   it('turns links, mentions and hashtags nested in a link into text inside it', () => {
     const nested = link('https://a.example', text('see '), link('https://b.example', text('b')), text(', '), mention(ADA, 'Ada'), text(' '), hashtag('news', 'News'));
     expect(flattenInlines([nested])).toEqual([
-      { kind: 'link', href: 'https://a.example', label: 'see b, @Ada #News', children: [run('see b, @Ada #News')] },
+      { kind: 'link', href: 'https://a.example', label: 'see b, @Ada #News', showsDestination: false, children: [run('see b, @Ada #News')] },
     ]);
   });
 

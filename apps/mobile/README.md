@@ -56,7 +56,7 @@ Built to the v0.0.3 contract (`docs/plans/2026-12-31-v0.0.3-groups-posts.md`). A
   - The home feed draws "New since you last looked" above the first post at or below the marker that came with the first page, and keeps it there while paging. Once the newest post the server has listed has been on screen, `POST /feed/seen` moves the marker forward; the person's own new post on top never does, so it can't pass posts that haven't loaded.
   - Until realtime (0.0.5), a feed on screen checks for new posts when it comes back into view and every minute. Newer posts wait behind a "New posts" button, so the list never moves under the person's thumb. Checks also take out posts that have been deleted, and a feed that can no longer be read (Beacon's own `forbidden` or `not_found`, not a proxy's 403 or 404) empties and says why. A group screen reloads its posts once when the person's role there changes.
   - The person's own new, edited, pinned and deleted posts, and groups they leave, reach every feed and post screen through an app-wide event bus (`events.ts`). A check still running when one arrives is cancelled, so it can't undo the change.
-- **Post bodies** are drawn by `components/BeaconMarkdown.tsx`: the AST becomes native `Text`, with no HTML or WebView. Links open in the system browser, after a second check that they are `http`, `https` or `mailto`. Mentions open the profile and hashtags their feed.
+- **Post bodies** are parsed with `parseBeaconMarkdown` from `@beacon/core` and drawn by `components/BeaconMarkdown.tsx`: the AST becomes native `Text`, with no HTML or WebView. `lib/markdown/fixtures.test.ts` checks the renderer against `contracts/beacon-markdown/fixtures.json`. Links open in the system browser, after a second check that they are `http`, `https` or `mailto`. Mentions open the profile and hashtags their feed.
 - **The composer** (`app/compose.tsx`, logic in `lib/composer/`):
   - The TextInput's content is nested `Text` built from text and mention segments, so a mention reads as a styled `@Name`, never as Markdown.
   - Each change the input reports becomes one edit at the caret, whichever order the platform reports text and selection in. Deleting into a mention removes all of it, and typing inside one turns it back into text.
@@ -74,6 +74,4 @@ Built to the v0.0.3 contract (`docs/plans/2026-12-31-v0.0.3-groups-posts.md`). A
 
 | File | Replaced by, from `@beacon/core` |
 |---|---|
-| `src/lib/markdown/ast.ts` | the `Block` and `Inline` types |
-| `src/lib/markdown/parse.ts` (plain paragraphs, no Markdown) | `parseBeaconMarkdown` |
 | `src/lib/composer/coreSeam.ts` and its test | `activeTokenAt`, `serializeMention` and `extractBeaconMarkdown` |

@@ -3,7 +3,7 @@
 // Pure, so it can be unit-tested in Node.
 
 import type { TypeStyleName } from '@beacon/tokens';
-import type { Inline } from './ast';
+import type { Inline } from '@beacon/core';
 
 // Links
 
@@ -52,6 +52,8 @@ export interface LinkRun {
   readonly href: string;
   /** The visible text, for screen readers. */
   readonly label: string;
+  /** True when the link had no visible text, so it shows (and is named by) its destination. */
+  readonly showsDestination: boolean;
   readonly children: readonly TextRun[];
 }
 
@@ -133,9 +135,9 @@ function linkRun(href: string, inlines: readonly Inline[], marks: TextMarks): Li
   const label = children.map((child) => child.text).join('');
   if (label.trim() === '') {
     // A link without visible text would be invisible and unnamed: show where it goes instead.
-    return { kind: 'link', href, label: href, children: [{ kind: 'text', text: href, ...marks }] };
+    return { kind: 'link', href, label: href, showsDestination: true, children: [{ kind: 'text', text: href, ...marks }] };
   }
-  return { kind: 'link', href, label, children };
+  return { kind: 'link', href, label, showsDestination: false, children };
 }
 
 /** Adds text, joining it to the last run when that's text with the same marks. */
@@ -173,6 +175,11 @@ export function headingVariant(level: 1 | 2 | 3): TypeStyleName {
 /** A list item's marker: a bullet, or its number counting from the list's start (1 by default). */
 export function listMarker(ordered: boolean, start: number | null, index: number): string {
   return ordered ? `${(start ?? 1) + index}.` : '•';
+}
+
+/** A code block's text as shown: without the final newline, which would show as an empty last line. */
+export function codeBlockText(text: string): string {
+  return text.replace(/\n$/, '');
 }
 
 /** Quotes and lists nested deeper than this still render, flush with their parent. */

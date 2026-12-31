@@ -2,12 +2,12 @@
 // is one Text, with a nested Text for each styled run, link, mention and hashtag (the runs come from
 // lib/markdown/renderModel.ts). No HTML, no WebView, no network.
 
+import type { Block, Inline } from '@beacon/core';
 import type { TypeStyleName } from '@beacon/tokens';
 import { Text, useTheme, type Theme } from '@beacon/ui-native';
 import { Fragment, memo, type ReactNode } from 'react';
 import { ScrollView, Text as NativeText, View, type StyleProp, type TextStyle } from 'react-native';
-import type { Block, Inline } from '@/lib/markdown/ast';
-import { flattenInlines, headingVariant, isIndented, listMarker, type InlineRun, type TextMarks, type TextRun } from '@/lib/markdown/renderModel';
+import { codeBlockText, flattenInlines, headingVariant, isIndented, listMarker, type InlineRun, type TextMarks, type TextRun } from '@/lib/markdown/renderModel';
 
 export interface BeaconMarkdownProps {
   blocks: readonly Block[];
@@ -82,9 +82,8 @@ function renderBlock(block: Block, key: number, depth: number, context: RenderCo
           style={{ backgroundColor: colors.gray[100], borderRadius: cornerRadius.medium }}
           contentContainerStyle={{ padding: spacing[200] }}
         >
-          {/* Without the final newline, which would show as an empty last line. */}
           <Text variant="code" selectable style={AUTO_DIRECTION}>
-            {block.text.replace(/\n$/, '')}
+            {codeBlockText(block.text)}
           </Text>
         </ScrollView>
       );

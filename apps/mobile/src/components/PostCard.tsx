@@ -1,7 +1,7 @@
 // A post in a feed: its group (on feeds that mix groups), author, time, labels and body, with a
 // "More" action sheet built from the post's viewer flags.
 
-import type { Post } from '@beacon/core';
+import { parseBeaconMarkdown, type Post } from '@beacon/core';
 import { ActionButton, Avatar, Text, useTheme } from '@beacon/ui-native';
 import { useRouter } from 'expo-router';
 import { memo, useCallback, useMemo } from 'react';
@@ -13,7 +13,6 @@ import type { ApiError } from '@/lib/api';
 import { appEvents } from '@/lib/events';
 import { postMenuActions, type PostMenuAction } from '@/lib/groups';
 import { deletePost, pinPost, unpinPost } from '@/lib/groupsApi';
-import { parsePostBody } from '@/lib/markdown/parse';
 import { failureDialog } from '@/lib/messages';
 import { useApi } from '@/lib/session';
 import { formatDateTime, formatTimeAgo, parseTime } from '@/lib/time';
@@ -118,7 +117,7 @@ export const PostCard = memo(function PostCard({ post, showGroup, now, onPressMo
   const theme = useTheme();
   const { colors, spacing, cornerRadius } = theme;
   const router = useRouter();
-  const blocks = useMemo(() => parsePostBody(post.body), [post.body]);
+  const blocks = useMemo(() => parseBeaconMarkdown(post.body), [post.body]);
   const created = parseTime(post.createdAt);
   const edited = post.editedAt !== null;
   const timeText = [created === null ? null : formatTimeAgo(created, now), edited ? 'edited' : null].filter((part) => part !== null).join(' · ');
