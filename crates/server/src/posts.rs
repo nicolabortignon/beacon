@@ -255,6 +255,17 @@ pub(crate) fn check_body(raw: &str) -> Result<(String, Extracted), ApiError> {
     Ok((body.to_owned(), extracted))
 }
 
+/// [`check_body`] on a blocking thread, since parsing up to 20,000 characters of Markdown is CPU
+/// work. Handlers call it before taking any locks and report its verdict after the permission
+/// checks, so outsiders still get their 404 or 403 first.
+async fn check_body_in_background(
+    raw: String,
+) -> Result<Result<(String, Extracted), ApiError>, ApiError> {
+    tokio::task::spawn_blocking(move || check_body(&raw))
+        .await
+        .map_err(|error| ApiError::Internal(anyhow::Error::new(error)))
+}
+
 /// The `Idempotency-Key` header, if sent: 1 to 64 visible ASCII characters.
 fn idempotency_key(headers: &HeaderMap) -> Result<Option<String>, ApiError> {
     let mut values = headers.get_all(IDEMPOTENCY_KEY).iter();
@@ -366,11 +377,12 @@ pub(crate) async fn create(
     {
         return Ok((StatusCode::OK, Json(post)).into_response());
     }
+    let checked = check_body_in_background(request.body).await?;
 
     let mut tx = auth.db.begin().await?;
     let (group, facts, actor) = groups::lock_visible(&mut tx, &auth, &id).await?;
     policy::post(&facts, &actor)?;
-    let (body, extracted) = check_body(&request.body)?;
+    let (body, extracted) = checked?;
     state
         .rate_limiter()
         .check(&[(Limit::Create, rate_limit::user_key(auth.user.id))])?;
@@ -460,17 +472,18 @@ pub(crate) async fn update(
     Path(id): Path<String>,
     ApiJson(request): ApiJson<PostBodyRequest>,
 ) -> Result<Json<Post>, ApiError> {
+    let checked = check_body_in_background(request.body).await?;
     let mut tx = auth.db.begin().await?;
     let current = lock_post(&mut tx, &auth, &id, false, |post| {
-        post.readable_by(&auth.user)
+        let is_author = post.author_id == auth.user.id;
+        Ok(policy::edit_post(
+            &post.facts(),
+            &post.actor(&auth.user)?,
+            is_author,
+        )?)
     })
     .await?;
-    policy::edit_post(
-        &current.facts(),
-        &current.actor(&auth.user)?,
-        current.author_id == auth.user.id,
-    )?;
-    let (body, extracted) = check_body(&request.body)?;
+    let (body, extracted) = checked?;
     if body != current.body {
         sqlx::query(
             "insert into post_revisions (id, post_id, body, edited_by) values ($1, $2, $3, $4)",

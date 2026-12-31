@@ -117,6 +117,41 @@ async fn posts_are_validated(db: PgPool) {
 
 #[sqlx::test(migrator = "beacon_server::db::MIGRATOR")]
 #[cfg_attr(not(db_tests), ignore = "needs Postgres: set DATABASE_URL")]
+async fn an_invalid_body_is_reported_only_to_those_who_may_write_it(db: PgPool) {
+    let app = TestApp::new(db);
+    let owner = app.organisation().await;
+    let ada = app.person("Ada", "member").await;
+    let open = app.group(&ada, "Open", "open").await;
+    let secret = app.group(&ada, "Secret", "secret").await;
+    let archived = app.group(&ada, "Archived", "open").await;
+    let post = app.write(&ada, &archived, "Written before").await;
+    app.send(ada.post(&group_uri(&archived, "/archive"))).await;
+    let empty = "  ";
+
+    let answers = [
+        (posting(&owner, &secret, empty), StatusCode::NOT_FOUND),
+        (posting(&owner, &open, empty), StatusCode::FORBIDDEN),
+        (posting(&ada, &archived, empty), StatusCode::CONFLICT),
+        (
+            owner.patch(&post_uri(&post, ""), json!({"body": empty})),
+            StatusCode::FORBIDDEN,
+        ),
+        (
+            ada.patch(&post_uri(&post, ""), json!({"body": empty})),
+            StatusCode::CONFLICT,
+        ),
+        (
+            posting(&ada, &open, empty),
+            StatusCode::UNPROCESSABLE_ENTITY,
+        ),
+    ];
+    for (call, expected) in answers {
+        assert_eq!(app.send(call).await.status(), expected);
+    }
+}
+
+#[sqlx::test(migrator = "beacon_server::db::MIGRATOR")]
+#[cfg_attr(not(db_tests), ignore = "needs Postgres: set DATABASE_URL")]
 async fn posting_needs_membership_and_follows_the_posting_mode(db: PgPool) {
     let app = TestApp::new(db);
     let owner = app.organisation().await;
