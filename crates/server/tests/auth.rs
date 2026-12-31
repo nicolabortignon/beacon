@@ -519,7 +519,7 @@ async fn guessing_a_colleagues_password_locks_out_only_the_guesser(db: PgPool) {
 
 #[sqlx::test(migrator = "beacon_server::db::MIGRATOR")]
 #[cfg_attr(not(db_tests), ignore = "needs Postgres: set DATABASE_URL")]
-async fn failed_sign_ins_to_one_email_are_capped_across_addresses(db: PgPool) {
+async fn capped_guessing_still_lets_the_owner_in_from_elsewhere(db: PgPool) {
     let app = TestApp::new(db);
     app.set_up().await;
     for n in 0..50 {
@@ -532,17 +532,32 @@ async fn failed_sign_ins_to_one_email_are_capped_across_addresses(db: PgPool) {
         );
     }
 
-    let limited = app
-        .send(login("owner@example.com", PASSWORD, "web").with_ip("203.0.113.200"))
+    let owner = app
+        .send(login("owner@example.com", PASSWORD, "web").with_ip("203.0.113.6"))
+        .await;
+    let guesser = app
+        .send(login("owner@example.com", PASSWORD, "web").with_ip("198.51.100.0"))
         .await;
 
-    assert_eq!(limited.status(), StatusCode::TOO_MANY_REQUESTS);
-    let retry_after: u64 = limited.headers()[header::RETRY_AFTER]
+    assert_eq!(
+        owner.status(),
+        StatusCode::OK,
+        "an address with no failures on the account"
+    );
+    assert_eq!(
+        guesser.status(),
+        StatusCode::TOO_MANY_REQUESTS,
+        "even with the right password"
+    );
+    let retry_after: u64 = guesser.headers()[header::RETRY_AFTER]
         .to_str()
         .unwrap()
         .parse()
         .unwrap();
-    assert!((60..=900).contains(&retry_after), "{retry_after}");
+    assert!(
+        (61..=900).contains(&retry_after),
+        "the 15-minute cap: {retry_after}"
+    );
 }
 
 #[sqlx::test(migrator = "beacon_server::db::MIGRATOR")]

@@ -10,7 +10,6 @@ use utoipa::ToSchema;
 use uuid::Uuid;
 
 use super::Secret;
-use super::rate_limit::{self, Limit};
 use super::session::{self, AuthResponse, AuthSession, ClientKind, Credential, Session};
 use crate::AppState;
 use crate::audit::{self, Action};
@@ -62,8 +61,8 @@ struct LoginLookup {
 ///
 /// Signs in with an email address and password. Web clients get the `beacon_session` cookie,
 /// mobile clients a bearer token. A wrong email and a wrong password get the same answer.
-/// Failed attempts are limited: 10 a minute per IP address, 10 a minute per email from one IP
-/// address, and 50 every 15 minutes per email.
+/// Failed attempts are limited: 10 a minute per IP address, and 50 in 15 minutes per email
+/// from addresses that have failed on it, so others can't lock someone out.
 #[utoipa::path(
     post,
     path = "/v1/auth/login",
@@ -93,8 +92,7 @@ pub(crate) async fn login(
     }
     // Recorded now, so parallel guesses can't slip past together; forgiven if the sign-in
     // succeeds, so only failures count.
-    let attempts = login_attempts(email, &meta);
-    state.rate_limiter().check(&attempts)?;
+    let attempt = state.rate_limiter().check_login(email, meta.ip)?;
     let found = if email.len() <= MAX_EMAIL_LEN {
         sqlx::query_as::<_, LoginLookup>(concat!(
             "select ",
@@ -116,7 +114,7 @@ pub(crate) async fn login(
     let (true, Some(found)) = (matches, found) else {
         return Err(ApiError::InvalidCredentials);
     };
-    state.rate_limiter().forgive(&attempts);
+    state.rate_limiter().forgive(&attempt);
 
     let mut conn = db.acquire().await?;
     let token = session::create(&mut conn, found.user.id, request.client, &meta).await?;
@@ -127,19 +125,6 @@ pub(crate) async fn login(
         token,
         &meta,
     ))
-}
-
-/// What a sign-in attempt counts against: the email from this IP address (strict), the IP
-/// address, and the email from anywhere (loose, so others can't lock someone out easily).
-fn login_attempts(email: &str, meta: &RequestMeta) -> Vec<(Limit, String)> {
-    let email = format!("email:{}", email.to_lowercase());
-    let mut attempts = Vec::with_capacity(3);
-    if let Some(ip) = meta.ip.map(rate_limit::ip_key) {
-        attempts.push((Limit::LoginPerAccountIp, format!("{email}|{ip}")));
-        attempts.push((Limit::LoginPerIp, ip));
-    }
-    attempts.push((Limit::LoginPerAccount, email));
-    attempts
 }
 
 /// Sign out
