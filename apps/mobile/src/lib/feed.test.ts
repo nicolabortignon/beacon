@@ -8,6 +8,7 @@ import {
   hasUnseenPosts,
   initialFeedState,
   isNewer,
+  newPostsAnnouncement,
   pendingCount,
   refreshInPlace,
   seenMarkerToSend,
@@ -352,6 +353,14 @@ describe('background checks', () => {
   it('keeps the same list when nothing changed', () => {
     const list = [post(2), post(1)];
     expect(refreshInPlace(list, [post(3)])).toBe(list);
+  });
+});
+
+describe('newPostsAnnouncement', () => {
+  it('says how many posts are waiting and where the button is', () => {
+    expect(newPostsAnnouncement(1)).toBe('1 new post. The New posts button at the top of the feed shows it.');
+    expect(newPostsAnnouncement(3)).toBe('3 new posts. The New posts button at the top of the feed shows them.');
+    expect(newPostsAnnouncement(0)).toBe('New posts are available. The New posts button at the top of the feed shows them.');
   });
 });
 

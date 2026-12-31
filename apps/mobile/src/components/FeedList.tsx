@@ -13,7 +13,7 @@ import { ErrorNotice } from '@/components/ErrorNotice';
 import type { IconName } from '@/components/Icon';
 import { PostCard, usePostMenu } from '@/components/PostCard';
 import type { ApiError } from '@/lib/api';
-import { pendingCount, type FeedRow } from '@/lib/feed';
+import { newPostsAnnouncement, pendingCount, type FeedRow } from '@/lib/feed';
 import type { Feed } from '@/lib/useFeed';
 import { useNow } from '@/lib/useNow';
 
@@ -68,7 +68,6 @@ export function FeedList({ feed, showGroup, empty, loadingLabel, bottomInset = f
 
   return (
     <View style={{ flex: 1 }}>
-      <NewPostsOverlay feed={feed} onShow={() => list.current?.scrollToOffset({ offset: 0, animated: true })} />
       <FlatList<FeedRow>
         ref={list}
         data={rows}
@@ -91,6 +90,7 @@ export function FeedList({ feed, showGroup, empty, loadingLabel, bottomInset = f
           alignSelf: 'center',
         }}
       />
+      <NewPostsOverlay feed={feed} onShow={() => list.current?.scrollToOffset({ offset: 0, animated: true })} />
     </View>
   );
 }
@@ -167,13 +167,22 @@ export function NewPostsOverlay({ feed, onShow }: { feed: Feed; onShow: () => vo
   const hasPending = feed.state.pending !== null;
   const count = pendingCount(feed.state);
   const posts = count === 1 ? '1 new post' : `${count} new posts`;
+  // Rendered after the list so it's drawn on top, which also puts it after the list's rows for
+  // screen readers. React Native 0.88 can't reorder that: experimental_accessibilityOrder is behind
+  // a feature flag that's off. So its arrival is read out with the count and where to find it.
+  const announced = useRef(false);
   useEffect(() => {
-    if (hasPending) AccessibilityInfo.announceForAccessibilityWithOptions('New posts are available.', { queue: true });
-  }, [hasPending]);
+    if (!hasPending) {
+      announced.current = false;
+      return;
+    }
+    if (announced.current) return;
+    announced.current = true;
+    AccessibilityInfo.announceForAccessibilityWithOptions(newPostsAnnouncement(count), { queue: true });
+  }, [hasPending, count]);
   if (!hasPending) return null;
-  // Render it before the list, so screen readers reach it first; zIndex keeps it drawn on top.
   return (
-    <View style={[StyleSheet.absoluteFill, { pointerEvents: 'box-none', zIndex: 1, alignItems: 'center', paddingTop: theme.spacing[200] }]}>
+    <View style={[StyleSheet.absoluteFill, { pointerEvents: 'box-none', alignItems: 'center', paddingTop: theme.spacing[200] }]}>
       <Button
         variant="primary"
         accessibilityHint={count > 0 ? `Shows ${posts} at the top of the feed` : 'Shows the newest posts at the top of the feed'}

@@ -245,6 +245,15 @@ export function pendingCount(state: FeedState): number {
   return [...(state.pending.pinned ?? []), ...state.pending.items].filter((post) => !listed.has(post.id)).length;
 }
 
+/**
+ * Read out when "New posts" appears. The button is drawn over the list, so screen readers reach it
+ * after the list's rows; this says it's there, how many posts it adds, and where to find it.
+ */
+export function newPostsAnnouncement(count: number): string {
+  if (count === 1) return '1 new post. The New posts button at the top of the feed shows it.';
+  return `${count > 0 ? `${count} new posts` : 'New posts are available'}. The New posts button at the top of the feed shows them.`;
+}
+
 /** True when the list can ask for its next page. */
 export function canLoadMore(state: FeedState): boolean {
   return state.status === 'done' && state.nextCursor !== null;
