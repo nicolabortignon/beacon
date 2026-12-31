@@ -3,7 +3,7 @@
 // Router's focus effect are small stand-ins, and each test answers requests when it chooses to.
 
 import type { Post } from '@beacon/core';
-import { act, renderHook } from '@testing-library/react';
+import { act, cleanup, renderHook } from '@testing-library/react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import type { ApiResult } from './api';
 import { appEvents, type FeedScope } from './events';
@@ -107,7 +107,9 @@ const refocus = () =>
     for (const screen of focus.screens) screen();
   });
 
+// Hooks from earlier tests would otherwise stay subscribed to the app-wide event bus.
 afterEach(() => {
+  cleanup();
   focus.screens.clear();
 });
 
@@ -164,6 +166,43 @@ describe('useFeed', () => {
     await server.last.answer(page([post(6), post(5), post(4)]));
     expect(ids(feed().state.items)).toEqual([5, 4]);
     expect(feed().state.pending).not.toBeNull();
+  });
+
+  describe('a check still running when something changes is dropped', () => {
+    it('so a post the person deleted doesn’t come back behind "New posts"', async () => {
+      const { server, feed } = renderFeed();
+      await server.last.answer(page([post(5), post(4), post(3)]));
+      await refocus();
+      const check = server.last;
+      act(() => appEvents.emit({ type: 'post-removed', postId: pid(4) }));
+      await check.answer(page([post(5), post(4), post(3)]));
+      expect(feed().state.pending).toBeNull();
+      expect(ids(feed().state.items)).toEqual([5, 3]);
+    });
+
+    it('so a post the person pinned stays pinned', async () => {
+      const { server, feed } = renderFeed();
+      await server.last.answer(page([post(5), post(4)]));
+      await refocus();
+      const check = server.last;
+      act(() => appEvents.emit({ type: 'post-updated', post: post(4, { pinned: true }) }));
+      await check.answer(page([post(5), post(4)]));
+      expect(feed().state.items.find((item) => item.id === pid(4))?.pinned).toBe(true);
+    });
+
+    it('so a refresh that started after it has the last word', async () => {
+      const { server, feed } = renderFeed();
+      await server.last.answer(page([post(6), post(5), post(4)]));
+      await refocus();
+      const check = server.last;
+      act(() => {
+        feed().refresh();
+      });
+      await server.last.answer(page([post(6), post(4)]));
+      await check.answer(page([post(6), post(5), post(4)]));
+      expect(feed().state.pending).toBeNull();
+      expect(ids(feed().state.items)).toEqual([6, 4]);
+    });
   });
 
   it('applies the person’s own changes from other screens', async () => {

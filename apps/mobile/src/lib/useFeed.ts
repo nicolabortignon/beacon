@@ -77,6 +77,8 @@ export function useFeed({ scope, load, pinnedSection = false, markSeen, enabled 
       if (!dispatch({ type: 'start', request, requestId })) return;
       requestCount.current = requestId;
       inFlight.current?.abort();
+      // A check still running would answer with the feed as it was before this request.
+      checking.current?.abort();
       const controller = new AbortController();
       inFlight.current = controller;
       const result = await load(cursor, controller.signal);
@@ -133,7 +135,10 @@ export function useFeed({ scope, load, pinnedSection = false, markSeen, enabled 
     () =>
       appEvents.subscribe((event) => {
         const action = feedActionFor(scopeRef.current, event);
-        if (action !== null) dispatch(action);
+        if (action === null) return;
+        // A check still running saw the posts from before this change, and would bring them back.
+        checking.current?.abort();
+        dispatch(action);
       }),
     [dispatch, scopeKey],
   );
