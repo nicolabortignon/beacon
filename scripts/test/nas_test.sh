@@ -218,14 +218,14 @@ section "the database volume"
 # `compose down -v` deletes a project's volumes, but never an external one.
 volumes_block="$(sed -n '/^volumes:/,$p' "$ROOT/deploy/nas/compose.yaml")"
 assert_ok "compose.yaml declares pgdata external" grep -q '^    external: true$' <<< "$volumes_block"
-assert_ok "...under its fixed name beacon-staging_pgdata" grep -q '^    name: beacon-staging_pgdata$' <<< "$volumes_block"
+assert_ok "...under its fixed name beacon-staging_db" grep -q '^    name: beacon-staging_db$' <<< "$volumes_block"
 new_stack
 image 0.0.1-1111111 "$R1"
 if ctl deploy beacon-staging:0.0.1-1111111; then pass; else fail "the first deploy on a fresh NAS succeeds"; show_output; fi
-assert_ok "...after creating the volume" grep -qx "volume create beacon-staging_pgdata" "$FAKE/calls"
+assert_ok "...after creating the volume" grep -qx "volume create beacon-staging_db" "$FAKE/calls"
 new_stack
 image 0.0.1-1111111 "$R1"
-mkdir -p "$FAKE/volumes" && : > "$FAKE/volumes/beacon-staging_pgdata"
+mkdir -p "$FAKE/volumes" && : > "$FAKE/volumes/beacon-staging_db"
 if ctl deploy beacon-staging:0.0.1-1111111; then pass; else fail "a deploy uses the volume that's already there"; show_output; fi
 assert_fails "...without creating it again" grep -q "volume create" "$FAKE/calls"
 assert_eq 0 "$(rc backup)" "backup works with the volume"
@@ -374,11 +374,11 @@ if [ "$(uname -s)" = Darwin ]; then
   assert_ok "the pushed image is deployed" test -n "$pushed"
   assert_eq "$(cat "$FAKE/tags/beacon-staging=$pushed")" "$(running)" "...and runs"
   assert_ok "the output says it's live" grep -q "Live: Beacon" "$OUT"
-  assert_ok "it created the database volume itself" grep -q "Created the database volume beacon-staging_pgdata" "$OUT"
+  assert_ok "it created the database volume itself" grep -q "Created the database volume beacon-staging_db" "$OUT"
   password="$(env_of POSTGRES_PASSWORD)"
   if push; then pass; else fail "a second push deploy succeeds"; show_output; fi
   assert_eq "$password" "$(env_of POSTGRES_PASSWORD)" "...and keeps the existing .env"
-  assert_ok "...and the volume" grep -q "Database volume beacon-staging_pgdata is there" "$OUT"
+  assert_ok "...and the volume" grep -q "Database volume beacon-staging_db is there" "$OUT"
   assert_eq 2 "$(ls -1 "$STACK/logs" | grep -c '^deploy-.*\.log$')" "each push deploy leaves its log on the NAS"
   assert_eq "drwx------" "$(ls -ld "$STACK/logs" | cut -c1-10)" "the logs folder is private"
   assert_eq "" "$(ls -l "$STACK/logs" | sed 1d | cut -c1-10 | grep -v -- '-rw-------')" "...and so are the logs in it"
@@ -451,6 +451,66 @@ assert_fails "a rollback that can't write RESTORING doesn't drop the database" g
 assert_ok "...and says so" grep -q "not touching the database" "$OUT"
 assert_ok "...and exits 1 or 2" test "$rc_full" = 1 -o "$rc_full" = 2
 rm -f "$STACK/NEEDS_ATTENTION"
+
+section "the empty-database guard"
+new_stack
+image 0.0.1-1111111 "$R1"
+image 0.0.2-2222222 "$R2"
+image 0.0.3-3333333 "$R3"
+ctl deploy beacon-staging:0.0.1-1111111 && ctl deploy beacon-staging:0.0.2-2222222 || fail "set-up deploys"
+assert_eq beacon-staging_db "$(cat "$STACK/db-volume" 2> /dev/null)" "a deploy records which volume the data lives in"
+echo "" > "$FAKE/db"  # the data is gone
+before="$(dumps)"
+assert_eq 3 "$(rc deploy beacon-staging:0.0.3-3333333)" "a deploy onto an emptied database is refused"
+assert_ok "...writing NEEDS_ATTENTION" grep -q "database is empty" "$STACK/NEEDS_ATTENTION"
+assert_eq "sha256:$R2" "$(running)" "...stopping nothing"
+assert_eq "$before" "$(dumps)" "...and dumping nothing"
+rm -f "$STACK/NEEDS_ATTENTION"
+assert_eq 3 "$(rc rollback)" "a rollback onto it is refused too"
+rm -f "$STACK/NEEDS_ATTENTION"
+echo "<missing>" > "$FAKE/db"  # the database itself is gone
+assert_eq 3 "$(rc deploy beacon-staging:0.0.3-3333333)" "...and so is a deploy onto a database that doesn't exist"
+rm -f "$STACK/NEEDS_ATTENTION"
+rm -f "$FAKE/volumes/beacon-staging_db"
+echo "" > "$FAKE/db"  # someone removed the volume
+assert_eq 3 "$(rc deploy beacon-staging:0.0.3-3333333)" "...and onto a removed volume, recreated empty"
+assert_ok "...saying the volume was missing" grep -q "was missing" "$OUT"
+rm -f "$STACK/NEEDS_ATTENTION"
+new_stack
+echo "" > "$FAKE/db"
+image 0.0.1-1111111 "$R1"
+if ctl deploy beacon-staging:0.0.1-1111111; then pass; else fail "a first deploy onto an empty database is fine"; show_output; fi
+
+section "the one-time switch to the unlabeled database volume"
+new_stack
+image 0.0.1-1111111 "$R1"
+image 0.0.2-2222222 "$R2"
+ctl deploy beacon-staging:0.0.1-1111111 || fail "set-up deploy"
+rm -f "$STACK/db-volume"  # a stack from before the switch: no volume recorded
+echo "" > "$FAKE/db"       # the new volume starts empty
+if ctl deploy beacon-staging:0.0.2-2222222; then pass; else fail "the first deploy after a change of volume may start on an empty database"; show_output; fi
+assert_ok "...and says why" grep -q "change of database volume" "$OUT"
+assert_eq beacon-staging_db "$(cat "$STACK/db-volume" 2> /dev/null)" "...and records the new volume"
+echo "" > "$FAKE/db"
+assert_eq 3 "$(rc deploy beacon-staging:0.0.1-1111111)" "after that, an emptied database is refused again"
+rm -f "$STACK/NEEDS_ATTENTION"
+echo beacon-staging_pgdata > "$STACK/db-volume"  # recorded on the old volume
+if ctl deploy beacon-staging:0.0.1-1111111; then pass; else fail "a stack recorded on the old volume switches too"; show_output; fi
+
+section "the database volume and compose down -v"
+new_stack
+image 0.0.1-1111111 "$R1"
+ctl deploy beacon-staging:0.0.1-1111111 || fail "set-up deploy"
+assert_eq 0 "$(rc compose down -v)" "beaconctl compose down -v works"
+assert_ok "...and leaves the database volume" test -e "$FAKE/volumes/beacon-staging_db"
+# Compose finds a project's volumes by their labels, so a project-wide `down -v` deletes the ones
+# it made even without the compose file. The old beacon-staging_pgdata is one of those.
+echo "com.docker.compose.project=beacon-staging com.docker.compose.volume=pgdata" > "$FAKE/volumes/beacon-staging_pgdata"
+(cd "$TMP" && "$FAKEBIN/docker" compose -p beacon-staging down -v) > /dev/null 2>&1
+assert_ok "beacon-staging_db, made without labels, survives a project-wide down -v" test -e "$FAKE/volumes/beacon-staging_db"
+assert_fails "...which deletes a volume Compose made, like the old beacon-staging_pgdata" test -e "$FAKE/volumes/beacon-staging_pgdata"
+if ctl deploy beacon-staging:0.0.1-1111111; then pass; else fail "a deploy afterwards starts the stack again"; show_output; fi
+assert_eq "data+$R1" "$(db)" "...on the data that was there"
 
 # ---------------------------------------------------------------- summary
 

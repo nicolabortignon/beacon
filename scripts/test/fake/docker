@@ -7,8 +7,9 @@
 #   ids/sha256=<rev>    an image: "<revision label> <architecture>"
 #   beacon              the beacon container: "<running|exited> <image ID>"
 #   postgres            exists while PostgreSQL runs
-#   db                  the database's content, one line; each version that starts adds "+<rev>"
-#   volumes/<name>      Docker volumes
+#   db                  the database's content, one line; each version that starts adds "+<rev>".
+#                       Empty means no tables; "<missing>" means the database doesn't exist.
+#   volumes/<name>      Docker volumes; each holds its labels (Compose labels the ones it makes)
 #   builder             the updater's BuildKit container: "<memory bytes> <cpu shares>"
 #   behaviour-<rev>     how that version runs: ok (default), never-ready, down
 #   fail-<operation>    makes that operation fail (see fail_if calls below)
@@ -70,6 +71,19 @@ env_value() {
   if [ -f "$PROJECT/.env" ]; then sed -n "s/^$1=//p" "$PROJECT/.env" | tail -n 1 | tr -d '"'; fi
 }
 
+# The project's name: -p, or the compose file's top-level name.
+project_name() {
+  if [ -n "$PROJECT_NAME" ]; then printf '%s' "$PROJECT_NAME"; return; fi
+  sed -n 's/^name: *//p' "$FILE" 2> /dev/null | head -n 1
+}
+# The database volume's Docker name (the one under the top-level volumes:), and whether it's external.
+db_volume() {
+  local named
+  named="$(sed -n '/^volumes:/,$p' "$FILE" 2> /dev/null | sed -n 's/^    name: *//p' | head -n 1)"
+  printf '%s' "${named:-$(project_name)_pgdata}"
+}
+db_volume_external() { sed -n '/^volumes:/,$p' "$FILE" 2> /dev/null | grep -q '^    external: true'; }
+
 compose_up() {
   local service=""
   while [ $# -gt 0 ]; do
@@ -83,14 +97,17 @@ compose_up() {
   done
   case "$service" in
     postgres)
-      # Compose creates a project volume itself, but an external one must already exist.
-      if grep -q 'external: true' "$FILE" 2> /dev/null; then
-        if [ ! -e "$F/volumes/beacon-staging_pgdata" ]; then
-          echo 'external volume "beacon-staging_pgdata" not found' >&2
+      # Compose creates a project volume itself (with its labels), but an external one must
+      # already exist.
+      local volume
+      volume="$(db_volume)"
+      if db_volume_external; then
+        if [ ! -e "$F/volumes/$volume" ]; then
+          echo "external volume \"$volume\" not found" >&2
           exit 1
         fi
-      else
-        : > "$F/volumes/beacon-staging_pgdata"
+      elif [ ! -e "$F/volumes/$volume" ]; then
+        echo "com.docker.compose.project=$(project_name) com.docker.compose.volume=pgdata" > "$F/volumes/$volume"
       fi
       fail_if postgres
       : > "$F/postgres"
@@ -152,6 +169,26 @@ compose_stop() {
   fail_if stop
 }
 
+# down [-v]: remove the containers; with -v also the volumes labelled as the project's (which
+# is how Compose finds them, with or without the compose file).
+compose_down() {
+  local volumes=0 v
+  while [ $# -gt 0 ]; do
+    case "$1" in
+      -v | --volumes) volumes=1 ;;
+      -*) unsupported "compose down $1" ;;
+    esac
+    shift
+  done
+  rm -f "$F/beacon" "$F/postgres"
+  if [ "$volumes" = 1 ]; then
+    for v in "$F"/volumes/*; do
+      [ -f "$v" ] || continue
+      if grep -q "com.docker.compose.project=$(project_name)" "$v"; then rm -f "$v"; fi
+    done
+  fi
+}
+
 compose_rm() {
   local stop=0 service=""
   while [ $# -gt 0 ]; do
@@ -174,6 +211,10 @@ compose_rm() {
 
 fake_pg_dump() {
   fail_if pg_dump
+  if [ "$(cat "$F/db")" = "<missing>" ]; then
+    echo 'pg_dump: error: connection to server failed: FATAL:  database "beacon" does not exist' >&2
+    return 1
+  fi
   local extra
   printf '%s\n' '--' '-- PostgreSQL database dump' '--' '' '\restrict fakekey' '' "DB:$(cat "$F/db")" '' \
     '--' '-- PostgreSQL database dump complete' '--' '' '\unrestrict fakekey' ''
@@ -184,20 +225,32 @@ fake_pg_dump() {
 }
 
 fake_psql() {
-  local commands=0 single=0 stream content
+  local commands="" dbname="" single=0 stream content
   while [ $# -gt 0 ]; do
     case "$1" in
-      --command | -c) commands=$((commands + 1)); shift ;;
+      --command | -c) commands="$commands $2"; shift ;;
+      --dbname=*) dbname="${1#--dbname=}" ;;
       --single-transaction | -1) single=1 ;;
     esac
     shift
   done
-  if [ "$commands" -gt 0 ]; then  # DROP DATABASE ... ; CREATE DATABASE ...
-    fail_if drop
-    echo "" > "$F/db"
-    echo "dropped" >> "$F/events"
-    return 0
+  if [ "$dbname" = beacon ] && [ "$(cat "$F/db")" = "<missing>" ]; then
+    echo 'psql: error: FATAL:  database "beacon" does not exist' >&2
+    return 2
   fi
+  case "$commands" in
+    *"SELECT count(*) FROM pg_catalog.pg_tables"*)  # how many tables Beacon's database has
+      if [ -z "$(cat "$F/db")" ]; then echo 0; else echo 7; fi
+      return 0
+      ;;
+    *DROP\ DATABASE*)  # DROP DATABASE ... ; CREATE DATABASE ...
+      fail_if drop
+      echo "" > "$F/db"
+      echo "dropped" >> "$F/events"
+      return 0
+      ;;
+    ?*) unsupported "psql --command$commands" ;;
+  esac
   # A dump on stdin. With cut-restore, the stream ends early, as when the client feeding it dies:
   # psql reaches end of input after the first lines. --single-transaction then commits what it
   # got (a partial restore); an explicit BEGIN without its COMMIT is rolled back.
@@ -259,11 +312,12 @@ compose_exec() {
 }
 
 compose() {
-  PROJECT="" FILE=""
+  PROJECT="" FILE="" PROJECT_NAME=""
   while [ $# -gt 0 ]; do
     case "$1" in
       --project-directory) PROJECT="$2"; shift 2 ;;
       -f | --file) FILE="$2"; shift 2 ;;
+      -p | --project-name) PROJECT_NAME="$2"; shift 2 ;;
       --profile) shift 2 ;;
       *) break ;;
     esac
@@ -280,6 +334,7 @@ compose() {
     ps) compose_ps "$@" ;;
     stop) compose_stop "$@" ;;
     rm) compose_rm "$@" ;;
+    down) compose_down "$@" ;;
     logs) echo "beacon-1  | fake log line" ;;
     exec) compose_exec "$@" ;;
     *) unsupported "compose $command" ;;
@@ -497,6 +552,7 @@ case "$command" in
     case "${1:-}" in
       inspect) [ -e "$F/volumes/$2" ] || { echo "Error response from daemon: get $2: no such volume" >&2; exit 1; } ;;
       create) fail_if volume-create; : > "$F/volumes/$2"; echo "$2" ;;
+      rm) [ -e "$F/volumes/$2" ] || { echo "Error: No such volume: $2" >&2; exit 1; }; rm -f "$F/volumes/$2"; echo "$2" ;;
       *) unsupported "volume $*" ;;
     esac
     ;;

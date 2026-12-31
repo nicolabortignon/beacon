@@ -107,7 +107,7 @@ if [ "$DRY_RUN" = 1 ]; then
     3. Stack    create $STACK/{backups,fonts,src,updater,logs}
                 install compose.yaml, beaconctl, updater/{Dockerfile,updater.sh,.dockerignore}
                 and ${#FONTS[@]} Switzer font file(s) into fonts/; create the database volume
-                beacon-staging_pgdata if it's missing
+                beacon-staging_db if it's missing
     4. Config   only if $STACK/.env doesn't exist yet: create it with a random hex
                 POSTGRES_PASSWORD and the first free port from 8100
     5. Deploy   beaconctl deploy $IMAGE (backup, start, health and readiness check,
@@ -204,14 +204,15 @@ done
 ok "compose.yaml, beaconctl, updater files and ${#FONTS[@]} Switzer font file(s)"
 
 # compose.yaml declares the database volume external (so `compose down -v` can't delete it), and
-# Compose doesn't create external volumes. beaconctl does too, but the updater and manual compose
-# commands need it as well.
-if nas "$NAS_DOCKER volume inspect beacon-staging_pgdata > /dev/null 2>&1"; then
-  ok "Database volume beacon-staging_pgdata is there"
+# Compose doesn't create external volumes. `docker volume create` gives it no Compose labels, so
+# a project-wide `docker compose -p beacon-staging down -v` can't find it either. beaconctl
+# creates it too, but the updater and manual compose commands need it as well.
+if nas "$NAS_DOCKER volume inspect beacon-staging_db > /dev/null 2>&1"; then
+  ok "Database volume beacon-staging_db is there"
 else
-  nas "$NAS_DOCKER volume create beacon-staging_pgdata > /dev/null" ||
-    die "Couldn't create the database volume beacon-staging_pgdata on the NAS"
-  ok "Created the database volume beacon-staging_pgdata"
+  nas "$NAS_DOCKER volume create beacon-staging_db > /dev/null" ||
+    die "Couldn't create the database volume beacon-staging_db on the NAS"
+  ok "Created the database volume beacon-staging_db"
 fi
 
 random_hex() {

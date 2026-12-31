@@ -24,11 +24,16 @@ Only `/volume1/docker/beacon-staging` belongs to Beacon. Leave `/volume1/docker/
 | `deploy.lock` | Makes sure only one deploy runs at a time |
 | `NEEDS_ATTENTION` | Only when something needs a person: what happened and what to do. Deploys wait until `beaconctl resolve` (see [When Beacon needs a person](#when-beacon-needs-a-person)). |
 | `RESTORING` | Only while a restore runs, or after one was interrupted (the database is then empty). Deploys wait until a restore finishes. |
+| `db-volume` | The database volume the last good deploy ran on. A deploy refuses to start on an empty database unless the volume changed since. |
 | `fonts/` | The Switzer web fonts (local-only, not in git), copied by the push deploy for NAS builds |
 | `src/` | The updater's checkout of `main` |
 | `updater/` | The updater's build files, deploy key, `known_hosts`, state (`last-main`, `failed`) and build logs |
 
-PostgreSQL's data lives in the Docker volume `beacon-staging_pgdata`, not in this folder: UGOS's shared-folder permissions stop the database's own user (uid 999) from using a bind-mounted folder. The dumps in `backups/` are plain SQL you can copy anywhere. The volume is declared `external` in `compose.yaml`, so `beaconctl compose down -v` can't delete it; `beaconctl` and `scripts/deploy-nas.sh` create it when it's missing (on the first deploy), and an existing one is used as it is. Deleting the data takes an explicit `docker volume rm beacon-staging_pgdata`.
+PostgreSQL's data lives in the Docker volume `beacon-staging_db`, not in this folder: UGOS's shared-folder permissions stop the database's own user (uid 999) from using a bind-mounted folder. The dumps in `backups/` are plain SQL you can copy anywhere. The volume is declared `external` in `compose.yaml`, so `beaconctl compose down -v` can't delete it. `beaconctl` and `scripts/deploy-nas.sh` create it with `docker volume create` when it's missing, so it carries none of Compose's labels: even `docker compose -p beacon-staging down -v`, which finds a project's volumes by those labels without any compose file, leaves it alone. Deleting the data takes an explicit `docker volume rm beacon-staging_db`.
+
+### The switch to `beacon-staging_db` (once)
+
+Until then, the data lived in `beacon-staging_pgdata`. Compose made that volume, so it carries Compose's labels and a project-wide `down -v` could delete it. The first deploy with the new `compose.yaml` (a push deploy, or the updater after the next release) creates `beacon-staging_db` and starts PostgreSQL on it, empty. Nothing is copied: staging held only the instance created at `/setup`, so claim it again afterwards (`beaconctl setup-token`, then `http://<NAS address>:8100/setup`). The empty-database guard (see [When Beacon needs a person](#when-beacon-needs-a-person)) lets that one deploy through because `db-volume` doesn't name the new volume yet. `beacon-staging_pgdata` is left as it was; once you don't need it, remove it with `docker volume rm beacon-staging_pgdata`.
 
 Containers: `beacon-staging-postgres-1` (no host port), `beacon-staging-beacon-1` (port 8100 → 8080) and, when enabled, `beacon-staging-updater-1`. Images are called `beacon-staging:<version>-<sha7>` (for example `beacon-staging:0.0.1-abc1234`), plus the moving tags `beacon-staging:current` and `beacon-staging:previous`.
 
@@ -36,7 +41,7 @@ Containers: `beacon-staging-postgres-1` (no host port), `beacon-staging-beacon-1
 
 `beaconctl deploy beacon-staging:<tag>` runs these steps, under `deploy.lock`:
 
-1. Check the image: it exists, it's built for the NAS's architecture, and it carries its commit in the `org.opencontainers.image.revision` label. Create the database volume if it's missing, and start PostgreSQL if it isn't running.
+1. Check the image: it exists, it's built for the NAS's architecture, and it carries its commit in the `org.opencontainers.image.revision` label. Create the database volume if it's missing, and start PostgreSQL if it isn't running. If `.env` names a version that was deployed but the database has no tables, its data was lost: stop (see [When Beacon needs a person](#when-beacon-needs-a-person)).
 2. Stop the running version. From here on, nothing writes to the database.
 3. Dump the database into `backups/`. If the dump fails, start the old version again and stop.
 4. Start the new version. It applies its database migrations on startup.
@@ -132,6 +137,7 @@ Some failures can't be fixed by an automatic rollback. `beaconctl` then exits wi
 | A deploy failed, the dump was restored, but the previous version isn't healthy either | The previous version is left running, in case it recovers by itself | `beaconctl status`, `beaconctl logs beacon` |
 | `beaconctl restore` couldn't load the dump | Beacon's container is removed | `beaconctl restore <the safety dump it names> --yes` |
 | `beaconctl restore` loaded the dump, but the running version isn't healthy with it | The version is left running | Deploy the version the dump came from, or restore the safety dump |
+| A deploy found the database empty, though `.env` names a version that was deployed on it: its data was lost (an interrupted restore, a removed volume) | Nothing is stopped or deployed (status 3) | `beaconctl restore <the newest good dump> --yes`, then `beaconctl resolve` |
 | A restore was interrupted (`beaconctl` killed, the NAS restarted) | `RESTORING` is left behind, the database is empty, and there may be no `NEEDS_ATTENTION` | `beaconctl restore <the dump RESTORING names> --yes` (no safety dump is taken: there's nothing to save) |
 
 Every restore writes `RESTORING` before it drops the database, and removes it once the dump is loaded; if it can't write it (a full disk), it doesn't touch the database at all. While `NEEDS_ATTENTION` or `RESTORING` exists, `beaconctl deploy` and `beaconctl rollback` refuse to run (status 3), so nothing deploys on top of a broken database: `scripts/deploy-nas.sh` stops before it builds anything, and the updater waits (its log says why). `backup`, `restore`, `status` and `logs` still work. `beaconctl status` shows their content at the top. A restore that finishes removes `RESTORING`. Once Beacon is fine again, clear `NEEDS_ATTENTION`:
