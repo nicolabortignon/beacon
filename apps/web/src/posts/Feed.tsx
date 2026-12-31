@@ -18,7 +18,14 @@ import {
   useQuery,
   useQueryClient
 } from '@tanstack/react-query';
-import {type KeyboardEvent, type ReactNode, useEffect, useRef, useState} from 'react';
+import {
+  type KeyboardEvent,
+  type ReactNode,
+  useCallback,
+  useEffect,
+  useRef,
+  useState
+} from 'react';
 import {errorMessage} from '../lib/errors';
 import {problemOf} from '../lib/http';
 import {
@@ -185,8 +192,15 @@ export function Feed({source, label, emptyState, showGroup = true, renderError}:
     if (!active || active === document.body || feedRef.current?.contains(active)) article.focus();
   });
 
-  // After a deletion, focus goes to the post that took its place.
+  // After a deletion, focus goes to the post that took its place. (The order is read through a
+  // ref, so that the callback stays the same and the cards don't render again for it.)
   const [focusIndexAfterDelete, setFocusIndexAfterDelete] = useState<number | null>(null);
+  const order = useRef<string[]>([]);
+  order.current = [...pinned, ...unsent, ...items].map(post => post.id);
+  const focusAfterRemoving = useCallback(
+    (id: string) => setFocusIndexAfterDelete(order.current.indexOf(id)),
+    []
+  );
   useEffect(() => {
     if (focusIndexAfterDelete === null) return;
     setFocusIndexAfterDelete(null);
@@ -285,8 +299,9 @@ export function Feed({source, label, emptyState, showGroup = true, renderError}:
             key={post.id}
             post={post}
             showGroup={showGroup}
-            feedPosition={{posInSet: index + 1, setSize}}
-            onDeleted={() => setFocusIndexAfterDelete(index)}
+            posInSet={index + 1}
+            setSize={setSize}
+            onDeleted={focusAfterRemoving}
           />
         ))}
         {unsent.map((post, index) => (
@@ -297,7 +312,7 @@ export function Feed({source, label, emptyState, showGroup = true, renderError}:
             posInSet={pinned.length + index + 1}
             setSize={setSize}
             onPosted={setPostToFocus}
-            onDiscarded={() => setFocusIndexAfterDelete(pinned.length + index)}
+            onDiscarded={() => focusAfterRemoving(post.id)}
           />
         ))}
         {items.map((post, index) => {
@@ -307,10 +322,11 @@ export function Feed({source, label, emptyState, showGroup = true, renderError}:
               key={post.id}
               post={post}
               showGroup={showGroup}
-              feedPosition={{posInSet: position + 1, setSize}}
+              posInSet={position + 1}
+              setSize={setSize}
               articleRef={post.id === newestFetched?.id ? watchNewest : undefined}
               isFirstNew={index === dividerIndex}
-              onDeleted={() => setFocusIndexAfterDelete(position)}
+              onDeleted={focusAfterRemoving}
             />
           );
         })}

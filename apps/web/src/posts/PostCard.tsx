@@ -13,7 +13,7 @@ import PinOffIcon from '@react-spectrum/s2/icons/PinOff';
 import PinOnIcon from '@react-spectrum/s2/icons/PinOn';
 import {iconStyle, style} from '@react-spectrum/s2/style' with {type: 'macro'};
 import {useMutation, useQueryClient} from '@tanstack/react-query';
-import {type Ref, useId, useMemo, useRef, useState} from 'react';
+import {memo, type Ref, useId, useMemo, useRef, useState} from 'react';
 import {Initials} from '../app/Initials';
 import {PostEditor} from '../composer';
 import {errorMessage} from '../lib/errors';
@@ -75,8 +75,10 @@ export interface PostCardProps {
   post: Post;
   /** Show which group the post is in: on for the home and hashtag feeds, off in a group. */
   showGroup?: boolean;
-  /** In a feed (the WAI-ARIA feed pattern): its position, and the number of posts (-1: unknown). */
-  feedPosition?: {posInSet: number; setSize: number};
+  /** In a feed (the WAI-ARIA feed pattern): its position, from 1. */
+  posInSet?: number;
+  /** In a feed: the number of posts, or -1 while that isn't known. */
+  setSize?: number;
   /**
    * The first post at or below the reader's "seen" marker: the "New since you last looked"
    * divider goes above it, and screen readers hear it with the post.
@@ -90,12 +92,14 @@ export interface PostCardProps {
 
 /**
  * A post: who wrote it, where and when, its body, and the actions the server says the reader
- * may take (`post.viewer`).
+ * may take (`post.viewer`). Memoised, with plain props: in a feed, only the posts that changed
+ * render again.
  */
-export function PostCard({
+export const PostCard = memo(function PostCard({
   post,
   showGroup = true,
-  feedPosition,
+  posInSet,
+  setSize,
   isFirstNew = false,
   onDeleted,
   articleRef
@@ -113,9 +117,9 @@ export function PostCard({
       aria-describedby={
         [isFirstNew && dividerId, !isEditing && bodyId].filter(Boolean).join(' ') || undefined
       }
-      tabIndex={feedPosition ? 0 : undefined}
-      aria-posinset={feedPosition?.posInSet}
-      aria-setsize={feedPosition?.setSize}
+      tabIndex={posInSet === undefined ? undefined : 0}
+      aria-posinset={posInSet}
+      aria-setsize={setSize}
       data-post-id={post.id}
       className={style({display: 'flex', flexDirection: 'column', gap: 8})}>
       {isFirstNew && (
@@ -182,9 +186,7 @@ export function PostCard({
       </div>
     </article>
   );
-}
-
-/** The post's overflow menu, with only what `post.viewer` allows. Deleting asks first. */
+});
 
 /** Who wrote a post, linked, and the group it's in (left out inside the group itself). */
 export function Byline({
@@ -215,6 +217,7 @@ export function Byline({
   );
 }
 
+/** The post's overflow menu, with only what `post.viewer` allows. Deleting asks first. */
 function PostActions({
   post,
   onDeleted,
