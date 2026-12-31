@@ -47,6 +47,9 @@ CommonMark 0.31, with these changes.
 - One `@` immediately before the link belongs to the mention.
 - The UUID is matched case-insensitively and reported in lowercase.
 - What's shown is the name inside the brackets, as plain text.
+- Composers write mentions with `serializeMention(name, userId)`. It backslash-escapes every ASCII punctuation character in the name, so names round-trip exactly, whatever characters they hold. Escaping only `]` and `\` isn't enough: `A*B*C` would come back as `ABC`, and an unbalanced `[` would break the link.
+  - Names are single-line: line breaks become spaces, other control characters except tab are dropped, and the name is trimmed.
+  - For any name already in that form, parsing the result gives exactly one mention with that name and the lowercase UUID. `extractBeaconMarkdown` and the Rust `extract` agree on it.
 
 **Hashtags**
 - A hashtag is `#` followed by a letter (`\p{L}`), then letters, combining marks (`\p{M}`), digits (`\p{Nd}`) or `_`. It's 1–50 characters long after the `#`; anything longer is not a hashtag.
@@ -118,7 +121,9 @@ The plan doesn't spell these out. The fixtures pin each one.
 - The destination must be exactly `user:` followed by a UUID in the 8-4-4-4-12 hexadecimal form. Nothing may follow it, and braces or a missing hyphen are not allowed. The scheme `user:` is case-insensitive too, like every URL scheme.
 - The name is the link text as plain text: formatting is removed, code spans keep their text, line breaks become spaces, and the result is trimmed. If it's empty, the link isn't a mention, and since `user:` isn't an allowed scheme it renders as its text.
 - The `@` that belongs to the mention is the last character of the text node right before the link, when that character is an unescaped `@`. `@@[Ana](…)` shows `@@Ana`, and `@**[Ana](…)**` keeps its `@`.
-- `serializeMention(name, userId)` escapes `\`, `[`, `]` and every other character that could change how the name parses (`*`, `_`, `~`, `` ` ``, `&`, `<`). It replaces line breaks with spaces, trims the name and lowercases the UUID, so `parseBeaconMarkdown(serializeMention(name, id))` gives back exactly that mention.
+- `serializeMention` escapes all ASCII punctuation, not just the characters that matter today. CommonMark allows a backslash before any of them, and escaped they're plain text, so nothing in a name can become brackets, formatting, code, an autolink or a character reference. It also lowercases the UUID.
+- It drops control characters because none belong in a name and parsers don't keep them all: NUL becomes U+FFFD.
+- The round trip is tested over random names (ASCII punctuation, emoji and ZWJ sequences, Hebrew, Arabic and Persian, ZWJ and ZWNJ, combining marks, bidi marks, inner whitespace) in both languages, and the fixtures pin a few by hand. A fixture also shows why escaping matters: unescaped, `@[A*B*C](…)` is named `ABC`.
 
 **Hashtags**
 - The length limit counts Unicode code points as written, before normalisation.

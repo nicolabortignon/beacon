@@ -1,90 +1,153 @@
 import { describe, expect, it } from 'vitest';
 import { activeTokenAt, serializeMention } from './compose';
+import { extractBeaconMarkdown } from './extract';
 import { parseBeaconMarkdown } from './parse';
 
 const ANA = '0190a1b2-c3d4-7e5f-8a9b-0c1d2e3f4a5b';
+const ASCII_PUNCTUATION = '!"#$%&\'()*+,-./:;<=>?@[\\]^_`{|}~';
+
+/** A small seeded PRNG (mulberry32), so random tests are reproducible. */
+function seededRandom(seed: number): () => number {
+  let state = seed >>> 0;
+  return () => {
+    state = (state + 0x6d2b79f5) >>> 0;
+    let t = state;
+    t = Math.imul(t ^ (t >>> 15), t | 1);
+    t ^= t + Math.imul(t ^ (t >>> 7), t | 61);
+    return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
+  };
+}
 
 describe('serializeMention', () => {
   it('writes the mention syntax with a lowercase UUID', () => {
     expect(serializeMention('Ana Lima', ANA.toUpperCase())).toBe(`@[Ana Lima](user:${ANA})`);
   });
 
-  it('escapes backslashes and brackets', () => {
-    expect(serializeMention('Ana [admin] \\o/', ANA)).toBe(`@[Ana \\[admin\\] \\\\o/](user:${ANA})`);
+  it('escapes every ASCII punctuation character in the name', () => {
+    expect(serializeMention('Ada [Lovelace]', ANA)).toBe(`@[Ada \\[Lovelace\\]](user:${ANA})`);
+    expect(serializeMention('A*B*C', ANA)).toBe(`@[A\\*B\\*C](user:${ANA})`);
+    expect(serializeMention("O'Brien & Co <x>", ANA)).toBe(`@[O\\'Brien \\& Co \\<x\\>](user:${ANA})`);
+    expect(serializeMention('back\\slash', ANA)).toBe(`@[back\\\\slash](user:${ANA})`);
+    const escaped = [...ASCII_PUNCTUATION].map((char) => `\\${char}`).join('');
+    expect(serializeMention(ASCII_PUNCTUATION, ANA)).toBe(`@[${escaped}](user:${ANA})`);
   });
 
-  it('escapes the other characters that could change how the name parses', () => {
-    expect(serializeMention('*a* _b_ ~~c~~ `d` &amp; <e@x.test>', ANA)).toBe(
-      `@[\\*a\\* \\_b\\_ \\~\\~c\\~\\~ \\\`d\\\` \\&amp; \\<e@x.test>](user:${ANA})`,
-    );
+  it('leaves letters, digits, spaces and other characters as they are', () => {
+    const name = 'Zo\u00eb 2 \u05d3\u05e0\u05d4 \u{1f469}\u200d\u{1f4bb} \u00bfqu\u00e9?';
+    expect(serializeMention(name, ANA)).toBe(`@[Zo\u00eb 2 \u05d3\u05e0\u05d4 \u{1f469}\u200d\u{1f4bb} \u00bfqu\u00e9\\?](user:${ANA})`);
   });
 
-  it('trims the name and turns line breaks into spaces', () => {
+  it('trims the name, turns line breaks into spaces and drops control characters other than tab', () => {
     expect(serializeMention('  Ana\r\nLima\n ', ANA)).toBe(`@[Ana Lima](user:${ANA})`);
+    expect(serializeMention('Ana\rLima', ANA)).toBe(`@[Ana Lima](user:${ANA})`);
+    expect(serializeMention('\u0000A\u0001n\u001fa\u007f\u0085\tLima\u000b', ANA)).toBe(`@[Ana\tLima](user:${ANA})`);
   });
 
   const roundTrip = (name: string, expected = name) => {
-    expect(parseBeaconMarkdown(serializeMention(name, ANA))).toStrictEqual([
+    const source = serializeMention(name, ANA.toUpperCase());
+    expect(parseBeaconMarkdown(source)).toStrictEqual([
       { type: 'paragraph', children: [{ type: 'mention', userId: ANA, name: expected }] },
     ]);
+    expect(extractBeaconMarkdown(source)).toStrictEqual({ mentions: [ANA], hashtags: [], plainText: `@${expected}` });
   };
 
   it.each([
     'Ana',
     'Ana Lima',
-    'Ana [admin]',
+    'Ada [Lovelace]',
     'Ana]',
     '[Ana',
+    'A*B*C',
+    "O'Brien & Co <x>",
+    'back\\slash',
     'back\\slash\\',
     '\\',
+    ASCII_PUNCTUATION,
     '*Ana*',
     '**Ana**',
     '_Ana_',
     '~~Ana~~',
+    '~Ana~',
     '`Ana`',
     '``',
     'Tom &amp; Jerry',
     '&#35;tag',
     '<b>Ana</b>',
+    '<!-- x -->',
     '<https://example.com>',
     'https://example.com/#a',
+    'www.example.com',
+    'ana@example.com',
     '#team',
     '@ana',
     '![img](x)',
     '[x](https://example.com)',
+    '[x]: https://example.com',
     '1. Ana',
     '> Ana',
     '# Ana',
+    '---',
     'O\u2019Neil-Smith',
     '\u05d3\u05e0\u05d4 \u05dc\u05d5\u05d9',
+    '\u0644\u064a\u0644\u0649 (\u0639\u0644\u064a)',
     '\u200fRTL\u200f',
+    '\u{1f469}\u200d\u{1f4bb}',
     '\u{1d49c}na',
     'Ana\tLima',
+    'Ana\u00a0Lima',
   ])('round-trips the name %j', (name) => {
     roundTrip(name);
   });
 
   it('round-trips names with surrounding whitespace and line breaks as trimmed, single-line names', () => {
     roundTrip('  Ana  ', 'Ana');
+    roundTrip('\u3000Ana\u00a0', 'Ana');
     roundTrip('Ana\nLima', 'Ana Lima');
     roundTrip('Ana  \nLima', 'Ana   Lima');
     roundTrip('Ana\\\nLima', 'Ana\\ Lima');
   });
 
-  it('round-trips random names', () => {
-    const alphabet = ['a', 'Z', ' ', '\\', '[', ']', '(', ')', '*', '_', '~', '`', '&', ';', '#', '<', '>', '!', '@', ':', '/', '.', '\u00e9', '\u05d0', '\u{1f600}', '\n', '\t'];
-    let seed = 7;
-    const random = () => {
-      seed = (seed * 1103515245 + 12345) % 2147483648;
-      return seed / 2147483648;
-    };
-    for (let run = 0; run < 500; run++) {
-      let name = '';
-      const length = 1 + Math.floor(random() * 24);
-      for (let i = 0; i < length; i++) name += alphabet[Math.floor(random() * alphabet.length)];
-      const expected = name.replace(/\r\n?|\n/g, ' ').replace(/^[\t ]+|[\t ]+$/g, '');
-      if (expected === '') continue;
-      roundTrip(name, expected);
+  // Names are made of these pieces. A name never starts or ends with whitespace, which the parser
+  // trims, and holds no line breaks or control characters other than tab.
+  const PIECES = [
+    ...'aZ7\u00e9\u03a9\u00df\u0130',
+    ...ASCII_PUNCTUATION,
+    '\u{1f600}', // emoji
+    '\u{1f469}\u200d\u{1f4bb}', // ZWJ sequence
+    '\u{1f468}\u200d\u{1f469}\u200d\u{1f467}',
+    '\u{1f1e7}\u{1f1f7}', // flag
+    '\u{1f44d}\u{1f3fd}', // skin tone
+    '1\ufe0f\u20e3', // keycap
+    '\u05d3\u05e0\u05d4', // Hebrew
+    '\u0644\u064a\u0644\u0649', // Arabic
+    '\u0645\u06cc\u200c\u062e\u0648\u0627\u0647\u0645', // Persian with ZWNJ
+    '\u200d', // ZWJ
+    '\u200c', // ZWNJ
+    '\u200e', // LRM
+    '\u200f', // RLM
+    '\u061c', // Arabic letter mark
+    '\u202b', // RLE
+    '\u202c', // PDF
+    '\u2067', // RLI
+    '\u2069', // PDI
+    'e\u0301', // combining acute
+    '\u0308', // combining diaeresis
+    '\u{1d49c}', // astral letter
+    '\u200b', // zero width space
+    '\ufeff', // byte order mark
+    '\ufffd',
+  ];
+  const INNER_SPACES = [' ', '  ', '\t', '\u00a0', '\u2009', '\u3000', '\u2028'];
+
+  it('round-trips random names with punctuation, emoji, right-to-left text and joiners', () => {
+    const random = seededRandom(20261231);
+    const pick = <T>(items: readonly T[]): T => items[Math.floor(random() * items.length)] as T;
+    for (let run = 0; run < 2_000; run++) {
+      let name = pick(PIECES);
+      const length = Math.floor(random() * 16);
+      for (let i = 0; i < length; i++) name += random() < 0.2 ? pick(INNER_SPACES) : pick(PIECES);
+      if (length > 0) name += pick(PIECES);
+      roundTrip(name);
     }
   });
 });

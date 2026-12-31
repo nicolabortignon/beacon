@@ -2461,6 +2461,163 @@
     "plainText": "@@Ana"
   },
   {
+    "name": "an escaped mention name with brackets round-trips",
+    "input": "@[Ada \\[Lovelace\\]](user:0190a1b2-c3d4-7e5f-8a9b-0c1d2e3f4a5b)",
+    "ast": [
+      {
+        "type": "paragraph",
+        "children": [
+          {
+            "type": "mention",
+            "userId": "0190a1b2-c3d4-7e5f-8a9b-0c1d2e3f4a5b",
+            "name": "Ada [Lovelace]"
+          }
+        ]
+      }
+    ],
+    "mentions": [
+      "0190a1b2-c3d4-7e5f-8a9b-0c1d2e3f4a5b"
+    ],
+    "hashtags": [],
+    "plainText": "@Ada [Lovelace]"
+  },
+  {
+    "name": "an escaped mention name with emphasis delimiters round-trips",
+    "input": "@[A\\*B\\*C](user:0190a1b2-c3d4-7e5f-8a9b-0c1d2e3f4a5b)",
+    "ast": [
+      {
+        "type": "paragraph",
+        "children": [
+          {
+            "type": "mention",
+            "userId": "0190a1b2-c3d4-7e5f-8a9b-0c1d2e3f4a5b",
+            "name": "A*B*C"
+          }
+        ]
+      }
+    ],
+    "mentions": [
+      "0190a1b2-c3d4-7e5f-8a9b-0c1d2e3f4a5b"
+    ],
+    "hashtags": [],
+    "plainText": "@A*B*C"
+  },
+  {
+    "name": "an escaped mention name with an apostrophe, a character reference and angle brackets round-trips",
+    "input": "@[O\\'Brien \\& Co \\<x\\>](user:0190a1b2-c3d4-7e5f-8a9b-0c1d2e3f4a5b)",
+    "ast": [
+      {
+        "type": "paragraph",
+        "children": [
+          {
+            "type": "mention",
+            "userId": "0190a1b2-c3d4-7e5f-8a9b-0c1d2e3f4a5b",
+            "name": "O'Brien & Co <x>"
+          }
+        ]
+      }
+    ],
+    "mentions": [
+      "0190a1b2-c3d4-7e5f-8a9b-0c1d2e3f4a5b"
+    ],
+    "hashtags": [],
+    "plainText": "@O'Brien & Co <x>"
+  },
+  {
+    "name": "an escaped mention name with a backslash round-trips",
+    "input": "@[back\\\\slash](user:0190a1b2-c3d4-7e5f-8a9b-0c1d2e3f4a5b)",
+    "ast": [
+      {
+        "type": "paragraph",
+        "children": [
+          {
+            "type": "mention",
+            "userId": "0190a1b2-c3d4-7e5f-8a9b-0c1d2e3f4a5b",
+            "name": "back\\slash"
+          }
+        ]
+      }
+    ],
+    "mentions": [
+      "0190a1b2-c3d4-7e5f-8a9b-0c1d2e3f4a5b"
+    ],
+    "hashtags": [],
+    "plainText": "@back\\slash"
+  },
+  {
+    "name": "an escaped mention name with every ASCII punctuation character round-trips",
+    "input": "@[\\!\\\"\\#\\$\\%\\&\\'\\(\\)\\*\\+\\,\\-\\.\\/\\:\\;\\<\\=\\>\\?\\@\\[\\\\\\]\\^\\_\\`\\{\\|\\}\\~](user:0190a1b2-c3d4-7e5f-8a9b-0c1d2e3f4a5b)",
+    "ast": [
+      {
+        "type": "paragraph",
+        "children": [
+          {
+            "type": "mention",
+            "userId": "0190a1b2-c3d4-7e5f-8a9b-0c1d2e3f4a5b",
+            "name": "!\"#$%&'()*+,-./:;<=>?@[\\]^_`{|}~"
+          }
+        ]
+      }
+    ],
+    "mentions": [
+      "0190a1b2-c3d4-7e5f-8a9b-0c1d2e3f4a5b"
+    ],
+    "hashtags": [],
+    "plainText": "@!\"#$%&'()*+,-./:;<=>?@[\\]^_`{|}~"
+  },
+  {
+    "name": "an escaped mention name with emoji, joiners, right-to-left text and combining marks round-trips",
+    "input": "@[👩‍💻 Zoë דנה دانة‌ها ‏é \\(she\\/her\\)](user:0190a1b2-c3d4-7e5f-8a9b-0c1d2e3f4a5b)",
+    "ast": [
+      {
+        "type": "paragraph",
+        "children": [
+          {
+            "type": "mention",
+            "userId": "0190a1b2-c3d4-7e5f-8a9b-0c1d2e3f4a5b",
+            "name": "👩‍💻 Zoë דנה دانة‌ها ‏é (she/her)"
+          }
+        ]
+      }
+    ],
+    "mentions": [
+      "0190a1b2-c3d4-7e5f-8a9b-0c1d2e3f4a5b"
+    ],
+    "hashtags": [],
+    "plainText": "@👩‍💻 Zoë דנה دانة‌ها ‏é (she/her)"
+  },
+  {
+    "name": "unescaped punctuation in a mention name is parsed as Markdown",
+    "input": "@[A*B*C](user:0190a1b2-c3d4-7e5f-8a9b-0c1d2e3f4a5b) @[Tom &amp; Jerry](user:0190a1b2-c3d4-7e5f-8a9b-0c1d2e3f4a5c)",
+    "ast": [
+      {
+        "type": "paragraph",
+        "children": [
+          {
+            "type": "mention",
+            "userId": "0190a1b2-c3d4-7e5f-8a9b-0c1d2e3f4a5b",
+            "name": "ABC"
+          },
+          {
+            "type": "text",
+            "text": " "
+          },
+          {
+            "type": "mention",
+            "userId": "0190a1b2-c3d4-7e5f-8a9b-0c1d2e3f4a5c",
+            "name": "Tom & Jerry"
+          }
+        ]
+      }
+    ],
+    "mentions": [
+      "0190a1b2-c3d4-7e5f-8a9b-0c1d2e3f4a5b",
+      "0190a1b2-c3d4-7e5f-8a9b-0c1d2e3f4a5c"
+    ],
+    "hashtags": [],
+    "plainText": "@ABC @Tom & Jerry"
+  },
+  {
     "name": "hashtags",
     "input": "#launch day for #Beacon_2 and #2fast",
     "ast": [

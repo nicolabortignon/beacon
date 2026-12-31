@@ -4,20 +4,27 @@
 import { MAX_HASHTAG_LENGTH } from './hashtags';
 import { codePointLength, isTokenBoundary, trimWhiteSpace } from './text';
 
-// Every character that could change how the name parses inside `[…]`: the escape character,
-// brackets, emphasis and strikethrough delimiters, code spans, character references, and `<`
-// (autolinks). CommonMark lets a backslash escape any ASCII punctuation.
-const NAME_SPECIAL = /[\\[\]*_~`&<]/g;
+// Every ASCII punctuation character. CommonMark lets a backslash escape any of them, and escaped
+// they're plain text, so nothing in a name can become brackets, formatting, code, an autolink or a
+// character reference.
+const ASCII_PUNCTUATION = /[!-\/:-@[-`{-~]/g;
 const LINE_BREAK = /\r\n?|\n/g;
+// Control characters other than tab. None belong in a name, and parsers don't keep them all: NUL
+// becomes U+FFFD.
+const CONTROL = /[\0-\x08\x0b-\x1f\x7f-\x9f]/g;
 
 /**
- * Writes a mention as Beacon Markdown: `@[Name](user:<uuid>)`. The name is trimmed, line breaks
- * become spaces and Markdown punctuation is escaped, so parsing the result gives back exactly this
- * name and the lowercase UUID. A name that is empty after trimming can't form a mention.
+ * Writes a mention as Beacon Markdown: `@[Name](user:<uuid>)`, with every ASCII punctuation
+ * character in the name backslash-escaped and the UUID in lowercase. Parsing the result gives one
+ * mention with exactly this name, whatever characters it holds.
+ *
+ * Names are single-line text without surrounding whitespace, which the parser would trim: line
+ * breaks become spaces, other control characters except tab are dropped and the name is trimmed.
+ * A name that is empty after that can't form a mention.
  */
 export function serializeMention(name: string, userId: string): string {
-  const clean = trimWhiteSpace(name.replace(LINE_BREAK, ' '));
-  return `@[${clean.replace(NAME_SPECIAL, '\\$&')}](user:${userId.toLowerCase()})`;
+  const clean = trimWhiteSpace(name.replace(LINE_BREAK, ' ').replace(CONTROL, ''));
+  return `@[${clean.replace(ASCII_PUNCTUATION, '\\$&')}](user:${userId.toLowerCase()})`;
 }
 
 /** The mention or hashtag being typed at the caret. Indices are UTF-16 offsets into the text. */
