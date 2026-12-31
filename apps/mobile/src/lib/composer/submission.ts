@@ -5,6 +5,8 @@
 
 import { IDEMPOTENCY_KEY_HEADER, type Post } from '@beacon/core';
 import type { ApiError, ApiResult } from '../api';
+import { formFailure } from '../forms';
+import type { ErrorMessage } from '../messages';
 import { checkBody, type BodyCheck } from './limits';
 import { prepareBody } from './segments';
 
@@ -16,12 +18,36 @@ export interface ComposerStatus {
   readonly canSend: boolean;
 }
 
-/** What the composer's text allows, from its serialised source. */
-export function composerStatus(source: string, options: { readonly editing: boolean; readonly initialBody: string; readonly allowed: boolean }): ComposerStatus {
-  const check = checkBody(source);
+/** A body the server refused (`validation_failed` on `body`), and why, in its words. */
+export interface BodyRejection {
+  readonly body: string;
+  readonly message: string;
+}
+
+/**
+ * What the composer's text allows, from its serialised source. While the body is the one the server
+ * refused, its message is the problem, shown and blocking like the composer's own checks.
+ */
+export function composerStatus(
+  source: string,
+  options: { readonly editing: boolean; readonly initialBody: string; readonly allowed: boolean; readonly rejected?: BodyRejection | null },
+): ComposerStatus {
+  const checked = checkBody(source);
+  const rejection = options.rejected?.body === checked.body ? options.rejected.message : null;
+  const check = rejection !== null && checked.problem === null ? { ...checked, problem: rejection } : checked;
   const dirty = options.editing ? source !== options.initialBody : source.trim() !== '';
   const changesPost = !options.editing || check.body !== prepareBody(options.initialBody);
   return { check, dirty, canSend: options.allowed && !check.empty && check.problem === null && changesPost };
+}
+
+/**
+ * How a failed send is shown: the server's message about the body, like the composer's own checks,
+ * for as long as the body stays as sent; anything else as an alert.
+ */
+export function sendFailure(error: ApiError, body: string): { readonly rejected: BodyRejection | null; readonly alert: ErrorMessage | null } {
+  const failure = formFailure(error, ['body'] as const);
+  const message = failure.fieldErrors.body;
+  return { rejected: message === undefined ? null : { body, message }, alert: failure.alert };
 }
 
 export interface Draft {

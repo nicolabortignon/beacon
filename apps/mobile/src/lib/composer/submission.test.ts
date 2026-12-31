@@ -1,7 +1,9 @@
 import type { Post } from '@beacon/core';
 import { describe, expect, it, vi } from 'vitest';
 import type { ApiError, ApiResult } from '../api';
-import { changedSinceUnclear, composerStatus, earlierTryWarning, postedDifferently, sendPost, type Attempt } from './submission';
+import { apiErrorMessage } from '../messages';
+import { NESTING_PROBLEM } from './limits';
+import { changedSinceUnclear, composerStatus, earlierTryWarning, postedDifferently, sendFailure, sendPost, type Attempt } from './submission';
 
 const http = (status: number, extra: Partial<Extract<ApiError, { kind: 'http' }>> = {}): ApiError => ({
   kind: 'http',
@@ -124,6 +126,36 @@ describe('composerStatus', () => {
 
   it('counts space around an edit as something to keep, but not as a change to save', () => {
     expect(composerStatus('Hello **team**  ', edit)).toMatchObject({ dirty: true, canSend: false });
+  });
+
+  it('shows why the server refused a body like its own checks, until the body changes', () => {
+    const rejected = { body: 'Hello', message: NESTING_PROBLEM };
+    expect(composerStatus('Hello', { ...newPost, rejected })).toMatchObject({ check: { problem: NESTING_PROBLEM }, dirty: true, canSend: false });
+    expect(composerStatus(' Hello\n', { ...newPost, rejected }).canSend).toBe(false);
+    expect(composerStatus('Hello there', { ...newPost, rejected })).toMatchObject({ check: { problem: null }, canSend: true });
+    expect(composerStatus('Hello **everyone**', { ...edit, rejected: { body: 'Hello **everyone**', message: NESTING_PROBLEM } }).canSend).toBe(false);
+  });
+
+  it('refuses a body nested 20 levels deep before the server sees it', () => {
+    const lists = Array.from({ length: 10 }, (_, depth) => `${'  '.repeat(depth)}- level ${depth + 1}`).join('\n');
+    expect(composerStatus(lists, newPost)).toMatchObject({ check: { problem: 'Lists and quotes can nest at most 19 levels deep.' }, dirty: true, canSend: false });
+  });
+});
+
+describe('a failed send', () => {
+  const refused = (...fieldErrors: { field: string; message: string }[]) => http(422, { code: 'validation_failed', fieldErrors });
+
+  it('keeps the server’s message about the body to show with it', () => {
+    expect(sendFailure(refused({ field: 'body', message: NESTING_PROBLEM }), 'Hello')).toEqual({ rejected: { body: 'Hello', message: NESTING_PROBLEM }, alert: null });
+  });
+
+  it('shows anything else as an alert', () => {
+    const both = sendFailure(refused({ field: 'body', message: NESTING_PROBLEM }, { field: 'groupId', message: 'Choose a group.' }), 'Hello');
+    expect(both.rejected).toEqual({ body: 'Hello', message: NESTING_PROBLEM });
+    expect(both.alert?.detail).toBe('Choose a group.');
+    const forbidden = http(403, { code: 'forbidden' });
+    expect(sendFailure(forbidden, 'Hello')).toEqual({ rejected: null, alert: apiErrorMessage(forbidden) });
+    expect(sendFailure({ kind: 'network' }, 'Hello')).toEqual({ rejected: null, alert: apiErrorMessage({ kind: 'network' }) });
   });
 });
 

@@ -18,11 +18,10 @@ import { listUsers } from '@/lib/accountsApi';
 import type { ApiResult } from '@/lib/api';
 import { activeToken, canMention, mentionLabel, segmentsFromSource, serializeSegments } from '@/lib/composer/segments';
 import { composerReducer, initialComposerState } from '@/lib/composer/state';
-import { changedSinceUnclear, composerStatus, earlierTryWarning, postedDifferently, sendPost, type Attempt, type Draft } from '@/lib/composer/submission';
+import { changedSinceUnclear, composerStatus, earlierTryWarning, postedDifferently, sendFailure, sendPost, type Attempt, type BodyRejection, type Draft } from '@/lib/composer/submission';
 import { useComposerTarget } from '@/lib/composer/useComposerTarget';
 import type { ToolbarFormat } from '@/lib/composer/toolbar';
 import { appEvents } from '@/lib/events';
-import { formFailure } from '@/lib/forms';
 import { audienceLine, privacyLabel } from '@/lib/groups';
 import { createPost, editPost, searchHashtags } from '@/lib/groupsApi';
 import { newIdempotencyKey } from '@/lib/idempotency';
@@ -73,6 +72,8 @@ export default function ComposeScreen() {
   const [done, setDone] = useState(false);
   const [leaving, setLeaving] = useState(false);
   const [alert, setAlert] = useState<ErrorMessage | null>(null);
+  // The last body the server refused, shown under the text like the composer's own checks.
+  const [rejected, setRejected] = useState<BodyRejection | null>(null);
   const [choosing, setChoosing] = useState(false);
 
   // Where the post goes, and whether the person may post (or edit) there, as the server says.
@@ -93,7 +94,10 @@ export default function ComposeScreen() {
   // Serialised and checked only when the text changes, not on every caret move.
   const source = useMemo(() => serializeSegments(model.segments), [model.segments]);
   const allowed = target.kind === 'ready' && target.allowed;
-  const { check, dirty, canSend } = useMemo(() => composerStatus(source, { editing, initialBody, allowed }), [source, editing, initialBody, allowed]);
+  const { check, dirty, canSend } = useMemo(
+    () => composerStatus(source, { editing, initialBody, allowed, rejected }),
+    [source, editing, initialBody, allowed, rejected],
+  );
 
   // Also while sending: the send may still fail, and the draft would be gone. Never holds the
   // screen once the session has ended: signing out must always leave it.
@@ -173,8 +177,12 @@ export default function ComposeScreen() {
       return;
     }
     if (result.error.kind === 'aborted') return;
-    const failure = formFailure(result.error, ['body'] as const);
-    setAlert(failure.fieldErrors.body !== undefined ? { title: 'This post can’t be sent yet', detail: failure.fieldErrors.body } : failure.alert);
+    const failure = sendFailure(result.error, draft.body);
+    if (failure.rejected !== null) {
+      setRejected(failure.rejected);
+      announce(failure.rejected.message);
+    }
+    setAlert(failure.alert);
   };
 
   // The header changes only when what it shows does, not on every keystroke; it calls the latest send.
