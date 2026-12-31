@@ -306,6 +306,27 @@ rm -f "$FAKE/fail-restore"
 assert_ok "...with NEEDS_ATTENTION naming the safety dump" grep -q "pre-restore" "$ATTENTION"
 assert_ok "...and beacon's container removed" test ! -e "$FAKE/beacon"
 rm -f "$ATTENTION"
+# When the DROP itself fails, the database is unchanged, and the notes must say so.
+new_stack
+ATTENTION="$STACK/NEEDS_ATTENTION"
+image 0.0.1-1111111 "$R1"
+image 0.0.2-2222222 "$R2"
+image 0.0.3-3333333 "$R3" never-ready
+ctl deploy beacon-staging:0.0.1-1111111 && ctl deploy beacon-staging:0.0.2-2222222 || { fail "set-up deploys"; show_output; }
+dump="$(ls -1 "$STACK/backups" | grep '\.sql\.gz$' | grep -v pre-restore | tail -n 1)"
+touch "$FAKE/fail-drop"
+assert_eq 2 "$(rc restore "backups/$dump" --yes)" "a restore whose DROP fails exits 2"
+assert_ok "...with NEEDS_ATTENTION saying the database is unchanged" grep -q "unchanged" "$ATTENTION"
+assert_fails "...not that it may be empty" grep -q "empty" "$ATTENTION"
+assert_ok "...and no RESTORING" test ! -e "$STACK/RESTORING"
+assert_eq "data+$R1+$R2" "$(db)" "...and the data is still there"
+rm -f "$ATTENTION"
+ctl deploy beacon-staging:0.0.2-2222222 || { fail "set-up deploy"; show_output; }
+assert_eq 2 "$(rc deploy beacon-staging:0.0.3-3333333)" "a rollback whose DROP fails exits 2"
+assert_ok "...with NEEDS_ATTENTION saying the database still holds what the failed version left" grep -q "still holds what beacon-staging:0.0.3-3333333 left" "$ATTENTION"
+assert_fails "...not that it may be empty" grep -q "empty" "$ATTENTION"
+assert_ok "...and no RESTORING" test ! -e "$STACK/RESTORING"
+rm -f "$FAKE/fail-drop" "$ATTENTION"
 new_stack
 image 0.0.3-3333333 "$R3" never-ready
 assert_eq 1 "$(rc deploy beacon-staging:0.0.3-3333333)" "a failed first deploy exits 1 (nothing to roll back to)"

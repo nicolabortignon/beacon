@@ -283,10 +283,20 @@ fake_psql() {
       if [ "$(cat "$F/db")" = "<missing>" ]; then echo 0; else echo 1; fi
       return 0
       ;;
-    *DROP\ DATABASE*)  # DROP DATABASE ... ; CREATE DATABASE ...
-      fail_if drop
-      echo "" > "$F/db"
-      echo "dropped" >> "$F/events"
+    *DROP\ DATABASE* | *CREATE\ DATABASE*)  # in one call or two: DROP leaves no database, CREATE an empty one
+      case "$commands" in
+        *DROP\ DATABASE*)
+          fail_if drop
+          echo "<missing>" > "$F/db"
+          echo "dropped" >> "$F/events"
+          ;;
+      esac
+      case "$commands" in
+        *CREATE\ DATABASE*)
+          fail_if create
+          echo "" > "$F/db"
+          ;;
+      esac
       return 0
       ;;
     ?*) unsupported "psql --command$commands" ;;
