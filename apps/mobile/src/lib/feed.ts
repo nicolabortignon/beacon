@@ -1,0 +1,246 @@
+// A feed of posts without React: the home feed, a group's posts and a hashtag's posts. It pages,
+// refreshes, ignores stale answers, keeps the "New since you last looked" divider in place, holds
+// newer posts found in the background behind a "New posts" button, and applies the person's own
+// changes (new, edited, pinned, deleted posts). Pure, so it can be unit-tested in Node.
+
+import type { Post } from '@beacon/core';
+import type { ApiError } from './api';
+
+/** How often a feed on screen checks for new posts until realtime arrives (0.0.5). */
+export const FEED_CHECK_INTERVAL_MS = 60_000;
+
+export type FeedRequest = 'initial' | 'refresh' | 'load-more';
+
+/** One page as the feeds return it; `pinned` (group feeds) and `seenPostId` (home) come on first pages. */
+export interface FeedPageData {
+  readonly items: readonly Post[];
+  readonly nextCursor: string | null;
+  readonly pinned?: readonly Post[];
+  readonly seenPostId?: string | null;
+}
+
+export interface FeedState {
+  /** Group feeds show pinned posts in their own section at the top. */
+  readonly pinnedSection: boolean;
+  readonly pinned: readonly Post[];
+  /** Newest first. */
+  readonly items: readonly Post[];
+  readonly nextCursor: string | null;
+  /**
+   * Home feed: the person's marker from before the first page was loaded. Later pages carry the
+   * marker as this app has since moved it, so only first pages set it, and the divider stays put.
+   */
+  readonly seenPostId: string | null;
+  /** True once a first page has arrived, so an empty feed can say so. */
+  readonly loaded: boolean;
+  readonly request: FeedRequest;
+  readonly status: 'loading' | 'done' | 'error';
+  readonly error: ApiError | null;
+  /** Only the answer to this request is used; answers to earlier ones are stale. */
+  readonly requestId: number;
+  /** A newer first page found by a background check, shown when the person asks for it. */
+  readonly pending: FeedPageData | null;
+}
+
+export type FeedAction =
+  | { readonly type: 'start'; readonly request: FeedRequest; readonly requestId: number }
+  | { readonly type: 'page'; readonly requestId: number; readonly page: FeedPageData }
+  | { readonly type: 'failed'; readonly requestId: number; readonly error: ApiError }
+  /** A first page fetched in the background (on focus, every minute). */
+  | { readonly type: 'checked'; readonly page: FeedPageData }
+  /** The person pressed "New posts". */
+  | { readonly type: 'show-pending' }
+  | { readonly type: 'post-created'; readonly post: Post }
+  | { readonly type: 'post-updated'; readonly post: Post }
+  | { readonly type: 'post-removed'; readonly postId: string }
+  /** The person left a group: its posts leave the home feed. */
+  | { readonly type: 'group-left'; readonly groupId: string };
+
+export function initialFeedState(options: { readonly pinnedSection?: boolean } = {}): FeedState {
+  return {
+    pinnedSection: options.pinnedSection ?? false,
+    pinned: [],
+    items: [],
+    nextCursor: null,
+    seenPostId: null,
+    loaded: false,
+    request: 'initial',
+    status: 'loading',
+    error: null,
+    requestId: 0,
+    pending: null,
+  };
+}
+
+export function feedReducer(state: FeedState, action: FeedAction): FeedState {
+  switch (action.type) {
+    case 'start':
+      switch (action.request) {
+        case 'initial':
+          return { ...initialFeedState({ pinnedSection: state.pinnedSection }), requestId: action.requestId };
+        case 'refresh':
+          return { ...state, request: 'refresh', status: 'loading', error: null, requestId: action.requestId };
+        case 'load-more':
+          if (!canLoadMore(state) && !(state.status === 'error' && state.request === 'load-more')) return state;
+          return { ...state, request: 'load-more', status: 'loading', error: null, requestId: action.requestId };
+      }
+      break;
+    case 'page': {
+      if (action.requestId !== state.requestId) return state;
+      if (state.request === 'load-more') {
+        const listed = new Set([...state.pinned, ...state.items].map((post) => post.id));
+        const items = [...state.items, ...action.page.items.filter((post) => !listed.has(post.id))];
+        return { ...state, items, nextCursor: action.page.nextCursor, status: 'done', error: null };
+      }
+      return { ...firstPage(state, action.page), status: 'done', error: null };
+    }
+    case 'failed':
+      // The feed stays as it was, so a failed refresh or next page doesn't empty it.
+      return action.requestId === state.requestId ? { ...state, status: 'error', error: action.error } : state;
+    case 'checked': {
+      // A first page that is loading, or failed, will be replaced anyway.
+      if (!state.loaded) return state;
+      if (state.items.length === 0 && state.pinned.length === 0) return { ...firstPage(state, action.page), status: state.status };
+      if (hasNewerPosts(state.items, action.page.items)) return { ...state, pending: action.page };
+      // Nothing new: take edits to the posts on screen, but never move them. With a pinned section,
+      // pinning or unpinning moves a post, so that waits for the next refresh.
+      const fresh = [...(action.page.pinned ?? []), ...action.page.items];
+      const keepPinned = state.pinnedSection;
+      return { ...state, pinned: refreshInPlace(state.pinned, fresh, keepPinned), items: refreshInPlace(state.items, fresh, keepPinned) };
+    }
+    case 'show-pending':
+      return state.pending === null ? state : firstPage(state, state.pending);
+    case 'post-created': {
+      if (state.items.some((post) => post.id === action.post.id)) return state;
+      return { ...state, items: [action.post, ...state.items] };
+    }
+    case 'post-updated':
+      return applyUpdate(state, action.post);
+    case 'post-removed':
+      return {
+        ...state,
+        pinned: state.pinned.filter((post) => post.id !== action.postId),
+        items: state.items.filter((post) => post.id !== action.postId),
+      };
+    case 'group-left':
+      return {
+        ...state,
+        pinned: state.pinned.filter((post) => post.group.id !== action.groupId),
+        items: state.items.filter((post) => post.group.id !== action.groupId),
+        pending: null,
+      };
+  }
+  return state;
+}
+
+/** The feed after a first page: what was on screen is replaced. */
+function firstPage(state: FeedState, page: FeedPageData): FeedState {
+  const pinned = state.pinnedSection ? (page.pinned ?? []) : [];
+  const pinnedIds = new Set(pinned.map((post) => post.id));
+  return {
+    ...state,
+    pinned,
+    items: page.items.filter((post) => !pinnedIds.has(post.id)),
+    nextCursor: page.nextCursor,
+    seenPostId: page.seenPostId ?? null,
+    loaded: true,
+    pending: null,
+  };
+}
+
+function applyUpdate(state: FeedState, post: Post): FeedState {
+  const replace = (list: readonly Post[]) => list.map((existing) => (existing.id === post.id ? post : existing));
+  if (!state.pinnedSection) return { ...state, items: replace(state.items) };
+  const wasPinned = state.pinned.some((existing) => existing.id === post.id);
+  const wasListed = wasPinned || state.items.some((existing) => existing.id === post.id);
+  if (!wasListed) return state;
+  if (post.pinned) {
+    // Most recently pinned first.
+    const pinned = wasPinned ? replace(state.pinned) : [post, ...state.pinned];
+    return { ...state, pinned, items: state.items.filter((existing) => existing.id !== post.id) };
+  }
+  const pinned = state.pinned.filter((existing) => existing.id !== post.id);
+  if (!wasPinned) return { ...state, pinned, items: replace(state.items) };
+  // Unpinned: back among the other posts in date order, if it falls within the pages loaded so far.
+  // An older post comes back with the page it belongs to.
+  const last = state.items[state.items.length - 1];
+  if (state.nextCursor !== null && last !== undefined && !isNewer(post.id, last.id)) return { ...state, pinned };
+  const index = state.items.findIndex((existing) => isNewer(post.id, existing.id));
+  const items = index === -1 ? [...state.items, post] : [...state.items.slice(0, index), post, ...state.items.slice(index)];
+  return { ...state, pinned, items };
+}
+
+/** True when the list can ask for its next page. */
+export function canLoadMore(state: FeedState): boolean {
+  return state.status === 'done' && state.nextCursor !== null;
+}
+
+/**
+ * True when `a` is a newer post than `b`. Post IDs are UUIDv7, which sort by creation time, and
+ * feeds are ordered by them.
+ */
+export function isNewer(a: string, b: string): boolean {
+  return a.toLowerCase() > b.toLowerCase();
+}
+
+/** True when a fresh first page starts with posts newer than any on screen. */
+export function hasNewerPosts(current: readonly Post[], fresh: readonly Post[]): boolean {
+  const newest = current[0];
+  const freshNewest = fresh[0];
+  if (freshNewest === undefined) return false;
+  return newest === undefined || isNewer(freshNewest.id, newest.id);
+}
+
+/**
+ * Replaces posts with fresher copies of themselves, keeping the list's order and length. With
+ * `keepPinned`, copies whose pinned state changed are skipped, because that would move them.
+ */
+export function refreshInPlace(current: readonly Post[], fresh: readonly Post[], keepPinned = false): readonly Post[] {
+  if (fresh.length === 0) return current;
+  const byId = new Map(fresh.map((post) => [post.id, post]));
+  let changed = false;
+  const next = current.map((post) => {
+    const update = byId.get(post.id);
+    if (update === undefined || update === post || (keepPinned && update.pinned !== post.pinned)) return post;
+    changed = true;
+    return update;
+  });
+  return changed ? next : current;
+}
+
+/**
+ * Where "New since you last looked" goes: above the first post at or below the marker (the
+ * contract's rule). Null without a marker, when nothing is new (the first post is already seen),
+ * or when no loaded post is old enough yet; it appears once a later page reaches the marker.
+ */
+export function unreadDividerIndex(items: readonly Pick<Post, 'id'>[], seenPostId: string | null): number | null {
+  if (seenPostId === null) return null;
+  const index = items.findIndex((post) => !isNewer(post.id, seenPostId));
+  return index > 0 ? index : null;
+}
+
+export type FeedRow =
+  | { readonly kind: 'post'; readonly key: string; readonly post: Post; readonly section: 'pinned' | 'latest' }
+  | { readonly kind: 'divider'; readonly key: 'divider:new' };
+
+/** The rows a feed list shows: pinned posts first (group feeds), then the rest with the divider. */
+export function feedRows(state: FeedState): FeedRow[] {
+  const rows: FeedRow[] = state.pinned.map((post) => ({ kind: 'post', key: `pinned:${post.id}`, post, section: 'pinned' }));
+  const divider = unreadDividerIndex(state.items, state.seenPostId);
+  state.items.forEach((post, index) => {
+    if (index === divider) rows.push({ kind: 'divider', key: 'divider:new' });
+    rows.push({ kind: 'post', key: `post:${post.id}`, post, section: 'latest' });
+  });
+  return rows;
+}
+
+/**
+ * The marker to send with `POST /feed/seen` once the newest post has been shown: only when it is
+ * newer than the server's marker and than anything already sent.
+ */
+export function seenMarkerToSend(newestShown: string | null, alreadySent: string | null, serverMarker: string | null): string | null {
+  if (newestShown === null) return null;
+  if (alreadySent !== null && !isNewer(newestShown, alreadySent)) return null;
+  if (serverMarker !== null && !isNewer(newestShown, serverMarker)) return null;
+  return newestShown;
+}
