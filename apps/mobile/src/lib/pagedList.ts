@@ -80,3 +80,12 @@ export function matchesSearch(name: string, query: string): boolean {
   };
   return fold(name).includes(fold(query));
 }
+
+/** Read out when a search finishes, so screen reader users know the results changed. */
+export function searchAnnouncement<T>(state: ListState<T>, noun: { readonly one: string; readonly other: string }): string | null {
+  if (state.query === '' || state.request !== 'search' || state.status !== 'done') return null;
+  const count = state.items.length;
+  if (count === 0) return `No ${noun.other} match ‘${state.query}’.`;
+  if (state.nextCursor !== null) return `More than ${count} ${noun.other} match ‘${state.query}’.`;
+  return count === 1 ? `1 ${noun.one} matches ‘${state.query}’.` : `${count} ${noun.other} match ‘${state.query}’.`;
+}
