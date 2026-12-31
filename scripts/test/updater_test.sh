@@ -71,6 +71,8 @@ cycles() {
   local n="$1"
   shift
   (
+    # Not the caller's directory: git commands without -C mustn't pick up a repository there.
+    cd "$TMP" || exit 1
     export PATH="$FAKEBIN:$PATH" DOCKER="$FAKEBIN/docker" INTERVAL=1 WATCHDOG_INTERVAL=0.1 "$@"
     # shellcheck source=../../deploy/nas/updater/updater.sh
     . "$UPDATER"
@@ -234,6 +236,7 @@ assert_ok "a stop waits up to 10 minutes for a deploy in progress" grep -q '^   
 section "updater: what it says when it starts"
 new_nas
 (
+  cd "$TMP" || exit 1
   export PATH="$FAKEBIN:$PATH" DOCKER="$FAKEBIN/docker"
   . "$UPDATER"
   announce
@@ -242,6 +245,7 @@ assert_ok "it names the memory it waits for" grep -q "2048 MiB" "$OUT"
 assert_ok "it says swap accounting works, when it does" grep -q "Swap accounting works" "$OUT"
 echo false > "$FAKE/swap-limit"
 (
+  cd "$TMP" || exit 1
   export PATH="$FAKEBIN:$PATH" DOCKER="$FAKEBIN/docker"
   . "$UPDATER"
   announce
