@@ -81,7 +81,7 @@ services:
   # Builds are frugal, because the NAS's other services need its memory: two cargo jobs, no
   # LTO, one build step at a time in a builder capped at BUILD_MEMORY, and no build starts
   # while the NAS has less than MIN_AVAILABLE_MB of memory available (by default the cap plus
-  # 512 MiB).
+  # 512 MiB). A watchdog stops a running build if that drops below WATCHDOG_MB; it's retried later.
   updater:
     profiles: ["updater"]
     build:
@@ -100,6 +100,7 @@ services:
       CARGO_LTO: ${UPDATER_CARGO_LTO:-off}
       BUILD_MEMORY: ${UPDATER_BUILD_MEMORY:-1536m}
       MIN_AVAILABLE_MB: ${UPDATER_MIN_AVAILABLE_MB:-}
+      WATCHDOG_MB: ${UPDATER_WATCHDOG_MB:-512}
       # Where buildx remembers the dedicated builder (survives updater restarts).
       BUILDX_CONFIG: /stack/updater/buildx
       DOCKER: docker

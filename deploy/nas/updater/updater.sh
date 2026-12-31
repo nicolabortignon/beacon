@@ -21,12 +21,15 @@
 #   below MIN_AVAILABLE_MB, by default the build container's cap plus 512 MiB (it waits for the
 #   next poll instead). Builds run in a dedicated BuildKit container capped at BUILD_MEMORY, one
 #   step at a time, with CARGO_BUILD_JOBS rustc jobs and LTO set to CARGO_LTO. If the cap is
-#   hit, the build fails; nothing else is affected.
+#   hit, the build fails; nothing else is affected. While a build runs, a watchdog stops it
+#   if MemAvailable drops below WATCHDOG_MB (the build is tried again CANCEL_COOLDOWN seconds
+#   later; the commit isn't marked failed).
 #
 # Environment (set in compose.yaml): REPO_SSH_URL, BRANCH (main), INTERVAL (60 seconds),
 # CARGO_BUILD_JOBS (2), CARGO_LTO (off), BUILD_MEMORY (1536m; empty uses Docker's default
-# builder without a cap), MIN_AVAILABLE_MB (empty: BUILD_MEMORY + 512), BUILD_CACHE_LIMIT
-# (10gb, for the dedicated builder only), DOCKER (docker).
+# builder without a cap), MIN_AVAILABLE_MB (empty: BUILD_MEMORY + 512), WATCHDOG_MB (512),
+# BUILD_CACHE_LIMIT (10gb, for the dedicated builder only), DOCKER (docker). Also
+# CANCEL_COOLDOWN (600 seconds) and WATCHDOG_INTERVAL (5 seconds).
 set -uo pipefail
 
 STACK="${STACK:-/stack}"
@@ -44,6 +47,9 @@ LTO="${CARGO_LTO-off}"
 BUILD_MEMORY="${BUILD_MEMORY-1536m}"
 MIN_AVAILABLE_MB="${MIN_AVAILABLE_MB:-}"
 HEADROOM_MB=512
+WATCHDOG_MB="${WATCHDOG_MB:-512}"
+WATCHDOG_INTERVAL="${WATCHDOG_INTERVAL:-5}"
+CANCEL_COOLDOWN="${CANCEL_COOLDOWN:-600}"
 BUILD_CACHE_LIMIT="${BUILD_CACHE_LIMIT-10gb}"
 IMAGE_REPO="beacon-staging"
 BUILDER="beacon-staging-builder"
@@ -58,6 +64,7 @@ log() { printf '%s %s\n' "$(date -u +%Y-%m-%dT%H:%M:%SZ)" "$*"; }
 LAST_NOTE=""
 ANNOUNCED=""
 POSTPONED=""
+RETRY_AFTER=0  # after the watchdog stopped a build: no new build before this time (epoch seconds)
 note() {
   if [ "$*" != "$LAST_NOTE" ]; then log "$*"; fi
   LAST_NOTE="$*"
@@ -222,9 +229,10 @@ ensure_builder() {
   log "Build container $BUILDER is ready (memory limit $BUILD_MEMORY, one step at a time)"
 }
 
-build() {  # <sha> <version> <image>
+# build <sha> <version> <image>: 0 built, 1 failed, 75 stopped by the watchdog (try later).
+build() {
   local sha="$1" version="$2" image="$3" logfile="$STATE/build-${1:0:7}.log" start free_kb old
-  local builder_args=()
+  local builder_args=() pid rc avail stopped=""
   free_kb="$(df -Pk "$STACK" 2>/dev/null | awk 'NR == 2 { print $4 }')"
   if [ "${free_kb:-0}" -lt $((10 * 1024 * 1024)) ]; then
     log "Warning: less than 10 GB free on the stack's volume"
@@ -235,17 +243,39 @@ build() {  # <sha> <version> <image>
   fi
   log "Building $image: $JOBS cargo jobs, LTO ${LTO:-as in Cargo.toml}, memory limit ${BUILD_MEMORY:-none} (log: updater/$(basename "$logfile"))"
   start="$(date +%s)"
-  if ! "${DOCKER_CMD[@]}" buildx build ${builder_args[@]+"${builder_args[@]}"} --load \
+  "${DOCKER_CMD[@]}" buildx build ${builder_args[@]+"${builder_args[@]}"} --load \
     --provenance=false --sbom=false --progress=plain \
     --build-arg GIT_SHA="$sha" --build-arg VERSION="$version" --build-arg BUILD_SOURCE=nas \
     --build-arg CARGO_BUILD_JOBS="$JOBS" --build-arg CARGO_PROFILE_RELEASE_LTO="$LTO" \
-    --tag "$image" --file "$SRC/deploy/Dockerfile" "$SRC" > "$logfile" 2>&1; then
-    chown "$(stack_owner)" "$logfile" 2>/dev/null || true
+    --tag "$image" --file "$SRC/deploy/Dockerfile" "$SRC" > "$logfile" 2>&1 &
+  pid=$!
+  # The watchdog: the cap keeps the build itself in bounds, but the NAS's other services can
+  # grow meanwhile. Stop the build before the NAS runs out of memory.
+  while kill -0 "$pid" 2> /dev/null; do
+    avail="$(mem_available_mb)"
+    if [ -z "$stopped" ] && [ -n "$avail" ] && [ "$avail" -lt "$WATCHDOG_MB" ]; then
+      stopped="$avail"
+      log "Stopping the build of $image: the NAS is down to $avail MiB of memory available (builds stop below $WATCHDOG_MB MiB)"
+      if [ -n "$BUILD_MEMORY" ]; then
+        "${DOCKER_CMD[@]}" buildx stop "$BUILDER" > /dev/null 2>&1 ||
+          "${DOCKER_CMD[@]}" stop "buildx_buildkit_${BUILDER}0" > /dev/null 2>&1
+      fi
+      kill "$pid" 2> /dev/null
+    fi
+    sleep "$WATCHDOG_INTERVAL"
+  done
+  wait "$pid"
+  rc=$?
+  chown "$(stack_owner)" "$logfile" 2>/dev/null || true
+  if [ -n "$stopped" ]; then
+    log "Build stopped after $(duration $(($(date +%s) - start))) to leave the NAS's other services their memory; it starts again in $((CANCEL_COOLDOWN / 60)) min if memory allows (layers already built are kept)"
+    return 75
+  fi
+  if [ "$rc" != 0 ]; then
     log "Build failed after $(duration $(($(date +%s) - start))). Last lines of the log:"
     tail -n 30 "$logfile" | sed 's/^/  | /'
     return 1
   fi
-  chown "$(stack_owner)" "$logfile" 2>/dev/null || true
   log "Built $image in $(duration $(($(date +%s) - start)))"
   # Keep the five newest build logs.
   for old in $(ls -1t "$STATE"/build-*.log 2>/dev/null | tail -n +6); do rm -f "$old"; done
@@ -307,6 +337,13 @@ cycle() {
     log "$image is already built: skipping the build"
   else
     # Checked before anything else, so a postponed build costs nothing but this check.
+    if [ "$(date +%s)" -lt "$RETRY_AFTER" ]; then
+      if [ "$POSTPONED" != "$sha cooldown" ]; then
+        log "Waiting $(( (RETRY_AFTER - $(date +%s) + 59) / 60 )) min before building ${sha:0:7} again (the watchdog stopped its last build)"
+        POSTPONED="$sha cooldown"
+      fi
+      return 0
+    fi
     avail="$(mem_available_mb)"
     gate="$(min_available_mb)"
     if [ -n "$avail" ] && [ "$avail" -lt "$gate" ]; then
@@ -334,7 +371,13 @@ cycle() {
     image="$IMAGE_REPO:$tag"
     warn_stack_drift
     copy_fonts
-    if ! build "$sha" "$version" "$image"; then
+    build "$sha" "$version" "$image"
+    rc=$?
+    if [ "$rc" = 75 ]; then
+      RETRY_AFTER=$(($(date +%s) + CANCEL_COOLDOWN))
+      return 0
+    fi
+    if [ "$rc" != 0 ]; then
       write_state "$FAILED" "$sha"
       return 1
     fi
@@ -379,7 +422,7 @@ cycle() {
 # What the updater will do, logged once when it starts.
 announce() {
   log "Beacon updater: watching ${REPO:-<REPO_SSH_URL not set>} ($BRANCH) every ${INTERVAL}s"
-  log "Builds start when the NAS has $(min_available_mb) MiB of memory available; build container memory limit ${BUILD_MEMORY:-none}, $JOBS cargo jobs"
+  log "Builds start when the NAS has $(min_available_mb) MiB of memory available and stop if it drops below $WATCHDOG_MB MiB; build container memory limit ${BUILD_MEMORY:-none}, $JOBS cargo jobs"
   case "$("${DOCKER_CMD[@]}" info --format '{{.SwapLimit}}' 2> /dev/null)" in
     true) log "Swap accounting works: the build container can't use swap beyond its memory limit" ;;
     false) log "Note: Docker reports \"No swap limit support\": the build container's memory limit doesn't cover swap, so a build can also push the NAS into swap" ;;

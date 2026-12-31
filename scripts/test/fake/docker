@@ -15,6 +15,7 @@
 #   readonly-after-dump, readonly-after-start
 #                       hold a directory to make read-only at that moment (a full disk)
 #   dump-trailer        extra blank lines pg_dump writes after its end marker
+#   build-drains-memory the next build drops MemAvailable in $MEMINFO to this many kB
 #   calls               every invocation, one per line
 #
 # Compose runs as `docker compose [--project-directory D] [-f F] [--profile P] <command>`.
@@ -397,13 +398,23 @@ buildx_build() {
   echo "#1 [fake] building $tag"
   rm -f "$F/builder-stopped"
   if [ -f "$F/build-drains-memory" ]; then
-    # The build eats the NAS's memory until the updater's watchdog stops the builder.
-    printf 'MemAvailable: %s kB\n' "$(cat "$F/build-drains-memory")" > "${MEMINFO:?}"
-    while [ "$tries" -lt 100 ]; do
-      if [ -e "$F/builder-stopped" ]; then echo "ERROR: failed to receive status: builder stopped"; exit 1; fi
+    # Once: the build eats the NAS's memory (MemAvailable drops to the file's kB) until the
+    # updater's watchdog stops the builder or kills this client; then the memory comes back.
+    local saved
+    saved="$(cat "${MEMINFO:?}")"
+    printf 'MemAvailable: %s kB\n' "$(cat "$F/build-drains-memory")" > "$MEMINFO"
+    rm -f "$F/build-drains-memory"
+    trap 'printf "%s\n" "$saved" > "$MEMINFO"; exit 143' TERM
+    while [ "$tries" -lt 30 ]; do
+      if [ -e "$F/builder-stopped" ]; then
+        printf '%s\n' "$saved" > "$MEMINFO"
+        echo "ERROR: failed to receive status: builder stopped"
+        exit 1
+      fi
       sleep 0.1
       tries=$((tries + 1))
     done
+    printf '%s\n' "$saved" > "$MEMINFO"
     echo "fake docker: the builder was never stopped"
     exit 1
   fi

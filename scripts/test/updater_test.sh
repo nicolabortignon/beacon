@@ -71,7 +71,7 @@ cycles() {
   local n="$1"
   shift
   (
-    export PATH="$FAKEBIN:$PATH" DOCKER="$FAKEBIN/docker" INTERVAL=1 "$@"
+    export PATH="$FAKEBIN:$PATH" DOCKER="$FAKEBIN/docker" INTERVAL=1 WATCHDOG_INTERVAL=0.1 "$@"
     # shellcheck source=../../deploy/nas/updater/updater.sh
     . "$UPDATER"
     while [ "$n" -gt 0 ]; do cycle; n=$((n - 1)); done
@@ -180,6 +180,26 @@ assert_eq 2 "$(builds)" "with a 1g cap, 1600 MiB is enough (it waits for 1536 Mi
 commit three > /dev/null
 cycles 1 MIN_AVAILABLE_MB=1700
 assert_eq 2 "$(builds)" "an explicit MIN_AVAILABLE_MB wins"
+
+section "updater: the watchdog stops a build when memory runs out"
+new_nas
+sha="$(head_sha)"
+echo $((400 * 1024)) > "$FAKE/build-drains-memory"
+cycles 2
+assert_ok "below 512 MiB it stops the build container" grep -q '^buildx stop beacon-staging-builder' "$FAKE/calls"
+assert_ok "...and says why" grep -q "down to 400 MiB" "$OUT"
+assert_eq "" "$(state failed)" "...without marking the commit failed"
+assert_eq 0 "$(deploys)" "...and deploys nothing"
+assert_eq 1 "$(builds)" "the next poll doesn't build again straight away"
+assert_ok "...but says when it will" grep -q "before building ${sha:0:7} again" "$OUT"
+echo $((400 * 1024)) > "$FAKE/build-drains-memory"
+cycles 2 CANCEL_COOLDOWN=0
+assert_eq "$sha" "$(state last-main)" "after the pause, the build runs again and is deployed"
+echo $((600 * 1024)) > "$FAKE/build-drains-memory"
+commit two > /dev/null
+cycles 1
+assert_fails "at 600 MiB the build carries on" grep -q "down to 600 MiB" "$OUT"
+rm -f "$FAKE/build-drains-memory"
 
 section "updater: what it says when it starts"
 new_nas
