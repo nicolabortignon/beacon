@@ -1,5 +1,6 @@
-//! Hashtags: `#` followed by a letter, then letters, combining marks, decimal digits or `_`,
-//! 1–50 characters long, normalised to NFC and then lowercase.
+//! Hashtags: `#` followed by a letter, then letters, combining marks, decimal digits, `_` or
+//! zero-width (non-)joiners, not ending with a joiner, 1–50 characters long, normalised to NFC and
+//! then lowercase.
 
 use std::sync::LazyLock;
 
@@ -11,12 +12,19 @@ use crate::chars::is_token_boundary;
 /// The longest hashtag, in code points after the `#`, as written.
 pub const MAX_HASHTAG_LENGTH: usize = 50;
 
-// Maximal runs are matched and their length checked afterwards: a run longer than the limit is not
-// a hashtag at all, rather than a truncated one.
-static BODY: LazyLock<Regex> =
-    LazyLock::new(|| Regex::new(r"^\p{L}[\p{L}\p{M}\p{Nd}_]*").expect("valid hashtag pattern"));
-static WHOLE_BODY: LazyLock<Regex> =
-    LazyLock::new(|| Regex::new(r"^\p{L}[\p{L}\p{M}\p{Nd}_]*$").expect("valid hashtag pattern"));
+/// Zero-width non-joiner and joiner: Persian and other scripts need them inside words, but a tag
+/// never starts or ends with one.
+const JOINERS: [char; 2] = ['\u{200c}', '\u{200d}'];
+
+// Maximal runs are matched, trailing joiners left out and the length checked afterwards: a run
+// longer than the limit is not a hashtag at all, rather than a truncated one.
+static BODY: LazyLock<Regex> = LazyLock::new(|| {
+    Regex::new(r"^\p{L}[\p{L}\p{M}\p{Nd}_\x{200C}\x{200D}]*").expect("valid hashtag pattern")
+});
+static WHOLE_BODY: LazyLock<Regex> = LazyLock::new(|| {
+    Regex::new(r"^\p{L}(?:[\p{L}\p{M}\p{Nd}_\x{200C}\x{200D}]*[\p{L}\p{M}\p{Nd}_])?$")
+        .expect("valid hashtag pattern")
+});
 
 /// NFC, then lowercase (Unicode's default, locale-independent mapping).
 fn normalise_tag(body: &str) -> String {
@@ -26,7 +34,8 @@ fn normalise_tag(body: &str) -> String {
 /// Normalises a tag, with or without its leading `#`: NFC, then lowercase.
 ///
 /// Returns `None` when it isn't a valid hashtag: a letter, then letters, combining marks, decimal
-/// digits or `_`, at most [`MAX_HASHTAG_LENGTH`] characters.
+/// digits, `_` or zero-width (non-)joiners, not ending with a joiner, at most
+/// [`MAX_HASHTAG_LENGTH`] characters (joiners count).
 ///
 /// ```
 /// assert_eq!(beacon_content::normalise_hashtag("#Cafe\u{301}"), Some("caf\u{e9}".to_owned()));
@@ -58,12 +67,13 @@ pub(crate) fn scan_hashtags(text: &str, literal: &[usize], mut found: impl FnMut
         {
             continue;
         }
-        let Some(body) = BODY.find(&text[hash + 1..]) else {
+        let Some(run) = BODY.find(&text[hash + 1..]) else {
             continue;
         };
-        from = hash + 1 + body.end();
-        if body.as_str().chars().count() <= MAX_HASHTAG_LENGTH {
-            found(normalise_tag(body.as_str()));
+        let body = run.as_str().trim_end_matches(JOINERS);
+        from = hash + 1 + body.len();
+        if body.chars().count() <= MAX_HASHTAG_LENGTH {
+            found(normalise_tag(body));
         }
     }
 }
@@ -101,9 +111,39 @@ mod tests {
     }
 
     #[test]
+    fn keeps_joiners_inside_a_tag_and_counts_them() {
+        let persian = "\u{645}\u{6cc}\u{200c}\u{62e}\u{648}\u{627}\u{647}\u{645}";
+        assert_eq!(
+            normalise_hashtag(&format!("#{persian}")).as_deref(),
+            Some(persian)
+        );
+        assert_eq!(
+            normalise_hashtag("Ab\u{200d}C\u{200c}\u{200c}D").as_deref(),
+            Some("ab\u{200d}c\u{200c}\u{200c}d")
+        );
+        assert!(normalise_hashtag(&format!("{}ab", "a\u{200c}".repeat(24))).is_some());
+        assert!(normalise_hashtag(&format!("{}a", "a\u{200c}".repeat(25))).is_none());
+    }
+
+    #[test]
     fn rejects_invalid_tags() {
         for input in [
-            "", "#", "##a", "1a", "_a", "\u{301}a", "a b", "a-b", "a.", " a", "a\n",
+            "",
+            "#",
+            "##a",
+            "1a",
+            "_a",
+            "\u{301}a",
+            "a b",
+            "a-b",
+            "a.",
+            " a",
+            "a\n",
+            "\u{200c}a",
+            "\u{200d}a",
+            "a\u{200c}",
+            "a\u{200d}",
+            "\u{200f}a",
         ] {
             assert_eq!(normalise_hashtag(input), None, "{input:?}");
         }
@@ -115,6 +155,23 @@ mod tests {
         assert_eq!(tags("#tag-name #tag's #x#y", &[]), ["tag", "tag", "x"]);
         assert_eq!(
             tags(&format!("#{} #{}", "a".repeat(50), "b".repeat(51)), &[]),
+            ["a".repeat(50)]
+        );
+        assert_eq!(
+            tags("\u{200f}#rtl \u{200e}#ltr \u{61c}#alm \u{200d}#no", &[]),
+            ["rtl", "ltr", "alm"]
+        );
+    }
+
+    #[test]
+    fn leaves_leading_and_trailing_joiners_out() {
+        assert_eq!(
+            tags("#\u{200c}no #a\u{200c}b\u{200d} #c\u{200d}\u{200c}.", &[]),
+            ["a\u{200c}b", "c"]
+        );
+        // The limit applies once trailing joiners are left out.
+        assert_eq!(
+            tags(&format!("#{}\u{200c}", "a".repeat(50)), &[]),
             ["a".repeat(50)]
         );
     }

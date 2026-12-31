@@ -30,9 +30,24 @@ describe('normaliseHashtag', () => {
     expect(normaliseHashtag('\u{1d49c}'.repeat(50))).toBe('\u{1d49c}'.repeat(50));
   });
 
-  it.each(['', '#', '##a', '1a', '_a', '\u0301a', 'a b', 'a-b', 'a.', ' a', 'a\n'])('rejects %j', (input) => {
-    expect(normaliseHashtag(input)).toBeNull();
+  it('keeps zero-width joiners and non-joiners inside a tag', () => {
+    expect(normaliseHashtag('#\u0645\u06cc\u200c\u062e\u0648\u0627\u0647\u0645')).toBe(
+      '\u0645\u06cc\u200c\u062e\u0648\u0627\u0647\u0645',
+    );
+    expect(normaliseHashtag('Ab\u200dC\u200c\u200cD')).toBe('ab\u200dc\u200c\u200cd');
   });
+
+  it('counts joiners towards the 50 characters', () => {
+    expect(normaliseHashtag(`${'a\u200c'.repeat(24)}ab`)).toBe(`${'a\u200c'.repeat(24)}ab`);
+    expect(normaliseHashtag(`${'a\u200c'.repeat(25)}a`)).toBeNull();
+  });
+
+  it.each(['', '#', '##a', '1a', '_a', '\u0301a', 'a b', 'a-b', 'a.', ' a', 'a\n', '\u200ca', '\u200da', 'a\u200c', 'a\u200d', '\u200fa'])(
+    'rejects %j',
+    (input) => {
+      expect(normaliseHashtag(input)).toBeNull();
+    },
+  );
 });
 
 describe('without a working String.prototype.normalize (some Hermes builds)', () => {

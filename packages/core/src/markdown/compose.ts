@@ -38,10 +38,12 @@ export interface ActiveToken {
   end: number;
 }
 
-const HASHTAG_CHAR = /[\p{L}\p{M}\p{Nd}_]/u;
-// Names are searched word by word: letters, marks, digits and the punctuation found inside names.
-const MENTION_CHAR = /[\p{L}\p{M}\p{Nd}_.'\u2019-]/u;
-const HASHTAG_QUERY = /^(?:\p{L}[\p{L}\p{M}\p{Nd}_]*)?$/u;
+const HASHTAG_CHAR = /[\p{L}\p{M}\p{Nd}_\u200c\u200d]/u;
+// Names are searched word by word: letters, marks, digits, zero-width (non-)joiners and the
+// punctuation found inside names.
+const MENTION_CHAR = /[\p{L}\p{M}\p{Nd}_.'\u2019\u200c\u200d-]/u;
+// While a tag is being typed it may end with a joiner, which the next letter follows.
+const HASHTAG_QUERY = /^(?:\p{L}[\p{L}\p{M}\p{Nd}_\u200c\u200d]*)?$/u;
 /** Longest mention query, in code points. */
 const MAX_MENTION_QUERY = 64;
 
@@ -63,7 +65,8 @@ function codePointAt(text: string, index: number): string {
 /**
  * Finds the mention (`@query`) or hashtag (`#query`) that the caret is in or right after, for
  * composer suggestions. Like hashtags in posts, the `@` or `#` must start the text or follow
- * whitespace or one of `( [ { " ' “ ‘ «`. Returns null when the caret isn't in one.
+ * whitespace, one of `( [ { " ' “ ‘ «` or a direction mark (LRM, RLM, ALM). Returns null when the
+ * caret isn't in one.
  */
 export function activeTokenAt(text: string, caret: number): ActiveToken | null {
   if (typeof text !== 'string' || !Number.isInteger(caret) || caret < 0 || caret > text.length) return null;

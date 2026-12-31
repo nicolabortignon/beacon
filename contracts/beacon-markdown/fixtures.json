@@ -3258,7 +3258,7 @@
     "plainText": "שלום #עברית @דנה مرحبا #عربي"
   },
   {
-    "name": "a zero-width non-joiner ends a hashtag",
+    "name": "a zero-width non-joiner stays inside a hashtag",
     "input": "#می‌خواهم",
     "ast": [
       {
@@ -3266,32 +3266,58 @@
         "children": [
           {
             "type": "hashtag",
-            "tag": "می",
-            "text": "می"
-          },
-          {
-            "type": "text",
-            "text": "‌خواهم"
+            "tag": "می‌خواهم",
+            "text": "می‌خواهم"
           }
         ]
       }
     ],
     "mentions": [],
     "hashtags": [
-      "می"
+      "می‌خواهم"
     ],
     "plainText": "#می‌خواهم"
   },
   {
-    "name": "a right-to-left mark right before # is not a boundary",
-    "input": "‏#tag ‏ #ok",
+    "name": "a zero-width joiner inside a word stays in the tag",
+    "input": "#ශ්‍රීලංකා x",
     "ast": [
       {
         "type": "paragraph",
         "children": [
           {
+            "type": "hashtag",
+            "tag": "ශ්‍රීලංකා",
+            "text": "ශ්‍රීලංකා"
+          },
+          {
             "type": "text",
-            "text": "‏#tag ‏ "
+            "text": " x"
+          }
+        ]
+      }
+    ],
+    "mentions": [],
+    "hashtags": [
+      "ශ්‍රීලංකා"
+    ],
+    "plainText": "#ශ්‍රීලංකා x"
+  },
+  {
+    "name": "an emoji ZWJ sequence ends a hashtag, since emoji aren't tag characters",
+    "input": "#team👩‍💻 #ok",
+    "ast": [
+      {
+        "type": "paragraph",
+        "children": [
+          {
+            "type": "hashtag",
+            "tag": "team",
+            "text": "team"
+          },
+          {
+            "type": "text",
+            "text": "👩‍💻 "
           },
           {
             "type": "hashtag",
@@ -3303,9 +3329,119 @@
     ],
     "mentions": [],
     "hashtags": [
+      "team",
       "ok"
     ],
-    "plainText": "‏#tag ‏ #ok"
+    "plainText": "#team👩‍💻 #ok"
+  },
+  {
+    "name": "a hashtag can't start or end with a joiner",
+    "input": "#‌no #می‌ #ok‍‌.",
+    "ast": [
+      {
+        "type": "paragraph",
+        "children": [
+          {
+            "type": "text",
+            "text": "#‌no "
+          },
+          {
+            "type": "hashtag",
+            "tag": "می",
+            "text": "می"
+          },
+          {
+            "type": "text",
+            "text": "‌ "
+          },
+          {
+            "type": "hashtag",
+            "tag": "ok",
+            "text": "ok"
+          },
+          {
+            "type": "text",
+            "text": "‍‌."
+          }
+        ]
+      }
+    ],
+    "mentions": [],
+    "hashtags": [
+      "می",
+      "ok"
+    ],
+    "plainText": "#‌no #می‌ #ok‍‌."
+  },
+  {
+    "name": "the length limit counts joiners",
+    "input": "#a‌a‌a‌a‌a‌a‌a‌a‌a‌a‌a‌a‌a‌a‌a‌a‌a‌a‌a‌a‌a‌a‌a‌a‌ab #a‌a‌a‌a‌a‌a‌a‌a‌a‌a‌a‌a‌a‌a‌a‌a‌a‌a‌a‌a‌a‌a‌a‌a‌a‌a",
+    "ast": [
+      {
+        "type": "paragraph",
+        "children": [
+          {
+            "type": "hashtag",
+            "tag": "a‌a‌a‌a‌a‌a‌a‌a‌a‌a‌a‌a‌a‌a‌a‌a‌a‌a‌a‌a‌a‌a‌a‌a‌ab",
+            "text": "a‌a‌a‌a‌a‌a‌a‌a‌a‌a‌a‌a‌a‌a‌a‌a‌a‌a‌a‌a‌a‌a‌a‌a‌ab"
+          },
+          {
+            "type": "text",
+            "text": " #a‌a‌a‌a‌a‌a‌a‌a‌a‌a‌a‌a‌a‌a‌a‌a‌a‌a‌a‌a‌a‌a‌a‌a‌a‌a"
+          }
+        ]
+      }
+    ],
+    "mentions": [],
+    "hashtags": [
+      "a‌a‌a‌a‌a‌a‌a‌a‌a‌a‌a‌a‌a‌a‌a‌a‌a‌a‌a‌a‌a‌a‌a‌a‌ab"
+    ],
+    "plainText": "#a‌a‌a‌a‌a‌a‌a‌a‌a‌a‌a‌a‌a‌a‌a‌a‌a‌a‌a‌a‌a‌a‌a‌a‌ab #a‌a‌a‌a‌a‌a‌a‌a‌a‌a‌a‌a‌a‌a‌a‌a‌a‌a‌a‌a‌a‌a‌a‌a‌a‌a"
+  },
+  {
+    "name": "direction marks before # are boundaries",
+    "input": "‏#rtl ‎#ltr ؜#alm",
+    "ast": [
+      {
+        "type": "paragraph",
+        "children": [
+          {
+            "type": "text",
+            "text": "‏"
+          },
+          {
+            "type": "hashtag",
+            "tag": "rtl",
+            "text": "rtl"
+          },
+          {
+            "type": "text",
+            "text": " ‎"
+          },
+          {
+            "type": "hashtag",
+            "tag": "ltr",
+            "text": "ltr"
+          },
+          {
+            "type": "text",
+            "text": " ؜"
+          },
+          {
+            "type": "hashtag",
+            "tag": "alm",
+            "text": "alm"
+          }
+        ]
+      }
+    ],
+    "mentions": [],
+    "hashtags": [
+      "rtl",
+      "ltr",
+      "alm"
+    ],
+    "plainText": "‏#rtl ‎#ltr ؜#alm"
   },
   {
     "name": "bidi marks are kept",

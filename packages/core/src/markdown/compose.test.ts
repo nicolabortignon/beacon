@@ -175,6 +175,25 @@ describe('activeTokenAt', () => {
     expect(activeTokenAt("x @o'neil-smith.jr", 18)).toEqual({ kind: 'mention', query: "o'neil-smith.jr", start: 2, end: 18 });
   });
 
+  it('allows joiners in hashtag and mention queries, also at the end while typing', () => {
+    expect(activeTokenAt('#\u0645\u06cc\u200c\u062e\u0648', 6)).toEqual({ kind: 'hashtag', query: '\u0645\u06cc\u200c\u062e\u0648', start: 0, end: 6 });
+    expect(activeTokenAt('#\u0645\u06cc\u200c', 4)).toEqual({ kind: 'hashtag', query: '\u0645\u06cc\u200c', start: 0, end: 4 });
+    expect(activeTokenAt('@\u0639\u0644\u06cc\u200c\u0631\u0636\u0627', 8)).toEqual({
+      kind: 'mention',
+      query: '\u0639\u0644\u06cc\u200c\u0631\u0636\u0627',
+      start: 0,
+      end: 8,
+    });
+    expect(activeTokenAt('#\u200ca', 3)).toBeNull();
+  });
+
+  it('accepts direction marks as boundaries, like hashtags in posts', () => {
+    expect(activeTokenAt('\u200f#a', 3)).toEqual({ kind: 'hashtag', query: 'a', start: 1, end: 3 });
+    expect(activeTokenAt('\u200e#a', 3)).toEqual({ kind: 'hashtag', query: 'a', start: 1, end: 3 });
+    expect(activeTokenAt('\u061c@b', 3)).toEqual({ kind: 'mention', query: 'b', start: 1, end: 3 });
+    expect(activeTokenAt('\u200d#a', 3)).toBeNull();
+  });
+
   it('accepts the same boundaries as hashtags in posts', () => {
     expect(activeTokenAt('(#a', 3)).toEqual({ kind: 'hashtag', query: 'a', start: 1, end: 3 });
     expect(activeTokenAt('\u00ab@b', 3)).toEqual({ kind: 'mention', query: 'b', start: 1, end: 3 });

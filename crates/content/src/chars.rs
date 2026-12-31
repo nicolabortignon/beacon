@@ -5,8 +5,12 @@ use std::sync::LazyLock;
 
 use regex::Regex;
 
-/// Characters after which a hashtag may start, besides whitespace.
-const HASHTAG_OPENERS: &[char] = &['(', '[', '{', '"', '\'', '\u{201c}', '\u{2018}', '\u{ab}'];
+/// Characters after which a hashtag may start, besides whitespace: opening brackets and quotes, and
+/// the invisible direction marks (LRM, RLM and the Arabic letter mark) that right-to-left text
+/// often holds.
+const HASHTAG_OPENERS: &[char] = &[
+    '(', '[', '{', '"', '\'', '\u{201c}', '\u{2018}', '\u{ab}', '\u{200e}', '\u{200f}', '\u{61c}',
+];
 
 /// Unicode `White_Space`: Rust's `char::is_whitespace`, and the class the TypeScript parser spells
 /// out (JavaScript's `\s` differs).
@@ -98,6 +102,16 @@ mod tests {
         for c in (0u8..128).map(char::from) {
             assert_eq!(is_zpcc(c), matches_class(&ZPCC, c), "{c:?}");
             assert_eq!(is_zcc(c), matches_class(&ZCC, c), "{c:?}");
+        }
+    }
+
+    #[test]
+    fn direction_marks_are_boundaries_but_joiners_are_not() {
+        for c in ['\u{200e}', '\u{200f}', '\u{61c}', ' ', '(', '\u{ab}'] {
+            assert!(is_token_boundary(c), "{c:?}");
+        }
+        for c in ['\u{200c}', '\u{200d}', '\u{202b}', 'a', '#'] {
+            assert!(!is_token_boundary(c), "{c:?}");
         }
     }
 

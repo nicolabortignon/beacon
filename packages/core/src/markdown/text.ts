@@ -7,8 +7,12 @@ const WHITE_SPACE = /[\t\n\v\f\r \u0085\u00a0\u1680\u2000-\u200a\u2028\u2029\u20
 const LEADING_WHITE_SPACE = /^[\t\n\v\f\r \u0085\u00a0\u1680\u2000-\u200a\u2028\u2029\u202f\u205f\u3000]+/;
 const TRAILING_WHITE_SPACE = /[\t\n\v\f\r \u0085\u00a0\u1680\u2000-\u200a\u2028\u2029\u202f\u205f\u3000]+$/;
 
-/** Characters after which a hashtag may start, besides whitespace. */
-const HASHTAG_OPENERS = '([{"\'\u201c\u2018\u00ab';
+/**
+ * Characters after which a hashtag may start, besides whitespace: opening brackets and quotes, and
+ * the invisible direction marks (LRM, RLM and the Arabic letter mark) that right-to-left text
+ * often holds.
+ */
+const HASHTAG_OPENERS = '([{"\'\u201c\u2018\u00ab\u200e\u200f\u061c';
 
 export function isWhiteSpace(char: string): boolean {
   return WHITE_SPACE.test(char);

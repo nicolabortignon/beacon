@@ -52,11 +52,13 @@ CommonMark 0.31, with these changes.
   - For any name already in that form, parsing the result gives exactly one mention with that name and the lowercase UUID. `extractBeaconMarkdown` and the Rust `extract` agree on it.
 
 **Hashtags**
-- A hashtag is `#` followed by a letter (`\p{L}`), then letters, combining marks (`\p{M}`), digits (`\p{Nd}`) or `_`. It's 1–50 characters long after the `#`; anything longer is not a hashtag.
-- It's recognised only at the start of a text node, or after whitespace or one of `( [ { " ' “ ‘ «`.
+- A hashtag is `#` followed by a letter (`\p{L}`), then letters, combining marks (`\p{M}`), digits (`\p{Nd}`), `_`, or zero-width non-joiners and joiners (U+200C, U+200D), which Persian and other scripts need inside words.
+  - It can't start with a joiner, and trailing joiners aren't part of it. `#می‌خواهم` is the tag `می‌خواهم`, ZWNJ included.
+  - It's 1–50 characters long after the `#`, joiners included; anything longer is not a hashtag.
+- It's recognised only at the start of a text node, or after whitespace, one of `( [ { " ' “ ‘ «`, or a direction mark (U+200E LRM, U+200F RLM, U+061C ALM).
   - So `C#`, `page#top` and `https://x.test/#a` aren't hashtags.
   - Hashtags never occur inside code, links or mentions.
-- The normalised form is Unicode NFC, then lowercase.
+- The normalised form is Unicode NFC, then lowercase. Joiners stay in the tag.
 
 **AST.** `parseBeaconMarkdown(source)` returns `Block[]`. Adjacent text nodes are merged.
 
@@ -128,7 +130,8 @@ The plan doesn't spell these out. The fixtures pin each one.
 **Hashtags**
 - The length limit counts Unicode code points as written, before normalisation.
 - A hashtag's boundary is checked in the merged text node. `x[#tag](/page)` renders as `x#tag`, which isn't a hashtag. A `#` right after a mention, link, code span or formatting starts a new text node, so `*x*#tag` contains a hashtag.
-- Invisible format characters (`\p{Cf}`) are neither hashtag characters nor boundaries, as the rules say. So a zero-width non-joiner ends a hashtag: Persian `#می‌خواهم` gives the tag `می`. A right-to-left mark right before `#` stops it from starting one. Changing either means changing both implementations and the fixtures together.
+- The joiners and the three direction marks are the only invisible format characters (`\p{Cf}`) with a role. Others, such as U+200B (zero-width space) or U+202B (right-to-left embedding), are neither tag characters nor boundaries.
+- Emoji aren't tag characters, so an emoji ends a hashtag, whether or not a ZWJ sequence follows. `#team👩‍💻` is the tag `team`.
 - Normalisation is NFC, then lowercase, using Unicode's default (locale-independent) case mapping.
 - In TypeScript, `String.prototype.normalize` is used only when it exists and works. Where it doesn't (some Hermes builds), the tag is only lowercased. The server's normalisation is the one that counts.
 
