@@ -5,7 +5,7 @@
 // into plain text. On send, the segments are serialised to Beacon Markdown. Pure, so it can be
 // unit-tested in Node.
 
-import { activeTokenAt, serializeMention, type ActiveToken } from './coreSeam';
+import { activeTokenAt, parseBeaconMarkdown, serializeMention, type ActiveToken, type Block, type Inline } from '@beacon/core';
 
 export type Segment =
   | { readonly kind: 'text'; readonly text: string }
@@ -296,27 +296,48 @@ export function prepareBody(source: string): string {
 
 const UUID = '[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}';
 const MENTION_SOURCE = new RegExp(`@\\[((?:\\\\[\\s\\S]|[^\\\\\\]\\n])+)\\]\\(user:(${UUID})\\)`, 'g');
-/** Fenced code blocks and code spans: mention syntax there is code, and stays as typed. */
-const CODE = /^ {0,3}(`{3,}|~{3,})[^\n]*\n[\s\S]*?(?:^ {0,3}\1[ \t]*$|(?![\s\S]))|(`+)[^`\n][^\n]*?\2/gm;
+
+/** The mentions a reader of the post sees, in order. */
+function parsedMentions(blocks: readonly Block[]): { readonly userId: string; readonly name: string }[] {
+  const inInlines = (nodes: readonly Inline[]): { userId: string; name: string }[] =>
+    nodes.flatMap((node) => (node.type === 'mention' ? [{ userId: node.userId, name: node.name }] : 'children' in node ? inInlines(node.children) : []));
+  return blocks.flatMap((block) => {
+    switch (block.type) {
+      case 'paragraph':
+      case 'heading':
+        return inInlines(block.children);
+      case 'quote':
+        return parsedMentions(block.children);
+      case 'list':
+        return block.items.flatMap((item) => parsedMentions(item));
+      default:
+        return [];
+    }
+  });
+}
 
 /**
- * Segments for a post being edited: each `@[Name](user:<uuid>)` becomes a mention again, but only
- * where serialising it gives back exactly the same characters, so editing never changes text the
- * person didn't touch.
+ * Segments for a post being edited: each mention becomes a mention segment again, but only where
+ * serialising it gives back exactly the same characters, so editing never changes text the person
+ * didn't touch. The parser decides what's a mention (not code, not escaped), as for every reader;
+ * each one is matched, in order, with the next `@[…](user:…)` in the source for the same person.
  */
 export function segmentsFromSource(source: string): Segment[] {
-  const code: Range[] = [...source.matchAll(CODE)].map((match) => ({ start: match.index, end: match.index + match[0].length }));
+  const mentions = parsedMentions(parseBeaconMarkdown(source));
   const segments: Segment[] = [];
   let offset = 0;
+  let next = 0;
   for (const match of source.matchAll(MENTION_SOURCE)) {
-    const start = match.index;
-    const end = start + match[0].length;
-    if (code.some((range) => start < range.end && end > range.start)) continue;
-    const name = (match[1] ?? '').replace(/\\([\s\S])/g, '$1');
-    const userId = (match[2] ?? '').toLowerCase();
-    if (name.trim() === '' || serializeMention(name, userId) !== match[0]) continue;
-    segments.push({ kind: 'text', text: source.slice(offset, start) }, { kind: 'mention', userId, name });
-    offset = end;
+    const mention = mentions[next];
+    if (mention === undefined) break;
+    // Mention syntax that isn't a mention for readers (in code, say) is for someone else here: skip
+    // it. (Code holding the very same mention ahead of the real one is taken as it, harmlessly:
+    // both serialise to the same characters.)
+    if ((match[2] ?? '').toLowerCase() !== mention.userId) continue;
+    next++;
+    if (serializeMention(mention.name, mention.userId) !== match[0]) continue;
+    segments.push({ kind: 'text', text: source.slice(offset, match.index) }, { kind: 'mention', userId: mention.userId, name: mention.name });
+    offset = match.index + match[0].length;
   }
   segments.push({ kind: 'text', text: source.slice(offset) });
   return normalizeSegments(segments);

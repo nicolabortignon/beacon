@@ -60,7 +60,7 @@ Built to the v0.0.3 contract (`docs/plans/2026-12-31-v0.0.3-groups-posts.md`). A
 - **The composer** (`app/compose.tsx`, logic in `lib/composer/`):
   - The TextInput's content is nested `Text` built from text and mention segments, so a mention reads as a styled `@Name`, never as Markdown.
   - Each change the input reports becomes one edit at the caret, whichever order the platform reports text and selection in. Deleting into a mention removes all of it, and typing inside one turns it back into text.
-  - On send, segments serialise to Beacon Markdown. Editing a post turns its mentions back into segments only where that gives back exactly the same text.
+  - On send, segments serialise to Beacon Markdown with `serializeMention` from `@beacon/core`; `lib/composer/roundTrip.test.ts` parses the result back to the same mentions and text. Editing a post turns the mentions the parser finds back into segments, only where that gives back exactly the same text. Suggestions use `activeTokenAt`, and the limit check counts with `extractBeaconMarkdown`, as the server does.
   - Above the keyboard: people and hashtag suggestions for the `@` or `#` word at the caret, and a toolbar for bold, italic, lists, quotes, code and links.
   - It also states who can see the post and mirrors the server's limits. Its `Idempotency-Key` is reused only to retry the same post to the same group after a failure that leaves it unclear whether it was posted (`submission.ts`).
 - **Trays, not popovers:** post, member and group actions open one app-wide `ActionSheet` (`components/ActionSheetHost.tsx`). An action that asks for confirmation runs only once the sheet has closed.
@@ -69,9 +69,3 @@ Built to the v0.0.3 contract (`docs/plans/2026-12-31-v0.0.3-groups-posts.md`). A
   - Groups: Yours and Discover with search, and a create-group screen.
   - A group: Posts, About and Members, join, ask to join or leave, editing and archiving for admins, join requests and adding people for admins and moderators. All three tabs are one `FlatList` under one header, so switching tabs keeps the tabs (and screen reader focus) in place.
   - Also a hashtag's posts, a single post, and the composer.
-
-**Temporary until `feature/content` lands** (each file says how to swap it):
-
-| File | Replaced by, from `@beacon/core` |
-|---|---|
-| `src/lib/composer/coreSeam.ts` and its test | `activeTokenAt`, `serializeMention` and `extractBeaconMarkdown` |

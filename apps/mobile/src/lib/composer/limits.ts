@@ -2,8 +2,7 @@
 // after trimming, at most 50 people mentioned and 30 hashtags. The server checks again and has the
 // final say. Pure, so it can be unit-tested in Node.
 
-import { POST_LIMITS } from '@beacon/core';
-import { countMentionsAndHashtags } from './coreSeam';
+import { POST_LIMITS, extractBeaconMarkdown } from '@beacon/core';
 import { prepareBody } from './segments';
 
 /** The remaining-characters count appears once a post is this close to the limit. */
@@ -28,7 +27,9 @@ export function checkBody(source: string): BodyCheck {
   const body = prepareBody(source);
   const length = Array.from(body).length;
   const remaining = POST_LIMITS.maxLength - length;
-  const counts = countMentionsAndHashtags(body);
+  // The server counts the same way, with the same rules (beacon-content).
+  const { mentions, hashtags } = extractBeaconMarkdown(body);
+  const counts = { mentions: mentions.length, hashtags: hashtags.length };
   let problem: string | null = null;
   if (remaining < 0) {
     const over = -remaining;
