@@ -58,7 +58,7 @@ If the database can't be restored, or the previous version isn't healthy either,
 
 The old version was stopped before the dump, so nothing was written between dump and restore, and **the rollback loses no data**. On success, the images are retagged `current` and `previous`, and old images are pruned (the newest 5 version tags are kept, plus the running and previous ones). Once the new version is healthy, a failure in that bookkeeping (a full disk, say) is only a warning.
 
-If `beaconctl` itself stops partway, through an unexpected error or because `.env` can't be written, it doesn't leave Beacon down: before exiting it starts the previous version again, restoring the dump first if the new version had already started, and records the outcome in `deploy.log`. Before stopping the running version it also makes sure that version's image is still tagged, so the rollback can start it.
+If `beaconctl` itself stops partway through an error (an unexpected failure, a full disk, `.env` that can't be written) or a signal it doesn't ignore, it doesn't leave Beacon down: before exiting it starts the previous version again, restoring the dump first if the new version had already started, and records the outcome in `deploy.log`. That covers errors, not `kill -9` or a power cut, which end it on the spot: then `deploy.log` has no line for that deploy, `RESTORING` stops deploys if a restore was cut short, and the empty-database check stops a deploy onto a database whose data is gone (see [When Beacon needs a person](#when-beacon-needs-a-person)). Before stopping the running version it also makes sure that version's image is still tagged, so the rollback can start it.
 
 Deploying the version that's already running and healthy does nothing. A push deploy runs `beaconctl` on the NAS under `nohup`, so a dropped connection or an interrupted script doesn't stop it halfway. `beaconctl` itself ignores hang-ups and Ctrl-C while it deploys.
 
@@ -134,6 +134,7 @@ Some failures can't be fixed by an automatic rollback. `beaconctl` then exits wi
 | What happened | State it leaves | What to do |
 |---|---|---|
 | A deploy failed and its dump couldn't be restored | Beacon's container is removed, not just stopped, so a reboot (`restart: always`) can't start it on an empty database. `.env` names the version that matches the dump. | Fix the cause (`beaconctl logs postgres`), then `beaconctl restore <the dump it names> --yes` |
+| A deploy was cancelled before the new version started (the backup failed, `.env` couldn't be written, `beaconctl` stopped), and the previous version didn't start again | Nothing runs; the database wasn't changed | `beaconctl logs beacon`, then `beaconctl compose up -d beacon` |
 | A deploy failed, the dump was restored, but the previous version isn't healthy either | The previous version is left running, in case it recovers by itself | `beaconctl status`, `beaconctl logs beacon` |
 | `beaconctl restore` couldn't load the dump | Beacon's container is removed | `beaconctl restore <the safety dump it names> --yes` |
 | `beaconctl restore` loaded the dump, but the running version isn't healthy with it | The version is left running | Deploy the version the dump came from, or restore the safety dump |

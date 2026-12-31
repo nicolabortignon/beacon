@@ -24,7 +24,8 @@
 #   previous version and check it. Nothing writes between the dump and the restore (the old
 #   version is already stopped), so the rollback loses no data. If beaconctl itself stops
 #   partway (an error, a full disk), an EXIT trap puts the previous version back the same way
-#   before it exits, and records it in deploy.log.
+#   before it exits, and records it in deploy.log. (Not after kill -9 or a power cut: RESTORING
+#   and the empty database check below cover those.)
 #
 # Environment:
 #   DOCKER          Docker command, e.g. "sudo -n docker" (default: docker)
