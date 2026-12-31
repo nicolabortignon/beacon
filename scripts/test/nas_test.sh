@@ -421,6 +421,17 @@ export BEACONCTL_FOREGROUND=1
 if ctl rollback; then pass; else fail "BEACONCTL_FOREGROUND=1 runs it here"; show_output; fi
 assert_fails "...not in the background" grep -q "Running in the background" "$OUT"
 unset BEACONCTL_FOREGROUND
+# Run as root (sudo, or the updater's container), beaconctl hands what it creates to the stack
+# directory's owner, so the NAS user can still read and replace it: the logs too.
+mkdir -p "$TMP/as-root"
+printf '%s\n' '#!/bin/sh' 'if [ "$1" = -u ]; then echo 0; else exec /usr/bin/id "$@"; fi' > "$TMP/as-root/id"
+printf '%s\n' '#!/bin/sh' 'if [ "$1" = -c ]; then echo 4242:4242; else exec /usr/bin/stat "$@"; fi' > "$TMP/as-root/stat"
+printf '%s\n' '#!/bin/sh' "echo \"\$*\" >> '$TMP/chowns'" > "$TMP/as-root/chown"
+chmod +x "$TMP/as-root/id" "$TMP/as-root/stat" "$TMP/as-root/chown"
+: > "$TMP/chowns"
+if PATH="$TMP/as-root:$PATH" ctl rollback; then pass; else fail "a rollback run as root works"; show_output; fi
+log="$(ls -1t "$STACK/logs" | grep '^rollback-' | head -n 1)"
+assert_ok "...and hands its log to the stack directory's owner" grep -qF "4242:4242 $STACK/logs $STACK/logs/$log" "$TMP/chowns"
 
 section "beaconctl: .env with a key written twice"
 new_stack

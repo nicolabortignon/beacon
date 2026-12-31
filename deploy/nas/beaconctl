@@ -228,6 +228,7 @@ run_detached() {
   { mkdir -p "$LOG_DIR" && chmod 700 "$LOG_DIR"; } || die "Can't create $LOG_DIR"
   logfile="$LOG_DIR/$cmd-$(date -u +%Y%m%dT%H%M%SZ)-$$.log"
   { : > "$logfile" && chmod 600 "$logfile"; } || die "Can't create $logfile"
+  fix_owner "$LOG_DIR" "$logfile"
   BEACONCTL_FOREGROUND=1 nohup "$STACK_DIR/$(basename "${BASH_SOURCE[0]}")" "$@" > "$logfile" 2>&1 < /dev/null &
   pid=$!
   log "Running in the background (pid $pid), so neither Ctrl-C nor a dropped connection stops it halfway; output also in ${logfile#"$STACK_DIR"/}"
