@@ -292,6 +292,45 @@ async fn repeating_an_idempotency_key_returns_the_original_post(db: PgPool) {
 
 #[sqlx::test(migrator = "beacon_server::db::MIGRATOR")]
 #[cfg_attr(not(db_tests), ignore = "needs Postgres: set DATABASE_URL")]
+async fn a_replay_matches_the_body_its_post_was_first_written_with(db: PgPool) {
+    let app = TestApp::new(db);
+    let _owner = app.organisation().await;
+    let ada = app.person("Ada", "member").await;
+    let group = app.group(&ada, "Engines", "open").await;
+    let replay = |body: &str| with_key(posting(&ada, &group, body), "compose-1");
+
+    let (status, created) = answer(app.send(replay("Original")).await).await;
+    assert_eq!(status, StatusCode::CREATED);
+    let (status, before_edits) = answer(app.send(replay("Original")).await).await;
+    assert_eq!(
+        (status, &before_edits["id"]),
+        (StatusCode::OK, &created["id"])
+    );
+    for edit in ["Edited", "Edited again"] {
+        let call = ada.patch(&post_uri(&created, ""), json!({"body": edit}));
+        assert_eq!(app.send(call).await.status(), StatusCode::OK);
+
+        let (status, replayed) = answer(app.send(replay(" Original\r\n")).await).await;
+        assert_eq!(status, StatusCode::OK, "after editing to {edit:?}");
+        assert_eq!(replayed["id"], created["id"]);
+        assert_eq!(replayed["body"], edit, "the post as it is now");
+        let (status, problem) = answer(app.send(replay(edit)).await).await;
+        assert_eq!(
+            (status, &problem["errors"][0]["field"]),
+            (StatusCode::UNPROCESSABLE_ENTITY, &json!("Idempotency-Key")),
+            "the key wrote {:?}, not {edit:?}",
+            "Original"
+        );
+    }
+    let count: i64 = sqlx::query_scalar("select count(*) from posts")
+        .fetch_one(&app.db)
+        .await
+        .unwrap();
+    assert_eq!(count, 1);
+}
+
+#[sqlx::test(migrator = "beacon_server::db::MIGRATOR")]
+#[cfg_attr(not(db_tests), ignore = "needs Postgres: set DATABASE_URL")]
 async fn mentions_and_hashtags_are_stored_and_follow_edits(db: PgPool) {
     let app = TestApp::new(db);
     let _owner = app.organisation().await;

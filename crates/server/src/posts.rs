@@ -402,8 +402,9 @@ async fn count_hashtags(
 /// What a person already posted with an `Idempotency-Key`.
 enum Earlier {
     Nothing,
-    /// The same post, to the same group with the same body (once line endings and the
-    /// surrounding whitespace are normalised), as `GET /posts/{id}` answers it.
+    /// The same post: to the same group, with the body it was first written with (once line
+    /// endings and the surrounding whitespace are normalised), however it has been edited since.
+    /// As `GET /posts/{id}` answers it now.
     Same(Box<Post>),
     /// A different post: the key was reused by mistake.
     Different,
@@ -427,7 +428,15 @@ async fn posted_with(
     let Some(row) = row else {
         return Ok(Earlier::Nothing);
     };
-    if row.group_id != group || row.body != normalise_body(body) {
+    // What it said before its first edit, if it has been edited.
+    let first_body: Option<String> = sqlx::query_scalar(
+        "select body from post_revisions where post_id = $1 order by id limit 1",
+    )
+    .bind(row.id)
+    .fetch_optional(&auth.db)
+    .await?;
+    let first_body = first_body.as_deref().unwrap_or(&row.body);
+    if row.group_id != group || first_body != normalise_body(body) {
         return Ok(Earlier::Different);
     }
     row.readable_by(&auth.user)?;
@@ -445,8 +454,9 @@ fn reused_key() -> ApiError {
 ///
 /// Posts to a group, for members (or only admins and moderators, when posting is limited to
 /// them). Never in an archived group (`group_archived`). With an `Idempotency-Key`, repeating
-/// the request (same group, same body) returns the original post with `200` instead of posting
-/// again; reusing the key for a different post is `validation_failed` on `Idempotency-Key`.
+/// the request (same group, and the body the post was first written with, even after edits)
+/// returns that post with `200` instead of posting again; reusing the key for a different post
+/// is `validation_failed` on `Idempotency-Key`.
 /// Creating posts and groups shares one limit: 20 a minute per person.
 #[utoipa::path(
     post,
@@ -461,7 +471,7 @@ fn reused_key() -> ApiError {
     request_body = PostBodyRequest,
     responses(
         (status = 201, description = "Posted.", body = Post),
-        (status = 200, description = "Already posted with this `Idempotency-Key` (same group and body): the original post.", body = Post),
+        (status = 200, description = "Already posted with this `Idempotency-Key` (same group, same first body): that post as it is now.", body = Post),
         (status = 401, description = "`unauthorized`.", body = Problem, content_type = "application/problem+json"),
         (status = 403, description = "`forbidden`: may not post in this group.", body = Problem, content_type = "application/problem+json"),
         (status = 404, description = "`not_found`.", body = Problem, content_type = "application/problem+json"),

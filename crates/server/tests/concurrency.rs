@@ -229,3 +229,46 @@ async fn outsiders_get_their_404_without_waiting_for_a_secret_groups_locks(db: P
     }
     drop((held_group, held_post));
 }
+
+#[sqlx::test(migrator = "beacon_server::db::MIGRATOR")]
+#[cfg_attr(not(db_tests), ignore = "needs Postgres: set DATABASE_URL")]
+async fn a_replay_that_waited_for_its_original_matches_it_even_once_edited(db: PgPool) {
+    let app = TestApp::new(db);
+    let _owner = app.organisation().await;
+    let ada = app.person("Ada", "member").await;
+    let group = app.group(&ada, "Engines", "open").await;
+
+    // The original, already edited, not yet committed: the replay finds nothing at first and
+    // then waits at its insert for this transaction's key.
+    let mut original = app.db.begin().await.unwrap();
+    let post: uuid::Uuid = sqlx::query_scalar(
+        "insert into posts (group_id, author_id, body, idempotency_key, edited_at) \
+         values ($1, $2, 'Edited', 'compose-1', now()) returning id",
+    )
+    .bind(id_of(&group))
+    .bind(ada.id)
+    .fetch_one(&mut *original)
+    .await
+    .unwrap();
+    sqlx::query(
+        "insert into post_revisions (post_id, body, edited_by) values ($1, 'Original', $2)",
+    )
+    .bind(post)
+    .bind(ada.id)
+    .execute(&mut *original)
+    .await
+    .unwrap();
+    let replay = send_in_background(
+        &app,
+        ada.post(&group_uri(&group, "/posts"))
+            .json(json!({"body": "Original"}))
+            .header(HeaderName::from_static("idempotency-key"), "compose-1"),
+    );
+    until_waiting_for_locks(&app, 1).await;
+    original.commit().await.unwrap();
+
+    let (status, replayed) = replay.await.unwrap();
+    assert_eq!(status, StatusCode::OK, "{replayed}");
+    assert_eq!(replayed["id"], json!(post));
+    assert_eq!(replayed["body"], "Edited");
+}
