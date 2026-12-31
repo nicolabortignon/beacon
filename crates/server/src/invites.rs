@@ -16,10 +16,10 @@ use utoipa::ToSchema;
 use uuid::Uuid;
 
 use crate::audit::{self, Action};
-use crate::auth::password;
-use crate::auth::rate_limit::Limit;
+use crate::auth::rate_limit::{self, Limit};
 use crate::auth::session::{self, AuthResponse, AuthSession, ClientKind};
 use crate::auth::token::{self, Token, TokenHash};
+use crate::auth::{Secret, password};
 use crate::http::{ApiError, ApiJson, Db, FieldError, Problem, RequestMeta};
 use crate::users::{self, CreateUserError, NewLocalUser, OrgRole, UserSummary};
 use crate::{AppState, policy, validate};
@@ -124,7 +124,7 @@ macro_rules! select_invites {
 
 /// Invite someone.
 #[derive(Debug, Deserialize, ToSchema)]
-#[serde(rename_all = "camelCase")]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct CreateInviteRequest {
     #[schema(example = "grace@example.com")]
     pub email: String,
@@ -163,13 +163,13 @@ pub struct InvitePreview {
 
 /// Accept an invite by creating the account.
 #[derive(Debug, Deserialize, ToSchema)]
-#[serde(rename_all = "camelCase")]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct AcceptInviteRequest {
     #[schema(example = "Grace Hopper")]
     pub display_name: String,
     /// At least 12 characters, not the email address, not a common password.
-    #[schema(format = Password)]
-    pub password: String,
+    #[schema(value_type = String, format = Password)]
+    pub password: Secret,
     pub client: ClientKind,
 }
 
@@ -228,7 +228,7 @@ pub(crate) async fn create(
         }
         Some(_) => {
             return Err(ApiError::EmailTaken(
-                "A deactivated account uses this email address. Reactivate it instead of inviting.",
+                "A deactivated account uses this email address, so it can't be invited again.",
             ));
         }
         None => {}
@@ -326,7 +326,8 @@ pub(crate) async fn list(auth: AuthSession) -> Result<Json<InviteList>, ApiError
 
 /// Revoke an invite
 ///
-/// Stops a pending invite's link from working. For owners and admins.
+/// Stops a pending invite's link from working. Owners revoke any invite, admins invites for
+/// members.
 #[utoipa::path(
     delete,
     path = "/v1/invites/{id}",
@@ -337,7 +338,7 @@ pub(crate) async fn list(auth: AuthSession) -> Result<Json<InviteList>, ApiError
     responses(
         (status = 204, description = "Revoked."),
         (status = 401, description = "`unauthorized`.", body = Problem, content_type = "application/problem+json"),
-        (status = 403, description = "`forbidden`: not an owner or admin.", body = Problem, content_type = "application/problem+json"),
+        (status = 403, description = "`forbidden`: not an owner or admin, or an admin revoking an admin invite.", body = Problem, content_type = "application/problem+json"),
         (status = 404, description = "`not_found`: no such pending invite.", body = Problem, content_type = "application/problem+json"),
     ),
 )]
@@ -352,17 +353,27 @@ pub(crate) async fn revoke(
     }
     let id: Uuid = id.parse().map_err(|_| ApiError::NotFound)?;
     let mut tx = auth.db.begin().await?;
-    let revoked: Option<(String, String)> = sqlx::query_as(
-        "update invites set revoked_at = now() \
+    let pending: Option<(String, String)> = sqlx::query_as(
+        "select email::text, org_role from invites \
          where id = $1 and accepted_at is null and revoked_at is null and expires_at > now() \
-         returning email::text, org_role",
+         for update",
     )
     .bind(id)
     .fetch_optional(&mut *tx)
     .await?;
-    let Some((email, role)) = revoked else {
+    let Some((email, role)) = pending else {
         return Err(ApiError::NotFound);
     };
+    let invite_role = InviteRole::try_from(role.clone()).map_err(anyhow::Error::msg)?;
+    if !policy::can_revoke_invite(auth.user.org_role, invite_role) {
+        return Err(ApiError::Forbidden(
+            "Only owners can revoke invites for admins.",
+        ));
+    }
+    sqlx::query("update invites set revoked_at = now() where id = $1")
+        .bind(id)
+        .execute(&mut *tx)
+        .await?;
     audit::record(
         &mut tx,
         audit::Entry {
@@ -388,24 +399,29 @@ struct OpenInvite {
     accepted: bool,
     revoked: bool,
     expired: bool,
+    inviter_active: bool,
 }
 
-/// The invite a link's token belongs to, if it can still be used.
+/// The invite a link's token belongs to, if it can still be used. An invite carries its
+/// inviter's authority, so it dies with their account.
 async fn usable_invite(db: &PgPool, hash: Option<TokenHash>) -> Result<OpenInvite, ApiError> {
     let Some(hash) = hash else {
         return Err(ApiError::InviteInvalid);
     };
     let invite = sqlx::query_as::<_, OpenInvite>(
-        "select id, email::text as email, org_role, accepted_at is not null as accepted, \
-                revoked_at is not null as revoked, expires_at <= now() as expired \
-         from invites where token_hash = $1",
+        "select i.id, i.email::text as email, i.org_role, i.accepted_at is not null as accepted, \
+                i.revoked_at is not null as revoked, i.expires_at <= now() as expired, \
+                b.status = 'active' as inviter_active \
+         from invites i join users b on b.id = i.invited_by where i.token_hash = $1",
     )
     .bind(&hash[..])
     .fetch_optional(db)
     .await?;
     match invite {
         None => Err(ApiError::InviteInvalid),
-        Some(invite) if invite.accepted || invite.revoked => Err(ApiError::InviteInvalid),
+        Some(invite) if invite.accepted || invite.revoked || !invite.inviter_active => {
+            Err(ApiError::InviteInvalid)
+        }
         Some(invite) if invite.expired => Err(ApiError::InviteExpired),
         Some(invite) => Ok(invite),
     }
@@ -470,23 +486,41 @@ pub(crate) async fn accept(
     ApiJson(request): ApiJson<AcceptInviteRequest>,
 ) -> Result<Response, ApiError> {
     let hash = token::hash_token(&token);
-    let mut keys: Vec<String> = meta.ip.map(|ip| format!("ip:{ip}")).into_iter().collect();
+    let mut attempts: Vec<(Limit, String)> = meta
+        .ip
+        .map(|ip| (Limit::InviteAccept, rate_limit::ip_key(ip)))
+        .into_iter()
+        .collect();
     if let Some(hash) = hash {
-        keys.push(format!("invite:{}", hex(&hash[..8])));
+        attempts.push((Limit::InviteAccept, format!("invite:{}", hex(&hash[..8]))));
     }
-    state.rate_limiter().check(Limit::InviteAccept, &keys)?;
+    state.rate_limiter().check(&attempts)?;
 
     let invite = usable_invite(&db, hash).await?;
-    let display_name = validate::required_line(&request.display_name, validate::MAX_LINE)
-        .map_err(|message| ApiError::Validation(vec![FieldError::new("displayName", message)]))?;
-    password::check_rules(&request.password, &invite.email)
-        .map_err(|message| ApiError::WeakPassword(FieldError::new("password", message)))?;
-    let password_hash = state.passwords().hash(request.password).await?;
+    let display_name = validate::required_line(&request.display_name, validate::MAX_LINE);
+    let weak = password::check_rules(request.password.expose(), &invite.email)
+        .err()
+        .map(|message| FieldError::new("password", message));
+    let name_error = display_name
+        .as_ref()
+        .err()
+        .map(|message| FieldError::new("displayName", message.clone()));
+    if let Some(problem) = ApiError::form(name_error.into_iter().collect(), weak) {
+        return Err(problem);
+    }
+    let Ok(display_name) = display_name else {
+        return Err(anyhow::anyhow!("the display name was invalid without an error").into());
+    };
+    let password_hash = state
+        .passwords()
+        .hash(request.password.into_inner())
+        .await?;
 
     let mut tx = db.begin().await?;
     let still_open: bool = sqlx::query_scalar(
-        "select accepted_at is null and revoked_at is null and expires_at > now() \
-         from invites where id = $1 for update",
+        "select i.accepted_at is null and i.revoked_at is null and i.expires_at > now() \
+                and b.status = 'active' \
+         from invites i join users b on b.id = i.invited_by where i.id = $1 for update of i",
     )
     .bind(invite.id)
     .fetch_one(&mut *tx)
@@ -540,4 +574,22 @@ pub(crate) async fn accept(
 
 fn hex(bytes: &[u8]) -> String {
     bytes.iter().map(|byte| format!("{byte:02x}")).collect()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn debug_output_hides_the_password() {
+        let request: AcceptInviteRequest = serde_json::from_value(json!({
+            "displayName": "Grace Hopper", "password": "correct horse battery", "client": "mobile",
+        }))
+        .unwrap();
+
+        let debug = format!("{request:?}");
+
+        assert!(!debug.contains("correct horse"), "{debug}");
+        assert!(debug.contains("Grace Hopper"), "{debug}");
+    }
 }

@@ -7,6 +7,7 @@ use std::net::SocketAddr;
 use anyhow::Context;
 use tokio::net::TcpListener;
 
+use crate::auth::{password, session};
 use crate::config::Config;
 use crate::{AppState, VERSION, app, db, setup};
 
@@ -14,7 +15,8 @@ use crate::{AppState, VERSION, app, db, setup};
 /// HTTP, then lets in-flight requests finish before returning.
 pub async fn run(config: Config) -> anyhow::Result<()> {
     let state = AppState::new(config.git_sha.clone(), config.web_dir.clone())
-        .with_public_url(config.public_url.clone());
+        .with_public_url(config.public_url.clone())
+        .with_trusted_proxies(config.trusted_proxies.clone());
     let index = state.web_dir().join("index.html");
     if !index.is_file() {
         tracing::warn!(
@@ -31,6 +33,8 @@ pub async fn run(config: Config) -> anyhow::Result<()> {
                 db::connect_loop(state.clone(), options).await;
                 if let Some(pool) = state.db() {
                     setup::announce_setup_token(pool).await;
+                    // Runs until shutdown aborts this task.
+                    session::prune_periodically(pool.clone()).await;
                 }
             }))
         }
@@ -41,6 +45,11 @@ pub async fn run(config: Config) -> anyhow::Result<()> {
             None
         }
     };
+
+    // Ready before the first sign-in, so unknown emails take as long as known ones from the start.
+    tokio::task::spawn_blocking(password::warm_up)
+        .await
+        .context("can't prepare password hashing")?;
 
     let listener = TcpListener::bind(config.bind)
         .await

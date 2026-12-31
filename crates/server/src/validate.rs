@@ -10,13 +10,34 @@ pub const MAX_PRONOUNS: usize = 40;
 
 const INVALID_EMAIL: &str = "Enter a valid email address, such as name@example.com.";
 
-/// A required single line of text, such as a name: trimmed, 1 to `max` characters, without
-/// control characters.
+/// A required name (a person's or the organisation's): trimmed, 1 to `max` characters, without
+/// control characters, and without invisible or text-direction formatting characters, which
+/// could make one name look like another's.
 pub fn required_line(value: &str, max: usize) -> Result<String, String> {
-    match optional_line(value, max)? {
-        Some(line) => Ok(line),
-        None => Err("This can't be empty.".to_owned()),
+    if value.chars().any(is_invisible_formatting) {
+        return Err("Remove invisible formatting characters.".to_owned());
     }
+    match optional_line(value, max)? {
+        // Joiners alone draw nothing: such a name is as good as empty.
+        Some(line) if !line.chars().all(|c| is_joiner(c) || c.is_whitespace()) => Ok(line),
+        _ => Err("This can't be empty.".to_owned()),
+    }
+}
+
+/// The zero-width space (U+200B), left-to-right and right-to-left marks (U+200E, U+200F),
+/// bidirectional embeddings and overrides (U+202A–U+202E), bidirectional isolates
+/// (U+2066–U+2069) and the byte order mark (U+FEFF). The zero-width non-joiner and joiner
+/// (U+200C, U+200D) aren't among them: Persian and Indic names and emoji sequences need them.
+fn is_invisible_formatting(c: char) -> bool {
+    matches!(
+        c,
+        '\u{200B}' | '\u{200E}' | '\u{200F}' | '\u{202A}'..='\u{202E}' | '\u{2066}'..='\u{2069}' | '\u{FEFF}'
+    )
+}
+
+/// The zero-width non-joiner (U+200C) and joiner (U+200D).
+fn is_joiner(c: char) -> bool {
+    matches!(c, '\u{200C}' | '\u{200D}')
 }
 
 /// An optional single line of text: trimmed; empty means none.
@@ -109,6 +130,47 @@ mod tests {
             Err("Use at most 100 characters.".to_owned())
         );
         assert!(required_line(&"é".repeat(100), MAX_LINE).is_ok());
+    }
+
+    #[test]
+    fn names_reject_invisible_and_direction_formatting() {
+        for c in [
+            '\u{200B}', '\u{200E}', '\u{200F}', '\u{202A}', '\u{202E}', '\u{2066}', '\u{2069}',
+            '\u{FEFF}',
+        ] {
+            let name = format!("Ada{c}Lovelace");
+            assert_eq!(
+                required_line(&name, MAX_LINE),
+                Err("Remove invisible formatting characters.".to_owned()),
+                "U+{:04X}",
+                u32::from(c)
+            );
+        }
+        for name in ["Zoë Ångström", "李小龍", "محمد", "Ada Lovelace-King"] {
+            assert!(required_line(name, MAX_LINE).is_ok(), "{name}");
+        }
+    }
+
+    #[test]
+    fn names_keep_the_joiners_real_names_need() {
+        // Persian writes compound names with a zero-width non-joiner (U+200C); emoji sequences
+        // such as a family are joined with zero-width joiners (U+200D).
+        let persian = "علی\u{200C}رضا محمدی";
+        let family = "Ada \u{1F468}\u{200D}\u{1F469}\u{200D}\u{1F467}";
+
+        assert_eq!(required_line(persian, MAX_LINE), Ok(persian.to_owned()));
+        assert_eq!(required_line(family, MAX_LINE), Ok(family.to_owned()));
+    }
+
+    #[test]
+    fn names_made_only_of_joiners_are_empty() {
+        for name in ["\u{200C}", "\u{200D}\u{200C}", " \u{200D} \u{200D} "] {
+            assert_eq!(
+                required_line(name, MAX_LINE),
+                Err("This can't be empty.".to_owned()),
+                "{name:?}"
+            );
+        }
     }
 
     #[test]

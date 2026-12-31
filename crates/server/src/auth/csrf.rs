@@ -2,7 +2,8 @@
 //!
 //! - An unsafe request (POST, PUT, PATCH, DELETE) that carries an `Origin` header must come from
 //!   Beacon's own origin, unless it authenticates with a bearer token, which browsers never add
-//!   by themselves. Middleware on every API route ([`check_origin`]).
+//!   by themselves (other `Authorization` schemes get no exemption). Middleware on every API
+//!   route ([`check_origin`]).
 //! - An unsafe request authenticated by the session cookie must also send
 //!   `X-Beacon-Client: web`. A cross-site form can't set headers, and a cross-site script can't
 //!   send one without a CORS preflight, which Beacon never grants ([`require_web_client`], called
@@ -29,7 +30,7 @@ pub(crate) async fn check_origin(
 ) -> Response {
     let headers = request.headers();
     if is_unsafe(request.method())
-        && !headers.contains_key(header::AUTHORIZATION)
+        && !has_bearer_token(headers)
         && let Some(origin) = headers.get(header::ORIGIN)
     {
         let host = request_host(headers, request.uri());
@@ -67,6 +68,14 @@ pub(crate) fn require_web_client(method: &Method, headers: &HeaderMap) -> Result
 
 fn is_unsafe(method: &Method) -> bool {
     !method.is_safe()
+}
+
+/// Whether the request authenticates with `Authorization: Bearer …`.
+fn has_bearer_token(headers: &HeaderMap) -> bool {
+    headers
+        .get(header::AUTHORIZATION)
+        .and_then(|value| value.as_bytes().get(..7))
+        .is_some_and(|scheme| scheme.eq_ignore_ascii_case(b"bearer "))
 }
 
 /// The host the client asked for: the `Host` header, or the authority of an HTTP/2 request.
@@ -225,6 +234,24 @@ mod tests {
             headers.insert(*name, HeaderValue::from_str(value).unwrap());
         }
         headers
+    }
+
+    #[test]
+    fn only_bearer_credentials_are_recognised() {
+        assert!(has_bearer_token(&headers(&[(
+            "authorization",
+            "Bearer abc"
+        )])));
+        assert!(has_bearer_token(&headers(&[(
+            "authorization",
+            "bearer abc"
+        )])));
+        assert!(!has_bearer_token(&headers(&[(
+            "authorization",
+            "Basic YTpi"
+        )])));
+        assert!(!has_bearer_token(&headers(&[("authorization", "Bearer")])));
+        assert!(!has_bearer_token(&HeaderMap::new()));
     }
 
     #[test]

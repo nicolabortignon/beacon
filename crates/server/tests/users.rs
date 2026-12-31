@@ -158,6 +158,7 @@ async fn profile_updates_are_validated(db: PgPool) {
     let cases = [
         (json!({"displayName": ""}), "displayName"),
         (json!({"displayName": null}), "displayName"),
+        (json!({"displayName": "Olive\u{202E}renwO"}), "displayName"),
         (json!({"jobTitle": "x".repeat(101)}), "jobTitle"),
         (json!({"location": "two\nlines"}), "location"),
         (json!({"pronouns": "x".repeat(41)}), "pronouns"),
@@ -336,6 +337,7 @@ async fn directory_parameters_are_validated(db: PgPool) {
             "cursor",
         ),
         (format!("/api/v1/users?q={long_query}"), "q"),
+        ("/api/v1/users?q=ada&q=alan".to_owned(), "q"),
     ];
     for (uri, field) in cases {
         let response = app.send(Call::get(&uri).bearer(&owner.token)).await;

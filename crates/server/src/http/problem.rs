@@ -206,6 +206,19 @@ impl ApiError {
         Self::Validation(vec![FieldError::new(field, message)])
     }
 
+    /// Everything wrong with a form that sets a password, in one answer: `weak_password` when
+    /// the password is the only problem, otherwise `validation_failed` listing every field,
+    /// the password included. `None` when nothing is wrong.
+    pub fn form(mut errors: Vec<FieldError>, password: Option<FieldError>) -> Option<Self> {
+        match password {
+            Some(password) if errors.is_empty() => Some(Self::WeakPassword(password)),
+            password => {
+                errors.extend(password);
+                (!errors.is_empty()).then_some(Self::Validation(errors))
+            }
+        }
+    }
+
     /// The problem this error answers with.
     pub fn problem(&self) -> Problem {
         use ErrorCode as C;
@@ -337,6 +350,29 @@ mod tests {
             body["errors"],
             serde_json::json!([{"field": "owner.email", "message": "Enter a valid email address."}])
         );
+    }
+
+    #[test]
+    fn a_weak_password_alone_is_weak_password_otherwise_everything_is_listed() {
+        let password = || Some(FieldError::new("password", "Use at least 12 characters."));
+        let name = || vec![FieldError::new("displayName", "This can't be empty.")];
+
+        assert!(ApiError::form(Vec::new(), None).is_none());
+        assert!(matches!(
+            ApiError::form(Vec::new(), password()),
+            Some(ApiError::WeakPassword(_))
+        ));
+        match ApiError::form(name(), password()) {
+            Some(ApiError::Validation(errors)) => {
+                let fields: Vec<&str> = errors.iter().map(|error| error.field.as_str()).collect();
+                assert_eq!(fields, ["displayName", "password"]);
+            }
+            other => panic!("expected validation_failed, got {other:?}"),
+        }
+        assert!(matches!(
+            ApiError::form(name(), None),
+            Some(ApiError::Validation(_))
+        ));
     }
 
     #[tokio::test]

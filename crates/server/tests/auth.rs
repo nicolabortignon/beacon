@@ -232,6 +232,13 @@ async fn unsafe_requests_from_other_sites_are_refused(db: PgPool) {
                 .header(header::ORIGIN, "https://evil.example"),
         )
         .await;
+    let other_credentials_from_elsewhere = app
+        .send(
+            login("owner@example.com", PASSWORD, "web")
+                .header(header::AUTHORIZATION, "Basic b3duZXI6c2VjcmV0")
+                .header(header::ORIGIN, "https://evil.example"),
+        )
+        .await;
     let same_site = app
         .send(
             Call::post("/api/v1/auth/logout")
@@ -247,6 +254,11 @@ async fn unsafe_requests_from_other_sites_are_refused(db: PgPool) {
     assert_eq!(
         problem_code(cross_site_login).await,
         (StatusCode::FORBIDDEN, json!("forbidden"))
+    );
+    assert_eq!(
+        problem_code(other_credentials_from_elsewhere).await,
+        (StatusCode::FORBIDDEN, json!("forbidden")),
+        "only bearer tokens are exempt"
     );
     assert_eq!(bearer_from_anywhere.status(), StatusCode::OK);
     assert_eq!(same_site.status(), StatusCode::NO_CONTENT);
@@ -354,83 +366,214 @@ async fn using_a_session_slides_its_expiry_at_most_once_a_minute(db: PgPool) {
     assert_eq!(session["ip"], common::accounts::CLIENT_IP);
 }
 
-#[sqlx::test(migrator = "beacon_server::db::MIGRATOR")]
-#[cfg_attr(not(db_tests), ignore = "needs Postgres: set DATABASE_URL")]
-async fn cookies_are_secure_behind_https(db: PgPool) {
-    let behind_proxy = TestApp::new(db.clone());
-    behind_proxy.set_up().await;
-    let configured = TestApp::with_state(
-        AppState::for_tests().with_public_url(Some("https://beacon.example.com".parse().unwrap())),
+fn forwarded(call: Call, header_name: &'static str, value: &str) -> Call {
+    call.header(header::HeaderName::from_static(header_name), value)
+}
+
+/// A server that believes the forwarding headers of the reverse proxy at 172.18.0.2.
+fn behind_proxy(db: PgPool) -> TestApp {
+    TestApp::with_state(
+        AppState::for_tests().with_trusted_proxies("172.18.0.2".parse().unwrap()),
         db,
-    );
+    )
+}
 
-    let proxied = behind_proxy
-        .send(
-            login("owner@example.com", PASSWORD, "web")
-                .with_ip("127.0.0.1")
-                .header(
-                    header::HeaderName::from_static("x-forwarded-proto"),
-                    "https",
-                ),
-        )
+async fn session_ip(app: &TestApp, token: &str) -> Value {
+    let session = app
+        .send(Call::get("/api/v1/auth/session").bearer(token))
         .await;
-    let public = configured
-        .send(login("owner@example.com", PASSWORD, "web"))
-        .await;
-
-    for response in [proxied, public] {
-        let cookie = response.headers()[header::SET_COOKIE].to_str().unwrap();
-        assert!(cookie.ends_with("; Secure"), "{cookie}");
-    }
+    body_json(session).await["session"]["ip"].clone()
 }
 
 #[sqlx::test(migrator = "beacon_server::db::MIGRATOR")]
 #[cfg_attr(not(db_tests), ignore = "needs Postgres: set DATABASE_URL")]
-async fn a_local_proxy_reports_the_client_address(db: PgPool) {
-    let app = TestApp::new(db);
+async fn cookies_are_secure_behind_https(db: PgPool) {
+    let proxied = behind_proxy(db.clone());
+    proxied.set_up().await;
+    let configured = TestApp::with_state(
+        AppState::for_tests().with_public_url(Some("https://beacon.example.com".parse().unwrap())),
+        db.clone(),
+    );
+    let unproxied = TestApp::new(db);
+    let https = |ip: &str| {
+        forwarded(
+            login("owner@example.com", PASSWORD, "web"),
+            "x-forwarded-proto",
+            "https",
+        )
+        .with_ip(ip)
+    };
+
+    let from_proxy = proxied.send(https("172.18.0.2")).await;
+    let public = configured
+        .send(login("owner@example.com", PASSWORD, "web"))
+        .await;
+    let claimed = unproxied.send(https("192.168.1.50")).await;
+
+    for response in [from_proxy, public] {
+        let cookie = response.headers()[header::SET_COOKIE].to_str().unwrap();
+        assert!(cookie.ends_with("; Secure"), "{cookie}");
+    }
+    let cookie = claimed.headers()[header::SET_COOKIE].to_str().unwrap();
+    assert!(
+        !cookie.contains("Secure"),
+        "an untrusted peer's claim: {cookie}"
+    );
+}
+
+#[sqlx::test(migrator = "beacon_server::db::MIGRATOR")]
+#[cfg_attr(not(db_tests), ignore = "needs Postgres: set DATABASE_URL")]
+async fn a_trusted_proxy_reports_the_client_address(db: PgPool) {
+    let app = behind_proxy(db);
     app.set_up().await;
 
     let response = app
-        .send(
-            login("owner@example.com", PASSWORD, "mobile")
-                .with_ip("172.18.0.2")
-                .header(
-                    header::HeaderName::from_static("x-forwarded-for"),
-                    "198.51.100.7",
-                ),
-        )
+        .send(forwarded(
+            login("owner@example.com", PASSWORD, "mobile").with_ip("172.18.0.2"),
+            "x-forwarded-for",
+            "8.8.8.8, 198.51.100.7",
+        ))
         .await;
 
     let token = body_json(response).await["token"]
         .as_str()
         .unwrap()
         .to_owned();
-    let session = body_json(
-        app.send(Call::get("/api/v1/auth/session").bearer(&token))
-            .await,
-    )
-    .await;
-    assert_eq!(session["session"]["ip"], "198.51.100.7");
+    assert_eq!(
+        session_ip(&app, &token).await,
+        "198.51.100.7",
+        "the hop the proxy added"
+    );
 }
 
 #[sqlx::test(migrator = "beacon_server::db::MIGRATOR")]
 #[cfg_attr(not(db_tests), ignore = "needs Postgres: set DATABASE_URL")]
-async fn sign_in_attempts_are_limited_per_email(db: PgPool) {
+async fn forged_forwarding_headers_are_ignored(db: PgPool) {
     let app = TestApp::new(db);
     app.set_up().await;
+    let colleague = "192.168.1.50";
     for n in 0..10 {
-        let attempt = login("owner@example.com", "not the password", "web")
-            .with_ip(&format!("198.51.100.{n}"));
+        let attempt = forwarded(
+            login(&format!("person{n}@example.com"), "not the password", "web").with_ip(colleague),
+            "x-forwarded-for",
+            &format!("8.8.8.{n}"),
+        );
         assert_eq!(app.send(attempt).await.status(), StatusCode::UNAUTHORIZED);
     }
 
+    let rotated = forwarded(
+        login("person10@example.com", "not the password", "web").with_ip(colleague),
+        "x-forwarded-for",
+        "8.8.4.4",
+    );
+    let limited = app.send(rotated).await;
+
+    assert_eq!(
+        limited.status(),
+        StatusCode::TOO_MANY_REQUESTS,
+        "still one client"
+    );
+    let signed_in = app
+        .send(forwarded(
+            login("owner@example.com", PASSWORD, "mobile").with_ip("192.168.1.51"),
+            "x-forwarded-for",
+            "8.8.8.8",
+        ))
+        .await;
+    let token = body_json(signed_in).await["token"]
+        .as_str()
+        .unwrap()
+        .to_owned();
+    assert_eq!(
+        session_ip(&app, &token).await,
+        "192.168.1.51",
+        "not the forged address"
+    );
+}
+
+#[sqlx::test(migrator = "beacon_server::db::MIGRATOR")]
+#[cfg_attr(not(db_tests), ignore = "needs Postgres: set DATABASE_URL")]
+async fn guessing_a_colleagues_password_locks_out_only_the_guesser(db: PgPool) {
+    let app = TestApp::new(db);
+    app.set_up().await;
+    let guesser = "198.51.100.66";
+    for _ in 0..10 {
+        let guess = login("owner@example.com", "not the password", "web").with_ip(guesser);
+        assert_eq!(app.send(guess).await.status(), StatusCode::UNAUTHORIZED);
+    }
+
+    let guesser_again = app
+        .send(login("owner@example.com", PASSWORD, "web").with_ip(guesser))
+        .await;
+    let owner = app.send(login("owner@example.com", PASSWORD, "web")).await;
+
+    assert_eq!(guesser_again.status(), StatusCode::TOO_MANY_REQUESTS);
+    assert!(guesser_again.headers().contains_key(header::RETRY_AFTER));
+    assert_eq!(body_json(guesser_again).await["code"], "rate_limited");
+    assert_eq!(
+        owner.status(),
+        StatusCode::OK,
+        "the owner signs in from their own address"
+    );
+}
+
+#[sqlx::test(migrator = "beacon_server::db::MIGRATOR")]
+#[cfg_attr(not(db_tests), ignore = "needs Postgres: set DATABASE_URL")]
+async fn failed_sign_ins_to_one_email_are_capped_across_addresses(db: PgPool) {
+    let app = TestApp::new(db);
+    app.set_up().await;
+    for n in 0..50 {
+        let guess = login("owner@example.com", "not the password", "web")
+            .with_ip(&format!("198.51.100.{}", n / 10));
+        assert_eq!(
+            app.send(guess).await.status(),
+            StatusCode::UNAUTHORIZED,
+            "guess {n}"
+        );
+    }
+
     let limited = app
-        .send(login("owner@example.com", PASSWORD, "web").with_ip("198.51.100.200"))
+        .send(login("owner@example.com", PASSWORD, "web").with_ip("203.0.113.200"))
         .await;
 
     assert_eq!(limited.status(), StatusCode::TOO_MANY_REQUESTS);
-    assert!(limited.headers().contains_key(header::RETRY_AFTER));
-    assert_eq!(body_json(limited).await["code"], "rate_limited");
+    let retry_after: u64 = limited.headers()[header::RETRY_AFTER]
+        .to_str()
+        .unwrap()
+        .parse()
+        .unwrap();
+    assert!((60..=900).contains(&retry_after), "{retry_after}");
+}
+
+#[sqlx::test(migrator = "beacon_server::db::MIGRATOR")]
+#[cfg_attr(not(db_tests), ignore = "needs Postgres: set DATABASE_URL")]
+async fn successful_sign_ins_do_not_count(db: PgPool) {
+    let app = TestApp::new(db);
+    app.set_up().await;
+    for _ in 0..9 {
+        let guess = login("owner@example.com", "not the password", "mobile");
+        assert_eq!(app.send(guess).await.status(), StatusCode::UNAUTHORIZED);
+    }
+
+    for n in 0..15 {
+        let response = app
+            .send(login("owner@example.com", PASSWORD, "mobile"))
+            .await;
+        assert_eq!(response.status(), StatusCode::OK, "sign-in {n}");
+    }
+    let last_guess = app
+        .send(login("owner@example.com", "not the password", "mobile"))
+        .await;
+    let after_ten_failures = app
+        .send(login("owner@example.com", PASSWORD, "mobile"))
+        .await;
+
+    assert_eq!(
+        last_guess.status(),
+        StatusCode::UNAUTHORIZED,
+        "the tenth failure"
+    );
+    assert_eq!(after_ten_failures.status(), StatusCode::TOO_MANY_REQUESTS);
 }
 
 #[sqlx::test(migrator = "beacon_server::db::MIGRATOR")]

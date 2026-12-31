@@ -58,7 +58,8 @@ export interface paths {
          * Sign in
          * @description Signs in with an email address and password. Web clients get the `beacon_session` cookie,
          *     mobile clients a bearer token. A wrong email and a wrong password get the same answer.
-         *     Limited to 10 attempts a minute per IP address and per email.
+         *     Failed attempts are limited: 10 a minute per IP address, 10 a minute per email from one IP
+         *     address, and 50 every 15 minutes per email.
          */
         post: operations["login"];
         delete?: never;
@@ -145,7 +146,8 @@ export interface paths {
         post?: never;
         /**
          * Revoke an invite
-         * @description Stops a pending invite's link from working. For owners and admins.
+         * @description Stops a pending invite's link from working. Owners revoke any invite, admins invites for
+         *     members.
          */
         delete: operations["revokeInvite"];
         options?: never;
@@ -978,7 +980,7 @@ export interface operations {
                     "application/problem+json": components["schemas"]["ApiProblem"];
                 };
             };
-            /** @description `forbidden`: not an owner or admin. */
+            /** @description `forbidden`: not an owner or admin, or an admin revoking an admin invite. */
             403: {
                 headers: {
                     [name: string]: unknown;

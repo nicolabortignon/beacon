@@ -240,6 +240,31 @@ async fn invites_are_validated(db: PgPool) {
 
 #[sqlx::test(migrator = "beacon_server::db::MIGRATOR")]
 #[cfg_attr(not(db_tests), ignore = "needs Postgres: set DATABASE_URL")]
+async fn a_misspelt_field_is_rejected_rather_than_ignored(db: PgPool) {
+    let app = TestApp::new(db);
+    let owner = app.set_up().await;
+
+    let response = app
+        .send(
+            Call::post("/api/v1/invites")
+                .bearer(&owner.token)
+                .json(json!({"email": "grace@example.com", "role": "admin"})),
+        )
+        .await;
+
+    assert_eq!(response.status(), StatusCode::UNPROCESSABLE_ENTITY);
+    let problem = body_json(response).await;
+    assert_eq!(problem["code"], "validation_failed");
+    assert_eq!(problem["errors"][0]["field"], "role");
+    let invites: i64 = sqlx::query_scalar("select count(*) from invites")
+        .fetch_one(&app.db)
+        .await
+        .unwrap();
+    assert_eq!(invites, 0, "no member invite was made by mistake");
+}
+
+#[sqlx::test(migrator = "beacon_server::db::MIGRATOR")]
+#[cfg_attr(not(db_tests), ignore = "needs Postgres: set DATABASE_URL")]
 async fn pending_invites_are_listed_newest_first(db: PgPool) {
     let app = TestApp::new(db);
     let owner = app.set_up().await;
@@ -326,6 +351,86 @@ async fn revoking_an_invite_stops_its_link(db: PgPool) {
         code(accept).await,
         (StatusCode::NOT_FOUND, json!("invite_invalid"))
     );
+}
+
+#[sqlx::test(migrator = "beacon_server::db::MIGRATOR")]
+#[cfg_attr(not(db_tests), ignore = "needs Postgres: set DATABASE_URL")]
+async fn only_owners_revoke_admin_invites(db: PgPool) {
+    let app = TestApp::new(db);
+    let owner = app.set_up().await;
+    app.create_user("admin@example.com", "Ann Admin", "admin")
+        .await;
+    let admin = app.sign_in("admin@example.com").await;
+    let invite_as = async |role: &str, email: &str| {
+        let response = app.send(invite(&owner.token, email, Some(role))).await;
+        let id = body_json(response).await["invite"]["id"]
+            .as_str()
+            .unwrap()
+            .to_owned();
+        format!("/api/v1/invites/{id}")
+    };
+    let admin_invite = invite_as("admin", "a@example.com").await;
+    let member_invite = invite_as("member", "m@example.com").await;
+
+    let by_admin = app
+        .send(Call::delete(&admin_invite).bearer(&admin.token))
+        .await;
+    let member_by_admin = app
+        .send(Call::delete(&member_invite).bearer(&admin.token))
+        .await;
+    let by_owner = app
+        .send(Call::delete(&admin_invite).bearer(&owner.token))
+        .await;
+
+    assert_eq!(
+        code(by_admin).await,
+        (StatusCode::FORBIDDEN, json!("forbidden"))
+    );
+    assert_eq!(member_by_admin.status(), StatusCode::NO_CONTENT);
+    assert_eq!(by_owner.status(), StatusCode::NO_CONTENT);
+    assert_eq!(app.audit("invite.revoked").await.len(), 2);
+}
+
+#[sqlx::test(migrator = "beacon_server::db::MIGRATOR")]
+#[cfg_attr(not(db_tests), ignore = "needs Postgres: set DATABASE_URL")]
+async fn invites_stop_working_once_their_inviter_is_deactivated(db: PgPool) {
+    let app = TestApp::new(db);
+    app.set_up().await;
+    let admin_id = app
+        .create_user("admin@example.com", "Ann Admin", "admin")
+        .await;
+    let admin = app.sign_in("admin@example.com").await;
+    let (_, token) = invited(&app, &admin, "grace@example.com").await;
+    // Without the trigger that revokes their invites, the check on use still applies.
+    sqlx::query("alter table users disable trigger user")
+        .execute(&app.db)
+        .await
+        .unwrap();
+    sqlx::query("update users set status = 'deactivated' where id = $1")
+        .bind(admin_id)
+        .execute(&app.db)
+        .await
+        .unwrap();
+
+    let preview = app
+        .send(Call::get(&format!("/api/v1/invites/{token}/preview")))
+        .await;
+    let accept = app.send(accept_call(&token, "web")).await;
+
+    assert_eq!(
+        code(preview).await,
+        (StatusCode::NOT_FOUND, json!("invite_invalid"))
+    );
+    assert_eq!(
+        code(accept).await,
+        (StatusCode::NOT_FOUND, json!("invite_invalid"))
+    );
+    let accounts: i64 =
+        sqlx::query_scalar("select count(*) from users where email = 'grace@example.com'")
+            .fetch_one(&app.db)
+            .await
+            .unwrap();
+    assert_eq!(accounts, 0);
 }
 
 #[sqlx::test(migrator = "beacon_server::db::MIGRATOR")]
@@ -471,6 +576,10 @@ async fn accepting_checks_the_name_and_password(db: PgPool) {
         assert_eq!(weak["code"], "weak_password");
         assert_eq!(weak["errors"][0]["field"], "password");
     }
+    let both = body_json(app.send(attempt("", "too short")).await).await;
+    assert_eq!(both["code"], "validation_failed", "everything in one round");
+    assert_eq!(both["errors"][0]["field"], "displayName");
+    assert_eq!(both["errors"][1]["field"], "password");
     let preview = app
         .send(Call::get(&format!("/api/v1/invites/{token}/preview")))
         .await;
