@@ -9,7 +9,7 @@ The rules below are copied from the v0.0.3 plan (`docs/plans/2026-12-31-v0.0.3-g
 
 ## Fixture format
 
-An array of `{name, input, ast, mentions, hashtags, plainText, tooDeep?}`:
+An array of `{name, input, ast, mentions, hashtags, plainText, tooDeep?, ambiguousIndentLine?}`:
 
 | Field | Meaning |
 |---|---|
@@ -20,10 +20,11 @@ An array of `{name, input, ast, mentions, hashtags, plainText, tooDeep?}`:
 | `hashtags` | Unique normalised tags, in order of first appearance |
 | `plainText` | What a reader sees |
 | `tooDeep` | Present, and `true`, only when blocks nest too deep (see Nesting). Absent means `false` |
+| `ambiguousIndentLine` | Present only when a line's indentation is ambiguous (see Ambiguous indents): its 1-based number. Absent means `null` |
 
 **Who must match what**
 - **TypeScript** matches every output exactly.
-- **Rust** matches `mentions`, `hashtags` and `tooDeep` exactly. It compares `plainText` after collapsing every run of whitespace to one space (on both sides), so the two CommonMark engines don't fight over where newlines fall around HTML blocks and similar constructs. For a post that's too deep only `tooDeep` is compared: the server rejects it.
+- **Rust** matches `mentions`, `hashtags`, `tooDeep` and `ambiguousIndentLine` exactly. It compares `plainText` after collapsing every run of whitespace to one space (on both sides), so the two CommonMark engines don't fight over where newlines fall around HTML blocks and similar constructs. For a post with an ambiguous indent only `ambiguousIndentLine` is compared, and for a post that's too deep only `tooDeep`: the server rejects both.
 
 ## Rules
 
@@ -81,7 +82,7 @@ type Inline =
   | { type: 'break' };
 ```
 
-**Extraction.** Both languages produce the same four results:
+**Extraction.** Both languages produce the same five results:
 - `mentions`: unique user IDs, in order of first appearance.
 - `hashtags`: unique normalised tags, in order of first appearance.
 - `plainText`: what a reader sees.
@@ -90,6 +91,7 @@ type Inline =
   - The result is trimmed.
   - TypeScript matches the fixtures exactly; Rust matches them once runs of whitespace are collapsed to one space.
 - `tooDeep` (`too_deep` in Rust): whether lists or quotes nest 20 levels deep. The server rejects such a post (see Nesting).
+- `ambiguousIndentLine` (`ambiguous_indent_line` in Rust, an `Option<u32>`): the 1-based number of the first line whose indentation markdown-it may read differently from CommonMark, or `null`. The server rejects such a post (see Ambiguous indents).
 
 ## Details settled here
 
@@ -156,6 +158,18 @@ The plan doesn't spell these out. The fixtures pin each one.
   - So a post whose lists or quotes nest 20 levels deep is too deep. Both implementations report `tooDeep`, even when nothing would be hidden, and the server rejects the post (`validation_failed` on `body`). Composers warn before sending. No real post nests that deep.
   - Neither implementation imitates the cut-off for the other results. `extractBeaconMarkdown` describes what markdown-it shows, and the Rust extractor describes the post as written.
 
+**Ambiguous indents**
+- In CommonMark, indented code can't interrupt a paragraph: a line indented 4 or more columns that follows one continues it, even when the line starts like a list item, quote, fence, heading or break. markdown-it 15.3 gets this wrong in nested blocks, so posts with such lines are rejected.
+  - In a paragraph inside nested quotes, the outer quote marks a lazy line with `state.sCount[nextLine] = -1` (`dist/markdown-it.mjs`, line 1717). The inner quote's checks for an interrupting list, fence, heading or break then see -1, which passes `state.sCount[nextLine] - state.blkIndent >= 4` (line 1809 for lists).
+  - In a paragraph inside a list item, a line less indented than the item's content passes the same check (line 1642 for quotes), measured from the item's content.
+  - markdown-it then ends the paragraph and the blocks around it and shows the line as indented code. What follows can disappear, such as a link definition whose title holds a mention, or nest differently, so a post can be too deep only on the clients: `>> Hello\n    - there\n[r]: https://a.test "@[V](user:…)"`.
+- **TypeScript** reports, as `ambiguousIndentLine`, the line of the first indented code block that starts right after a paragraph or a link definition, with no blank line and no new quote or list item between. CommonMark never allows that (a definition belongs to a paragraph there), so it marks exactly this deviation.
+- **Rust** reports, as `ambiguous_indent_line`, a deliberate superset: the first line that continues a paragraph or heading inside a quote or list item, or that starts one right after a link definition there, with 4 or more columns of whitespace after its quote markers before what starts a list item, quote, fence, ATX heading or thematic break. In a paragraph inside quotes only, the line counts only when it misses at least two of them: when only the innermost misses it, markdown-it reads it correctly.
+  - Rust therefore also flags some lines markdown-it reads correctly, such as `>> Hello\n    > x`, `> - a\n    - b`, `- a\n      - b` and `  1. x\n    3. y`. Such a line shows as text in both engines, which is rarely what the writer meant.
+  - On brute-force families of 1,036,352 such posts, Rust flagged every post TypeScript flagged, and rejected every post where TypeScript hides a mention or hashtag that Rust keeps. Real Markdown (4,657 posts cut from 2,162 README and changelog files) has no such lines.
+- The server rejects a flagged post with `validation_failed` on `body` and the message "Line {n} has extra spaces before a list or quote marker, so it can't be shown reliably. Remove them." Composers should warn with the same message when `ambiguousIndentLine` is set.
+- A list nested four columns in, as in `- a\n    - b`, is not ambiguous: the line starts a list item, not a continuation.
+
 ## How the Rust extractor follows markdown-it
 
 pulldown-cmark can't turn raw HTML off, doesn't linkify, pairs tildes its own way and doesn't close a code fence followed by a tab, so `beacon-content` rewrites a post before its final parse:
@@ -183,7 +197,6 @@ Both engines follow CommonMark, but pulldown-cmark and markdown-it differ on a f
 - **Letters added in Unicode 17**, such as the Beria Erfe and Sidetic scripts. Hashtags follow each runtime's `\p{L}`. Node 26 knows Unicode 17 and the Rust `regex` crate (regex-syntax 0.8.12) Unicode 16, so such a tag is a hashtag only in TypeScript. Other JavaScript engines, such as Hermes, have their own Unicode version.
 - **Input that needs more rounds than the crate allows.** Examples are hundreds of HTML-block lines that each expose the next, or hundreds of URLs that contain backticks or brackets or end in `\`. Later URLs wait for a new round after such a URL, because making it plain text changes how the text after it parses.
 - **A URL backtick kept on a line that starts with three backticks** (see the bare URL rewrite above). It can pair with a backtick on a later line of the paragraph into a code span.
-- **A line indented four or more columns after a paragraph in a nested block** that starts with a list marker or `>`, such as `>>x\n    2) #m` or `  1. x\n    > #m`. CommonMark reads it as a lazy continuation of the paragraph, as pulldown-cmark does. markdown-it's checks for a list or quote that interrupts measure the line's indentation against the inner block (a list item's content column, or -1 for a line an outer quote already took as lazy), so it ends the blocks there and reads the line as indented code. A hashtag or mention on such a line is one only in Rust. Tabs make no difference: random posts of quote and list markers differ this way as often with four spaces as with tabs (342 and 392 of 180,000).
 - **U+0001**, which Rust drops from the text. Posts have no use for it.
 
 In random testing, 115 of 48,245 posts that mix every construct differed: none in mentions, 13 in hashtags and 114 in plain text, almost all through the tilde and bracket cases above. Posts built only from brackets, URLs and mentions differ in mentions too (35 of 150,000), all through the bracket and image cases.
