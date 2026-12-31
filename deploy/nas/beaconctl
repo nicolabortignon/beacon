@@ -333,8 +333,11 @@ start_postgres() {
 
 # dump_complete <file>: pg_dump writes "PostgreSQL database dump complete" at the very end, so
 # its presence proves the dump is whole. Only a few lines (\unrestrict, blank lines) follow it.
+# awk reads to the end: a reader that stops at the first match (grep -q) can leave tail writing
+# into a closed pipe, and with pipefail a whole dump would then look damaged now and then.
 dump_complete() {
-  gzip -dc "$1" 2> /dev/null | tail -n 20 | grep -q 'PostgreSQL database dump complete'
+  gzip -dc "$1" 2> /dev/null | tail -n 20 |
+    awk '/PostgreSQL database dump complete/ { found = 1 } END { exit !found }'
 }
 
 # check_dump <file>: a whole gzip file holding a complete dump. Checked before anything is dropped.

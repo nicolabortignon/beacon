@@ -198,13 +198,25 @@ before="$(dumps)"
 if ctl backup; then pass; else fail "a dump with a few lines after the end marker is complete"; show_output; fi
 assert_eq $((before + 1)) "$(dumps)" "...and is kept"
 rm -f "$FAKE/dump-trailer"
+# BSD tail writes one line at a time; a reader that stops at the first match (grep -q) can leave
+# it writing into a closed pipe, and with pipefail a complete dump then looks damaged. This tail
+# writes slowly, so that always happens.
+mkdir -p "$TMP/slow-tail"
+cat > "$TMP/slow-tail/tail" << 'EOF'
+#!/bin/bash
+/usr/bin/tail "$@" | while IFS= read -r line; do printf '%s\n' "$line"; sleep 0.2; done
+EOF
+chmod +x "$TMP/slow-tail/tail"
+if PATH="$TMP/slow-tail:$PATH" ctl backup; then pass; else fail "the check reads to the end, however tail writes"; show_output; fi
+saved="$(sed -n 's/.*Backup saved: \(.*\) ([^)]*)$/\1/p' "$OUT")"
+assert_ok "...and the dump is kept" test -f "$saved"
 
 section "beaconctl deploy: the previous version's image is kept deployable"
 new_stack
 image 0.0.1-1111111 "$R1"
 image 0.0.2-2222222 "$R2"
 image 0.0.3-3333333 "$R3" never-ready
-ctl deploy beacon-staging:0.0.1-1111111 && ctl deploy beacon-staging:0.0.2-2222222 || fail "set-up deploys"
+ctl deploy beacon-staging:0.0.1-1111111 && ctl deploy beacon-staging:0.0.2-2222222 || { fail "set-up deploys"; show_output; }
 rm -f "$FAKE/tags/beacon-staging=0.0.2-2222222"
 assert_eq 1 "$(rc deploy beacon-staging:0.0.3-3333333)" "a failed deploy whose previous tag was removed exits 1"
 assert_eq "sha256:$R2" "$(running)" "...and starts the previous version from the running container's image"
@@ -235,7 +247,7 @@ new_stack
 image 0.0.1-1111111 "$R1"
 image 0.0.2-2222222 "$R2"
 image 0.0.3-3333333 "$R3" never-ready
-ctl deploy beacon-staging:0.0.1-1111111 && ctl deploy beacon-staging:0.0.2-2222222 || fail "set-up deploys"
+ctl deploy beacon-staging:0.0.1-1111111 && ctl deploy beacon-staging:0.0.2-2222222 || { fail "set-up deploys"; show_output; }
 touch "$FAKE/fail-restore"
 assert_eq 2 "$(rc deploy beacon-staging:0.0.3-3333333)" "a deploy whose rollback can't restore the database exits 2"
 rm -f "$FAKE/fail-restore"
@@ -291,7 +303,7 @@ new_stack
 image 0.0.1-1111111 "$R1"
 image 0.0.2-2222222 "$R2"
 image 0.0.3-3333333 "$R3"
-ctl deploy beacon-staging:0.0.1-1111111 && ctl deploy beacon-staging:0.0.2-2222222 || fail "set-up deploys"
+ctl deploy beacon-staging:0.0.1-1111111 && ctl deploy beacon-staging:0.0.2-2222222 || { fail "set-up deploys"; show_output; }
 touch "$FAKE/fail-stop"  # the container stops, but the command fails (set -e ends beaconctl)
 assert_eq 1 "$(rc deploy beacon-staging:0.0.3-3333333)" "a deploy that dies after stopping the old version exits 1"
 rm -f "$FAKE/fail-stop"
@@ -404,7 +416,7 @@ fi
 section "beaconctl restore: with a full set of dumps"
 new_stack
 image 0.0.1-1111111 "$R1"
-ctl deploy beacon-staging:0.0.1-1111111 || fail "set-up deploy"
+ctl deploy beacon-staging:0.0.1-1111111 || { fail "set-up deploy"; show_output; }
 i=1
 while [ "$i" -le 13 ]; do  # with the deploy's dump: 14, as many as KEEP_BACKUPS keeps
   printf '%s\n' "DB:old$i" '-- PostgreSQL database dump complete' | gzip > "$STACK/backups/beacon-202001$(printf '%02d' "$i")T000000Z-none.sql.gz"
@@ -425,7 +437,7 @@ section "RESTORING: an interrupted restore stops deploys"
 new_stack
 image 0.0.1-1111111 "$R1"
 image 0.0.2-2222222 "$R2"
-ctl deploy beacon-staging:0.0.1-1111111 || fail "set-up deploy"
+ctl deploy beacon-staging:0.0.1-1111111 || { fail "set-up deploy"; show_output; }
 dump="$(ls -1 "$STACK/backups" | grep '\.sql\.gz$' | tail -n 1)"
 touch "$FAKE/kill-during-load"
 ctl restore "backups/$dump" --yes  # beaconctl is killed halfway through the load
@@ -457,7 +469,7 @@ new_stack
 image 0.0.1-1111111 "$R1"
 image 0.0.2-2222222 "$R2"
 image 0.0.3-3333333 "$R3"
-ctl deploy beacon-staging:0.0.1-1111111 && ctl deploy beacon-staging:0.0.2-2222222 || fail "set-up deploys"
+ctl deploy beacon-staging:0.0.1-1111111 && ctl deploy beacon-staging:0.0.2-2222222 || { fail "set-up deploys"; show_output; }
 assert_eq beacon-staging_db "$(cat "$STACK/db-volume" 2> /dev/null)" "a deploy records which volume the data lives in"
 echo "" > "$FAKE/db"  # the data is gone
 before="$(dumps)"
@@ -485,7 +497,7 @@ section "the one-time switch to the unlabeled database volume"
 new_stack
 image 0.0.1-1111111 "$R1"
 image 0.0.2-2222222 "$R2"
-ctl deploy beacon-staging:0.0.1-1111111 || fail "set-up deploy"
+ctl deploy beacon-staging:0.0.1-1111111 || { fail "set-up deploy"; show_output; }
 rm -f "$STACK/db-volume"  # a stack from before the switch: no volume recorded
 echo "" > "$FAKE/db"       # the new volume starts empty
 if ctl deploy beacon-staging:0.0.2-2222222; then pass; else fail "the first deploy after a change of volume may start on an empty database"; show_output; fi
@@ -500,7 +512,7 @@ if ctl deploy beacon-staging:0.0.1-1111111; then pass; else fail "a stack record
 section "the database volume and compose down -v"
 new_stack
 image 0.0.1-1111111 "$R1"
-ctl deploy beacon-staging:0.0.1-1111111 || fail "set-up deploy"
+ctl deploy beacon-staging:0.0.1-1111111 || { fail "set-up deploy"; show_output; }
 assert_eq 0 "$(rc compose down -v)" "beaconctl compose down -v works"
 assert_ok "...and leaves the database volume" test -e "$FAKE/volumes/beacon-staging_db"
 # Compose finds a project's volumes by their labels, so a project-wide `down -v` deletes the ones
