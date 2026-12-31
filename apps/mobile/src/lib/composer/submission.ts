@@ -1,10 +1,28 @@
-// Sending a new post exactly once. Its Idempotency-Key makes a retry after a lost answer return the
-// post that was created instead of posting it twice, so a key is reused only to retry the very same
-// post to the same group, after a failure that leaves it unclear whether the post was created. Pure,
-// so it can be unit-tested in Node.
+// Sending from the composer: whether there's anything to send, and sending a new post exactly once.
+// Its Idempotency-Key makes a retry after a lost answer return the post that was created instead of
+// posting it twice, so a key is reused only to retry the very same post to the same group, after a
+// failure that leaves it unclear whether the post was created. Pure, so it can be unit-tested in Node.
 
 import { IDEMPOTENCY_KEY_HEADER, type Post } from '@beacon/core';
 import type { ApiError, ApiResult } from '../api';
+import { checkBody, type BodyCheck } from './limits';
+import { prepareBody } from './segments';
+
+export interface ComposerStatus {
+  readonly check: BodyCheck;
+  /** Something worth keeping if the person leaves: text in a new post, any change to an edit. */
+  readonly dirty: boolean;
+  /** Posting is allowed here, the body is one the server takes, and an edit changes the post. */
+  readonly canSend: boolean;
+}
+
+/** What the composer's text allows, from its serialised source. */
+export function composerStatus(source: string, options: { readonly editing: boolean; readonly initialBody: string; readonly allowed: boolean }): ComposerStatus {
+  const check = checkBody(source);
+  const dirty = options.editing ? source !== options.initialBody : source.trim() !== '';
+  const changesPost = !options.editing || check.body !== prepareBody(options.initialBody);
+  return { check, dirty, canSend: options.allowed && !check.empty && check.problem === null && changesPost };
+}
 
 /** A send that may have created the post although no success came back. */
 export interface Attempt {

@@ -1,7 +1,7 @@
 import type { Post } from '@beacon/core';
 import { describe, expect, it, vi } from 'vitest';
 import type { ApiError, ApiResult } from '../api';
-import { postedDifferently, sendPost, type Attempt } from './submission';
+import { composerStatus, postedDifferently, sendPost, type Attempt } from './submission';
 
 const http = (status: number, extra: Partial<Extract<ApiError, { kind: 'http' }>> = {}): ApiError => ({
   kind: 'http',
@@ -103,5 +103,26 @@ describe('postedDifferently', () => {
 
   it('ignores differences the server may make to line endings and surrounding space', () => {
     expect(postedDifferently({ groupId: 'g-1', body: 'One\r\nTwo' }, created('g-1', 'One\nTwo\n'))).toBe(false);
+  });
+});
+
+describe('composerStatus', () => {
+  const newPost = { editing: false, initialBody: '', allowed: true };
+  const edit = { editing: true, initialBody: 'Hello **team**', allowed: true };
+
+  it('lets a new post be sent once it has text the server will take', () => {
+    expect(composerStatus('Hello', newPost)).toMatchObject({ dirty: true, canSend: true });
+    expect(composerStatus('   ', newPost)).toMatchObject({ dirty: false, canSend: false });
+    expect(composerStatus('Hello', { ...newPost, allowed: false }).canSend).toBe(false);
+    expect(composerStatus('x'.repeat(20_001), newPost).canSend).toBe(false);
+  });
+
+  it('saves an edit only when it changes the post', () => {
+    expect(composerStatus('Hello **team**', edit)).toMatchObject({ dirty: false, canSend: false });
+    expect(composerStatus('Hello **everyone**', edit)).toMatchObject({ dirty: true, canSend: true });
+  });
+
+  it('counts space around an edit as something to keep, but not as a change to save', () => {
+    expect(composerStatus('Hello **team**  ', edit)).toMatchObject({ dirty: true, canSend: false });
   });
 });

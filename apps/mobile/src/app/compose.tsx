@@ -7,7 +7,7 @@ import type { GroupRef, GroupSummary, HashtagCount, Post, UserSummary } from '@b
 import { ActionButton, Avatar, Button, InlineAlert, ListItem, ProgressCircle, Text, Tray, useTheme } from '@beacon/ui-native';
 import { Stack, useLocalSearchParams, usePreventRemove, useRouter } from 'expo-router';
 import { useHeaderHeight } from 'expo-router/react-navigation';
-import { useCallback, useEffect, useReducer, useRef, useState, type ComponentRef } from 'react';
+import { useCallback, useEffect, useMemo, useReducer, useRef, useState, type ComponentRef } from 'react';
 import { AccessibilityInfo, Alert, KeyboardAvoidingView, Platform, Pressable, ScrollView, Text as NativeText, TextInput, View } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { ErrorNotice } from '@/components/ErrorNotice';
@@ -16,10 +16,9 @@ import { HeaderButton } from '@/components/HeaderButton';
 import { Icon, type IconName } from '@/components/Icon';
 import { listUsers } from '@/lib/accountsApi';
 import type { ApiError, ApiResult } from '@/lib/api';
-import { checkBody } from '@/lib/composer/limits';
 import { activeToken, mentionLabel, segmentsFromSource, serializeSegments } from '@/lib/composer/segments';
 import { composerReducer, initialComposerState } from '@/lib/composer/state';
-import { postedDifferently, sendPost, type Attempt } from '@/lib/composer/submission';
+import { composerStatus, postedDifferently, sendPost, type Attempt } from '@/lib/composer/submission';
 import type { ToolbarFormat } from '@/lib/composer/toolbar';
 import { appEvents } from '@/lib/events';
 import { formFailure } from '@/lib/forms';
@@ -151,28 +150,31 @@ export default function ComposeScreen() {
     return () => cancelAnimationFrame(frame);
   }, [model.forced]);
 
-  const source = serializeSegments(model.segments);
-  const check = checkBody(source);
-  const dirty = editing ? source !== initialBody : source.trim() !== '';
+  // Serialised and checked only when the text changes, not on every caret move.
+  const source = useMemo(() => serializeSegments(model.segments), [model.segments]);
   const ready = target.kind === 'ready';
-  const canSend = ready && target.allowed && !check.empty && check.problem === null;
+  const allowed = target.kind === 'ready' && target.allowed;
+  const { check, dirty, canSend } = useMemo(() => composerStatus(source, { editing, initialBody, allowed }), [source, editing, initialBody, allowed]);
 
-  // Never holds the screen once the session has ended: signing out must always leave it.
-  usePreventRemove(dirty && !sending && !done && !leaving && signedIn, ({ repeat }) => {
+  // Also while sending: the send may still fail, and the draft would be gone. Never holds the
+  // screen once the session has ended: signing out must always leave it.
+  usePreventRemove(dirty && !done && !leaving && signedIn, ({ repeat }) => {
+    const discard = {
+      text: sending ? 'Leave' : 'Discard',
+      style: 'destructive' as const,
+      onPress: () => {
+        setLeaving(true);
+        repeat();
+      },
+    };
     Alert.alert(
-      editing ? 'Discard your changes?' : 'Discard this post?',
-      editing ? 'Your changes to the post haven’t been saved.' : 'What you’ve written will be lost.',
-      [
-        { text: 'Keep writing', style: 'cancel' },
-        {
-          text: 'Discard',
-          style: 'destructive',
-          onPress: () => {
-            setLeaving(true);
-            repeat();
-          },
-        },
-      ],
+      sending ? 'Leave while sending?' : editing ? 'Discard your changes?' : 'Discard this post?',
+      sending
+        ? 'It’s still being sent. If sending fails, what you’ve written will be lost.'
+        : editing
+          ? 'Your changes to the post haven’t been saved.'
+          : 'What you’ve written will be lost.',
+      [{ text: sending ? 'Stay' : 'Keep writing', style: 'cancel' }, discard],
       // Back closes it on Android and keeps writing.
       { cancelable: true },
     );
