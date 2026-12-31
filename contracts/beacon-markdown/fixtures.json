@@ -3123,7 +3123,7 @@
     "plainText": "https://example.com/#x"
   },
   {
-    "name": "uppercase scheme",
+    "name": "an uppercase scheme is lowercased in the href",
     "input": "HTTPS://EXAMPLE.COM/#Tag",
     "ast": [
       {
@@ -3131,7 +3131,7 @@
         "children": [
           {
             "type": "link",
-            "href": "HTTPS://EXAMPLE.COM/#Tag",
+            "href": "https://EXAMPLE.COM/#Tag",
             "children": [
               {
                 "type": "text",
@@ -3145,6 +3145,58 @@
     "mentions": [],
     "hashtags": [],
     "plainText": "HTTPS://EXAMPLE.COM/#Tag"
+  },
+  {
+    "name": "every link scheme is lowercased in the href",
+    "input": "[a](Mailto:ana@example.com) <HTTP://x.test/A> ![b](hTtPs://x.test/B)",
+    "ast": [
+      {
+        "type": "paragraph",
+        "children": [
+          {
+            "type": "link",
+            "href": "mailto:ana@example.com",
+            "children": [
+              {
+                "type": "text",
+                "text": "a"
+              }
+            ]
+          },
+          {
+            "type": "text",
+            "text": " "
+          },
+          {
+            "type": "link",
+            "href": "http://x.test/A",
+            "children": [
+              {
+                "type": "text",
+                "text": "HTTP://x.test/A"
+              }
+            ]
+          },
+          {
+            "type": "text",
+            "text": " "
+          },
+          {
+            "type": "link",
+            "href": "https://x.test/B",
+            "children": [
+              {
+                "type": "text",
+                "text": "b"
+              }
+            ]
+          }
+        ]
+      }
+    ],
+    "mentions": [],
+    "hashtags": [],
+    "plainText": "a HTTP://x.test/A b"
   },
   {
     "name": "a URL needs a boundary before its scheme",

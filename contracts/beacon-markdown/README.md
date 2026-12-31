@@ -101,7 +101,7 @@ The plan doesn't spell these out. The fixtures pin each one.
 - A `#` or `@` written as a backslash escape (`\#`, `\@`) or a character reference (`&#35;`, `&num;`, `&#64;`) is literal. It never starts a hashtag and is never taken into a mention. This is how a writer keeps `#word` from becoming a hashtag; wrapping it in a code span also works.
 
 **Links**
-- A link's `href` is its destination as CommonMark renderers write it: percent-encoded, with an internationalised host in punycode (markdown-it's `normalizeLink`).
+- A link's `href` is its destination as CommonMark renderers write it: percent-encoded, with an internationalised host in punycode (markdown-it's `normalizeLink`). Its scheme is lowercased first (`HTTPS:` becomes `https:`), so renderers can compare it exactly.
 - The text of an autolink or a bare URL is the URL exactly as written.
 - The scheme check is on the destination after backslash escapes and character references are decoded, so `javascript&colon;` is still `javascript:`. The scheme must match `^(https?|mailto):`, case-insensitively. Relative links, fragments (`#top`), protocol-relative links (`//host`) and every other scheme render as their text.
 - "Renders as its text" means the link markup disappears and its content stays in place, formatting included. That content is ordinary text again: it merges with the text around it and can hold hashtags.
