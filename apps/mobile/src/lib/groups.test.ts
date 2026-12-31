@@ -1,0 +1,190 @@
+import type { Group, GroupMember, GroupRole, GroupViewer, Post } from '@beacon/core';
+import { describe, expect, it } from 'vitest';
+import {
+  audienceLine,
+  canRemoveMember,
+  groupMenuActions,
+  groupMeta,
+  leaveGroupMessage,
+  memberActionLabel,
+  memberActions,
+  memberCountLabel,
+  membershipAction,
+  postMenuActions,
+  postingBlockedReason,
+  postsAccess,
+  postsNeedReload,
+  removeMemberMessage,
+} from './groups';
+
+const NO_FLAGS: GroupViewer = {
+  pendingRequest: false,
+  canPost: false,
+  canEdit: false,
+  canArchive: false,
+  canManageMembers: false,
+  canChangeRoles: false,
+  canJoin: false,
+  canRequest: false,
+  canLeave: false,
+};
+
+const group = (viewer: Partial<GroupViewer> = {}, overrides: Partial<Group> = {}): Group => ({
+  id: 'g-1',
+  name: 'Design',
+  privacy: 'closed',
+  posting: 'members',
+  isCompany: false,
+  archivedAt: null,
+  memberCount: 3,
+  lastPostAt: null,
+  viewerRole: null,
+  viewerCanPost: viewer.canPost === true,
+  description: '',
+  createdAt: '',
+  viewer: { ...NO_FLAGS, ...viewer },
+  ...overrides,
+});
+
+const member = (id: string, role: GroupRole): GroupMember => ({
+  user: { id, displayName: `Person ${id}`, jobTitle: null, department: null },
+  role,
+  joinedAt: '',
+});
+
+describe('the group header', () => {
+  it('offers the one membership action the server allows', () => {
+    expect(membershipAction(group({ canJoin: true }))).toBe('join');
+    expect(membershipAction(group({ canRequest: true }))).toBe('request');
+    expect(membershipAction(group({ pendingRequest: true, canRequest: true }))).toBe('cancel-request');
+    expect(membershipAction(group({ canLeave: true }))).toBeNull();
+  });
+
+  it('builds the More sheet from the flags alone', () => {
+    expect(groupMenuActions(group(), true)).toEqual([]);
+    expect(groupMenuActions(group({ canEdit: true, canArchive: true, canLeave: true }), true)).toEqual(['edit', 'archive', 'leave']);
+    expect(groupMenuActions(group({ canArchive: true }, { archivedAt: '2026-12-31T00:00:00Z' }), true)).toEqual(['unarchive']);
+  });
+});
+
+describe('reading the group’s posts', () => {
+  it('needs the posts loaded again when the person’s role or permission to post changes', () => {
+    const before = postsAccess(group({ canRequest: true, pendingRequest: true }));
+    expect(postsAccess(group({ canLeave: true, canPost: true }, { viewerRole: 'member' }))).not.toBe(before);
+    expect(postsAccess(group({ canLeave: true }, { viewerRole: 'member', posting: 'admins' }))).not.toBe(
+      postsAccess(group({ canLeave: true, canPost: true }, { viewerRole: 'member' })),
+    );
+    expect(postsAccess(group({ canLeave: true, canPost: true }, { viewerRole: 'moderator' }))).not.toBe(
+      postsAccess(group({ canLeave: true, canPost: true }, { viewerRole: 'member' })),
+    );
+  });
+
+  it('reloads the posts for a change of access, unless the feed found out first', () => {
+    const member = group({ canLeave: true, canPost: true }, { viewerRole: 'member' });
+    const left = group({ canJoin: true });
+    expect(postsNeedReload(null, member, false)).toBe(false);
+    expect(postsNeedReload(postsAccess(member), member, false)).toBe(false);
+    expect(postsNeedReload(postsAccess(member), left, false)).toBe(true);
+    expect(postsNeedReload(postsAccess(member), left, true)).toBe(false);
+  });
+
+  it('stays the same when only the group’s details change', () => {
+    const access = postsAccess(group({ canPost: true }, { viewerRole: 'member' }));
+    expect(postsAccess(group({ canPost: true }, { viewerRole: 'member', name: 'Renamed', memberCount: 9 }))).toBe(access);
+  });
+});
+
+describe('posting', () => {
+  it('says why the person can’t post, only when the server says they can’t', () => {
+    expect(postingBlockedReason(group({ canPost: true }))).toBeNull();
+    expect(postingBlockedReason(group({}, { archivedAt: '2026-12-31T00:00:00Z' }))).toBe('This group is archived, so nobody can post in it.');
+    expect(postingBlockedReason(group({}, { posting: 'admins' }))).toBe('Only admins and moderators can post in this group.');
+    expect(postingBlockedReason(group())).toBe('You can’t post in this group.');
+  });
+});
+
+describe('post actions', () => {
+  const post = (viewer: Post['viewer'], pinned = false) => ({ viewer, pinned });
+
+  it('follow the post’s viewer flags', () => {
+    expect(postMenuActions(post({ canEdit: false, canDelete: false, canPin: false }))).toEqual([]);
+    expect(postMenuActions(post({ canEdit: true, canDelete: true, canPin: false }))).toEqual(['edit', 'delete']);
+    expect(postMenuActions(post({ canEdit: false, canDelete: true, canPin: true }))).toEqual(['pin', 'delete']);
+    expect(postMenuActions(post({ canEdit: false, canDelete: false, canPin: true }, true))).toEqual(['unpin']);
+  });
+});
+
+describe('removing members (the plan’s rules table)', () => {
+  it('lets group admins remove anyone but themselves', () => {
+    const admin = { isCompany: false, viewerRole: 'admin' as const };
+    expect(canRemoveMember(admin, member('u-2', 'admin'), 'u-1')).toBe(true);
+    expect(canRemoveMember(admin, member('u-2', 'moderator'), 'u-1')).toBe(true);
+    expect(canRemoveMember(admin, member('u-1', 'admin'), 'u-1')).toBe(false);
+  });
+
+  it('lets moderators remove members only', () => {
+    const moderator = { isCompany: false, viewerRole: 'moderator' as const };
+    expect(canRemoveMember(moderator, member('u-2', 'member'), 'u-1')).toBe(true);
+    expect(canRemoveMember(moderator, member('u-2', 'moderator'), 'u-1')).toBe(false);
+    expect(canRemoveMember(moderator, member('u-2', 'admin'), 'u-1')).toBe(false);
+  });
+
+  it('never offers it to members, non-members, or in the company group', () => {
+    expect(canRemoveMember({ isCompany: false, viewerRole: 'member' }, member('u-2', 'member'), 'u-1')).toBe(false);
+    expect(canRemoveMember({ isCompany: false, viewerRole: null }, member('u-2', 'member'), 'u-1')).toBe(false);
+    expect(canRemoveMember({ isCompany: true, viewerRole: 'admin' }, member('u-2', 'member'), 'u-1')).toBe(false);
+  });
+});
+
+describe('member actions', () => {
+  it('always include the profile, and role changes only when the server allows them', () => {
+    expect(memberActions(group({}, { viewerRole: 'member' }), member('u-2', 'member'), 'u-1')).toEqual([{ kind: 'profile' }]);
+    const actions = memberActions(group({ canChangeRoles: true }, { viewerRole: 'admin' }), member('u-2', 'moderator'), 'u-1');
+    expect(actions.map(memberActionLabel)).toEqual(['View profile', 'Make an admin', 'Make a member', 'Remove from group']);
+  });
+
+  it('offer Leave, never Remove, on your own row, and let an admin step down', () => {
+    const admin = memberActions(group({ canChangeRoles: true, canLeave: true }, { viewerRole: 'admin' }), member('u-1', 'admin'), 'u-1');
+    expect(admin.map(memberActionLabel)).toEqual(['View profile', 'Step down to moderator', 'Step down to member', 'Leave group']);
+    const moderator = memberActions(group({ canLeave: true }, { viewerRole: 'moderator' }), member('u-1', 'moderator'), 'u-1');
+    expect(moderator).toEqual([{ kind: 'profile' }, { kind: 'leave' }]);
+    expect(memberActions(group({ canLeave: false }, { viewerRole: 'member', isCompany: true }), member('u-1', 'member'), 'u-1')).toEqual([{ kind: 'profile' }]);
+  });
+
+  it('offer only the profile until the app knows who the person is, since any row could be theirs', () => {
+    const admin = group({ canChangeRoles: true, canLeave: true }, { viewerRole: 'admin' });
+    expect(memberActions(admin, member('u-2', 'member'), null)).toEqual([{ kind: 'profile' }]);
+    expect(memberActions(admin, member('u-1', 'admin'), null)).toEqual([{ kind: 'profile' }]);
+  });
+});
+
+describe('leaving the group', () => {
+  it('is in the More sheet only once the app knows who the person is', () => {
+    expect(groupMenuActions(group({ canLeave: true }), true)).toEqual(['leave']);
+    expect(groupMenuActions(group({ canLeave: true }), false)).toEqual([]);
+  });
+
+  it('says what coming back takes, for the person leaving and for someone removed', () => {
+    expect(leaveGroupMessage('open')).toBe('Its posts will leave your feed. You can join again at any time.');
+    expect(leaveGroupMessage('secret')).toBe('Its posts will leave your feed, and you won’t be able to find it. To come back, someone will need to add you.');
+    expect(removeMemberMessage('open')).toBe('They can join again at any time.');
+    expect(removeMemberMessage('closed')).toBe('To come back, they’ll need to ask to join or be added again.');
+    expect(removeMemberMessage('secret')).toBe('To come back, someone will need to add them again.');
+  });
+});
+
+describe('copy', () => {
+  it('says who can see a post before it is written', () => {
+    expect(audienceLine({ name: 'Everyone', privacy: 'open' })).toBe('Everyone in your organisation can see this post.');
+    expect(audienceLine({ name: 'Design', privacy: 'closed' })).toBe('Only members of ‘Design’ can see this post.');
+    expect(audienceLine({ name: 'Board', privacy: 'secret' })).toBe('Only members of ‘Board’ can see this post or find the group.');
+  });
+
+  it('describes a group in lists', () => {
+    const now = Date.parse('2026-12-31T12:00:00Z');
+    expect(groupMeta(group({}, { memberCount: 1 }), now)).toBe('Closed · 1 member');
+    expect(groupMeta(group({}, { memberCount: 1200, lastPostAt: '2026-12-31T09:00:00Z' }), now)).toBe('Closed · 1,200 members · last post 3 hours ago');
+    expect(groupMeta(group({}, { archivedAt: '2026-12-30T00:00:00Z', lastPostAt: '2026-12-29T00:00:00Z' }), now)).toBe('Closed · 3 members · archived');
+    expect(memberCountLabel(0)).toBe('0 members');
+  });
+});

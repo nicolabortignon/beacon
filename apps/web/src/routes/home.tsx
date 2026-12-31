@@ -1,11 +1,44 @@
-import {ComingSoon} from './coming-soon';
+import type {GroupRef} from '@beacon/core';
+import {ButtonGroup, Content, Heading, IllustratedMessage, LinkButton} from '@react-spectrum/s2';
+import {useQuery} from '@tanstack/react-query';
+import {PageLayout} from '../app/PageLayout';
+import {PostComposer} from '../composer';
+import {groupRefOf, myGroupsQuery} from '../lib/groups';
+import {Feed} from '../posts/Feed';
 
+/**
+ * The groups the reader may post in, by the server's word (`viewerCanPost`), or undefined while
+ * the reader's groups are loading. Archived groups take no posts.
+ */
+function useGroupsToPostIn(): GroupRef[] | undefined {
+  const mine = useQuery(myGroupsQuery);
+  if (mine.isPending) return undefined;
+  return (mine.data?.items ?? [])
+    .filter(group => group.archivedAt === null && group.viewerCanPost)
+    .map(groupRefOf);
+}
+
+/** The home feed: posts from every group the reader is in, newest first. */
 export function HomePage() {
+  const groups = useGroupsToPostIn();
   return (
-    <ComingSoon
-      title="Home"
-      heading="Your feed is on its way"
-      description="Posts and announcements from across your organisation will appear here."
-    />
+    <PageLayout title="Home" isNarrow>
+      {groups && groups.length > 0 && <PostComposer groups={groups} showPicker />}
+      <Feed
+        source={{kind: 'home'}}
+        label="Home feed"
+        emptyState={
+          <IllustratedMessage>
+            <Heading>Your feed is empty</Heading>
+            <Content>Posts from the groups you’re in appear here. Find a group to join.</Content>
+            <ButtonGroup>
+              <LinkButton href="/groups" variant="secondary">
+                Find groups
+              </LinkButton>
+            </ButtonGroup>
+          </IllustratedMessage>
+        }
+      />
+    </PageLayout>
   );
 }

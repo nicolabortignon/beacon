@@ -19,6 +19,13 @@ export function formatDate(time: number): string {
   return `${date.getDate()} ${MONTHS[date.getMonth()]} ${date.getFullYear()}`;
 }
 
+/** "12 Dec 2026 at 14:05", in the device's time zone (24-hour clock, as en-GB). */
+export function formatDateTime(time: number): string {
+  const date = new Date(time);
+  const pad = (value: number) => String(value).padStart(2, '0');
+  return `${formatDate(time)} at ${pad(date.getHours())}:${pad(date.getMinutes())}`;
+}
+
 /**
  * How long ago `time` was: "just now", "5 minutes ago", "1 hour ago", "yesterday", "3 days ago",
  * then "on 12 Dec 2026". Times in the future (a skewed clock) count as just now.

@@ -1,4 +1,3 @@
-import type {UserSummary} from '@beacon/core';
 import {
   Button,
   ButtonGroup,
@@ -12,32 +11,17 @@ import {
   Text
 } from '@react-spectrum/s2';
 import {style} from '@react-spectrum/s2/style' with {type: 'macro'};
-import {infiniteQueryOptions, useInfiniteQuery} from '@tanstack/react-query';
+import {useInfiniteQuery} from '@tanstack/react-query';
 import {useNavigate, useSearch} from '@tanstack/react-router';
 import {useEffect, useState} from 'react';
 import {PageHeading} from '../app/PageHeading';
-import {accountsApi} from '../lib/accounts';
 import {errorMessage} from '../lib/errors';
 import {personHref} from '../lib/links';
+import {directoryQuery, roleLine} from '../lib/people';
 import {isAdminRole, useCurrentUser} from '../lib/session';
 
 /** Typing pauses this long before the directory is searched. */
 export const SEARCH_DELAY_MS = 300;
-
-export function directoryQuery(q: string) {
-  return infiniteQueryOptions({
-    queryKey: ['users', 'directory', q],
-    queryFn: ({pageParam, signal}) =>
-      accountsApi.directory({q: q || undefined, cursor: pageParam}, signal),
-    initialPageParam: null as string | null,
-    getNextPageParam: page => page.nextCursor
-  });
-}
-
-/** "Software Engineer · Engineering" */
-export function roleLine({jobTitle, department}: Pick<UserSummary, 'jobTitle' | 'department'>) {
-  return [jobTitle, department].filter(Boolean).join(' · ');
-}
 
 // The directory scrolls inside the page, which fills the window under the 56px header, so the
 // list can load more people as it nears its end.

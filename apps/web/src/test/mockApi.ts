@@ -66,7 +66,10 @@ function defaultRoutes(state: MockState, {needsSetup = false}: MockApiOptions): 
     'POST /api/v1/auth/logout': () => {
       state.user = null;
       return noContent();
-    }
+    },
+    // An organisation where nobody has posted yet.
+    'GET /api/v1/feed': () => json({items: [], nextCursor: null, seenPostId: null}),
+    'GET /api/v1/groups': () => json({items: [], nextCursor: null})
   };
 }
 
@@ -112,7 +115,7 @@ export function mockApi(options: MockApiOptions = {}) {
         body: await readBody(request)
       };
       requests.push(recorded);
-      // Like the server's CSRF guard, so a page test fails if anything bypasses apiFetch.
+      // Like the server's CSRF guard, so a page test fails if anything bypasses lib/api.ts.
       if (UNSAFE_METHODS.has(request.method) && request.headers.get(CLIENT_HEADER) !== 'web') {
         return problem(403, 'forbidden', {detail: `${CLIENT_HEADER}: web is required.`});
       }
