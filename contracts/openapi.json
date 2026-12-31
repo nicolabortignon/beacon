@@ -1766,7 +1766,7 @@
           "invites"
         ],
         "summary": "Accept an invite",
-        "description": "Creates the invitee's account with the invite's email and role, and signs them in: web\nclients get the session cookie, mobile clients a token. Limited to 10 attempts a minute per\nIP address and per invite.",
+        "description": "Creates the invitee's account with the invite's email and role, puts them in the company\ngroup, and signs them in: web clients get the session cookie, mobile clients a token.\nLimited to 10 attempts a minute per IP address and per invite.",
         "operationId": "acceptInvite",
         "parameters": [
           {

@@ -447,9 +447,9 @@ export interface paths {
         put?: never;
         /**
          * Accept an invite
-         * @description Creates the invitee's account with the invite's email and role, and signs them in: web
-         *     clients get the session cookie, mobile clients a token. Limited to 10 attempts a minute per
-         *     IP address and per invite.
+         * @description Creates the invitee's account with the invite's email and role, puts them in the company
+         *     group, and signs them in: web clients get the session cookie, mobile clients a token.
+         *     Limited to 10 attempts a minute per IP address and per invite.
          */
         post: operations["acceptInvite"];
         delete?: never;

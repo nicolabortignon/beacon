@@ -7,6 +7,8 @@
 pub(crate) mod members;
 pub(crate) mod requests;
 
+use std::net::IpAddr;
+
 use axum::Json;
 use axum::extract::{Path, State};
 use axum::http::StatusCode;
@@ -37,6 +39,8 @@ const MAX_MINE: i64 = 500;
 const MAX_QUERY: usize = 100;
 /// How close a fuzzy name match must be (pg_trgm word similarity, 0 to 1).
 const FUZZY_THRESHOLD: &str = "0.4";
+/// The company group's name when it's created.
+const COMPANY_NAME: &str = "Everyone";
 
 /// Who can find a group and read it.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, ToSchema)]
@@ -424,6 +428,58 @@ pub(crate) async fn add_member(
     .execute(&mut *conn)
     .await?;
     Ok(added)
+}
+
+/// Creates the company group, "Everyone", with `owner` as its admin. First-run setup calls this.
+pub(crate) async fn create_company_group(
+    conn: &mut PgConnection,
+    owner: Uuid,
+    ip: Option<IpAddr>,
+) -> Result<(), sqlx::Error> {
+    let id = Uuid::now_v7();
+    sqlx::query(
+        "insert into groups (id, name, privacy, posting, is_company, created_by) \
+         values ($1, $2, 'open', 'admins', true, $3)",
+    )
+    .bind(id)
+    .bind(COMPANY_NAME)
+    .bind(owner)
+    .execute(&mut *conn)
+    .await?;
+    let role = policy::company_group_role(OrgRole::Owner);
+    add_member(conn, id, owner, role, owner).await?;
+    audit::record(
+        conn,
+        audit::Entry {
+            actor: Some(owner),
+            action: Action::GroupCreated,
+            target_type: "group",
+            target_id: Some(id),
+            details: json!({
+                "name": COMPANY_NAME, "privacy": "open", "posting": "admins", "isCompany": true,
+            }),
+            ip,
+        },
+    )
+    .await
+}
+
+/// Puts a newcomer in the company group, with the group role matching `org_role`. Accepting an
+/// invite calls this.
+pub(crate) async fn join_company_group(
+    conn: &mut PgConnection,
+    user: Uuid,
+    org_role: OrgRole,
+) -> Result<(), sqlx::Error> {
+    sqlx::query(
+        "insert into group_members (group_id, user_id, role) \
+         select id, $1, $2 from groups where is_company on conflict do nothing",
+    )
+    .bind(user)
+    .bind(policy::company_group_role(org_role).as_str())
+    .execute(conn)
+    .await?;
+    Ok(())
 }
 
 /// Which groups to list.

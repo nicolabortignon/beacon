@@ -22,7 +22,7 @@ use crate::auth::token::{self, Token, TokenHash};
 use crate::auth::{Secret, password};
 use crate::http::{ApiError, ApiJson, Db, FieldError, Problem, RequestMeta};
 use crate::users::{self, CreateUserError, NewLocalUser, OrgRole, UserSummary};
-use crate::{AppState, policy, validate};
+use crate::{AppState, groups, policy, validate};
 
 /// How long an invite link works.
 const VALID_DAYS: i32 = 7;
@@ -459,9 +459,9 @@ pub(crate) async fn preview(
 
 /// Accept an invite
 ///
-/// Creates the invitee's account with the invite's email and role, and signs them in: web
-/// clients get the session cookie, mobile clients a token. Limited to 10 attempts a minute per
-/// IP address and per invite.
+/// Creates the invitee's account with the invite's email and role, puts them in the company
+/// group, and signs them in: web clients get the session cookie, mobile clients a token.
+/// Limited to 10 attempts a minute per IP address and per invite.
 #[utoipa::path(
     post,
     path = "/v1/invites/{token}/accept",
@@ -544,6 +544,7 @@ pub(crate) async fn accept(
         }
         CreateUserError::Database(error) => error.into(),
     })?;
+    groups::join_company_group(&mut tx, user.id, user.org_role).await?;
     sqlx::query("update invites set accepted_at = now() where id = $1")
         .bind(invite.id)
         .execute(&mut *tx)

@@ -127,6 +127,42 @@ async fn groups_are_validated(db: PgPool) {
 
 #[sqlx::test(migrator = "beacon_server::db::MIGRATOR")]
 #[cfg_attr(not(db_tests), ignore = "needs Postgres: set DATABASE_URL")]
+async fn my_groups_list_the_company_group_first_then_by_latest_post(db: PgPool) {
+    let app = TestApp::new(db);
+    let owner = app.organisation().await;
+    let ada = app.person("Ada", "member").await;
+    let quiet = app.group(&ada, "B quiet", "open").await;
+    let busy = app.group(&ada, "Z busy", "secret").await;
+    let earlier = app.group(&ada, "Y earlier", "closed").await;
+    let _also_quiet = app.group(&ada, "A also quiet", "open").await;
+    let _not_mine = app.group(&owner, "Not mine", "open").await;
+    app.write(&ada, &earlier, "First").await;
+    app.write(&ada, &busy, "Second").await;
+    app.send(ada.post(&group_uri(&quiet, "/archive"))).await;
+
+    let (mine, next) = names(&app, &ada, "/api/v1/groups?scope=mine").await;
+
+    assert_eq!(
+        mine,
+        ["Everyone", "Z busy", "Y earlier", "A also quiet", "B quiet"]
+    );
+    assert_eq!(next, None);
+    let (default_scope, _) = names(&app, &ada, "/api/v1/groups").await;
+    assert_eq!(default_scope, mine);
+    let (status, list) = answer(app.send(ada.get("/api/v1/groups")).await).await;
+    assert_eq!(status, StatusCode::OK);
+    let busy_summary = &list["items"][1];
+    assert_eq!(busy_summary["viewerRole"], "admin");
+    assert_eq!(busy_summary["memberCount"], 1);
+    assert!(busy_summary["lastPostAt"].is_string());
+    assert!(
+        busy_summary.get("viewer").is_none(),
+        "summaries leave out the viewer"
+    );
+}
+
+#[sqlx::test(migrator = "beacon_server::db::MIGRATOR")]
+#[cfg_attr(not(db_tests), ignore = "needs Postgres: set DATABASE_URL")]
 async fn discover_lists_open_and_closed_groups_i_am_not_in_by_name(db: PgPool) {
     let app = TestApp::new(db);
     let owner = app.organisation().await;
