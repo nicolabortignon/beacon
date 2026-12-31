@@ -125,6 +125,19 @@ memory 3000
 cycles 1 MIN_AVAILABLE_MB=1536
 assert_eq "$sha" "$(state last-main)" "once memory is back, it builds and deploys"
 
+section "updater: reaching the repository over ssh"
+new_nas
+sha="$(head_sha)"
+: > "$STACK/updater/deploy_key"
+# An scp-style address goes through ssh (the fake one runs git-upload-pack locally), which can
+# print warnings before git's output.
+cycles 1 REPO_SSH_URL="tester@github.example:$ORIGIN" \
+  FAKE_SSH_WARNING="** WARNING: connection is not using a post-quantum key exchange algorithm."
+assert_eq "$sha" "$(state last-main)" "an ssh warning before the commit doesn't hide it"
+rm -f "$STACK/updater/deploy_key"
+cycles 1 REPO_SSH_URL="tester@github.example:$ORIGIN"
+assert_ok "without a deploy key it says what's missing" grep -q "No deploy key" "$OUT"
+
 # ---------------------------------------------------------------- summary
 
 echo

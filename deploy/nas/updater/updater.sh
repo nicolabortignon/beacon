@@ -249,7 +249,8 @@ cycle() {
     note "Can't reach the repository: $(printf '%s\n' "$remote" | grep -v '^[[:space:]]*$' | head -n 1) (is updater/deploy_key.pub added under the repository's Settings → Deploy keys?)"
     return 1
   fi
-  sha="${remote%%[[:space:]]*}"
+  # The line for the branch. ssh may print warnings first (2>&1 keeps them for the message above).
+  sha="$(printf '%s\n' "$remote" | awk -v ref="refs/heads/$BRANCH" '$2 == ref { print $1; exit }')"
   if ! [[ "$sha" =~ ^[0-9a-f]{40}$ ]]; then
     note "Branch $BRANCH not found in $REPO"
     return 1
