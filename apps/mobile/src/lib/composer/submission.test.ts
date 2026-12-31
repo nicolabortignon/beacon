@@ -2,7 +2,7 @@ import type { Post } from '@beacon/core';
 import { describe, expect, it, vi } from 'vitest';
 import type { ApiError, ApiResult } from '../api';
 import { apiErrorMessage } from '../messages';
-import { NESTING_PROBLEM } from './limits';
+import { NESTING_PROBLEM, ambiguousIndentProblem } from './limits';
 import { changedSinceUnclear, composerStatus, earlierTryWarning, postedDifferently, sendFailure, sendPost, type Attempt } from './submission';
 
 const http = (status: number, extra: Partial<Extract<ApiError, { kind: 'http' }>> = {}): ApiError => ({
@@ -147,6 +147,9 @@ describe('a failed send', () => {
 
   it('keeps the server’s message about the body to show with it', () => {
     expect(sendFailure(refused({ field: 'body', message: NESTING_PROBLEM }), 'Hello')).toEqual({ rejected: { body: 'Hello', message: NESTING_PROBLEM }, alert: null });
+    // The server flags a few more indented lines than the composer: its message shows the same way.
+    const indent = ambiguousIndentProblem(2);
+    expect(sendFailure(refused({ field: 'body', message: indent }), '> - a\n    - b')).toEqual({ rejected: { body: '> - a\n    - b', message: indent }, alert: null });
   });
 
   it('shows anything else as an alert', () => {

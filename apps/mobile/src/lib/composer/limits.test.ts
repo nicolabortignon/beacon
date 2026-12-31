@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { NESTING_PROBLEM, checkBody } from './limits';
+import { NESTING_PROBLEM, ambiguousIndentProblem, checkBody } from './limits';
 
 const mention = (n: number) => `@[P${n}](user:0190a5d0-ac96-774b-bcce-${String(n).padStart(12, '0')})`;
 
@@ -37,5 +37,17 @@ describe('checkBody', () => {
     expect(checkBody(lists).problem).toBe('Lists and quotes can nest at most 19 levels deep.');
     expect(checkBody(`${'> '.repeat(20)}x`).problem).toBe(NESTING_PROBLEM);
     expect(checkBody(`${'> '.repeat(19)}x`).problem).toBeNull();
+  });
+
+  it('refuses a line readers’ apps could show as code, naming it in the server’s words', () => {
+    const because = "Line 2 has extra spaces before a list or quote marker, so it can't be shown reliably. Remove them.";
+    expect(checkBody('>> Hello\n    - there\n[r]: https://a.test "x"').problem).toBe(because);
+    expect(ambiguousIndentProblem(2)).toBe(because);
+    // Lines count in the body as sent, after trimming, as the server counts them.
+    expect(checkBody('\n\nIntro\n\n>> Hello\n    - there').problem).toBe(ambiguousIndentProblem(4));
+    // A list nested four columns in starts a list item, which every reader shows alike.
+    expect(checkBody('- a\n    - b').problem).toBeNull();
+    // Nesting too deep is reported first, as the server does.
+    expect(checkBody(`${'> '.repeat(20)}deep\n\n>> Hello\n    - there`).problem).toBe(NESTING_PROBLEM);
   });
 });
