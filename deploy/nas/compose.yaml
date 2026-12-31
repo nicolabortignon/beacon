@@ -117,6 +117,7 @@ services:
       - no-new-privileges:true
     # Lets a deploy in progress finish when the updater is stopped (a deploy that rolls back,
     # with health checks for both versions and a database restore, can take several minutes).
+    # A build in progress doesn't wait: the updater stops it within seconds.
     stop_grace_period: 10m
     logging: *logging
 

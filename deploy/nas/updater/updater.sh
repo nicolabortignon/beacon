@@ -27,6 +27,8 @@
 #   hit, the build fails; nothing else is affected. While a build runs, a watchdog stops it
 #   if MemAvailable drops below WATCHDOG_MB (the build is tried again CANCEL_COOLDOWN seconds
 #   later; the commit isn't marked failed).
+# - When the updater is stopped (docker stop sends SIGTERM), a build in progress is stopped too
+#   and starts again when the updater does; a deploy in progress finishes first.
 #
 # Environment (set in compose.yaml): REPO_SSH_URL, BRANCH (main), INTERVAL (60 seconds),
 # CARGO_BUILD_JOBS (2), CARGO_LTO (off), BUILD_MEMORY (1536m; empty uses Docker's default
@@ -79,7 +81,7 @@ note() {
 }
 
 STOP=0
-trap 'STOP=1; log "Stop requested: exiting after the current step"' TERM INT
+trap 'STOP=1; log "Stop requested: a build in progress is stopped, a deploy in progress finishes first"' TERM INT
 
 pause() {
   sleep "$((INTERVAL + RANDOM % 15))" &
@@ -248,7 +250,17 @@ ensure_builder() {
   log "Build container $BUILDER is ready (memory limit $BUILD_MEMORY, CPU shares $BUILD_CPU_SHARES, one step at a time)"
 }
 
-# build <sha> <version> <image>: 0 built, 1 failed, 75 stopped by the watchdog (try later).
+# stop_build <client pid>: stop the build container (its cache stays) and the buildx client.
+stop_build() {
+  if [ -n "$BUILD_MEMORY" ]; then
+    "${DOCKER_CMD[@]}" buildx stop "$BUILDER" > /dev/null 2>&1 ||
+      "${DOCKER_CMD[@]}" stop "buildx_buildkit_${BUILDER}0" > /dev/null 2>&1
+  fi
+  kill "$1" 2> /dev/null
+}
+
+# build <sha> <version> <image>: 0 built, 1 failed, 75 stopped (by the watchdog or because the
+# updater is stopping: try again later).
 build() {
   local sha="$1" version="$2" image="$3" logfile="$STATE/build-${1:0:7}.log" start old
   local builder_args=() pid rc avail stopped=""
@@ -265,24 +277,28 @@ build() {
     --tag "$image" --file "$SRC/deploy/Dockerfile" "$SRC" > "$logfile" 2>&1 &
   pid=$!
   # The watchdog: the cap keeps the build itself in bounds, but the NAS's other services can
-  # grow meanwhile. Stop the build before the NAS runs out of memory.
+  # grow meanwhile. Stop the build before the NAS runs out of memory, or when the updater is
+  # asked to stop (a build can take half an hour; docker stop would kill it anyway).
   while kill -0 "$pid" 2> /dev/null; do
     avail="$(mem_available_mb)"
-    if [ -z "$stopped" ] && [ -n "$avail" ] && [ "$avail" -lt "$WATCHDOG_MB" ]; then
+    if [ -z "$stopped" ] && [ "$STOP" != 0 ]; then
+      stopped="stop"
+      log "Stopping the build of $image: the updater is stopping"
+      stop_build "$pid"
+    elif [ -z "$stopped" ] && [ -n "$avail" ] && [ "$avail" -lt "$WATCHDOG_MB" ]; then
       stopped="$avail"
       log "Stopping the build of $image: the NAS is down to $avail MiB of memory available (builds stop below $WATCHDOG_MB MiB)"
-      if [ -n "$BUILD_MEMORY" ]; then
-        "${DOCKER_CMD[@]}" buildx stop "$BUILDER" > /dev/null 2>&1 ||
-          "${DOCKER_CMD[@]}" stop "buildx_buildkit_${BUILDER}0" > /dev/null 2>&1
-      fi
-      kill "$pid" 2> /dev/null
+      stop_build "$pid"
     fi
     sleep "$WATCHDOG_INTERVAL"
   done
   wait "$pid"
   rc=$?
   chown "$(stack_owner)" "$logfile" 2>/dev/null || true
-  if [ -n "$stopped" ]; then
+  if [ "$stopped" = stop ]; then
+    log "Build stopped after $(duration $(($(date +%s) - start))); it starts again when the updater does (layers already built are kept)"
+    return 75
+  elif [ -n "$stopped" ]; then
     log "Build stopped after $(duration $(($(date +%s) - start))) to leave the NAS's other services their memory; it starts again in $((CANCEL_COOLDOWN / 60)) min if memory allows (layers already built are kept)"
     return 75
   fi

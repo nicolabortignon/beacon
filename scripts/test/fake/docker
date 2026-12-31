@@ -21,6 +21,7 @@
 #   kill-during-load    the next restore kills beaconctl (kill -9) halfway through the load
 #   dump-trailer        extra blank lines pg_dump writes after its end marker
 #   build-drains-memory the next build drops MemAvailable in $MEMINFO to this many kB
+#   build-waits         builds run until the builder is stopped
 #   calls               every invocation, one per line
 #
 # Compose runs as `docker compose [--project-directory D] [-f F] [--profile P] <command>`.
@@ -491,24 +492,28 @@ buildx_build() {
   done
   echo "#1 [fake] building $tag"
   rm -f "$F/builder-stopped"
-  if [ -f "$F/build-drains-memory" ]; then
-    # Once: the build eats the NAS's memory (MemAvailable drops to the file's kB) until the
-    # updater's watchdog stops the builder or kills this client; then the memory comes back.
-    local saved
-    saved="$(cat "${MEMINFO:?}")"
-    printf 'MemAvailable: %s kB\n' "$(cat "$F/build-drains-memory")" > "$MEMINFO"
-    rm -f "$F/build-drains-memory"
-    trap 'printf "%s\n" "$saved" > "$MEMINFO"; exit 143' TERM
-    while [ "$tries" -lt 30 ]; do
+  if [ -f "$F/build-drains-memory" ] || [ -f "$F/build-waits" ]; then
+    # build-drains-memory (once): the build eats the NAS's memory (MemAvailable drops to the
+    # file's kB) until the updater's watchdog stops the builder or kills this client; then the
+    # memory comes back. build-waits: the build runs until the builder is stopped (10 s at most).
+    local saved="" max=100
+    if [ -f "$F/build-drains-memory" ]; then
+      saved="$(cat "${MEMINFO:?}")"
+      printf 'MemAvailable: %s kB\n' "$(cat "$F/build-drains-memory")" > "$MEMINFO"
+      rm -f "$F/build-drains-memory"
+      max=30
+    fi
+    trap 'if [ -n "$saved" ]; then printf "%s\n" "$saved" > "$MEMINFO"; fi; exit 143' TERM
+    while [ "$tries" -lt "$max" ]; do
       if [ -e "$F/builder-stopped" ]; then
-        printf '%s\n' "$saved" > "$MEMINFO"
+        if [ -n "$saved" ]; then printf '%s\n' "$saved" > "$MEMINFO"; fi
         echo "ERROR: failed to receive status: builder stopped"
         exit 1
       fi
       sleep 0.1
       tries=$((tries + 1))
     done
-    printf '%s\n' "$saved" > "$MEMINFO"
+    if [ -n "$saved" ]; then printf '%s\n' "$saved" > "$MEMINFO"; fi
     echo "fake docker: the builder was never stopped"
     exit 1
   fi

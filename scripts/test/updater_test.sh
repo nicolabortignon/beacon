@@ -259,6 +259,28 @@ section "updater: its compose service"
 updater_service="$(sed -n '/^  updater:/,/^[^ ]/p' "$ROOT/deploy/nas/compose.yaml")"
 assert_ok "a stop waits up to 10 minutes for a deploy in progress" grep -q '^    stop_grace_period: 10m$' <<< "$updater_service"
 
+section "updater: stopping it during a build"
+new_nas
+touch "$FAKE/build-waits"  # the build runs until the builder is stopped
+(
+  cd "$TMP" || exit 1
+  export PATH="$FAKEBIN:$PATH" DOCKER="$FAKEBIN/docker" INTERVAL=1 WATCHDOG_INTERVAL=0.1
+  sh -c 'echo "$PPID"' > "$TMP/updater.pid"  # this subshell, which runs cycle()
+  . "$UPDATER"
+  cycle
+) > "$OUT" 2>&1 &
+cycle_job=$!
+tries=0
+until grep -q '^buildx build' "$FAKE/calls" 2> /dev/null || [ "$tries" -ge 100 ]; do sleep 0.1; tries=$((tries + 1)); done
+stop_sent="$(date +%s)"
+kill -TERM "$(cat "$TMP/updater.pid")"
+wait "$cycle_job"
+assert_ok "a stop during a build ends it within seconds" test $(($(date +%s) - stop_sent)) -le 3
+assert_ok "...by stopping the build container" grep -q '^buildx stop beacon-staging-builder' "$FAKE/calls"
+assert_eq 0 "$(deploys)" "...deploying nothing"
+assert_eq "" "$(state failed)" "...and without marking the commit failed"
+rm -f "$FAKE/build-waits"
+
 section "updater: what it says when it starts"
 new_nas
 (
