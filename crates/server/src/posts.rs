@@ -220,8 +220,9 @@ async fn lock_post(
 #[derive(Debug, Deserialize, ToSchema)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct PostBodyRequest {
-    /// Beacon Markdown: 1 to 20,000 characters after trimming, mentioning at most 50 people and
-    /// using at most 30 hashtags. No control characters but tab and newline.
+    /// Beacon Markdown: 1 to 20,000 characters after trimming, at least one of them visible,
+    /// mentioning at most 50 people and using at most 30 hashtags. No control characters but tab
+    /// and newline.
     #[schema(
         example = "Welcome, @[Ada Lovelace](user:0190f5a4-1c2d-7e3f-8a9b-0c1d2e3f4a5b)! #hello"
     )]
@@ -234,13 +235,17 @@ pub(crate) fn check_body(raw: &str) -> Result<(String, Extracted), ApiError> {
     let invalid = |message: &str| ApiError::invalid("body", message);
     let body = normalise_body(raw);
     let body = body.as_str();
-    if body.chars().any(|c| c < ' ' && c != '\t' && c != '\n') {
+    if body
+        .chars()
+        .any(|c| c.is_control() && c != '\t' && c != '\n')
+    {
         return Err(invalid("Remove control characters."));
     }
-    match body.chars().count() {
-        0 => return Err(invalid("Write something first.")),
-        length if length > MAX_BODY => return Err(invalid("Use at most 20,000 characters.")),
-        _ => {}
+    if body.chars().all(draws_nothing) {
+        return Err(invalid("Write something first."));
+    }
+    if body.chars().count() > MAX_BODY {
+        return Err(invalid("Use at most 20,000 characters."));
     }
     let extracted = content::extract(body);
     if extracted.too_deep {
@@ -253,6 +258,26 @@ pub(crate) fn check_body(raw: &str) -> Result<(String, Extracted), ApiError> {
         return Err(invalid("Use at most 30 hashtags in one post."));
     }
     Ok((body.to_owned(), extracted))
+}
+
+/// Whitespace, and the characters that show nothing by themselves: zero-width spaces and
+/// joiners, bidi marks, embeddings and isolates, the byte order mark, the soft hyphen, the
+/// combining grapheme joiner and variation selectors. A body made only of these is empty.
+fn draws_nothing(c: char) -> bool {
+    c.is_whitespace()
+        || matches!(
+            c,
+            '\u{00AD}'
+                | '\u{034F}'
+                | '\u{061C}'
+                | '\u{180E}'
+                | '\u{200B}'..='\u{200F}'
+                | '\u{202A}'..='\u{202E}'
+                | '\u{2060}'..='\u{2064}'
+                | '\u{2066}'..='\u{2069}'
+                | '\u{FE00}'..='\u{FE0F}'
+                | '\u{FEFF}'
+        )
 }
 
 /// A body as stored: Windows line endings normalised, surrounding whitespace trimmed.
@@ -742,8 +767,26 @@ mod tests {
     }
 
     #[test]
+    fn bodies_with_nothing_visible_are_empty() {
+        for body in [
+            "\u{200B}\u{200C}\u{200D}",
+            "\u{200E} \u{200F}\n\u{2066}\u{2069}",
+            "\u{FEFF}\u{2060}\t\u{00AD}",
+        ] {
+            assert_eq!(
+                message(check_body(body)),
+                "Write something first.",
+                "{body:?}"
+            );
+        }
+        assert!(check_body("\u{200F}שלום").is_ok());
+    }
+
+    #[test]
     fn bodies_allow_no_control_characters_but_tab_and_newline() {
-        for c in ['\0', '\u{7}', '\r', '\u{1b}', '\u{1f}'] {
+        for c in [
+            '\0', '\u{7}', '\r', '\u{1b}', '\u{1f}', '\u{7f}', '\u{85}', '\u{9f}',
+        ] {
             let body = format!("a{c}b");
             assert_eq!(
                 message(check_body(&body)),
