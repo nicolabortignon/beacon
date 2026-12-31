@@ -16,6 +16,7 @@ import {loadSession, safeReturnPath, setupStatusQuery, watchForSignOut} from './
 import {ComingSoon} from './routes/coming-soon';
 import {RouteError} from './routes/error';
 import {NotFoundPage} from './routes/not-found';
+import {normaliseHashtag} from './lib/markdown';
 
 /**
  * Each page is its own chunk, loaded when it's first visited, so the first load carries only the
@@ -105,6 +106,11 @@ const postRoute = createRoute({
 const hashtagRoute = createRoute({
   getParentRoute: () => shellRoute,
   path: 'hashtags/$tag',
+  // One address (and one cached feed) per hashtag: #Launch and #launch are the same.
+  beforeLoad: ({params}) => {
+    const tag = normaliseHashtag(params.tag);
+    if (tag !== params.tag) throw redirect({to: '/hashtags/$tag', params: {tag}, replace: true});
+  },
   component: pages.hashtag
 });
 

@@ -68,6 +68,21 @@ describe('a hashtag’s feed', () => {
     expect(api.calls('GET /api/v1/hashtags/:tag/posts')[0]?.params.tag).toBe('launch');
   });
 
+  it('goes by the normalised tag: in the address, the cache and the title', async () => {
+    const {api, router} = renderApp('/hashtags/LAUNCH', {
+      routes: {
+        'GET /api/v1/hashtags/:tag/posts': () =>
+          json({tag: 'launch', items: postsFixture(1, 1), nextCursor: null})
+      }
+    });
+
+    expect(await screen.findByRole('heading', {level: 1, name: '#launch'})).toBeDefined();
+    expect(router.state.location.pathname).toBe('/hashtags/launch');
+    expect(api.calls('GET /api/v1/hashtags/:tag/posts').map(request => request.params.tag)).toEqual(
+      ['launch']
+    );
+  });
+
   it('says when no posts use it yet', async () => {
     renderApp('/hashtags/quiet', {
       routes: {
