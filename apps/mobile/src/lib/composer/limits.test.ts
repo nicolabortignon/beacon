@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { checkBody } from './limits';
+import { NESTING_PROBLEM, checkBody } from './limits';
 
 const mention = (n: number) => `@[P${n}](user:0190a5d0-ac96-774b-bcce-${String(n).padStart(12, '0')})`;
 
@@ -29,5 +29,13 @@ describe('checkBody', () => {
     const tags = (count: number) => Array.from({ length: count }, (_, n) => `#tag${n}`).join(' ');
     expect(checkBody(tags(30)).problem).toBeNull();
     expect(checkBody(tags(31)).problem).toBe('You can use up to 30 hashtags in one post.');
+  });
+
+  it('refuses lists and quotes nested 20 levels deep, as the server does', () => {
+    // Each list and each of its items is a level: ten lists inside each other make twenty.
+    const lists = Array.from({ length: 10 }, (_, depth) => `${'  '.repeat(depth)}- level ${depth + 1}`).join('\n');
+    expect(checkBody(lists).problem).toBe('Lists and quotes can nest at most 19 levels deep.');
+    expect(checkBody(`${'> '.repeat(20)}x`).problem).toBe(NESTING_PROBLEM);
+    expect(checkBody(`${'> '.repeat(19)}x`).problem).toBeNull();
   });
 });

@@ -1,12 +1,15 @@
 // The composer's mirror of the server's post limits (the plan's "Limits"): 1–20,000 characters
-// after trimming, at most 50 people mentioned and 30 hashtags. The server checks again and has the
-// final say. Pure, so it can be unit-tested in Node.
+// after trimming, lists and quotes nested at most 19 levels deep, at most 50 people mentioned and
+// 30 hashtags. The server checks again and has the final say. Pure, so it can be unit-tested in Node.
 
 import { POST_LIMITS, extractBeaconMarkdown } from '@beacon/core';
 import { prepareBody } from './segments';
 
 /** The remaining-characters count appears once a post is this close to the limit. */
 export const COUNTER_THRESHOLD = 1_000;
+
+/** The server's message, word for word, for a body that nests too deep (validation_failed on `body`). */
+export const NESTING_PROBLEM = 'Lists and quotes can nest at most 19 levels deep.';
 
 export interface BodyCheck {
   /** The body as it would be sent. */
@@ -28,12 +31,15 @@ export function checkBody(source: string): BodyCheck {
   const length = Array.from(body).length;
   const remaining = POST_LIMITS.maxLength - length;
   // The server counts the same way, with the same rules (beacon-content).
-  const { mentions, hashtags } = extractBeaconMarkdown(body);
+  const { mentions, hashtags, tooDeep } = extractBeaconMarkdown(body);
   const counts = { mentions: mentions.length, hashtags: hashtags.length };
   let problem: string | null = null;
   if (remaining < 0) {
     const over = -remaining;
     problem = `Posts can be up to ${number(POST_LIMITS.maxLength)} characters. Remove ${number(over)} ${over === 1 ? 'character' : 'characters'} to post.`;
+  } else if (tooDeep) {
+    // Before the counts: in a body this deep the parser hides content, so they can fall short of the server's.
+    problem = NESTING_PROBLEM;
   } else if (counts.mentions > POST_LIMITS.maxMentions) {
     problem = `You can mention up to ${POST_LIMITS.maxMentions} people in one post.`;
   } else if (counts.hashtags > POST_LIMITS.maxHashtags) {
