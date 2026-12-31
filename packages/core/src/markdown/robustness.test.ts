@@ -45,6 +45,8 @@ const ADVERSARIAL: [string, string][] = [
   ['angle brackets', fill('<')],
   ['unclosed tags', fill('<a ')],
   ['unclosed comments', fill('<!--')],
+  ['HTML block lines', fill('<div>\n')],
+  ['inline tags', fill('<b>x</b>')],
   ['character references', fill('&#35;')],
   ['ampersands', fill('&')],
   ['hashes', fill('#')],
@@ -55,6 +57,9 @@ const ADVERSARIAL: [string, string][] = [
   ['unclosed mentions', fill('@[')],
   ['bare URLs', fill('https://x.test/#a ')],
   ['URLs without spaces', fill('https://x.test/')],
+  ['URLs with backticks', fill('https://x.test/`a ')],
+  ['URLs ending in backslashes', fill('https://x.test/a\\')],
+  ['URLs in images', fill('![https://x.test/_a_](https://y.test) ')],
   ['URL with open parentheses', `https://x.test/${fill('(')}`],
   ['URL with open brackets and parentheses', `https://x.test/${fill('[(')}`],
   ['URL with dots', `https://x.test/${fill('a.')}`],
@@ -71,6 +76,7 @@ const ADVERSARIAL: [string, string][] = [
   ['combining marks', `#${fill('a\u0301')}`],
   ['astral letters', fill('#\u{1d49c}')],
   ['right-to-left marks', fill('\u200f#\u05d0 ')],
+  ['control characters', fill('\u0001<\u0000a\u0001')],
 ];
 
 const timings: [string, number][] = [];
@@ -115,10 +121,14 @@ describe('random input', () => {
     '\u200f', '\u0000', '\r', 'https://x.test/', 'user:', '0190a1b2-c3d4-7e5f-8a9b-0c1d2e3f4a5b', '&#35;', '    ',
     '> ', '- ', '1. ', '```', '<div>', '](', '](user:',
   ];
-  let seed = 20261231;
+  // A small seeded PRNG (mulberry32), so failures are reproducible.
+  let state = 20261231;
   const random = () => {
-    seed = (seed * 1103515245 + 12345) % 2147483648;
-    return seed / 2147483648;
+    state = (state + 0x6d2b79f5) >>> 0;
+    let t = state;
+    t = Math.imul(t ^ (t >>> 15), t | 1);
+    t ^= t + Math.imul(t ^ (t >>> 7), t | 61);
+    return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
   };
   const randomSource = (pieces: number) => {
     let source = '';
