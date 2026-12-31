@@ -1132,4 +1132,87 @@ mod group_tests {
             assert_eq!(json["code"], code, "{denied:?}");
         }
     }
+
+    /// `sql_can_read_posts!`, which the feeds and hashtag counts filter by, agrees with
+    /// [`read_posts`] for every kind of group that can be stored, posting mode, group role and
+    /// organisation role.
+    #[sqlx::test(migrator = "crate::db::MIGRATOR")]
+    #[cfg_attr(not(db_tests), ignore = "needs Postgres: set DATABASE_URL")]
+    async fn the_sql_for_reading_posts_agrees_with_the_rule(db: sqlx::PgPool) {
+        let mut people = Vec::new();
+        for (n, org_role) in EVERYONE.into_iter().enumerate() {
+            for (m, group_role) in GROUP_ROLES.into_iter().enumerate() {
+                let id: uuid::Uuid = sqlx::query_scalar(
+                    "insert into users (email, display_name, org_role) values ($1, $2, $3) \
+                     returning id",
+                )
+                .bind(format!("person-{n}-{m}@example.test"))
+                .bind(format!("Person {n} {m}"))
+                .bind(org_role.as_str())
+                .fetch_one(&db)
+                .await
+                .unwrap();
+                people.push((
+                    id,
+                    Actor {
+                        org_role,
+                        group_role,
+                    },
+                ));
+            }
+        }
+        // An archived company group can't be stored.
+        for kind in KINDS.into_iter().filter(|kind| *kind != "company archived") {
+            for posting in ANY_POSTING {
+                let facts = group(kind, posting);
+                // Rolled back, so the next company group doesn't meet this one.
+                let mut tx = db.begin().await.unwrap();
+                let group: uuid::Uuid = sqlx::query_scalar(
+                    "insert into groups (name, privacy, posting, is_company, created_by, archived_at) \
+                     values ($1, $2, $3, $4, $5, case when $6 then now() end) returning id",
+                )
+                .bind(kind)
+                .bind(facts.privacy.as_str())
+                .bind(facts.posting.as_str())
+                .bind(facts.is_company)
+                .bind(people[0].0)
+                .bind(facts.archived)
+                .fetch_one(&mut *tx)
+                .await
+                .unwrap();
+                for (person, actor) in &people {
+                    if let Some(role) = actor.group_role {
+                        sqlx::query(
+                            "insert into group_members (group_id, user_id, role) values ($1, $2, $3)",
+                        )
+                        .bind(group)
+                        .bind(person)
+                        .bind(role.as_str())
+                        .execute(&mut *tx)
+                        .await
+                        .unwrap();
+                    }
+                }
+                for (person, actor) in &people {
+                    let readable: bool = sqlx::query_scalar(concat!(
+                        "select ",
+                        sql_can_read_posts!(),
+                        " from groups g left join group_members vm \
+                         on vm.group_id = g.id and vm.user_id = $2 where g.id = $1"
+                    ))
+                    .bind(group)
+                    .bind(person)
+                    .fetch_one(&mut *tx)
+                    .await
+                    .unwrap();
+                    assert_eq!(
+                        readable,
+                        read_posts(&facts, actor).is_ok(),
+                        "{kind} group, posting {posting:?}, {actor:?}"
+                    );
+                }
+                tx.rollback().await.unwrap();
+            }
+        }
+    }
 }
