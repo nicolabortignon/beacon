@@ -1,0 +1,54 @@
+/**
+ * Compile-time check that the shared groups, posts and feeds types (./groups.ts) are exactly the
+ * server's OpenAPI contract, as generated into @beacon/api. The web and mobile apps compile against
+ * the shared types, so `npm run typecheck` fails here when the contract and the apps drift apart.
+ * Nothing in this file exists at runtime.
+ */
+
+import type { components } from '@beacon/api';
+import type * as Accounts from './accounts';
+import type * as Groups from './groups';
+
+type Schemas = components['schemas'];
+
+/** A plain object type, so an interface and the equivalent intersection compare as equal. */
+type Flat<T> = { [K in keyof T]: T[K] };
+
+/** True only when `A` and `B` are the same type: no field missing, extra, optional or wider. */
+type Same<A, B> =
+  (<T>() => T extends Flat<A> ? 1 : 2) extends <T>() => T extends Flat<B> ? 1 : 2 ? true : false;
+
+type Expect<T extends true> = T;
+
+export type GroupsMatchTheContract = [
+  Expect<Same<Groups.GroupPrivacy, Schemas['GroupPrivacy']>>,
+  Expect<Same<Groups.GroupPosting, Schemas['GroupPosting']>>,
+  Expect<Same<Groups.GroupRole, Schemas['GroupRole']>>,
+  Expect<Same<Groups.GroupSummary, Schemas['GroupSummary']>>,
+  Expect<Same<Groups.GroupViewer, Schemas['GroupViewer']>>,
+  Expect<Same<Groups.Group, Schemas['Group']>>,
+  Expect<Same<Groups.GroupRef, Schemas['GroupRef']>>,
+  Expect<Same<Groups.GroupMember, Schemas['GroupMember']>>,
+  Expect<Same<Groups.JoinRequest, Schemas['JoinRequest']>>,
+  Expect<Same<Groups.PostViewer, Schemas['PostViewer']>>,
+  Expect<Same<Groups.Post, Schemas['Post']>>,
+  Expect<Same<Accounts.Page<Groups.GroupSummary>, Schemas['GroupPage']>>,
+  Expect<Same<Accounts.Page<Groups.GroupMember>, Schemas['GroupMemberPage']>>,
+  Expect<Same<Groups.CreateGroupRequest, Schemas['CreateGroupRequest']>>,
+  Expect<Same<Groups.GroupUpdate, Schemas['GroupUpdate']>>,
+  // The contract's Group is an intersection (GroupSummary & …), which only compares as the same
+  // type once flattened, so the group in a join answer is checked on its own.
+  Expect<Same<Omit<Groups.JoinGroupResponse, 'group'>, Omit<Schemas['JoinGroupResponse'], 'group'>>>,
+  Expect<Same<Groups.JoinGroupResponse['group'], Schemas['JoinGroupResponse']['group']>>,
+  Expect<Same<Groups.JoinRequestList, Schemas['JoinRequestList']>>,
+  Expect<Same<Groups.AddMembersRequest, Schemas['AddMembersRequest']>>,
+  Expect<Same<Groups.AddMembersResponse, Schemas['AddMembersResponse']>>,
+  Expect<Same<Groups.ChangeRoleRequest, Schemas['ChangeRoleRequest']>>,
+  Expect<Same<Groups.PostBodyRequest, Schemas['PostBodyRequest']>>,
+  Expect<Same<Groups.GroupPostsPage, Schemas['GroupPostsPage']>>,
+  Expect<Same<Groups.FeedPage, Schemas['FeedPage']>>,
+  Expect<Same<Groups.FeedSeenRequest, Schemas['FeedSeenRequest']>>,
+  Expect<Same<Groups.HashtagCount, Schemas['HashtagCount']>>,
+  Expect<Same<Groups.HashtagList, Schemas['HashtagList']>>,
+  Expect<Same<Groups.HashtagPostsPage, Schemas['HashtagPostsPage']>>,
+];

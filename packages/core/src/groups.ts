@@ -2,9 +2,9 @@
  * Beacon groups, posts and feeds API (v0.0.3): request and response shapes shared by the web and
  * mobile apps.
  *
- * Mirrors the contract in docs/plans/2026-12-31-v0.0.3-groups-posts.md. When the server's OpenAPI
- * contract lands, these are checked against (or replaced by) the generated types in @beacon/api.
- * All timestamps are RFC 3339 strings; all IDs are UUIDv7 strings.
+ * Mirrors the contract in docs/plans/2026-12-31-v0.0.3-groups-posts.md. ./groups.contract.ts checks
+ * at compile time that these are exactly the server's OpenAPI contract, as generated into
+ * @beacon/api. All timestamps are RFC 3339 strings; all IDs are UUIDv7 strings.
  */
 
 import type { Page, UserSummary } from './accounts';
@@ -100,8 +100,13 @@ export interface CreateGroupRequest {
   posting?: GroupPosting;
 }
 
-/** `PATCH /groups/{id}` */
-export type GroupUpdate = Partial<Pick<Group, 'name' | 'description' | 'privacy' | 'posting'>>;
+/** `PATCH /groups/{id}`: fields left out stay as they are; an empty or `null` description clears it. */
+export interface GroupUpdate {
+  name?: string;
+  description?: string | null;
+  privacy?: GroupPrivacy;
+  posting?: GroupPosting;
+}
 
 /** `POST /groups/{id}/join`: open groups join at once (`request` is null); closed groups return the pending request. */
 export interface JoinGroupResponse {
