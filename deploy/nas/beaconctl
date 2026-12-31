@@ -301,18 +301,19 @@ backup_db() {
   fi
   mv -f "$tmp" "$file"
   fix_owner "$file"
-  prune_backups
   printf '%s\n' "$file"
 }
 
+# prune_backups [file to keep...]: keep the newest KEEP_BACKUPS dumps, and the files named.
+# backup_db doesn't prune by itself: a restore's safety dump mustn't prune the dump being restored.
 prune_backups() {
-  local n=0 name
+  local n=0 name keep
   for name in $(ls -1 "$BACKUP_DIR" | grep -E '^beacon-[0-9]{8}T[0-9]{6}Z-.*\.sql\.gz$' | sort -r); do
     n=$((n + 1))
-    if [ "$n" -gt "$KEEP_BACKUPS" ]; then
-      rm -f "$BACKUP_DIR/$name"
-      log "Removed old backup $name"
-    fi
+    [ "$n" -gt "$KEEP_BACKUPS" ] || continue
+    for keep in "$@"; do [ "$(basename "$keep")" != "$name" ] || continue 2; done
+    rm -f "$BACKUP_DIR/$name"
+    log "Removed old backup $name"
   done
 }
 
@@ -561,6 +562,7 @@ deploy_tag() {
   fi
   D_BACKUP="$backup_file"
   log "Backup saved: ${backup_file#"$STACK_DIR"/}"
+  prune_backups "$backup_file"
 
   if ! env_set BEACON_IMAGE_TAG "$tag"; then
     err "Couldn't write $ENV_FILE (is the disk full?): the deploy is cancelled"
@@ -632,6 +634,7 @@ cmd_backup() {
   local file tag
   tag="$(env_get BEACON_IMAGE_TAG)"
   file="$(backup_db "${tag:-none}")"
+  prune_backups "$file"
   log "Backup saved: $file ($(du -h "$file" | cut -f1))"
 }
 
@@ -659,6 +662,8 @@ cmd_restore() {
   log "Taking a safety backup of the current database first"
   safety="$(backup_db "${tag:-none}-pre-restore")" || die "The safety backup failed; nothing was changed"
   log "Safety backup: ${safety#"$STACK_DIR"/}"
+  # Once more, now: if the dump changed or vanished meanwhile, stop while Beacon still runs.
+  check_dump "$file" || die "Nothing was changed: Beacon keeps running (the safety dump stays in backups/)."
   log "Stopping Beacon"
   # Removed, not just stopped: if the restore fails, a reboot mustn't bring it back (restart:
   # always) on a half-empty database.
@@ -674,6 +679,7 @@ cmd_restore() {
     return 2
   fi
   log "Database restored"
+  prune_backups "$file" "$safety"
   if [ -e "$ATTENTION_FILE" ]; then
     log "NEEDS_ATTENTION is still there: once everything works, clear it with beaconctl resolve"
   fi

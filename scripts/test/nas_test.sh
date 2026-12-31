@@ -387,6 +387,26 @@ else
   section "scripts/deploy-nas.sh: skipped (it runs on macOS only)"
 fi
 
+section "beaconctl restore: with a full set of dumps"
+new_stack
+image 0.0.1-1111111 "$R1"
+ctl deploy beacon-staging:0.0.1-1111111 || fail "set-up deploy"
+i=1
+while [ "$i" -le 13 ]; do  # with the deploy's dump: 14, as many as KEEP_BACKUPS keeps
+  printf '%s\n' "DB:old$i" '-- PostgreSQL database dump complete' | gzip > "$STACK/backups/beacon-202001$(printf '%02d' "$i")T000000Z-none.sql.gz"
+  i=$((i + 1))
+done
+oldest="$(ls -1 "$STACK/backups" | sort | head -n 1)"
+assert_eq beacon-20200101T000000Z-none.sql.gz "$oldest" "the oldest dump is the one to restore"
+if ctl restore "backups/$oldest" --yes; then pass; else fail "restoring the oldest of a full set works"; show_output; fi
+assert_eq "old1+$R1" "$(db)" "...the database holds it"
+assert_ok "...and the dump is still there" test -f "$STACK/backups/$oldest"
+assert_eq "sha256:$R1" "$(running)" "...and Beacon runs"
+echo "$STACK/backups/$oldest" > "$FAKE/truncate-after-dump"  # the dump changes after the first check
+assert_eq 1 "$(rc restore "backups/$oldest" --yes)" "a dump that breaks after the first check is caught before Beacon is removed"
+assert_eq "sha256:$R1" "$(running)" "...so Beacon keeps running"
+assert_eq "old1+$R1" "$(db)" "...on its database"
+
 # ---------------------------------------------------------------- summary
 
 echo

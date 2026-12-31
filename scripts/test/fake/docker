@@ -14,6 +14,7 @@
 #   fail-<operation>    makes that operation fail (see fail_if calls below)
 #   readonly-after-dump, readonly-after-start
 #                       hold a directory to make read-only at that moment (a full disk)
+#   truncate-after-dump holds a file to empty right after the next pg_dump
 #   dump-trailer        extra blank lines pg_dump writes after its end marker
 #   build-drains-memory the next build drops MemAvailable in $MEMINFO to this many kB
 #   calls               every invocation, one per line
@@ -178,6 +179,7 @@ fake_pg_dump() {
   extra="$(cat "$F/dump-trailer" 2> /dev/null || echo 0)"
   while [ "$extra" -gt 0 ]; do echo; extra=$((extra - 1)); done
   make_readonly readonly-after-dump
+  if [ -f "$F/truncate-after-dump" ]; then : > "$(cat "$F/truncate-after-dump")"; rm -f "$F/truncate-after-dump"; fi
 }
 
 fake_psql() {
