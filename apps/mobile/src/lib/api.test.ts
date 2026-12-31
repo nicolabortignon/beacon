@@ -102,6 +102,13 @@ describe('createApiClient', () => {
     });
   });
 
+  it('knows the codes groups and posts answer with', async () => {
+    for (const code of ['group_archived', 'last_admin', 'company_group', 'privacy_widening', 'pin_limit']) {
+      const api = createApiClient({ baseUrl: BASE, fetch: fakeFetch({ status: 409, body: { code, title: 'Conflict' } }) });
+      expect(await api.request('POST', '/groups')).toMatchObject({ ok: false, error: { kind: 'http', status: 409, code } });
+    }
+  });
+
   it('keeps the status but no code for unknown codes and non-JSON error pages', async () => {
     const unknown = createApiClient({ baseUrl: BASE, fetch: fakeFetch({ status: 400, body: { code: 'something_new', title: 'New' } }) });
     expect(await unknown.request('GET', '/users')).toMatchObject({ ok: false, error: { kind: 'http', status: 400, code: null, title: 'New' } });
