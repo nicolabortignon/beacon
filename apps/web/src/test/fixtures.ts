@@ -190,6 +190,7 @@ export function groupFixture(
   fields: Partial<Omit<Group, 'viewer'>> & {viewer?: Partial<GroupViewer>} = {}
 ): Group {
   const {viewer, ...rest} = fields;
+  const merged = {...viewerAs.member, ...viewer};
   return {
     id: `0190a5d2-0000-7000-b000-${String(id).padStart(12, '0')}`,
     name: `Group ${id}`,
@@ -200,10 +201,11 @@ export function groupFixture(
     memberCount: 12,
     lastPostAt: '2026-12-30T09:00:00Z',
     viewerRole: 'member',
+    viewerCanPost: merged.canPost,
     description: '',
     createdAt: '2026-12-01T09:00:00Z',
     ...rest,
-    viewer: {...viewerAs.member, ...viewer}
+    viewer: merged
   };
 }
 
