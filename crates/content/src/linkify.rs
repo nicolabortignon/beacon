@@ -7,6 +7,7 @@
 //! expression it mirrors.
 
 use std::net::Ipv6Addr;
+use std::ops::Range;
 
 use crate::chars::{is_pseudo_letter, is_text_separator, is_zcc, is_zpcc};
 
@@ -77,41 +78,77 @@ pub(crate) fn url_rule_at(text: &str, start: usize) -> Option<UrlRule> {
     }
 }
 
-/// Where the bare URL starting at `start` ends (exclusive), if one starts there. linkify-it sees
-/// the text only up to `limit`; the inline rule's URLs also drop trailing asterisks.
-pub(crate) fn url_end(text: &str, start: usize, limit: usize, rule: UrlRule) -> Option<usize> {
-    let text = text.get(..limit)?;
-    let rest = text.get(start..)?;
-    let scheme = if starts_with_ignore_case(rest, "https:") {
-        6
-    } else if starts_with_ignore_case(rest, "http:") {
-        5
-    } else {
-        return None;
-    };
-    let after_scheme = start + scheme;
-    // linkify-it only looks MAX_LENGTH UTF-16 units past the scheme: the text ends there for it.
-    let mut view_end = after_scheme;
-    let mut units = 0;
-    for c in text[after_scheme..].chars() {
-        units += c.len_utf16();
-        if units > MAX_LENGTH {
-            break;
-        }
-        view_end += c.len_utf8();
-    }
-    let view = &text[..view_end];
-    if !view[after_scheme..].starts_with("//") {
-        return None;
-    }
-    let host_end = host_port_end(view, after_scheme + 2)?;
-    let mut end = path_end(view, host_end);
-    if rule == UrlRule::Inline {
-        while end > after_scheme && view.as_bytes()[end - 1] == b'*' {
-            end -= 1;
+/// Matches bare URLs in one text.
+///
+/// linkify-it only looks [`MAX_LENGTH`] UTF-16 units past a URL's scheme: the text ends there for
+/// it. The finder remembers where that view ends. Asked about URLs in increasing order of where
+/// they start, the view only moves forward, so finding every URL in a text takes linear time
+/// rather than [`MAX_LENGTH`] steps for each place a URL might start. Other orders work too, just
+/// more slowly.
+pub(crate) struct UrlFinder<'a> {
+    text: &'a str,
+    /// The last view: it starts after a scheme, ends at `view.end` and holds `units` UTF-16 units.
+    view: Range<usize>,
+    units: usize,
+}
+
+impl<'a> UrlFinder<'a> {
+    pub(crate) fn new(text: &'a str) -> Self {
+        Self {
+            text,
+            view: 0..0,
+            units: 0,
         }
     }
-    Some(end)
+
+    /// Where the bare URL starting at `start` ends (exclusive), if one starts there. linkify-it
+    /// sees the text only up to `limit`; the inline rule's URLs also drop trailing asterisks.
+    pub(crate) fn url_end(&mut self, start: usize, limit: usize, rule: UrlRule) -> Option<usize> {
+        let rest = self.text.get(start..limit)?;
+        let scheme = if starts_with_ignore_case(rest, "https:") {
+            6
+        } else if starts_with_ignore_case(rest, "http:") {
+            5
+        } else {
+            return None;
+        };
+        let after_scheme = start + scheme;
+        let view = &self.text[..self.view_end(after_scheme).min(limit)];
+        if !view[after_scheme..].starts_with("//") {
+            return None;
+        }
+        let host_end = host_port_end(view, after_scheme + 2)?;
+        let mut end = path_end(view, host_end);
+        if rule == UrlRule::Inline {
+            while end > after_scheme && view.as_bytes()[end - 1] == b'*' {
+                end -= 1;
+            }
+        }
+        Some(end)
+    }
+
+    /// Where linkify-it's view of the text ends for a URL whose scheme ends at `start`.
+    fn view_end(&mut self, start: usize) -> usize {
+        if start < self.view.start || start > self.view.end {
+            self.view = start..start;
+            self.units = 0;
+        } else {
+            let dropped: usize = self.text[self.view.start..start]
+                .chars()
+                .map(char::len_utf16)
+                .sum();
+            self.units -= dropped;
+            self.view.start = start;
+        }
+        for c in self.text[self.view.end..].chars() {
+            if self.units + c.len_utf16() > MAX_LENGTH {
+                break;
+            }
+            self.units += c.len_utf16();
+            self.view.end += c.len_utf8();
+        }
+        self.view.end
+    }
 }
 
 /// `(?:ipv6_url_host|(?:(?:domain)\.){0,10}domain)` + `src_port` + `src_host_terminator`.
@@ -342,7 +379,9 @@ mod tests {
     use super::*;
 
     fn url(text: &str) -> Option<&str> {
-        url_end(text, 0, text.len(), UrlRule::Inline).map(|end| &text[..end])
+        UrlFinder::new(text)
+            .url_end(0, text.len(), UrlRule::Inline)
+            .map(|end| &text[..end])
     }
 
     #[test]
@@ -435,10 +474,49 @@ mod tests {
         assert_eq!(url_rule_at("a.https://x.test", 2), Some(UrlRule::Core));
         assert_eq!(url_rule_at("---https://x.test", 3), Some(UrlRule::Core));
         let text = "https://x.test/a*";
+        let mut finder = UrlFinder::new(text);
         assert_eq!(
-            url_end(text, 0, text.len(), UrlRule::Core),
+            finder.url_end(0, text.len(), UrlRule::Core),
             Some(text.len())
         );
-        assert_eq!(url_end(text, 0, 15, UrlRule::Core), Some(15));
+        assert_eq!(finder.url_end(0, 15, UrlRule::Core), Some(15));
+    }
+
+    #[test]
+    fn sees_max_length_utf16_units_past_the_scheme() {
+        let text = format!("https://x.test/{}", "a".repeat(MAX_LENGTH));
+        let end = UrlFinder::new(&text).url_end(0, text.len(), UrlRule::Inline);
+        assert_eq!(end, Some("https:".len() + MAX_LENGTH));
+        // An astral letter is two UTF-16 units: after `//x.test/`, 4,995 of them fit.
+        let text = format!("https://x.test/{}", "\u{1d49c}".repeat(MAX_LENGTH));
+        let end = UrlFinder::new(&text).url_end(0, text.len(), UrlRule::Inline);
+        assert_eq!(end, Some("https://x.test/".len() + 4 * 4_995));
+    }
+
+    #[test]
+    fn finds_the_same_urls_in_any_order() {
+        // Views of 10,000 units reach across several URLs, through letters of 1 to 4 bytes.
+        let text = ["\u{e9}", "\u{1d49c}", "a", "\u{65e5}"]
+            .iter()
+            .map(|letter| format!("https://x.test/{} ", letter.repeat(3_000)))
+            .collect::<String>()
+            .repeat(2);
+        let starts: Vec<usize> = text.match_indices("https:").map(|(at, _)| at).collect();
+        let fresh: Vec<Option<usize>> = starts
+            .iter()
+            .map(|&at| UrlFinder::new(&text).url_end(at, text.len(), UrlRule::Inline))
+            .collect();
+        let mut finder = UrlFinder::new(&text);
+        let in_order: Vec<Option<usize>> = starts
+            .iter()
+            .map(|&at| finder.url_end(at, text.len(), UrlRule::Inline))
+            .collect();
+        assert_eq!(in_order, fresh);
+        let reversed: Vec<Option<usize>> = starts
+            .iter()
+            .rev()
+            .map(|&at| finder.url_end(at, text.len(), UrlRule::Inline))
+            .collect();
+        assert_eq!(reversed.into_iter().rev().collect::<Vec<_>>(), fresh);
     }
 }

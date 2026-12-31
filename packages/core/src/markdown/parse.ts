@@ -147,6 +147,16 @@ function withoutFinalNewline(text: string): string {
   return text.endsWith('\n') ? text.slice(0, -1) : text;
 }
 
+/**
+ * The `href` of an allowed destination: its scheme in lowercase, so renderers can compare it
+ * exactly, then markdown-it's percent-encoding and punycode. Allowed destinations start with
+ * `http:`, `https:` or `mailto:`, so the first colon ends the scheme.
+ */
+function linkHref(destination: string, encodeHref: (url: string) => string): string {
+  const colon = destination.indexOf(':');
+  return encodeHref(destination.slice(0, colon).toLowerCase() + destination.slice(colon));
+}
+
 /** A text node while the tree is built: `literal` holds the indices of escaped characters. */
 interface RawText {
   type: 'text';
@@ -317,7 +327,7 @@ function convertInline(tokens: Token[], encodeHref: (url: string) => string): In
         const href = String(token.attrGet('href') ?? '');
         const destination = insideLink() ? ({ kind: 'text' } as const) : classifyDestination(href);
         if (destination.kind === 'mention') stack.push({ kind: 'mention', userId: destination.userId, children: [] });
-        else if (destination.kind === 'link') stack.push({ kind: 'link', href: encodeHref(href), children: [] });
+        else if (destination.kind === 'link') stack.push({ kind: 'link', href: linkHref(href, encodeHref), children: [] });
         else stack.push({ kind: 'unwrap', children: [] });
         break;
       }
@@ -334,7 +344,7 @@ function convertInline(tokens: Token[], encodeHref: (url: string) => string): In
         altText(token.children ?? [], alt);
         const src = String(token.attrGet('src') ?? '');
         if (!insideLink() && classifyDestination(src).kind === 'link') {
-          top().children.push({ type: 'link', href: encodeHref(src), children: alt });
+          top().children.push({ type: 'link', href: linkHref(src, encodeHref), children: alt });
         } else {
           for (const node of alt) append(top().children, node);
         }

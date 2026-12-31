@@ -2,6 +2,27 @@ import type { BeaconMarkdownExtract, Block, Inline } from './ast';
 import { parseBeaconMarkdown } from './parse';
 import { trimWhiteSpace } from './text';
 
+/**
+ * markdown-it's `commonmark` preset nests block quotes, lists and list items at most this deep. It
+ * hides what's inside the deepest ones and, after a list item there, the rest of the quote or post
+ * around the list. It still creates the containers at this depth, so the tree shows them.
+ */
+const MAX_BLOCK_DEPTH = 20;
+
+/** How deeply block quotes, lists and list items nest, counting each of them. */
+function blockDepth(blocks: Block[]): number {
+  let deepest = 0;
+  for (const block of blocks) {
+    if (block.type === 'quote') deepest = Math.max(deepest, 1 + blockDepth(block.children));
+    else if (block.type === 'list') {
+      let items = 0;
+      for (const item of block.items) items = Math.max(items, 1 + blockDepth(item));
+      deepest = Math.max(deepest, 1 + items);
+    }
+  }
+  return deepest;
+}
+
 /** Joins non-empty parts with `\n`: dividers, empty items and empty code blocks add nothing. */
 function joinParts(parts: string[]): string {
   return parts.filter((part) => part !== '').join('\n');
@@ -71,13 +92,19 @@ export function beaconMarkdownPlainText(blocks: Block[]): string {
 }
 
 /**
- * Mentions, hashtags and plain text of a post. The server computes the same with the Rust crate
- * `beacon-content`; both follow contracts/beacon-markdown/fixtures.json. Never throws.
+ * Mentions, hashtags and plain text of a post, and whether its blocks nest too deep to send. The
+ * server computes the same with the Rust crate `beacon-content`; both follow
+ * contracts/beacon-markdown/fixtures.json. Never throws.
  */
 export function extractBeaconMarkdown(source: string): BeaconMarkdownExtract {
   const blocks = parseBeaconMarkdown(source);
   const mentions = new Set<string>();
   const hashtags = new Set<string>();
   collectBlocks(blocks, mentions, hashtags);
-  return { mentions: [...mentions], hashtags: [...hashtags], plainText: beaconMarkdownPlainText(blocks) };
+  return {
+    mentions: [...mentions],
+    hashtags: [...hashtags],
+    plainText: beaconMarkdownPlainText(blocks),
+    tooDeep: blockDepth(blocks) >= MAX_BLOCK_DEPTH,
+  };
 }
