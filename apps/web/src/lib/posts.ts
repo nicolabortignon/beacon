@@ -166,16 +166,21 @@ export function isNewer(id: string, than: string): boolean {
 /**
  * Whether `latest` (the newest page, just fetched) has posts that the feed's first page doesn't
  * show (pinned or not) and that are newer than its oldest post. Posts that were deleted, or that
- * only moved onto the newest page because others were deleted, don't count.
+ * only moved onto the newest page because others were deleted, don't count; nor do the reader's
+ * own (`readerId`), which aren't news to them.
  */
 export function hasUnseenPosts(
   firstPage: Pick<FeedPageData, 'items' | 'pinned'>,
-  latest: readonly Post[]
+  latest: readonly Post[],
+  readerId?: string
 ): boolean {
   const shown = new Set([...(firstPage.pinned ?? []), ...firstPage.items].map(post => post.id));
   const oldest = firstPage.items.at(-1)?.id;
   return latest.some(
-    post => !shown.has(post.id) && (oldest === undefined || isNewer(post.id, oldest))
+    post =>
+      !shown.has(post.id) &&
+      post.author.id !== readerId &&
+      (oldest === undefined || isNewer(post.id, oldest))
   );
 }
 

@@ -149,6 +149,41 @@ describe('home feed', () => {
     expect(screen.queryByText('New since you last looked')).toBeNull();
   });
 
+  it('doesn’t count the reader’s own posts as new, even after a reload', async () => {
+    const mine = postsFixture(2, 4, {author: summaryOf(owner)});
+    renderHome({
+      'GET /api/v1/feed': () =>
+        feedPage([...mine, ...postsFixture(2, 2)], {seenPostId: postId(2)})
+    });
+    await homeFeed();
+
+    expect(screen.queryByText('New since you last looked')).toBeNull();
+  });
+
+  it('doesn’t offer the reader’s own new posts as new ones', async () => {
+    let withMine = false;
+    const {api} = renderHome({
+      'GET /api/v1/feed': () =>
+        feedPage(
+          withMine
+            ? [postFixture(4, {author: summaryOf(owner)}), ...postsFixture(3, 3)]
+            : postsFixture(3, 3),
+          {seenPostId: postId(3)}
+        )
+    });
+    await homeFeed();
+    withMine = true;
+
+    act(() => {
+      focusManager.setFocused(false);
+      focusManager.setFocused(true);
+    });
+
+    await waitFor(() => expect(api.calls('GET /api/v1/feed')).toHaveLength(2));
+    await act(async () => {});
+    expect(screen.queryByRole('button', {name: 'New posts'})).toBeNull();
+  });
+
   it('moves the marker to the newest post once it has been shown', async () => {
     const scrolling = watchIntersections();
     const {api} = renderHome({

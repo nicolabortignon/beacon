@@ -32,6 +32,7 @@ import {
   postsApi,
   wasAddedHere
 } from '../lib/posts';
+import {useCurrentUser} from '../lib/session';
 import {useUnsentPosts} from '../lib/unsent';
 import {PostCard} from './PostCard';
 import {UnsentPostCard} from './UnsentPostCard';
@@ -113,6 +114,7 @@ export function Feed({source, label, emptyState, showGroup = true, renderError}:
   const queryClient = useQueryClient();
   const feed = useInfiniteQuery(feedQuery(source));
   const feedRef = useRef<HTMLDivElement>(null);
+  const readerId = useCurrentUser()?.id;
 
   // A 403 or 404 means the reader may no longer see these posts (they left the group, were
   // removed, or it went): the cached ones go too, from this feed and the others.
@@ -157,7 +159,7 @@ export function Feed({source, label, emptyState, showGroup = true, renderError}:
 
   // The "seen" marker (home feed only): where the reader last looked, from before this visit.
   const seenPostId = source.kind === 'home' ? (firstPage?.seenPostId ?? null) : null;
-  const dividerIndex = unreadDividerIndex(items, seenPostId);
+  const dividerIndex = unreadDividerIndex(items, seenPostId, readerId);
   const newestFetched = items.find(post => !wasAddedHere(post));
   const markSeen = useMutation({mutationFn: postsApi.markSeen});
   const marked = useRef<string | null>(null);
@@ -272,6 +274,7 @@ export function Feed({source, label, emptyState, showGroup = true, renderError}:
         <NewPostsButton
           source={source}
           firstPage={firstPage}
+          readerId={readerId}
           updatedAt={feed.dataUpdatedAt}
           isRefreshing={feed.isRefetching}
           onPress={() => void showNewPosts()}
@@ -361,12 +364,14 @@ export function Feed({source, label, emptyState, showGroup = true, renderError}:
 function NewPostsButton({
   source,
   firstPage,
+  readerId,
   updatedAt,
   isRefreshing,
   onPress
 }: {
   source: FeedSource;
   firstPage: FeedPageData;
+  readerId: string | undefined;
   updatedAt: number;
   isRefreshing: boolean;
   onPress: () => void;
@@ -376,7 +381,7 @@ function NewPostsButton({
     initialData: firstPage,
     initialDataUpdatedAt: updatedAt
   });
-  const hasNewPosts = hasUnseenPosts(firstPage, latest.data.items);
+  const hasNewPosts = hasUnseenPosts(firstPage, latest.data.items, readerId);
   return (
     <>
       <div role="status" className={visuallyHidden}>
@@ -396,16 +401,18 @@ function NewPostsButton({
 /**
  * Where the "New since you last looked" divider goes: above the first post at or below the
  * marker, among `items` (newest first). Null when there's nothing new above it, or no marker.
+ * The reader's own posts (`readerId`, or added by this tab) aren't news to them.
  */
 export function unreadDividerIndex(
   items: readonly Post[],
-  seenPostId: string | null
+  seenPostId: string | null,
+  readerId?: string
 ): number | null {
   if (seenPostId === null) return null;
   const index = items.findIndex(post => !isNewer(post.id, seenPostId));
   if (index <= 0) return null;
-  // The reader's own new posts aren't news to them.
-  return items.slice(0, index).some(post => !wasAddedHere(post)) ? index : null;
+  const isNews = (post: Post) => !wasAddedHere(post) && post.author.id !== readerId;
+  return items.slice(0, index).some(isNews) ? index : null;
 }
 
 function UnreadDivider() {
