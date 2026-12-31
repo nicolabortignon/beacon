@@ -12,7 +12,12 @@ import {useQueryClient} from '@tanstack/react-query';
 import {useId, useMemo, useRef, useState} from 'react';
 import {Initials} from '../app/Initials';
 import {DraftEditor} from '../composer';
-import {discardUnsentPost, retryUnsentPost, type UnsentPost} from '../lib/unsent';
+import {
+  discardUnsentPost,
+  retryUnsentPost,
+  risksTwoPosts,
+  type UnsentPost
+} from '../lib/unsent';
 import {BeaconMarkdown} from './BeaconMarkdown';
 import {Byline, byline, card, header, metaRow} from './PostCard';
 import {metadata} from './RelativeTime';
@@ -46,7 +51,8 @@ export interface UnsentPostCardProps {
 /**
  * A post the reader wrote that isn't published: "Posting…" while it's being sent; "Not posted",
  * with the reason, when the server refused it, to send again (Retry), change (Edit) or drop
- * (Discard). Its text stays until one of those succeeds.
+ * (Discard). Its text stays until one of those succeeds. When the last try may have been posted
+ * after all, sending a changed version asks first: both could end up live.
  */
 export function UnsentPostCard({
   unsent,
@@ -65,6 +71,8 @@ export function UnsentPostCard({
   const blocks = useMemo(() => parseBeaconMarkdown(unsent.body), [unsent.body]);
   const [isEditing, setEditing] = useState(false);
   const [confirmingDiscard, setConfirmingDiscard] = useState(false);
+  // An edited version waiting for the reader to say it may go, though both could be posted.
+  const [riskyVersion, setRiskyVersion] = useState<string | null>(null);
   const failed = unsent.status === 'failed';
 
   async function send(body?: string) {
@@ -121,7 +129,10 @@ export function UnsentPostCard({
         {isEditing ? (
           <DraftEditor
             body={unsent.body}
-            onSubmit={body => void send(body)}
+            onSubmit={body => {
+              if (risksTwoPosts(unsent, body)) setRiskyVersion(body);
+              else void send(body);
+            }}
             onCancel={() => {
               setEditing(false);
               articleRef.current?.focus();
@@ -147,6 +158,19 @@ export function UnsentPostCard({
           </Button>
         </ButtonGroup>
       )}
+      <DialogContainer onDismiss={() => setRiskyVersion(null)}>
+        {riskyVersion !== null && (
+          <AlertDialog
+            title="Send this version?"
+            variant="warning"
+            primaryActionLabel="Send"
+            cancelLabel="Cancel"
+            onPrimaryAction={() => void send(riskyVersion)}>
+            {`Your earlier try may have been posted in ‘${unsent.group.name}’. ` +
+              'If it was, both will be posted.'}
+          </AlertDialog>
+        )}
+      </DialogContainer>
       <DialogContainer onDismiss={() => setConfirmingDiscard(false)}>
         {confirmingDiscard && (
           <AlertDialog

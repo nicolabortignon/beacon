@@ -88,10 +88,11 @@ describe('unsent posts when a session ends', () => {
     idempotencyKey: id.repeat(32),
     status: 'failed',
     error: 'Beacon couldn’t be reached.',
+    maybePosted: true,
     ...patch
   });
   const failed = unsent('a', {});
-  const sending = unsent('b', {status: 'sending', error: null});
+  const sending = unsent('b', {status: 'sending', error: null, maybePosted: false});
 
   beforeEach(() => {
     sessionStorage.clear();
@@ -121,7 +122,12 @@ describe('unsent posts when a session ends', () => {
 
     queryClient.setQueryData(sessionQueryKey, sessionFor(owner));
     expect(queryClient.getQueryData(unsentPostsKey)).toEqual([
-      {...sending, status: 'failed', error: 'Your session ended before it was posted.'},
+      {
+        ...sending,
+        status: 'failed',
+        error: 'Your session ended before it was posted.',
+        maybePosted: true
+      },
       failed
     ]);
     // Only once.

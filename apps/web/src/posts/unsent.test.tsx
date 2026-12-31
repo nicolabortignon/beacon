@@ -166,7 +166,9 @@ describe('a post the server refused', () => {
   it('can be edited and sent again, with a new key for the new text', async () => {
     let attempts = 0;
     const {api, user} = renderHome(request =>
-      ++attempts === 1 ? new Response(null, {status: 503}) : created(request)
+      ++attempts === 1
+        ? problem(429, 'rate_limited', {}, {'Retry-After': '1'})
+        : created(request)
     );
     const feed = await homeFeed();
     await user.click(await composer());
@@ -185,6 +187,59 @@ describe('a post the server refused', () => {
     );
     expect(api.calls(CREATE)[1]?.body).toEqual({body: 'Launch day! Doors open at 9.'});
     expect(keysSent(api)[1]).not.toBe(keysSent(api)[0]);
+  });
+
+  it('asks first when an earlier try may have been posted, then sends the new text', async () => {
+    let attempts = 0;
+    const {api, user} = renderHome(request =>
+      ++attempts === 1 ? new Response(null, {status: 503}) : created(request)
+    );
+    const feed = await homeFeed();
+    await user.click(await composer());
+    await user.keyboard(`Launch day!${sendShortcut}`);
+
+    await user.click(await within(feed).findByRole('button', {name: 'Edit'}));
+    const editor = await within(feed).findByRole('textbox', {name: 'Edit post'});
+    await waitFor(() => expect(document.activeElement).toBe(editor));
+    await user.keyboard(' Doors open at 9.');
+    await user.click(within(feed).getByRole('button', {name: 'Post'}));
+
+    // A warning: S2 puts an icon labelled "Alert" before the title.
+    const dialog = await screen.findByRole('alertdialog', {name: /Send this version\?$/});
+    expect(dialog.textContent).toContain(
+      'Your earlier try may have been posted in ‘Design’. If it was, both will be posted.'
+    );
+    expect(api.calls(CREATE)).toHaveLength(1);
+    await user.click(within(dialog).getByRole('button', {name: 'Send'}));
+
+    await waitFor(() => expect(api.calls(CREATE)).toHaveLength(2));
+    expect(api.calls(CREATE)[1]?.body).toEqual({body: 'Launch day! Doors open at 9.'});
+    expect(keysSent(api)[1]).not.toBe(keysSent(api)[0]);
+  });
+
+  it('goes back to editing when the reader would rather not risk two posts', async () => {
+    const {api, user} = renderHome(() => {
+      throw new TypeError('Failed to fetch');
+    });
+    const feed = await homeFeed();
+    await user.click(await composer());
+    await user.keyboard(`Launch day!${sendShortcut}`);
+
+    await user.click(await within(feed).findByRole('button', {name: 'Edit'}));
+    const editor = await within(feed).findByRole('textbox', {name: 'Edit post'});
+    await waitFor(() => expect(document.activeElement).toBe(editor));
+    await user.keyboard(' Doors open at 9.');
+    await user.click(within(feed).getByRole('button', {name: 'Post'}));
+    const dialog = await screen.findByRole('alertdialog', {name: /Send this version\?$/});
+    await user.click(within(dialog).getByRole('button', {name: 'Cancel'}));
+
+    await waitFor(() =>
+      expect(screen.queryByRole('alertdialog', {name: /Send this version\?$/})).toBeNull()
+    );
+    expect(api.calls(CREATE)).toHaveLength(1);
+    expect(within(feed).getByRole('textbox', {name: 'Edit post'}).textContent).toBe(
+      'Launch day! Doors open at 9.'
+    );
   });
 
   it('is discarded only after the reader confirms', async () => {

@@ -1,3 +1,4 @@
+import {ApiError} from '@beacon/api';
 import {type GroupRef, IDEMPOTENCY_KEY_HEADER, type Post, type UserSummary} from '@beacon/core';
 import {notifyManager, type QueryClient, useQuery, useQueryClient} from '@tanstack/react-query';
 import {errorMessage} from './errors';
@@ -26,6 +27,12 @@ export interface UnsentPost {
   status: 'sending' | 'failed';
   /** Why it wasn't published, once it failed. */
   error: string | null;
+  /**
+   * Whether the last try may have published it after all, though it failed: no answer came, or
+   * the server ran into a problem. Sending the same text again is safe (same key); changed text
+   * could then make a second post.
+   */
+  maybePosted: boolean;
 }
 
 /** Where unsent posts are cached. The query client keeps them until sign-out (`gcTime`). */
@@ -57,6 +64,19 @@ export function useUnsentPosts(source: FeedSource): UnsentPost[] {
   });
   if (source.kind === 'hashtag') return [];
   return source.kind === 'group' ? data.filter(post => post.group.id === source.groupId) : data;
+}
+
+/** Whether a failed try may have published the post anyway: no answer, or a server error. */
+function mayHaveBeenPosted(error: unknown): boolean {
+  return !(error instanceof ApiError) || error.status >= 500;
+}
+
+/**
+ * Whether sending `body` in place of a failed post risks two posts: its last try may have been
+ * published after all, and changed text goes with a new key.
+ */
+export function risksTwoPosts(unsent: UnsentPost, body: string): boolean {
+  return unsent.maybePosted && stored(body) !== stored(unsent.body);
 }
 
 /** The server refused the key because it was used for different text or another group. */
@@ -130,7 +150,8 @@ async function deliver(queryClient: QueryClient, unsent: UnsentPost): Promise<Po
         patchUnsent(queryClient, unsent.id, {
           status: 'failed',
           error: 'Beacon answered with another post instead.',
-          idempotencyKey: newIdempotencyKey()
+          idempotencyKey: newIdempotencyKey(),
+          maybePosted: false
         });
       });
       toast(
@@ -148,7 +169,11 @@ async function deliver(queryClient: QueryClient, unsent: UnsentPost): Promise<Po
     return post;
   } catch (error) {
     const reason = refusal(error);
-    patchUnsent(queryClient, unsent.id, {status: 'failed', error: reason});
+    patchUnsent(queryClient, unsent.id, {
+      status: 'failed',
+      error: reason,
+      maybePosted: mayHaveBeenPosted(error)
+    });
     toast('negative', `Your post in ${unsent.group.name} wasn’t published. ${reason}`);
     return null;
   }
@@ -170,7 +195,8 @@ export function sendNewPost(
     createdAt: new Date().toISOString(),
     idempotencyKey: newIdempotencyKey(),
     status: 'sending',
-    error: null
+    error: null,
+    maybePosted: false
   };
   updateUnsent(queryClient, posts => [unsent, ...posts]);
   return deliver(queryClient, unsent);
@@ -193,7 +219,8 @@ export function retryUnsentPost(
     body: changed ? body : current.body,
     idempotencyKey: changed ? newIdempotencyKey() : current.idempotencyKey,
     status: 'sending',
-    error: null
+    error: null,
+    maybePosted: false
   };
   patchUnsent(queryClient, id, next);
   return deliver(queryClient, next);
@@ -234,7 +261,8 @@ function isUnsentPost(value: unknown): value is UnsentPost {
     typeof value.idempotencyKey === 'string' &&
     IDEMPOTENCY_KEY.test(value.idempotencyKey) &&
     value.status === 'failed' &&
-    typeof value.error === 'string'
+    typeof value.error === 'string' &&
+    (value.maybePosted === undefined || typeof value.maybePosted === 'boolean')
   );
 }
 
@@ -247,7 +275,12 @@ export function keepUnsentPosts(queryClient: QueryClient, userId: string): void 
   const posts = readUnsent(queryClient).map(
     (post): UnsentPost =>
       post.status === 'sending'
-        ? {...post, status: 'failed', error: 'Your session ended before it was posted.'}
+        ? {
+            ...post,
+            status: 'failed',
+            error: 'Your session ended before it was posted.',
+            maybePosted: true
+          }
         : post
   );
   if (posts.length === 0) return;
@@ -274,7 +307,7 @@ export function restoreKeptUnsentPosts(queryClient: QueryClient, userId: string)
   }
   if (!isRecord(kept) || kept.userId !== userId || !Array.isArray(kept.posts)) return;
   if (!kept.posts.every(isUnsentPost)) return;
-  const restored = kept.posts;
+  const restored = kept.posts.map(post => ({...post, maybePosted: post.maybePosted === true}));
   updateUnsent(queryClient, posts => [
     ...restored.filter(post => !posts.some(current => current.id === post.id)),
     ...posts
