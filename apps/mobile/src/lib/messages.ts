@@ -77,6 +77,23 @@ function httpErrorMessage(error: Extract<ApiError, { kind: 'http' }>): ErrorMess
       return { title: 'Some details need changing', detail: 'Check the highlighted fields, then try again.' };
     case 'setup_required':
       return { title: "This server isn't set up yet", detail: 'Ask your administrator to finish setting up Beacon, then try again.' };
+    // v0.0.3: groups and posts
+    case 'group_archived':
+      return { title: 'This group is archived', detail: 'Its posts can still be read, but nobody can post, join or edit posts.' };
+    case 'last_admin':
+      return { title: 'A group needs at least one admin', detail: 'Make someone else an admin first.' };
+    case 'company_group':
+      return {
+        title: "This can't be changed in the company-wide group",
+        detail: 'Everyone in your organisation belongs to it, and its roles follow their organisation roles.',
+      };
+    case 'privacy_widening':
+      return {
+        title: "This group can't be made less private",
+        detail: 'It already has posts, and they were written for a smaller audience.',
+      };
+    case 'pin_limit':
+      return { title: 'This group already has 3 pinned posts', detail: 'Unpin one first, then try again.' };
     default:
       break;
   }
