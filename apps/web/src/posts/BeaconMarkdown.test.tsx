@@ -3,8 +3,8 @@ import {render, screen, within} from '@testing-library/react';
 import {describe, expect, it} from 'vitest';
 import {BeaconMarkdown} from './BeaconMarkdown';
 
-// Until the content track's fixtures land (contracts/beacon-markdown/fixtures.json), these tests
-// build ASTs by hand, in the shape the v0.0.3 plan specifies.
+// These tests build ASTs by hand to pin details of the rendering. BeaconMarkdown.fixtures.test.tsx
+// runs the renderer over every case of the shared fixtures.
 
 const text = (value: string): Inline => ({type: 'text', text: value});
 const paragraph = (...children: Inline[]): Block => ({type: 'paragraph', children});
