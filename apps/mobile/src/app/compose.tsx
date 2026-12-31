@@ -18,7 +18,7 @@ import { listUsers } from '@/lib/accountsApi';
 import type { ApiResult } from '@/lib/api';
 import { activeToken, mentionLabel, segmentsFromSource, serializeSegments } from '@/lib/composer/segments';
 import { composerReducer, initialComposerState } from '@/lib/composer/state';
-import { composerStatus, postedDifferently, sendPost, type Attempt } from '@/lib/composer/submission';
+import { changedSinceUnclear, composerStatus, earlierTryWarning, postedDifferently, sendPost, type Attempt, type Draft } from '@/lib/composer/submission';
 import { useComposerTarget } from '@/lib/composer/useComposerTarget';
 import type { ToolbarFormat } from '@/lib/composer/toolbar';
 import { appEvents } from '@/lib/events';
@@ -124,13 +124,32 @@ export default function ComposeScreen() {
     if (done) router.back();
   }, [done, router]);
 
-  const send = async () => {
+  const send = () => {
     if (!canSend || sending || target.kind !== 'ready') return;
+    const draft: Draft = { groupId: target.group.id, groupName: target.group.name, body: check.body };
+    // A changed draft after a send that may have been posted gets a new key, so both could end up
+    // live: the person decides.
+    const earlier = editing ? null : changedSinceUnclear(unclearAttempt.current, draft);
+    if (earlier === null) {
+      submit(draft);
+      return;
+    }
+    Alert.alert(
+      'Send this version?',
+      `${earlierTryWarning(earlier)} If it was, both will be posted.`,
+      [
+        { text: 'Cancel', style: 'cancel' },
+        { text: 'Send', onPress: () => submit(draft) },
+      ],
+      { cancelable: true },
+    );
+  };
+
+  const submit = async (draft: Draft) => {
     setSending(true);
     setAlert(null);
-    const draft = { groupId: target.group.id, body: check.body };
     let result: ApiResult<Post>;
-    if (editing && postId !== null) result = await editPost(api, postId, check.body);
+    if (editing && postId !== null) result = await editPost(api, postId, draft.body);
     else {
       const outcome = await sendPost((groupId, body, key) => createPost(api, groupId, body, key), draft, unclearAttempt.current, newIdempotencyKey);
       unclearAttempt.current = outcome.unclear;

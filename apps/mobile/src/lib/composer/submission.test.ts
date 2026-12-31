@@ -1,7 +1,7 @@
 import type { Post } from '@beacon/core';
 import { describe, expect, it, vi } from 'vitest';
 import type { ApiError, ApiResult } from '../api';
-import { composerStatus, postedDifferently, sendPost, type Attempt } from './submission';
+import { changedSinceUnclear, composerStatus, earlierTryWarning, postedDifferently, sendPost, type Attempt } from './submission';
 
 const http = (status: number, extra: Partial<Extract<ApiError, { kind: 'http' }>> = {}): ApiError => ({
   kind: 'http',
@@ -44,14 +44,14 @@ const keys = () => {
   return () => `key-${++count}`;
 };
 
-const draft = { groupId: 'g-1', body: 'Hello' };
+const draft = { groupId: 'g-1', groupName: 'Design', body: 'Hello' };
 
 describe('sendPost', () => {
   it('reuses the key only to retry the same post after an unclear failure', async () => {
     const newKey = keys();
     const first = server({ ok: false, error: { kind: 'timeout' } });
     const failed = await sendPost(first.create, draft, null, newKey);
-    expect(failed.unclear).toEqual({ key: 'key-1', groupId: 'g-1', body: 'Hello' });
+    expect(failed.unclear).toEqual({ key: 'key-1', groupId: 'g-1', groupName: 'Design', body: 'Hello' });
 
     const retry = server({ ok: true, data: created('g-1', 'Hello') });
     const sent = await sendPost(retry.create, draft, failed.unclear, newKey);
@@ -71,17 +71,17 @@ describe('sendPost', () => {
   });
 
   it('uses a new key once the body or the group has changed', async () => {
-    const unclear: Attempt = { key: 'old', groupId: 'g-1', body: 'Hello' };
+    const unclear: Attempt = { key: 'old', groupId: 'g-1', groupName: 'Design', body: 'Hello' };
     const edited = server({ ok: true, data: created('g-1', 'Hello there') });
-    await sendPost(edited.create, { groupId: 'g-1', body: 'Hello there' }, unclear, keys());
+    await sendPost(edited.create, { ...draft, body: 'Hello there' }, unclear, keys());
     expect(edited.keys).toEqual(['key-1']);
     const moved = server({ ok: true, data: created('g-2', 'Hello') });
-    await sendPost(moved.create, { groupId: 'g-2', body: 'Hello' }, unclear, keys());
+    await sendPost(moved.create, { ...draft, groupId: 'g-2', groupName: 'Research' }, unclear, keys());
     expect(moved.keys).toEqual(['key-1']);
   });
 
   it('tries once more with a new key when the server turns the key down', async () => {
-    const unclear: Attempt = { key: 'old', groupId: 'g-1', body: 'Hello' };
+    const unclear: Attempt = { key: 'old', groupId: 'g-1', groupName: 'Design', body: 'Hello' };
     const retried = server({ ok: false, error: keyRejected }, { ok: true, data: created('g-1', 'Hello') });
     const outcome = await sendPost(retried.create, draft, unclear, keys());
     expect(retried.keys).toEqual(['old', 'key-1']);
@@ -102,7 +102,7 @@ describe('postedDifferently', () => {
   });
 
   it('ignores differences the server may make to line endings and surrounding space', () => {
-    expect(postedDifferently({ groupId: 'g-1', body: 'One\r\nTwo' }, created('g-1', 'One\nTwo\n'))).toBe(false);
+    expect(postedDifferently({ ...draft, body: 'One\r\nTwo' }, created('g-1', 'One\nTwo\n'))).toBe(false);
   });
 });
 
@@ -124,5 +124,20 @@ describe('composerStatus', () => {
 
   it('counts space around an edit as something to keep, but not as a change to save', () => {
     expect(composerStatus('Hello **team**  ', edit)).toMatchObject({ dirty: true, canSend: false });
+  });
+});
+
+describe('warning before a changed retry', () => {
+  const unclear: Attempt = { key: 'old', groupId: 'g-1', groupName: 'Design', body: 'Hello' };
+
+  it('applies when the draft changed since a send that may have been posted', () => {
+    expect(changedSinceUnclear(null, draft)).toBeNull();
+    expect(changedSinceUnclear(unclear, draft)).toBeNull();
+    expect(changedSinceUnclear(unclear, { ...draft, body: 'Hello there' })).toBe(unclear);
+    expect(changedSinceUnclear(unclear, { ...draft, groupId: 'g-2', groupName: 'Research' })).toBe(unclear);
+  });
+
+  it('says where the earlier try may have been posted', () => {
+    expect(earlierTryWarning(unclear)).toBe('Your earlier try may have been posted in ‘Design’.');
   });
 });

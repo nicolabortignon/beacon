@@ -24,16 +24,16 @@ export function composerStatus(source: string, options: { readonly editing: bool
   return { check, dirty, canSend: options.allowed && !check.empty && check.problem === null && changesPost };
 }
 
-/** A send that may have created the post although no success came back. */
-export interface Attempt {
-  readonly key: string;
+export interface Draft {
   readonly groupId: string;
+  /** For telling the person where an earlier try may have gone. */
+  readonly groupName: string;
   readonly body: string;
 }
 
-export interface Draft {
-  readonly groupId: string;
-  readonly body: string;
+/** A send that may have created the post although no success came back. */
+export interface Attempt extends Draft {
+  readonly key: string;
 }
 
 export interface SendOutcome {
@@ -78,7 +78,20 @@ export async function sendPost(
     result = await create(draft.groupId, draft.body, key);
   }
   const maybeCreated = !result.ok && mayHaveBeenCreated(result.error);
-  return { result, unclear: maybeCreated ? { key, groupId: draft.groupId, body: draft.body } : null };
+  return { result, unclear: maybeCreated ? { key, groupId: draft.groupId, groupName: draft.groupName, body: draft.body } : null };
+}
+
+/**
+ * The unclear send to warn about before sending: one whose draft has changed since. The change gets
+ * a new key, so if the earlier try was posted, both will be.
+ */
+export function changedSinceUnclear(unclear: Attempt | null, draft: Draft): Attempt | null {
+  if (unclear === null) return null;
+  return unclear.groupId === draft.groupId && unclear.body === draft.body ? null : unclear;
+}
+
+export function earlierTryWarning(unclear: Attempt): string {
+  return `Your earlier try may have been posted in ‘${unclear.groupName}’.`;
 }
 
 /** Line endings and surrounding space, which the server may tidy. */
