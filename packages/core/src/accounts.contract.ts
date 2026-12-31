@@ -19,6 +19,19 @@ type Same<A, B> =
 
 type Expect<T extends true> = T;
 
+/**
+ * Error codes the v0.0.3 groups and posts work added to ./accounts.ts ahead of the server: the
+ * v0.0.2 contract in @beacon/api doesn't have them yet. The checks below allow exactly these
+ * additions, and no others, until the v0.0.3 server contract lands; then this type and its uses
+ * go, and ApiErrorCode and ApiProblem compare as they are.
+ */
+type PendingV003Codes =
+  | 'group_archived'
+  | 'last_admin'
+  | 'company_group'
+  | 'privacy_widening'
+  | 'pin_limit';
+
 export type AccountsMatchTheContract = [
   Expect<Same<Accounts.ClientKind, Schemas['ClientKind']>>,
   Expect<Same<Accounts.OrgRole, Schemas['OrgRole']>>,
@@ -43,6 +56,14 @@ export type AccountsMatchTheContract = [
   Expect<Same<Accounts.InviteList, Schemas['InviteList']>>,
   Expect<Same<Accounts.InvitePreview, Schemas['InvitePreview']>>,
   Expect<Same<Accounts.AcceptInviteRequest, Schemas['AcceptInviteRequest']>>,
-  Expect<Same<Accounts.ApiErrorCode, Schemas['ApiErrorCode']>>,
-  Expect<Same<Accounts.ApiProblem, Schemas['ApiProblem']>>,
+  // Until the v0.0.3 contract lands (see PendingV003Codes): every pending code is in ./accounts.ts,
+  // and apart from them the codes are the contract's.
+  Expect<Same<Extract<Accounts.ApiErrorCode, PendingV003Codes>, PendingV003Codes>>,
+  Expect<Same<Exclude<Accounts.ApiErrorCode, PendingV003Codes>, Schemas['ApiErrorCode']>>,
+  Expect<
+    Same<
+      Accounts.ApiProblem,
+      Omit<Schemas['ApiProblem'], 'code'> & { code?: Schemas['ApiErrorCode'] | PendingV003Codes }
+    >
+  >,
 ];
