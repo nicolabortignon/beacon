@@ -50,12 +50,12 @@ The rules live in pure modules under `src/lib/` with Vitest tests; screens and `
 Built to the v0.0.3 contract (`docs/plans/2026-12-31-v0.0.3-groups-posts.md`). As with accounts, the rules are pure modules under `src/lib/` with Vitest tests.
 
 - **API calls** for groups, posts, feeds and hashtags are in `groupsApi.ts`, parsed before screens see them. A `viewer` flag the server leaves out reads as false, and a role, privacy or posting mode from a newer server reads as the most restrictive one.
-- **What people may do** comes from the server's `viewer` flags (`groups.ts`). The one exception is "Remove from group", which follows the plan's rules table: group admins can remove anyone, moderators only members, nobody leaves the company group that way.
+- **What people may do** comes from the server's `viewer` flags (`groups.ts`). The one exception is "Remove from group", which follows the plan's rules table: group admins can remove anyone, moderators only members, nobody leaves the company group that way. On their own row people get "Leave group" and, as admins, "Step down"; the server refuses the last admin (`last_admin`). Leaving and removing wait until the session has confirmed who the person is.
 - **Feeds** (`feed.ts`, run by `useFeed.ts`) page with cursors and ignore stale answers.
   - Group feeds show pinned posts first.
-  - The home feed draws "New since you last looked" above the first post at or below the marker that came with the first page, and keeps it there while paging. Once the newest post has been on screen, `POST /feed/seen` moves the marker forward.
-  - Until realtime (0.0.5), a feed on screen checks for new posts when it comes back into view and every minute. Newer posts wait behind a "New posts" button, so the list never moves under the person's thumb.
-  - The person's own new, edited, pinned and deleted posts reach every feed through an app-wide event bus (`events.ts`).
+  - The home feed draws "New since you last looked" above the first post at or below the marker that came with the first page, and keeps it there while paging. Once the newest post the server has listed has been on screen, `POST /feed/seen` moves the marker forward; the person's own new post on top never does, so it can't pass posts that haven't loaded.
+  - Until realtime (0.0.5), a feed on screen checks for new posts when it comes back into view and every minute. Newer posts wait behind a "New posts" button, so the list never moves under the person's thumb. Checks also take out posts that have been deleted, and a feed that can no longer be read (403, 404) empties and says why.
+  - The person's own new, edited, pinned and deleted posts, and groups they leave, reach every feed and post screen through an app-wide event bus (`events.ts`). A check still running when one arrives is cancelled, so it can't undo the change.
 - **Post bodies** are drawn by `components/BeaconMarkdown.tsx`: the AST becomes native `Text`, with no HTML or WebView. Links open in the system browser, after a second check that they are `http`, `https` or `mailto`. Mentions open the profile and hashtags their feed.
 - **The composer** (`app/compose.tsx`, logic in `lib/composer/`):
   - The TextInput's content is nested `Text` built from text and mention segments, so a mention reads as a styled `@Name`, never as Markdown.
