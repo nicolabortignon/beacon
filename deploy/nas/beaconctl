@@ -272,6 +272,12 @@ check_dump() {
 backup_db() {
   local label="$1" file tmp
   file="$BACKUP_DIR/beacon-$(date -u +%Y%m%dT%H%M%SZ)-$label.sql.gz"
+  # Never overwrite a dump: another one taken in the same second with the same label waits for
+  # the next second.
+  while [ -e "$file" ] || [ -e "$file.partial" ]; do
+    sleep 1
+    file="$BACKUP_DIR/beacon-$(date -u +%Y%m%dT%H%M%SZ)-$label.sql.gz"
+  done
   tmp="$file.partial"
   # Private before any data goes in (see ensure_dirs: umask alone isn't enough on UGOS).
   if ! { : > "$tmp" && chmod 600 "$tmp"; }; then

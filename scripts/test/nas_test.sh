@@ -148,6 +148,22 @@ assert_eq "sha256:$R1" "$(running)" "Beacon keeps running"
 assert_eq $((before + 2)) "$(dumps)" "no safety dump was needed (only the two test files are new)"
 rm -f "$STACK/backups/beacon-20261231T00000"*
 
+section "beaconctl backup: dumps are never overwritten"
+# Dumps are named after the second they're taken in and the running tag. Fill this second and
+# the next two with older dumps under the name the next backup would use.
+ts_in() {  # <seconds from now>: a UTC timestamp as in dump names (BSD or GNU date)
+  local at=$(($(date +%s) + $1))
+  date -u -r "$at" +%Y%m%dT%H%M%SZ 2> /dev/null || date -u -d "@$at" +%Y%m%dT%H%M%SZ
+}
+label="$(env_of BEACON_IMAGE_TAG)"
+for ahead in 0 1 2; do
+  printf '%s\n' 'DB:older' '-- PostgreSQL database dump complete' | gzip > "$STACK/backups/beacon-$(ts_in $ahead)-$label.sql.gz"
+done
+before="$(dumps)"
+assert_eq 0 "$(rc backup)" "a backup in a second that already has a dump succeeds"
+assert_eq $((before + 1)) "$(dumps)" "...as a new file"
+assert_ok "...leaving the older dumps alone" test "$(for f in "$STACK"/backups/*-"$label".sql.gz; do gzip -dc "$f" | head -n 1; done | grep -c '^DB:older$')" -ge 3
+
 section "beaconctl backup: the end marker check"
 # pg_dump ends with "-- PostgreSQL database dump complete" and, since 17.6, a few lines more
 # (\unrestrict). The check must not depend on exactly how many.
@@ -294,50 +310,55 @@ assert_ok "deploy/.env.example documents BEACON_TRUSTED_PROXIES" grep -qx 'BEACO
 
 # The "NAS" is a directory here: the fake ssh runs the remote commands locally, and the fake
 # Docker plays both the Mac's and the NAS's.
-section "scripts/deploy-nas.sh end to end"
-FAKE="$TMP/fake-push"
-export FAKE
-mkdir -p "$FAKE"
-echo data > "$FAKE/db"
-NAS_STACK="$TMP/nas/docker/beacon-staging"
-mkdir -p "$TMP/nas/docker"
-: > "$TMP/nas-key"
-printf '%s\n' NAS_HOST=127.0.0.1 NAS_USER=tester "NAS_KEY=$TMP/nas-key" "NAS_DOCKER=$FAKEBIN/docker" \
-  "NAS_STACK_DIR=$NAS_STACK" > "$TMP/nas.env"
-push() {
-  PATH="$FAKEBIN:$PATH" BEACON_NAS_ENV="$TMP/nas.env" HEALTH_TIMEOUT=0 \
-    "$ROOT/scripts/deploy-nas.sh" --allow-dirty "$@" > "$OUT" 2>&1
-}
-if push; then pass; else fail "the first push deploy succeeds"; show_output; fi
-STACK="$NAS_STACK"
-for f in compose.yaml beaconctl updater/Dockerfile updater/updater.sh updater/.dockerignore; do
-  assert_ok "it installs $f" cmp -s "$ROOT/deploy/nas/$f" "$STACK/$f"
-done
-assert_eq "-rw-------" "$(ls -l "$STACK/.env" | cut -c1-10)" ".env is private"
-assert_ok ".env has a random hex password" grep -Eq '^POSTGRES_PASSWORD=[0-9a-f]{48}$' "$STACK/.env"
-assert_ok ".env has a port from 8100" grep -Eq '^BEACON_HOST_PORT=81[0-9][0-9]$' "$STACK/.env"
-assert_eq "$STACK" "$(env_of BEACON_STACK_DIR)" ".env knows the stack directory"
-pushed="$(env_of BEACON_IMAGE_TAG)"
-assert_ok "the pushed image is deployed" test -n "$pushed"
-assert_eq "$(cat "$FAKE/tags/beacon-staging=$pushed")" "$(running)" "...and runs"
-assert_ok "the output says it's live" grep -q "Live: Beacon" "$OUT"
-assert_ok "it created the database volume itself" grep -q "Created the database volume beacon-staging_pgdata" "$OUT"
-password="$(env_of POSTGRES_PASSWORD)"
-if push; then pass; else fail "a second push deploy succeeds"; show_output; fi
-assert_eq "$password" "$(env_of POSTGRES_PASSWORD)" "...and keeps the existing .env"
-assert_ok "...and the volume" grep -q "Database volume beacon-staging_pgdata is there" "$OUT"
-assert_eq 2 "$(ls -1 "$STACK/logs" | grep -c '^deploy-.*\.log$')" "each push deploy leaves its log on the NAS"
-assert_eq "drwx------" "$(ls -ld "$STACK/logs" | cut -c1-10)" "the logs folder is private"
-assert_eq "" "$(ls -l "$STACK/logs" | sed 1d | cut -c1-10 | grep -v -- '-rw-------')" "...and so are the logs in it"
+# scripts/deploy-nas.sh runs on the Mac (it relies on macOS's bsdtar), so it's tested there only.
+if [ "$(uname -s)" = Darwin ]; then
+  section "scripts/deploy-nas.sh end to end"
+  FAKE="$TMP/fake-push"
+  export FAKE
+  mkdir -p "$FAKE"
+  echo data > "$FAKE/db"
+  NAS_STACK="$TMP/nas/docker/beacon-staging"
+  mkdir -p "$TMP/nas/docker"
+  : > "$TMP/nas-key"
+  printf '%s\n' NAS_HOST=127.0.0.1 NAS_USER=tester "NAS_KEY=$TMP/nas-key" "NAS_DOCKER=$FAKEBIN/docker" \
+    "NAS_STACK_DIR=$NAS_STACK" > "$TMP/nas.env"
+  push() {
+    PATH="$FAKEBIN:$PATH" BEACON_NAS_ENV="$TMP/nas.env" HEALTH_TIMEOUT=0 \
+      "$ROOT/scripts/deploy-nas.sh" --allow-dirty "$@" > "$OUT" 2>&1
+  }
+  if push; then pass; else fail "the first push deploy succeeds"; show_output; fi
+  STACK="$NAS_STACK"
+  for f in compose.yaml beaconctl updater/Dockerfile updater/updater.sh updater/.dockerignore; do
+    assert_ok "it installs $f" cmp -s "$ROOT/deploy/nas/$f" "$STACK/$f"
+  done
+  assert_eq "-rw-------" "$(ls -l "$STACK/.env" | cut -c1-10)" ".env is private"
+  assert_ok ".env has a random hex password" grep -Eq '^POSTGRES_PASSWORD=[0-9a-f]{48}$' "$STACK/.env"
+  assert_ok ".env has a port from 8100" grep -Eq '^BEACON_HOST_PORT=81[0-9][0-9]$' "$STACK/.env"
+  assert_eq "$STACK" "$(env_of BEACON_STACK_DIR)" ".env knows the stack directory"
+  pushed="$(env_of BEACON_IMAGE_TAG)"
+  assert_ok "the pushed image is deployed" test -n "$pushed"
+  assert_eq "$(cat "$FAKE/tags/beacon-staging=$pushed")" "$(running)" "...and runs"
+  assert_ok "the output says it's live" grep -q "Live: Beacon" "$OUT"
+  assert_ok "it created the database volume itself" grep -q "Created the database volume beacon-staging_pgdata" "$OUT"
+  password="$(env_of POSTGRES_PASSWORD)"
+  if push; then pass; else fail "a second push deploy succeeds"; show_output; fi
+  assert_eq "$password" "$(env_of POSTGRES_PASSWORD)" "...and keeps the existing .env"
+  assert_ok "...and the volume" grep -q "Database volume beacon-staging_pgdata is there" "$OUT"
+  assert_eq 2 "$(ls -1 "$STACK/logs" | grep -c '^deploy-.*\.log$')" "each push deploy leaves its log on the NAS"
+  assert_eq "drwx------" "$(ls -ld "$STACK/logs" | cut -c1-10)" "the logs folder is private"
+  assert_eq "" "$(ls -l "$STACK/logs" | sed 1d | cut -c1-10 | grep -v -- '-rw-------')" "...and so are the logs in it"
 
-printf '%s\n' "2026-12-31T00:00:00Z Deploy of beacon-staging:x failed and the database couldn't be restored." \
-  "  beaconctl restore backups/some.sql.gz --yes" > "$STACK/NEEDS_ATTENTION"
-builds="$(grep -c 'buildx build' "$FAKE/calls")"
-assert_eq 1 "$(push; echo $?)" "a push deploy stops when the NAS has NEEDS_ATTENTION"
-assert_ok "...showing what it says" grep -q "beaconctl restore backups/some.sql.gz --yes" "$OUT"
-assert_ok "...and how to clear it" grep -q "beaconctl resolve" "$OUT"
-assert_eq "$builds" "$(grep -c 'buildx build' "$FAKE/calls")" "...before building anything"
-rm -f "$STACK/NEEDS_ATTENTION"
+  printf '%s\n' "2026-12-31T00:00:00Z Deploy of beacon-staging:x failed and the database couldn't be restored." \
+    "  beaconctl restore backups/some.sql.gz --yes" > "$STACK/NEEDS_ATTENTION"
+  builds="$(grep -c 'buildx build' "$FAKE/calls")"
+  assert_eq 1 "$(push; echo $?)" "a push deploy stops when the NAS has NEEDS_ATTENTION"
+  assert_ok "...showing what it says" grep -q "beaconctl restore backups/some.sql.gz --yes" "$OUT"
+  assert_ok "...and how to clear it" grep -q "beaconctl resolve" "$OUT"
+  assert_eq "$builds" "$(grep -c 'buildx build' "$FAKE/calls")" "...before building anything"
+  rm -f "$STACK/NEEDS_ATTENTION"
+else
+  section "scripts/deploy-nas.sh: skipped (it runs on macOS only)"
+fi
 
 # ---------------------------------------------------------------- summary
 
