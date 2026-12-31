@@ -128,6 +128,7 @@ The plan doesn't spell these out. The fixtures pin each one.
 **Hashtags**
 - The length limit counts Unicode code points as written, before normalisation.
 - A hashtag's boundary is checked in the merged text node. `x[#tag](/page)` renders as `x#tag`, which isn't a hashtag. A `#` right after a mention, link, code span or formatting starts a new text node, so `*x*#tag` contains a hashtag.
+- Invisible format characters (`\p{Cf}`) are neither hashtag characters nor boundaries, as the rules say. So a zero-width non-joiner ends a hashtag: Persian `#می‌خواهم` gives the tag `می`. A right-to-left mark right before `#` stops it from starting one. Changing either means changing both implementations and the fixtures together.
 - Normalisation is NFC, then lowercase, using Unicode's default (locale-independent) case mapping.
 - In TypeScript, `String.prototype.normalize` is used only when it exists and works. Where it doesn't (some Hermes builds), the tag is only lowercased. The server's normalisation is the one that counts.
 

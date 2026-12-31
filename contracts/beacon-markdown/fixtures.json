@@ -3258,6 +3258,56 @@
     "plainText": "שלום #עברית @דנה مرحبا #عربي"
   },
   {
+    "name": "a zero-width non-joiner ends a hashtag",
+    "input": "#می‌خواهم",
+    "ast": [
+      {
+        "type": "paragraph",
+        "children": [
+          {
+            "type": "hashtag",
+            "tag": "می",
+            "text": "می"
+          },
+          {
+            "type": "text",
+            "text": "‌خواهم"
+          }
+        ]
+      }
+    ],
+    "mentions": [],
+    "hashtags": [
+      "می"
+    ],
+    "plainText": "#می‌خواهم"
+  },
+  {
+    "name": "a right-to-left mark right before # is not a boundary",
+    "input": "‏#tag ‏ #ok",
+    "ast": [
+      {
+        "type": "paragraph",
+        "children": [
+          {
+            "type": "text",
+            "text": "‏#tag ‏ "
+          },
+          {
+            "type": "hashtag",
+            "tag": "ok",
+            "text": "ok"
+          }
+        ]
+      }
+    ],
+    "mentions": [],
+    "hashtags": [
+      "ok"
+    ],
+    "plainText": "‏#tag ‏ #ok"
+  },
+  {
     "name": "bidi marks are kept",
     "input": "‏שלום‏ #עברית\n‎(‫x‬)",
     "ast": [
