@@ -1,6 +1,11 @@
-import {activeTokenAt, normaliseHashtag, serializeMention} from '@beacon/core';
+import {
+  activeTokenAt,
+  normaliseHashtag,
+  parseBeaconMarkdown,
+  serializeMention
+} from '@beacon/core';
 import {CodeNode} from '@lexical/code-core';
-import {$isAutoLinkNode, $isLinkNode} from '@lexical/link';
+import {$isAutoLinkNode, $isLinkNode, type AutoLinkNode} from '@lexical/link';
 import {
   $convertToMarkdownString,
   BOLD_ITALIC_STAR,
@@ -124,6 +129,20 @@ export function escapeText(text: string): string {
   );
 }
 
+/** Whether the export under way is writing the label of a link found in the text. */
+let writingLabel = false;
+
+/**
+ * Whether `node` is in a link's label. The parser finds no hashtags or bare URLs there, so
+ * nothing in it is kept as typed: everything Markdown would read as syntax is escaped.
+ */
+function $isInLabel(node: LexicalNode): boolean {
+  return (
+    writingLabel ||
+    $findMatchingParent(node, parent => $isLinkNode(parent) && !$isAutoLinkNode(parent)) !== null
+  );
+}
+
 // Lexical writes formatted text itself (it knows how markers nest), and escapes every special
 // character in it. So that hashtags and bare URLs in formatted text are still written as typed,
 // their special characters go through as stand-ins, which $exportBody turns back. The stand-ins
@@ -169,10 +188,11 @@ export function escapeLineStarts(markdown: string): string {
 /** Plain text (no formatting, no special node): escaped the Beacon way. */
 const PLAIN_TEXT: TextMatchTransformer = {
   dependencies: [],
-  export: node =>
-    $isTextNode(node) && node.getType() === 'text' && node.getFormat() === 0
-      ? escapeText(node.getTextContent())
-      : null,
+  export: node => {
+    if (!$isTextNode(node) || node.getType() !== 'text' || node.getFormat() !== 0) return null;
+    const text = node.getTextContent();
+    return $isInLabel(node) ? text.replace(SPECIAL, '\\$&') : escapeText(text);
+  },
   regExp: NEVER,
   type: 'text-match'
 };
@@ -182,7 +202,7 @@ const FORMATTED_TEXT: TextMatchTransformer = {
   dependencies: [],
   export: (node, _exportChildren, exportFormat) => {
     if (!usingStandIns || !$isTextNode(node) || node.getType() !== 'text') return null;
-    if (node.getFormat() === 0 || node.hasFormat('code')) return null;
+    if (node.getFormat() === 0 || node.hasFormat('code') || $isInLabel(node)) return null;
     const text = node.getTextContent();
     const kept = mapAroundKept(
       text,
@@ -206,11 +226,19 @@ const LITERAL_HASH: TextMatchTransformer = {
   type: 'text-match'
 };
 
-/** A mention, written as `@[Name](user:<id>)`. Also typed in full. */
+/** A mention, written as `@[Name](user:<id>)`, in its formatting. Also typed in full. */
 const MENTION: TextMatchTransformer = {
   dependencies: [MentionNode],
-  export: node =>
-    $isMentionNode(node) ? serializeMention(node.getName(), node.getUserId()) : null,
+  export: (node, _exportChildren, exportFormat) => {
+    if (!$isMentionNode(node)) return null;
+    const markdown = serializeMention(node.getName(), node.getUserId());
+    // In code it would be text. Formatted, it goes through as stand-ins, as formatted text does.
+    if (node.getFormat() === 0 || node.hasFormat('code') || !usingStandIns) return markdown;
+    return exportFormat(
+      node,
+      markdown.replace(SPECIAL, character => STAND_INS.get(character) ?? character)
+    );
+  },
   regExp: /@\[((?:\\.|[^\\\]\n])+)\]\(user:([0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12})\)$/i,
   replace: (textNode, match) => {
     const name = (match[1] ?? '').replace(/\\(.)/g, '$1');
@@ -221,10 +249,43 @@ const MENTION: TextMatchTransformer = {
   type: 'text-match'
 };
 
-/** A link the editor found in the text (a bare URL): written as typed, for the parser to find. */
+/**
+ * Whether the parser finds `link` again when its text is written bare where it stands: what comes
+ * before mustn't run into its scheme, nor what follows into its address.
+ */
+function $readsBackBare(link: AutoLinkNode): boolean {
+  const text = link.getTextContent();
+  const before = link.getPreviousSibling()?.getTextContent().slice(-1) ?? '';
+  const after = /^\S*/.exec(link.getNextSibling()?.getTextContent() ?? '')?.[0] ?? '';
+  const [block] = parseBeaconMarkdown(escapeText(before) + text + escapeText(after));
+  return (
+    block?.type === 'paragraph' &&
+    block.children.some(
+      child =>
+        child.type === 'link' &&
+        child.children.length === 1 &&
+        child.children[0]?.type === 'text' &&
+        child.children[0].text === text
+    )
+  );
+}
+
+/**
+ * A link the editor found in the text (a bare URL): written as typed, for the parser to find, or
+ * as a link where the parser wouldn't find it bare. Written as typed, its text goes out with the
+ * text around it, so formatting can run on across it.
+ */
 const AUTOLINK: TextMatchTransformer = {
   dependencies: [],
-  export: node => ($isAutoLinkNode(node) ? escapeText(node.getTextContent()) : null),
+  export: (node, exportChildren) => {
+    if (!$isAutoLinkNode(node) || $readsBackBare(node)) return null;
+    writingLabel = true;
+    try {
+      return `[${exportChildren(node)}](<${node.getURL().replace(/[\\<>]/g, '\\$&')}>)`;
+    } finally {
+      writingLabel = false;
+    }
+  },
   regExp: NEVER,
   type: 'text-match'
 };

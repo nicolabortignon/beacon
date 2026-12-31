@@ -1,4 +1,4 @@
-import type {Block, Inline} from '@beacon/core';
+import {type Block, type Inline, parseBeaconMarkdown} from '@beacon/core';
 import {$createCodeNode} from '@lexical/code-core';
 import {$createAutoLinkNode, $createLinkNode} from '@lexical/link';
 import {$createListItemNode, $createListNode, type ListNode} from '@lexical/list';
@@ -11,7 +11,8 @@ import {
   $generateNodesFromRawText,
   $getRoot,
   type LexicalNode,
-  type TextFormatType
+  type TextFormatType,
+  type TextNode
 } from 'lexical';
 import {$createLiteralHashNode} from './LiteralHashNode';
 import {hashtagsIn} from './markdown';
@@ -100,59 +101,91 @@ function $inlineContentOf(block: Block): LexicalNode[] {
   }
 }
 
-function $text(text: string, formats: readonly TextFormatType[]) {
-  const node = $createTextNode(text);
-  for (const format of formats) node.toggleFormat(format);
+/** Gives `node` each of `formats`, once however deeply they were nested. */
+function $withFormats<T extends TextNode>(node: T, formats: readonly TextFormatType[]): T {
+  for (const format of new Set(formats)) node.toggleFormat(format);
   return node;
+}
+
+function $text(text: string, formats: readonly TextFormatType[]) {
+  return $withFormats($createTextNode(text), formats);
+}
+
+/** The same address, whatever case its scheme is written in. */
+function sameAddress(a: string, b: string): boolean {
+  const scheme = /^[a-z][a-z\d+.-]*:/i;
+  const lower = (address: string) => address.replace(scheme, prefix => prefix.toLowerCase());
+  return lower(a) === lower(b);
+}
+
+/**
+ * Whether a link is a bare URL the parser found in the text: written on its own, its text reads
+ * back as this same link. (The editor finds those itself, and writes them as typed.)
+ */
+function isBareUrl(link: Extract<Inline, {type: 'link'}>): boolean {
+  const [only] = link.children;
+  if (link.children.length !== 1 || only?.type !== 'text') return false;
+  const [block] = parseBeaconMarkdown(only.text);
+  if (block?.type !== 'paragraph' || block.children.length !== 1) return false;
+  const [found] = block.children;
+  return (
+    found?.type === 'link' &&
+    sameAddress(found.href, link.href) &&
+    found.children.length === 1 &&
+    found.children[0]?.type === 'text' &&
+    found.children[0].text === only.text
+  );
 }
 
 /**
  * Text from the AST. A `#` in it that would read as a hashtag was escaped in the source (or the
- * parser would have made it one), so it stays a literal `#`.
+ * parser would have made it one), so it stays a literal `#`. In a link, where the parser finds no
+ * hashtags, text is just text.
  */
-function $plainText(text: string, formats: readonly TextFormatType[]): LexicalNode[] {
+function $plainText(text: string, formats: readonly TextFormatType[], inLink: boolean) {
+  if (inLink) return [$text(text, formats)];
   const nodes: LexicalNode[] = [];
   let position = 0;
   for (const {index} of hashtagsIn(text)) {
     if (index > position) nodes.push($text(text.slice(position, index), formats));
-    const hash = $createLiteralHashNode();
-    for (const format of formats) hash.toggleFormat(format);
-    nodes.push(hash);
+    nodes.push($withFormats($createLiteralHashNode(), formats));
     position = index + 1;
   }
   if (position < text.length) nodes.push($text(text.slice(position), formats));
   return nodes;
 }
 
-function $inlineNodes(nodes: readonly Inline[], formats: readonly TextFormatType[]): LexicalNode[] {
+function $inlineNodes(
+  nodes: readonly Inline[],
+  formats: readonly TextFormatType[],
+  inLink = false
+): LexicalNode[] {
   return nodes.flatMap((node): LexicalNode[] => {
     switch (node.type) {
       case 'text':
-        return $plainText(node.text, formats);
+        return $plainText(node.text, formats, inLink);
       case 'strong':
-        return $inlineNodes(node.children, [...formats, 'bold']);
+        return $inlineNodes(node.children, [...formats, 'bold'], inLink);
       case 'em':
-        return $inlineNodes(node.children, [...formats, 'italic']);
+        return $inlineNodes(node.children, [...formats, 'italic'], inLink);
       case 'del':
-        return $inlineNodes(node.children, [...formats, 'strikethrough']);
+        return $inlineNodes(node.children, [...formats, 'strikethrough'], inLink);
       case 'code':
         return [$text(node.text, [...formats, 'code'])];
-      case 'link': {
-        const [only] = node.children;
-        // A bare http(s) URL the parser linked: the editor finds those itself. (A mailto link
-        // stays explicit.)
-        if (
-          node.children.length === 1 &&
-          only?.type === 'text' &&
-          only.text === node.href &&
-          /^https?:/i.test(node.href)
-        ) {
-          return [$createAutoLinkNode(node.href).append($text(only.text, formats))];
-        }
-        return [$createLinkNode(node.href).append(...$inlineNodes(node.children, formats))];
-      }
+      case 'link':
+        return [
+          (isBareUrl(node) ? $createAutoLinkNode(node.href) : $createLinkNode(node.href)).append(
+            ...$inlineNodes(node.children, formats, true)
+          )
+        ];
       case 'mention':
-        return [$createMentionNode(node.name, node.userId)];
+        // In code it would be text: the parser never puts a mention there.
+        return [
+          $withFormats(
+            $createMentionNode(node.name, node.userId),
+            formats.filter(format => format !== 'code')
+          )
+        ];
       case 'hashtag':
         return [$text(`#${node.text}`, formats)];
       case 'break':

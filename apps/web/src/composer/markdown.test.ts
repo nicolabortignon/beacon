@@ -246,6 +246,49 @@ describe('composer Markdown', () => {
 });
 
 describe('editing a post’s Markdown', () => {
+  /** The Markdown the composer writes for `body` opened for editing and left as it is. */
+  function edited(body: string): string {
+    const editor = newEditor();
+    editor.update(() => $importBody(body), {discrete: true});
+    return editor.getEditorState().read(() => $exportBody());
+  }
+
+  it('keeps formatting nested in formatting of the same kind', () => {
+    expect(edited('**all **of** it** and *every *single* word*')).toBe(
+      '**all of it** and *every single word*'
+    );
+  });
+
+  it('keeps the formatting around mentions', () => {
+    const body = `*cc @[Theo](user:${THEO})* and **@[Theo](user:${THEO})**`;
+    expect(edited(body)).toBe(body);
+  });
+
+  it('keeps the formatting of bare URLs', () => {
+    const body = 'see *https://example.com/a* and **https://example.com/b**';
+    expect(edited(body)).toBe(body);
+  });
+
+  it('escapes the text of a link’s label, URLs and all, so it stays text', () => {
+    const body = '[see https://x.test/\\_a\\_ and \\`b\\`](https://y.test)';
+    expect(edited(body)).toBe(body);
+  });
+
+  it('leaves a # in a link as it is: links hold no hashtags', () => {
+    const body = 'see https://y.test/(#b) and [notes (#c)](https://z.test)';
+    expect(edited(body)).toBe(body);
+  });
+
+  it('writes a bare URL as typed, however its address was encoded', () => {
+    expect(edited('https://bücher.example/ä?q=ü')).toBe('https://bücher.example/ä?q=ü');
+  });
+
+  it('writes a bare URL that would run into what follows as a link', () => {
+    expect(edited('see https://x.test/a\\<https://y.test>')).toBe(
+      'see [https://x.test/a\\\\](<https://x.test/a%5C>)https://y.test'
+    );
+  });
+
   it('keeps an escaped or encoded # as text, not a hashtag', () => {
     const editor = newEditor();
     editor.update(() => $importBody('\\#literal, &#35;also and #tag'), {discrete: true});
@@ -270,7 +313,7 @@ describe('escapeLineStarts', () => {
 });
 
 describe('editing from the parser’s AST', () => {
-  // Until feature/content lands, the ASTs are written by hand in the plan's shape.
+  // Trees written by hand pin the Markdown written; fixtures.test.ts runs every shared fixture.
   function roundTrip(blocks: Block[]): string {
     const editor = newEditor();
     editor.update(() => $importBeaconAst(blocks), {discrete: true});
@@ -304,6 +347,23 @@ describe('editing from the parser’s AST', () => {
       `Hi @[Theo](user:${THEO}), see #Launch\n` +
         '***both*** [docs](https://x.example/a) https://x.example/b_c'
     );
+  });
+
+  it('writes a bare URL as typed when the address’s scheme is in another case', () => {
+    expect(
+      roundTrip([
+        {
+          type: 'paragraph',
+          children: [
+            {
+              type: 'link',
+              href: 'https://Example.com/Path',
+              children: [{type: 'text', text: 'HTTPS://Example.com/Path'}]
+            }
+          ]
+        }
+      ])
+    ).toBe('HTTPS://Example.com/Path');
   });
 
   it('keeps a literal # as text, and mailto links explicit', () => {
