@@ -216,12 +216,24 @@ async fn repeating_an_idempotency_key_returns_the_original_post(db: PgPool) {
     .await;
     assert_eq!(status, StatusCode::OK);
     assert_eq!(repeat, first);
-    let (status, elsewhere) = answer(
-        app.send(with_key(posting(&ada, &other, "Twice?"), "compose-1"))
+    let (status, same_text) = answer(
+        app.send(with_key(posting(&ada, &group, " Once\r\n"), "compose-1"))
             .await,
     )
     .await;
-    assert_eq!((status, &elsewhere["id"]), (StatusCode::OK, &first["id"]));
+    assert_eq!((status, &same_text["id"]), (StatusCode::OK, &first["id"]));
+    for (target, body) in [(&other, "Once"), (&group, "Twice")] {
+        let (status, problem) = answer(
+            app.send(with_key(posting(&ada, target, body), "compose-1"))
+                .await,
+        )
+        .await;
+        assert_eq!(
+            (status, &problem["errors"][0]["field"]),
+            (StatusCode::UNPROCESSABLE_ENTITY, &json!("Idempotency-Key")),
+            "a different post with a used key: {body}"
+        );
+    }
 
     let (status, graces) = answer(
         app.send(with_key(posting(&grace, &group, "Mine"), "compose-1"))
@@ -249,6 +261,23 @@ async fn repeating_an_idempotency_key_returns_the_original_post(db: PgPool) {
         assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY, "{bad:?}");
         assert_eq!(problem["errors"][0]["field"], "Idempotency-Key");
     }
+    // Who may post is answered before what's wrong with the key.
+    let secret = app.group(&ada, "Secret", "secret").await;
+    let to_secret = with_key(posting(&grace, &secret, "Hi"), "has space");
+    assert_eq!(
+        code(app.send(to_secret).await).await.0,
+        StatusCode::NOT_FOUND
+    );
+    let not_a_member = with_key(posting(&grace, &other, "Hi"), "has space");
+    assert_eq!(
+        code(app.send(not_a_member).await).await.0,
+        StatusCode::FORBIDDEN
+    );
+    let reused_elsewhere = with_key(posting(&grace, &other, "Mine"), "compose-1");
+    assert_eq!(
+        code(app.send(reused_elsewhere).await).await.0,
+        StatusCode::FORBIDDEN
+    );
     app.send(ada.delete(&post_uri(&first, ""))).await;
     assert_eq!(
         code(

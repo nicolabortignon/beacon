@@ -232,8 +232,8 @@ pub struct PostBodyRequest {
 /// and what it contains.
 pub(crate) fn check_body(raw: &str) -> Result<(String, Extracted), ApiError> {
     let invalid = |message: &str| ApiError::invalid("body", message);
-    let body = raw.replace("\r\n", "\n");
-    let body = body.trim();
+    let body = normalise_body(raw);
+    let body = body.as_str();
     if body.chars().any(|c| c < ' ' && c != '\t' && c != '\n') {
         return Err(invalid("Remove control characters."));
     }
@@ -253,6 +253,11 @@ pub(crate) fn check_body(raw: &str) -> Result<(String, Extracted), ApiError> {
         return Err(invalid("Use at most 30 hashtags in one post."));
     }
     Ok((body.to_owned(), extracted))
+}
+
+/// A body as stored: Windows line endings normalised, surrounding whitespace trimmed.
+fn normalise_body(raw: &str) -> String {
+    raw.replace("\r\n", "\n").trim().to_owned()
 }
 
 /// [`check_body`] on a blocking thread, since parsing up to 20,000 characters of Markdown is CPU
@@ -319,8 +324,23 @@ async fn save_extracted(
     Ok(())
 }
 
-/// The post `auth`'s user created with `key`, as `GET /posts/{id}` would answer.
-async fn replay(auth: &AuthSession, key: &str) -> Result<Option<Post>, ApiError> {
+/// What a person already posted with an `Idempotency-Key`.
+enum Earlier {
+    Nothing,
+    /// The same post, to the same group with the same body (once line endings and the
+    /// surrounding whitespace are normalised), as `GET /posts/{id}` answers it.
+    Same(Box<Post>),
+    /// A different post: the key was reused by mistake.
+    Different,
+}
+
+/// What `auth`'s user posted with `key`, compared with posting `body` to `group`.
+async fn posted_with(
+    auth: &AuthSession,
+    key: &str,
+    group: Uuid,
+    body: &str,
+) -> Result<Earlier, ApiError> {
     let row = sqlx::query_as::<_, PostRow>(concat!(
         select_posts!(),
         "where p.author_id = $1 and p.idempotency_key = $2"
@@ -330,18 +350,29 @@ async fn replay(auth: &AuthSession, key: &str) -> Result<Option<Post>, ApiError>
     .fetch_optional(&auth.db)
     .await?;
     let Some(row) = row else {
-        return Ok(None);
+        return Ok(Earlier::Nothing);
     };
+    if row.group_id != group || row.body != normalise_body(body) {
+        return Ok(Earlier::Different);
+    }
     row.readable_by(&auth.user)?;
-    Ok(Some(row.into_post(&auth.user)?))
+    Ok(Earlier::Same(Box::new(row.into_post(&auth.user)?)))
+}
+
+fn reused_key() -> ApiError {
+    ApiError::invalid(
+        "Idempotency-Key",
+        "This key was already used for a different post. Use a new key for each post.",
+    )
 }
 
 /// Write a post
 ///
 /// Posts to a group, for members (or only admins and moderators, when posting is limited to
 /// them). Never in an archived group (`group_archived`). With an `Idempotency-Key`, repeating
-/// the request returns the original post with `200` instead of posting again. Creating posts
-/// and groups shares one limit: 20 a minute per person.
+/// the request (same group, same body) returns the original post with `200` instead of posting
+/// again; reusing the key for a different post is `validation_failed` on `Idempotency-Key`.
+/// Creating posts and groups shares one limit: 20 a minute per person.
 #[utoipa::path(
     post,
     path = "/v1/groups/{id}/posts",
@@ -355,12 +386,12 @@ async fn replay(auth: &AuthSession, key: &str) -> Result<Option<Post>, ApiError>
     request_body = PostBodyRequest,
     responses(
         (status = 201, description = "Posted.", body = Post),
-        (status = 200, description = "Already posted with this `Idempotency-Key`: the original post.", body = Post),
+        (status = 200, description = "Already posted with this `Idempotency-Key` (same group and body): the original post.", body = Post),
         (status = 401, description = "`unauthorized`.", body = Problem, content_type = "application/problem+json"),
         (status = 403, description = "`forbidden`: may not post in this group.", body = Problem, content_type = "application/problem+json"),
         (status = 404, description = "`not_found`.", body = Problem, content_type = "application/problem+json"),
         (status = 409, description = "`group_archived`.", body = Problem, content_type = "application/problem+json"),
-        (status = 422, description = "`validation_failed`: the body or the `Idempotency-Key`.", body = Problem, content_type = "application/problem+json"),
+        (status = 422, description = "`validation_failed`: the body, or an `Idempotency-Key` that's malformed or was used for a different post.", body = Problem, content_type = "application/problem+json"),
         (status = 429, description = "`rate_limited`.", body = Problem, content_type = "application/problem+json"),
     ),
 )]
@@ -371,17 +402,25 @@ pub(crate) async fn create(
     headers: HeaderMap,
     ApiJson(request): ApiJson<PostBodyRequest>,
 ) -> Result<Response, ApiError> {
-    let key = idempotency_key(&headers)?;
-    if let Some(key) = &key
-        && let Some(post) = replay(&auth, key).await?
-    {
+    let checked = check_body_in_background(request.body.clone()).await?;
+    let key = idempotency_key(&headers);
+    // A group the caller can't see is a 404 before anything is said about the request.
+    let group = groups::visible(&auth, &id).await?;
+    let earlier = match &key {
+        Ok(Some(key)) => posted_with(&auth, key, group.id, &request.body).await?,
+        _ => Earlier::Nothing,
+    };
+    if let Earlier::Same(post) = earlier {
         return Ok((StatusCode::OK, Json(post)).into_response());
     }
-    let checked = check_body_in_background(request.body).await?;
 
     let mut tx = auth.db.begin().await?;
     let (group, facts, actor) = groups::lock_visible(&mut tx, &auth, &id).await?;
     policy::post(&facts, &actor)?;
+    let key = key?;
+    if matches!(earlier, Earlier::Different) {
+        return Err(reused_key());
+    }
     let (body, extracted) = checked?;
     state
         .rate_limiter()
@@ -401,10 +440,12 @@ pub(crate) async fn create(
     let Some(post_id) = inserted else {
         // A request with the same key got there first.
         drop(tx);
-        let post = replay(&auth, key.as_deref().unwrap_or_default())
-            .await?
-            .ok_or(ApiError::NotFound)?;
-        return Ok((StatusCode::OK, Json(post)).into_response());
+        let key = key.as_deref().unwrap_or_default();
+        return match posted_with(&auth, key, group.id, &body).await? {
+            Earlier::Same(post) => Ok((StatusCode::OK, Json(post)).into_response()),
+            Earlier::Different => Err(reused_key()),
+            Earlier::Nothing => Err(anyhow::anyhow!("the post with this key vanished").into()),
+        };
     };
     save_extracted(&mut tx, post_id, &extracted).await?;
     sqlx::query("update groups set last_post_at = now() where id = $1")

@@ -405,8 +405,9 @@ export interface paths {
          * Write a post
          * @description Posts to a group, for members (or only admins and moderators, when posting is limited to
          *     them). Never in an archived group (`group_archived`). With an `Idempotency-Key`, repeating
-         *     the request returns the original post with `200` instead of posting again. Creating posts
-         *     and groups shares one limit: 20 a minute per person.
+         *     the request (same group, same body) returns the original post with `200` instead of posting
+         *     again; reusing the key for a different post is `validation_failed` on `Idempotency-Key`.
+         *     Creating posts and groups shares one limit: 20 a minute per person.
          */
         post: operations["createPost"];
         delete?: never;
@@ -2487,7 +2488,7 @@ export interface operations {
             };
         };
         responses: {
-            /** @description Already posted with this `Idempotency-Key`: the original post. */
+            /** @description Already posted with this `Idempotency-Key` (same group and body): the original post. */
             200: {
                 headers: {
                     [name: string]: unknown;
@@ -2541,7 +2542,7 @@ export interface operations {
                     "application/problem+json": components["schemas"]["ApiProblem"];
                 };
             };
-            /** @description `validation_failed`: the body or the `Idempotency-Key`. */
+            /** @description `validation_failed`: the body, or an `Idempotency-Key` that's malformed or was used for a different post. */
             422: {
                 headers: {
                     [name: string]: unknown;
