@@ -1,0 +1,37 @@
+import { describe, expect, it } from 'vitest';
+import fixtures from '../../../../contracts/beacon-markdown/fixtures.json';
+import type { Block } from './ast';
+import { extractBeaconMarkdown } from './extract';
+import { parseBeaconMarkdown } from './parse';
+
+interface Fixture {
+  name: string;
+  input: string;
+  ast: Block[];
+  mentions: string[];
+  hashtags: string[];
+  plainText: string;
+}
+
+const cases = fixtures as unknown as Fixture[];
+
+describe('Beacon Markdown conformance fixtures', () => {
+  it('has at least 60 uniquely named cases', () => {
+    expect(cases.length).toBeGreaterThanOrEqual(60);
+    expect(new Set(cases.map((fixture) => fixture.name)).size).toBe(cases.length);
+  });
+
+  describe.each(cases)('$name', (fixture) => {
+    it('parses to the expected tree', () => {
+      expect(parseBeaconMarkdown(fixture.input)).toStrictEqual(fixture.ast);
+    });
+
+    it('extracts the expected mentions, hashtags and plain text', () => {
+      expect(extractBeaconMarkdown(fixture.input)).toStrictEqual({
+        mentions: fixture.mentions,
+        hashtags: fixture.hashtags,
+        plainText: fixture.plainText,
+      });
+    });
+  });
+});

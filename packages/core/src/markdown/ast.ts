@@ -1,0 +1,35 @@
+/**
+ * The Beacon Markdown syntax tree, as described in the v0.0.3 plan
+ * (docs/plans/2026-12-31-v0.0.3-groups-posts.md) and contracts/beacon-markdown/README.md.
+ * Renderers on web and mobile map it to their own components; nothing in it is HTML.
+ */
+
+export type Block =
+  | { type: 'paragraph'; children: Inline[] }
+  | { type: 'heading'; level: 1 | 2 | 3; children: Inline[] }
+  | { type: 'quote'; children: Block[] }
+  | { type: 'list'; ordered: boolean; start: number | null; items: Block[][] }
+  | { type: 'code'; lang: string | null; text: string }
+  | { type: 'divider' };
+
+export type Inline =
+  | { type: 'text'; text: string }
+  | { type: 'strong' | 'em' | 'del'; children: Inline[] }
+  | { type: 'code'; text: string }
+  /** `href` is percent-encoded and only ever uses `http:`, `https:` or `mailto:`. */
+  | { type: 'link'; href: string; children: Inline[] }
+  /** `userId` is a lowercase UUID; `name` is plain text. */
+  | { type: 'mention'; userId: string; name: string }
+  /** `tag` is normalised (NFC, then lowercase); `text` is as written, without the `#`. */
+  | { type: 'hashtag'; tag: string; text: string }
+  | { type: 'break' };
+
+/** What the server stores for a post, and what search and notifications show. */
+export interface BeaconMarkdownExtract {
+  /** Unique user IDs (lowercase UUIDs), in order of first appearance. */
+  mentions: string[];
+  /** Unique normalised tags, in order of first appearance. */
+  hashtags: string[];
+  /** What a reader sees: blocks, list items and line breaks separated by `\n`, trimmed. */
+  plainText: string;
+}
