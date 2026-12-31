@@ -3,7 +3,7 @@
 // serialised to Beacon Markdown on send. A Markdown toolbar and mention and hashtag suggestions sit
 // above the keyboard, and "who can see this" is stated before posting.
 
-import type { GroupRef, GroupSummary, HashtagCount, Post, UserSummary } from '@beacon/core';
+import type { GroupRef, HashtagCount, Post, UserSummary } from '@beacon/core';
 import { ActionButton, Avatar, Button, InlineAlert, ListItem, ProgressCircle, Text, Tray, useTheme } from '@beacon/ui-native';
 import { Stack, useLocalSearchParams, usePreventRemove, useRouter } from 'expo-router';
 import { useHeaderHeight } from 'expo-router/react-navigation';
@@ -15,15 +15,16 @@ import { GroupAvatar } from '@/components/GroupAvatar';
 import { HeaderButton } from '@/components/HeaderButton';
 import { Icon, type IconName } from '@/components/Icon';
 import { listUsers } from '@/lib/accountsApi';
-import type { ApiError, ApiResult } from '@/lib/api';
+import type { ApiResult } from '@/lib/api';
 import { activeToken, mentionLabel, segmentsFromSource, serializeSegments } from '@/lib/composer/segments';
 import { composerReducer, initialComposerState } from '@/lib/composer/state';
 import { composerStatus, postedDifferently, sendPost, type Attempt } from '@/lib/composer/submission';
+import { useComposerTarget } from '@/lib/composer/useComposerTarget';
 import type { ToolbarFormat } from '@/lib/composer/toolbar';
 import { appEvents } from '@/lib/events';
 import { formFailure } from '@/lib/forms';
 import { audienceLine, privacyLabel } from '@/lib/groups';
-import { createPost, editPost, getGroup, getPost, listMyGroups, searchHashtags } from '@/lib/groupsApi';
+import { createPost, editPost, searchHashtags } from '@/lib/groupsApi';
 import { newIdempotencyKey } from '@/lib/idempotency';
 import type { ErrorMessage } from '@/lib/messages';
 import { useApi, useSession } from '@/lib/session';
@@ -33,13 +34,6 @@ const MAX_CONTENT_WIDTH = 520;
 /** Suggestions wait for a short pause in typing. */
 const SUGGESTION_DELAY_MS = 200;
 const MAX_SUGGESTIONS = 4;
-
-/** Where the post goes, and whether the person may post (or edit) there, as the server says. */
-type Target =
-  | { readonly kind: 'loading' }
-  | { readonly kind: 'choose' }
-  | { readonly kind: 'ready'; readonly group: GroupRef; readonly allowed: boolean; readonly notAllowed: string | null }
-  | { readonly kind: 'error'; readonly error: ApiError };
 
 type Suggestions =
   | { readonly kind: 'people'; readonly key: string; readonly items: readonly UserSummary[] }
@@ -73,7 +67,6 @@ export default function ComposeScreen() {
   const input = useRef<ComponentRef<typeof TextInput>>(null);
 
   const [model, dispatch] = useReducer(composerReducer, initialComposerState);
-  const [target, setTarget] = useState<Target>({ kind: 'loading' });
   const [initialBody, setInitialBody] = useState('');
   // A send that may have created the post without saying so: retrying the same post reuses its key,
   // so the server returns that post instead of posting twice (submission.ts).
@@ -82,65 +75,14 @@ export default function ComposeScreen() {
   const [done, setDone] = useState(false);
   const [leaving, setLeaving] = useState(false);
   const [alert, setAlert] = useState<ErrorMessage | null>(null);
-  const [myGroups, setMyGroups] = useState<readonly GroupSummary[] | null>(null);
   const [choosing, setChoosing] = useState(false);
 
-  const loadGroup = useCallback(
-    async (groupId: string) => {
-      setTarget({ kind: 'loading' });
-      const result = await getGroup(api, groupId);
-      if (!result.ok) {
-        if (result.error.kind !== 'aborted') setTarget({ kind: 'error', error: result.error });
-        return;
-      }
-      const group = result.data;
-      const notAllowed = group.viewer.canPost
-        ? null
-        : group.archivedAt !== null
-          ? 'This group is archived, so nobody can post in it.'
-          : group.posting === 'admins'
-            ? 'Only admins and moderators can post in this group.'
-            : 'You can’t post in this group.';
-      setTarget({ kind: 'ready', group: { id: group.id, name: group.name, privacy: group.privacy }, allowed: group.viewer.canPost, notAllowed });
-    },
-    [api],
-  );
-
-  const loadPost = useCallback(
-    async (id: string) => {
-      setTarget({ kind: 'loading' });
-      const result = await getPost(api, id);
-      if (!result.ok) {
-        if (result.error.kind !== 'aborted') setTarget({ kind: 'error', error: result.error });
-        return;
-      }
-      const post = result.data;
-      setInitialBody(post.body);
-      dispatch({ type: 'load', segments: segmentsFromSource(post.body) });
-      setTarget({ kind: 'ready', group: post.group, allowed: post.viewer.canEdit, notAllowed: post.viewer.canEdit ? null : 'You can’t edit this post.' });
-    },
-    [api],
-  );
-
-  const loadMyGroups = useCallback(async () => {
-    const result = await listMyGroups(api);
-    // Archived groups take no posts.
-    if (result.ok) setMyGroups(result.data.items.filter((group) => group.archivedAt === null));
-    else if (result.error.kind !== 'aborted') setTarget({ kind: 'error', error: result.error });
-  }, [api]);
-
-  const start = useCallback(() => {
-    if (postId !== null) loadPost(postId);
-    else if (fixedGroupId !== null) loadGroup(fixedGroupId);
-    else {
-      setTarget({ kind: 'choose' });
-      loadMyGroups();
-    }
-  }, [postId, fixedGroupId, loadPost, loadGroup, loadMyGroups]);
-
-  useEffect(() => {
-    start();
-  }, [start]);
+  // Where the post goes, and whether the person may post (or edit) there, as the server says.
+  const onPostLoaded = useCallback((post: Post) => {
+    setInitialBody(post.body);
+    dispatch({ type: 'load', segments: segmentsFromSource(post.body) });
+  }, []);
+  const { target, myGroups, start, chooseGroup } = useComposerTarget({ api, postId, groupId: fixedGroupId, onPostLoaded });
 
   // The composer moved the caret itself: give it to the input once the new text has reached it.
   useEffect(() => {
@@ -415,7 +357,7 @@ export default function ComposeScreen() {
             leading={<GroupAvatar name={group.name} size={36} />}
             onPress={() => {
               setChoosing(false);
-              loadGroup(group.id);
+              chooseGroup(group.id);
             }}
           />
         ))}

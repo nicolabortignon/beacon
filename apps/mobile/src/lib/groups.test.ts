@@ -10,6 +10,7 @@ import {
   memberCountLabel,
   membershipAction,
   postMenuActions,
+  postingBlockedReason,
   postsAccess,
 } from './groups';
 
@@ -77,6 +78,15 @@ describe('reading the group’s posts', () => {
   it('stays the same when only the group’s details change', () => {
     const access = postsAccess(group({ canPost: true }, { viewerRole: 'member' }));
     expect(postsAccess(group({ canPost: true }, { viewerRole: 'member', name: 'Renamed', memberCount: 9 }))).toBe(access);
+  });
+});
+
+describe('posting', () => {
+  it('says why the person can’t post, only when the server says they can’t', () => {
+    expect(postingBlockedReason(group({ canPost: true }))).toBeNull();
+    expect(postingBlockedReason(group({}, { archivedAt: '2026-12-31T00:00:00Z' }))).toBe('This group is archived, so nobody can post in it.');
+    expect(postingBlockedReason(group({}, { posting: 'admins' }))).toBe('Only admins and moderators can post in this group.');
+    expect(postingBlockedReason(group())).toBe('You can’t post in this group.');
   });
 });
 

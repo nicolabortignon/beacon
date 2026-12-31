@@ -97,6 +97,14 @@ export function postsAccess(group: Pick<Group, 'viewerRole' | 'viewer'>): string
   return `${group.viewerRole ?? 'none'}:${group.viewer.canPost ? 'post' : 'read'}`;
 }
 
+/** Why the person can't post in the group, when the server says they can't; null when they can. */
+export function postingBlockedReason(group: Pick<Group, 'viewer' | 'archivedAt' | 'posting'>): string | null {
+  if (group.viewer.canPost) return null;
+  if (group.archivedAt !== null) return 'This group is archived, so nobody can post in it.';
+  if (group.posting === 'admins') return 'Only admins and moderators can post in this group.';
+  return 'You can’t post in this group.';
+}
+
 export type GroupMenuAction = 'edit' | 'archive' | 'unarchive' | 'leave';
 
 /** The group's "More" sheet, from the viewer flags. */
