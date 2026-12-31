@@ -31,6 +31,11 @@ export interface FeedState {
    * marker as this app has since moved it, so only first pages set it, and the divider stays put.
    */
   readonly seenPostId: string | null;
+  /**
+   * The newest post the server has listed with nothing missing above it. The person's own new
+   * posts go on top without it, so the home feed's marker never passes posts it hasn't loaded.
+   */
+  readonly newestFetchedId: string | null;
   /** True once a first page has arrived, so an empty feed can say so. */
   readonly loaded: boolean;
   readonly request: FeedRequest;
@@ -63,6 +68,7 @@ export function initialFeedState(options: { readonly pinnedSection?: boolean } =
     items: [],
     nextCursor: null,
     seenPostId: null,
+    newestFetchedId: null,
     loaded: false,
     request: 'initial',
     status: 'loading',
@@ -103,10 +109,16 @@ export function feedReducer(state: FeedState, action: FeedAction): FeedState {
       if (state.items.length === 0 && state.pinned.length === 0) return { ...firstPage(state, action.page), status: state.status };
       if (hasUnseenPosts(state.items, action.page.items)) return { ...state, pending: action.page };
       // Nothing new: take edits to the posts on screen, but never move them. With a pinned section,
-      // pinning or unpinning moves a post, so that waits for the next refresh.
+      // pinning or unpinning moves a post, so that waits for the next refresh. Nothing is missing
+      // above the page's newest post (often the person's own), so the marker may reach it.
       const fresh = [...(action.page.pinned ?? []), ...action.page.items];
       const keepPinned = state.pinnedSection;
-      return { ...state, pinned: refreshInPlace(state.pinned, fresh, keepPinned), items: refreshInPlace(state.items, fresh, keepPinned) };
+      return {
+        ...state,
+        pinned: refreshInPlace(state.pinned, fresh, keepPinned),
+        items: refreshInPlace(state.items, fresh, keepPinned),
+        newestFetchedId: action.page.items[0]?.id ?? state.newestFetchedId,
+      };
     }
     case 'show-pending':
       if (state.pending === null) return state;
@@ -120,19 +132,9 @@ export function feedReducer(state: FeedState, action: FeedAction): FeedState {
     case 'post-updated':
       return { ...applyUpdate(state, action.post), pending: null };
     case 'post-removed':
-      return {
-        ...state,
-        pinned: state.pinned.filter((post) => post.id !== action.postId),
-        items: state.items.filter((post) => post.id !== action.postId),
-        pending: null,
-      };
+      return { ...withoutPosts(state, (post) => post.id === action.postId), pending: null };
     case 'group-left':
-      return {
-        ...state,
-        pinned: state.pinned.filter((post) => post.group.id !== action.groupId),
-        items: state.items.filter((post) => post.group.id !== action.groupId),
-        pending: null,
-      };
+      return { ...withoutPosts(state, (post) => post.group.id === action.groupId), pending: null };
   }
   return state;
 }
@@ -147,8 +149,22 @@ function firstPage(state: FeedState, page: FeedPageData): FeedState {
     items: page.items.filter((post) => !pinnedIds.has(post.id)),
     nextCursor: page.nextCursor,
     seenPostId: page.seenPostId ?? null,
+    newestFetchedId: page.items[0]?.id ?? null,
     loaded: true,
     pending: null,
+  };
+}
+
+/** The feed without some posts. The newest fetched post, if it goes, hands over to the next older one. */
+function withoutPosts(state: FeedState, leaves: (post: Post) => boolean): FeedState {
+  const items = state.items.filter((post) => !leaves(post));
+  const newest = state.newestFetchedId;
+  return {
+    ...state,
+    pinned: state.pinned.filter((post) => !leaves(post)),
+    items,
+    // The person's own new posts are newer than every fetched post, so they're skipped here.
+    newestFetchedId: newest === null ? null : (items.find((post) => !isNewer(post.id, newest))?.id ?? null),
   };
 }
 

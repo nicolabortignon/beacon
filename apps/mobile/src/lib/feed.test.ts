@@ -178,6 +178,37 @@ describe('marking the feed seen', () => {
   });
 });
 
+describe('the newest post the server has listed', () => {
+  it('comes from first pages and "New posts", never from the person’s own new posts', () => {
+    const posted = run([{ type: 'post-created', post: post(12) }], homeLoaded());
+    expect(posted.newestFetchedId).toBe(pid(10));
+    const shown = run(
+      [
+        { type: 'checked', page: { items: [post(12), post(11), post(10)], nextCursor: 'c2' } },
+        { type: 'show-pending', requestId: 9 },
+      ],
+      posted,
+    );
+    expect(shown.newestFetchedId).toBe(pid(12));
+  });
+
+  it('moves up to the person’s own post once a check finds nothing missing above it', () => {
+    const state = run(
+      [
+        { type: 'post-created', post: post(12) },
+        { type: 'checked', page: { items: [post(12), post(10), post(9), post(8), post(7)], nextCursor: 'c2' } },
+      ],
+      homeLoaded(),
+    );
+    expect(state.newestFetchedId).toBe(pid(12));
+  });
+
+  it('moves to the next older post when it is deleted', () => {
+    const state = run([{ type: 'post-created', post: post(12) }, { type: 'post-removed', postId: pid(10) }], homeLoaded());
+    expect(state.newestFetchedId).toBe(pid(9));
+  });
+});
+
 describe('background checks', () => {
   it('holds newer posts behind "New posts" instead of moving the feed', () => {
     const fresh = { items: [post(12), post(11), post(10)], nextCursor: 'n2', seenPostId: pid(10) };

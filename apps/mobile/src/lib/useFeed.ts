@@ -147,7 +147,8 @@ export function useFeed({ scope, load, pinnedSection = false, markSeen, enabled 
   const postsShown = useCallback(
     (postIds: readonly string[]) => {
       if (markSeen === undefined) return;
-      const newest = latest.current.items[0]?.id ?? null;
+      // Not the person's own new post on top: posts written just before it may not have loaded.
+      const newest = latest.current.newestFetchedId;
       if (newest === null || !postIds.includes(newest)) return;
       const marker = seenMarkerToSend(newest, sent.current, latest.current.seenPostId);
       if (marker === null) return;

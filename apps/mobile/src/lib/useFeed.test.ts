@@ -153,6 +153,29 @@ describe('useFeed', () => {
     expect(ids(feed().state.items)).toEqual([6, 5, 4]);
   });
 
+  describe('moving the home feed’s marker', () => {
+    it('sends the newest post from the server once it has been shown', async () => {
+      const { server, feed, markSeen } = renderFeed();
+      await server.last.answer(page([post(10), post(9)], { seenPostId: pid(8) }));
+      act(() => feed().postsShown([pid(9)]));
+      expect(markSeen).not.toHaveBeenCalled();
+      act(() => feed().postsShown([pid(10), pid(9)]));
+      expect(markSeen).toHaveBeenCalledWith(pid(10));
+    });
+
+    it('never passes posts that haven’t loaded yet because the person’s own new post is on top', async () => {
+      const { server, feed, markSeen } = renderFeed();
+      await server.last.answer(page([post(10)], { seenPostId: pid(9) }));
+      // A colleague posts 11, which this feed hasn't loaded; then the person posts 12.
+      act(() => appEvents.emit({ type: 'post-created', post: post(12) }));
+      act(() => feed().postsShown([pid(12)]));
+      expect(markSeen).not.toHaveBeenCalled();
+      act(() => feed().postsShown([pid(12), pid(10)]));
+      expect(markSeen).toHaveBeenCalledTimes(1);
+      expect(markSeen).toHaveBeenCalledWith(pid(10));
+    });
+  });
+
   it('loads nothing while disabled', () => {
     const { server } = renderFeed({ enabled: false });
     expect(server.requests).toHaveLength(0);
