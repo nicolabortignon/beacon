@@ -133,6 +133,21 @@ assert_eq "sha256:$R1" "$(running)" "the running version is started again"
 assert_eq 1 "$(ls -1 "$STACK/backups" | grep -c -- '-pre-restore\.sql\.gz$')" "a safety dump was taken first"
 assert_eq 1 "$(rc restore backups/nothing-here.sql.gz --yes)" "restoring a missing file fails"
 
+section "beaconctl restore: a damaged dump changes nothing"
+echo "data+current" > "$FAKE/db"
+: > "$FAKE/events"
+before="$(dumps)"
+echo "not a gzip file" > "$STACK/backups/beacon-20261231T000000Z-garbage.sql.gz"
+assert_eq 1 "$(rc restore backups/beacon-20261231T000000Z-garbage.sql.gz --yes)" "restoring a file that isn't gzip fails"
+assert_ok "...and says the dump is damaged" grep -q "isn't a complete database dump" "$OUT"
+printf '%s\n' '-- PostgreSQL database dump' 'DB:half' | gzip > "$STACK/backups/beacon-20261231T000001Z-cut.sql.gz"
+assert_eq 1 "$(rc restore backups/beacon-20261231T000001Z-cut.sql.gz --yes)" "restoring a dump without its end marker fails"
+assert_eq "data+current" "$(db)" "the database is untouched"
+assert_eq "" "$(cat "$FAKE/events")" "nothing was dropped or loaded"
+assert_eq "sha256:$R1" "$(running)" "Beacon keeps running"
+assert_eq $((before + 2)) "$(dumps)" "no safety dump was needed (only the two test files are new)"
+rm -f "$STACK/backups/beacon-20261231T00000"*
+
 section "beaconctl backup: the end marker check"
 # pg_dump ends with "-- PostgreSQL database dump complete" and, since 17.6, a few lines more
 # (\unrestrict). The check must not depend on exactly how many.

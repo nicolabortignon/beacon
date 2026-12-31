@@ -210,6 +210,13 @@ dump_complete() {
   gzip -dc "$1" 2> /dev/null | tail -n 20 | grep -q 'PostgreSQL database dump complete'
 }
 
+# check_dump <file>: a whole gzip file holding a complete dump. Checked before anything is dropped.
+check_dump() {
+  if gzip -t "$1" 2> /dev/null && dump_complete "$1"; then return 0; fi
+  err "$(basename "$1") isn't a complete database dump (it's damaged or was cut short)"
+  return 1
+}
+
 # backup_db <label>: dump into backups/ and print the file's path.
 backup_db() {
   local label="$1" file tmp
@@ -251,6 +258,7 @@ prune_backups() {
 # by newer migrations don't linger). Beacon must be stopped.
 restore_db() {
   local file="$1"
+  check_dump "$file" || return 1
   compose exec -T postgres psql --username=beacon --dbname=postgres --quiet --set ON_ERROR_STOP=1 \
     --command 'DROP DATABASE IF EXISTS beacon WITH (FORCE)' \
     --command 'CREATE DATABASE beacon OWNER beacon' > /dev/null || return 1
@@ -463,6 +471,7 @@ cmd_restore() {
   [ -f "$file" ] || [ -f "$BACKUP_DIR/$(basename "$file")" ] || die "No such dump: $file"
   [ -f "$file" ] || file="$BACKUP_DIR/$(basename "$file")"
   [ "$yes" = 1 ] || die "This replaces the whole database with $(basename "$file"). Run it again with --yes to confirm."
+  check_dump "$file" || die "Nothing was changed."
   require_stack
   acquire_lock
   trap '' HUP INT TERM
