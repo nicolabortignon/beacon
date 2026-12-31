@@ -1,0 +1,190 @@
+/**
+ * Beacon engagement API (v0.0.4): comments, reactions, seen-by and polls.
+ *
+ * Mirrors the contract in docs/plans/2026-12-31-v0.0.4-engagement-media.md. Once the server
+ * implements it, a contract check compares these with the types generated from its OpenAPI
+ * contract (@beacon/api). All timestamps are RFC 3339 strings; all IDs are UUIDv7 strings.
+ */
+
+import type { Page, UserSummary } from './accounts';
+
+/** Beacon's reaction set. */
+export type ReactionType =
+  'like' | 'love' | 'celebrate' | 'thanks' | 'insightful' | 'funny' | 'sad';
+
+/** Display order. Clients map each type to its emoji and label (see `REACTION_EMOJI`). */
+export const REACTION_TYPES: readonly ReactionType[] = [
+  'like',
+  'love',
+  'celebrate',
+  'thanks',
+  'insightful',
+  'funny',
+  'sad',
+];
+
+/** Emoji for each reaction, drawn with the platform's own emoji font; nothing is downloaded. */
+export const REACTION_EMOJI: Readonly<Record<ReactionType, string>> = {
+  like: '👍',
+  love: '❤️',
+  celebrate: '🎉',
+  thanks: '🙏',
+  insightful: '💡',
+  funny: '😄',
+  sad: '😢',
+};
+
+/** Reactions on a post or comment. `counts` always has all seven types, zeros included. */
+export interface ReactionSummary {
+  counts: Record<ReactionType, number>;
+  total: number;
+  viewerReaction: ReactionType | null;
+}
+
+/** `PUT /posts/{id}/reaction` and `PUT /comments/{id}/reaction` */
+export interface SetReactionRequest {
+  type: ReactionType;
+}
+
+export interface Reactor {
+  user: UserSummary;
+  type: ReactionType;
+  reactedAt: string;
+}
+
+/** `GET /posts/{id}/reactions` and `GET /comments/{id}/reactions`: newest first, `?type=` filters. */
+export type ReactorsPage = Page<Reactor>;
+
+export interface CommentViewer {
+  canEdit: boolean;
+  canDelete: boolean;
+  canReply: boolean;
+  canReact: boolean;
+}
+
+export interface Comment {
+  id: string;
+  postId: string;
+  /** The top-level comment this replies to; null for top-level comments. Replies are one level deep. */
+  parentId: string | null;
+  author: UserSummary;
+  /** Beacon Markdown source. Parse it with `parseBeaconMarkdown`; never render it as HTML. */
+  body: string;
+  createdAt: string;
+  editedAt: string | null;
+  /** Visible replies; 0 for replies. */
+  replyCount: number;
+  reactions: ReactionSummary;
+  viewer: CommentViewer;
+}
+
+/**
+ * `GET /posts/{id}/comments?before=&limit=`: top-level comments, newest page first and oldest
+ * first within a page. `olderCursor` loads the page before; `total` counts visible top-level comments.
+ */
+export interface CommentsPage {
+  items: Comment[];
+  olderCursor: string | null;
+  total: number;
+}
+
+/** `GET /comments/{id}/replies`: oldest first. */
+export type RepliesPage = Page<Comment>;
+
+/**
+ * `POST /posts/{id}/comments`, with an optional `Idempotency-Key` header. A `parentId` that names
+ * a reply attaches the new comment to that reply's parent.
+ */
+export interface CreateCommentRequest {
+  body: string;
+  parentId?: string | null;
+}
+
+/** `PATCH /comments/{id}` */
+export interface UpdateCommentRequest {
+  body: string;
+}
+
+/** Comment body limits, enforced by the server and mirrored by composers. */
+export const COMMENT_LIMITS = {
+  maxLength: 8_000,
+  maxMentions: 50,
+  maxHashtags: 30,
+} as const;
+
+/** `POST /post-views`: 1–50 post IDs; unreadable posts and the caller's own are ignored. */
+export interface SeenPostsRequest {
+  postIds: string[];
+}
+
+export interface SeenByEntry {
+  user: UserSummary;
+  seenAt: string;
+}
+
+/** `GET /posts/{id}/seen-by`: newest first; for the author and the group's admins and moderators. */
+export interface SeenByPage extends Page<SeenByEntry> {
+  total: number;
+}
+
+export const SEEN_LIMITS = {
+  maxPostIds: 50,
+  /** Share of a post that must be on screen… */
+  visibleFraction: 0.5,
+  /** …for this long before it counts as seen. */
+  visibleMs: 1_000,
+  /** Clients send batched reports at least this often, and when the page or app is hidden. */
+  flushMs: 5_000,
+} as const;
+
+export interface PollOption {
+  id: string;
+  text: string;
+  voteCount: number;
+}
+
+export interface PollViewer {
+  canVote: boolean;
+  canClose: boolean;
+}
+
+export interface Poll {
+  options: PollOption[];
+  multipleChoice: boolean;
+  /** When the poll closes by itself, or null if it stays open until someone closes it. */
+  closesAt: string | null;
+  /** When it closed (by hand, or `closesAt` once passed); null while open. */
+  closedAt: string | null;
+  voterCount: number;
+  /** Option IDs the caller voted for. */
+  viewerVotes: string[];
+  viewer: PollViewer;
+}
+
+/** The `poll` field of `CreatePostRequest`. */
+export interface PollInput {
+  options: string[];
+  multipleChoice?: boolean;
+  closesAt?: string | null;
+}
+
+/** `PUT /posts/{id}/poll/votes`: replaces the caller's votes. */
+export interface VoteRequest {
+  optionIds: string[];
+}
+
+export interface Voter {
+  user: UserSummary;
+  votedAt: string;
+}
+
+/** `GET /posts/{id}/poll/options/{optionId}/voters`: newest first. */
+export type VotersPage = Page<Voter>;
+
+export const POLL_LIMITS = {
+  minOptions: 2,
+  maxOptions: 10,
+  optionMaxLength: 100,
+  minDurationMinutes: 5,
+  maxDurationDays: 90,
+} as const;
