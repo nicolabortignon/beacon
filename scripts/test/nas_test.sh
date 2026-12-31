@@ -576,6 +576,12 @@ image 0.0.2-2222222 "$R2"
 image 0.0.3-3333333 "$R3"
 ctl deploy beacon-staging:0.0.1-1111111 && ctl deploy beacon-staging:0.0.2-2222222 || { fail "set-up deploys"; show_output; }
 assert_eq beacon-staging_db "$(cat "$STACK/db-volume" 2> /dev/null)" "a deploy records which volume the data lives in"
+touch "$FAKE/fail-query"  # PostgreSQL runs, but can't be asked anything
+assert_eq 1 "$(rc deploy beacon-staging:0.0.3-3333333)" "a deploy that can't ask PostgreSQL whether the database is empty exits 1"
+rm -f "$FAKE/fail-query"
+assert_ok "...without NEEDS_ATTENTION: that says nothing about the data" test ! -e "$STACK/NEEDS_ATTENTION"
+assert_eq "sha256:$R2" "$(running)" "...stopping nothing"
+assert_ok "...and records it" logged "0.0.3-3333333: failed (couldn't query PostgreSQL)"
 echo "" > "$FAKE/db"  # the data is gone
 before="$(dumps)"
 assert_eq 3 "$(rc deploy beacon-staging:0.0.3-3333333)" "a deploy onto an emptied database is refused"

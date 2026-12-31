@@ -295,22 +295,38 @@ record_volume() {
   fi
 }
 
-# db_table_count: tables in Beacon's database ("" if it can't be read, say the database is gone).
+# psql_value <database> <query>: the one value a query returns. Fails if PostgreSQL can't be asked.
+psql_value() {
+  compose exec -T postgres psql --username=beacon --dbname="$1" --quiet --tuples-only --no-align \
+    --command "$2" 2> /dev/null | tr -d '[:space:]'
+}
+
+# db_table_count: how many tables Beacon's database has, 0 if the database doesn't exist (asked
+# in the postgres database, which always does). Fails, printing nothing, if PostgreSQL can't be
+# asked: that says nothing about the data.
 db_table_count() {
-  compose exec -T postgres psql --username=beacon --dbname=beacon --quiet --tuples-only --no-align \
-    --command "SELECT count(*) FROM pg_catalog.pg_tables WHERE schemaname NOT IN ('pg_catalog', 'information_schema')" \
-    2> /dev/null | tr -d '[:space:]' || true
+  local exists tables
+  exists="$(psql_value postgres "SELECT count(*) FROM pg_database WHERE datname = 'beacon'")" || return 1
+  case "$exists" in
+    0) echo 0; return 0 ;;
+    1) ;;
+    *) return 1 ;;
+  esac
+  tables="$(psql_value beacon "SELECT count(*) FROM pg_catalog.pg_tables WHERE schemaname NOT IN ('pg_catalog', 'information_schema')")" || return 1
+  case "$tables" in "" | *[!0-9]*) return 1 ;; esac
+  echo "$tables"
 }
 
 # guard_empty_database <deployed tag>: a version that was deployed left tables behind, so an empty
 # database means its data was lost (an interrupted restore, a removed volume...), and a deploy on
 # top would start Beacon afresh. Refuse, unless the database volume changed since the last good
-# deploy (db-volume names another volume, or none): a new volume starts empty.
+# deploy (db-volume names another volume, or none): a new volume starts empty. Returns 1 if
+# PostgreSQL can't be asked.
 guard_empty_database() {
   local deployed="$1" tables recorded
   [ -n "$deployed" ] || return 0
-  tables="$(db_table_count)"
-  case "$tables" in "" | 0) ;; *) return 0 ;; esac
+  tables="$(db_table_count)" || return 1
+  [ "$tables" = 0 ] || return 0
   recorded="$(cat "$DB_VOLUME_FILE" 2> /dev/null || true)"
   if [ "$recorded" != "$PGDATA_VOLUME" ]; then
     log "The database is empty, as expected after a change of database volume (${recorded:-none recorded} -> $PGDATA_VOLUME): going ahead"
@@ -681,7 +697,10 @@ deploy_tag() {
 
   ensure_dirs
   start_postgres || { record "$kind" "$from_tag" "$tag" "failed (PostgreSQL not healthy)"; die "PostgreSQL didn't become healthy"; }
-  guard_empty_database "$from_tag"
+  guard_empty_database "$from_tag" || {
+    record "$kind" "$from_tag" "$tag" "failed (couldn't query PostgreSQL)"
+    die "Couldn't ask PostgreSQL whether Beacon's database has data, so nothing was changed. See: beaconctl logs postgres"
+  }
 
   if already_running "$tag" "$revision"; then
     log "$image is already running and healthy: nothing to do"
