@@ -418,6 +418,344 @@
     "plainText": "both and bold inner text"
   },
   {
+    "name": "formatting nested more than 64 deep adds no structure, so text joins the level above",
+    "input": "********************************************************************************************************************************x._#tag_********************************************************************************************************************************",
+    "ast": [
+      {
+        "type": "paragraph",
+        "children": [
+          {
+            "type": "strong",
+            "children": [
+              {
+                "type": "strong",
+                "children": [
+                  {
+                    "type": "strong",
+                    "children": [
+                      {
+                        "type": "strong",
+                        "children": [
+                          {
+                            "type": "strong",
+                            "children": [
+                              {
+                                "type": "strong",
+                                "children": [
+                                  {
+                                    "type": "strong",
+                                    "children": [
+                                      {
+                                        "type": "strong",
+                                        "children": [
+                                          {
+                                            "type": "strong",
+                                            "children": [
+                                              {
+                                                "type": "strong",
+                                                "children": [
+                                                  {
+                                                    "type": "strong",
+                                                    "children": [
+                                                      {
+                                                        "type": "strong",
+                                                        "children": [
+                                                          {
+                                                            "type": "strong",
+                                                            "children": [
+                                                              {
+                                                                "type": "strong",
+                                                                "children": [
+                                                                  {
+                                                                    "type": "strong",
+                                                                    "children": [
+                                                                      {
+                                                                        "type": "strong",
+                                                                        "children": [
+                                                                          {
+                                                                            "type": "strong",
+                                                                            "children": [
+                                                                              {
+                                                                                "type": "strong",
+                                                                                "children": [
+                                                                                  {
+                                                                                    "type": "strong",
+                                                                                    "children": [
+                                                                                      {
+                                                                                        "type": "strong",
+                                                                                        "children": [
+                                                                                          {
+                                                                                            "type": "strong",
+                                                                                            "children": [
+                                                                                              {
+                                                                                                "type": "strong",
+                                                                                                "children": [
+                                                                                                  {
+                                                                                                    "type": "strong",
+                                                                                                    "children": [
+                                                                                                      {
+                                                                                                        "type": "strong",
+                                                                                                        "children": [
+                                                                                                          {
+                                                                                                            "type": "strong",
+                                                                                                            "children": [
+                                                                                                              {
+                                                                                                                "type": "strong",
+                                                                                                                "children": [
+                                                                                                                  {
+                                                                                                                    "type": "strong",
+                                                                                                                    "children": [
+                                                                                                                      {
+                                                                                                                        "type": "strong",
+                                                                                                                        "children": [
+                                                                                                                          {
+                                                                                                                            "type": "strong",
+                                                                                                                            "children": [
+                                                                                                                              {
+                                                                                                                                "type": "strong",
+                                                                                                                                "children": [
+                                                                                                                                  {
+                                                                                                                                    "type": "strong",
+                                                                                                                                    "children": [
+                                                                                                                                      {
+                                                                                                                                        "type": "strong",
+                                                                                                                                        "children": [
+                                                                                                                                          {
+                                                                                                                                            "type": "strong",
+                                                                                                                                            "children": [
+                                                                                                                                              {
+                                                                                                                                                "type": "strong",
+                                                                                                                                                "children": [
+                                                                                                                                                  {
+                                                                                                                                                    "type": "strong",
+                                                                                                                                                    "children": [
+                                                                                                                                                      {
+                                                                                                                                                        "type": "strong",
+                                                                                                                                                        "children": [
+                                                                                                                                                          {
+                                                                                                                                                            "type": "strong",
+                                                                                                                                                            "children": [
+                                                                                                                                                              {
+                                                                                                                                                                "type": "strong",
+                                                                                                                                                                "children": [
+                                                                                                                                                                  {
+                                                                                                                                                                    "type": "strong",
+                                                                                                                                                                    "children": [
+                                                                                                                                                                      {
+                                                                                                                                                                        "type": "strong",
+                                                                                                                                                                        "children": [
+                                                                                                                                                                          {
+                                                                                                                                                                            "type": "strong",
+                                                                                                                                                                            "children": [
+                                                                                                                                                                              {
+                                                                                                                                                                                "type": "strong",
+                                                                                                                                                                                "children": [
+                                                                                                                                                                                  {
+                                                                                                                                                                                    "type": "strong",
+                                                                                                                                                                                    "children": [
+                                                                                                                                                                                      {
+                                                                                                                                                                                        "type": "strong",
+                                                                                                                                                                                        "children": [
+                                                                                                                                                                                          {
+                                                                                                                                                                                            "type": "strong",
+                                                                                                                                                                                            "children": [
+                                                                                                                                                                                              {
+                                                                                                                                                                                                "type": "strong",
+                                                                                                                                                                                                "children": [
+                                                                                                                                                                                                  {
+                                                                                                                                                                                                    "type": "strong",
+                                                                                                                                                                                                    "children": [
+                                                                                                                                                                                                      {
+                                                                                                                                                                                                        "type": "strong",
+                                                                                                                                                                                                        "children": [
+                                                                                                                                                                                                          {
+                                                                                                                                                                                                            "type": "strong",
+                                                                                                                                                                                                            "children": [
+                                                                                                                                                                                                              {
+                                                                                                                                                                                                                "type": "strong",
+                                                                                                                                                                                                                "children": [
+                                                                                                                                                                                                                  {
+                                                                                                                                                                                                                    "type": "strong",
+                                                                                                                                                                                                                    "children": [
+                                                                                                                                                                                                                      {
+                                                                                                                                                                                                                        "type": "strong",
+                                                                                                                                                                                                                        "children": [
+                                                                                                                                                                                                                          {
+                                                                                                                                                                                                                            "type": "strong",
+                                                                                                                                                                                                                            "children": [
+                                                                                                                                                                                                                              {
+                                                                                                                                                                                                                                "type": "strong",
+                                                                                                                                                                                                                                "children": [
+                                                                                                                                                                                                                                  {
+                                                                                                                                                                                                                                    "type": "strong",
+                                                                                                                                                                                                                                    "children": [
+                                                                                                                                                                                                                                      {
+                                                                                                                                                                                                                                        "type": "strong",
+                                                                                                                                                                                                                                        "children": [
+                                                                                                                                                                                                                                          {
+                                                                                                                                                                                                                                            "type": "strong",
+                                                                                                                                                                                                                                            "children": [
+                                                                                                                                                                                                                                              {
+                                                                                                                                                                                                                                                "type": "strong",
+                                                                                                                                                                                                                                                "children": [
+                                                                                                                                                                                                                                                  {
+                                                                                                                                                                                                                                                    "type": "strong",
+                                                                                                                                                                                                                                                    "children": [
+                                                                                                                                                                                                                                                      {
+                                                                                                                                                                                                                                                        "type": "strong",
+                                                                                                                                                                                                                                                        "children": [
+                                                                                                                                                                                                                                                          {
+                                                                                                                                                                                                                                                            "type": "strong",
+                                                                                                                                                                                                                                                            "children": [
+                                                                                                                                                                                                                                                              {
+                                                                                                                                                                                                                                                                "type": "strong",
+                                                                                                                                                                                                                                                                "children": [
+                                                                                                                                                                                                                                                                  {
+                                                                                                                                                                                                                                                                    "type": "strong",
+                                                                                                                                                                                                                                                                    "children": [
+                                                                                                                                                                                                                                                                      {
+                                                                                                                                                                                                                                                                        "type": "strong",
+                                                                                                                                                                                                                                                                        "children": [
+                                                                                                                                                                                                                                                                          {
+                                                                                                                                                                                                                                                                            "type": "text",
+                                                                                                                                                                                                                                                                            "text": "x.#tag"
+                                                                                                                                                                                                                                                                          }
+                                                                                                                                                                                                                                                                        ]
+                                                                                                                                                                                                                                                                      }
+                                                                                                                                                                                                                                                                    ]
+                                                                                                                                                                                                                                                                  }
+                                                                                                                                                                                                                                                                ]
+                                                                                                                                                                                                                                                              }
+                                                                                                                                                                                                                                                            ]
+                                                                                                                                                                                                                                                          }
+                                                                                                                                                                                                                                                        ]
+                                                                                                                                                                                                                                                      }
+                                                                                                                                                                                                                                                    ]
+                                                                                                                                                                                                                                                  }
+                                                                                                                                                                                                                                                ]
+                                                                                                                                                                                                                                              }
+                                                                                                                                                                                                                                            ]
+                                                                                                                                                                                                                                          }
+                                                                                                                                                                                                                                        ]
+                                                                                                                                                                                                                                      }
+                                                                                                                                                                                                                                    ]
+                                                                                                                                                                                                                                  }
+                                                                                                                                                                                                                                ]
+                                                                                                                                                                                                                              }
+                                                                                                                                                                                                                            ]
+                                                                                                                                                                                                                          }
+                                                                                                                                                                                                                        ]
+                                                                                                                                                                                                                      }
+                                                                                                                                                                                                                    ]
+                                                                                                                                                                                                                  }
+                                                                                                                                                                                                                ]
+                                                                                                                                                                                                              }
+                                                                                                                                                                                                            ]
+                                                                                                                                                                                                          }
+                                                                                                                                                                                                        ]
+                                                                                                                                                                                                      }
+                                                                                                                                                                                                    ]
+                                                                                                                                                                                                  }
+                                                                                                                                                                                                ]
+                                                                                                                                                                                              }
+                                                                                                                                                                                            ]
+                                                                                                                                                                                          }
+                                                                                                                                                                                        ]
+                                                                                                                                                                                      }
+                                                                                                                                                                                    ]
+                                                                                                                                                                                  }
+                                                                                                                                                                                ]
+                                                                                                                                                                              }
+                                                                                                                                                                            ]
+                                                                                                                                                                          }
+                                                                                                                                                                        ]
+                                                                                                                                                                      }
+                                                                                                                                                                    ]
+                                                                                                                                                                  }
+                                                                                                                                                                ]
+                                                                                                                                                              }
+                                                                                                                                                            ]
+                                                                                                                                                          }
+                                                                                                                                                        ]
+                                                                                                                                                      }
+                                                                                                                                                    ]
+                                                                                                                                                  }
+                                                                                                                                                ]
+                                                                                                                                              }
+                                                                                                                                            ]
+                                                                                                                                          }
+                                                                                                                                        ]
+                                                                                                                                      }
+                                                                                                                                    ]
+                                                                                                                                  }
+                                                                                                                                ]
+                                                                                                                              }
+                                                                                                                            ]
+                                                                                                                          }
+                                                                                                                        ]
+                                                                                                                      }
+                                                                                                                    ]
+                                                                                                                  }
+                                                                                                                ]
+                                                                                                              }
+                                                                                                            ]
+                                                                                                          }
+                                                                                                        ]
+                                                                                                      }
+                                                                                                    ]
+                                                                                                  }
+                                                                                                ]
+                                                                                              }
+                                                                                            ]
+                                                                                          }
+                                                                                        ]
+                                                                                      }
+                                                                                    ]
+                                                                                  }
+                                                                                ]
+                                                                              }
+                                                                            ]
+                                                                          }
+                                                                        ]
+                                                                      }
+                                                                    ]
+                                                                  }
+                                                                ]
+                                                              }
+                                                            ]
+                                                          }
+                                                        ]
+                                                      }
+                                                    ]
+                                                  }
+                                                ]
+                                              }
+                                            ]
+                                          }
+                                        ]
+                                      }
+                                    ]
+                                  }
+                                ]
+                              }
+                            ]
+                          }
+                        ]
+                      }
+                    ]
+                  }
+                ]
+              }
+            ]
+          }
+        ]
+      }
+    ],
+    "mentions": [],
+    "hashtags": [],
+    "plainText": "x.#tag"
+  },
+  {
     "name": "single tildes are literal",
     "input": "~not struck~ and ~~struck~~",
     "ast": [

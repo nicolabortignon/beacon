@@ -162,6 +162,13 @@ type RawInline =
   | { type: 'mention'; userId: string; name: string }
   | { type: 'break' };
 
+/**
+ * Formatting nested deeper than this adds no structure: its content joins the level above. It keeps
+ * the tree, and the recursive walks over it, shallow. markdown-it has no such limit for emphasis
+ * and strikethrough; the Rust extractor applies the same one.
+ */
+const MAX_GROUP_DEPTH = 64;
+
 type InlineFrame =
   | { kind: 'root' | 'strong' | 'em' | 'del'; children: RawInline[] }
   | { kind: 'link'; href: string; children: RawInline[] }
@@ -219,6 +226,33 @@ function convertInline(tokens: Token[], encodeHref: (url: string) => string): In
   const stack: InlineFrame[] = [root];
   const top = () => stack[stack.length - 1] ?? root;
   const insideLink = () => stack.some((frame) => frame.kind === 'link' || frame.kind === 'mention');
+  // Strong, emphasis and strikethrough frames on the stack, and their opening tokens ignored past
+  // MAX_GROUP_DEPTH. Tokens nest properly, so the next closing tokens belong to ignored ones first.
+  let groups = 0;
+  let ignored = 0;
+
+  const openGroup = (kind: 'strong' | 'em' | 'del') => {
+    if (groups >= MAX_GROUP_DEPTH) {
+      ignored++;
+    } else {
+      groups++;
+      stack.push({ kind, children: [] });
+    }
+  };
+
+  const closeGroup = () => {
+    if (ignored > 0) {
+      ignored--;
+      return;
+    }
+    const kind = top().kind;
+    if (kind === 'strong' || kind === 'em' || kind === 'del') close();
+  };
+
+  const closeLink = () => {
+    const kind = top().kind;
+    if (kind === 'link' || kind === 'mention' || kind === 'unwrap') close();
+  };
 
   const close = () => {
     const frame = stack.length > 1 ? stack.pop() : undefined;
@@ -228,6 +262,7 @@ function convertInline(tokens: Token[], encodeHref: (url: string) => string): In
       case 'strong':
       case 'em':
       case 'del':
+        groups--;
         parent.push({ type: frame.kind, children: frame.children });
         break;
       case 'link':
@@ -270,13 +305,13 @@ function convertInline(tokens: Token[], encodeHref: (url: string) => string): In
         top().children.push({ type: 'code', text: token.content });
         break;
       case 'strong_open':
-        stack.push({ kind: 'strong', children: [] });
+        openGroup('strong');
         break;
       case 'em_open':
-        stack.push({ kind: 'em', children: [] });
+        openGroup('em');
         break;
       case 's_open':
-        stack.push({ kind: 'del', children: [] });
+        openGroup('del');
         break;
       case 'link_open': {
         const href = String(token.attrGet('href') ?? '');
@@ -289,8 +324,10 @@ function convertInline(tokens: Token[], encodeHref: (url: string) => string): In
       case 'strong_close':
       case 'em_close':
       case 's_close':
+        closeGroup();
+        break;
       case 'link_close':
-        close();
+        closeLink();
         break;
       case 'image': {
         const alt: RawInline[] = [];

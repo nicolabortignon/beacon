@@ -140,6 +140,9 @@ The plan doesn't spell these out. The fixtures pin each one.
 - `list.start` is the first item's number for ordered lists, including `1` and `0`. It's `null` for bullet lists.
 - An empty list item is an empty array of blocks.
 - In `plainText`, parts are joined with `\n` and empty parts are skipped. List markers, quote markers and dividers add nothing.
+
+**Nesting**
+- Strong, emphasis and strikethrough nest at most 64 levels deep. Formatting opened deeper adds no structure: its content joins the level above and merges with the text there, so a `#` at its start is no longer at the start of a text node. CommonMark sets no limit, and markdown-it has none for these. Both implementations apply this one, which keeps the tree, and every walk over it, shallow.
 - markdown-it's `commonmark` preset stops nesting blocks at 20 levels and drops what's deeper. No real post nests that deep. The Rust extractor has no such limit.
 
 ## How the Rust extractor follows markdown-it

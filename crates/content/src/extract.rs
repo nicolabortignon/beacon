@@ -15,7 +15,8 @@ use crate::hashtag::scan_hashtags;
 use crate::prepare::{MARKER, Prepared, normalise, options, prepare};
 
 /// Formatting nested deeper than this adds no structure: its content joins the level above. It
-/// bounds recursion; markdown-it stops nesting much earlier.
+/// bounds recursion over the tree. markdown-it sets no limit for emphasis and strikethrough, so
+/// `@beacon/core` applies the same one.
 const MAX_GROUP_DEPTH: usize = 64;
 
 /// Mentions, hashtags and plain text of a post body, as `extract` returns them.

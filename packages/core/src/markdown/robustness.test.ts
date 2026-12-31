@@ -1,4 +1,5 @@
 import { afterAll, describe, expect, it } from 'vitest';
+import type { Block, Inline } from './ast';
 import { extractBeaconMarkdown } from './extract';
 import { normaliseHashtag } from './hashtags';
 import { parseBeaconMarkdown, parseWithoutFallback } from './parse';
@@ -17,6 +18,8 @@ const GROWTH_LIMIT = 8;
 const GROWTH_SLACK_MS = 10;
 const SIZE = 20_000;
 const UUID = '0190a1b2-c3d4-7e5f-8a9b-0c1d2e3f4a5b';
+// Strong, emphasis and strikethrough nest at most 64 deep, and a link adds one level.
+const MAX_INLINE_DEPTH = 65;
 
 type Build = (size: number) => string;
 
@@ -61,6 +64,9 @@ const ADVERSARIAL: [string, Build][] = [
   ['alternating emphasis', (size) => fill('*a', size)],
   ['mixed delimiters', (size) => fill('*_~`', size)],
   ['deeply nested emphasis', (size) => `${fill('*a ', size / 2)}${fill(' a*', size / 2)}`],
+  ['emphasis nested without text', (size) => `${fill('*', size / 2)}a${fill('*', size / 2)}`],
+  ['strikethrough nested without text', (size) => `x ${fill('~~', size / 2)}a${fill('~~', size / 2)}`],
+  ['nested emphasis with links', (size) => `${fill('*[', size / 2)}a${fill('](https://x.test)*', size / 2)}`],
   ['angle brackets', (size) => fill('<', size)],
   ['unclosed tags', (size) => fill('<a ', size)],
   ['unclosed comments', (size) => fill('<!--', size)],
@@ -122,6 +128,7 @@ afterAll(() => {
 function checkInvariants(source: string): void {
   const blocks = parseWithoutFallback(source);
   expect(parseBeaconMarkdown(source)).toStrictEqual(blocks);
+  expect(inlineDepth(blocks)).toBeLessThanOrEqual(MAX_INLINE_DEPTH);
   const { mentions, hashtags, plainText } = extractBeaconMarkdown(source);
   for (const userId of mentions) expect(userId).toMatch(/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/);
   for (const tag of hashtags) expect(normaliseHashtag(tag)).toBe(tag);
@@ -132,6 +139,26 @@ function checkInvariants(source: string): void {
     expect(isWhiteSpace(plainText.charAt(0))).toBe(false);
     expect(isWhiteSpace(plainText.charAt(plainText.length - 1))).toBe(false);
   }
+}
+
+/** How deeply inline nodes nest: strong, emphasis, strikethrough and links each add a level. */
+function inlineDepth(blocks: Block[]): number {
+  const inlines: [Inline[], number][] = [];
+  const pending: Block[][] = [blocks];
+  for (let next = pending.pop(); next !== undefined; next = pending.pop()) {
+    for (const block of next) {
+      if (block.type === 'paragraph' || block.type === 'heading') inlines.push([block.children, 0]);
+      else if (block.type === 'quote') pending.push(block.children);
+      else if (block.type === 'list') pending.push(...block.items);
+    }
+  }
+  let deepest = 0;
+  for (let next = inlines.pop(); next !== undefined; next = inlines.pop()) {
+    const [nodes, depth] = next;
+    deepest = Math.max(deepest, depth);
+    for (const node of nodes) if ('children' in node) inlines.push([node.children, depth + 1]);
+  }
+  return deepest;
 }
 
 /** Parses and extracts `source`, and returns the fastest of `runs` times, in milliseconds. */
@@ -157,6 +184,8 @@ describe('adversarial input', () => {
     expect(Array.isArray(blocks)).toBe(true);
     expect(typeof extract.plainText).toBe('string');
     expect(elapsed).toBeLessThan(TIME_LIMIT_MS);
+    // Every walk over the tree is recursive, so its depth must stay small.
+    expect(inlineDepth(blocks)).toBeLessThanOrEqual(MAX_INLINE_DEPTH);
   });
 
   it.each(ADVERSARIAL)('%s: time grows about linearly with size', (_name, build) => {
