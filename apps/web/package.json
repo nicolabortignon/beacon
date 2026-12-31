@@ -1,6 +1,6 @@
 {
   "name": "@beacon/web",
-  "version": "0.0.0",
+  "version": "0.0.1",
   "private": true,
   "description": "Beacon web app (React, React Spectrum S2, TanStack Router and Query), served by beacon-server.",
   "type": "module",
@@ -16,6 +16,7 @@
   },
   "dependencies": {
     "@beacon/api": "*",
+    "@beacon/core": "*",
     "@react-spectrum/s2": "~1.9.0",
     "@tanstack/react-query": "~5.109.0",
     "@tanstack/react-router": "~1.172.1",

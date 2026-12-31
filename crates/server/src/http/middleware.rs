@@ -181,9 +181,9 @@ fn redact_tokens(path: &str) -> String {
 }
 
 /// Logs each response with its status and latency: server errors as warnings, the rest at info.
-/// Requests whose span is disabled stay silent, so a probe below the configured log level (such
-/// as `/api/ready` answering 503 while the database is down) logs nothing. Panics are also
-/// logged where they're caught, with their message.
+/// Probes (debug spans) always log at debug, whatever their status, so `/api/ready` answering
+/// 503 while the database is down never warns, even with debug logging on. Requests whose span
+/// is disabled stay silent. Panics are also logged where they're caught, with their message.
 #[derive(Clone, Copy)]
 struct LogResponse;
 
@@ -194,7 +194,12 @@ impl<B> OnResponse<B> for LogResponse {
         }
         let status = response.status().as_u16();
         let latency_ms = (latency.as_secs_f64() * 100_000.0).round() / 100.0;
-        if response.status().is_server_error() {
+        let probe = span
+            .metadata()
+            .is_some_and(|metadata| *metadata.level() == tracing::Level::DEBUG);
+        if probe {
+            tracing::debug!(status, latency_ms, "probe answered");
+        } else if response.status().is_server_error() {
             tracing::warn!(status, latency_ms, "request failed");
         } else {
             tracing::info!(status, latency_ms, "request finished");

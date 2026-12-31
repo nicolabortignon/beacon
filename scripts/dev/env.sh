@@ -13,7 +13,9 @@ if [ -d "$HOME/.local/node26/bin" ]; then PATH="$HOME/.local/node26/bin:$PATH"; 
 if [ -d "$HOME/.cargo/bin" ]; then PATH="$HOME/.cargo/bin:$PATH"; fi
 export PATH
 
-if [ -e "$HOME/.docker/config.json" ] && ! cat "$HOME/.docker/config.json" >/dev/null 2>&1; then
+# No existence test first: some sandboxes hide the file entirely, so `[ -e ]` is false there too.
+# Where there is no config at all, the throwaway dir changes nothing.
+if ! cat "$HOME/.docker/config.json" >/dev/null 2>&1; then
   export DOCKER_CONFIG="${TMPDIR:-/tmp}/beacon-docker-config"
   mkdir -p "$DOCKER_CONFIG"
   _beacon_plugins="/Applications/Docker.app/Contents/Resources/cli-plugins"

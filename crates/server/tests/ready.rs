@@ -89,9 +89,11 @@ async fn connect_loop_retries_promptly_after_immediate_failures() {
     let task = db::spawn_connect_loop(state.clone(), db::connect_options(&url).unwrap());
     tokio::time::sleep(Duration::from_secs(2)).await;
 
+    // Attempts at 0, 0.5 and 1.5 s: at least two show the loop retries promptly, at most four
+    // that it still backs off rather than spinning.
     let attempts = accepted.load(Ordering::SeqCst);
     assert!(
-        attempts >= 2,
+        (2..=4).contains(&attempts),
         "{attempts} connection attempt(s) in 2 seconds"
     );
     assert_not_ready(state).await;

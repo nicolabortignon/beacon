@@ -2,8 +2,11 @@ import {
   ActionButton,
   Avatar,
   DialogTrigger,
+  Header,
+  Heading,
   Menu,
   MenuItem,
+  MenuSection,
   MenuTrigger,
   Popover,
   Provider,
@@ -12,7 +15,8 @@ import {
   SideNavItem,
   SideNavItemContent,
   SideNavItemLink,
-  Text
+  Text,
+  ToastContainer
 } from '@react-spectrum/s2';
 import ChatIcon from '@react-spectrum/s2/icons/Chat';
 import HomeIcon from '@react-spectrum/s2/icons/Home';
@@ -30,24 +34,28 @@ import {
 } from '@tanstack/react-router';
 import {useEffect, useState} from 'react';
 import {RouterProvider} from 'react-aria-components';
+import {type PersonHref, personHref} from '../lib/links';
+import {isAdminRole, useCurrentUser} from '../lib/session';
+import {useSignOut} from '../lib/useSignOut';
 import {PAGE_HEADING_ID} from './PageHeading';
 import {VersionFooter} from './VersionFooter';
 
-// S2 and React Aria links take router paths as `href` (type-checked against the route tree) and
-// navigate through the router's RouterProvider in AppRoot.
+// S2 and React Aria links take app paths as `href`: route paths (type-checked against the route
+// tree), profile addresses, or mailto: links. App paths navigate through the router's
+// RouterProvider in AppRoot; anything on another origin is left to the browser.
 declare module 'react-aria-components' {
   interface RouterConfig {
-    href: ToOptions['to'];
-    routerOptions: Omit<NavigateOptions, keyof ToOptions>;
+    href: ToOptions['to'] | PersonHref | `mailto:${string}`;
+    routerOptions: Omit<NavigateOptions, keyof ToOptions | 'href'>;
   }
 }
 
 const SECTIONS = [
-  {href: '/', label: 'Home', Icon: HomeIcon},
-  {href: '/groups', label: 'Groups', Icon: UserGroupIcon},
-  {href: '/chat', label: 'Chat', Icon: ChatIcon},
-  {href: '/people', label: 'People', Icon: PeopleIcon},
-  {href: '/admin', label: 'Admin', Icon: SettingsIcon}
+  {id: '/', href: '/', label: 'Home', Icon: HomeIcon},
+  {id: '/groups', href: '/groups', label: 'Groups', Icon: UserGroupIcon},
+  {id: '/chat', href: '/chat', label: 'Chat', Icon: ChatIcon},
+  {id: '/people', href: '/people', label: 'People', Icon: PeopleIcon},
+  {id: '/admin', href: '/admin/people', label: 'Admin', Icon: SettingsIcon, isAdminOnly: true}
 ] as const;
 
 /** The top-level section a path belongs to, e.g. "/groups/42" → "/groups". */
@@ -76,11 +84,10 @@ export function AppRoot() {
     [router]
   );
   return (
-    <RouterProvider
-      navigate={(to, options) => router.navigate({...options, to})}
-      useHref={to => router.buildLocation({to}).href}>
+    <RouterProvider navigate={(href, options) => router.navigate({...options, href})}>
       <Provider locale="en-GB">
         <Outlet />
+        <ToastContainer placement="bottom" />
       </Provider>
     </RouterProvider>
   );
@@ -202,10 +209,12 @@ export function AppShell() {
 }
 
 function MainNav({selectedRoute}: {selectedRoute: string}) {
+  const isAdmin = isAdminRole(useCurrentUser()?.orgRole);
+  const sections = SECTIONS.filter(section => !('isAdminOnly' in section) || isAdmin);
   return (
     <SideNav aria-label="Main" selectedRoute={selectedRoute}>
-      {SECTIONS.map(({href, label, Icon}) => (
-        <SideNavItem key={href} id={href} href={href} textValue={label}>
+      {sections.map(({id, href, label, Icon}) => (
+        <SideNavItem key={id} id={id} href={href} textValue={label}>
           <SideNavItemContent>
             <SideNavItemLink>
               <Icon />
@@ -241,11 +250,10 @@ function NavigationOverlay({pathname, selectedRoute}: {pathname: string; selecte
         <Popover aria-label="Navigation" placement="bottom start" hideArrow>
           {/* Choosing a section closes the overlay, even when it's the page already open. */}
           <RouterProvider
-            navigate={(to, options) => {
+            navigate={(href, options) => {
               setIsOpen(false);
-              router.navigate({...options, to});
-            }}
-            useHref={to => router.buildLocation({to}).href}>
+              void router.navigate({...options, href});
+            }}>
             <MainNav selectedRoute={selectedRoute} />
           </RouterProvider>
         </Popover>
@@ -254,15 +262,39 @@ function NavigationOverlay({pathname, selectedRoute}: {pathname: string; selecte
   );
 }
 
+/** The signed-in person's menu: their profile, their settings and signing out. */
 function AccountMenu() {
+  const user = useCurrentUser();
+  const signOut = useSignOut();
   return (
     <MenuTrigger align="end">
       <ActionButton isQuiet aria-label="Account" styles={style({marginStart: 'auto'})}>
-        {/* No signed-in person yet, so S2's empty avatar stands in for their photo. */}
+        {/* Beacon has no profile photos yet, so S2's empty avatar stands in for one. */}
         <Avatar alt="" />
       </ActionButton>
-      <Menu>
-        <MenuItem href="/sign-in">Sign out</MenuItem>
+      <Menu
+        onAction={key => {
+          if (key === 'sign-out') signOut.mutate();
+        }}>
+        <MenuSection>
+          {user && (
+            <Header>
+              <Heading>{user.displayName}</Heading>
+              <Text slot="description">{user.email}</Text>
+            </Header>
+          )}
+          {user && (
+            <MenuItem id="profile" href={personHref(user.id)}>
+              Profile
+            </MenuItem>
+          )}
+          <MenuItem id="settings" href="/settings/profile">
+            Settings
+          </MenuItem>
+        </MenuSection>
+        <MenuSection>
+          <MenuItem id="sign-out">Sign out</MenuItem>
+        </MenuSection>
       </Menu>
     </MenuTrigger>
   );

@@ -1,0 +1,4 @@
+# On the NAS this directory also holds the updater's deploy key, known_hosts, state and build
+# logs. Only the script goes into the image's build context.
+*
+!updater.sh

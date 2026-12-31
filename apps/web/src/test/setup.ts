@@ -1,5 +1,6 @@
 import {cleanup} from '@testing-library/react';
 import {afterEach, beforeEach, vi} from 'vitest';
+import {closeAllToasts} from '../lib/toast';
 
 beforeEach(() => {
   // No test may reach a real server (something could be listening on localhost). Tests that need
@@ -30,4 +31,6 @@ beforeEach(() => {
 // from 'vitest' explicitly, so unmount rendered trees here.
 afterEach(() => {
   cleanup();
+  // S2's toast queue is global: a toast from one test mustn't show up in the next.
+  closeAllToasts();
 });

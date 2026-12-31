@@ -1,6 +1,6 @@
 {
   "name": "@beacon/core",
-  "version": "0.0.0",
+  "version": "0.0.1",
   "private": true,
   "description": "Beacon domain logic shared by the web and mobile apps.",
   "type": "module",
@@ -15,6 +15,7 @@
     "test": "vitest run"
   },
   "devDependencies": {
+    "@beacon/api": "*",
     "typescript": "~6.0.3",
     "vitest": "~5.1.2",
     "whatwg-url-minimum": "~0.2.0"

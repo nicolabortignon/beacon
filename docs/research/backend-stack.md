@@ -596,6 +596,8 @@ For the resolver, there is `reqwest-ssrf-guard` 0.3.0, which filters DNS results
 
   Limits are kept per replica, which is acceptable. Get the client IP with axum-client-ip 1.3.1, configured to trust only the proxy's header. Getting this wrong either puts every user in one bucket or lets clients spoof their IP.
 
+  *Note (v0.0.2):* Beacon ships its own in-memory limiter instead; the limits in force are under "Rate limits" in `docs/plans/2026-12-30-v0.0.2-accounts.md`.
+
 ---
 
 ## 9. Authorization
