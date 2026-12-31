@@ -188,6 +188,9 @@ ensure_dirs() {
   # Dumps hold the whole database. UGOS's shared-folder ACLs ignore umask, so new files and
   # folders come out world-readable unless they are chmod-ed explicitly.
   chmod 700 "$BACKUP_DIR" 2> /dev/null || true
+  # A dump that was interrupted leaves a .partial file. The callers hold the deploy lock, so
+  # no dump is being written now.
+  rm -f "$BACKUP_DIR"/*.sql.gz.partial 2> /dev/null || true
 }
 
 acquire_lock() {

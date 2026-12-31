@@ -166,6 +166,11 @@ assert_eq 0 "$(rc backup)" "a backup in a second that already has a dump succeed
 assert_eq $((before + 1)) "$(dumps)" "...as a new file"
 assert_ok "...leaving the older dumps alone" test "$(for f in "$STACK"/backups/*-"$label".sql.gz; do gzip -dc "$f" | head -n 1; done | grep -c '^DB:older$')" -ge 3
 
+section "beaconctl backup: leftovers of an interrupted dump"
+echo "half a dump" > "$STACK/backups/beacon-20261230T000000Z-none.sql.gz.partial"
+assert_eq 0 "$(rc backup)" "a backup succeeds"
+assert_eq "" "$(ls "$STACK/backups" | grep '\.partial$')" "...and removes .partial files an interrupted dump left behind"
+
 section "beaconctl backup: the end marker check"
 # pg_dump ends with "-- PostgreSQL database dump complete" and, since 17.6, a few lines more
 # (\unrestrict). The check must not depend on exactly how many.
