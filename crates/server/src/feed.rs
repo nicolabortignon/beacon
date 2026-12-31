@@ -271,7 +271,8 @@ pub(crate) async fn hashtag(
     Path(tag): Path<String>,
     ApiQuery(query): ApiQuery<FeedQuery>,
 ) -> Result<Json<HashtagPostsPage>, ApiError> {
-    let tag = content::normalise_hashtag(&tag).ok_or(ApiError::NotFound)?;
+    let typed = tag.strip_prefix('#').unwrap_or(&tag);
+    let tag = content::normalise_hashtag(typed).ok_or(ApiError::NotFound)?;
     let (limit, cursor) = query.page()?;
     let rows = sqlx::query_as::<_, PostRow>(concat!(
         select_posts!(),
