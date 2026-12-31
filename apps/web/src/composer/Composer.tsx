@@ -1,7 +1,5 @@
 import {type GroupRef, POST_LIMITS, type Post} from '@beacon/core';
-import {CodeNode} from '@lexical/code-core';
-import {$isAutoLinkNode, AutoLinkNode, LinkNode} from '@lexical/link';
-import {ListItemNode, ListNode} from '@lexical/list';
+import {$isAutoLinkNode, LinkNode} from '@lexical/link';
 import {AutoLinkPlugin} from '@lexical/react/LexicalAutoLinkPlugin';
 import {type InitialConfigType, LexicalComposer} from '@lexical/react/LexicalComposer';
 import {useLexicalComposerContext} from '@lexical/react/LexicalComposerContext';
@@ -9,14 +7,12 @@ import {ContentEditable} from '@lexical/react/LexicalContentEditable';
 import {EditorRefPlugin} from '@lexical/react/LexicalEditorRefPlugin';
 import {LexicalErrorBoundary} from '@lexical/react/LexicalErrorBoundary';
 import {HistoryPlugin} from '@lexical/react/LexicalHistoryPlugin';
-import {HorizontalRuleNode} from '@lexical/react/LexicalHorizontalRuleNode';
 import {HorizontalRulePlugin} from '@lexical/react/LexicalHorizontalRulePlugin';
 import {LinkPlugin} from '@lexical/react/LexicalLinkPlugin';
 import {ListPlugin} from '@lexical/react/LexicalListPlugin';
 import {MarkdownShortcutPlugin} from '@lexical/react/LexicalMarkdownShortcutPlugin';
 import {OnChangePlugin} from '@lexical/react/LexicalOnChangePlugin';
 import {RichTextPlugin} from '@lexical/react/LexicalRichTextPlugin';
-import {HeadingNode, QuoteNode} from '@lexical/rich-text';
 import {Button, Content, InlineAlert, Picker, PickerItem, Text} from '@react-spectrum/s2';
 import {iconStyle, style} from '@react-spectrum/s2/style' with {type: 'macro'};
 import {useMutation, useQuery, useQueryClient} from '@tanstack/react-query';
@@ -39,22 +35,11 @@ import {setupStatusQuery, useCurrentUser} from '../lib/session';
 import {toast} from '../lib/toast';
 import {sendNewPost} from '../lib/unsent';
 import {$countMentionsAndHashtags, $exportBody, $importBody, BEACON_TRANSFORMERS} from './markdown';
-import {MentionNode} from './MentionNode';
+import {COMPOSER_NODES} from './nodes';
 import {composerTheme} from './theme';
 import {isAllowedUrl, refocus, shortcut, Toolbar} from './Toolbar';
 import {TypeaheadPlugin} from './TypeaheadPlugin';
 
-const NODES = [
-  HeadingNode,
-  QuoteNode,
-  ListNode,
-  ListItemNode,
-  LinkNode,
-  AutoLinkNode,
-  CodeNode,
-  HorizontalRuleNode,
-  MentionNode
-];
 
 /** Bare URLs become links as they're typed, the way readers will see them. */
 const URL_MATCHERS = [
@@ -433,7 +418,7 @@ function EditorFrame({
     () => ({
       namespace: 'beacon-composer',
       theme: composerTheme,
-      nodes: NODES,
+      nodes: COMPOSER_NODES,
       onError: error => {
         throw error;
       },

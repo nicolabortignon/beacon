@@ -36,13 +36,15 @@ import {
   ParagraphNode
 } from 'lexical';
 import {normaliseHashtag, serializeMention} from '../lib/markdown';
+import {$createLiteralHashNode, $isLiteralHashNode, LiteralHashNode} from './LiteralHashNode';
 import {$createMentionNode, $isMentionNode, MentionNode} from './MentionNode';
 
 // The composer writes Beacon Markdown with @lexical/markdown, plus these rules:
 // - mentions are MentionNodes, written as `@[Name](user:<id>)`;
-// - plain text is escaped with Beacon's syntax in mind: hashtags and bare URLs are written as
-//   they were typed (escaping a `_` in them would end the hashtag or break the link), and
+// - text is escaped with Beacon's syntax in mind: hashtags and bare URLs are written as they were
+//   typed, formatted or not (escaping a `_` in them would end the hashtag or break the link), and
 //   everything else that Markdown would read as syntax is escaped;
+// - a `#` that was escaped in the post being edited stays escaped (LiteralHashNode);
 // - a line of a paragraph, quote or list item that would start a block (`# `, `> `, `- `, `1. `,
 //   a rule or a setext underline) is escaped, so text typed as text stays text;
 // - headings go up to level 3 (Beacon renders 4–6 as 3).
@@ -58,8 +60,12 @@ const BARE_URL = /https?:\/\/[^\s<]+/giu;
 /** Characters plain text escapes so Markdown reads them literally. */
 const SPECIAL = /[\\*_~`[\]<&]/g;
 
-/** Escapes plain text, leaving hashtags and bare URLs as typed. */
-export function escapeText(text: string): string {
+/** Applies `outside` and `inside` to the parts of `text` outside and inside hashtags and URLs. */
+function mapAroundKept(
+  text: string,
+  outside: (part: string) => string,
+  inside: (part: string) => string
+): string {
   const keep: Array<[number, number]> = [];
   for (const pattern of [HASHTAG, BARE_URL]) {
     for (const match of text.matchAll(pattern)) {
@@ -71,11 +77,38 @@ export function escapeText(text: string): string {
   let position = 0;
   for (const [start, end] of keep) {
     if (start < position) continue;
-    output += text.slice(position, start).replace(SPECIAL, '\\$&') + text.slice(start, end);
+    output += outside(text.slice(position, start)) + inside(text.slice(start, end));
     position = end;
   }
-  return output + text.slice(position).replace(SPECIAL, '\\$&');
+  return output + outside(text.slice(position));
 }
+
+/** Escapes plain text, leaving hashtags and bare URLs as typed. */
+export function escapeText(text: string): string {
+  return mapAroundKept(
+    text,
+    part => part.replace(SPECIAL, '\\$&'),
+    part => part
+  );
+}
+
+// Lexical writes formatted text itself (it knows how markers nest), and escapes every special
+// character in it. So that hashtags and bare URLs in formatted text are still written as typed,
+// their special characters go through as stand-ins, which $exportBody turns back. The stand-ins
+// are Unicode noncharacters, kept for internal use; a literal `#` has one too.
+const STAND_INS = new Map(
+  [...'\\*_~`[]<&'].map((character, index) => [character, String.fromCharCode(0xfdd0 + index)])
+);
+const LITERAL_HASH_STAND_IN = String.fromCharCode(0xfdd0 + STAND_INS.size);
+const RESTORED = new Map([
+  ...[...STAND_INS].map(([character, standIn]): [string, string] => [standIn, character]),
+  [LITERAL_HASH_STAND_IN, '\\#']
+]);
+const ANY_STAND_IN = /[\uFDD0-\uFDEF]/;
+const STAND_IN = /[\uFDD0-\uFDEF]/g;
+
+/** Whether the export under way may use stand-ins (the text holds none of its own). */
+let usingStandIns = false;
 
 /**
  * Escapes what would start a block at the start of each line: an ATX heading, a quote, a list
@@ -86,7 +119,9 @@ export function escapeLineStarts(markdown: string): string {
   return markdown
     .split('\n')
     .map(line => {
-      const text = line.replace(/^[ \t]+/, '');
+      // Any kind of space, as `trim()` would take it: otherwise a no-break space could hide a
+      // `#` from here, and the body's final trim would then make it a heading.
+      const text = line.replace(/^\s+/, '');
       const digits = /^(\d{1,9})[.)](?=[ \t]|$)/.exec(text)?.[1];
       if (digits) return `${digits}\\${text.slice(digits.length)}`;
       if (
@@ -107,6 +142,39 @@ const PLAIN_TEXT: TextMatchTransformer = {
       ? escapeText(node.getTextContent())
       : null,
   regExp: NEVER,
+  type: 'text-match'
+};
+
+/** Formatted text, where hashtags and bare URLs are kept as typed through stand-ins. */
+const FORMATTED_TEXT: TextMatchTransformer = {
+  dependencies: [],
+  export: (node, _exportChildren, exportFormat) => {
+    if (!usingStandIns || !$isTextNode(node) || node.getType() !== 'text') return null;
+    if (node.getFormat() === 0 || node.hasFormat('code')) return null;
+    const text = node.getTextContent();
+    const kept = mapAroundKept(
+      text,
+      part => part,
+      part => part.replace(SPECIAL, character => STAND_INS.get(character) ?? character)
+    );
+    return kept === text ? null : exportFormat(node, kept);
+  },
+  regExp: NEVER,
+  type: 'text-match'
+};
+
+/** A `#` that must stay text: `\#` (also read from `&#35;` when editing). */
+const LITERAL_HASH: TextMatchTransformer = {
+  dependencies: [LiteralHashNode],
+  export: (node, _exportChildren, exportFormat) => {
+    if (!$isLiteralHashNode(node)) return null;
+    return usingStandIns ? exportFormat(node, LITERAL_HASH_STAND_IN) : '\\#';
+  },
+  importRegExp: /\\#|&#0*35;|&#[xX]0*23;/,
+  regExp: NEVER,
+  replace: textNode => {
+    textNode.replace($createLiteralHashNode());
+  },
   type: 'text-match'
 };
 
@@ -216,8 +284,10 @@ export const BEACON_TRANSFORMERS: Transformer[] = [
   ITALIC_UNDERSCORE,
   STRIKETHROUGH,
   MENTION,
+  LITERAL_HASH,
   LINK,
   AUTOLINK,
+  FORMATTED_TEXT,
   PLAIN_TEXT
 ];
 
@@ -226,10 +296,20 @@ const CONTROL_CHARACTERS = /[\u0000-\u0008\u000B\u000C\u000E-\u001F]/g;
 
 /** The editor's content as Beacon Markdown, ready to send: trimmed, without control characters. */
 export function $exportBody(): string {
-  return $convertToMarkdownString(BEACON_TRANSFORMERS)
-    .replace(/\r\n?/g, '\n')
-    .replace(CONTROL_CHARACTERS, '')
-    .trim();
+  usingStandIns = !ANY_STAND_IN.test($getRoot().getTextContent());
+  try {
+    const markdown = $convertToMarkdownString(BEACON_TRANSFORMERS);
+    return (
+      usingStandIns
+        ? markdown.replace(STAND_IN, standIn => RESTORED.get(standIn) ?? standIn)
+        : markdown
+    )
+      .replace(/\r\n?/g, '\n')
+      .replace(CONTROL_CHARACTERS, '')
+      .trim();
+  } finally {
+    usingStandIns = false;
+  }
 }
 
 /**

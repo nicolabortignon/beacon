@@ -13,6 +13,8 @@ import {
   type TextFormatType
 } from 'lexical';
 import type {Block, Inline} from '../lib/markdown';
+import {$createLiteralHashNode} from './LiteralHashNode';
+import {HASHTAG} from './markdown';
 import {$createMentionNode} from './MentionNode';
 
 /**
@@ -104,11 +106,29 @@ function $text(text: string, formats: readonly TextFormatType[]) {
   return node;
 }
 
+/**
+ * Text from the AST. A `#` in it that would read as a hashtag was escaped in the source (or the
+ * parser would have made it one), so it stays a literal `#`.
+ */
+function $plainText(text: string, formats: readonly TextFormatType[]): LexicalNode[] {
+  const nodes: LexicalNode[] = [];
+  let position = 0;
+  for (const match of text.matchAll(HASHTAG)) {
+    if (match.index > position) nodes.push($text(text.slice(position, match.index), formats));
+    const hash = $createLiteralHashNode();
+    for (const format of formats) hash.toggleFormat(format);
+    nodes.push(hash);
+    position = match.index + 1;
+  }
+  if (position < text.length) nodes.push($text(text.slice(position), formats));
+  return nodes;
+}
+
 function $inlineNodes(nodes: readonly Inline[], formats: readonly TextFormatType[]): LexicalNode[] {
   return nodes.flatMap((node): LexicalNode[] => {
     switch (node.type) {
       case 'text':
-        return [$text(node.text, formats)];
+        return $plainText(node.text, formats);
       case 'strong':
         return $inlineNodes(node.children, [...formats, 'bold']);
       case 'em':
@@ -119,8 +139,14 @@ function $inlineNodes(nodes: readonly Inline[], formats: readonly TextFormatType
         return [$text(node.text, [...formats, 'code'])];
       case 'link': {
         const [only] = node.children;
-        // A bare URL the parser linked: the editor finds those itself.
-        if (node.children.length === 1 && only?.type === 'text' && only.text === node.href) {
+        // A bare http(s) URL the parser linked: the editor finds those itself. (A mailto link
+        // stays explicit.)
+        if (
+          node.children.length === 1 &&
+          only?.type === 'text' &&
+          only.text === node.href &&
+          /^https?:/i.test(node.href)
+        ) {
           return [$createAutoLinkNode(node.href).append($text(only.text, formats))];
         }
         return [$createLinkNode(node.href).append(...$inlineNodes(node.children, formats))];

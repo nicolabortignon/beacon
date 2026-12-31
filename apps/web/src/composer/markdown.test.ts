@@ -1,11 +1,8 @@
-import {CodeNode, $createCodeNode} from '@lexical/code-core';
-import {$createAutoLinkNode, $createLinkNode, AutoLinkNode, LinkNode} from '@lexical/link';
-import {$createListItemNode, $createListNode, ListItemNode, ListNode} from '@lexical/list';
-import {
-  $createHorizontalRuleNode,
-  HorizontalRuleNode
-} from '@lexical/react/LexicalHorizontalRuleNode';
-import {$createHeadingNode, $createQuoteNode, HeadingNode, QuoteNode} from '@lexical/rich-text';
+import {$createCodeNode} from '@lexical/code-core';
+import {$createAutoLinkNode, $createLinkNode} from '@lexical/link';
+import {$createListItemNode, $createListNode} from '@lexical/list';
+import {$createHorizontalRuleNode} from '@lexical/react/LexicalHorizontalRuleNode';
+import {$createHeadingNode, $createQuoteNode} from '@lexical/rich-text';
 import {
   $createLineBreakNode,
   $createParagraphNode,
@@ -20,26 +17,16 @@ import {describe, expect, it} from 'vitest';
 import type {Block} from '../lib/markdown';
 import {$importBeaconAst} from './importAst';
 import {$countMentionsAndHashtags, $exportBody, $importBody, escapeLineStarts} from './markdown';
-import {$createMentionNode, MentionNode} from './MentionNode';
+import {$createMentionNode} from './MentionNode';
+import {COMPOSER_NODES} from './nodes';
 
-const NODES = [
-  HeadingNode,
-  QuoteNode,
-  ListNode,
-  ListItemNode,
-  LinkNode,
-  AutoLinkNode,
-  CodeNode,
-  HorizontalRuleNode,
-  MentionNode
-];
 
 const THEO = '0190a5d2-0000-7000-8000-000000000003';
 
 function newEditor() {
   return createEditor({
     namespace: 'test',
-    nodes: NODES,
+    nodes: COMPOSER_NODES,
     onError: error => {
       throw error;
     }
@@ -96,6 +83,20 @@ describe('composer Markdown', () => {
     expect(exported(paragraphs(() => [text(typed)]))).toBe(typed);
   });
 
+  it('writes hashtags and bare URLs in formatted text as typed too', () => {
+    expect(
+      exported(
+        paragraphs(() => [
+          text('see https://wiki.example/Release_notes_2', 'bold'),
+          text(' and '),
+          text('#release_notes', 'italic'),
+          text(' but '),
+          text('snake_case', 'bold')
+        ])
+      )
+    ).toBe('**see https://wiki.example/Release_notes_2** and *#release_notes* but **snake\\_case**');
+  });
+
   it('escapes what only looks like a hashtag', () => {
     expect(exported(paragraphs(() => [text('page#top_x C#_y')]))).toBe('page#top\\_x C#\\_y');
   });
@@ -124,6 +125,12 @@ describe('composer Markdown', () => {
         )
       )
     ).toBe('\\# not a heading\n\\- not a list\n1\\. not a list\n\\> not a quote\n\\---');
+  });
+
+  it('keeps a line starting with any kind of space from becoming a heading', () => {
+    expect(exported(paragraphs(() => [text('\u00a0# Not a heading')]))).toBe(
+      '\\# Not a heading'
+    );
   });
 
   it('writes line breaks as single newlines and paragraphs with a blank line between', () => {
@@ -234,6 +241,18 @@ describe('composer Markdown', () => {
   });
 });
 
+describe('editing a post’s Markdown', () => {
+  it('keeps an escaped or encoded # as text, not a hashtag', () => {
+    const editor = newEditor();
+    editor.update(() => $importBody('\\#literal, &#35;also and #tag'), {discrete: true});
+
+    expect(editor.getEditorState().read(() => $exportBody())).toBe(
+      '\\#literal, \\#also and #tag'
+    );
+    expect(editor.getEditorState().read(() => $countMentionsAndHashtags()).hashtags).toBe(1);
+  });
+});
+
 describe('escapeLineStarts', () => {
   it('leaves ordinary lines and inline syntax alone', () => {
     expect(escapeLineStarts('#tag at the start\n**bold**\n[link](https://x.example)')).toBe(
@@ -280,6 +299,28 @@ describe('editing from the parser’s AST', () => {
     ).toBe(
       `Hi @[Theo](user:${THEO}), see #Launch\n` +
         '***both*** [docs](https://x.example/a) https://x.example/b_c'
+    );
+  });
+
+  it('keeps a literal # as text, and mailto links explicit', () => {
+    expect(
+      roundTrip([
+        {
+          type: 'paragraph',
+          children: [
+            {type: 'text', text: '#literal and '},
+            {type: 'hashtag', tag: 'tag', text: 'tag'},
+            {type: 'text', text: ', write to '},
+            {
+              type: 'link',
+              href: 'mailto:ops@northwind.example',
+              children: [{type: 'text', text: 'mailto:ops@northwind.example'}]
+            }
+          ]
+        }
+      ])
+    ).toBe(
+      '\\#literal and #tag, write to [mailto:ops@northwind.example](mailto:ops@northwind.example)'
     );
   });
 
