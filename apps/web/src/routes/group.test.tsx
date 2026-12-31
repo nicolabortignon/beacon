@@ -1,6 +1,7 @@
 import type {Group, GroupMember, JoinRequest, Post} from '@beacon/core';
 import {act, screen, waitFor, within} from '@testing-library/react';
 import {describe, expect, it} from 'vitest';
+import {EDITOR_LOADS} from '../test/editorLoads';
 import {
   admin,
   colleagues,
@@ -75,7 +76,7 @@ describe('group page', () => {
         json(postFixture(3, {body: (body as {body: string}).body}), {status: 201})
     });
 
-    const box = await screen.findByRole('textbox', {name: 'Write a post'});
+    const box = await screen.findByRole('textbox', {name: 'Write a post'}, EDITOR_LOADS);
     expect(screen.queryByRole('button', {name: /Post in/})).toBeNull();
     expect(screen.getByText('Everyone at Northwind can see this post.')).toBeDefined();
     await user.click(box);

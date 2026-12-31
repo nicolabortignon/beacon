@@ -1,6 +1,7 @@
 import {screen, waitFor, within} from '@testing-library/react';
 import {describe, expect, it, vi} from 'vitest';
 import {formatDateTime} from '../lib/format';
+import {EDITOR_LOADS} from '../test/editorLoads';
 import {design, groupRefOf, owner, postFixture, summaryOf} from '../test/fixtures';
 import {json, noContent, problem} from '../test/mockApi';
 import {renderComponent} from '../test/renderComponent';
@@ -104,7 +105,11 @@ describe('PostCard', () => {
 
     await user.click(screen.getByRole('button', {name: /Actions/}));
     await user.click(await screen.findByRole('menuitem', {name: 'Edit'}));
-    const editor = await within(article()).findByRole('textbox', {name: 'Edit post'});
+    const editor = await within(article()).findByRole(
+      'textbox',
+      {name: 'Edit post'},
+      EDITOR_LOADS
+    );
     expect(screen.queryByRole('button', {name: /Actions/})).toBeNull();
     await waitFor(() => expect(document.activeElement).toBe(editor));
     await user.keyboard(' Doors open at 9.');

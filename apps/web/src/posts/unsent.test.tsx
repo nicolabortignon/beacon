@@ -1,6 +1,7 @@
 import {IDEMPOTENCY_KEY_HEADER} from '@beacon/core';
 import {act, screen, waitFor, within} from '@testing-library/react';
 import {describe, expect, it} from 'vitest';
+import {EDITOR_LOADS} from '../test/editorLoads';
 import {
   design,
   groupRefOf,
@@ -48,7 +49,7 @@ function renderHome(create: MockHandler) {
 }
 
 const homeFeed = () => screen.findByRole('feed', {name: 'Home feed'});
-const composer = () => screen.findByRole('textbox', {name: 'Write a post'});
+const composer = () => screen.findByRole('textbox', {name: 'Write a post'}, EDITOR_LOADS);
 const keysSent = (api: ReturnType<typeof renderApp>['api']) =>
   api.calls(CREATE).map(request => request.headers.get(IDEMPOTENCY_KEY_HEADER));
 
@@ -192,7 +193,7 @@ describe('a post the server refused', () => {
     await user.keyboard(`Launch day!${sendShortcut}`);
 
     await user.click(await within(feed).findByRole('button', {name: 'Edit'}));
-    const editor = await within(feed).findByRole('textbox', {name: 'Edit post'});
+    const editor = await within(feed).findByRole('textbox', {name: 'Edit post'}, EDITOR_LOADS);
     await waitFor(() => expect(document.activeElement).toBe(editor));
     await user.keyboard(' Doors open at 9.');
     await user.click(within(feed).getByRole('button', {name: 'Post'}));
@@ -216,7 +217,7 @@ describe('a post the server refused', () => {
     await user.keyboard(`Launch day!${sendShortcut}`);
 
     await user.click(await within(feed).findByRole('button', {name: 'Edit'}));
-    const editor = await within(feed).findByRole('textbox', {name: 'Edit post'});
+    const editor = await within(feed).findByRole('textbox', {name: 'Edit post'}, EDITOR_LOADS);
     await waitFor(() => expect(document.activeElement).toBe(editor));
     await user.keyboard(' Doors open at 9.');
     await user.click(within(feed).getByRole('button', {name: 'Post'}));
@@ -243,7 +244,7 @@ describe('a post the server refused', () => {
     await user.keyboard(`Launch day!${sendShortcut}`);
 
     await user.click(await within(feed).findByRole('button', {name: 'Edit'}));
-    const editor = await within(feed).findByRole('textbox', {name: 'Edit post'});
+    const editor = await within(feed).findByRole('textbox', {name: 'Edit post'}, EDITOR_LOADS);
     await waitFor(() => expect(document.activeElement).toBe(editor));
     await user.keyboard(' Doors open at 9.');
     await user.click(within(feed).getByRole('button', {name: 'Post'}));
