@@ -235,6 +235,9 @@ pub(crate) fn check_body(raw: &str) -> Result<(String, Extracted), ApiError> {
         _ => {}
     }
     let extracted = content::extract(body);
+    if extracted.too_deep {
+        return Err(invalid("Lists and quotes can nest at most 19 levels deep."));
+    }
     if extracted.mentions.len() > MAX_MENTIONS {
         return Err(invalid("Mention at most 50 people in one post."));
     }
@@ -698,6 +701,17 @@ mod tests {
         );
         // Repeats count once.
         assert!(check_body(&"#same ".repeat(40)).is_ok());
+    }
+
+    #[test]
+    fn lists_and_quotes_nest_at_most_19_levels_deep() {
+        let quotes = |depth: usize| format!("{} deep", "> ".repeat(depth));
+
+        assert!(check_body(&quotes(19)).is_ok());
+        assert_eq!(
+            message(check_body(&quotes(20))),
+            "Lists and quotes can nest at most 19 levels deep."
+        );
     }
 
     #[test]
