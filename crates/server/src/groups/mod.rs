@@ -7,6 +7,7 @@
 pub(crate) mod members;
 pub(crate) mod requests;
 
+use std::collections::HashMap;
 use std::net::IpAddr;
 
 use axum::Json;
@@ -243,6 +244,8 @@ pub(crate) struct GroupRow {
     pub archived_at: Option<OffsetDateTime>,
     pub last_post_at: Option<OffsetDateTime>,
     pub created_at: OffsetDateTime,
+    /// Filled in by [`count_members`].
+    #[sqlx(default)]
     pub member_count: i64,
     pub viewer_role: Option<String>,
     /// Single groups only: whether the caller has a pending join request.
@@ -253,15 +256,37 @@ pub(crate) struct GroupRow {
     pub sort_name: String,
 }
 
-/// The columns of [`GroupRow`] (but `pending_request` and `sort_name`) for a query on `groups g`
-/// joined to the caller's membership `vm`, as a literal for `concat!`.
+/// The columns of [`GroupRow`] (but `member_count`, `pending_request` and `sort_name`) for a
+/// query on `groups g` joined to the caller's membership `vm`, as a literal for `concat!`.
 macro_rules! group_columns {
     () => {
         "g.id, g.name, g.description, g.privacy, g.posting, g.is_company, g.archived_at, \
-         g.last_post_at, g.created_at, vm.role as viewer_role, \
-         (select count(*) from group_members gm join users mu on mu.id = gm.user_id \
-          where gm.group_id = g.id and mu.status = 'active') as member_count"
+         g.last_post_at, g.created_at, vm.role as viewer_role"
     };
+}
+
+/// Fills in the groups' counts of active members, with one grouped query for all of them.
+async fn count_members<'e>(
+    db: impl PgExecutor<'e>,
+    groups: &mut [GroupRow],
+) -> Result<(), sqlx::Error> {
+    if groups.is_empty() {
+        return Ok(());
+    }
+    let ids: Vec<Uuid> = groups.iter().map(|group| group.id).collect();
+    let counts: HashMap<Uuid, i64> = sqlx::query_as::<_, (Uuid, i64)>(
+        "select gm.group_id, count(*) from group_members gm join users u on u.id = gm.user_id \
+         where gm.group_id = any($1) and u.status = 'active' group by gm.group_id",
+    )
+    .bind(&ids)
+    .fetch_all(db)
+    .await?
+    .into_iter()
+    .collect();
+    for group in groups {
+        group.member_count = counts.get(&group.id).copied().unwrap_or(0);
+    }
+    Ok(())
 }
 
 /// Selects a single [`GroupRow`] for the caller `$1` and the group `$2`, as a literal for
@@ -349,16 +374,21 @@ pub(crate) fn parse_id(id: &str) -> Result<Uuid, ApiError> {
 }
 
 /// The group `id` with `viewer`'s role in it, if it exists.
-pub(crate) async fn load<'e>(
-    db: impl PgExecutor<'e>,
+pub(crate) async fn load(
+    conn: &mut PgConnection,
     id: Uuid,
     viewer: Uuid,
 ) -> Result<Option<GroupRow>, sqlx::Error> {
-    sqlx::query_as(select_group!())
+    let group: Option<GroupRow> = sqlx::query_as(select_group!())
         .bind(viewer)
         .bind(id)
-        .fetch_optional(db)
-        .await
+        .fetch_optional(&mut *conn)
+        .await?;
+    let Some(mut group) = group else {
+        return Ok(None);
+    };
+    count_members(conn, std::slice::from_mut(&mut group)).await?;
+    Ok(Some(group))
 }
 
 /// Waits for the group's row lock and holds it until the transaction ends, so changes to one
@@ -374,7 +404,8 @@ pub(crate) async fn lock_row(conn: &mut PgConnection, id: Uuid) -> Result<(), sq
 
 /// The group at path `id` if the caller can see it; otherwise `not_found`.
 pub(crate) async fn visible(auth: &AuthSession, id: &str) -> Result<GroupRow, ApiError> {
-    let group = load(&auth.db, parse_id(id)?, auth.user.id)
+    let mut conn = auth.db.acquire().await?;
+    let group = load(&mut conn, parse_id(id)?, auth.user.id)
         .await?
         .ok_or(ApiError::NotFound)?;
     policy::see_group(&group.facts(), &group.actor(auth.user.org_role)?)?;
@@ -567,7 +598,7 @@ pub(crate) async fn list(
     if query.scope.unwrap_or(GroupScope::Mine) == GroupScope::Discover {
         return discover(&auth, &query).await.map(Json);
     }
-    let rows = sqlx::query_as::<_, GroupRow>(concat!(
+    let mut rows = sqlx::query_as::<_, GroupRow>(concat!(
         "select ",
         group_columns!(),
         " from groups g join group_members vm on vm.group_id = g.id and vm.user_id = $1 \
@@ -578,6 +609,7 @@ pub(crate) async fn list(
     .bind(MAX_MINE)
     .fetch_all(&auth.db)
     .await?;
+    count_members(&auth.db, &mut rows).await?;
     Ok(Json(GroupPage {
         items: rows
             .into_iter()
@@ -630,10 +662,11 @@ async fn discover(auth: &AuthSession, query: &GroupListQuery) -> Result<GroupPag
     .await?;
     tx.commit().await?;
 
-    let (rows, next_cursor) = page::split(rows, limit, |last: &GroupRow| NameCursor {
+    let (mut rows, next_cursor) = page::split(rows, limit, |last: &GroupRow| NameCursor {
         name: last.sort_name.clone(),
         id: last.id,
     });
+    count_members(&auth.db, &mut rows).await?;
     Ok(GroupPage {
         items: rows
             .into_iter()
@@ -753,7 +786,7 @@ pub(crate) async fn create(
         },
     )
     .await?;
-    let group = load(&mut *tx, id, auth.user.id)
+    let group = load(&mut tx, id, auth.user.id)
         .await?
         .ok_or_else(|| anyhow::anyhow!("a new group vanished"))?
         .into_group(auth.user.org_role)?;
@@ -931,7 +964,7 @@ pub(crate) async fn update(
         )
         .await?;
     }
-    let group = load(&mut *tx, current.id, auth.user.id)
+    let group = load(&mut tx, current.id, auth.user.id)
         .await?
         .ok_or(ApiError::NotFound)?
         .into_group(auth.user.org_role)?;
@@ -1026,7 +1059,7 @@ async fn set_archived(auth: AuthSession, id: &str, archive: bool) -> Result<Json
         )
         .await?;
     }
-    let group = load(&mut *tx, current.id, auth.user.id)
+    let group = load(&mut tx, current.id, auth.user.id)
         .await?
         .ok_or(ApiError::NotFound)?
         .into_group(auth.user.org_role)?;

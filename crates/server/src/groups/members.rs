@@ -154,7 +154,7 @@ pub(crate) async fn join(
         super::add_member(&mut tx, group.id, auth.user.id, role, auth.user.id).await?;
         None
     };
-    let group = super::load(&mut *tx, group.id, auth.user.id)
+    let group = super::load(&mut tx, group.id, auth.user.id)
         .await?
         .ok_or(ApiError::NotFound)?
         .into_group(auth.user.org_role)?;
