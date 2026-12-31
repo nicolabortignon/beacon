@@ -599,6 +599,14 @@ echo "" > "$FAKE/db"  # someone removed the volume
 assert_eq 3 "$(rc deploy beacon-staging:0.0.3-3333333)" "...and onto a removed volume, recreated empty"
 assert_ok "...saying the volume was missing" grep -q "was missing" "$OUT"
 rm -f "$STACK/NEEDS_ATTENTION"
+rm -f "$STACK/db-volume"  # nothing says where the data lived any more
+assert_eq 3 "$(rc deploy beacon-staging:0.0.3-3333333)" "...and when db-volume is missing too: where the data lived is unknown"
+assert_ok "...saying so" grep -q "db-volume" "$STACK/NEEDS_ATTENTION"
+assert_ok "...and how to start over on purpose" grep -q "empty BEACON_IMAGE_TAG" "$STACK/NEEDS_ATTENTION"
+set_env BEACON_IMAGE_TAG ""
+assert_eq 0 "$(rc resolve)" "...which works: resolve"
+if ctl deploy beacon-staging:0.0.3-3333333; then pass; else fail "...then deploy on the empty database"; show_output; fi
+assert_eq beacon-staging_db "$(cat "$STACK/db-volume" 2> /dev/null)" "...which records the volume again"
 new_stack
 echo "" > "$FAKE/db"
 image 0.0.1-1111111 "$R1"
@@ -609,16 +617,22 @@ new_stack
 image 0.0.1-1111111 "$R1"
 image 0.0.2-2222222 "$R2"
 ctl deploy beacon-staging:0.0.1-1111111 || { fail "set-up deploy"; show_output; }
-rm -f "$STACK/db-volume"  # a stack from before the switch: no volume recorded
-echo "" > "$FAKE/db"       # the new volume starts empty
-if ctl deploy beacon-staging:0.0.2-2222222; then pass; else fail "the first deploy after a change of volume may start on an empty database"; show_output; fi
+# A stack from before the switch: PostgreSQL runs on beacon-staging_pgdata, and no db-volume.
+echo "com.docker.compose.project=beacon-staging com.docker.compose.volume=pgdata" > "$FAKE/volumes/beacon-staging_pgdata"
+echo beacon-staging_pgdata > "$FAKE/postgres"
+rm -f "$STACK/db-volume"
+if ctl deploy beacon-staging:0.0.2-2222222; then pass; else fail "the deploy that moves PostgreSQL to the new, empty volume goes ahead"; show_output; fi
 assert_ok "...and says why" grep -q "change of database volume" "$OUT"
 assert_eq beacon-staging_db "$(cat "$STACK/db-volume" 2> /dev/null)" "...and records the new volume"
 echo "" > "$FAKE/db"
 assert_eq 3 "$(rc deploy beacon-staging:0.0.1-1111111)" "after that, an emptied database is refused again"
 rm -f "$STACK/NEEDS_ATTENTION"
+echo beacon-staging_pgdata > "$FAKE/postgres"
 echo beacon-staging_pgdata > "$STACK/db-volume"  # recorded on the old volume
 if ctl deploy beacon-staging:0.0.1-1111111; then pass; else fail "a stack recorded on the old volume switches too"; show_output; fi
+echo beacon-staging_pgdata > "$STACK/db-volume"  # PostgreSQL was moved by hand (compose up), not by beaconctl
+echo "" > "$FAKE/db"
+if ctl deploy beacon-staging:0.0.2-2222222; then pass; else fail "so does one whose PostgreSQL was moved to the new volume by hand"; show_output; fi
 
 section "PostgreSQL on the volume compose.yaml names"
 # Renaming an external volume in compose.yaml doesn't change postgres's configuration hash, so

@@ -54,8 +54,9 @@
 #
 # Empty database: when .env names a version that was deployed, its database can't be empty. If
 # it is, a deploy writes NEEDS_ATTENTION and refuses (exit 3) instead of starting Beacon afresh.
-# The exception is a change of database volume: db-volume records the volume the last good
-# deploy ran on, and a volume it doesn't name (a new one, or none recorded yet) starts empty.
+# The exception is a change of database volume: db-volume records the volume PostgreSQL had
+# mounted at the last good deploy, and another one (say, the one compose.yaml names, which the
+# deploy just moved PostgreSQL to) starts empty. Without db-volume that's unknown: refused too.
 set -euo pipefail
 umask 077
 
@@ -335,23 +336,37 @@ db_table_count() {
 
 # guard_empty_database <deployed tag>: a version that was deployed left tables behind, so an empty
 # database means its data was lost (an interrupted restore, a removed volume...), and a deploy on
-# top would start Beacon afresh. Refuse, unless the database volume changed since the last good
-# deploy (db-volume names another volume, or none): a new volume starts empty. Returns 1 if
-# PostgreSQL can't be asked.
+# top would start Beacon afresh. Refuse, unless the data lives on another volume than the one
+# PostgreSQL has mounted now: start_postgres just moved it to a new one (PG_SWITCHED_FROM), or
+# db-volume names another. Without db-volume, where the data lived is unknown: refuse too.
+# Returns 1 if PostgreSQL can't be asked.
 guard_empty_database() {
-  local deployed="$1" tables recorded
+  local deployed="$1" tables recorded mounted
   [ -n "$deployed" ] || return 0
   tables="$(db_table_count)" || return 1
   [ "$tables" = 0 ] || return 0
+  mounted="$(postgres_volume)"
   recorded="$(cat "$DB_VOLUME_FILE" 2> /dev/null || true)"
-  if [ "$recorded" != "$PGDATA_VOLUME" ]; then
-    log "The database is empty, as expected after a change of database volume (${recorded:-none recorded} -> $PGDATA_VOLUME): going ahead"
+  if [ -n "$PG_SWITCHED_FROM" ]; then
+    log "The database is empty, as expected after a change of database volume ($PG_SWITCHED_FROM -> $mounted): going ahead"
+    return 0
+  fi
+  if [ -n "$recorded" ] && [ "$recorded" != "$mounted" ]; then
+    log "The database is empty, as expected after a change of database volume ($recorded -> $mounted): going ahead"
     return 0
   fi
   err "The database is empty, but $IMAGE_REPO:$deployed was deployed on it: not deploying on top"
-  needs_attention "The database is empty, but $IMAGE_REPO:$deployed was deployed on it, so its data was lost (an interrupted restore, or the volume $PGDATA_VOLUME removed or recreated)." \
-    "Nothing was deployed. Load the newest good dump (beaconctl status lists them): beaconctl restore backups/<dump> --yes" \
-    "Then: beaconctl resolve"
+  if [ -n "$recorded" ]; then
+    needs_attention "The database is empty, but $IMAGE_REPO:$deployed was deployed on it, so its data was lost (an interrupted restore, or the volume $mounted removed or recreated)." \
+      "Nothing was deployed. Load the newest good dump (beaconctl status lists them): beaconctl restore backups/<dump> --yes" \
+      "To start over on the empty database on purpose instead, empty BEACON_IMAGE_TAG in .env." \
+      "Then: beaconctl resolve"
+  else
+    needs_attention "The database is empty, but $IMAGE_REPO:$deployed was deployed, and db-volume, which says which volume its data lived on, is missing: the data may have been lost." \
+      "Nothing was deployed. Load the newest good dump (beaconctl status lists them): beaconctl restore backups/<dump> --yes" \
+      "To start over on the empty database on purpose instead, empty BEACON_IMAGE_TAG in .env." \
+      "Then: beaconctl resolve"
+  fi
   exit 3
 }
 
