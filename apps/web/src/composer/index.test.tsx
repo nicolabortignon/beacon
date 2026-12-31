@@ -131,13 +131,13 @@ describe('PostComposer', () => {
       <PostComposer groups={[groupRefOf(design), groupRefOf(leadership)]} showPicker />
     );
 
-    await user.tab();
     const picker = screen.getByRole('button', {name: /Post in/});
+    await user.tab();
     expect(document.activeElement).toBe(picker);
-    await user.click(picker);
-    await user.click(await screen.findByRole('option', {name: 'Leadership'}));
     await user.tab();
     expect(document.activeElement).toBe(writeBox());
+    await user.click(picker);
+    await user.click(await screen.findByRole('option', {name: 'Leadership'}));
     finishLoading();
 
     await waitFor(() => expect(isEditor(writeBox())).toBe(true));
