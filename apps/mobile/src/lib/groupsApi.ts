@@ -1,39 +1,24 @@
-// Typed calls for the groups, posts and feeds endpoints of the v0.0.3 contract
-// (docs/plans/2026-12-31-v0.0.3-groups-posts.md). As in accountsApi.ts, every answer is parsed
-// before screens see it, so a malformed answer becomes an `invalid-response` error, not a crash.
+// Typed calls for the groups, posts, feeds and hashtags endpoints, compiled against the server's
+// OpenAPI contract as generated into @beacon/api (./contract.ts): paths, request bodies, queries and
+// answers. As in accountsApi.ts, every answer is parsed before screens see it, so a malformed answer
+// becomes an `invalid-response` error, not a crash.
 //
-// What the person may do always comes from the server's `viewer` flags. A flag the server leaves
-// out reads as false, and a role, privacy or posting mode from a newer server reads as the most
-// restrictive one, so the app never offers more than the server allows or claims a wider audience.
+// What the person may do always comes from the server's `viewer` flags and `viewerCanPost`. A flag
+// the server leaves out reads as false, and a role, privacy or posting mode from a newer server reads
+// as the most restrictive one, so the app never offers more than the server allows or claims a wider
+// audience.
 
-import {
-  IDEMPOTENCY_KEY_HEADER,
-  type AddMembersResponse,
-  type CreateGroupRequest,
-  type FeedPage,
-  type Group,
-  type GroupMember,
-  type GroupPosting,
-  type GroupPostsPage,
-  type GroupPrivacy,
-  type GroupRef,
-  type GroupRole,
-  type GroupSummary,
-  type GroupUpdate,
-  type GroupViewer,
-  type HashtagCount,
-  type HashtagList,
-  type HashtagPostsPage,
-  type JoinGroupResponse,
-  type JoinRequest,
-  type JoinRequestList,
-  type Page,
-  type Post,
-  type PostViewer,
-} from '@beacon/core';
+import type { components } from '@beacon/api';
+import { IDEMPOTENCY_KEY_HEADER, type Page } from '@beacon/core';
 import { parseUserSummary } from './accountsApi';
 import { isRecord, type ApiClient, type ApiResult } from './api';
+import { contractPath, type QueryParams, type RequestJson, type ResponseJson } from './contract';
 import { nullableText, parseList } from './parsing';
+
+type Schemas = components['schemas'];
+type GroupPrivacy = Schemas['GroupPrivacy'];
+type GroupPosting = Schemas['GroupPosting'];
+type GroupRole = Schemas['GroupRole'];
 
 /** Posts per feed page: the server's default (it allows up to 50). */
 export const FEED_PAGE_SIZE = 20;
@@ -42,78 +27,68 @@ export const LIST_PAGE_SIZE = 30;
 /** Hashtag suggestions in the composer (the server allows up to 20). */
 export const HASHTAG_SUGGESTIONS = 10;
 
+type GroupsQuery = QueryParams<'/groups', 'get'>;
+type MembersQuery = QueryParams<'/groups/{id}/members', 'get'>;
+type PostsQuery = QueryParams<'/groups/{id}/posts', 'get'>;
+
 export interface PageQuery {
-  readonly cursor?: string | null;
-  readonly limit?: number;
+  /** Null for the first page. */
+  readonly cursor?: PostsQuery['cursor'] | null;
+  readonly limit?: PostsQuery['limit'];
 }
 
 export interface SearchPageQuery extends PageQuery {
-  readonly q?: string;
+  readonly q?: MembersQuery['q'];
 }
 
-const id = (value: string) => encodeURIComponent(value);
+/** A page query as the contract names it: the first page sends no cursor. */
+function pageQuery(query: PageQuery): PostsQuery {
+  return { cursor: query.cursor ?? undefined, limit: query.limit ?? FEED_PAGE_SIZE };
+}
 
 // Groups
 
 /** `GET /groups?scope=mine`: all of the person's groups (up to 500), the company group first. */
-export function listMyGroups(api: ApiClient, signal?: AbortSignal): Promise<ApiResult<Page<GroupSummary>>> {
-  return api.request('GET', '/groups', { query: { scope: 'mine' }, signal, parse: pageOf(parseGroupSummary) });
-}
-
-export interface GroupsToPostIn {
-  readonly items: readonly GroupSummary[];
-  /** False when the server didn't send `viewerCanPost` with every group (older servers don't). */
-  readonly canPostKnown: boolean;
-}
-
-/** `GET /groups?scope=mine` for the composer's group picker, which needs to know whether `viewerCanPost` can be trusted. */
-export function listGroupsToPostIn(api: ApiClient, signal?: AbortSignal): Promise<ApiResult<GroupsToPostIn>> {
-  return api.request('GET', '/groups', {
-    query: { scope: 'mine' },
-    signal,
-    parse: (data) => {
-      const page = pageOf(parseGroupSummary)(data);
-      if (page === undefined || !isRecord(data) || !Array.isArray(data.items)) return undefined;
-      const canPostKnown = data.items.every((item) => isRecord(item) && typeof item.viewerCanPost === 'boolean');
-      return { items: page.items, canPostKnown };
-    },
-  });
+export function listMyGroups(api: ApiClient, signal?: AbortSignal): Promise<ApiResult<ResponseJson<'/groups', 'get'>>> {
+  const query: GroupsQuery = { scope: 'mine' };
+  return api.request('GET', contractPath('/groups'), { query, signal, parse: pageOf(parseGroupSummary) });
 }
 
 /** `GET /groups?scope=discover`: open and closed groups the person isn't in, by name. */
-export function discoverGroups(api: ApiClient, query: SearchPageQuery, signal?: AbortSignal): Promise<ApiResult<Page<GroupSummary>>> {
-  return api.request('GET', '/groups', {
-    query: { scope: 'discover', q: query.q?.trim(), cursor: query.cursor, limit: query.limit ?? LIST_PAGE_SIZE },
-    signal,
-    parse: pageOf(parseGroupSummary),
-  });
+export function discoverGroups(api: ApiClient, query: SearchPageQuery, signal?: AbortSignal): Promise<ApiResult<ResponseJson<'/groups', 'get'>>> {
+  const discover: GroupsQuery = { scope: 'discover', q: query.q?.trim(), cursor: query.cursor ?? undefined, limit: query.limit ?? LIST_PAGE_SIZE };
+  return api.request('GET', contractPath('/groups'), { query: discover, signal, parse: pageOf(parseGroupSummary) });
 }
 
 /** `POST /groups`: the creator becomes the group's admin. */
-export function createGroup(api: ApiClient, request: CreateGroupRequest): Promise<ApiResult<Group>> {
-  return api.request('POST', '/groups', { body: request, parse: parseGroup });
+export function createGroup(api: ApiClient, request: RequestJson<'/groups', 'post'>): Promise<ApiResult<ResponseJson<'/groups', 'post', 201>>> {
+  return api.request('POST', contractPath('/groups'), { body: request, parse: parseGroup });
 }
 
-export function getGroup(api: ApiClient, groupId: string, signal?: AbortSignal): Promise<ApiResult<Group>> {
-  return api.request('GET', `/groups/${id(groupId)}`, { signal, parse: parseGroup });
+export function getGroup(api: ApiClient, groupId: string, signal?: AbortSignal): Promise<ApiResult<ResponseJson<'/groups/{id}', 'get'>>> {
+  return api.request('GET', contractPath('/groups/{id}', { id: groupId }), { signal, parse: parseGroup });
 }
 
 /** `PATCH /groups/{id}` with only the fields that changed. */
-export function updateGroup(api: ApiClient, groupId: string, update: GroupUpdate): Promise<ApiResult<Group>> {
-  return api.request('PATCH', `/groups/${id(groupId)}`, { body: update, parse: parseGroup });
+export function updateGroup(
+  api: ApiClient,
+  groupId: string,
+  update: RequestJson<'/groups/{id}', 'patch'>,
+): Promise<ApiResult<ResponseJson<'/groups/{id}', 'patch'>>> {
+  return api.request('PATCH', contractPath('/groups/{id}', { id: groupId }), { body: update, parse: parseGroup });
 }
 
-export function archiveGroup(api: ApiClient, groupId: string): Promise<ApiResult<Group>> {
-  return api.request('POST', `/groups/${id(groupId)}/archive`, { parse: parseGroup });
+export function archiveGroup(api: ApiClient, groupId: string): Promise<ApiResult<ResponseJson<'/groups/{id}/archive', 'post'>>> {
+  return api.request('POST', contractPath('/groups/{id}/archive', { id: groupId }), { parse: parseGroup });
 }
 
-export function unarchiveGroup(api: ApiClient, groupId: string): Promise<ApiResult<Group>> {
-  return api.request('POST', `/groups/${id(groupId)}/unarchive`, { parse: parseGroup });
+export function unarchiveGroup(api: ApiClient, groupId: string): Promise<ApiResult<ResponseJson<'/groups/{id}/unarchive', 'post'>>> {
+  return api.request('POST', contractPath('/groups/{id}/unarchive', { id: groupId }), { parse: parseGroup });
 }
 
 /** `POST /groups/{id}/join`: joins an open group, or asks to join a closed one. Idempotent. */
-export function joinGroup(api: ApiClient, groupId: string): Promise<ApiResult<JoinGroupResponse>> {
-  return api.request('POST', `/groups/${id(groupId)}/join`, {
+export function joinGroup(api: ApiClient, groupId: string): Promise<ApiResult<ResponseJson<'/groups/{id}/join', 'post'>>> {
+  return api.request('POST', contractPath('/groups/{id}/join', { id: groupId }), {
     parse: (data) => {
       if (!isRecord(data)) return undefined;
       const group = parseGroup(data.group);
@@ -127,12 +102,12 @@ export function joinGroup(api: ApiClient, groupId: string): Promise<ApiResult<Jo
 
 /** `DELETE /groups/{id}/join-request`: cancels the person's pending request. */
 export function cancelJoinRequest(api: ApiClient, groupId: string): Promise<ApiResult<void>> {
-  return api.request('DELETE', `/groups/${id(groupId)}/join-request`);
+  return api.request('DELETE', contractPath('/groups/{id}/join-request', { id: groupId }));
 }
 
 /** `GET /groups/{id}/join-requests`: pending requests, oldest first. */
-export function listJoinRequests(api: ApiClient, groupId: string, signal?: AbortSignal): Promise<ApiResult<JoinRequestList>> {
-  return api.request('GET', `/groups/${id(groupId)}/join-requests`, {
+export function listJoinRequests(api: ApiClient, groupId: string, signal?: AbortSignal): Promise<ApiResult<ResponseJson<'/groups/{id}/join-requests', 'get'>>> {
+  return api.request('GET', contractPath('/groups/{id}/join-requests', { id: groupId }), {
     signal,
     parse: (data) => {
       const items = isRecord(data) ? parseList(data.items, parseJoinRequest) : undefined;
@@ -142,45 +117,59 @@ export function listJoinRequests(api: ApiClient, groupId: string, signal?: Abort
 }
 
 export function approveJoinRequest(api: ApiClient, groupId: string, requestId: string): Promise<ApiResult<void>> {
-  return api.request('POST', `/groups/${id(groupId)}/join-requests/${id(requestId)}/approve`);
+  return api.request('POST', contractPath('/groups/{id}/join-requests/{requestId}/approve', { id: groupId, requestId }));
 }
 
 export function declineJoinRequest(api: ApiClient, groupId: string, requestId: string): Promise<ApiResult<void>> {
-  return api.request('POST', `/groups/${id(groupId)}/join-requests/${id(requestId)}/decline`);
+  return api.request('POST', contractPath('/groups/{id}/join-requests/{requestId}/decline', { id: groupId, requestId }));
 }
 
 /** `GET /groups/{id}/members`: admins, then moderators, then members, each by name. */
-export function listMembers(api: ApiClient, groupId: string, query: SearchPageQuery, signal?: AbortSignal): Promise<ApiResult<Page<GroupMember>>> {
-  return api.request('GET', `/groups/${id(groupId)}/members`, {
-    query: { q: query.q?.trim(), cursor: query.cursor, limit: query.limit ?? LIST_PAGE_SIZE },
-    signal,
-    parse: pageOf(parseGroupMember),
-  });
+export function listMembers(
+  api: ApiClient,
+  groupId: string,
+  query: SearchPageQuery,
+  signal?: AbortSignal,
+): Promise<ApiResult<ResponseJson<'/groups/{id}/members', 'get'>>> {
+  const members: MembersQuery = { q: query.q?.trim(), cursor: query.cursor ?? undefined, limit: query.limit ?? LIST_PAGE_SIZE };
+  return api.request('GET', contractPath('/groups/{id}/members', { id: groupId }), { query: members, signal, parse: pageOf(parseGroupMember) });
 }
 
 /** `POST /groups/{id}/members`: 1–50 people; existing members are skipped. */
-export function addMembers(api: ApiClient, groupId: string, userIds: readonly string[]): Promise<ApiResult<AddMembersResponse>> {
-  return api.request('POST', `/groups/${id(groupId)}/members`, {
-    body: { userIds },
+export function addMembers(api: ApiClient, groupId: string, userIds: readonly string[]): Promise<ApiResult<ResponseJson<'/groups/{id}/members', 'post'>>> {
+  const body: RequestJson<'/groups/{id}/members', 'post'> = { userIds: [...userIds] };
+  return api.request('POST', contractPath('/groups/{id}/members', { id: groupId }), {
+    body,
     parse: (data) => (isRecord(data) && typeof data.added === 'number' ? { added: data.added } : undefined),
   });
 }
 
-export function changeMemberRole(api: ApiClient, groupId: string, userId: string, role: GroupRole): Promise<ApiResult<GroupMember>> {
-  return api.request('PATCH', `/groups/${id(groupId)}/members/${id(userId)}`, { body: { role }, parse: parseGroupMember });
+export function changeMemberRole(
+  api: ApiClient,
+  groupId: string,
+  userId: string,
+  role: GroupRole,
+): Promise<ApiResult<ResponseJson<'/groups/{id}/members/{userId}', 'patch'>>> {
+  const body: RequestJson<'/groups/{id}/members/{userId}', 'patch'> = { role };
+  return api.request('PATCH', contractPath('/groups/{id}/members/{userId}', { id: groupId, userId }), { body, parse: parseGroupMember });
 }
 
 /** `DELETE /groups/{id}/members/{userId}`: removes someone, or leaves when it's the person's own ID. */
 export function removeMember(api: ApiClient, groupId: string, userId: string): Promise<ApiResult<void>> {
-  return api.request('DELETE', `/groups/${id(groupId)}/members/${id(userId)}`);
+  return api.request('DELETE', contractPath('/groups/{id}/members/{userId}', { id: groupId, userId }));
 }
 
 // Posts
 
 /** `GET /groups/{id}/posts`: `pinned` is filled on the first page only. */
-export function listGroupPosts(api: ApiClient, groupId: string, query: PageQuery, signal?: AbortSignal): Promise<ApiResult<GroupPostsPage>> {
-  return api.request('GET', `/groups/${id(groupId)}/posts`, {
-    query: { cursor: query.cursor, limit: query.limit ?? FEED_PAGE_SIZE },
+export function listGroupPosts(
+  api: ApiClient,
+  groupId: string,
+  query: PageQuery,
+  signal?: AbortSignal,
+): Promise<ApiResult<ResponseJson<'/groups/{id}/posts', 'get'>>> {
+  return api.request('GET', contractPath('/groups/{id}/posts', { id: groupId }), {
+    query: pageQuery(query),
     signal,
     parse: (data) => {
       const page = pageOf(parsePost)(data);
@@ -194,40 +183,48 @@ export function listGroupPosts(api: ApiClient, groupId: string, query: PageQuery
  * `POST /groups/{id}/posts`. Sending the composer's `Idempotency-Key` again (a retry after a lost
  * answer) returns the original post instead of a duplicate.
  */
-export function createPost(api: ApiClient, groupId: string, body: string, idempotencyKey?: string): Promise<ApiResult<Post>> {
-  return api.request('POST', `/groups/${id(groupId)}/posts`, {
-    body: { body },
+export function createPost(
+  api: ApiClient,
+  groupId: string,
+  body: string,
+  idempotencyKey?: string,
+): Promise<ApiResult<ResponseJson<'/groups/{id}/posts', 'post', 201>>> {
+  const request: RequestJson<'/groups/{id}/posts', 'post'> = { body };
+  return api.request('POST', contractPath('/groups/{id}/posts', { id: groupId }), {
+    body: request,
     headers: idempotencyKey === undefined ? undefined : { [IDEMPOTENCY_KEY_HEADER]: idempotencyKey },
     parse: parsePost,
   });
 }
 
-export function getPost(api: ApiClient, postId: string, signal?: AbortSignal): Promise<ApiResult<Post>> {
-  return api.request('GET', `/posts/${id(postId)}`, { signal, parse: parsePost });
+export function getPost(api: ApiClient, postId: string, signal?: AbortSignal): Promise<ApiResult<ResponseJson<'/posts/{id}', 'get'>>> {
+  return api.request('GET', contractPath('/posts/{id}', { id: postId }), { signal, parse: parsePost });
 }
 
-export function editPost(api: ApiClient, postId: string, body: string): Promise<ApiResult<Post>> {
-  return api.request('PATCH', `/posts/${id(postId)}`, { body: { body }, parse: parsePost });
+export function editPost(api: ApiClient, postId: string, body: string): Promise<ApiResult<ResponseJson<'/posts/{id}', 'patch'>>> {
+  const request: RequestJson<'/posts/{id}', 'patch'> = { body };
+  return api.request('PATCH', contractPath('/posts/{id}', { id: postId }), { body: request, parse: parsePost });
 }
 
 export function deletePost(api: ApiClient, postId: string): Promise<ApiResult<void>> {
-  return api.request('DELETE', `/posts/${id(postId)}`);
+  return api.request('DELETE', contractPath('/posts/{id}', { id: postId }));
 }
 
-export function pinPost(api: ApiClient, postId: string): Promise<ApiResult<Post>> {
-  return api.request('POST', `/posts/${id(postId)}/pin`, { parse: parsePost });
+export function pinPost(api: ApiClient, postId: string): Promise<ApiResult<ResponseJson<'/posts/{id}/pin', 'post'>>> {
+  return api.request('POST', contractPath('/posts/{id}/pin', { id: postId }), { parse: parsePost });
 }
 
-export function unpinPost(api: ApiClient, postId: string): Promise<ApiResult<Post>> {
-  return api.request('DELETE', `/posts/${id(postId)}/pin`, { parse: parsePost });
+export function unpinPost(api: ApiClient, postId: string): Promise<ApiResult<ResponseJson<'/posts/{id}/pin', 'delete'>>> {
+  return api.request('DELETE', contractPath('/posts/{id}/pin', { id: postId }), { parse: parsePost });
 }
 
 // Feeds and hashtags
 
 /** `GET /feed`: posts from the person's groups, newest first, with their marker from before this request. */
-export function getFeed(api: ApiClient, query: PageQuery, signal?: AbortSignal): Promise<ApiResult<FeedPage>> {
-  return api.request('GET', '/feed', {
-    query: { cursor: query.cursor, limit: query.limit ?? FEED_PAGE_SIZE },
+export function getFeed(api: ApiClient, query: PageQuery, signal?: AbortSignal): Promise<ApiResult<ResponseJson<'/feed', 'get'>>> {
+  const feed: QueryParams<'/feed', 'get'> = pageQuery(query);
+  return api.request('GET', contractPath('/feed'), {
+    query: feed,
     signal,
     parse: (data) => {
       const page = pageOf(parsePost)(data);
@@ -240,13 +237,15 @@ export function getFeed(api: ApiClient, query: PageQuery, signal?: AbortSignal):
 
 /** `POST /feed/seen`: the server only ever moves the marker forward. */
 export function markFeedSeen(api: ApiClient, postId: string): Promise<ApiResult<void>> {
-  return api.request('POST', '/feed/seen', { body: { postId } });
+  const body: RequestJson<'/feed/seen', 'post'> = { postId };
+  return api.request('POST', contractPath('/feed/seen'), { body });
 }
 
 /** `GET /hashtags?q=`: tags starting with `q`, most used first, counting only readable posts. */
-export function searchHashtags(api: ApiClient, q: string, signal?: AbortSignal): Promise<ApiResult<HashtagList>> {
-  return api.request('GET', '/hashtags', {
-    query: { q: q.trim(), limit: HASHTAG_SUGGESTIONS },
+export function searchHashtags(api: ApiClient, q: string, signal?: AbortSignal): Promise<ApiResult<ResponseJson<'/hashtags', 'get'>>> {
+  const query: QueryParams<'/hashtags', 'get'> = { q: q.trim(), limit: HASHTAG_SUGGESTIONS };
+  return api.request('GET', contractPath('/hashtags'), {
+    query,
     signal,
     parse: (data) => {
       const items = isRecord(data) ? parseList(data.items, parseHashtagCount) : undefined;
@@ -256,9 +255,15 @@ export function searchHashtags(api: ApiClient, q: string, signal?: AbortSignal):
 }
 
 /** `GET /hashtags/{tag}/posts`: the server normalises the tag and says which one it used. */
-export function listHashtagPosts(api: ApiClient, tag: string, query: PageQuery, signal?: AbortSignal): Promise<ApiResult<HashtagPostsPage>> {
-  return api.request('GET', `/hashtags/${id(tag)}/posts`, {
-    query: { cursor: query.cursor, limit: query.limit ?? FEED_PAGE_SIZE },
+export function listHashtagPosts(
+  api: ApiClient,
+  tag: string,
+  query: PageQuery,
+  signal?: AbortSignal,
+): Promise<ApiResult<ResponseJson<'/hashtags/{tag}/posts', 'get'>>> {
+  const posts: QueryParams<'/hashtags/{tag}/posts', 'get'> = pageQuery(query);
+  return api.request('GET', contractPath('/hashtags/{tag}/posts', { tag }), {
+    query: posts,
     signal,
     parse: (data) => {
       const page = pageOf(parsePost)(data);
@@ -301,7 +306,7 @@ function count(value: unknown): number {
   return typeof value === 'number' && Number.isFinite(value) && value > 0 ? Math.floor(value) : 0;
 }
 
-export function parseGroupSummary(data: unknown): GroupSummary | undefined {
+export function parseGroupSummary(data: unknown): Schemas['GroupSummary'] | undefined {
   if (!isRecord(data) || typeof data.id !== 'string' || typeof data.name !== 'string') return undefined;
   const archivedAt = nullableText(data.archivedAt);
   const lastPostAt = nullableText(data.lastPostAt);
@@ -316,13 +321,13 @@ export function parseGroupSummary(data: unknown): GroupSummary | undefined {
     memberCount: count(data.memberCount),
     lastPostAt,
     viewerRole: data.viewerRole === null || data.viewerRole === undefined ? null : parseRole(data.viewerRole),
-    // Only `true` counts. A server that doesn't send it yet: see listGroupsToPostIn and parseGroup.
+    // Only `true` counts.
     viewerCanPost: data.viewerCanPost === true,
   };
 }
 
 /** Only flags that are exactly `true` count. */
-export function parseGroupViewer(data: unknown): GroupViewer {
+export function parseGroupViewer(data: unknown): Schemas['GroupViewer'] {
   const flags = isRecord(data) ? data : {};
   return {
     pendingRequest: flags.pendingRequest === true,
@@ -337,46 +342,44 @@ export function parseGroupViewer(data: unknown): GroupViewer {
   };
 }
 
-export function parseGroup(data: unknown): Group | undefined {
+export function parseGroup(data: unknown): Schemas['Group'] | undefined {
   const summary = parseGroupSummary(data);
   if (summary === undefined || !isRecord(data)) return undefined;
   if (data.description !== undefined && data.description !== null && typeof data.description !== 'string') return undefined;
   const viewer = parseGroupViewer(data.viewer);
   return {
     ...summary,
-    // The same answer as viewer.canPost, which a server without viewerCanPost still sends.
-    viewerCanPost: typeof data.viewerCanPost === 'boolean' ? summary.viewerCanPost : viewer.canPost,
     description: typeof data.description === 'string' ? data.description : '',
     createdAt: typeof data.createdAt === 'string' ? data.createdAt : '',
     viewer,
   };
 }
 
-export function parseGroupRef(data: unknown): GroupRef | undefined {
+export function parseGroupRef(data: unknown): Schemas['GroupRef'] | undefined {
   if (!isRecord(data) || typeof data.id !== 'string' || typeof data.name !== 'string') return undefined;
   return { id: data.id, name: data.name, privacy: parsePrivacy(data.privacy) };
 }
 
-export function parseGroupMember(data: unknown): GroupMember | undefined {
+export function parseGroupMember(data: unknown): Schemas['GroupMember'] | undefined {
   if (!isRecord(data)) return undefined;
   const user = parseUserSummary(data.user);
   if (user === undefined) return undefined;
   return { user, role: parseRole(data.role), joinedAt: typeof data.joinedAt === 'string' ? data.joinedAt : '' };
 }
 
-export function parseJoinRequest(data: unknown): JoinRequest | undefined {
+export function parseJoinRequest(data: unknown): Schemas['JoinRequest'] | undefined {
   if (!isRecord(data) || typeof data.id !== 'string') return undefined;
   const user = parseUserSummary(data.user);
   if (user === undefined) return undefined;
   return { id: data.id, user, createdAt: typeof data.createdAt === 'string' ? data.createdAt : '' };
 }
 
-export function parsePostViewer(data: unknown): PostViewer {
+export function parsePostViewer(data: unknown): Schemas['PostViewer'] {
   const flags = isRecord(data) ? data : {};
   return { canEdit: flags.canEdit === true, canDelete: flags.canDelete === true, canPin: flags.canPin === true };
 }
 
-export function parsePost(data: unknown): Post | undefined {
+export function parsePost(data: unknown): Schemas['Post'] | undefined {
   if (!isRecord(data) || typeof data.id !== 'string' || typeof data.body !== 'string') return undefined;
   const group = parseGroupRef(data.group);
   const author = parseUserSummary(data.author);
@@ -394,7 +397,7 @@ export function parsePost(data: unknown): Post | undefined {
   };
 }
 
-function parseHashtagCount(data: unknown): HashtagCount | undefined {
+function parseHashtagCount(data: unknown): Schemas['HashtagCount'] | undefined {
   if (!isRecord(data) || typeof data.tag !== 'string' || data.tag === '') return undefined;
   return { tag: data.tag, postCount: count(data.postCount) };
 }

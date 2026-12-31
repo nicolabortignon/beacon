@@ -2,14 +2,14 @@
 // Where the composer posts: the group it was opened for, the group picked from the person's groups,
 // or the post being edited. The server calls are stand-ins that each test answers when it chooses.
 
-import type { Group, GroupSummary, Post } from '@beacon/core';
+import type { Group, GroupSummary, Page, Post } from '@beacon/core';
 import { act, cleanup, renderHook } from '@testing-library/react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import type { ApiClient, ApiResult } from '../api';
-import { getGroup, getPost, listGroupsToPostIn, type GroupsToPostIn } from '../groupsApi';
+import { getGroup, getPost, listMyGroups } from '../groupsApi';
 import { useComposerTarget } from './useComposerTarget';
 
-vi.mock('../groupsApi', () => ({ getGroup: vi.fn(), getPost: vi.fn(), listGroupsToPostIn: vi.fn() }));
+vi.mock('../groupsApi', () => ({ getGroup: vi.fn(), getPost: vi.fn(), listMyGroups: vi.fn() }));
 
 const api = {} as ApiClient;
 
@@ -55,8 +55,8 @@ afterEach(() => {
 
 describe('useComposerTarget', () => {
   it('ends on the group picked last, whichever answer arrives first', async () => {
-    const mine = deferred<ApiResult<GroupsToPostIn>>();
-    vi.mocked(listGroupsToPostIn).mockReturnValue(mine.promise);
+    const mine = deferred<ApiResult<Page<GroupSummary>>>();
+    vi.mocked(listMyGroups).mockReturnValue(mine.promise);
     const answers = new Map<string, ReturnType<typeof deferred<ApiResult<Group>>>>();
     vi.mocked(getGroup).mockImplementation((_api, id) => {
       const answer = deferred<ApiResult<Group>>();
@@ -65,8 +65,8 @@ describe('useComposerTarget', () => {
     });
     const { result } = renderHook(() => useComposerTarget({ api, postId: null, groupId: null, onPostLoaded: () => undefined }));
     expect(result.current.target).toEqual({ kind: 'choose' });
-    // A server that doesn't say where the person may post: each pick asks for the group.
-    await mine.answer({ ok: true, data: { items: [group('a'), group('b')], canPostKnown: false } });
+    // Picks the person's groups didn't list (here, none): each asks for the group.
+    await mine.answer({ ok: true, data: { items: [], nextCursor: null } });
 
     act(() => {
       result.current.chooseGroup('a');
@@ -80,9 +80,9 @@ describe('useComposerTarget', () => {
     expect(result.current.target).toMatchObject({ kind: 'ready', group: { id: 'b' }, allowed: true });
   });
 
-  it('lists only groups the person can post in, and picks one without asking again, when the server says', async () => {
+  it('lists only groups the person can post in, and picks one without asking again', async () => {
     const archived: GroupSummary = { ...group('c'), archivedAt: '2026-12-31T00:00:00Z' };
-    vi.mocked(listGroupsToPostIn).mockResolvedValue({ ok: true, data: { items: [group('a'), group('b', false), archived], canPostKnown: true } });
+    vi.mocked(listMyGroups).mockResolvedValue({ ok: true, data: { items: [group('a'), group('b', false), archived], nextCursor: null } });
     const { result } = renderHook(() => useComposerTarget({ api, postId: null, groupId: null, onPostLoaded: () => undefined }));
     await act(async () => undefined);
     expect(result.current.myGroups?.map((listed) => listed.id)).toEqual(['a']);
@@ -91,20 +91,6 @@ describe('useComposerTarget', () => {
     });
     expect(result.current.target).toEqual({ kind: 'ready', group: { id: 'a', name: 'Group a', privacy: 'open' }, allowed: true, notAllowed: null });
     expect(getGroup).not.toHaveBeenCalled();
-  });
-
-  it('keeps every unarchived group, and asks about the one picked, when the server doesn’t say', async () => {
-    const archived: GroupSummary = { ...group('c'), archivedAt: '2026-12-31T00:00:00Z' };
-    vi.mocked(listGroupsToPostIn).mockResolvedValue({ ok: true, data: { items: [group('a'), group('b', false), archived], canPostKnown: false } });
-    vi.mocked(getGroup).mockResolvedValue({ ok: true, data: group('b') });
-    const { result } = renderHook(() => useComposerTarget({ api, postId: null, groupId: null, onPostLoaded: () => undefined }));
-    await act(async () => undefined);
-    expect(result.current.myGroups?.map((listed) => listed.id)).toEqual(['a', 'b']);
-    await act(async () => {
-      result.current.chooseGroup('b');
-    });
-    expect(getGroup).toHaveBeenCalledTimes(1);
-    expect(result.current.target).toMatchObject({ kind: 'ready', group: { id: 'b' }, allowed: true });
   });
 
   it('says why the person can’t post in the group they opened it for', async () => {
