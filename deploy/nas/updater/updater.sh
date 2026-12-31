@@ -14,7 +14,10 @@
 # - A commit whose build or deploy failed goes into /stack/updater/failed and isn't retried
 #   until the branch moves again, or until someone deletes that file.
 # - While /stack/NEEDS_ATTENTION exists (beaconctl writes it when a failure needs a person), it
-#   neither builds nor deploys, until a person runs `beaconctl resolve`.
+#   neither builds nor deploys, until a person runs `beaconctl resolve`. The same goes for
+#   /stack/RESTORING (a restore that didn't finish), until a restore finishes. If a deploy exits 2
+#   without leaving NEEDS_ATTENTION (beaconctl couldn't write it), the updater writes it, or, if
+#   it can't either, holds every deploy until it's restarted.
 # - If the commit is already running (pushed from the Mac), or its image already exists, the
 #   build is skipped.
 # - Builds must not starve the NAS's other services. No build starts while MemAvailable is
@@ -24,6 +27,8 @@
 #   hit, the build fails; nothing else is affected. While a build runs, a watchdog stops it
 #   if MemAvailable drops below WATCHDOG_MB (the build is tried again CANCEL_COOLDOWN seconds
 #   later; the commit isn't marked failed).
+# - When the updater is stopped (docker stop sends SIGTERM), a build in progress is stopped too
+#   and starts again when the updater does; a deploy in progress finishes first.
 #
 # Environment (set in compose.yaml): REPO_SSH_URL, BRANCH (main), INTERVAL (60 seconds),
 # CARGO_BUILD_JOBS (2), CARGO_LTO (off), BUILD_MEMORY (1536m; empty uses Docker's default
@@ -40,6 +45,7 @@ KEY="$STATE/deploy_key"
 LAST_MAIN="$STATE/last-main"
 FAILED="$STATE/failed"
 ATTENTION="$STACK/NEEDS_ATTENTION"
+RESTORING="$STACK/RESTORING"
 REPO="${REPO_SSH_URL:-}"
 BRANCH="${BRANCH:-main}"
 INTERVAL="${INTERVAL:-60}"
@@ -68,13 +74,14 @@ LAST_NOTE=""
 ANNOUNCED=""
 POSTPONED=""
 RETRY_AFTER=0  # after the watchdog stopped a build: no new build before this time (epoch seconds)
+HOLD=""        # why every deploy is held (see the exit 2 case in cycle); only a restart clears it
 note() {
   if [ "$*" != "$LAST_NOTE" ]; then log "$*"; fi
   LAST_NOTE="$*"
 }
 
 STOP=0
-trap 'STOP=1; log "Stop requested: exiting after the current step"' TERM INT
+trap 'STOP=1; log "Stop requested: a build in progress is stopped, a deploy in progress finishes first"' TERM INT
 
 pause() {
   sleep "$((INTERVAL + RANDOM % 15))" &
@@ -243,7 +250,17 @@ ensure_builder() {
   log "Build container $BUILDER is ready (memory limit $BUILD_MEMORY, CPU shares $BUILD_CPU_SHARES, one step at a time)"
 }
 
-# build <sha> <version> <image>: 0 built, 1 failed, 75 stopped by the watchdog (try later).
+# stop_build <client pid>: stop the build container (its cache stays) and the buildx client.
+stop_build() {
+  if [ -n "$BUILD_MEMORY" ]; then
+    "${DOCKER_CMD[@]}" buildx stop "$BUILDER" > /dev/null 2>&1 ||
+      "${DOCKER_CMD[@]}" stop "buildx_buildkit_${BUILDER}0" > /dev/null 2>&1
+  fi
+  kill "$1" 2> /dev/null
+}
+
+# build <sha> <version> <image>: 0 built, 1 failed, 75 stopped (by the watchdog or because the
+# updater is stopping: try again later).
 build() {
   local sha="$1" version="$2" image="$3" logfile="$STATE/build-${1:0:7}.log" start old
   local builder_args=() pid rc avail stopped=""
@@ -260,24 +277,28 @@ build() {
     --tag "$image" --file "$SRC/deploy/Dockerfile" "$SRC" > "$logfile" 2>&1 &
   pid=$!
   # The watchdog: the cap keeps the build itself in bounds, but the NAS's other services can
-  # grow meanwhile. Stop the build before the NAS runs out of memory.
+  # grow meanwhile. Stop the build before the NAS runs out of memory, or when the updater is
+  # asked to stop (a build can take half an hour; docker stop would kill it anyway).
   while kill -0 "$pid" 2> /dev/null; do
     avail="$(mem_available_mb)"
-    if [ -z "$stopped" ] && [ -n "$avail" ] && [ "$avail" -lt "$WATCHDOG_MB" ]; then
+    if [ -z "$stopped" ] && [ "$STOP" != 0 ]; then
+      stopped="stop"
+      log "Stopping the build of $image: the updater is stopping"
+      stop_build "$pid"
+    elif [ -z "$stopped" ] && [ -n "$avail" ] && [ "$avail" -lt "$WATCHDOG_MB" ]; then
       stopped="$avail"
       log "Stopping the build of $image: the NAS is down to $avail MiB of memory available (builds stop below $WATCHDOG_MB MiB)"
-      if [ -n "$BUILD_MEMORY" ]; then
-        "${DOCKER_CMD[@]}" buildx stop "$BUILDER" > /dev/null 2>&1 ||
-          "${DOCKER_CMD[@]}" stop "buildx_buildkit_${BUILDER}0" > /dev/null 2>&1
-      fi
-      kill "$pid" 2> /dev/null
+      stop_build "$pid"
     fi
     sleep "$WATCHDOG_INTERVAL"
   done
   wait "$pid"
   rc=$?
   chown "$(stack_owner)" "$logfile" 2>/dev/null || true
-  if [ -n "$stopped" ]; then
+  if [ "$stopped" = stop ]; then
+    log "Build stopped after $(duration $(($(date +%s) - start))); it starts again when the updater does (layers already built are kept)"
+    return 75
+  elif [ -n "$stopped" ]; then
     log "Build stopped after $(duration $(($(date +%s) - start))) to leave the NAS's other services their memory; it starts again in $((CANCEL_COOLDOWN / 60)) min if memory allows (layers already built are kept)"
     return 75
   fi
@@ -301,6 +322,14 @@ prune_build_cache() {
 cycle() {
   local remote sha last failed version tag image rc avail gate free
   setup_ok || return 0
+  if [ -n "$HOLD" ]; then
+    note "Holding all deploys: $HOLD. Once that's fixed, restart the updater: beaconctl compose --profile updater restart updater"
+    return 0
+  fi
+  if [ -e "$RESTORING" ]; then
+    note "Deploys are stopped: a database restore didn't finish ($RESTORING), so the database may be empty. It says: $(head -n 1 "$RESTORING" | cut -d' ' -f2-)"
+    return 0
+  fi
   if [ -e "$ATTENTION" ]; then
     note "Deploys are stopped until a person deals with $ATTENTION and runs beaconctl resolve. It says: $(head -n 1 "$ATTENTION" | cut -d' ' -f2-)"
     return 0
@@ -400,7 +429,8 @@ cycle() {
     return 0
   fi
 
-  "$STACK/beaconctl" deploy "$image"
+  # In the foreground: the updater waits for the deploy and logs its output itself.
+  BEACONCTL_FOREGROUND=1 "$STACK/beaconctl" deploy "$image"
   rc=$?
   case "$rc" in
     0)
@@ -410,7 +440,22 @@ cycle() {
       ;;
     2)
       write_state "$FAILED" "$sha"
-      log "Deploying $image failed and needs a person (exit 2, details above, and in $ATTENTION); ${sha:0:7} won't be retried"
+      log "Deploying $image failed and needs a person (exit 2, details above); ${sha:0:7} won't be retried"
+      # beaconctl writes NEEDS_ATTENTION when it exits 2. If it couldn't (a full disk, say), write
+      # it here, or else hold every deploy, so the next commit isn't deployed on top of the damage.
+      if [ ! -e "$ATTENTION" ]; then
+        if printf '%s %s\n  %s\n' "$(date -u +%Y-%m-%dT%H:%M:%SZ)" \
+          "beaconctl deploy $image exited 2 (it needs a person) and left no NEEDS_ATTENTION." \
+          "See the updater's log (beaconctl logs updater) and beaconctl status. Once Beacon is fine: beaconctl resolve" \
+          > "$ATTENTION.tmp" 2> /dev/null && mv -f "$ATTENTION.tmp" "$ATTENTION" 2> /dev/null; then
+          chown "$(stack_owner)" "$ATTENTION" 2> /dev/null || true
+          log "Wrote $ATTENTION, which beaconctl couldn't"
+        else
+          rm -f "$ATTENTION.tmp" 2> /dev/null
+          HOLD="deploying $image needed a person (exit 2) and $ATTENTION couldn't be written"
+          log "Couldn't write $ATTENTION either: holding all deploys until the updater is restarted"
+        fi
+      fi
       return 1
       ;;
     3)

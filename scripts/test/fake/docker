@@ -7,15 +7,21 @@
 #   ids/sha256=<rev>    an image: "<revision label> <architecture>"
 #   beacon              the beacon container: "<running|exited> <image ID>"
 #   postgres            exists while PostgreSQL runs
-#   db                  the database's content, one line; each version that starts adds "+<rev>"
-#   volumes/<name>      Docker volumes
+#   db                  the database's content, one line; each version that starts adds "+<rev>".
+#                       Empty means no tables; "<missing>" means the database doesn't exist.
+#   volumes/<name>      Docker volumes; each holds its labels (Compose labels the ones it makes)
 #   builder             the updater's BuildKit container: "<memory bytes> <cpu shares>"
 #   behaviour-<rev>     how that version runs: ok (default), never-ready, down
 #   fail-<operation>    makes that operation fail (see fail_if calls below)
-#   readonly-after-dump, readonly-after-start
+#   readonly-after-dump, readonly-after-start, readonly-after-restore
 #                       hold a directory to make read-only at that moment (a full disk)
+#   truncate-after-dump holds a file to empty right after the next pg_dump
+#   unreadable-after-start
+#                       holds a file to make unreadable once beacon starts (so .env can't be rewritten)
+#   kill-during-load    the next restore kills beaconctl (kill -9) halfway through the load
 #   dump-trailer        extra blank lines pg_dump writes after its end marker
 #   build-drains-memory the next build drops MemAvailable in $MEMINFO to this many kB
+#   build-waits         builds run until the builder is stopped
 #   calls               every invocation, one per line
 #
 # Compose runs as `docker compose [--project-directory D] [-f F] [--profile P] <command>`.
@@ -68,6 +74,19 @@ env_value() {
   if [ -f "$PROJECT/.env" ]; then sed -n "s/^$1=//p" "$PROJECT/.env" | tail -n 1 | tr -d '"'; fi
 }
 
+# The project's name: -p, or the compose file's top-level name.
+project_name() {
+  if [ -n "$PROJECT_NAME" ]; then printf '%s' "$PROJECT_NAME"; return; fi
+  sed -n 's/^name: *//p' "$FILE" 2> /dev/null | head -n 1
+}
+# The database volume's Docker name (the one under the top-level volumes:), and whether it's external.
+db_volume() {
+  local named
+  named="$(sed -n '/^volumes:/,$p' "$FILE" 2> /dev/null | sed -n 's/^    name: *//p' | head -n 1)"
+  printf '%s' "${named:-$(project_name)_pgdata}"
+}
+db_volume_external() { sed -n '/^volumes:/,$p' "$FILE" 2> /dev/null | grep -q '^    external: true'; }
+
 compose_up() {
   local service=""
   while [ $# -gt 0 ]; do
@@ -81,14 +100,17 @@ compose_up() {
   done
   case "$service" in
     postgres)
-      # Compose creates a project volume itself, but an external one must already exist.
-      if grep -q 'external: true' "$FILE" 2> /dev/null; then
-        if [ ! -e "$F/volumes/beacon-staging_pgdata" ]; then
-          echo 'external volume "beacon-staging_pgdata" not found' >&2
+      # Compose creates a project volume itself (with its labels), but an external one must
+      # already exist.
+      local volume
+      volume="$(db_volume)"
+      if db_volume_external; then
+        if [ ! -e "$F/volumes/$volume" ]; then
+          echo "external volume \"$volume\" not found" >&2
           exit 1
         fi
-      else
-        : > "$F/volumes/beacon-staging_pgdata"
+      elif [ ! -e "$F/volumes/$volume" ]; then
+        echo "com.docker.compose.project=$(project_name) com.docker.compose.volume=pgdata" > "$F/volumes/$volume"
       fi
       fail_if postgres
       : > "$F/postgres"
@@ -107,6 +129,7 @@ compose_up() {
       db="$(cat "$F/db")"
       case "$db" in *"+$rev"*) ;; *) echo "$db+$rev" > "$F/db" ;; esac
       make_readonly readonly-after-start
+      if [ -f "$F/unreadable-after-start" ]; then chmod 000 "$(cat "$F/unreadable-after-start")"; rm -f "$F/unreadable-after-start"; fi
       ;;
     updater) : > "$F/updater-running" ;;
     *) unsupported "compose up $service" ;;
@@ -150,6 +173,26 @@ compose_stop() {
   fail_if stop
 }
 
+# down [-v]: remove the containers; with -v also the volumes labelled as the project's (which
+# is how Compose finds them, with or without the compose file).
+compose_down() {
+  local volumes=0 v
+  while [ $# -gt 0 ]; do
+    case "$1" in
+      -v | --volumes) volumes=1 ;;
+      -*) unsupported "compose down $1" ;;
+    esac
+    shift
+  done
+  rm -f "$F/beacon" "$F/postgres"
+  if [ "$volumes" = 1 ]; then
+    for v in "$F"/volumes/*; do
+      [ -f "$v" ] || continue
+      if grep -q "com.docker.compose.project=$(project_name)" "$v"; then rm -f "$v"; fi
+    done
+  fi
+}
+
 compose_rm() {
   local stop=0 service=""
   while [ $# -gt 0 ]; do
@@ -172,33 +215,83 @@ compose_rm() {
 
 fake_pg_dump() {
   fail_if pg_dump
+  if [ "$(cat "$F/db")" = "<missing>" ]; then
+    echo 'pg_dump: error: connection to server failed: FATAL:  database "beacon" does not exist' >&2
+    return 1
+  fi
   local extra
   printf '%s\n' '--' '-- PostgreSQL database dump' '--' '' '\restrict fakekey' '' "DB:$(cat "$F/db")" '' \
     '--' '-- PostgreSQL database dump complete' '--' '' '\unrestrict fakekey' ''
   extra="$(cat "$F/dump-trailer" 2> /dev/null || echo 0)"
   while [ "$extra" -gt 0 ]; do echo; extra=$((extra - 1)); done
   make_readonly readonly-after-dump
+  if [ -f "$F/truncate-after-dump" ]; then : > "$(cat "$F/truncate-after-dump")"; rm -f "$F/truncate-after-dump"; fi
 }
 
 fake_psql() {
-  local commands=0 content
+  local commands="" dbname="" single=0 stream content
   while [ $# -gt 0 ]; do
     case "$1" in
-      --command | -c) commands=$((commands + 1)); shift ;;
+      --command | -c) commands="$commands $2"; shift ;;
+      --dbname=*) dbname="${1#--dbname=}" ;;
+      --single-transaction | -1) single=1 ;;
     esac
     shift
   done
-  if [ "$commands" -gt 0 ]; then  # DROP DATABASE ... ; CREATE DATABASE ...
-    fail_if drop
-    echo "" > "$F/db"
-    echo "dropped" >> "$F/events"
-    return 0
+  if [ "$dbname" = beacon ] && [ "$(cat "$F/db")" = "<missing>" ]; then
+    echo 'psql: error: FATAL:  database "beacon" does not exist' >&2
+    return 2
   fi
-  # A dump on stdin, loaded in one transaction: if it fails, nothing changes.
-  content="$(sed -n 's/^DB://p')"
+  case "$commands" in
+    *"SELECT count(*) FROM pg_catalog.pg_tables"*)  # how many tables Beacon's database has
+      if [ -z "$(cat "$F/db")" ]; then echo 0; else echo 7; fi
+      return 0
+      ;;
+    *DROP\ DATABASE*)  # DROP DATABASE ... ; CREATE DATABASE ...
+      fail_if drop
+      echo "" > "$F/db"
+      echo "dropped" >> "$F/events"
+      return 0
+      ;;
+    ?*) unsupported "psql --command$commands" ;;
+  esac
+  # A dump on stdin. With cut-restore, the stream ends early, as when the client feeding it dies:
+  # psql reaches end of input after the first lines. --single-transaction then commits what it
+  # got (a partial restore); an explicit BEGIN without its COMMIT is rolled back.
+  stream="$(cat)"
+  if [ -e "$F/kill-during-load" ]; then
+    # beaconctl dies halfway through the load, as on a reboot or kill -9: kill every beaconctl
+    # process among this one's ancestors. Nothing of the load is committed.
+    rm -f "$F/kill-during-load"
+    local pid="$PPID" hops=0 cmd parent victims=""
+    while [ "$hops" -lt 8 ] && [ -n "$pid" ] && [ "$pid" -gt 1 ]; do
+      cmd="$(ps -o command= -p "$pid" 2> /dev/null)"
+      parent="$(ps -o ppid= -p "$pid" 2> /dev/null | tr -d ' ')"
+      case "$cmd" in *beaconctl*) victims="$victims $pid" ;; esac
+      pid="$parent"
+      hops=$((hops + 1))
+    done
+    # shellcheck disable=SC2086
+    [ -z "$victims" ] || kill -KILL $victims 2> /dev/null
+    echo "killed" >> "$F/events"
+    return 1
+  fi
+  if [ -e "$F/cut-restore" ]; then
+    stream="$(printf '%s\n' "$stream" | sed -n '1,/^DB:/p' | sed '$d')"
+    if [ "$single" = 1 ]; then echo "PARTIAL" > "$F/db"; fi
+    echo "cut" >> "$F/events"
+    return 1
+  fi
   fail_if restore
+  if [ "$single" = 0 ] && ! { printf '%s\n' "$stream" | head -n 1 | grep -qx 'BEGIN;' &&
+    printf '%s\n' "$stream" | tail -n 1 | grep -qx 'COMMIT;'; }; then
+    echo "fake psql: the load isn't one transaction (no --single-transaction, no BEGIN ... COMMIT)" >&2
+    return 2
+  fi
+  content="$(printf '%s\n' "$stream" | sed -n 's/^DB://p')"
   echo "$content" > "$F/db"
   echo "restored $content" >> "$F/events"
+  make_readonly readonly-after-restore
 }
 
 compose_exec() {
@@ -223,11 +316,12 @@ compose_exec() {
 }
 
 compose() {
-  PROJECT="" FILE=""
+  PROJECT="" FILE="" PROJECT_NAME=""
   while [ $# -gt 0 ]; do
     case "$1" in
       --project-directory) PROJECT="$2"; shift 2 ;;
       -f | --file) FILE="$2"; shift 2 ;;
+      -p | --project-name) PROJECT_NAME="$2"; shift 2 ;;
       --profile) shift 2 ;;
       *) break ;;
     esac
@@ -244,6 +338,7 @@ compose() {
     ps) compose_ps "$@" ;;
     stop) compose_stop "$@" ;;
     rm) compose_rm "$@" ;;
+    down) compose_down "$@" ;;
     logs) echo "beacon-1  | fake log line" ;;
     exec) compose_exec "$@" ;;
     *) unsupported "compose $command" ;;
@@ -397,24 +492,28 @@ buildx_build() {
   done
   echo "#1 [fake] building $tag"
   rm -f "$F/builder-stopped"
-  if [ -f "$F/build-drains-memory" ]; then
-    # Once: the build eats the NAS's memory (MemAvailable drops to the file's kB) until the
-    # updater's watchdog stops the builder or kills this client; then the memory comes back.
-    local saved
-    saved="$(cat "${MEMINFO:?}")"
-    printf 'MemAvailable: %s kB\n' "$(cat "$F/build-drains-memory")" > "$MEMINFO"
-    rm -f "$F/build-drains-memory"
-    trap 'printf "%s\n" "$saved" > "$MEMINFO"; exit 143' TERM
-    while [ "$tries" -lt 30 ]; do
+  if [ -f "$F/build-drains-memory" ] || [ -f "$F/build-waits" ]; then
+    # build-drains-memory (once): the build eats the NAS's memory (MemAvailable drops to the
+    # file's kB) until the updater's watchdog stops the builder or kills this client; then the
+    # memory comes back. build-waits: the build runs until the builder is stopped (10 s at most).
+    local saved="" max=100
+    if [ -f "$F/build-drains-memory" ]; then
+      saved="$(cat "${MEMINFO:?}")"
+      printf 'MemAvailable: %s kB\n' "$(cat "$F/build-drains-memory")" > "$MEMINFO"
+      rm -f "$F/build-drains-memory"
+      max=30
+    fi
+    trap 'if [ -n "$saved" ]; then printf "%s\n" "$saved" > "$MEMINFO"; fi; exit 143' TERM
+    while [ "$tries" -lt "$max" ]; do
       if [ -e "$F/builder-stopped" ]; then
-        printf '%s\n' "$saved" > "$MEMINFO"
+        if [ -n "$saved" ]; then printf '%s\n' "$saved" > "$MEMINFO"; fi
         echo "ERROR: failed to receive status: builder stopped"
         exit 1
       fi
       sleep 0.1
       tries=$((tries + 1))
     done
-    printf '%s\n' "$saved" > "$MEMINFO"
+    if [ -n "$saved" ]; then printf '%s\n' "$saved" > "$MEMINFO"; fi
     echo "fake docker: the builder was never stopped"
     exit 1
   fi
@@ -461,6 +560,7 @@ case "$command" in
     case "${1:-}" in
       inspect) [ -e "$F/volumes/$2" ] || { echo "Error response from daemon: get $2: no such volume" >&2; exit 1; } ;;
       create) fail_if volume-create; : > "$F/volumes/$2"; echo "$2" ;;
+      rm) [ -e "$F/volumes/$2" ] || { echo "Error: No such volume: $2" >&2; exit 1; }; rm -f "$F/volumes/$2"; echo "$2" ;;
       *) unsupported "volume $*" ;;
     esac
     ;;
