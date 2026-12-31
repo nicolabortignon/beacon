@@ -28,8 +28,9 @@ const ALLOWED_URLS = [
   // The page Lexical's production error messages point to; shown as text, not fetched.
   /^https:\/\/lexical\.dev\/docs\/error$/,
   // A scheme followed by nothing but one template placeholder names no host: code that adds a
-  // scheme to an address it was given (Lexical, and markdown-it and linkify-it from the content
-  // branch). A placeholder with a host or path around it is still reported.
+  // scheme to an address it was given (Lexical's link helpers; markdown-it's and linkify-it's
+  // normalisers, in @beacon/core's parser). A placeholder with a host or path around it is still
+  // reported.
   /^https?:\/\/\$\{[\w$.]+\}$/
 ];
 
