@@ -1,26 +1,58 @@
+import {ProgressCircle} from '@react-spectrum/s2';
+import {style} from '@react-spectrum/s2/style' with {type: 'macro'};
 import {type QueryClient, QueryClientProvider} from '@tanstack/react-query';
 import {
   createRootRouteWithContext,
   createRoute,
   createRouter,
+  lazyRouteComponent,
   redirect,
   type RouterHistory
 } from '@tanstack/react-router';
 import {AppRoot, AppShell} from './app/AppShell';
+import {profileQuery} from './lib/people';
 import {loadSession, safeReturnPath, setupStatusQuery, watchForSignOut} from './lib/session';
-import {AdminLayout, AdminPeoplePage} from './routes/admin-people';
 import {ComingSoon} from './routes/coming-soon';
 import {RouteError} from './routes/error';
-import {HomePage} from './routes/home';
-import {InvitePage} from './routes/invite';
 import {NotFoundPage} from './routes/not-found';
-import {PeoplePage} from './routes/people';
-import {PersonPage, profileQuery} from './routes/person';
-import {SettingsLayout} from './routes/settings';
-import {ProfileSettingsPage} from './routes/settings-profile';
-import {SecuritySettingsPage} from './routes/settings-security';
-import {SetupPage} from './routes/setup';
-import {SignInPage} from './routes/sign-in';
+
+/**
+ * Each page is its own chunk, loaded when it's first visited, so the first load carries only the
+ * app frame. The router waits for a page's chunk before showing it.
+ */
+const pages = {
+  home: lazyRouteComponent(() => import('./routes/home'), 'HomePage'),
+  people: lazyRouteComponent(() => import('./routes/people'), 'PeoplePage'),
+  person: lazyRouteComponent(() => import('./routes/person'), 'PersonPage'),
+  settings: lazyRouteComponent(() => import('./routes/settings'), 'SettingsLayout'),
+  profileSettings: lazyRouteComponent(
+    () => import('./routes/settings-profile'),
+    'ProfileSettingsPage'
+  ),
+  securitySettings: lazyRouteComponent(
+    () => import('./routes/settings-security'),
+    'SecuritySettingsPage'
+  ),
+  admin: lazyRouteComponent(() => import('./routes/admin-people'), 'AdminLayout'),
+  adminPeople: lazyRouteComponent(() => import('./routes/admin-people'), 'AdminPeoplePage'),
+  signIn: lazyRouteComponent(() => import('./routes/sign-in'), 'SignInPage'),
+  setup: lazyRouteComponent(() => import('./routes/setup'), 'SetupPage'),
+  invite: lazyRouteComponent(() => import('./routes/invite'), 'InvitePage')
+};
+
+/** Loads every page's chunk now, e.g. so tests don't wait for them. */
+export async function preloadPages(): Promise<void> {
+  await Promise.all(Object.values(pages).map(page => page.preload?.()));
+}
+
+/** Shown in place of a page whose chunk (or data) takes more than a second to arrive. */
+function PagePending() {
+  return (
+    <div className={style({display: 'flex', flexGrow: 1, justifyContent: 'center', padding: 32})}>
+      <ProgressCircle isIndeterminate aria-label="Loading page" />
+    </div>
+  );
+}
 
 interface RouterContext {
   queryClient: QueryClient;
@@ -56,7 +88,7 @@ const shellRoute = createRoute({
 const homeRoute = createRoute({
   getParentRoute: () => shellRoute,
   path: '/',
-  component: HomePage
+  component: pages.home
 });
 
 const groupsRoute = createRoute({
@@ -92,7 +124,7 @@ const peopleRoute = createRoute({
     const q = search.q == null ? '' : String(search.q).trim();
     return {q: q === '' ? undefined : q};
   },
-  component: PeoplePage
+  component: pages.people
 });
 
 const personRoute = createRoute({
@@ -101,13 +133,13 @@ const personRoute = createRoute({
   // Loaded before the page shows, so its heading (the focus target) is there on arrival. Errors
   // are left to the page, which explains them.
   loader: ({context: {queryClient}, params: {id}}) => queryClient.prefetchQuery(profileQuery(id)),
-  component: PersonPage
+  component: pages.person
 });
 
 const settingsRoute = createRoute({
   getParentRoute: () => shellRoute,
   path: 'settings',
-  component: SettingsLayout
+  component: pages.settings
 });
 
 const settingsIndexRoute = createRoute({
@@ -121,20 +153,20 @@ const settingsIndexRoute = createRoute({
 const profileSettingsRoute = createRoute({
   getParentRoute: () => settingsRoute,
   path: 'profile',
-  component: ProfileSettingsPage
+  component: pages.profileSettings
 });
 
 const securitySettingsRoute = createRoute({
   getParentRoute: () => settingsRoute,
   path: 'security',
-  component: SecuritySettingsPage
+  component: pages.securitySettings
 });
 
 /** Organisation admin, for owners and admins only. */
 const adminRoute = createRoute({
   getParentRoute: () => shellRoute,
   path: 'admin',
-  component: AdminLayout
+  component: pages.admin
 });
 
 const adminIndexRoute = createRoute({
@@ -148,7 +180,7 @@ const adminIndexRoute = createRoute({
 const adminPeopleRoute = createRoute({
   getParentRoute: () => adminRoute,
   path: 'people',
-  component: AdminPeoplePage
+  component: pages.adminPeople
 });
 
 /**
@@ -176,7 +208,7 @@ const signInRoute = createRoute({
       throw redirect({href: search.redirect ?? '/', replace: true});
     }
   },
-  component: SignInPage
+  component: pages.signIn
 });
 
 /** First-run setup, only while the instance has no organisation yet. */
@@ -187,7 +219,7 @@ const setupRoute = createRoute({
     const {needsSetup} = await queryClient.ensureQueryData(setupStatusQuery);
     if (!needsSetup) throw redirect({to: '/sign-in', replace: true});
   },
-  component: SetupPage
+  component: pages.setup
 });
 
 /** Invites are public; someone already signed in is asked to sign out before accepting. */
@@ -195,7 +227,7 @@ const inviteRoute = createRoute({
   getParentRoute: () => rootRoute,
   path: 'invite/$token',
   loader: ({context: {queryClient}}) => loadSession(queryClient).catch(() => null),
-  component: InvitePage
+  component: pages.invite
 });
 
 const routeTree = rootRoute.addChildren([
@@ -228,6 +260,7 @@ export function createAppRouter({
     // Routes don't inherit a parent's errorComponent, so the default covers the root and every
     // page.
     defaultErrorComponent: RouteError,
+    defaultPendingComponent: PagePending,
     Wrap: ({children}) => <QueryClientProvider client={queryClient}>{children}</QueryClientProvider>
   });
   // A session that expires or is revoked while the app is open: back to sign-in, then back here.
