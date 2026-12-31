@@ -48,8 +48,8 @@ export type FeedAction =
   | { readonly type: 'failed'; readonly requestId: number; readonly error: ApiError }
   /** A first page fetched in the background (on focus, every minute). */
   | { readonly type: 'checked'; readonly page: FeedPageData }
-  /** The person pressed "New posts". */
-  | { readonly type: 'show-pending' }
+  /** The person pressed "New posts". A new request ID, so a next page still loading is ignored. */
+  | { readonly type: 'show-pending'; readonly requestId: number }
   | { readonly type: 'post-created'; readonly post: Post }
   | { readonly type: 'post-updated'; readonly post: Post }
   | { readonly type: 'post-removed'; readonly postId: string }
@@ -101,7 +101,7 @@ export function feedReducer(state: FeedState, action: FeedAction): FeedState {
       // A first page that is loading, or failed, will be replaced anyway.
       if (!state.loaded) return state;
       if (state.items.length === 0 && state.pinned.length === 0) return { ...firstPage(state, action.page), status: state.status };
-      if (hasNewerPosts(state.items, action.page.items)) return { ...state, pending: action.page };
+      if (hasUnseenPosts(state.items, action.page.items)) return { ...state, pending: action.page };
       // Nothing new: take edits to the posts on screen, but never move them. With a pinned section,
       // pinning or unpinning moves a post, so that waits for the next refresh.
       const fresh = [...(action.page.pinned ?? []), ...action.page.items];
@@ -109,18 +109,22 @@ export function feedReducer(state: FeedState, action: FeedAction): FeedState {
       return { ...state, pinned: refreshInPlace(state.pinned, fresh, keepPinned), items: refreshInPlace(state.items, fresh, keepPinned) };
     }
     case 'show-pending':
-      return state.pending === null ? state : firstPage(state, state.pending);
+      if (state.pending === null) return state;
+      return { ...firstPage(state, state.pending), request: 'refresh', status: 'done', error: null, requestId: action.requestId };
+    // The person's own changes. A page held behind "New posts" would bring back what they just
+    // changed, so it goes; the next check finds the new posts again.
     case 'post-created': {
       if (state.items.some((post) => post.id === action.post.id)) return state;
-      return { ...state, items: [action.post, ...state.items] };
+      return { ...state, items: [action.post, ...state.items], pending: null };
     }
     case 'post-updated':
-      return applyUpdate(state, action.post);
+      return { ...applyUpdate(state, action.post), pending: null };
     case 'post-removed':
       return {
         ...state,
         pinned: state.pinned.filter((post) => post.id !== action.postId),
         items: state.items.filter((post) => post.id !== action.postId),
+        pending: null,
       };
     case 'group-left':
       return {
@@ -183,12 +187,16 @@ export function isNewer(a: string, b: string): boolean {
   return a.toLowerCase() > b.toLowerCase();
 }
 
-/** True when a fresh first page starts with posts newer than any on screen. */
-export function hasNewerPosts(current: readonly Post[], fresh: readonly Post[]): boolean {
-  const newest = current[0];
-  const freshNewest = fresh[0];
-  if (freshNewest === undefined) return false;
-  return newest === undefined || isNewer(freshNewest.id, newest.id);
+/**
+ * True when a fresh first page has posts the list is missing within the range it shows: new posts,
+ * including ones written just before the person's own post that was put at the top.
+ */
+export function hasUnseenPosts(current: readonly Post[], fresh: readonly Post[]): boolean {
+  if (fresh.length === 0) return false;
+  const oldest = current[current.length - 1];
+  if (oldest === undefined) return true;
+  const listed = new Set(current.map((post) => post.id));
+  return fresh.some((post) => !listed.has(post.id) && isNewer(post.id, oldest.id));
 }
 
 /**

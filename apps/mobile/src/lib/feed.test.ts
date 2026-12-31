@@ -4,7 +4,7 @@ import {
   canLoadMore,
   feedReducer,
   feedRows,
-  hasNewerPosts,
+  hasUnseenPosts,
   initialFeedState,
   isNewer,
   refreshInPlace,
@@ -185,7 +185,7 @@ describe('background checks', () => {
     expect(ids(checked.items)).toEqual([10, 9, 8, 7, 6]);
     expect(checked.pending).toBe(fresh);
 
-    const shown = feedReducer(checked, { type: 'show-pending' });
+    const shown = feedReducer(checked, { type: 'show-pending', requestId: 2 });
     expect(ids(shown.items)).toEqual([12, 11, 10]);
     expect(shown).toMatchObject({ pending: null, nextCursor: 'n2', seenPostId: pid(10) });
     expect(unreadDividerIndex(shown.items, shown.seenPostId)).toBe(2);
@@ -222,12 +222,45 @@ describe('background checks', () => {
     expect(feedReducer(loading, { type: 'checked', page: { items: [post(1)], nextCursor: null } })).toBe(loading);
   });
 
-  it('recognises newer posts by ID', () => {
+  it('recognises posts missing from the range on screen', () => {
     expect(isNewer(pid(2), pid(1))).toBe(true);
-    expect(hasNewerPosts([post(5)], [post(6), post(5)])).toBe(true);
-    expect(hasNewerPosts([post(5)], [post(5)])).toBe(false);
-    expect(hasNewerPosts([post(5)], [])).toBe(false);
-    expect(hasNewerPosts([], [post(1)])).toBe(true);
+    expect(hasUnseenPosts([post(5)], [post(6), post(5)])).toBe(true);
+    expect(hasUnseenPosts([post(5)], [post(5)])).toBe(false);
+    expect(hasUnseenPosts([post(5)], [])).toBe(false);
+    expect(hasUnseenPosts([], [post(1)])).toBe(true);
+  });
+
+  it('finds posts written just before the person’s own post that was put at the top', () => {
+    const own = feedReducer(homeLoaded(), { type: 'post-created', post: post(12) });
+    const checked = feedReducer(own, { type: 'checked', page: { items: [post(12), post(11), post(10), post(9)], nextCursor: 'n2', seenPostId: pid(10) } });
+    expect(checked.pending).not.toBeNull();
+  });
+
+  it('ignores a next page still loading when "New posts" replaces the list', () => {
+    const checked = run(
+      [
+        { type: 'checked', page: { items: [post(12), post(11), post(10)], nextCursor: 'n2', seenPostId: pid(10) } },
+        { type: 'start', request: 'load-more', requestId: 2 },
+        { type: 'show-pending', requestId: 3 },
+        { type: 'page', requestId: 2, page: { items: [post(5), post(4)], nextCursor: 'c3' } },
+      ],
+      homeLoaded(),
+    );
+    expect(ids(checked.items)).toEqual([12, 11, 10]);
+    expect(checked).toMatchObject({ nextCursor: 'n2', status: 'done' });
+    expect(canLoadMore(checked)).toBe(true);
+  });
+
+  it('drops posts held behind "New posts" when the person changes a post, so nothing stale comes back', () => {
+    const fresh = { items: [post(12), post(11), post(10)], nextCursor: 'n2' };
+    for (const action of [
+      { type: 'post-removed', postId: pid(11) },
+      { type: 'post-updated', post: post(10, { body: 'Edited' }) },
+      { type: 'post-created', post: post(13) },
+    ] as const) {
+      const state = run([{ type: 'checked', page: fresh }, action], homeLoaded());
+      expect(state.pending).toBeNull();
+    }
   });
 
   it('keeps the same list when nothing changed', () => {

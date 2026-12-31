@@ -153,7 +153,11 @@ export function useFeed({ scope, load, pinnedSection = false, markSeen, enabled 
       else run(current.loaded ? 'refresh' : 'initial', null);
     }, [run]),
     reload: useCallback(() => run(latest.current.loaded ? 'refresh' : 'initial', null), [run]),
-    showPending: useCallback(() => dispatch({ type: 'show-pending' }), []),
+    showPending: useCallback(() => {
+      // A next page still loading belongs to the old list.
+      inFlight.current?.abort();
+      dispatch({ type: 'show-pending', requestId: ++requestCount.current });
+    }, []),
     postsShown,
   };
 }
