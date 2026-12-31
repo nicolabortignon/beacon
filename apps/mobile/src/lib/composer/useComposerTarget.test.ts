@@ -6,10 +6,10 @@ import type { Group, GroupSummary, Post } from '@beacon/core';
 import { act, cleanup, renderHook } from '@testing-library/react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import type { ApiClient, ApiResult } from '../api';
-import { getGroup, getPost, listMyGroups } from '../groupsApi';
+import { getGroup, getPost, listGroupsToPostIn, type GroupsToPostIn } from '../groupsApi';
 import { useComposerTarget } from './useComposerTarget';
 
-vi.mock('../groupsApi', () => ({ getGroup: vi.fn(), getPost: vi.fn(), listMyGroups: vi.fn() }));
+vi.mock('../groupsApi', () => ({ getGroup: vi.fn(), getPost: vi.fn(), listGroupsToPostIn: vi.fn() }));
 
 const api = {} as ApiClient;
 
@@ -32,6 +32,7 @@ const group = (id: string, canPost = true): Group => ({
   memberCount: 3,
   lastPostAt: null,
   viewerRole: 'member',
+  viewerCanPost: canPost,
   description: '',
   createdAt: '',
   viewer: {
@@ -54,8 +55,8 @@ afterEach(() => {
 
 describe('useComposerTarget', () => {
   it('ends on the group picked last, whichever answer arrives first', async () => {
-    const mine = deferred<ApiResult<{ items: GroupSummary[]; nextCursor: null }>>();
-    vi.mocked(listMyGroups).mockReturnValue(mine.promise);
+    const mine = deferred<ApiResult<GroupsToPostIn>>();
+    vi.mocked(listGroupsToPostIn).mockReturnValue(mine.promise);
     const answers = new Map<string, ReturnType<typeof deferred<ApiResult<Group>>>>();
     vi.mocked(getGroup).mockImplementation((_api, id) => {
       const answer = deferred<ApiResult<Group>>();
@@ -64,7 +65,8 @@ describe('useComposerTarget', () => {
     });
     const { result } = renderHook(() => useComposerTarget({ api, postId: null, groupId: null, onPostLoaded: () => undefined }));
     expect(result.current.target).toEqual({ kind: 'choose' });
-    await mine.answer({ ok: true, data: { items: [group('a'), group('b')], nextCursor: null } });
+    // A server that doesn't say where the person may post: each pick asks for the group.
+    await mine.answer({ ok: true, data: { items: [group('a'), group('b')], canPostKnown: false } });
 
     act(() => {
       result.current.chooseGroup('a');
@@ -75,6 +77,33 @@ describe('useComposerTarget', () => {
     await answers.get('b')!.answer({ ok: true, data: group('b') });
     await answers.get('a')!.answer({ ok: true, data: group('a') });
 
+    expect(result.current.target).toMatchObject({ kind: 'ready', group: { id: 'b' }, allowed: true });
+  });
+
+  it('lists only groups the person can post in, and picks one without asking again, when the server says', async () => {
+    const archived: GroupSummary = { ...group('c'), archivedAt: '2026-12-31T00:00:00Z' };
+    vi.mocked(listGroupsToPostIn).mockResolvedValue({ ok: true, data: { items: [group('a'), group('b', false), archived], canPostKnown: true } });
+    const { result } = renderHook(() => useComposerTarget({ api, postId: null, groupId: null, onPostLoaded: () => undefined }));
+    await act(async () => undefined);
+    expect(result.current.myGroups?.map((listed) => listed.id)).toEqual(['a']);
+    act(() => {
+      result.current.chooseGroup('a');
+    });
+    expect(result.current.target).toEqual({ kind: 'ready', group: { id: 'a', name: 'Group a', privacy: 'open' }, allowed: true, notAllowed: null });
+    expect(getGroup).not.toHaveBeenCalled();
+  });
+
+  it('keeps every unarchived group, and asks about the one picked, when the server doesn’t say', async () => {
+    const archived: GroupSummary = { ...group('c'), archivedAt: '2026-12-31T00:00:00Z' };
+    vi.mocked(listGroupsToPostIn).mockResolvedValue({ ok: true, data: { items: [group('a'), group('b', false), archived], canPostKnown: false } });
+    vi.mocked(getGroup).mockResolvedValue({ ok: true, data: group('b') });
+    const { result } = renderHook(() => useComposerTarget({ api, postId: null, groupId: null, onPostLoaded: () => undefined }));
+    await act(async () => undefined);
+    expect(result.current.myGroups?.map((listed) => listed.id)).toEqual(['a', 'b']);
+    await act(async () => {
+      result.current.chooseGroup('b');
+    });
+    expect(getGroup).toHaveBeenCalledTimes(1);
     expect(result.current.target).toMatchObject({ kind: 'ready', group: { id: 'b' }, allowed: true });
   });
 

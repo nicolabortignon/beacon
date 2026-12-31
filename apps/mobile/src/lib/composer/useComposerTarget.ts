@@ -6,7 +6,7 @@ import type { GroupRef, GroupSummary, Post } from '@beacon/core';
 import { useCallback, useEffect, useRef, useState } from 'react';
 import type { ApiClient, ApiError } from '../api';
 import { postingBlockedReason } from '../groups';
-import { getGroup, getPost, listMyGroups } from '../groupsApi';
+import { getGroup, getPost, listGroupsToPostIn } from '../groupsApi';
 
 export type ComposerTarget =
   | { readonly kind: 'loading' }
@@ -27,7 +27,10 @@ export interface ComposerTargetOptions {
 
 export interface ComposerTargetState {
   readonly target: ComposerTarget;
-  /** The groups to pick from (archived ones take no posts); null while loading or without a picker. */
+  /**
+   * The groups to pick from, null while loading or without a picker: those the person can post in
+   * (`viewerCanPost`), or, from a server that doesn't say, every group that isn't archived.
+   */
   readonly myGroups: readonly GroupSummary[] | null;
   /** Loads everything again, e.g. "Try again". */
   readonly start: () => void;
@@ -37,6 +40,8 @@ export interface ComposerTargetState {
 export function useComposerTarget({ api, postId, groupId, onPostLoaded }: ComposerTargetOptions): ComposerTargetState {
   const [target, setTarget] = useState<ComposerTarget>(() => (postId === null && groupId === null ? { kind: 'choose' } : { kind: 'loading' }));
   const [myGroups, setMyGroups] = useState<readonly GroupSummary[] | null>(null);
+  // Picks from a list that said where the person may post need no request of their own.
+  const postable = useRef<ReadonlyMap<string, GroupSummary>>(new Map());
   const loading = useRef<AbortController | null>(null);
   const listing = useRef<AbortController | null>(null);
   const postLoaded = useRef(onPostLoaded);
@@ -55,6 +60,12 @@ export function useComposerTarget({ api, postId, groupId, onPostLoaded }: Compos
 
   const chooseGroup = useCallback(
     async (id: string) => {
+      const listed = postable.current.get(id);
+      if (listed !== undefined) {
+        loading.current?.abort();
+        setTarget({ kind: 'ready', group: { id: listed.id, name: listed.name, privacy: listed.privacy }, allowed: true, notAllowed: null });
+        return;
+      }
       const signal = begin();
       const result = await getGroup(api, id, signal);
       if (signal.aborted) return;
@@ -93,10 +104,17 @@ export function useComposerTarget({ api, postId, groupId, onPostLoaded }: Compos
     listing.current?.abort();
     const controller = new AbortController();
     listing.current = controller;
-    const result = await listMyGroups(api, controller.signal);
+    const result = await listGroupsToPostIn(api, controller.signal);
     if (controller.signal.aborted) return;
-    if (result.ok) setMyGroups(result.data.items.filter((group) => group.archivedAt === null));
-    else setTarget({ kind: 'error', error: result.error });
+    if (!result.ok) {
+      setTarget({ kind: 'error', error: result.error });
+      return;
+    }
+    const { items, canPostKnown } = result.data;
+    // Archived groups take no posts. Without viewerCanPost, each pick asks the server instead.
+    const groups = items.filter((group) => group.archivedAt === null && (!canPostKnown || group.viewerCanPost));
+    postable.current = new Map(canPostKnown ? groups.map((group) => [group.id, group]) : []);
+    setMyGroups(groups);
   }, [api]);
 
   const start = useCallback(() => {

@@ -12,6 +12,7 @@ const group: Group = {
   memberCount: 3,
   lastPostAt: null,
   viewerRole: 'admin',
+  viewerCanPost: true,
   description: 'Pixels',
   createdAt: '',
   viewer: {

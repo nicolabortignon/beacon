@@ -60,6 +60,26 @@ export function listMyGroups(api: ApiClient, signal?: AbortSignal): Promise<ApiR
   return api.request('GET', '/groups', { query: { scope: 'mine' }, signal, parse: pageOf(parseGroupSummary) });
 }
 
+export interface GroupsToPostIn {
+  readonly items: readonly GroupSummary[];
+  /** False when the server didn't send `viewerCanPost` with every group (older servers don't). */
+  readonly canPostKnown: boolean;
+}
+
+/** `GET /groups?scope=mine` for the composer's group picker, which needs to know whether `viewerCanPost` can be trusted. */
+export function listGroupsToPostIn(api: ApiClient, signal?: AbortSignal): Promise<ApiResult<GroupsToPostIn>> {
+  return api.request('GET', '/groups', {
+    query: { scope: 'mine' },
+    signal,
+    parse: (data) => {
+      const page = pageOf(parseGroupSummary)(data);
+      if (page === undefined || !isRecord(data) || !Array.isArray(data.items)) return undefined;
+      const canPostKnown = data.items.every((item) => isRecord(item) && typeof item.viewerCanPost === 'boolean');
+      return { items: page.items, canPostKnown };
+    },
+  });
+}
+
 /** `GET /groups?scope=discover`: open and closed groups the person isn't in, by name. */
 export function discoverGroups(api: ApiClient, query: SearchPageQuery, signal?: AbortSignal): Promise<ApiResult<Page<GroupSummary>>> {
   return api.request('GET', '/groups', {
@@ -296,6 +316,8 @@ export function parseGroupSummary(data: unknown): GroupSummary | undefined {
     memberCount: count(data.memberCount),
     lastPostAt,
     viewerRole: data.viewerRole === null || data.viewerRole === undefined ? null : parseRole(data.viewerRole),
+    // Only `true` counts. A server that doesn't send it yet: see listGroupsToPostIn and parseGroup.
+    viewerCanPost: data.viewerCanPost === true,
   };
 }
 
@@ -319,11 +341,14 @@ export function parseGroup(data: unknown): Group | undefined {
   const summary = parseGroupSummary(data);
   if (summary === undefined || !isRecord(data)) return undefined;
   if (data.description !== undefined && data.description !== null && typeof data.description !== 'string') return undefined;
+  const viewer = parseGroupViewer(data.viewer);
   return {
     ...summary,
+    // The same answer as viewer.canPost, which a server without viewerCanPost still sends.
+    viewerCanPost: typeof data.viewerCanPost === 'boolean' ? summary.viewerCanPost : viewer.canPost,
     description: typeof data.description === 'string' ? data.description : '',
     createdAt: typeof data.createdAt === 'string' ? data.createdAt : '',
-    viewer: parseGroupViewer(data.viewer),
+    viewer,
   };
 }
 

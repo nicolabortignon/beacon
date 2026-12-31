@@ -21,6 +21,7 @@ import {
   listHashtagPosts,
   listJoinRequests,
   listMembers,
+  listGroupsToPostIn,
   listMyGroups,
   markFeedSeen,
   parseGroup,
@@ -46,6 +47,7 @@ const group: Group = {
   memberCount: 12,
   lastPostAt: '2026-12-31T09:00:00Z',
   viewerRole: 'admin',
+  viewerCanPost: true,
   description: 'Pixels and plans',
   createdAt: '2026-12-01T09:00:00Z',
   viewer: {
@@ -187,6 +189,25 @@ describe('parsing', () => {
     });
     expect(parseGroup({ ...group, viewer: undefined })?.viewer.canPost).toBe(false);
     expect(parsePost({ ...post('p-1'), viewer: null })?.viewer).toEqual({ canEdit: false, canDelete: false, canPin: false });
+  });
+
+  it('reads viewerCanPost, which a group without it takes from viewer.canPost', () => {
+    const { viewerCanPost: _left, ...older } = group;
+    expect(parseGroup(older)?.viewerCanPost).toBe(true);
+    expect(parseGroup({ ...older, viewer: { ...group.viewer, canPost: false } })?.viewerCanPost).toBe(false);
+    expect(parseGroup({ ...group, viewerCanPost: 'yes', viewer: { ...group.viewer, canPost: false } })?.viewerCanPost).toBe(false);
+    expect(parseGroup({ ...group, viewerCanPost: false })?.viewerCanPost).toBe(false);
+  });
+
+  it('says whether the person’s groups came with viewerCanPost, so the composer knows whether to ask', async () => {
+    const { viewerCanPost: _left, viewer: _viewer, description: _description, createdAt: _createdAt, ...summary } = group;
+    const told = answering(200, { items: [{ ...summary, viewerCanPost: true }, { ...summary, id: 'g-2', viewerCanPost: false }], nextCursor: null });
+    const toldResult = await listGroupsToPostIn(told.api);
+    expect(toldResult.ok && toldResult.data).toMatchObject({ canPostKnown: true, items: [{ viewerCanPost: true }, { viewerCanPost: false }] });
+    const silent = answering(200, { items: [summary], nextCursor: null });
+    const silentResult = await listGroupsToPostIn(silent.api);
+    expect(silentResult.ok && silentResult.data).toMatchObject({ canPostKnown: false, items: [{ viewerCanPost: false }] });
+    expect(sent(silent.fetch)).toMatchObject({ method: 'GET', url: '/groups?scope=mine' });
   });
 
   it('reads values from a newer server as the most restrictive ones', () => {

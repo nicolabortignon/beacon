@@ -39,6 +39,7 @@ const group = (viewer: Partial<GroupViewer> = {}, overrides: Partial<Group> = {}
   memberCount: 3,
   lastPostAt: null,
   viewerRole: null,
+  viewerCanPost: viewer.canPost === true,
   description: '',
   createdAt: '',
   viewer: { ...NO_FLAGS, ...viewer },
