@@ -257,10 +257,15 @@ function movePinned(data: FeedData, post: Post): FeedData {
       index === 0 ? {...page, pinned: [post, ...(page.pinned ?? [])]} : page
     );
   }
-  // Back among the other posts, in its place by ID, if that place has been loaded.
-  const lastIndex = without.pages.length - 1;
+  // Back among the other posts.
+  return placeById(without, post);
+}
+
+/** Lists `post` in its place by ID (feeds are newest first), if that place has been loaded. */
+function placeById(data: FeedData, post: Post): FeedData {
+  const lastIndex = data.pages.length - 1;
   let placed = false;
-  return mapPages(without, (page, index) => {
+  return mapPages(data, (page, index) => {
     if (placed) return page;
     const at = page.items.findIndex(item => isNewer(post.id, item.id));
     if (at >= 0) {
@@ -317,8 +322,9 @@ export function wasAddedHere(post: Pick<Post, 'id'>): boolean {
 }
 
 /**
- * Shows a post the reader just published at the top of the home feed and its group's feed
- * (whichever are cached), unless a refetch already brought it in.
+ * Shows a post the reader just published in the home feed and its group's feed (whichever are
+ * cached), in its place by ID: at the top, unless a later one was published first. Not if a
+ * refetch already brought it in.
  */
 export function showNewPost(queryClient: QueryClient, post: Post): void {
   addedHere.add(post.id);
@@ -326,9 +332,7 @@ export function showNewPost(queryClient: QueryClient, post: Post): void {
   updateFeeds(queryClient, (data, key) => {
     const isListed = data.pages.some(page => page.items.some(item => item.id === post.id));
     if (isListed || !(key[1] === 'home' || isGroupFeedOf(key, post.group.id))) return data;
-    return mapPages(data, (page, index) =>
-      index === 0 ? {...page, items: [post, ...page.items]} : page
-    );
+    return placeById(data, post);
   });
 }
 

@@ -201,6 +201,19 @@ describe('showNewPost', () => {
     expect(wasAddedHere(postFixture(1))).toBe(false);
   });
 
+  it('puts it in its place by ID when answers arrive out of order', () => {
+    const queryClient = setUp();
+    const earlier = postFixture(2, {group: groupRefOf(design)});
+    const later = postFixture(3, {group: groupRefOf(design)});
+
+    showNewPost(queryClient, later);
+    showNewPost(queryClient, earlier);
+
+    for (const key of [feedKey({kind: 'home'}), feedKey({kind: 'group', groupId: design.id})]) {
+      expect(firstItems(queryClient, key)).toEqual([later.id, earlier.id, postFixture(1).id]);
+    }
+  });
+
   it('never lists it twice when a refetch already brought it in', () => {
     const queryClient = setUp();
     const post = postFixture(1);
