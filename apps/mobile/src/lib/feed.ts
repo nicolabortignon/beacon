@@ -107,17 +107,19 @@ export function feedReducer(state: FeedState, action: FeedAction): FeedState {
       // A first page that is loading, or failed, will be replaced anyway.
       if (!state.loaded) return state;
       if (state.items.length === 0 && state.pinned.length === 0) return { ...firstPage(state, action.page), status: state.status };
-      if (hasUnseenPosts(state.items, action.page.items)) return { ...state, pending: action.page };
+      // Posts the page should list but doesn't have been deleted, or can no longer be read.
+      const current = withoutPosts(state, missingFrom(action.page, state.newestFetchedId));
+      if (hasUnseenPosts(current.items, action.page.items)) return { ...current, pending: action.page };
       // Nothing new: take edits to the posts on screen, but never move them. With a pinned section,
       // pinning or unpinning moves a post, so that waits for the next refresh. Nothing is missing
       // above the page's newest post (often the person's own), so the marker may reach it.
       const fresh = [...(action.page.pinned ?? []), ...action.page.items];
-      const keepPinned = state.pinnedSection;
+      const keepPinned = current.pinnedSection;
       return {
-        ...state,
-        pinned: refreshInPlace(state.pinned, fresh, keepPinned),
-        items: refreshInPlace(state.items, fresh, keepPinned),
-        newestFetchedId: action.page.items[0]?.id ?? state.newestFetchedId,
+        ...current,
+        pinned: refreshInPlace(current.pinned, fresh, keepPinned),
+        items: refreshInPlace(current.items, fresh, keepPinned),
+        newestFetchedId: action.page.items[0]?.id ?? current.newestFetchedId,
       };
     }
     case 'show-pending':
@@ -157,6 +159,7 @@ function firstPage(state: FeedState, page: FeedPageData): FeedState {
 
 /** The feed without some posts. The newest fetched post, if it goes, hands over to the next older one. */
 function withoutPosts(state: FeedState, leaves: (post: Post) => boolean): FeedState {
+  if (!state.items.some(leaves) && !state.pinned.some(leaves)) return state;
   const items = state.items.filter((post) => !leaves(post));
   const newest = state.newestFetchedId;
   return {
@@ -188,6 +191,23 @@ function applyUpdate(state: FeedState, post: Post): FeedState {
   const index = state.items.findIndex((existing) => isNewer(post.id, existing.id));
   const items = index === -1 ? [...state.items, post] : [...state.items.slice(0, index), post, ...state.items.slice(index)];
   return { ...state, pinned, items };
+}
+
+/**
+ * Posts a fresh first page would list but doesn't: those from its newest post down to its oldest,
+ * or down to the end when it's the last page. A post that moved between pinned and the rest is
+ * still listed. The person's own posts since the server last listed the feed are left alone, since
+ * a page fetched before them can't have them.
+ */
+export function missingFrom(page: FeedPageData, newestFetchedId: string | null): (post: Post) => boolean {
+  const listed = new Set([...(page.pinned ?? []), ...page.items].map((post) => post.id));
+  const oldest = page.items[page.items.length - 1];
+  return (post) => {
+    if (listed.has(post.id)) return false;
+    if (newestFetchedId !== null && isNewer(post.id, newestFetchedId)) return false;
+    if (page.nextCursor === null) return true;
+    return oldest !== undefined && !isNewer(oldest.id, post.id);
+  };
 }
 
 /** True when the list can ask for its next page. */

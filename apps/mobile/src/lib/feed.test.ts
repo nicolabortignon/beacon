@@ -300,6 +300,50 @@ describe('background checks', () => {
   });
 });
 
+describe('posts a check no longer finds', () => {
+  it('leave the feed when they fall within the range the page covers', () => {
+    const checked = feedReducer(homeLoaded(), { type: 'checked', page: { items: [post(10), post(8), post(7)], nextCursor: 'c2' } });
+    expect(ids(checked.items)).toEqual([10, 8, 7, 6]);
+  });
+
+  it('leave the feed below the page as well when the page is the whole feed', () => {
+    const checked = feedReducer(homeLoaded(), { type: 'checked', page: { items: [post(10), post(8)], nextCursor: null } });
+    expect(ids(checked.items)).toEqual([10, 8]);
+  });
+
+  it('leave the feed while newer posts wait behind "New posts"', () => {
+    const checked = feedReducer(homeLoaded(), { type: 'checked', page: { items: [post(11), post(10), post(8), post(7)], nextCursor: 'c2' } });
+    expect(ids(checked.items)).toEqual([10, 8, 7, 6]);
+    expect(checked.pending).not.toBeNull();
+  });
+
+  it('stay when they are the person’s own posts since the server last listed the feed', () => {
+    const posted = feedReducer(homeLoaded(), { type: 'post-created', post: post(12) });
+    const checked = feedReducer(posted, { type: 'checked', page: { items: [post(10), post(9), post(8)], nextCursor: 'c2' } });
+    expect(ids(checked.items)).toEqual([12, 10, 9, 8, 7, 6]);
+  });
+
+  it('leave the pinned section when deleted; a post unpinned elsewhere waits for a refresh', () => {
+    const deleted = feedReducer(groupLoaded(), {
+      type: 'checked',
+      page: { pinned: [], items: [post(9), post(8), post(7), post(6), post(5), post(4)], nextCursor: null },
+    });
+    expect(ids(deleted.pinned)).toEqual([]);
+    expect(ids(deleted.items)).toEqual([9, 8, 7, 6, 5]);
+    const unpinned = feedReducer(groupLoaded(), {
+      type: 'checked',
+      page: { pinned: [], items: [post(9), post(8), post(7), post(6), post(5), post(3)], nextCursor: null },
+    });
+    expect(ids(unpinned.pinned)).toEqual([3]);
+  });
+
+  it('hand the seen marker over to the next older post', () => {
+    const checked = feedReducer(homeLoaded(), { type: 'checked', page: { items: [post(9), post(8), post(7)], nextCursor: 'c2' } });
+    expect(ids(checked.items)).toEqual([9, 8, 7, 6]);
+    expect(checked.newestFetchedId).toBe(pid(9));
+  });
+});
+
 describe("the person's own changes", () => {
   it('puts a new post at the top, once', () => {
     const created = feedReducer(homeLoaded(), { type: 'post-created', post: post(11) });
