@@ -157,7 +157,7 @@ export function PeoplePage() {
           <Heading>More people couldn’t be loaded</Heading>
           <Content>
             {errorMessage(directory.error)}{' '}
-            <Button variant="secondary" size="S" onPress={loadMore}>
+            <Button variant="secondary" onPress={loadMore}>
               Try again
             </Button>
           </Content>

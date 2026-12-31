@@ -11,13 +11,13 @@ import {
 import {style} from '@react-spectrum/s2/style' with {type: 'macro'};
 import {useMutation, useQueryClient} from '@tanstack/react-query';
 import {useRouter} from '@tanstack/react-router';
-import {type FormEvent, useEffect, useRef, useState} from 'react';
+import {type FormEvent, useEffect, useId, useRef, useState} from 'react';
 import {AuthLayout} from '../app/AuthLayout';
 import {focusFirstInvalid} from '../app/focusFirstInvalid';
 import {accountsApi} from '../lib/accounts';
 import {errorMessage} from '../lib/errors';
 import {problemOf} from '../lib/http';
-import {sessionQueryKey, setupQueryKey} from '../lib/session';
+import {clearAccountData, setupQueryKey} from '../lib/session';
 import {toast} from '../lib/toast';
 import {
   emailError,
@@ -101,6 +101,8 @@ export function SetupPage() {
   // After each step change or server error: focus the first field with a problem, or else the
   // step's heading, so screen readers announce where the person is.
   const headingRef = useRef<HTMLHeadingElement>(null);
+  const counterId = useId();
+  const titleId = useId();
   const fields = useRef<HTMLDivElement>(null);
   const [focusRequest, setFocusRequest] = useState(0);
   useEffect(() => {
@@ -119,7 +121,7 @@ export function SetupPage() {
         needsSetup: false,
         orgName: request.orgName
       });
-      queryClient.removeQueries({queryKey: sessionQueryKey});
+      clearAccountData(queryClient);
       await router.navigate({to: '/', replace: true});
       toast('positive', `${request.orgName} is ready. Invite your colleagues from Admin.`);
     },
@@ -206,9 +208,16 @@ export function SetupPage() {
   return (
     <AuthLayout title="Set up Beacon" heading="Set up Beacon" isWide>
       <div>
-        <p className={stepCounter}>{`Step ${step + 1} of ${STEPS.length}`}</p>
-        <h2 ref={headingRef} tabIndex={-1} className={stepHeading}>
-          {current.heading}
+        {/* The heading's name includes the counter, so it's hidden here to be read only once. */}
+        <p id={counterId} aria-hidden="true" className={stepCounter}>
+          {`Step ${step + 1} of ${STEPS.length}`}
+        </p>
+        <h2
+          ref={headingRef}
+          tabIndex={-1}
+          aria-labelledby={`${counterId} ${titleId}`}
+          className={stepHeading}>
+          <span id={titleId}>{current.heading}</span>
         </h2>
         <p className={stepDescription}>{current.description}</p>
       </div>

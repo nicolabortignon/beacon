@@ -34,8 +34,11 @@ export async function loadSession(queryClient: QueryClient): Promise<SessionResp
   }
 }
 
-/** Queries that don't belong to the signed-in person, so they survive signing out. */
-const SHARED_QUERIES: ReadonlySet<unknown> = new Set(['health', 'setup']);
+/**
+ * Queries that don't belong to the signed-in person, so they survive signing in and out: the
+ * server's identity, its setup status and (public) invite previews.
+ */
+const SHARED_QUERIES: ReadonlySet<unknown> = new Set(['health', 'setup', 'invite']);
 
 /** Forgets the session and everything that was loaded on the signed-in person's behalf. */
 export function clearAccountData(queryClient: QueryClient): void {
@@ -94,5 +97,8 @@ export function safeReturnPath(value: unknown): string | undefined {
     return undefined;
   }
   if (url.origin !== window.location.origin || url.pathname === '/sign-in') return undefined;
+  // Dot segments can normalise to a protocol-relative path ("/.//evil.example" → "//evil.example"),
+  // which would name another host wherever it's used as an address.
+  if (url.pathname.startsWith('//')) return undefined;
   return `${url.pathname}${url.search}${url.hash}`;
 }

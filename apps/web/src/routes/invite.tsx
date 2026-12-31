@@ -1,24 +1,25 @@
-import type {AcceptInviteRequest, InvitePreview} from '@beacon/core';
+import type {AcceptInviteRequest, InvitePreview, SessionResponse} from '@beacon/core';
 import {
   Button,
   ButtonGroup,
   Content,
   Form,
   InlineAlert,
+  Link,
   LinkButton,
   ProgressCircle,
   TextField
 } from '@react-spectrum/s2';
 import {style} from '@react-spectrum/s2/style' with {type: 'macro'};
 import {useMutation, useQuery, useQueryClient} from '@tanstack/react-query';
-import {useParams, useRouter} from '@tanstack/react-router';
+import {useLoaderData, useParams, useRouter} from '@tanstack/react-router';
 import {type FormEvent, useEffect, useRef, useState} from 'react';
 import {AuthLayout} from '../app/AuthLayout';
 import {focusFirstInvalid} from '../app/focusFirstInvalid';
 import {accountsApi} from '../lib/accounts';
 import {errorMessage} from '../lib/errors';
-import {problemOf} from '../lib/http';
-import {sessionQueryKey} from '../lib/session';
+import {isUnauthorized, problemOf} from '../lib/http';
+import {clearAccountData} from '../lib/session';
 import {toast} from '../lib/toast';
 import {newPasswordError, PASSWORD_RULES, required, WEAK_PASSWORD_MESSAGE} from '../lib/validation';
 
@@ -44,6 +45,10 @@ export function InvitePage() {
     staleTime: Infinity
   });
   const [unusable, setUnusable] = useState<Unusable | undefined>();
+  // Who was signed in when the page opened. Accepting would silently switch accounts, so they
+  // sign out first.
+  const signedIn = useLoaderData({from: '/invite/$token'});
+  const [hasSignedOut, setHasSignedOut] = useState(false);
 
   const reason = unusable ?? unusableReason(preview.error);
   if (reason === 'expired') {
@@ -90,7 +95,71 @@ export function InvitePage() {
       </AuthLayout>
     );
   }
+  if (signedIn && !hasSignedOut) {
+    return (
+      <SignOutFirst
+        session={signedIn}
+        invite={preview.data}
+        onSignedOut={() => setHasSignedOut(true)}
+      />
+    );
+  }
   return <AcceptInvite token={token} invite={preview.data} onUnusable={setUnusable} />;
+}
+
+function SignOutFirst({
+  session: {user},
+  invite,
+  onSignedOut
+}: {
+  session: SessionResponse;
+  invite: InvitePreview;
+  onSignedOut: () => void;
+}) {
+  const queryClient = useQueryClient();
+  const [failure, setFailure] = useState<{id: number; message: string} | null>(null);
+  const signOut = useMutation({
+    mutationFn: accountsApi.logout,
+    onSuccess: () => {
+      clearAccountData(queryClient);
+      onSignedOut();
+    },
+    onError: error => {
+      if (isUnauthorized(error)) {
+        // That session had already ended.
+        clearAccountData(queryClient);
+        onSignedOut();
+        return;
+      }
+      setFailure(previous => ({
+        id: (previous?.id ?? 0) + 1,
+        message: `You couldn’t be signed out. ${errorMessage(error)}`
+      }));
+    }
+  });
+  return (
+    <AuthLayout
+      title={`Join ${invite.orgName}`}
+      heading={`Join ${invite.orgName}`}
+      intro={
+        `You’re signed in as ${user.displayName} (${user.email}). To accept this invite for ` +
+        `${invite.email}, sign out first.`
+      }>
+      {failure && (
+        <InlineAlert key={failure.id} variant="negative" autoFocus>
+          <Content>{failure.message}</Content>
+        </InlineAlert>
+      )}
+      <ButtonGroup>
+        <Button variant="accent" onPress={() => signOut.mutate()} isPending={signOut.isPending}>
+          Sign out and continue
+        </Button>
+        <LinkButton href="/" variant="secondary">
+          Go to Beacon
+        </LinkButton>
+      </ButtonGroup>
+    </AuthLayout>
+  );
 }
 
 function UnusableInvite({heading, intro}: {heading: string; intro: string}) {
@@ -119,7 +188,11 @@ function AcceptInvite({
   const [displayName, setDisplayName] = useState('');
   const [password, setPassword] = useState('');
   const [fieldErrors, setFieldErrors] = useState<Record<string, string>>({});
-  const [failure, setFailure] = useState<{id: number; message: string} | null>(null);
+  const [failure, setFailure] = useState<{
+    id: number;
+    message: string;
+    offerSignIn?: boolean;
+  } | null>(null);
 
   // Server errors on fields: focus the first one, so its message is read out.
   const fields = useRef<HTMLDivElement>(null);
@@ -130,7 +203,7 @@ function AcceptInvite({
   const accept = useMutation({
     mutationFn: (request: AcceptInviteRequest) => accountsApi.acceptInvite(token, request),
     onSuccess: async () => {
-      queryClient.removeQueries({queryKey: sessionQueryKey});
+      clearAccountData(queryClient);
       await router.navigate({to: '/', replace: true});
       toast('positive', `Welcome to ${invite.orgName}.`);
     },
@@ -141,10 +214,20 @@ function AcceptInvite({
         return;
       }
       const problem = problemOf(error);
-      if (problem?.code === 'weak_password') {
-        setFieldErrors({password: WEAK_PASSWORD_MESSAGE});
-      } else if (problem?.code === 'validation_failed') {
-        setFieldErrors(problem.fieldErrors);
+      const errors =
+        problem?.code === 'weak_password'
+          ? {password: WEAK_PASSWORD_MESSAGE}
+          : problem?.code === 'validation_failed'
+            ? problem.fieldErrorsIn(['displayName', 'password'])
+            : {};
+      if (Object.keys(errors).length > 0) {
+        setFieldErrors(errors);
+      } else if (problem?.code === 'email_taken') {
+        setFailure(previous => ({
+          id: (previous?.id ?? 0) + 1,
+          message: `There’s already an account for ${invite.email}. Sign in with it instead.`,
+          offerSignIn: true
+        }));
       } else {
         setFailure(previous => ({id: (previous?.id ?? 0) + 1, message: errorMessage(error)}));
       }
@@ -167,7 +250,15 @@ function AcceptInvite({
       }>
       {failure && (
         <InlineAlert key={failure.id} variant="negative" autoFocus>
-          <Content>{failure.message}</Content>
+          <Content>
+            {failure.message}
+            {failure.offerSignIn && (
+              <>
+                {' '}
+                <Link href="/sign-in">Go to sign in</Link>
+              </>
+            )}
+          </Content>
         </InlineAlert>
       )}
       <div ref={fields}>

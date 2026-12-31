@@ -109,6 +109,25 @@ describe('apiFetch', () => {
     expect(problemOf(error)).toBe(error);
   });
 
+  it('picks out the field errors for the fields a form has', async () => {
+    stubFetch(() =>
+      problem(422, {
+        code: 'validation_failed',
+        errors: [
+          {field: 'displayName', message: 'Enter your name.'},
+          {field: 'client', message: 'Unknown client.'}
+        ]
+      })
+    );
+
+    const error = await rejection(apiFetch('/users/me', {method: 'PATCH', body: {}}));
+
+    expect(error.fieldErrorsIn(['displayName', 'password'])).toEqual({
+      displayName: 'Enter your name.'
+    });
+    expect(error.fieldErrorsIn(['password'])).toEqual({});
+  });
+
   it('reads Retry-After on 429 responses', async () => {
     stubFetch(() => problem(429, {code: 'rate_limited'}, {'Retry-After': '42'}));
 

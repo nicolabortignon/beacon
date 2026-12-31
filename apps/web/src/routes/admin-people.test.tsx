@@ -116,6 +116,9 @@ describe('admin: manage people', () => {
     await user.click(within(dialog).getByRole('button', {name: 'Revoke'}));
 
     expect(await screen.findByText('Invite for sam@northwind.example revoked.')).toBeDefined();
+    // The row and its button are gone, so focus moves to the list's heading, not the page body.
+    const heading = screen.getByRole('heading', {level: 2, name: 'Pending invites'});
+    await waitFor(() => expect(document.activeElement).toBe(heading));
     const [revoke] = api.calls('DELETE /api/v1/invites/:id');
     expect(revoke?.path).toBe(`/api/v1/invites/${pendingInvite.id}`);
     expect(revoke?.headers.get('X-Beacon-Client')).toBe('web');

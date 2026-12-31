@@ -67,6 +67,9 @@ describe('security settings', () => {
     expect(revoke?.headers.get('X-Beacon-Client')).toBe('web');
     const list = screen.getByRole('list', {name: 'Signed-in devices'});
     await waitFor(() => expect(within(list).getAllByRole('listitem')).toHaveLength(2));
+    // The row and its button are gone, so focus moves to the list's heading, not the page body.
+    const heading = screen.getByRole('heading', {level: 2, name: 'Signed-in devices'});
+    await waitFor(() => expect(document.activeElement).toBe(heading));
   });
 
   it('signs out of every other device after confirming', async () => {
@@ -86,6 +89,8 @@ describe('security settings', () => {
     await waitFor(() =>
       expect(screen.queryByRole('button', {name: 'Sign out of other devices'})).toBeNull()
     );
+    const heading = screen.getByRole('heading', {level: 2, name: 'Signed-in devices'});
+    await waitFor(() => expect(document.activeElement).toBe(heading));
   });
 
   it('keeps every device when the confirmation is cancelled', async () => {

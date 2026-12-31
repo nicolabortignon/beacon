@@ -99,8 +99,9 @@ function ProfileForm({user}: {user: User}) {
     },
     onError: error => {
       const problem = problemOf(error);
-      if (problem?.code === 'validation_failed' && Object.keys(problem.fieldErrors).length > 0) {
-        setFieldErrors(problem.fieldErrors);
+      const errors = problem?.code === 'validation_failed' ? problem.fieldErrorsIn(EDITABLE) : {};
+      if (Object.keys(errors).length > 0) {
+        setFieldErrors(errors);
       } else {
         setFailure(previous => ({id: (previous?.id ?? 0) + 1, message: errorMessage(error)}));
       }

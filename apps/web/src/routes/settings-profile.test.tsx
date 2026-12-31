@@ -75,6 +75,21 @@ describe('profile settings', () => {
     await waitFor(() => expect(document.activeElement).toBe(field('Job title')));
   });
 
+  it('still says something when the server rejects a detail the form doesn’t show', async () => {
+    const {user} = renderProfileSettings({
+      'PATCH /api/v1/users/me': () =>
+        problem(422, 'validation_failed', {errors: [{field: 'managerId', message: 'Not allowed.'}]})
+    });
+    await screen.findByRole('heading', {name: 'Edit profile'});
+
+    await user.type(field('Pronouns'), 'he/him');
+    await user.click(screen.getByRole('button', {name: 'Save changes'}));
+
+    expect((await screen.findByRole('alert')).textContent).toContain(
+      'Your profile wasn’t saved. Some details weren’t accepted. Check them and try again.'
+    );
+  });
+
   it('asks for a name before saving', async () => {
     const {user, api} = renderProfileSettings();
     await screen.findByRole('heading', {name: 'Edit profile'});

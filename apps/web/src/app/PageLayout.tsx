@@ -1,5 +1,5 @@
 import {style} from '@react-spectrum/s2/style' with {type: 'macro'};
-import type {ReactNode} from 'react';
+import type {ReactNode, RefObject} from 'react';
 import {PageHeading} from './PageHeading';
 
 const page = style({
@@ -58,20 +58,30 @@ export function PageLayout({
   );
 }
 
-/** A titled part of a page, with a level-2 heading. */
+/**
+ * A titled part of a page, with a level-2 heading. With `headingRef`, the heading can take focus
+ * (outside the tab order), e.g. when the item that had focus is removed from the section.
+ */
 export function PageSection({
   heading: headingText,
   description: text,
+  headingRef,
   children
 }: {
   heading: string;
   description?: ReactNode;
+  headingRef?: RefObject<HTMLHeadingElement | null>;
   children?: ReactNode;
 }) {
   return (
     <section className={style({display: 'flex', flexDirection: 'column', gap: 16})}>
       <div>
-        <h2 className={style({font: 'title-lg', color: 'heading', margin: 0})}>{headingText}</h2>
+        <h2
+          ref={headingRef}
+          tabIndex={headingRef ? -1 : undefined}
+          className={style({font: 'title-lg', color: 'heading', margin: 0})}>
+          {headingText}
+        </h2>
         {text && <p className={description}>{text}</p>}
       </div>
       {children}

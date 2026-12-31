@@ -101,10 +101,13 @@ describe('clearAccountData', () => {
     queryClient.setQueryData(['setup'], {needsSetup: false, orgName: 'Northwind'});
     queryClient.setQueryData(sessionQueryKey, sessionFor(owner));
     queryClient.setQueryData(['invites'], {items: []});
+    queryClient.setQueryData(['invite', 'token'], {orgName: 'Northwind', email: 'a@example.com'});
 
     clearAccountData(queryClient);
 
     expect(queryClient.getQueryData(['setup'])).toBeDefined();
+    // Invite previews are public, and the invite page still shows one while signing in.
+    expect(queryClient.getQueryData(['invite', 'token'])).toBeDefined();
     expect(queryClient.getQueryData(sessionQueryKey)).toBeUndefined();
     expect(queryClient.getQueryData(['invites'])).toBeUndefined();
   });
@@ -119,6 +122,10 @@ describe('safeReturnPath', () => {
   it('refuses other sites, odd values and the sign-in page itself', () => {
     for (const value of [
       '//evil.example/',
+      // These normalise to a protocol-relative "//evil.example/x".
+      '/.//evil.example/x',
+      '/..//evil.example/x',
+      '/%2e//evil.example/x',
       '/\\evil.example',
       'https://evil.example/',
       'javascript:alert(1)',

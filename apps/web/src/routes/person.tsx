@@ -149,7 +149,7 @@ function Profile({person}: {person: UserProfile}) {
             <div className={tags}>
               {person.pronouns && <span className={mono}>{person.pronouns}</span>}
               {role && (
-                <Badge variant="neutral" fillStyle="subtle">
+                <Badge variant="neutral" fillStyle="subtle" size="M">
                   {role}
                 </Badge>
               )}

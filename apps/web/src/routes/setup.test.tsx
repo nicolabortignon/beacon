@@ -51,14 +51,33 @@ describe('setup wizard', () => {
     ).toBeDefined();
   });
 
+  it('starts the new session without anything cached for someone else', async () => {
+    const {user, api, queryClient} = renderSetup({
+      'POST /api/v1/setup': () => {
+        api.setUser(owner);
+        return json({user: owner}, {status: 201});
+      }
+    });
+    await screen.findByRole('heading', {name: 'Set up Beacon'});
+    queryClient.setQueryData(['users', 'directory', ''], {pages: [], pageParams: []});
+
+    await completeSteps(user);
+
+    await screen.findByRole('heading', {name: 'Your feed is on its way'});
+    expect(queryClient.getQueryData(['users', 'directory', ''])).toBeUndefined();
+  });
+
   it("moves focus to each step's heading, and Back keeps what was typed", async () => {
     const {user} = renderSetup();
     await user.type(await screen.findByRole('textbox', {name: 'Setup token'}), 'token-from-log');
     await user.click(screen.getByRole('button', {name: 'Continue'}));
 
-    const step2 = await screen.findByRole('heading', {level: 2, name: 'Name your organisation'});
+    // The focused heading names the step too, so screen readers say where you are.
+    const step2 = await screen.findByRole('heading', {
+      level: 2,
+      name: 'Step 2 of 3 Name your organisation'
+    });
     await waitFor(() => expect(document.activeElement).toBe(step2));
-    expect(screen.getByText('Step 2 of 3')).toBeDefined();
 
     await user.click(screen.getByRole('button', {name: 'Back'}));
 
