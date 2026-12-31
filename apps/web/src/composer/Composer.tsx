@@ -179,6 +179,8 @@ export interface PostComposerProps {
   groups: GroupRef[];
   /** Offer `groups` in a picker. */
   showPicker?: boolean;
+  /** Put the caret in the editor when it appears: focus was waiting for it. */
+  autoFocus?: boolean;
 }
 
 /**
@@ -187,7 +189,7 @@ export interface PostComposerProps {
  * and the editor is free for the next one; if the server refuses it, it stays in the feeds as
  * "Not posted", with the reason, to send again, edit or discard (see lib/unsent.ts).
  */
-export function PostComposer({groups, showPicker = false}: PostComposerProps) {
+export function PostComposer({groups, showPicker = false, autoFocus}: PostComposerProps) {
   const queryClient = useQueryClient();
   const me = useCurrentUser();
   const orgName = useQuery(setupStatusQuery).data?.orgName;
@@ -246,6 +248,7 @@ export function PostComposer({groups, showPicker = false}: PostComposerProps) {
         label="Write a post"
         describedBy={`${audienceId} ${hintId}`}
         editorRef={editorRef}
+        autoFocus={autoFocus}
         onSubmit={submit}
         onEmptyChange={setEmpty}>
         <div className={footer}>
