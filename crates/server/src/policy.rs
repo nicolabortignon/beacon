@@ -128,6 +128,12 @@ fn unless_archived(group: &GroupFacts) -> Decision {
     }
 }
 
+/// Creating a group: any active person, whatever their organisation role. (Organisation
+/// settings may narrow this later.)
+pub fn create_group(_org_role: OrgRole) -> Decision {
+    Ok(())
+}
+
 /// Seeing a group, its members and its settings: open and closed groups are visible to everyone,
 /// secret groups only to their members. Organisation admins get no exception: secret groups stay
 /// private to their members.
@@ -220,6 +226,11 @@ pub fn request_to_join(group: &GroupFacts, actor: &Actor) -> Decision {
         "Only closed groups take requests to join.",
     )?;
     unless_archived(group)
+}
+
+/// Cancelling one's own pending request to join: anyone who can see the group.
+pub fn cancel_request(group: &GroupFacts, actor: &Actor) -> Decision {
+    see_group(group, actor)
 }
 
 /// Adding members and answering join requests: the group's admins and moderators.
@@ -537,6 +548,35 @@ mod group_tests {
                 }
             }
         }
+    }
+
+    #[test]
+    fn every_active_person_creates_groups() {
+        let answers: Vec<char> = EVERYONE
+            .into_iter()
+            .map(|role| letter(create_group(role)))
+            .collect();
+
+        assert_eq!(answers, ['Y', 'Y', 'Y']);
+    }
+
+    #[test]
+    fn people_cancel_their_requests_while_they_can_see_the_group() {
+        check(
+            cancel_request,
+            &ANY_POSTING,
+            &EVERYONE,
+            [
+                ("open", "Y Y Y Y"),
+                ("open archived", "Y Y Y Y"),
+                ("closed", "Y Y Y Y"),
+                ("closed archived", "Y Y Y Y"),
+                ("secret", "Y Y Y N"),
+                ("secret archived", "Y Y Y N"),
+                ("company", "Y Y Y Y"),
+                ("company archived", "Y Y Y Y"),
+            ],
+        );
     }
 
     #[test]

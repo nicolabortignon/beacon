@@ -115,6 +115,7 @@ pub(crate) async fn cancel(
     Path(id): Path<String>,
 ) -> Result<StatusCode, ApiError> {
     let group = super::visible(&auth, &id).await?;
+    policy::cancel_request(&group.facts(), &group.actor(auth.user.org_role)?)?;
     let cancelled = sqlx::query(
         "update group_join_requests set status = 'cancelled', decided_at = now(), \
                 decided_by = $2 \

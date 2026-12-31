@@ -705,6 +705,7 @@ pub(crate) async fn create(
     auth: AuthSession,
     ApiJson(request): ApiJson<CreateGroupRequest>,
 ) -> Result<Response, ApiError> {
+    policy::create_group(auth.user.org_role)?;
     let mut errors = Vec::new();
     let name = check_name(&mut errors, &request.name);
     let description = check_description(
