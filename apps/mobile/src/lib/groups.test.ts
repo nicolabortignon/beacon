@@ -1,0 +1,124 @@
+import type { Group, GroupMember, GroupRole, GroupViewer, Post } from '@beacon/core';
+import { describe, expect, it } from 'vitest';
+import {
+  audienceLine,
+  canRemoveMember,
+  groupMenuActions,
+  groupMeta,
+  memberActionLabel,
+  memberActions,
+  memberCountLabel,
+  membershipAction,
+  postMenuActions,
+} from './groups';
+
+const NO_FLAGS: GroupViewer = {
+  pendingRequest: false,
+  canPost: false,
+  canEdit: false,
+  canArchive: false,
+  canManageMembers: false,
+  canChangeRoles: false,
+  canJoin: false,
+  canRequest: false,
+  canLeave: false,
+};
+
+const group = (viewer: Partial<GroupViewer> = {}, overrides: Partial<Group> = {}): Group => ({
+  id: 'g-1',
+  name: 'Design',
+  privacy: 'closed',
+  posting: 'members',
+  isCompany: false,
+  archivedAt: null,
+  memberCount: 3,
+  lastPostAt: null,
+  viewerRole: null,
+  description: '',
+  createdAt: '',
+  viewer: { ...NO_FLAGS, ...viewer },
+  ...overrides,
+});
+
+const member = (id: string, role: GroupRole): GroupMember => ({
+  user: { id, displayName: `Person ${id}`, jobTitle: null, department: null },
+  role,
+  joinedAt: '',
+});
+
+describe('the group header', () => {
+  it('offers the one membership action the server allows', () => {
+    expect(membershipAction(group({ canJoin: true }))).toBe('join');
+    expect(membershipAction(group({ canRequest: true }))).toBe('request');
+    expect(membershipAction(group({ pendingRequest: true, canRequest: true }))).toBe('cancel-request');
+    expect(membershipAction(group({ canLeave: true }))).toBeNull();
+  });
+
+  it('builds the More sheet from the flags alone', () => {
+    expect(groupMenuActions(group())).toEqual([]);
+    expect(groupMenuActions(group({ canEdit: true, canArchive: true, canLeave: true }))).toEqual(['edit', 'archive', 'leave']);
+    expect(groupMenuActions(group({ canArchive: true }, { archivedAt: '2026-12-31T00:00:00Z' }))).toEqual(['unarchive']);
+  });
+});
+
+describe('post actions', () => {
+  const post = (viewer: Post['viewer'], pinned = false) => ({ viewer, pinned });
+
+  it('follow the post’s viewer flags', () => {
+    expect(postMenuActions(post({ canEdit: false, canDelete: false, canPin: false }))).toEqual([]);
+    expect(postMenuActions(post({ canEdit: true, canDelete: true, canPin: false }))).toEqual(['edit', 'delete']);
+    expect(postMenuActions(post({ canEdit: false, canDelete: true, canPin: true }))).toEqual(['pin', 'delete']);
+    expect(postMenuActions(post({ canEdit: false, canDelete: false, canPin: true }, true))).toEqual(['unpin']);
+  });
+});
+
+describe('removing members (the plan’s rules table)', () => {
+  it('lets group admins remove anyone but themselves', () => {
+    const admin = { isCompany: false, viewerRole: 'admin' as const };
+    expect(canRemoveMember(admin, member('u-2', 'admin'), 'u-1')).toBe(true);
+    expect(canRemoveMember(admin, member('u-2', 'moderator'), 'u-1')).toBe(true);
+    expect(canRemoveMember(admin, member('u-1', 'admin'), 'u-1')).toBe(false);
+  });
+
+  it('lets moderators remove members only', () => {
+    const moderator = { isCompany: false, viewerRole: 'moderator' as const };
+    expect(canRemoveMember(moderator, member('u-2', 'member'), 'u-1')).toBe(true);
+    expect(canRemoveMember(moderator, member('u-2', 'moderator'), 'u-1')).toBe(false);
+    expect(canRemoveMember(moderator, member('u-2', 'admin'), 'u-1')).toBe(false);
+  });
+
+  it('never offers it to members, non-members, or in the company group', () => {
+    expect(canRemoveMember({ isCompany: false, viewerRole: 'member' }, member('u-2', 'member'), 'u-1')).toBe(false);
+    expect(canRemoveMember({ isCompany: false, viewerRole: null }, member('u-2', 'member'), 'u-1')).toBe(false);
+    expect(canRemoveMember({ isCompany: true, viewerRole: 'admin' }, member('u-2', 'member'), 'u-1')).toBe(false);
+  });
+});
+
+describe('member actions', () => {
+  it('always include the profile, and role changes only when the server allows them', () => {
+    expect(memberActions(group({}, { viewerRole: 'member' }), member('u-2', 'member'), 'u-1')).toEqual([{ kind: 'profile' }]);
+    const actions = memberActions(group({ canChangeRoles: true }, { viewerRole: 'admin' }), member('u-2', 'moderator'), 'u-1');
+    expect(actions.map(memberActionLabel)).toEqual(['View profile', 'Make an admin', 'Make a member', 'Remove from group']);
+  });
+
+  it('do not change your own role from your own row', () => {
+    const actions = memberActions(group({ canChangeRoles: true }, { viewerRole: 'admin' }), member('u-1', 'admin'), 'u-1');
+    expect(actions).toEqual([{ kind: 'profile' }]);
+  });
+});
+
+describe('copy', () => {
+  it('says who can see a post before it is written', () => {
+    expect(audienceLine({ name: 'Everyone', privacy: 'open' })).toBe('Everyone in your organisation can see this post.');
+    expect(audienceLine({ name: 'Design', privacy: 'closed' })).toBe('Only members of ‘Design’ can see this post.');
+    expect(audienceLine({ name: 'Board', privacy: 'secret' })).toBe('Only members of ‘Board’ can see this post or find the group.');
+  });
+
+  it('describes a group in lists', () => {
+    const now = Date.parse('2026-12-31T12:00:00Z');
+    expect(groupMeta(group({}, { memberCount: 1 }), now)).toBe('Closed · 1 member');
+    expect(groupMeta(group({}, { memberCount: 1200, lastPostAt: '2026-12-31T09:00:00Z' }), now)).toBe('Closed · 1,200 members · last post 3 hours ago');
+    expect(groupMeta(group({}, { archivedAt: '2026-12-30T00:00:00Z', lastPostAt: '2026-12-29T00:00:00Z' }), now)).toBe('Closed · 3 members · archived');
+    expect(memberCountLabel(0)).toBe('0 members');
+  });
+});
