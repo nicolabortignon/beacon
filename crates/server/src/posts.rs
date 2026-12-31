@@ -103,6 +103,7 @@ macro_rules! select_posts {
          left join group_members vm on vm.group_id = g.id and vm.user_id = $1 "
     };
 }
+pub(crate) use select_posts;
 
 impl PostRow {
     fn facts(&self) -> GroupFacts {
@@ -119,6 +120,10 @@ impl PostRow {
             org_role: viewer.org_role,
             group_role: GroupRole::parse(self.viewer_role.clone())?,
         })
+    }
+
+    pub fn id(&self) -> Uuid {
+        self.id
     }
 
     /// Refuses unless `viewer` may read the post: `not_found` for deleted posts and secret
@@ -159,6 +164,11 @@ impl PostRow {
             pinned: self.pinned_at.is_some(),
         })
     }
+}
+
+/// Turns rows into posts as `viewer` sees them.
+pub(crate) fn into_posts(rows: Vec<PostRow>, viewer: &User) -> Result<Vec<Post>, ApiError> {
+    rows.into_iter().map(|row| row.into_post(viewer)).collect()
 }
 
 /// The post `id`, deleted or not, with `viewer`'s role in its group.

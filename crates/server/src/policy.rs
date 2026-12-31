@@ -355,6 +355,16 @@ pub fn company_group_role(org_role: OrgRole) -> GroupRole {
     }
 }
 
+/// SQL for [`read_posts`], so lists and feeds filter exactly as single posts are checked:
+/// whether the caller may read posts in group `g`, where `vm` is the caller's membership row,
+/// left-joined (null when they aren't a member). A literal for `concat!`.
+macro_rules! sql_can_read_posts {
+    () => {
+        "(g.privacy = 'open' or vm.user_id is not null)"
+    };
+}
+pub(crate) use sql_can_read_posts;
+
 #[cfg(test)]
 mod tests {
     use super::*;

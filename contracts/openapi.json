@@ -215,6 +215,152 @@
         ]
       }
     },
+    "/api/v1/feed": {
+      "get": {
+        "tags": [
+          "feeds"
+        ],
+        "summary": "Home feed",
+        "description": "Posts in every group the caller is a member of, newest first, paginated with `cursor` and\n`limit`. `seenPostId` is the caller's marker from before this request.",
+        "operationId": "getHomeFeed",
+        "parameters": [
+          {
+            "name": "cursor",
+            "in": "query",
+            "description": "The `nextCursor` of the previous page.",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "limit",
+            "in": "query",
+            "description": "Page size, 1 to 50 (default 20).",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "format": "int32",
+              "maximum": 50,
+              "minimum": 1
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "A page of the home feed.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/FeedPage"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "`unauthorized`.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiProblem"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "`validation_failed`: a bad `limit` or `cursor`.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiProblem"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "session": []
+          },
+          {
+            "bearer": []
+          }
+        ]
+      }
+    },
+    "/api/v1/feed/seen": {
+      "post": {
+        "tags": [
+          "feeds"
+        ],
+        "summary": "Mark the home feed seen",
+        "description": "Moves the caller's \"seen\" marker to a post they can read. It only moves forward: an older\npost leaves it where it is.",
+        "operationId": "markFeedSeen",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/FeedSeenRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "204": {
+            "description": "Marked."
+          },
+          "401": {
+            "description": "`unauthorized`.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiProblem"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "`forbidden`: a post in a closed group the caller isn't in.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiProblem"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "`not_found`: no such post the caller can see.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiProblem"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "`validation_failed`.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiProblem"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "session": []
+          },
+          {
+            "bearer": []
+          }
+        ]
+      }
+    },
     "/api/v1/groups": {
       "get": {
         "tags": [
@@ -1362,6 +1508,107 @@
       }
     },
     "/api/v1/groups/{id}/posts": {
+      "get": {
+        "tags": [
+          "feeds"
+        ],
+        "summary": "A group's posts",
+        "description": "Posts in a group the caller may read. The first page (without `cursor`) also carries the\npinned posts, which `items` leaves out.",
+        "operationId": "listGroupPosts",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "description": "The group's ID.",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          },
+          {
+            "name": "cursor",
+            "in": "query",
+            "description": "The `nextCursor` of the previous page.",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "limit",
+            "in": "query",
+            "description": "Page size, 1 to 50 (default 20).",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "format": "int32",
+              "maximum": 50,
+              "minimum": 1
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "A page of the group's posts.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/GroupPostsPage"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "`unauthorized`.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiProblem"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "`forbidden`: a closed group the caller isn't in.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiProblem"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "`not_found`.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiProblem"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "`validation_failed`: a bad `limit` or `cursor`.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiProblem"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "session": []
+          },
+          {
+            "bearer": []
+          }
+        ]
+      },
       "post": {
         "tags": [
           "posts"
@@ -1548,6 +1795,172 @@
           },
           "404": {
             "description": "`not_found`.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiProblem"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "session": []
+          },
+          {
+            "bearer": []
+          }
+        ]
+      }
+    },
+    "/api/v1/hashtags": {
+      "get": {
+        "tags": [
+          "hashtags"
+        ],
+        "summary": "Hashtags",
+        "description": "Hashtags that start with `q`, most used first, counting only posts the caller may read.",
+        "operationId": "listHashtags",
+        "parameters": [
+          {
+            "name": "q",
+            "in": "query",
+            "description": "The start of the hashtags, with or without `#`; empty lists the most used.",
+            "required": false,
+            "schema": {
+              "type": "string"
+            },
+            "example": "lau"
+          },
+          {
+            "name": "limit",
+            "in": "query",
+            "description": "How many, 1 to 20 (default 10).",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "format": "int32",
+              "maximum": 20,
+              "minimum": 1
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Hashtags.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HashtagList"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "`unauthorized`.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiProblem"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "`validation_failed`: a bad `limit`.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiProblem"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "session": []
+          },
+          {
+            "bearer": []
+          }
+        ]
+      }
+    },
+    "/api/v1/hashtags/{tag}/posts": {
+      "get": {
+        "tags": [
+          "feeds"
+        ],
+        "summary": "A hashtag's posts",
+        "description": "Posts with a hashtag that the caller may read, newest first. The tag is normalised, so\n`Launch` and `launch` are the same; a leading `#` is optional.",
+        "operationId": "listHashtagPosts",
+        "parameters": [
+          {
+            "name": "tag",
+            "in": "path",
+            "description": "The hashtag, with or without `#`.",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "cursor",
+            "in": "query",
+            "description": "The `nextCursor` of the previous page.",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "limit",
+            "in": "query",
+            "description": "Page size, 1 to 50 (default 20).",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "format": "int32",
+              "maximum": 50,
+              "minimum": 1
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "A page of posts.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HashtagPostsPage"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "`unauthorized`.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiProblem"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "`not_found`: not a hashtag.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiProblem"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "`validation_failed`: a bad `limit` or `cursor`.",
             "content": {
               "application/problem+json": {
                 "schema": {
@@ -2964,6 +3377,54 @@
           }
         }
       },
+      "FeedPage": {
+        "type": "object",
+        "description": "A page of the home feed.",
+        "required": [
+          "items",
+          "nextCursor",
+          "seenPostId"
+        ],
+        "properties": {
+          "items": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/Post"
+            },
+            "description": "Newest first."
+          },
+          "nextCursor": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Pass as `cursor` for the next page; `null` on the last page."
+          },
+          "seenPostId": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "uuid",
+            "description": "The newest post the caller had seen before this request (see `POST /feed/seen`).\nClients mark \"New since you last looked\" above the first post at or below it."
+          }
+        }
+      },
+      "FeedSeenRequest": {
+        "type": "object",
+        "description": "How far down the home feed the caller has looked.",
+        "required": [
+          "postId"
+        ],
+        "properties": {
+          "postId": {
+            "type": "string",
+            "format": "uuid",
+            "description": "The newest post the caller has been shown."
+          }
+        },
+        "additionalProperties": false
+      },
       "FieldError": {
         "type": "object",
         "description": "One rejected field of a request.",
@@ -3087,6 +3548,38 @@
           "members",
           "admins"
         ]
+      },
+      "GroupPostsPage": {
+        "type": "object",
+        "description": "A page of a group's posts.",
+        "required": [
+          "pinned",
+          "items",
+          "nextCursor"
+        ],
+        "properties": {
+          "items": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/Post"
+            },
+            "description": "The other posts, newest first."
+          },
+          "nextCursor": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Pass as `cursor` for the next page; `null` on the last page."
+          },
+          "pinned": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/Post"
+            },
+            "description": "The group's pinned posts, most recently pinned first: on the first page only."
+          }
+        }
       },
       "GroupPrivacy": {
         "type": "string",
@@ -3266,6 +3759,72 @@
           "pendingRequest": {
             "type": "boolean",
             "description": "They've asked to join and are waiting for an answer."
+          }
+        }
+      },
+      "HashtagCount": {
+        "type": "object",
+        "description": "A hashtag and how many posts the caller can read with it.",
+        "required": [
+          "tag",
+          "postCount"
+        ],
+        "properties": {
+          "postCount": {
+            "type": "integer",
+            "format": "int64",
+            "description": "Posts with it that the caller can read."
+          },
+          "tag": {
+            "type": "string",
+            "description": "Normalised: NFC, lowercase, without `#`.",
+            "example": "launch"
+          }
+        }
+      },
+      "HashtagList": {
+        "type": "object",
+        "description": "Hashtags in use.",
+        "required": [
+          "items"
+        ],
+        "properties": {
+          "items": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/HashtagCount"
+            },
+            "description": "Most used first."
+          }
+        }
+      },
+      "HashtagPostsPage": {
+        "type": "object",
+        "description": "A page of a hashtag's posts.",
+        "required": [
+          "tag",
+          "items",
+          "nextCursor"
+        ],
+        "properties": {
+          "items": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/Post"
+            },
+            "description": "Newest first."
+          },
+          "nextCursor": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Pass as `cursor` for the next page; `null` on the last page."
+          },
+          "tag": {
+            "type": "string",
+            "description": "The hashtag, normalised: NFC, lowercase, without `#`.",
+            "example": "launch"
           }
         }
       },
@@ -4064,6 +4623,14 @@
     {
       "name": "posts",
       "description": "Writing, editing, deleting and pinning posts."
+    },
+    {
+      "name": "feeds",
+      "description": "The home feed, group feeds and hashtag feeds."
+    },
+    {
+      "name": "hashtags",
+      "description": "Hashtags in use."
     }
   ]
 }

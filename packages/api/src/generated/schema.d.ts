@@ -108,6 +108,48 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/feed": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Home feed
+         * @description Posts in every group the caller is a member of, newest first, paginated with `cursor` and
+         *     `limit`. `seenPostId` is the caller's marker from before this request.
+         */
+        get: operations["getHomeFeed"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/feed/seen": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Mark the home feed seen
+         * @description Moves the caller's "seen" marker to a post they can read. It only moves forward: an older
+         *     post leaves it where it is.
+         */
+        post: operations["markFeedSeen"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/groups": {
         parameters: {
             query?: never;
@@ -352,7 +394,12 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        get?: never;
+        /**
+         * A group's posts
+         * @description Posts in a group the caller may read. The first page (without `cursor`) also carries the
+         *     pinned posts, which `items` leaves out.
+         */
+        get: operations["listGroupPosts"];
         put?: never;
         /**
          * Write a post
@@ -383,6 +430,47 @@ export interface paths {
          *     archived changes nothing.
          */
         post: operations["unarchiveGroup"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/hashtags": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Hashtags
+         * @description Hashtags that start with `q`, most used first, counting only posts the caller may read.
+         */
+        get: operations["listHashtags"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/hashtags/{tag}/posts": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * A hashtag's posts
+         * @description Posts with a hashtag that the caller may read, newest first. The tag is normalised, so
+         *     `Launch` and `launch` are the same; a leading `#` is optional.
+         */
+        get: operations["listHashtagPosts"];
+        put?: never;
+        post?: never;
         delete?: never;
         options?: never;
         head?: never;
@@ -789,6 +877,27 @@ export interface components {
              */
             inviteUrl: string;
         };
+        /** @description A page of the home feed. */
+        FeedPage: {
+            /** @description Newest first. */
+            items: components["schemas"]["Post"][];
+            /** @description Pass as `cursor` for the next page; `null` on the last page. */
+            nextCursor: string | null;
+            /**
+             * Format: uuid
+             * @description The newest post the caller had seen before this request (see `POST /feed/seen`).
+             *     Clients mark "New since you last looked" above the first post at or below it.
+             */
+            seenPostId: string | null;
+        };
+        /** @description How far down the home feed the caller has looked. */
+        FeedSeenRequest: {
+            /**
+             * Format: uuid
+             * @description The newest post the caller has been shown.
+             */
+            postId: string;
+        };
         /** @description One rejected field of a request. */
         FieldError: {
             /**
@@ -834,6 +943,15 @@ export interface components {
          * @enum {string}
          */
         GroupPosting: "members" | "admins";
+        /** @description A page of a group's posts. */
+        GroupPostsPage: {
+            /** @description The other posts, newest first. */
+            items: components["schemas"]["Post"][];
+            /** @description Pass as `cursor` for the next page; `null` on the last page. */
+            nextCursor: string | null;
+            /** @description The group's pinned posts, most recently pinned first: on the first page only. */
+            pinned: components["schemas"]["Post"][];
+        };
         /**
          * @description Who can find a group and read it.
          * @enum {string}
@@ -911,6 +1029,36 @@ export interface components {
             canRequest: boolean;
             /** @description They've asked to join and are waiting for an answer. */
             pendingRequest: boolean;
+        };
+        /** @description A hashtag and how many posts the caller can read with it. */
+        HashtagCount: {
+            /**
+             * Format: int64
+             * @description Posts with it that the caller can read.
+             */
+            postCount: number;
+            /**
+             * @description Normalised: NFC, lowercase, without `#`.
+             * @example launch
+             */
+            tag: string;
+        };
+        /** @description Hashtags in use. */
+        HashtagList: {
+            /** @description Most used first. */
+            items: components["schemas"]["HashtagCount"][];
+        };
+        /** @description A page of a hashtag's posts. */
+        HashtagPostsPage: {
+            /** @description Newest first. */
+            items: components["schemas"]["Post"][];
+            /** @description Pass as `cursor` for the next page; `null` on the last page. */
+            nextCursor: string | null;
+            /**
+             * @description The hashtag, normalised: NFC, lowercase, without `#`.
+             * @example launch
+             */
+            tag: string;
         };
         /** @description The server is up. */
         Health: {
@@ -1377,6 +1525,107 @@ export interface operations {
             };
             /** @description `unauthorized`. */
             401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ApiProblem"];
+                };
+            };
+        };
+    };
+    getHomeFeed: {
+        parameters: {
+            query?: {
+                /** @description The `nextCursor` of the previous page. */
+                cursor?: string;
+                /** @description Page size, 1 to 50 (default 20). */
+                limit?: number;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description A page of the home feed. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["FeedPage"];
+                };
+            };
+            /** @description `unauthorized`. */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ApiProblem"];
+                };
+            };
+            /** @description `validation_failed`: a bad `limit` or `cursor`. */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ApiProblem"];
+                };
+            };
+        };
+    };
+    markFeedSeen: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["FeedSeenRequest"];
+            };
+        };
+        responses: {
+            /** @description Marked. */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description `unauthorized`. */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ApiProblem"];
+                };
+            };
+            /** @description `forbidden`: a post in a closed group the caller isn't in. */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ApiProblem"];
+                };
+            };
+            /** @description `not_found`: no such post the caller can see. */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ApiProblem"];
+                };
+            };
+            /** @description `validation_failed`. */
+            422: {
                 headers: {
                     [name: string]: unknown;
                 };
@@ -2154,6 +2403,70 @@ export interface operations {
             };
         };
     };
+    listGroupPosts: {
+        parameters: {
+            query?: {
+                /** @description The `nextCursor` of the previous page. */
+                cursor?: string;
+                /** @description Page size, 1 to 50 (default 20). */
+                limit?: number;
+            };
+            header?: never;
+            path: {
+                /** @description The group's ID. */
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description A page of the group's posts. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["GroupPostsPage"];
+                };
+            };
+            /** @description `unauthorized`. */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ApiProblem"];
+                };
+            };
+            /** @description `forbidden`: a closed group the caller isn't in. */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ApiProblem"];
+                };
+            };
+            /** @description `not_found`. */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ApiProblem"];
+                };
+            };
+            /** @description `validation_failed`: a bad `limit` or `cursor`. */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ApiProblem"];
+                };
+            };
+        };
+    };
     createPost: {
         parameters: {
             query?: never;
@@ -2288,6 +2601,107 @@ export interface operations {
             };
             /** @description `not_found`. */
             404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ApiProblem"];
+                };
+            };
+        };
+    };
+    listHashtags: {
+        parameters: {
+            query?: {
+                /**
+                 * @description The start of the hashtags, with or without `#`; empty lists the most used.
+                 * @example lau
+                 */
+                q?: string;
+                /** @description How many, 1 to 20 (default 10). */
+                limit?: number;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Hashtags. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HashtagList"];
+                };
+            };
+            /** @description `unauthorized`. */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ApiProblem"];
+                };
+            };
+            /** @description `validation_failed`: a bad `limit`. */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ApiProblem"];
+                };
+            };
+        };
+    };
+    listHashtagPosts: {
+        parameters: {
+            query?: {
+                /** @description The `nextCursor` of the previous page. */
+                cursor?: string;
+                /** @description Page size, 1 to 50 (default 20). */
+                limit?: number;
+            };
+            header?: never;
+            path: {
+                /** @description The hashtag, with or without `#`. */
+                tag: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description A page of posts. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HashtagPostsPage"];
+                };
+            };
+            /** @description `unauthorized`. */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ApiProblem"];
+                };
+            };
+            /** @description `not_found`: not a hashtag. */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ApiProblem"];
+                };
+            };
+            /** @description `validation_failed`: a bad `limit` or `cursor`. */
+            422: {
                 headers: {
                     [name: string]: unknown;
                 };
