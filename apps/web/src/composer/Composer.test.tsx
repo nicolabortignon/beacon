@@ -14,7 +14,11 @@ import {
 } from '../test/fixtures';
 import {json, type MockRequest, type MockRoutes, problem} from '../test/mockApi';
 import {renderComponent} from '../test/renderComponent';
-import {bodyProblem, PostComposer, PostEditor} from './Composer';
+import {bodyProblem, PostEditor} from './Composer';
+import {PostComposer, preloadComposer} from './index';
+
+// The new post's editor shows at once, as it does once its chunk has loaded.
+await preloadComposer();
 
 const CREATE = 'POST /api/v1/groups/:id/posts';
 const EDIT = 'PATCH /api/v1/posts/:id';

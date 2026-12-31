@@ -13,12 +13,13 @@ import {ListPlugin} from '@lexical/react/LexicalListPlugin';
 import {MarkdownShortcutPlugin} from '@lexical/react/LexicalMarkdownShortcutPlugin';
 import {OnChangePlugin} from '@lexical/react/LexicalOnChangePlugin';
 import {RichTextPlugin} from '@lexical/react/LexicalRichTextPlugin';
-import {Button, Content, InlineAlert, Picker, PickerItem, Text} from '@react-spectrum/s2';
-import {iconStyle, style} from '@react-spectrum/s2/style' with {type: 'macro'};
+import {Button, Content, InlineAlert} from '@react-spectrum/s2';
+import {style} from '@react-spectrum/s2/style' with {type: 'macro'};
 import {useMutation, useQuery, useQueryClient} from '@tanstack/react-query';
 import {$createHeadingNode, HeadingNode} from '@lexical/rich-text';
 import {
   $createParagraphNode,
+  $createTextNode,
   $getRoot,
   COMMAND_PRIORITY_CRITICAL,
   COMMAND_PRIORITY_HIGH,
@@ -31,7 +32,6 @@ import {
   TextNode
 } from 'lexical';
 import {type ReactNode, useEffect, useId, useMemo, useRef, useState} from 'react';
-import {audienceOf, PrivacyIcon} from '../groups/privacy';
 import {errorMessage} from '../lib/errors';
 import {formatWait} from '../lib/format';
 import {problemOf} from '../lib/http';
@@ -40,11 +40,21 @@ import {postsApi, storePost} from '../lib/posts';
 import {setupStatusQuery, useCurrentUser} from '../lib/session';
 import {toast} from '../lib/toast';
 import {sendNewPost} from '../lib/unsent';
+import {
+  editable,
+  editorArea,
+  footer,
+  frame,
+  hint,
+  NewPostFooter,
+  placeholder,
+  shortcut
+} from './frame';
 import {$importBeaconAst} from './importAst';
 import {$countMentionsAndHashtags, $exportBody, BEACON_TRANSFORMERS} from './markdown';
 import {COMPOSER_NODES} from './nodes';
 import {composerTheme} from './theme';
-import {isAllowedUrl, refocus, shortcut, Toolbar} from './Toolbar';
+import {isAllowedUrl, refocus, Toolbar} from './Toolbar';
 import {TypeaheadPlugin} from './TypeaheadPlugin';
 
 
@@ -58,73 +68,12 @@ const URL_MATCHERS = [
   }
 ];
 
-const frame = style({
-  display: 'flex',
-  flexDirection: 'column',
-  borderWidth: 1,
-  borderStyle: 'solid',
-  borderColor: 'gray-300',
-  borderRadius: 'lg',
-  backgroundColor: 'layer-2'
-});
 
-const editorArea = style({
-  position: 'relative',
-  borderRadius: 'default',
-  margin: 2,
-  outlineStyle: {default: 'none', ':focus-within': 'solid'},
-  outlineWidth: 2,
-  outlineColor: 'focus-ring'
-});
 
-const editable = style({
-  display: 'flex',
-  flexDirection: 'column',
-  gap: 8,
-  minHeight: 96,
-  maxHeight: 480,
-  overflow: 'auto',
-  padding: 12,
-  outlineStyle: 'none',
-  font: 'body',
-  color: 'body',
-  overflowWrap: 'anywhere'
-});
 
-const placeholder = style({
-  position: 'absolute',
-  top: 12,
-  insetStart: 12,
-  font: 'body',
-  color: 'gray-600',
-  pointerEvents: 'none',
-  userSelect: 'none'
-});
 
-const footer = style({
-  display: 'flex',
-  flexWrap: 'wrap',
-  alignItems: 'center',
-  justifyContent: 'space-between',
-  gap: 12,
-  paddingX: 12,
-  paddingY: 8
-});
 
-const audience = style({
-  display: 'flex',
-  alignItems: 'center',
-  gap: 4,
-  font: 'ui',
-  color: 'gray-700'
-});
 
-const hint = style({
-  fontFamily: '--beacon-font-mono',
-  fontSize: '[12px]',
-  lineHeight: '[16px]',
-  color: 'gray-700'
-});
 
 /** Why a body can't be sent as it is, or null. Mirrors the server's limits. */
 export function bodyProblem(
@@ -175,34 +124,34 @@ function isEmpty(state: EditorState): boolean {
   return state.read(() => $getRoot().getTextContent().trim() === '');
 }
 
-export interface PostComposerProps {
-  /** Where the post can go: one group (a group's page), or a choice (the home feed). */
-  groups: GroupRef[];
-  /** Offer `groups` in a picker. */
-  showPicker?: boolean;
-  /** Put the caret in the editor when it appears: focus was waiting for it. */
+export interface NewPostFrameProps {
+  /** Where the post goes, once chosen. */
+  group: GroupRef | null;
+  /** Text typed before the editor loaded, to carry on from. */
+  initialText?: string;
+  /** Put the caret in the editor, at the end, when it appears: focus was waiting for it. */
   autoFocus?: boolean;
 }
 
 /**
- * Writing a new post: a WYSIWYG editor with Markdown shortcuts, mentions and hashtags, saying who
- * will see the post. Control+Enter (⌘Enter on a Mac) posts. The post shows in the feeds at once,
- * and the editor is free for the next one; if the server refuses it, it stays in the feeds as
- * "Not posted", with the reason, to send again, edit or discard (see lib/unsent.ts).
+ * Writing a new post, in the group chosen around it (see index.tsx): a WYSIWYG editor with
+ * Markdown shortcuts, mentions and hashtags, saying who will see the post. Control+Enter (⌘Enter
+ * on a Mac) posts. The post shows in the feeds at once, and the editor is free for the next one;
+ * if the server refuses it, it stays in the feeds as "Not posted", with the reason, to send again,
+ * edit or discard (see lib/unsent.ts).
  */
-export function PostComposer({groups, showPicker = false, autoFocus}: PostComposerProps) {
+export function NewPostFrame({group, initialText, autoFocus}: NewPostFrameProps) {
   const queryClient = useQueryClient();
   const me = useCurrentUser();
   const orgName = useQuery(setupStatusQuery).data?.orgName;
   const editorRef = useRef<LexicalEditor | null>(null);
-  const [groupId, setGroupId] = useState<string | null>(
-    groups.length === 1 ? (groups[0]?.id ?? null) : null
-  );
-  const [empty, setEmpty] = useState(true);
+  const [empty, setEmpty] = useState(!initialText?.trim());
   const [error, setError] = useState<string | null>(null);
-  const group = groups.find(candidate => candidate.id === groupId) ?? null;
   const audienceId = useId();
   const hintId = useId();
+  // Choosing another group answers "Choose a group to post in."
+  const groupId = group?.id;
+  useEffect(() => setError(null), [groupId]);
 
   function submit() {
     const editor = editorRef.current;
@@ -223,59 +172,30 @@ export function PostComposer({groups, showPicker = false, autoFocus}: PostCompos
   }
 
   return (
-    <section
-      aria-label="New post"
-      className={style({display: 'flex', flexDirection: 'column', gap: 8})}>
-      {showPicker && (
-        <Picker
-          label="Post in"
-          placeholder="Choose a group"
-          items={groups}
-          selectedKey={groupId}
-          onSelectionChange={key => {
-            setGroupId(key === null ? null : String(key));
-            setError(null);
-          }}
-          styles={style({width: 'full', maxWidth: 320})}>
-          {item => (
-            <PickerItem id={item.id} textValue={item.name}>
-              <PrivacyIcon privacy={item.privacy} />
-              <Text>{item.name}</Text>
-            </PickerItem>
-          )}
-        </Picker>
-      )}
+    <>
       <EditorFrame
         label="Write a post"
         describedBy={`${audienceId} ${hintId}`}
         editorRef={editorRef}
+        initialText={initialText}
         autoFocus={autoFocus}
         onSubmit={submit}
         onEmptyChange={setEmpty}>
-        <div className={footer}>
-          <span id={audienceId} className={audience}>
-            {group && (
-              <PrivacyIcon
-                privacy={group.privacy}
-                styles={iconStyle({size: 'S', color: 'neutral'})}
-              />
-            )}
-            {group ? audienceOf(group, orgName) : 'Choose a group to see who can read your post.'}
-          </span>
-          <div className={style({display: 'flex', alignItems: 'center', gap: 12})}>
-            <span id={hintId} className={hint}>{`${shortcut('Enter')} to post`}</span>
-            <Button variant="accent" isDisabled={empty} onPress={submit}>
-              Post
-            </Button>
-          </div>
-        </div>
+        <NewPostFooter
+          group={group}
+          orgName={orgName}
+          audienceId={audienceId}
+          hintId={hintId}
+          isPostDisabled={empty}
+          onPost={submit}
+        />
       </EditorFrame>
       {error && (
         <InlineAlert variant="negative">
           <Content>{error}</Content>
         </InlineAlert>
       )}
-    </section>
+    </>
   );
 }
 
@@ -416,11 +336,22 @@ export function DraftEditor({body: initialBody, onSubmit, onCancel}: DraftEditor
   );
 }
 
+/** Plain text as the editor's content: a paragraph for each line, nothing read as Markdown. */
+function $importPlainText(text: string): void {
+  const root = $getRoot().clear();
+  for (const line of text.replace(/\r\n?/g, '\n').split('\n')) {
+    const paragraph = $createParagraphNode();
+    if (line !== '') paragraph.append($createTextNode(line));
+    root.append(paragraph);
+  }
+}
+
 function EditorFrame({
   label,
   describedBy,
   editorRef,
   initialBody,
+  initialText,
   autoFocus,
   onReady,
   onSubmit,
@@ -430,7 +361,10 @@ function EditorFrame({
   label: string;
   describedBy: string;
   editorRef: React.RefObject<LexicalEditor | null>;
+  /** A post's Beacon Markdown, to edit. */
   initialBody?: string;
+  /** Plain text to start from (typed before the editor loaded). */
+  initialText?: string;
   autoFocus?: boolean;
   /** Called once, with the editor, when it has its initial content. */
   onReady?: (editor: LexicalEditor) => void;
@@ -447,9 +381,11 @@ function EditorFrame({
         throw error;
       },
       editorState:
-        initialBody === undefined
-          ? undefined
-          : () => $importBeaconAst(parseBeaconMarkdown(initialBody))
+        initialBody !== undefined
+          ? () => $importBeaconAst(parseBeaconMarkdown(initialBody))
+          : initialText
+            ? () => $importPlainText(initialText)
+            : undefined
     }),
     // The editor is set up once; later changes to the body don't reset it.
     // eslint-disable-next-line react-hooks/exhaustive-deps

@@ -1,6 +1,6 @@
 import {act, screen, waitFor} from '@testing-library/react';
 import {beforeEach, describe, expect, it, vi} from 'vitest';
-import {design, groupRefOf} from '../test/fixtures';
+import {design, groupRefOf, leadership} from '../test/fixtures';
 
 /** How often the composer's chunk (the editor, with Lexical) has loaded; it waits for `ready`. */
 const chunk = {loads: 0, ready: Promise.resolve()};
@@ -101,6 +101,70 @@ describe('PostComposer', () => {
     await waitFor(() => expect(isEditor(writeBox())).toBe(true));
     await settle();
     expect(document.activeElement).toBe(screen.getByRole('button', {name: 'Elsewhere'}));
+  });
+
+  it('keeps what’s typed or pasted before the editor loads, and carries on from it', async () => {
+    let finishLoading = () => {};
+    chunk.ready = new Promise<void>(resolve => {
+      finishLoading = resolve;
+    });
+    const {user} = await renderComposer();
+
+    await user.click(writeBox());
+    await user.keyboard('Hello');
+    await user.paste(' world');
+    finishLoading();
+
+    await waitFor(() => expect(isEditor(document.activeElement)).toBe(true));
+    await user.keyboard('!');
+    expect(writeBox().textContent).toBe('Hello world!');
+  });
+
+  it('offers the choice of group before the editor loads, first, and keeps it', async () => {
+    let finishLoading = () => {};
+    chunk.ready = new Promise<void>(resolve => {
+      finishLoading = resolve;
+    });
+    const {PostComposer} = await import('./index');
+    const {renderComponent} = await import('../test/renderComponent');
+    const {user} = renderComponent(
+      <PostComposer groups={[groupRefOf(design), groupRefOf(leadership)]} showPicker />
+    );
+
+    await user.tab();
+    const picker = screen.getByRole('button', {name: /Post in/});
+    expect(document.activeElement).toBe(picker);
+    await user.click(picker);
+    await user.click(await screen.findByRole('option', {name: 'Leadership'}));
+    await user.tab();
+    expect(document.activeElement).toBe(writeBox());
+    finishLoading();
+
+    await waitFor(() => expect(isEditor(writeBox())).toBe(true));
+    expect(screen.getByText('Only members of Leadership can see this post.')).toBeDefined();
+  });
+
+  it('says so in place when the editor can’t load, and tries again when asked', async () => {
+    let attempts = 0;
+    vi.doMock('./Composer', async importOriginal => {
+      attempts += 1;
+      if (attempts === 1) throw new TypeError('Failed to fetch dynamically imported module');
+      return importOriginal();
+    });
+    const {user} = await renderComposer();
+
+    await user.click(writeBox());
+    await user.keyboard('Draft');
+
+    expect(await screen.findByRole('heading', {name: 'The editor couldn’t load'})).toBeDefined();
+    expect(screen.getByRole('button', {name: 'Elsewhere'})).toBeDefined();
+    expect(writeBox()).toHaveProperty('value', 'Draft');
+
+    await user.click(screen.getByRole('button', {name: 'Try again'}));
+
+    await waitFor(() => expect(isEditor(writeBox())).toBe(true));
+    expect(writeBox().textContent).toBe('Draft');
+    expect(screen.queryByRole('heading', {name: 'The editor couldn’t load'})).toBeNull();
   });
 
   it('shows the editor straight away once it has loaded', async () => {

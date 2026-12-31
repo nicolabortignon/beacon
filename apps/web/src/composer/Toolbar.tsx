@@ -49,6 +49,7 @@ import {
 } from 'lexical';
 import {type FormEvent, type ReactNode, useCallback, useEffect, useState} from 'react';
 import {Toolbar as AriaToolbar} from 'react-aria-components';
+import {shortcut, toolbar} from './frame';
 import {CodeBlockIcon, QuoteIcon} from './icons';
 
 /** Link destinations the composer accepts (the renderer links nothing else). */
@@ -56,14 +57,6 @@ export function isAllowedUrl(url: string): boolean {
   return /^(?:https?:\/\/\S+|mailto:\S+@\S+)$/i.test(url.trim());
 }
 
-const IS_MAC =
-  typeof navigator !== 'undefined' &&
-  /Mac|iPhone|iPad/.test(navigator.platform || navigator.userAgent);
-
-/** "⌘B" on a Mac, "Ctrl+B" elsewhere. */
-export function shortcut(key: string): string {
-  return IS_MAC ? `⌘${key}` : `Ctrl+${key}`;
-}
 
 /**
  * Back to the text, with the selection it had. Lexical restores the selection, which browsers
@@ -124,19 +117,6 @@ function $readToolbarState(): ToolbarState {
   };
 }
 
-const toolbar = style({
-  display: 'flex',
-  flexWrap: 'wrap',
-  alignItems: 'center',
-  gap: 2,
-  padding: 4,
-  borderBottomWidth: 1,
-  borderTopWidth: 0,
-  borderStartWidth: 0,
-  borderEndWidth: 0,
-  borderStyle: 'solid',
-  borderColor: 'gray-200'
-});
 
 /**
  * Formatting for keyboard and pointer alike, next to the Markdown shortcuts (typing `**bold**`,

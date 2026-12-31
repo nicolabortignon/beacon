@@ -1,19 +1,17 @@
+import type {GroupRef} from '@beacon/core';
+import {Button, Content, Heading, InlineAlert, Picker, PickerItem, Text} from '@react-spectrum/s2';
 import {style} from '@react-spectrum/s2/style' with {type: 'macro'};
-import {
-  lazy,
-  type ReactNode,
-  type Ref,
-  Suspense,
-  useCallback,
-  useEffect,
-  useRef,
-  useState
-} from 'react';
-import type {DraftEditorProps, PostComposerProps, PostEditorProps} from './Composer';
+import {useQuery} from '@tanstack/react-query';
+import {type ReactNode, type Ref, useCallback, useEffect, useId, useRef, useState} from 'react';
+import {PrivacyIcon} from '../groups/privacy';
+import {setupStatusQuery} from '../lib/session';
+import type {DraftEditorProps, PostEditorProps} from './Composer';
+import {editorArea, frame, NewPostFooter, toolbar} from './frame';
 
-// The composer and Lexical load in their own chunks, so pages without a composer (and the first
-// load of any page) don't carry them: a new post's editor once the browser is idle, or as soon as
-// someone reaches for it; an editor for an existing post when someone asks to edit it.
+// The editor and Lexical load in their own chunk, so pages without one (and the first load of any
+// page) don't carry them. A new post's editor loads once the browser is idle, or as soon as
+// someone reaches for it; meanwhile a stand-in takes its place, and takes what's typed. An editor
+// for an existing post loads when someone asks to edit it.
 
 type ComposerModule = typeof import('./Composer');
 
@@ -25,9 +23,6 @@ const loadComposer = () =>
     loaded = module;
     return module;
   });
-
-const LazyPostEditor = lazy(() => loadComposer().then(module => ({default: module.PostEditor})));
-const LazyDraftEditor = lazy(() => loadComposer().then(module => ({default: module.DraftEditor})));
 
 /** Loads the composer's chunk now, e.g. so tests don't wait for it. */
 export function preloadComposer(): Promise<unknown> {
@@ -44,6 +39,208 @@ function whenIdle(callback: () => void): () => void {
   return () => clearTimeout(handle);
 }
 
+/** Where the editor would be, when its chunk couldn't be loaded (offline, or a new release). */
+function LoadFailure({onRetry, children}: {onRetry: () => void; children?: ReactNode}) {
+  return (
+    <InlineAlert variant="negative">
+      <Heading>The editor couldn’t load</Heading>
+      <Content>
+        Check your connection, then try again.{' '}
+        <span className={style({display: 'inline-flex', gap: 8})}>
+          <Button variant="secondary" onPress={onRetry}>
+            Try again
+          </Button>
+          {children}
+        </span>
+      </Content>
+    </InlineAlert>
+  );
+}
+
+const sectionStyle = style({display: 'flex', flexDirection: 'column', gap: 8});
+
+const typing = style({
+  display: 'block',
+  boxSizing: 'border-box',
+  width: 'full',
+  // The editor's height: 96 of text area and 12 of padding above and below.
+  minHeight: 120,
+  maxHeight: 504,
+  padding: 12,
+  margin: 0,
+  borderStyle: 'none',
+  backgroundColor: 'transparent',
+  outlineStyle: 'none',
+  font: 'body',
+  color: 'body'
+});
+
+export interface PostComposerProps {
+  /** Where the post can go: one group (a group's page), or a choice (the home feed). */
+  groups: GroupRef[];
+  /** Offer `groups` in a picker. */
+  showPicker?: boolean;
+}
+
+/**
+ * Writing a new post. The choice of group is here, so it's there from the start, in its place;
+ * the editor below it (see composer/Composer.tsx) loads when the browser is idle, or at once when
+ * the pointer reaches it or someone tabs to it. Until then a plain text box with the editor's look
+ * takes its place: what's typed in it carries on in the editor, and so does focus.
+ */
+export function PostComposer({groups, showPicker = false}: PostComposerProps) {
+  const [groupId, setGroupId] = useState<string | null>(
+    groups.length === 1 ? (groups[0]?.id ?? null) : null
+  );
+  const group = groups.find(candidate => candidate.id === groupId) ?? null;
+  return (
+    <section aria-label="New post" className={sectionStyle}>
+      {showPicker && (
+        <Picker
+          label="Post in"
+          placeholder="Choose a group"
+          items={groups}
+          selectedKey={groupId}
+          onSelectionChange={key => setGroupId(key === null ? null : String(key))}
+          styles={style({width: 'full', maxWidth: 320})}>
+          {item => (
+            <PickerItem id={item.id} textValue={item.name}>
+              <PrivacyIcon privacy={item.privacy} />
+              <Text>{item.name}</Text>
+            </PickerItem>
+          )}
+        </Picker>
+      )}
+      <NewPostEditor group={group} />
+    </section>
+  );
+}
+
+/** The editor, or its stand-in until the editor has loaded. */
+function NewPostEditor({group}: {group: GroupRef | null}) {
+  const [composer, setComposer] = useState(loaded);
+  const [failed, setFailed] = useState(false);
+  const [text, setText] = useState('');
+  const [autoFocus, setAutoFocus] = useState(false);
+  const textBox = useRef<HTMLTextAreaElement>(null);
+  const loading = useRef(false);
+
+  const load = useCallback(() => {
+    if (loading.current) return;
+    loading.current = true;
+    loadComposer().then(
+      module => {
+        // Focus follows into the editor only if it's still in the text box.
+        setAutoFocus(textBox.current !== null && textBox.current === document.activeElement);
+        setComposer(module);
+      },
+      () => {
+        loading.current = false;
+        setFailed(true);
+      }
+    );
+  }, []);
+
+  useEffect(() => (composer || failed ? undefined : whenIdle(load)), [composer, failed, load]);
+
+  if (composer) {
+    return <composer.NewPostFrame group={group} initialText={text} autoFocus={autoFocus} />;
+  }
+  return (
+    <>
+      <EditorStandIn
+        ref={textBox}
+        group={group}
+        text={text}
+        onTextChange={setText}
+        onReach={failed ? undefined : load}
+      />
+      {failed && (
+        <LoadFailure
+          onRetry={() => {
+            setFailed(false);
+            load();
+          }}
+        />
+      )}
+    </>
+  );
+}
+
+/**
+ * The new post's editor before it has loaded: its frame, with a plain text box in place of the
+ * editor, which asks for the real one when the pointer reaches it or it gets focus.
+ */
+function EditorStandIn({
+  ref,
+  group,
+  text,
+  onTextChange,
+  onReach
+}: {
+  ref: Ref<HTMLTextAreaElement>;
+  group: GroupRef | null;
+  text: string;
+  onTextChange: (text: string) => void;
+  onReach: (() => void) | undefined;
+}) {
+  const orgName = useQuery(setupStatusQuery).data?.orgName;
+  const audienceId = useId();
+  const hintId = useId();
+  return (
+    <div className={frame} onPointerEnter={onReach} onPointerDown={onReach}>
+      {/* The toolbar's place, at its height. */}
+      <div className={toolbar} aria-hidden>
+        <div className={style({height: 24})} />
+      </div>
+      <div className={editorArea}>
+        <textarea
+          ref={ref}
+          aria-label="Write a post"
+          aria-describedby={`${audienceId} ${hintId}`}
+          placeholder="Write a post…"
+          className={typing}
+          style={{resize: 'none'}}
+          value={text}
+          onChange={event => onTextChange(event.target.value)}
+          onFocus={onReach}
+        />
+      </div>
+      <NewPostFooter
+        group={group}
+        orgName={orgName}
+        audienceId={audienceId}
+        hintId={hintId}
+        isPostDisabled
+        onPost={() => {}}
+      />
+    </div>
+  );
+}
+
+/** The composer's module, loaded now; with a way to try again if that fails. */
+function useComposer() {
+  const [composer, setComposer] = useState(loaded);
+  const [failed, setFailed] = useState(false);
+  const [attempt, setAttempt] = useState(0);
+  useEffect(() => {
+    if (composer) return;
+    let current = true;
+    loadComposer().then(
+      module => current && setComposer(module),
+      () => current && setFailed(true)
+    );
+    return () => {
+      current = false;
+    };
+  }, [composer, attempt]);
+  const retry = useCallback(() => {
+    setFailed(false);
+    setAttempt(previous => previous + 1);
+  }, []);
+  return {composer, failed, retry};
+}
+
 const placeholder = style({
   height: 168,
   borderWidth: 1,
@@ -58,99 +255,34 @@ function ComposerPlaceholder({label}: {label: string}) {
   return <div role="status" aria-label={label} className={placeholder} />;
 }
 
-function Loading({label, children}: {label: string; children: ReactNode}) {
-  return <Suspense fallback={<ComposerPlaceholder label={label} />}>{children}</Suspense>;
-}
-
-const standInStyle = style({
-  boxSizing: 'border-box',
-  height: 168,
-  padding: 12,
-  // Where the editor's own placeholder sits, below its toolbar.
-  paddingTop: 56,
-  borderWidth: 1,
-  borderStyle: 'solid',
-  borderColor: 'gray-300',
-  borderRadius: 'lg',
-  backgroundColor: 'layer-2',
-  font: 'body',
-  color: 'gray-600',
-  cursor: 'text',
-  outlineStyle: {default: 'none', ':focus-visible': 'solid'},
-  outlineWidth: 2,
-  outlineOffset: 2,
-  outlineColor: 'focus-ring'
-});
-
-/**
- * The new post's editor, before it has loaded: it looks like an empty one, and asks for the real
- * one when the pointer reaches it or it gets focus.
- */
-function ComposerStandIn({ref, onWake}: {ref: Ref<HTMLDivElement>; onWake: () => void}) {
-  return (
-    <section aria-label="New post">
-      <div
-        ref={ref}
-        role="textbox"
-        aria-label="Write a post"
-        aria-multiline
-        aria-placeholder="Write a post…"
-        tabIndex={0}
-        className={standInStyle}
-        onPointerEnter={onWake}
-        onPointerDown={onWake}
-        onFocus={onWake}>
-        <span aria-hidden>Write a post…</span>
-      </div>
-    </section>
-  );
-}
-
-/**
- * Writing a new post. See composer/Composer.tsx.
- *
- * A page with a composer opens without it, and loads it when the browser is idle, or at once when
- * the pointer reaches it or someone tabs to it. Until then a stand-in takes its place; focus on
- * the stand-in moves into the editor when it appears.
- */
-export function PostComposer(props: PostComposerProps) {
-  const [composer, setComposer] = useState(loaded);
-  const [autoFocus, setAutoFocus] = useState(false);
-  const [failure, setFailure] = useState<unknown>(null);
-  const standIn = useRef<HTMLDivElement>(null);
-  const waking = useRef(false);
-
-  const wake = useCallback(() => {
-    if (waking.current) return;
-    waking.current = true;
-    loadComposer().then(module => {
-      setAutoFocus(standIn.current !== null && standIn.current === document.activeElement);
-      setComposer(module);
-    }, setFailure);
-  }, []);
-
-  useEffect(() => (composer ? undefined : whenIdle(wake)), [composer, wake]);
-
-  // As a lazy component would: the page's error boundary explains.
-  if (failure) throw failure;
-  if (!composer) return <ComposerStandIn ref={standIn} onWake={wake} />;
-  return <composer.PostComposer {...props} autoFocus={autoFocus} />;
-}
-
 /** Editing a post in place. See composer/Composer.tsx. */
 export function PostEditor(props: PostEditorProps) {
-  return (
-    <Loading label="Loading the editor">
-      <LazyPostEditor {...props} />
-    </Loading>
-  );
+  const {composer, failed, retry} = useComposer();
+  if (composer) return <composer.PostEditor {...props} />;
+  if (failed) {
+    return (
+      <LoadFailure onRetry={retry}>
+        <Button variant="secondary" fillStyle="outline" onPress={props.onDone}>
+          Cancel
+        </Button>
+      </LoadFailure>
+    );
+  }
+  return <ComposerPlaceholder label="Loading the editor" />;
 }
 
 /** Editing a post that wasn't published. See composer/Composer.tsx. */
 export function DraftEditor(props: DraftEditorProps) {
-  return (
-    <Loading label="Loading the editor">
-      <LazyDraftEditor {...props} />
-    </Loading>
-  );
+  const {composer, failed, retry} = useComposer();
+  if (composer) return <composer.DraftEditor {...props} />;
+  if (failed) {
+    return (
+      <LoadFailure onRetry={retry}>
+        <Button variant="secondary" fillStyle="outline" onPress={props.onCancel}>
+          Cancel
+        </Button>
+      </LoadFailure>
+    );
+  }
+  return <ComposerPlaceholder label="Loading the editor" />;
 }
