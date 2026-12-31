@@ -852,18 +852,6 @@ pub(crate) async fn update(
     let (current, facts, actor) = lock_visible(&mut tx, &auth, &id).await?;
     policy::edit_group(&facts, &actor)?;
 
-    let mut errors = Vec::new();
-    let name = update.name.map(|name| check_name(&mut errors, &name));
-    let description = update.description.map(|description| {
-        check_description(&mut errors, description.as_deref().unwrap_or_default())
-    });
-    if !errors.is_empty() {
-        return Err(ApiError::Validation(errors));
-    }
-    let name = name.flatten().unwrap_or_else(|| current.name.clone());
-    let description = description
-        .flatten()
-        .unwrap_or_else(|| current.description.clone());
     let privacy = update.privacy.unwrap_or(current.privacy);
     let posting = update.posting.unwrap_or(current.posting);
     if privacy.audience() > current.privacy.audience() {
@@ -877,6 +865,19 @@ pub(crate) async fn update(
     } else {
         policy::change_privacy(&facts, &actor, privacy, false)?;
     }
+    // Validation comes after the conflicts, like every other answer.
+    let mut errors = Vec::new();
+    let name = update.name.map(|name| check_name(&mut errors, &name));
+    let description = update.description.map(|description| {
+        check_description(&mut errors, description.as_deref().unwrap_or_default())
+    });
+    if !errors.is_empty() {
+        return Err(ApiError::Validation(errors));
+    }
+    let name = name.flatten().unwrap_or_else(|| current.name.clone());
+    let description = description
+        .flatten()
+        .unwrap_or_else(|| current.description.clone());
 
     let changed: Vec<&str> = [
         ("name", name != current.name),

@@ -341,6 +341,15 @@ async fn groups_become_less_private_only_while_they_have_no_posts(db: PgPool) {
         code(app.send(privacy("closed")).await).await,
         (StatusCode::CONFLICT, json!("privacy_widening"))
     );
+    // Conflicts come before validation errors.
+    let both = ada.patch(
+        &group_uri(&group, ""),
+        json!({"privacy": "closed", "name": ""}),
+    );
+    assert_eq!(
+        code(app.send(both).await).await,
+        (StatusCode::CONFLICT, json!("privacy_widening"))
+    );
     // Deleted posts are gone for everyone, so they don't hold the group back.
     app.send(ada.delete(&format!("/api/v1/posts/{}", id_of(&post))))
         .await;

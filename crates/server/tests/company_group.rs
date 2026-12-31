@@ -119,6 +119,15 @@ async fn the_company_group_stays_open_and_unarchived_with_roles_that_follow_org_
             "{privacy}"
         );
     }
+    let close_and_garble = owner.patch(
+        &group_uri(&company, ""),
+        json!({"privacy": "closed", "description": "\u{7}"}),
+    );
+    assert_eq!(
+        code(app.send(close_and_garble).await).await,
+        company_group,
+        "conflicts come before validation errors"
+    );
     for archiver in [&owner, &admin] {
         let archive = archiver.post(&group_uri(&company, "/archive"));
         assert_eq!(code(app.send(archive).await).await, company_group);
