@@ -13,6 +13,8 @@
 #   undone a minute later.
 # - A commit whose build or deploy failed goes into /stack/updater/failed and isn't retried
 #   until the branch moves again, or until someone deletes that file.
+# - While /stack/NEEDS_ATTENTION exists (beaconctl writes it when a failure needs a person), it
+#   neither builds nor deploys, until a person runs `beaconctl resolve`.
 # - If the commit is already running (pushed from the Mac), or its image already exists, the
 #   build is skipped.
 # - Builds must not starve the NAS's other services. No build starts while MemAvailable is
@@ -32,6 +34,7 @@ SRC="$STACK/src"
 KEY="$STATE/deploy_key"
 LAST_MAIN="$STATE/last-main"
 FAILED="$STATE/failed"
+ATTENTION="$STACK/NEEDS_ATTENTION"
 REPO="${REPO_SSH_URL:-}"
 BRANCH="${BRANCH:-main}"
 INTERVAL="${INTERVAL:-60}"
@@ -243,6 +246,10 @@ prune_build_cache() {
 cycle() {
   local remote sha last failed version tag image rc avail
   setup_ok || return 0
+  if [ -e "$ATTENTION" ]; then
+    note "Deploys are stopped until a person deals with $ATTENTION and runs beaconctl resolve. It says: $(head -n 1 "$ATTENTION" | cut -d' ' -f2-)"
+    return 0
+  fi
   if ! remote="$(GIT_SSH_COMMAND="$(ssh_command)" git ls-remote "$REPO" "refs/heads/$BRANCH" 2>&1)"; then
     # git ends with a generic "...and the repository exists."; the first line has the cause,
     # such as "Permission denied (publickey)".
@@ -331,6 +338,15 @@ cycle() {
       handled "$sha"
       log "Deployed $image"
       prune_build_cache
+      ;;
+    2)
+      write_state "$FAILED" "$sha"
+      log "Deploying $image failed and needs a person (exit 2, details above, and in $ATTENTION); ${sha:0:7} won't be retried"
+      return 1
+      ;;
+    3)
+      log "beaconctl didn't deploy $image: $ATTENTION appeared in the meantime. Trying again once it's resolved"
+      return 1
       ;;
     75)
       log "Another deploy held the lock for too long; trying again on the next poll"

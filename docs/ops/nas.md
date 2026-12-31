@@ -114,6 +114,7 @@ beaconctl() { (. ~/.config/beacon/nas.env && ssh -i "$NAS_KEY" -o LogLevel=ERROR
 - It polls `main` every 60 s, and acts only when `main` **moves** past the commit it last handled (`updater/last-main`). A push from the Mac or a manual rollback stays in place until the next release.
 - If `main`'s commit is already running (because you pushed it from the Mac) or already built, it skips the build.
 - **Frugal builds.** The NAS's memory is shared with many other services, so a build never starts while the NAS has less than 1.5 GiB available. It waits for a later poll and logs once that it's waiting. Builds run in their own BuildKit container (`beacon-staging-builder`), capped at 1.5 GiB without swap, one build step at a time, with 2 cargo jobs and no LTO. If a build hits the cap, that build fails ("cannot allocate memory" in its log) and nothing else on the NAS is affected. The builder's cache is trimmed to 10 GB, and other apps' build caches are never touched.
+- While `NEEDS_ATTENTION` exists, it neither builds nor deploys (see [When Beacon needs a person](#when-beacon-needs-a-person)).
 - A commit whose build or deploy failed is written to `updater/failed` and isn't retried until `main` moves again. To retry it, delete that file: `rm updater/failed`. To redeploy `main` from scratch, delete `updater/last-main`.
 - Each build's log goes to `updater/build-<sha7>.log` (the newest 5 are kept).
 - The updater only builds and deploys images. Changes to `compose.yaml`, `beaconctl` or the updater itself arrive with the next `scripts/deploy-nas.sh`; until then the updater logs a note that they differ.
@@ -130,7 +131,7 @@ Some failures can't be fixed by an automatic rollback. `beaconctl` then exits wi
 | `beaconctl restore` couldn't load the dump | Beacon's container is removed | `beaconctl restore <the safety dump it names> --yes` |
 | `beaconctl restore` loaded the dump, but the running version isn't healthy with it | The version is left running | Deploy the version the dump came from, or restore the safety dump |
 
-While `NEEDS_ATTENTION` exists, `beaconctl deploy` and `beaconctl rollback` refuse to run (status 3), so nothing deploys on top of a broken database, and `scripts/deploy-nas.sh` stops before it builds anything. `backup`, `restore`, `status` and `logs` still work. `beaconctl status` shows the file's content at the top. Once Beacon is fine again, clear it:
+While `NEEDS_ATTENTION` exists, `beaconctl deploy` and `beaconctl rollback` refuse to run (status 3), so nothing deploys on top of a broken database: `scripts/deploy-nas.sh` stops before it builds anything, and the updater waits (its log says why). `backup`, `restore`, `status` and `logs` still work. `beaconctl status` shows the file's content at the top. Once Beacon is fine again, clear it:
 
 ```sh
 beaconctl resolve

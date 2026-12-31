@@ -138,6 +138,32 @@ rm -f "$STACK/updater/deploy_key"
 cycles 1 REPO_SSH_URL="tester@github.example:$ORIGIN"
 assert_ok "without a deploy key it says what's missing" grep -q "No deploy key" "$OUT"
 
+section "updater: NEEDS_ATTENTION stops it"
+new_nas
+sha="$(head_sha)"
+echo "2026-12-31T00:00:00Z Deploy of beacon-staging:x failed and the database couldn't be restored." > "$STACK/NEEDS_ATTENTION"
+cycles 2
+assert_eq 0 "$(builds)" "with NEEDS_ATTENTION it doesn't build"
+assert_eq 0 "$(deploys)" "...or deploy"
+assert_eq 1 "$(grep -c "NEEDS_ATTENTION" "$OUT")" "...and says why, once"
+assert_ok "...quoting the file" grep -q "the database couldn't be restored" "$OUT"
+assert_eq "" "$(state failed)" "...without marking the commit failed"
+rm -f "$STACK/NEEDS_ATTENTION"
+cycles 1
+assert_eq "$sha" "$(state last-main)" "once a person resolves it, the commit is deployed"
+failed_sha="$(commit two)"
+echo 2 > "$FAKE/beaconctl-rc"
+cycles 1
+assert_eq "$failed_sha" "$(state failed)" "a deploy that needs a person (exit 2) marks the commit failed"
+assert_ok "...and points at NEEDS_ATTENTION" grep -q "NEEDS_ATTENTION" "$OUT"
+sha="$(commit three)"
+echo 3 > "$FAKE/beaconctl-rc"
+cycles 1
+assert_eq "$failed_sha" "$(state failed)" "a deploy refused because of NEEDS_ATTENTION (exit 3) isn't a failure"
+rm -f "$FAKE/beaconctl-rc"
+cycles 1
+assert_eq "$sha" "$(state last-main)" "...and is tried again on the next poll"
+
 # ---------------------------------------------------------------- summary
 
 echo
