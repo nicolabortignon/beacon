@@ -44,3 +44,36 @@ The rules live in pure modules under `src/lib/` with Vitest tests; screens and `
 - **Screens:**
   - Me: profile, edit profile, signed-in devices, sign out.
   - People: directory search with an endless `FlatList` (FlashList isn't a dependency), and profiles with manager and reports. Reached from Me and from the Home header.
+
+## Groups, posts and feeds
+
+Built to the v0.0.3 contract (`docs/plans/2026-12-31-v0.0.3-groups-posts.md`). As with accounts, the rules are pure modules under `src/lib/` with Vitest tests.
+
+- **API calls** for groups, posts, feeds and hashtags are in `groupsApi.ts`, parsed before screens see them. A `viewer` flag the server leaves out reads as false, and a role, privacy or posting mode from a newer server reads as the most restrictive one.
+- **What people may do** comes from the server's `viewer` flags (`groups.ts`). The one exception is "Remove from group", which follows the plan's rules table: group admins can remove anyone, moderators only members, nobody leaves the company group that way.
+- **Feeds** (`feed.ts`, run by `useFeed.ts`) page with cursors and ignore stale answers.
+  - Group feeds show pinned posts first.
+  - The home feed draws "New since you last looked" above the first post at or below the marker that came with the first page, and keeps it there while paging. Once the newest post has been on screen, `POST /feed/seen` moves the marker forward.
+  - Until realtime (0.0.5), a feed on screen checks for new posts when it comes back into view and every minute. Newer posts wait behind a "New posts" button, so the list never moves under the person's thumb.
+  - The person's own new, edited, pinned and deleted posts reach every feed through an app-wide event bus (`events.ts`).
+- **Post bodies** are drawn by `components/BeaconMarkdown.tsx`: the AST becomes native `Text`, with no HTML or WebView. Links open in the system browser, after a second check that they are `http`, `https` or `mailto`. Mentions open the profile and hashtags their feed.
+- **The composer** (`app/compose.tsx`, logic in `lib/composer/`):
+  - The TextInput's content is nested `Text` built from text and mention segments, so a mention reads as a styled `@Name`, never as Markdown.
+  - Each change the input reports becomes one edit at the caret, whichever order the platform reports text and selection in. Deleting into a mention removes all of it, and typing inside one turns it back into text.
+  - On send, segments serialise to Beacon Markdown. Editing a post turns its mentions back into segments only where that gives back exactly the same text.
+  - Above the keyboard: people and hashtag suggestions for the `@` or `#` word at the caret, and a toolbar for bold, italic, lists, quotes, code and links.
+  - It also states who can see the post, mirrors the server's limits and sends one `Idempotency-Key` per session.
+- **Trays, not popovers:** post, member and group actions open one app-wide `ActionSheet` (`components/ActionSheetHost.tsx`). An action that asks for confirmation runs only once the sheet has closed.
+- **Screens:**
+  - Home: the feed and a compose button.
+  - Groups: Yours and Discover with search, and a create-group screen.
+  - A group: Posts, About and Members, join, ask to join or leave, editing and archiving for admins, join requests and adding people for admins and moderators.
+  - Also a hashtag's posts, a single post, and the composer.
+
+**Temporary until `feature/content` lands** (each file says how to swap it):
+
+| File | Replaced by, from `@beacon/core` |
+|---|---|
+| `src/lib/markdown/ast.ts` | the `Block` and `Inline` types |
+| `src/lib/markdown/parse.ts` (plain paragraphs, no Markdown) | `parseBeaconMarkdown` |
+| `src/lib/composer/coreSeam.ts` and its test | `activeTokenAt`, `serializeMention` and `extractBeaconMarkdown` |
