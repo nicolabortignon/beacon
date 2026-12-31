@@ -3,7 +3,7 @@ import type { MarkdownIt as MarkdownItInstance, Token } from 'markdown-it';
 import type { Block, Inline } from './ast';
 import { splitHashtags } from './hashtags';
 import { classifyDestination } from './links';
-import { trimWhiteSpace } from './text';
+import { normaliseBlockTabs, trimWhiteSpace } from './text';
 
 interface Parser {
   md: MarkdownItInstance;
@@ -41,20 +41,26 @@ function getParser(): Parser {
 
 /**
  * Parses Beacon Markdown into its syntax tree. Never throws: input that the parser can't handle
- * comes back as one paragraph of plain text.
+ * comes back as one paragraph of plain text. Tabs next to `>` in block prefixes are expanded first
+ * (see normaliseBlockTabs).
  */
 export function parseBeaconMarkdown(source: string): Block[] {
   if (typeof source !== 'string') return [];
+  const normalised = normaliseBlockTabs(source);
   try {
-    return parseWithoutFallback(source);
+    return parseNormalised(normalised);
   } catch {
-    const text = trimWhiteSpace(source);
+    const text = trimWhiteSpace(normalised);
     return text === '' ? [] : [{ type: 'paragraph', children: [{ type: 'text', text }] }];
   }
 }
 
 /** The parser without the safety net, so tests can see any exception. Not exported publicly. */
 export function parseWithoutFallback(source: string): Block[] {
+  return parseNormalised(normaliseBlockTabs(source));
+}
+
+function parseNormalised(source: string): Block[] {
   const { md, encodeHref } = getParser();
   return convertBlocks(md.parse(source, {}), md, encodeHref);
 }

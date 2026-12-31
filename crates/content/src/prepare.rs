@@ -51,17 +51,123 @@ pub(crate) struct Prepared {
     pub(crate) urls: Vec<(Range<usize>, String)>,
 }
 
-/// `\r\n` and lone `\r` become `\n`; NUL becomes U+FFFD; tabs after a closing code fence become
-/// spaces.
+/// `\r\n` and lone `\r` become `\n`; NUL becomes U+FFFD; tabs next to a `>` in a block prefix
+/// (see [`normalise_block_tabs`]) and after a code fence become spaces.
 pub(crate) fn normalise(source: &str) -> String {
     let text = source
         .replace("\r\n", "\n")
         .replace('\r', "\n")
         .replace('\0', "\u{fffd}");
     if text.contains('\t') {
-        untab_fences(&text)
+        untab_fences(&normalise_block_tabs(&text))
     } else {
         text
+    }
+}
+
+/// Expands to spaces, up to the next tab stop (every 4 columns from the start of the line), every
+/// tab in a line's block prefix that comes after a `>`, or that a `>` follows with only spaces and
+/// tabs between. The block prefix is the leading run of spaces, tabs, `>` and list markers (`-`,
+/// `*`, `+`, or 1–9 digits and `.` or `)`) followed by a space, a tab or the end of the line.
+/// Every other tab stays. Lines end at `\n`, `\r\n` or `\r`.
+///
+/// Both parsers get tabs next to a `>` wrong. markdown-it 15.3, in the clients, counts tab stops
+/// inside a block quote nested in another from the wrong column: its blockquote rule sets
+/// `bsCount` without the columns of the quotes around it. pulldown-cmark 0.13 takes a `>` that a
+/// tab pushes to the fourth column or beyond as continuing a block quote: `scan_containers` skips
+/// three columns of indentation, splitting the tab, then accepts the `>` without checking what is
+/// left of the tab. Either makes quotes and lists nest differently, so the clients and the server
+/// could disagree about what a post holds. With the tabs expanded first they read the same blocks.
+/// [`crate::extract`] does it before anything else, as `parseBeaconMarkdown` and
+/// `extractBeaconMarkdown` in `@beacon/core` do, and `normaliseBlockTabs` there does exactly this;
+/// posts are stored as written.
+///
+/// ```
+/// assert_eq!(beacon_content::normalise_block_tabs("> >\tx\n\t>x\n-\ty"), "> > x\n    >x\n-\ty");
+/// ```
+pub fn normalise_block_tabs(source: &str) -> String {
+    if !source.contains('\t') {
+        return source.to_owned();
+    }
+    let bytes = source.as_bytes();
+    let mut output = String::with_capacity(source.len() + 16);
+    let mut copied = 0;
+    let mut line_start = 0;
+    while line_start <= bytes.len() {
+        let end = bytes[line_start..]
+            .iter()
+            .position(|&b| b == b'\n' || b == b'\r')
+            .map_or(bytes.len(), |offset| line_start + offset);
+        let mut column = 0;
+        let mut quoted = false;
+        // The end of the run of spaces and tabs holding the current tab, and whether a `>` follows.
+        let mut blanks_end = line_start;
+        let mut blanks_before_quote = false;
+        let mut index = line_start;
+        while index < end {
+            match bytes[index] {
+                b' ' => {
+                    column += 1;
+                    index += 1;
+                }
+                b'\t' => {
+                    if index >= blanks_end {
+                        blanks_end = index
+                            + bytes[index..end]
+                                .iter()
+                                .position(|&b| b != b' ' && b != b'\t')
+                                .unwrap_or(end - index);
+                        blanks_before_quote = blanks_end < end && bytes[blanks_end] == b'>';
+                    }
+                    let width = 4 - column % 4;
+                    if quoted || blanks_before_quote {
+                        output.push_str(&source[copied..index]);
+                        output.extend(std::iter::repeat_n(' ', width));
+                        copied = index + 1;
+                    }
+                    column += width;
+                    index += 1;
+                }
+                b'>' => {
+                    quoted = true;
+                    column += 1;
+                    index += 1;
+                }
+                _ => match list_marker_length(&bytes[index..end]) {
+                    0 => break,
+                    marker => {
+                        column += marker;
+                        index += marker;
+                    }
+                },
+            }
+        }
+        line_start = end + 1;
+    }
+    output.push_str(&source[copied..]);
+    output
+}
+
+/// The length of a list marker at the start of `line` (`-`, `*`, `+`, or 1–9 digits and `.` or `)`)
+/// followed by a space, a tab or the end of the line, or 0.
+fn list_marker_length(line: &[u8]) -> usize {
+    let length = match line.first() {
+        Some(b'-' | b'*' | b'+') => 1,
+        _ => {
+            let digits = line
+                .iter()
+                .take(9)
+                .take_while(|b| b.is_ascii_digit())
+                .count();
+            if digits == 0 || !matches!(line.get(digits), Some(b'.' | b')')) {
+                return 0;
+            }
+            digits + 1
+        }
+    };
+    match line.get(length) {
+        None | Some(b' ' | b'\t') => length,
+        Some(_) => 0,
     }
 }
 
@@ -707,6 +813,46 @@ fn is_autolink(text: &str) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    // The same cases as normaliseBlockTabs in `@beacon/core`'s text.test.ts: the two must agree.
+    const BLOCK_TABS: &[(&str, &str)] = &[
+        ("", ""),
+        ("no tabs\n> here", "no tabs\n> here"),
+        (">\tx", ">   x"),
+        ("> >\tx", "> > x"),
+        (">>\t\tx", ">>      x"),
+        ("\t>\tx", "    >   x"),
+        ("> -\tx", "> - x"),
+        ("-\t>\tx", "-   >   x"),
+        ("> 1.\tx", "> 1.    x"),
+        ("> 123456789)\tx", "> 123456789)    x"),
+        ("> 1234567890.\tx", "> 1234567890.\tx"),
+        ("> -x\ty", "> -x\ty"),
+        ("> x\t>\ty", "> x\t>\ty"),
+        (">\t\r\n>\t\r>\tx\n-\tx", ">   \r\n>   \r>   x\n-\tx"),
+        ("*\t>\t*", "*   >   *"),
+        ("> \t", ">   "),
+        (">  \t  >\t", ">     > "),
+        ("    >\tcode", "    >   code"),
+        ("+\t>\t+x", "+   >   +x"),
+        ("> \u{e9}\t", "> \u{e9}\t"),
+        ("\t>", "    >"),
+        (" \t \t>x", "        >x"),
+        ("\t-\t>x", "\t-   >x"),
+        ("-\t\t>x", "-       >x"),
+        ("1.\t>", "1.  >"),
+        ("\t\t\t>", "            >"),
+        ("> \t>\tx", ">   >   x"),
+        ("\t\tx\n\t1.\tx", "\t\tx\n\t1.\tx"),
+        ("x\t>", "x\t>"),
+    ];
+
+    #[test]
+    fn block_tabs_next_to_a_quote_marker_expand_to_tab_stops() {
+        for &(input, expected) in BLOCK_TABS {
+            assert_eq!(normalise_block_tabs(input), expected, "{input:?}");
+        }
+    }
 
     #[test]
     fn rewriting_keeps_offsets_inside_urls_and_marks_html() {
