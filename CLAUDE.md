@@ -10,7 +10,9 @@ Read before working:
 ## Environment (owner's Mac)
 - Run `source scripts/dev/env.sh` first, in every shell. It puts Node 26 LTS (`~/.local/node26`) and Rust (`~/.cargo`) on PATH, and works around Docker config access in sandboxes.
 - Don't install anything with Homebrew (its prefix isn't writable), don't install global npm packages, and don't use `sudo`. Use npm workspaces (no pnpm or yarn).
-- Development and test Postgres runs in Docker: `docker compose -f deploy/compose.dev.yaml up -d`.
+- **Never run Docker commands** that start, stop, change or enter containers: `docker run`, `exec`, `start`, `stop`, `rm`, `update`, `compose up`/`down`/`run`, `buildx`. That includes running them over ssh on the NAS. Each one waits for the owner's approval. Read-only `docker ps`, `logs` and `inspect` are fine.
+- **Development and test Postgres** is always on at `localhost:5432`, from `deploy/compose.dev.yaml` with `restart: unless-stopped`. The owner starts it once with `docker compose -f deploy/compose.dev.yaml up -d`. Every agent shares it: `#[sqlx::test]` gives each test its own temporary database, so nobody needs a container of their own. Don't use or drop databases you didn't create. If it isn't reachable, stop and say so; don't start a container.
+- **Deploying to the NAS** goes through `scripts/deploy-nas.sh` or the NAS auto-updater (a new release on `main`), never through hand-typed Docker commands.
 - The NAS (staging, linux/amd64): connection settings are in `~/.config/beacon/nas.env`. Touch only Beacon's stack in `/volume1/docker/beacon-staging`; the NAS also runs the owner's other apps.
 
 ## Layout
