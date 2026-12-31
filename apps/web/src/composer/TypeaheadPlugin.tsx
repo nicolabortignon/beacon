@@ -58,6 +58,9 @@ const menu = style({
   boxSizing: 'border-box'
 });
 
+// As S2's menu items: the suggestion the arrow keys are on has focus in all but name
+// (aria-activedescendant), so it gets the focus ring and a darker background, and system colours
+// in forced-colours mode.
 const option = style<{isSelected: boolean}>({
   display: 'flex',
   alignItems: 'center',
@@ -67,8 +70,15 @@ const option = style<{isSelected: boolean}>({
   borderRadius: 'default',
   cursor: 'default',
   font: 'ui',
-  color: 'body',
-  backgroundColor: {default: 'transparent', isSelected: 'gray-100'}
+  color: {default: 'neutral', forcedColors: {default: 'ButtonText', isSelected: 'HighlightText'}},
+  backgroundColor: {
+    default: 'transparent',
+    isSelected: {default: 'gray-200', forcedColors: 'Highlight'}
+  },
+  outlineStyle: {default: 'none', isSelected: 'solid'},
+  outlineColor: {default: 'focus-ring', forcedColors: 'Highlight'},
+  outlineWidth: 2,
+  outlineOffset: -2
 });
 
 const optionText = style({display: 'flex', flexDirection: 'column', minWidth: 0});

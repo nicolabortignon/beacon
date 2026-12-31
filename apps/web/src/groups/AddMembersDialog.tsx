@@ -13,7 +13,7 @@ import {
   Text
 } from '@react-spectrum/s2';
 import UserAddIcon from '@react-spectrum/s2/icons/UserAdd';
-import {style} from '@react-spectrum/s2/style' with {type: 'macro'};
+import {focusRing, style} from '@react-spectrum/s2/style' with {type: 'macro'};
 import {keepPreviousData, useMutation, useQuery, useQueryClient} from '@tanstack/react-query';
 import {useEffect, useState} from 'react';
 import {
@@ -46,7 +46,11 @@ const results = style({
   outlineStyle: 'none'
 });
 
+// As S2's menu items: a focus ring and a darker background for keyboard focus, and system colours
+// in forced-colours mode.
 const result = style<ListBoxItemRenderProps>({
+  ...focusRing(),
+  outlineOffset: -2,
   display: 'flex',
   flexDirection: 'column',
   gap: 2,
@@ -54,10 +58,13 @@ const result = style<ListBoxItemRenderProps>({
   paddingY: 8,
   borderRadius: 'sm',
   font: 'ui',
-  color: 'body',
+  color: {default: 'neutral', forcedColors: {default: 'ButtonText', isFocused: 'HighlightText'}},
   cursor: 'default',
-  outlineStyle: 'none',
-  backgroundColor: {default: 'transparent', isFocused: 'gray-100', isHovered: 'gray-100'}
+  backgroundColor: {
+    default: 'transparent',
+    isHovered: 'gray-100',
+    isFocused: {default: 'gray-100', isFocusVisible: 'gray-200', forcedColors: 'Highlight'}
+  }
 });
 
 const hint = style({font: 'ui', color: 'gray-700', paddingX: 12, paddingY: 8});
