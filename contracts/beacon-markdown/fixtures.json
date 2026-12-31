@@ -5827,6 +5827,42 @@
     "plainText": "x ~#tag y"
   },
   {
+    "name": "two runs of three tildes that can only open stay text",
+    "input": ". ~~~#t ~~~*",
+    "ast": [
+      {
+        "type": "paragraph",
+        "children": [
+          {
+            "type": "text",
+            "text": ". ~~~#t ~~~*"
+          }
+        ]
+      }
+    ],
+    "mentions": [],
+    "hashtags": [],
+    "plainText": ". ~~~#t ~~~*"
+  },
+  {
+    "name": "a run of three tildes that can only open doesn't pair with an escaped run",
+    "input": "_\" ~~~**!\\~~~x y",
+    "ast": [
+      {
+        "type": "paragraph",
+        "children": [
+          {
+            "type": "text",
+            "text": "_\" ~~~**!~~~x y"
+          }
+        ]
+      }
+    ],
+    "mentions": [],
+    "hashtags": [],
+    "plainText": "_\" ~~~**!~~~x y"
+  },
+  {
     "name": "line breaks inside a link",
     "input": "[one\ntwo](https://example.com)",
     "ast": [

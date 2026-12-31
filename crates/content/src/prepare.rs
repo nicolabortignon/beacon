@@ -372,7 +372,7 @@ fn scan(source: &str, inserted: &[(usize, char)]) -> Scan {
     let mut html = Vec::new();
     let mut text: Vec<Run> = Vec::new();
     let mut tildes = Vec::new();
-    let doubles = double_tilde_runs(source);
+    let tilde_runs = TildeRuns::new(source);
     // The links and images the parser is inside: `true` for an image.
     let mut containers: Vec<bool> = Vec::new();
     // Where each image's description ends, as far as the parser has read; the images the parser
@@ -383,8 +383,8 @@ fn scan(source: &str, inserted: &[(usize, char)]) -> Scan {
     let mut run_images: Vec<Option<usize>> = Vec::new();
     let mut in_code_block = false;
     let mut in_html_block = false;
-    // Where the paragraph, heading or tight list item whose text is being read starts.
-    let mut block = 0;
+    // The paragraph, heading or tight list item whose text is being read.
+    let mut block = 0..source.len();
     // Within an HTML block: whether its lines are still being neutralised, and whether one has been.
     let mut neutralising = false;
     let mut first_line = false;
@@ -412,7 +412,9 @@ fn scan(source: &str, inserted: &[(usize, char)]) -> Scan {
                 containers.pop();
                 open_images.pop();
             }
-            Event::Start(Tag::Paragraph | Tag::Heading { .. } | Tag::Item) => block = range.start,
+            Event::Start(Tag::Paragraph | Tag::Heading { .. } | Tag::Item) => {
+                block = range.clone();
+            }
             Event::Start(Tag::CodeBlock(_)) => in_code_block = true,
             Event::End(TagEnd::CodeBlock) => in_code_block = false,
             Event::Start(Tag::HtmlBlock) => {
@@ -449,7 +451,7 @@ fn scan(source: &str, inserted: &[(usize, char)]) -> Scan {
                 extend_run(&mut text, range.end.saturating_sub(1)..range.end);
             }
             Event::Text(content) if !in_code_block && !in_html_block => {
-                three_tilde_runs(source, block, &doubles, &range, &mut tildes);
+                tilde_runs.find_escapes(source, &block, &range, &mut tildes);
                 if containers.last() == Some(&false) {
                     continue;
                 }
@@ -507,84 +509,129 @@ fn scan(source: &str, inserted: &[(usize, char)]) -> Scan {
     Scan { html, text, tildes }
 }
 
-/// Adds the start of each run of exactly three tildes in a piece of text that has whitespace on one
-/// side only. markdown-it reads such a run as a literal `~` and a `~~` that only opens (whitespace
-/// before) or only closes (whitespace after). pulldown-cmark leaves a run of three alone, but once
-/// its first tilde is escaped it reads the `~~` much the same way. Runs with no whitespace beside
-/// them would need markdown-it's punctuation rules to place the literal tilde, so they're left as
-/// they are, like longer runs.
-///
-/// pulldown-cmark is more lenient about `~~`, though: it lets a run open before punctuation, and
-/// close right after a tilde. So a run is only escaped when that can't give its `~~` a partner
-/// markdown-it wouldn't: a closing run needs the nearest `~~` before it in its block (which starts
-/// at `block`; `doubles` holds every `~~`) to be one markdown-it can open with, and an opening run
-/// needs no `~~` before it.
-fn three_tilde_runs(
-    source: &str,
-    block: usize,
-    doubles: &[Range<usize>],
-    range: &Range<usize>,
-    runs: &mut Vec<usize>,
-) {
-    let bytes = source.as_bytes();
-    let mut at = range.start;
-    while at < range.end {
-        if bytes[at] != b'~' {
-            at += 1;
-            continue;
-        }
-        let start = at;
-        while bytes.get(at) == Some(&b'~') {
-            at += 1;
-        }
-        // A run that began before this text, or whose first tilde is escaped, is something else.
-        if at - start != 3 || (start > 0 && bytes[start - 1] == b'~') || is_escaped(source, start) {
-            continue;
-        }
-        let space_before = source[..start]
-            .chars()
-            .next_back()
-            .is_none_or(is_delimiter_space);
-        let space_after = source[at..].chars().next().is_none_or(is_delimiter_space);
-        if space_before == space_after {
-            continue;
-        }
-        let earlier = doubles[..doubles.partition_point(|run| run.end <= start)]
-            .last()
-            .filter(|run| run.start >= block);
-        let safe = if space_after {
-            earlier.is_none_or(|run| markdown_can_open(source, run))
-        } else {
-            earlier.is_none()
+/// Runs of two and three tildes, found once per parse, for [`TildeRuns::find_escapes`].
+struct TildeRuns {
+    /// Every unescaped run of exactly two tildes: a `~~` for both engines.
+    doubles: Vec<Range<usize>>,
+    /// Where each run of exactly three tildes that's followed by a non-space starts. Once its
+    /// first tilde is escaped, by the writer or here, pulldown-cmark can open with its `~~`.
+    openers: Vec<usize>,
+    /// Where each escaped run of three tildes followed by a letter or digit starts. pulldown-cmark
+    /// can close with its `~~`, since that follows a tilde; markdown-it can't.
+    closers: Vec<usize>,
+}
+
+impl TildeRuns {
+    fn new(source: &str) -> Self {
+        let bytes = source.as_bytes();
+        let mut runs = TildeRuns {
+            doubles: Vec::new(),
+            openers: Vec::new(),
+            closers: Vec::new(),
         };
-        if safe {
-            runs.push(start);
+        let mut at = 0;
+        while at < bytes.len() {
+            if bytes[at] != b'~' {
+                at += 1;
+                continue;
+            }
+            let start = at;
+            while bytes.get(at) == Some(&b'~') {
+                at += 1;
+            }
+            let escaped = is_escaped(source, start);
+            let next = source[at..].chars().next();
+            match at - start {
+                2 if !escaped => runs.doubles.push(start..at),
+                3 => {
+                    if next.is_some_and(|c| !c.is_whitespace()) {
+                        runs.openers.push(start);
+                    }
+                    if escaped
+                        && next.is_some_and(|c| !c.is_whitespace() && !is_markdown_punctuation(c))
+                    {
+                        runs.closers.push(start);
+                    }
+                }
+                _ => {}
+            }
+        }
+        runs
+    }
+
+    /// Adds the start of each run of exactly three tildes in a piece of text that has whitespace
+    /// on one side only. markdown-it reads such a run as a literal `~` and a `~~` that only opens
+    /// (whitespace before) or only closes (whitespace after). pulldown-cmark leaves a run of three
+    /// alone, but once its first tilde is escaped it reads the `~~` much the same way. Runs with no
+    /// whitespace beside them would need markdown-it's punctuation rules to place the literal
+    /// tilde, so they're left as they are, like longer runs.
+    ///
+    /// pulldown-cmark is more lenient about `~~`, though: it lets a run open before punctuation,
+    /// and close right after a tilde, so an escaped opening run can close too. A run is only
+    /// escaped when a few checks within its `block` find no partner markdown-it wouldn't take:
+    /// - a closing run needs the nearest `~~` before it to be one markdown-it can open with;
+    /// - an opening run needs no `~~` before it, no run of three before it that pulldown-cmark
+    ///   could open with, and no escaped run of three after it that only pulldown-cmark closes with.
+    ///
+    /// The checks don't catch every case, and they also leave some runs alone that would have been
+    /// safe to escape.
+    fn find_escapes(
+        &self,
+        source: &str,
+        block: &Range<usize>,
+        range: &Range<usize>,
+        runs: &mut Vec<usize>,
+    ) {
+        let bytes = source.as_bytes();
+        let mut at = range.start;
+        while at < range.end {
+            if bytes[at] != b'~' {
+                at += 1;
+                continue;
+            }
+            let start = at;
+            while bytes.get(at) == Some(&b'~') {
+                at += 1;
+            }
+            // A run that began before this text, or whose first tilde is escaped, is something
+            // else.
+            if at - start != 3
+                || (start > 0 && bytes[start - 1] == b'~')
+                || is_escaped(source, start)
+            {
+                continue;
+            }
+            let space_before = source[..start]
+                .chars()
+                .next_back()
+                .is_none_or(is_delimiter_space);
+            let space_after = source[at..].chars().next().is_none_or(is_delimiter_space);
+            if space_before == space_after {
+                continue;
+            }
+            let earlier = self.doubles[..self.doubles.partition_point(|run| run.end <= start)]
+                .last()
+                .filter(|run| run.start >= block.start);
+            let safe = if space_after {
+                earlier.is_none_or(|run| markdown_can_open(source, run))
+            } else {
+                let opener_before = self.openers
+                    [..self.openers.partition_point(|&run| run < start)]
+                    .last()
+                    .is_some_and(|&run| run >= block.start);
+                let closer_after = self
+                    .closers
+                    .get(self.closers.partition_point(|&run| run <= start))
+                    .is_some_and(|&run| run < block.end);
+                earlier.is_none() && !opener_before && !closer_after
+            };
+            if safe {
+                runs.push(start);
+            }
         }
     }
 }
 
-/// Every run of exactly two unescaped tildes, in order.
-fn double_tilde_runs(source: &str) -> Vec<Range<usize>> {
-    let bytes = source.as_bytes();
-    let mut runs = Vec::new();
-    let mut at = 0;
-    while at < bytes.len() {
-        if bytes[at] != b'~' {
-            at += 1;
-            continue;
-        }
-        let start = at;
-        while bytes.get(at) == Some(&b'~') {
-            at += 1;
-        }
-        if at - start == 2 && !is_escaped(source, start) {
-            runs.push(start..at);
-        }
-    }
-    runs
-}
-
-/// Whether markdown-it lets the `~~` at `run` open strikethrough: CommonMark's left-flanking rule.
 fn markdown_can_open(source: &str, run: &Range<usize>) -> bool {
     let before = source[..run.start].chars().next_back().unwrap_or(' ');
     let Some(after) = source[run.end..].chars().next() else {
