@@ -150,15 +150,11 @@ fn insertions(html: &[usize], tildes: &[usize]) -> Vec<(usize, char)> {
 }
 
 /// `original` with the `inserted` characters added, and ASCII punctuation inside `urls` replaced
-/// by `%`, which keeps every offset.
-///
-/// Backticks are kept on a line that starts with three or more of them. Such a line holds text
-/// only because backticks follow on it, which a backtick fence's info string can't hold; without
-/// the URL's backticks it could open a code block.
+/// by `%`, which keeps every offset. One backtick may stay (see [`kept_backtick`]).
 fn rewrite(original: &str, inserted: &[(usize, char)], urls: &[Range<usize>]) -> String {
     let mut output = String::with_capacity(original.len() + inserted.len());
     let (mut next_insert, mut next_url) = (0, 0);
-    let mut fence_line = starts_like_a_backtick_fence(original);
+    let mut kept = kept_backtick(original, 0, urls);
     for (offset, c) in original.char_indices() {
         while let Some(&(at, character)) = inserted.get(next_insert)
             && at <= offset
@@ -171,14 +167,14 @@ fn rewrite(original: &str, inserted: &[(usize, char)], urls: &[Range<usize>]) ->
         }
         let in_url = urls.get(next_url).is_some_and(|url| url.start <= offset);
         output.push(
-            if in_url && c.is_ascii_punctuation() && !(c == '`' && fence_line) {
+            if in_url && c.is_ascii_punctuation() && kept != Some(offset) {
                 '%'
             } else {
                 c
             },
         );
         if c == '\n' {
-            fence_line = starts_like_a_backtick_fence(&original[offset + 1..]);
+            kept = kept_backtick(original, offset + 1, urls);
         }
     }
     for &(_, character) in inserted.get(next_insert..).unwrap_or_default() {
@@ -187,13 +183,31 @@ fn rewrite(original: &str, inserted: &[(usize, char)], urls: &[Range<usize>]) ->
     output
 }
 
-/// Whether `line` starts with three backticks after indentation and anything that could be a quote
-/// or list marker.
-fn starts_like_a_backtick_fence(line: &str) -> bool {
-    line.trim_start_matches(|c: char| {
+/// The backtick inside a URL that stays a backtick on the line starting at `line_start`, if any.
+///
+/// A line that starts with three or more backticks holds text only because another backtick
+/// follows them, since a backtick fence's info string can't hold one. If all those backticks are
+/// in URLs, making them plain would let the line open a code block, so the first stays. One is
+/// enough, and more could pair with each other into a code span.
+fn kept_backtick(text: &str, line_start: usize, urls: &[Range<usize>]) -> Option<usize> {
+    let rest = &text[line_start..];
+    let markers = rest.trim_start_matches(|c: char| {
         matches!(c, ' ' | '\t' | '>' | '-' | '+' | '*' | '.' | ')') || c.is_ascii_digit()
-    })
-    .starts_with("```")
+    });
+    let run = markers.bytes().take_while(|&b| b == b'`').count();
+    if run < 3 {
+        return None;
+    }
+    let info = line_start + (rest.len() - markers.len()) + run;
+    let line_end = text[info..].find('\n').map_or(text.len(), |end| info + end);
+    let mut kept = None;
+    for (at, _) in text[info..line_end].match_indices('`') {
+        if !inside(urls, info + at) {
+            return None;
+        }
+        kept.get_or_insert(info + at);
+    }
+    kept
 }
 
 /// Moves the URLs to their place in the rewritten source: each character inserted before a URL

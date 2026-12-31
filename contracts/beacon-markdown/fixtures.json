@@ -3784,6 +3784,88 @@
     "plainText": "``` https://x.test/`a\n#tag"
   },
   {
+    "name": "a URL's backtick on a line that starts with backticks doesn't pair with a later one",
+    "input": "```http://` #b`",
+    "ast": [
+      {
+        "type": "paragraph",
+        "children": [
+          {
+            "type": "text",
+            "text": "```"
+          },
+          {
+            "type": "link",
+            "href": "http://%60",
+            "children": [
+              {
+                "type": "text",
+                "text": "http://`"
+              }
+            ]
+          },
+          {
+            "type": "text",
+            "text": " "
+          },
+          {
+            "type": "hashtag",
+            "tag": "b",
+            "text": "b"
+          },
+          {
+            "type": "text",
+            "text": "`"
+          }
+        ]
+      }
+    ],
+    "mentions": [],
+    "hashtags": [
+      "b"
+    ],
+    "plainText": "```http://` #b`"
+  },
+  {
+    "name": "backticks inside one URL on a line that starts with backticks don't pair",
+    "input": "``` https://x.test/`a`b #c",
+    "ast": [
+      {
+        "type": "paragraph",
+        "children": [
+          {
+            "type": "text",
+            "text": "``` "
+          },
+          {
+            "type": "link",
+            "href": "https://x.test/%60a%60b",
+            "children": [
+              {
+                "type": "text",
+                "text": "https://x.test/`a`b"
+              }
+            ]
+          },
+          {
+            "type": "text",
+            "text": " "
+          },
+          {
+            "type": "hashtag",
+            "tag": "c",
+            "text": "c"
+          }
+        ]
+      }
+    ],
+    "mentions": [],
+    "hashtags": [
+      "c"
+    ],
+    "plainText": "``` https://x.test/`a`b #c"
+  },
+  {
     "name": "mention",
     "input": "Thanks @[Ana Lima](user:0190a1b2-c3d4-7e5f-8a9b-0c1d2e3f4a5b)!",
     "ast": [
