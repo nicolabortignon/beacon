@@ -1039,7 +1039,12 @@
           "forbidden",
           "not_found",
           "rate_limited",
-          "validation_failed"
+          "validation_failed",
+          "group_archived",
+          "last_admin",
+          "company_group",
+          "privacy_widening",
+          "pin_limit"
         ]
       },
       "ApiProblem": {

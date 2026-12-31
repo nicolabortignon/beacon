@@ -1,6 +1,8 @@
 //! Who may do what. Every permission check is a pure function here, tested exhaustively, so
 //! the rules can be read (and reviewed) in one place.
 
+use crate::groups::{GroupPosting, GroupPrivacy, GroupRole};
+use crate::http::ApiError;
 use crate::invites::InviteRole;
 use crate::users::OrgRole;
 
@@ -23,6 +25,334 @@ pub fn can_invite_as(actor: OrgRole, role: InviteRole) -> bool {
 /// revoke invites for admins.
 pub fn can_revoke_invite(actor: OrgRole, role: InviteRole) -> bool {
     can_invite_as(actor, role)
+}
+
+// Groups and posts.
+//
+// Each rule answers for one person and one group. Someone who can't see the group always gets
+// `NotFound`, whatever they ask, so a secret group never shows that it exists. Someone who can
+// see it but may not act gets `Forbidden`. The group's state (archived, the company group) is
+// checked last, so its answer goes only to people who could otherwise act.
+
+/// Most pinned posts a group can have.
+pub const MAX_PINNED: i64 = 3;
+
+/// Why a rule said no. Each reason answers with its own problem.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Denied {
+    /// They can't see the group: `404 not_found`, never 403, so secret groups don't leak.
+    NotFound,
+    /// They can see the group but may not do this: `403 forbidden`, saying why.
+    Forbidden(&'static str),
+    /// The group is archived: `409 group_archived`.
+    Archived,
+    /// The company group doesn't allow this: `409 company_group`, saying why.
+    CompanyGroup(&'static str),
+    /// It would leave the group without an admin: `409 last_admin`.
+    LastAdmin,
+    /// The group has posts, so it can't become less private: `409 privacy_widening`.
+    PrivacyWidening,
+    /// The group already has [`MAX_PINNED`] pinned posts: `409 pin_limit`.
+    PinLimit,
+}
+
+/// A rule's answer.
+pub type Decision = Result<(), Denied>;
+
+impl From<Denied> for ApiError {
+    fn from(denied: Denied) -> Self {
+        match denied {
+            Denied::NotFound => Self::NotFound,
+            Denied::Forbidden(why) => Self::Forbidden(why),
+            Denied::Archived => Self::GroupArchived,
+            Denied::CompanyGroup(why) => Self::CompanyGroup(why),
+            Denied::LastAdmin => Self::LastAdmin,
+            Denied::PrivacyWidening => Self::PrivacyWidening,
+            Denied::PinLimit => Self::PinLimit,
+        }
+    }
+}
+
+/// What the rules need to know about a group.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct GroupFacts {
+    pub privacy: GroupPrivacy,
+    pub posting: GroupPosting,
+    /// The company group, which everyone belongs to.
+    pub is_company: bool,
+    pub archived: bool,
+}
+
+/// Who is asking: their organisation role and their role in the group, if they're a member.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Actor {
+    pub org_role: OrgRole,
+    pub group_role: Option<GroupRole>,
+}
+
+impl Actor {
+    fn is_member(&self) -> bool {
+        self.group_role.is_some()
+    }
+
+    /// A group admin or moderator.
+    fn moderates(&self) -> bool {
+        matches!(
+            self.group_role,
+            Some(GroupRole::Admin | GroupRole::Moderator)
+        )
+    }
+
+    fn is_group_admin(&self) -> bool {
+        self.group_role == Some(GroupRole::Admin)
+    }
+
+    fn is_org_admin(&self) -> bool {
+        matches!(self.org_role, OrgRole::Owner | OrgRole::Admin)
+    }
+}
+
+fn allow_if(allowed: bool, why: &'static str) -> Decision {
+    if allowed {
+        Ok(())
+    } else {
+        Err(Denied::Forbidden(why))
+    }
+}
+
+fn unless_archived(group: &GroupFacts) -> Decision {
+    if group.archived {
+        Err(Denied::Archived)
+    } else {
+        Ok(())
+    }
+}
+
+/// Seeing a group, its members and its settings: open and closed groups are visible to everyone,
+/// secret groups only to their members. Organisation admins get no exception: secret groups stay
+/// private to their members.
+pub fn see_group(group: &GroupFacts, actor: &Actor) -> Decision {
+    if group.privacy == GroupPrivacy::Secret && !actor.is_member() {
+        Err(Denied::NotFound)
+    } else {
+        Ok(())
+    }
+}
+
+/// Reading a group's posts: anyone in an open group, only members in closed and secret ones.
+pub fn read_posts(group: &GroupFacts, actor: &Actor) -> Decision {
+    see_group(group, actor)?;
+    allow_if(
+        group.privacy == GroupPrivacy::Open || actor.is_member(),
+        "Only members can read this group's posts.",
+    )
+}
+
+/// Changing a group's name, description, privacy or posting: its admins. (Privacy has more
+/// rules: [`change_privacy`].)
+pub fn edit_group(group: &GroupFacts, actor: &Actor) -> Decision {
+    see_group(group, actor)?;
+    allow_if(
+        actor.is_group_admin(),
+        "Only the group's admins can change its settings.",
+    )
+}
+
+/// Moving a group from its privacy to `to`. Becoming more private is always possible; becoming
+/// less private only while the group has no posts, which were written for the smaller audience.
+/// The company group stays open.
+pub fn change_privacy(
+    group: &GroupFacts,
+    actor: &Actor,
+    to: GroupPrivacy,
+    has_posts: bool,
+) -> Decision {
+    edit_group(group, actor)?;
+    if to == group.privacy {
+        Ok(())
+    } else if group.is_company {
+        Err(Denied::CompanyGroup("The company group stays open."))
+    } else if to.audience() > group.privacy.audience() && has_posts {
+        Err(Denied::PrivacyWidening)
+    } else {
+        Ok(())
+    }
+}
+
+const ARCHIVERS: &str = "Only the group's admins, and the organisation's owners and admins, can \
+                         archive or unarchive it.";
+
+/// Archiving a group: its admins, and organisation owners and admins as oversight. The company
+/// group can't be archived.
+pub fn archive(group: &GroupFacts, actor: &Actor) -> Decision {
+    see_group(group, actor)?;
+    allow_if(actor.is_group_admin() || actor.is_org_admin(), ARCHIVERS)?;
+    if group.is_company {
+        Err(Denied::CompanyGroup("The company group can't be archived."))
+    } else {
+        Ok(())
+    }
+}
+
+/// Unarchiving a group: whoever may archive it.
+pub fn unarchive(group: &GroupFacts, actor: &Actor) -> Decision {
+    see_group(group, actor)?;
+    allow_if(actor.is_group_admin() || actor.is_org_admin(), ARCHIVERS)
+}
+
+/// Joining straight away: anyone who isn't a member, when the group is open and not archived.
+pub fn join(group: &GroupFacts, actor: &Actor) -> Decision {
+    see_group(group, actor)?;
+    allow_if(!actor.is_member(), "You're already a member.")?;
+    allow_if(
+        group.privacy == GroupPrivacy::Open,
+        "Ask to join instead: this group's admins approve new members.",
+    )?;
+    unless_archived(group)
+}
+
+/// Asking to join: anyone who isn't a member, when the group is closed and not archived.
+pub fn request_to_join(group: &GroupFacts, actor: &Actor) -> Decision {
+    see_group(group, actor)?;
+    allow_if(!actor.is_member(), "You're already a member.")?;
+    allow_if(
+        group.privacy == GroupPrivacy::Closed,
+        "Only closed groups take requests to join.",
+    )?;
+    unless_archived(group)
+}
+
+/// Adding members and answering join requests: the group's admins and moderators.
+pub fn manage_members(group: &GroupFacts, actor: &Actor) -> Decision {
+    see_group(group, actor)?;
+    allow_if(
+        actor.moderates(),
+        "Only the group's admins and moderators can manage its members.",
+    )
+}
+
+/// Changing members' roles: the group's admins. The company group's roles follow organisation
+/// roles instead.
+pub fn change_roles(group: &GroupFacts, actor: &Actor) -> Decision {
+    see_group(group, actor)?;
+    allow_if(
+        actor.is_group_admin(),
+        "Only the group's admins can change roles.",
+    )?;
+    if group.is_company {
+        Err(Denied::CompanyGroup(
+            "Roles in the company group follow organisation roles.",
+        ))
+    } else {
+        Ok(())
+    }
+}
+
+/// Removing someone else whose role is `target`: group admins remove anyone, moderators remove
+/// members only. Nobody is removed from the company group.
+pub fn remove_member(group: &GroupFacts, actor: &Actor, target: GroupRole) -> Decision {
+    see_group(group, actor)?;
+    let allowed = match actor.group_role {
+        Some(GroupRole::Admin) => true,
+        Some(GroupRole::Moderator) => target == GroupRole::Member,
+        Some(GroupRole::Member) | None => false,
+    };
+    allow_if(
+        allowed,
+        "Group admins can remove anyone; moderators can remove members only.",
+    )?;
+    if group.is_company {
+        Err(Denied::CompanyGroup(
+            "Everyone belongs to the company group, so nobody can be removed from it.",
+        ))
+    } else {
+        Ok(())
+    }
+}
+
+/// Leaving: any member, except of the company group. (The last admin can't leave either:
+/// [`keep_an_admin`].)
+pub fn leave(group: &GroupFacts, actor: &Actor) -> Decision {
+    see_group(group, actor)?;
+    if !actor.is_member() {
+        // There's no membership to end.
+        return Err(Denied::NotFound);
+    }
+    if group.is_company {
+        Err(Denied::CompanyGroup(
+            "Everyone belongs to the company group, so nobody can leave it.",
+        ))
+    } else {
+        Ok(())
+    }
+}
+
+/// Posting: members, or only admins and moderators when posting is limited to them. Never in an
+/// archived group.
+pub fn post(group: &GroupFacts, actor: &Actor) -> Decision {
+    see_group(group, actor)?;
+    match group.posting {
+        GroupPosting::Members => allow_if(actor.is_member(), "Join the group to post in it."),
+        GroupPosting::Admins => allow_if(
+            actor.moderates(),
+            "Only the group's admins and moderators can post here.",
+        ),
+    }?;
+    unless_archived(group)
+}
+
+/// Editing a post: its author, while they can read it and the group isn't archived.
+pub fn edit_post(group: &GroupFacts, actor: &Actor, is_author: bool) -> Decision {
+    read_posts(group, actor)?;
+    allow_if(is_author, "Only its author can edit a post.")?;
+    unless_archived(group)
+}
+
+/// Deleting a post: its author, and the group's admins and moderators.
+pub fn delete_post(group: &GroupFacts, actor: &Actor, is_author: bool) -> Decision {
+    read_posts(group, actor)?;
+    allow_if(
+        is_author || actor.moderates(),
+        "Only its author and the group's admins and moderators can delete a post.",
+    )
+}
+
+/// Pinning and unpinning posts: the group's admins and moderators.
+pub fn pin_post(group: &GroupFacts, actor: &Actor) -> Decision {
+    read_posts(group, actor)?;
+    allow_if(
+        actor.moderates(),
+        "Only the group's admins and moderators can pin posts.",
+    )
+}
+
+/// Pinning one more post when the group has `pinned` already.
+pub fn pin_limit(pinned: i64) -> Decision {
+    if pinned < MAX_PINNED {
+        Ok(())
+    } else {
+        Err(Denied::PinLimit)
+    }
+}
+
+/// Moving a member from role `from` to `to` (`None`: leaving or removed), when the group has
+/// `other_admins` other active admins. A group always keeps an admin.
+pub fn keep_an_admin(from: GroupRole, to: Option<GroupRole>, other_admins: i64) -> Decision {
+    let loses_an_admin = from == GroupRole::Admin && to != Some(GroupRole::Admin);
+    if loses_an_admin && other_admins == 0 {
+        Err(Denied::LastAdmin)
+    } else {
+        Ok(())
+    }
+}
+
+/// The company group's role for someone with organisation role `org_role`: its roles mirror
+/// organisation roles.
+pub fn company_group_role(org_role: OrgRole) -> GroupRole {
+    match org_role {
+        OrgRole::Owner | OrgRole::Admin => GroupRole::Admin,
+        OrgRole::Member => GroupRole::Member,
+    }
 }
 
 #[cfg(test)]
@@ -84,6 +414,662 @@ mod tests {
             let invites_someone =
                 can_invite_as(actor, InviteRole::Member) || can_invite_as(actor, InviteRole::Admin);
             assert_eq!(invites_someone, can_manage_invites(actor), "{actor:?}");
+        }
+    }
+}
+
+#[cfg(test)]
+mod group_tests {
+    //! Each rule is checked in every combination of privacy, archived, the company group,
+    //! posting mode, group role and organisation role. Tables have one row per kind of group and
+    //! one letter per group role (admin, moderator, member, not a member):
+    //! `Y` allowed, `N` not found (404), `F` forbidden (403), `A` group archived (409),
+    //! `C` company group (409).
+
+    use super::*;
+
+    const EVERYONE: [OrgRole; 3] = [OrgRole::Owner, OrgRole::Admin, OrgRole::Member];
+    const ORG_ADMINS: [OrgRole; 2] = [OrgRole::Owner, OrgRole::Admin];
+    const ANY_POSTING: [GroupPosting; 2] = [GroupPosting::Members, GroupPosting::Admins];
+    const GROUP_ROLES: [Option<GroupRole>; 4] = [
+        Some(GroupRole::Admin),
+        Some(GroupRole::Moderator),
+        Some(GroupRole::Member),
+        None,
+    ];
+    /// The table rows, in order. The company group is always open; an archived company group
+    /// can't exist (the schema forbids it), but the rules still answer for it.
+    const KINDS: [&str; 8] = [
+        "open",
+        "open archived",
+        "closed",
+        "closed archived",
+        "secret",
+        "secret archived",
+        "company",
+        "company archived",
+    ];
+
+    type Table<'a> = [(&'a str, &'a str); 8];
+
+    fn letter(decision: Decision) -> char {
+        match decision {
+            Ok(()) => 'Y',
+            Err(Denied::NotFound) => 'N',
+            Err(Denied::Forbidden(_)) => 'F',
+            Err(Denied::Archived) => 'A',
+            Err(Denied::CompanyGroup(_)) => 'C',
+            Err(Denied::LastAdmin) => 'L',
+            Err(Denied::PrivacyWidening) => 'W',
+            Err(Denied::PinLimit) => 'P',
+        }
+    }
+
+    fn group(kind: &str, posting: GroupPosting) -> GroupFacts {
+        let (kind, archived) = match kind.split_once(' ') {
+            Some((kind, "archived")) => (kind, true),
+            None => (kind, false),
+            _ => panic!("unknown kind of group {kind:?}"),
+        };
+        let (privacy, is_company) = match kind {
+            "open" => (GroupPrivacy::Open, false),
+            "closed" => (GroupPrivacy::Closed, false),
+            "secret" => (GroupPrivacy::Secret, false),
+            "company" => (GroupPrivacy::Open, true),
+            _ => panic!("unknown kind of group {kind:?}"),
+        };
+        GroupFacts {
+            privacy,
+            posting,
+            is_company,
+            archived,
+        }
+    }
+
+    /// Checks `rule` against `table` for every posting mode in `postings` and organisation role
+    /// in `org_roles`.
+    fn check(
+        rule: impl Fn(&GroupFacts, &Actor) -> Decision,
+        postings: &[GroupPosting],
+        org_roles: &[OrgRole],
+        table: Table,
+    ) {
+        let kinds: Vec<&str> = table.iter().map(|(kind, _)| *kind).collect();
+        assert_eq!(
+            kinds, KINDS,
+            "the table covers every kind of group, in order"
+        );
+        for (kind, expected) in table {
+            let expected: String = expected.split_whitespace().collect();
+            for &posting in postings {
+                for &org_role in org_roles {
+                    let actual: String = GROUP_ROLES
+                        .iter()
+                        .map(|&group_role| {
+                            letter(rule(
+                                &group(kind, posting),
+                                &Actor {
+                                    org_role,
+                                    group_role,
+                                },
+                            ))
+                        })
+                        .collect();
+                    assert_eq!(
+                        actual, expected,
+                        "{kind} group, posting {posting:?}, org {org_role:?}"
+                    );
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn secret_groups_are_visible_to_members_only() {
+        check(
+            see_group,
+            &ANY_POSTING,
+            &EVERYONE,
+            [
+                // admin moderator member non-member
+                ("open", "Y Y Y Y"),
+                ("open archived", "Y Y Y Y"),
+                ("closed", "Y Y Y Y"),
+                ("closed archived", "Y Y Y Y"),
+                ("secret", "Y Y Y N"),
+                ("secret archived", "Y Y Y N"),
+                ("company", "Y Y Y Y"),
+                ("company archived", "Y Y Y Y"),
+            ],
+        );
+    }
+
+    #[test]
+    fn open_groups_are_read_by_everyone_others_by_members() {
+        check(
+            read_posts,
+            &ANY_POSTING,
+            &EVERYONE,
+            [
+                ("open", "Y Y Y Y"),
+                ("open archived", "Y Y Y Y"),
+                ("closed", "Y Y Y F"),
+                ("closed archived", "Y Y Y F"),
+                ("secret", "Y Y Y N"),
+                ("secret archived", "Y Y Y N"),
+                ("company", "Y Y Y Y"),
+                ("company archived", "Y Y Y Y"),
+            ],
+        );
+    }
+
+    #[test]
+    fn group_admins_edit_settings() {
+        check(
+            edit_group,
+            &ANY_POSTING,
+            &EVERYONE,
+            [
+                ("open", "Y F F F"),
+                ("open archived", "Y F F F"),
+                ("closed", "Y F F F"),
+                ("closed archived", "Y F F F"),
+                ("secret", "Y F F N"),
+                ("secret archived", "Y F F N"),
+                ("company", "Y F F F"),
+                ("company archived", "Y F F F"),
+            ],
+        );
+    }
+
+    #[test]
+    fn org_owners_and_admins_archive_visible_groups_as_oversight() {
+        check(
+            archive,
+            &ANY_POSTING,
+            &[OrgRole::Member],
+            [
+                ("open", "Y F F F"),
+                ("open archived", "Y F F F"),
+                ("closed", "Y F F F"),
+                ("closed archived", "Y F F F"),
+                ("secret", "Y F F N"),
+                ("secret archived", "Y F F N"),
+                ("company", "C F F F"),
+                ("company archived", "C F F F"),
+            ],
+        );
+        check(
+            archive,
+            &ANY_POSTING,
+            &ORG_ADMINS,
+            [
+                ("open", "Y Y Y Y"),
+                ("open archived", "Y Y Y Y"),
+                ("closed", "Y Y Y Y"),
+                ("closed archived", "Y Y Y Y"),
+                ("secret", "Y Y Y N"),
+                ("secret archived", "Y Y Y N"),
+                ("company", "C C C C"),
+                ("company archived", "C C C C"),
+            ],
+        );
+    }
+
+    #[test]
+    fn whoever_may_archive_may_unarchive() {
+        check(
+            unarchive,
+            &ANY_POSTING,
+            &[OrgRole::Member],
+            [
+                ("open", "Y F F F"),
+                ("open archived", "Y F F F"),
+                ("closed", "Y F F F"),
+                ("closed archived", "Y F F F"),
+                ("secret", "Y F F N"),
+                ("secret archived", "Y F F N"),
+                ("company", "Y F F F"),
+                ("company archived", "Y F F F"),
+            ],
+        );
+        check(
+            unarchive,
+            &ANY_POSTING,
+            &ORG_ADMINS,
+            [
+                ("open", "Y Y Y Y"),
+                ("open archived", "Y Y Y Y"),
+                ("closed", "Y Y Y Y"),
+                ("closed archived", "Y Y Y Y"),
+                ("secret", "Y Y Y N"),
+                ("secret archived", "Y Y Y N"),
+                ("company", "Y Y Y Y"),
+                ("company archived", "Y Y Y Y"),
+            ],
+        );
+    }
+
+    #[test]
+    fn non_members_join_open_groups_that_are_not_archived() {
+        check(
+            join,
+            &ANY_POSTING,
+            &EVERYONE,
+            [
+                ("open", "F F F Y"),
+                ("open archived", "F F F A"),
+                ("closed", "F F F F"),
+                ("closed archived", "F F F F"),
+                ("secret", "F F F N"),
+                ("secret archived", "F F F N"),
+                ("company", "F F F Y"),
+                ("company archived", "F F F A"),
+            ],
+        );
+    }
+
+    #[test]
+    fn non_members_ask_to_join_closed_groups_that_are_not_archived() {
+        check(
+            request_to_join,
+            &ANY_POSTING,
+            &EVERYONE,
+            [
+                ("open", "F F F F"),
+                ("open archived", "F F F F"),
+                ("closed", "F F F Y"),
+                ("closed archived", "F F F A"),
+                ("secret", "F F F N"),
+                ("secret archived", "F F F N"),
+                ("company", "F F F F"),
+                ("company archived", "F F F F"),
+            ],
+        );
+    }
+
+    #[test]
+    fn admins_and_moderators_manage_members() {
+        check(
+            manage_members,
+            &ANY_POSTING,
+            &EVERYONE,
+            [
+                ("open", "Y Y F F"),
+                ("open archived", "Y Y F F"),
+                ("closed", "Y Y F F"),
+                ("closed archived", "Y Y F F"),
+                ("secret", "Y Y F N"),
+                ("secret archived", "Y Y F N"),
+                ("company", "Y Y F F"),
+                ("company archived", "Y Y F F"),
+            ],
+        );
+    }
+
+    #[test]
+    fn admins_change_roles_except_in_the_company_group() {
+        check(
+            change_roles,
+            &ANY_POSTING,
+            &EVERYONE,
+            [
+                ("open", "Y F F F"),
+                ("open archived", "Y F F F"),
+                ("closed", "Y F F F"),
+                ("closed archived", "Y F F F"),
+                ("secret", "Y F F N"),
+                ("secret archived", "Y F F N"),
+                ("company", "C F F F"),
+                ("company archived", "C F F F"),
+            ],
+        );
+    }
+
+    #[test]
+    fn moderators_remove_members_only() {
+        let removing = |target| move |g: &GroupFacts, a: &Actor| remove_member(g, a, target);
+        check(
+            removing(GroupRole::Member),
+            &ANY_POSTING,
+            &EVERYONE,
+            [
+                ("open", "Y Y F F"),
+                ("open archived", "Y Y F F"),
+                ("closed", "Y Y F F"),
+                ("closed archived", "Y Y F F"),
+                ("secret", "Y Y F N"),
+                ("secret archived", "Y Y F N"),
+                ("company", "C C F F"),
+                ("company archived", "C C F F"),
+            ],
+        );
+        for target in [GroupRole::Moderator, GroupRole::Admin] {
+            check(
+                removing(target),
+                &ANY_POSTING,
+                &EVERYONE,
+                [
+                    ("open", "Y F F F"),
+                    ("open archived", "Y F F F"),
+                    ("closed", "Y F F F"),
+                    ("closed archived", "Y F F F"),
+                    ("secret", "Y F F N"),
+                    ("secret archived", "Y F F N"),
+                    ("company", "C F F F"),
+                    ("company archived", "C F F F"),
+                ],
+            );
+        }
+    }
+
+    #[test]
+    fn members_leave_any_group_but_the_company_group() {
+        check(
+            leave,
+            &ANY_POSTING,
+            &EVERYONE,
+            [
+                ("open", "Y Y Y N"),
+                ("open archived", "Y Y Y N"),
+                ("closed", "Y Y Y N"),
+                ("closed archived", "Y Y Y N"),
+                ("secret", "Y Y Y N"),
+                ("secret archived", "Y Y Y N"),
+                ("company", "C C C N"),
+                ("company archived", "C C C N"),
+            ],
+        );
+    }
+
+    #[test]
+    fn members_post_unless_the_group_is_archived() {
+        check(
+            post,
+            &[GroupPosting::Members],
+            &EVERYONE,
+            [
+                ("open", "Y Y Y F"),
+                ("open archived", "A A A F"),
+                ("closed", "Y Y Y F"),
+                ("closed archived", "A A A F"),
+                ("secret", "Y Y Y N"),
+                ("secret archived", "A A A N"),
+                ("company", "Y Y Y F"),
+                ("company archived", "A A A F"),
+            ],
+        );
+    }
+
+    #[test]
+    fn admins_and_moderators_post_when_posting_is_limited_to_them() {
+        check(
+            post,
+            &[GroupPosting::Admins],
+            &EVERYONE,
+            [
+                ("open", "Y Y F F"),
+                ("open archived", "A A F F"),
+                ("closed", "Y Y F F"),
+                ("closed archived", "A A F F"),
+                ("secret", "Y Y F N"),
+                ("secret archived", "A A F N"),
+                ("company", "Y Y F F"),
+                ("company archived", "A A F F"),
+            ],
+        );
+    }
+
+    #[test]
+    fn authors_edit_posts_they_can_read_in_groups_that_are_not_archived() {
+        check(
+            |g, a| edit_post(g, a, true),
+            &ANY_POSTING,
+            &EVERYONE,
+            [
+                ("open", "Y Y Y Y"),
+                ("open archived", "A A A A"),
+                ("closed", "Y Y Y F"),
+                ("closed archived", "A A A F"),
+                ("secret", "Y Y Y N"),
+                ("secret archived", "A A A N"),
+                ("company", "Y Y Y Y"),
+                ("company archived", "A A A A"),
+            ],
+        );
+        check(
+            |g, a| edit_post(g, a, false),
+            &ANY_POSTING,
+            &EVERYONE,
+            [
+                ("open", "F F F F"),
+                ("open archived", "F F F F"),
+                ("closed", "F F F F"),
+                ("closed archived", "F F F F"),
+                ("secret", "F F F N"),
+                ("secret archived", "F F F N"),
+                ("company", "F F F F"),
+                ("company archived", "F F F F"),
+            ],
+        );
+    }
+
+    #[test]
+    fn authors_admins_and_moderators_delete_posts() {
+        check(
+            |g, a| delete_post(g, a, true),
+            &ANY_POSTING,
+            &EVERYONE,
+            [
+                ("open", "Y Y Y Y"),
+                ("open archived", "Y Y Y Y"),
+                ("closed", "Y Y Y F"),
+                ("closed archived", "Y Y Y F"),
+                ("secret", "Y Y Y N"),
+                ("secret archived", "Y Y Y N"),
+                ("company", "Y Y Y Y"),
+                ("company archived", "Y Y Y Y"),
+            ],
+        );
+        check(
+            |g, a| delete_post(g, a, false),
+            &ANY_POSTING,
+            &EVERYONE,
+            [
+                ("open", "Y Y F F"),
+                ("open archived", "Y Y F F"),
+                ("closed", "Y Y F F"),
+                ("closed archived", "Y Y F F"),
+                ("secret", "Y Y F N"),
+                ("secret archived", "Y Y F N"),
+                ("company", "Y Y F F"),
+                ("company archived", "Y Y F F"),
+            ],
+        );
+    }
+
+    #[test]
+    fn admins_and_moderators_pin_posts() {
+        check(
+            pin_post,
+            &ANY_POSTING,
+            &EVERYONE,
+            [
+                ("open", "Y Y F F"),
+                ("open archived", "Y Y F F"),
+                ("closed", "Y Y F F"),
+                ("closed archived", "Y Y F F"),
+                ("secret", "Y Y F N"),
+                ("secret archived", "Y Y F N"),
+                ("company", "Y Y F F"),
+                ("company archived", "Y Y F F"),
+            ],
+        );
+    }
+
+    #[test]
+    fn privacy_can_widen_only_while_there_are_no_posts() {
+        use GroupPrivacy::{Closed, Open, Secret};
+        let admin = Actor {
+            org_role: OrgRole::Member,
+            group_role: Some(GroupRole::Admin),
+        };
+        let change = |from: GroupPrivacy, to, has_posts| {
+            let group = GroupFacts {
+                privacy: from,
+                posting: GroupPosting::Members,
+                is_company: false,
+                archived: false,
+            };
+            letter(change_privacy(&group, &admin, to, has_posts))
+        };
+        // (from, to, without posts, with posts)
+        let table = [
+            (Open, Open, 'Y', 'Y'),
+            (Open, Closed, 'Y', 'Y'),
+            (Open, Secret, 'Y', 'Y'),
+            (Closed, Open, 'Y', 'W'),
+            (Closed, Closed, 'Y', 'Y'),
+            (Closed, Secret, 'Y', 'Y'),
+            (Secret, Open, 'Y', 'W'),
+            (Secret, Closed, 'Y', 'W'),
+            (Secret, Secret, 'Y', 'Y'),
+        ];
+        for (from, to, without_posts, with_posts) in table {
+            assert_eq!(change(from, to, false), without_posts, "{from:?} to {to:?}");
+            assert_eq!(
+                change(from, to, true),
+                with_posts,
+                "{from:?} to {to:?} with posts"
+            );
+        }
+    }
+
+    #[test]
+    fn the_company_group_stays_open() {
+        let company = group("company", GroupPosting::Admins);
+        let admin = Actor {
+            org_role: OrgRole::Owner,
+            group_role: Some(GroupRole::Admin),
+        };
+        for has_posts in [false, true] {
+            assert_eq!(
+                letter(change_privacy(
+                    &company,
+                    &admin,
+                    GroupPrivacy::Open,
+                    has_posts
+                )),
+                'Y'
+            );
+            for to in [GroupPrivacy::Closed, GroupPrivacy::Secret] {
+                assert_eq!(letter(change_privacy(&company, &admin, to, has_posts)), 'C');
+            }
+        }
+    }
+
+    #[test]
+    fn privacy_changes_need_the_right_to_edit_the_group() {
+        for to in [
+            GroupPrivacy::Open,
+            GroupPrivacy::Closed,
+            GroupPrivacy::Secret,
+        ] {
+            check(
+                |g, a| match change_privacy(g, a, to, false) {
+                    // Allowed changes to a company group are refused for being the company
+                    // group; only the permission matters here.
+                    Err(Denied::CompanyGroup(_)) => Ok(()),
+                    decision => decision,
+                },
+                &ANY_POSTING,
+                &EVERYONE,
+                [
+                    ("open", "Y F F F"),
+                    ("open archived", "Y F F F"),
+                    ("closed", "Y F F F"),
+                    ("closed archived", "Y F F F"),
+                    ("secret", "Y F F N"),
+                    ("secret archived", "Y F F N"),
+                    ("company", "Y F F F"),
+                    ("company archived", "Y F F F"),
+                ],
+            );
+        }
+    }
+
+    #[test]
+    fn groups_keep_at_least_one_admin() {
+        use GroupRole::{Admin, Member, Moderator};
+        // (from, to, others: 0 other admins, 1 other admin)
+        let table = [
+            (Admin, None, 'L', 'Y'),
+            (Admin, Some(Moderator), 'L', 'Y'),
+            (Admin, Some(Member), 'L', 'Y'),
+            (Admin, Some(Admin), 'Y', 'Y'),
+            (Moderator, None, 'Y', 'Y'),
+            (Moderator, Some(Admin), 'Y', 'Y'),
+            (Moderator, Some(Member), 'Y', 'Y'),
+            (Member, None, 'Y', 'Y'),
+            (Member, Some(Admin), 'Y', 'Y'),
+            (Member, Some(Moderator), 'Y', 'Y'),
+        ];
+        for (from, to, alone, with_another) in table {
+            assert_eq!(
+                letter(keep_an_admin(from, to, 0)),
+                alone,
+                "{from:?} to {to:?}"
+            );
+            assert_eq!(
+                letter(keep_an_admin(from, to, 1)),
+                with_another,
+                "{from:?} to {to:?} with another admin"
+            );
+        }
+    }
+
+    #[test]
+    fn groups_pin_at_most_three_posts() {
+        let answers: Vec<char> = (0..=4).map(|pinned| letter(pin_limit(pinned))).collect();
+
+        assert_eq!(answers, ['Y', 'Y', 'Y', 'P', 'P']);
+    }
+
+    #[test]
+    fn company_group_roles_mirror_org_roles() {
+        let roles: Vec<GroupRole> = EVERYONE.into_iter().map(company_group_role).collect();
+
+        assert_eq!(
+            roles,
+            [GroupRole::Admin, GroupRole::Admin, GroupRole::Member]
+        );
+    }
+
+    #[test]
+    fn denials_answer_with_their_problem() {
+        use axum::http::StatusCode;
+        let answers = [
+            (Denied::NotFound, StatusCode::NOT_FOUND, "not_found"),
+            (Denied::Forbidden("no"), StatusCode::FORBIDDEN, "forbidden"),
+            (Denied::Archived, StatusCode::CONFLICT, "group_archived"),
+            (
+                Denied::CompanyGroup("no"),
+                StatusCode::CONFLICT,
+                "company_group",
+            ),
+            (Denied::LastAdmin, StatusCode::CONFLICT, "last_admin"),
+            (
+                Denied::PrivacyWidening,
+                StatusCode::CONFLICT,
+                "privacy_widening",
+            ),
+            (Denied::PinLimit, StatusCode::CONFLICT, "pin_limit"),
+        ];
+        for (denied, status, code) in answers {
+            let problem = ApiError::from(denied).problem();
+            let json = serde_json::to_value(&problem).unwrap();
+            assert_eq!(problem.status(), status, "{denied:?}");
+            assert_eq!(json["code"], code, "{denied:?}");
         }
     }
 }
