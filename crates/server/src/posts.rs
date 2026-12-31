@@ -763,12 +763,13 @@ pub(crate) async fn unpin(
 
 async fn set_pinned(auth: AuthSession, id: &str, pin: bool) -> Result<Json<Post>, ApiError> {
     let mut tx = auth.db.begin().await?;
-    // Locking the group too makes pins in one group happen one at a time, for the limit.
+    // Locking the group too makes pins in one group happen one at a time, for the limit. Only
+    // those who may pin get that far: everyone else is answered before the lock.
     let post = lock_post(&mut tx, &auth, id, true, |post| {
-        post.readable_by(&auth.user)
+        post.readable_by(&auth.user)?;
+        Ok(policy::pin_post(&post.facts(), &post.actor(&auth.user)?)?)
     })
     .await?;
-    policy::pin_post(&post.facts(), &post.actor(&auth.user)?)?;
     if post.pinned_at.is_some() != pin {
         if pin {
             let pinned: i64 = sqlx::query_scalar(

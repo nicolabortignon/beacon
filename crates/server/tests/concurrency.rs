@@ -272,3 +272,32 @@ async fn a_replay_that_waited_for_its_original_matches_it_even_once_edited(db: P
     assert_eq!(replayed["id"], json!(post));
     assert_eq!(replayed["body"], "Edited");
 }
+
+#[sqlx::test(migrator = "beacon_server::db::MIGRATOR")]
+#[cfg_attr(not(db_tests), ignore = "needs Postgres: set DATABASE_URL")]
+async fn readers_get_their_403_on_pins_without_waiting_for_the_groups_lock(db: PgPool) {
+    let app = TestApp::new(db);
+    let owner = app.organisation().await;
+    let ada = app.person("Ada", "member").await;
+    let meg = app.person("Meg", "member").await;
+    let group = app.group(&ada, "Engines", "open").await;
+    app.make_member(&group, &meg, "member").await;
+    let unpinned = app.write(&ada, &group, "Plans").await;
+    let pinned = app.write(&ada, &group, "Rules").await;
+    let pin = app.send(ada.post(&post_uri(&pinned, "/pin"))).await;
+    assert_eq!(pin.status(), StatusCode::OK);
+
+    let held = hold_row(&app, "groups", id_of(&group)).await;
+    for (who, call) in [
+        ("an outsider", owner.post(&post_uri(&unpinned, "/pin"))),
+        ("a member", meg.post(&post_uri(&unpinned, "/pin"))),
+        ("a member", meg.delete(&post_uri(&pinned, "/pin"))),
+    ] {
+        let answer = tokio::time::timeout(NO_WAIT, send_in_background(&app, call))
+            .await
+            .unwrap_or_else(|_| panic!("{who} waited for the group's lock"))
+            .unwrap();
+        assert_eq!(answer.0, StatusCode::FORBIDDEN, "{who}");
+    }
+    drop(held);
+}
