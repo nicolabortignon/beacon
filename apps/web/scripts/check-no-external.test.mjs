@@ -3,7 +3,11 @@ import {mkdirSync, mkdtempSync, rmSync, writeFileSync} from 'node:fs';
 import {tmpdir} from 'node:os';
 import path from 'node:path';
 import {afterEach, beforeEach, describe, expect, it} from 'vitest';
-import {findExternalUrls, findTypekitReferences} from './check-no-external.mjs';
+import {
+  findDnsPrefetchingPages,
+  findExternalUrls,
+  findTypekitReferences
+} from './check-no-external.mjs';
 
 /** @type {string} */
 let dir;
@@ -94,5 +98,18 @@ describe('findExternalUrls', () => {
     writeFileSync(path.join(dir, 'fonts', 'Font.woff2'), 'wOF2 https://scripts.sil.org/OFL');
 
     expect(findExternalUrls(dir)).toEqual([]);
+  });
+});
+
+describe('findDnsPrefetchingPages', () => {
+  it('reports pages that would let the browser look up linked hosts ahead of time', () => {
+    writeFileSync(path.join(dir, 'index.html'), '<head><meta charset="utf-8"></head>');
+    writeFileSync(
+      path.join(dir, 'offline.html'),
+      '<head><meta http-equiv="x-dns-prefetch-control" content="off"></head>'
+    );
+    writeFileSync(path.join(dir, 'assets', 'app.js'), 'const html = "<p>";');
+
+    expect(findDnsPrefetchingPages(dir)).toEqual(['index.html']);
   });
 });
