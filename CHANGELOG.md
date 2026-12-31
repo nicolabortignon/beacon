@@ -5,6 +5,8 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 ## [Unreleased]
 
+## [0.0.3] - 2026-12-31
+
 ### Added
 - Groups: open groups anyone can join, closed groups people ask to join, and secret groups that only their members can find. Anyone can create a group and becomes its admin. Admins and moderators add people, answer requests and remove members; admins change roles and settings and archive groups. A group always keeps an admin.
 - A company-wide "Everyone" group: setup creates it (instances set up earlier get it on upgrade), everyone is in it with their organisation role, and nobody can leave it.
