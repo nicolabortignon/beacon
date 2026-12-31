@@ -58,7 +58,17 @@ export function groupChanges(group: Group, draft: GroupDraft): GroupUpdate {
 
 const PRIVACY_RANK: Readonly<Record<GroupPrivacy, number>> = { open: 0, closed: 1, secret: 2 };
 
-/** True when `next` is less private than `current`, which the server allows only before the first post. */
+/** True when `next` is less private than `current`, which the server allows only while the group has no posts. */
 export function widensPrivacy(current: GroupPrivacy, next: GroupPrivacy): boolean {
   return PRIVACY_RANK[next] < PRIVACY_RANK[current];
+}
+
+/**
+ * A note, not a block, when the chosen privacy makes a group that has had posts less private. The
+ * server counts only posts that haven't been deleted, so only it knows; its `privacy_widening`
+ * answer explains a refusal.
+ */
+export function privacyNote(group: Pick<Group, 'privacy' | 'lastPostAt'> | undefined, next: GroupPrivacy): string | null {
+  if (group === undefined || group.lastPostAt === null || !widensPrivacy(group.privacy, next)) return null;
+  return 'Groups can become less private only while they have no posts. This one has had posts, so saving works only if they’ve all been deleted.';
 }

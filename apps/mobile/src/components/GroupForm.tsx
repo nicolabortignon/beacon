@@ -10,7 +10,7 @@ import { ChoiceList, type Choice } from '@/components/ChoiceList';
 import { StackScroll } from '@/components/Screen';
 import type { ApiError } from '@/lib/api';
 import { formFailure } from '@/lib/forms';
-import { GROUP_FIELDS, validateGroup, widensPrivacy, type GroupDraft, type GroupField } from '@/lib/groupForm';
+import { GROUP_FIELDS, privacyNote, validateGroup, type GroupDraft, type GroupField } from '@/lib/groupForm';
 import { POSTING_OPTIONS, PRIVACY_OPTIONS, postingDescription, postingLabel, privacyDescription, privacyLabel } from '@/lib/groups';
 import type { ErrorMessage } from '@/lib/messages';
 import { useSession } from '@/lib/session';
@@ -82,13 +82,13 @@ export function GroupForm({ initial, group, submitLabel, onSubmit, saved }: Grou
     setAlert(failure.alert);
   };
 
-  const hasPosts = group !== undefined && group.lastPostAt !== null;
-  const privacyChoices: Choice<GroupPrivacy>[] = PRIVACY_OPTIONS.map((privacy) => {
-    let disabledReason: string | undefined;
-    if (group?.isCompany === true && privacy !== group.privacy) disabledReason = 'The company-wide group stays open.';
-    else if (hasPosts && widensPrivacy(group.privacy, privacy)) disabledReason = 'Groups with posts can only become more private.';
-    return { value: privacy, label: privacyLabel(privacy), description: privacyDescription(privacy), disabledReason };
-  });
+  const privacyChoices: Choice<GroupPrivacy>[] = PRIVACY_OPTIONS.map((privacy) => ({
+    value: privacy,
+    label: privacyLabel(privacy),
+    description: privacyDescription(privacy),
+    disabledReason: group?.isCompany === true && privacy !== group.privacy ? 'The company-wide group stays open.' : undefined,
+  }));
+  const note = privacyNote(group, draft.privacy);
   const postingChoices: Choice<GroupPosting>[] = POSTING_OPTIONS.map((posting) => ({
     value: posting,
     label: postingLabel(posting),
@@ -115,7 +115,10 @@ export function GroupForm({ initial, group, submitLabel, onSubmit, saved }: Grou
           errorMessage={fieldErrors.description}
           multiline
         />
-        <ChoiceList label="Privacy" choices={privacyChoices} value={draft.privacy} onChange={(privacy) => set('privacy', privacy)} />
+        <View style={{ gap: spacing[200] }}>
+          <ChoiceList label="Privacy" choices={privacyChoices} value={draft.privacy} onChange={(privacy) => set('privacy', privacy)} />
+          {note !== null ? <InlineAlert variant="notice" title="This group has had posts">{note}</InlineAlert> : null}
+        </View>
         <ChoiceList label="Who can post" choices={postingChoices} value={draft.posting} onChange={(posting) => set('posting', posting)} />
       </View>
       {/* Next to the button, where the person is when it appears. */}

@@ -1,6 +1,6 @@
 import type { Group } from '@beacon/core';
 import { describe, expect, it } from 'vitest';
-import { NEW_GROUP_DRAFT, createGroupRequest, groupChanges, groupDraft, validateGroup, widensPrivacy } from './groupForm';
+import { NEW_GROUP_DRAFT, createGroupRequest, groupChanges, groupDraft, privacyNote, validateGroup, widensPrivacy } from './groupForm';
 
 const group: Group = {
   id: 'g-1',
@@ -65,5 +65,22 @@ describe('widensPrivacy', () => {
     expect(widensPrivacy('closed', 'open')).toBe(true);
     expect(widensPrivacy('open', 'secret')).toBe(false);
     expect(widensPrivacy('closed', 'closed')).toBe(false);
+  });
+});
+
+describe('privacyNote', () => {
+  const hadPosts = { privacy: 'secret', lastPostAt: '2026-12-31T09:00:00Z' } as const;
+
+  it('warns, without forbidding, that a group with posts may not become less private', () => {
+    expect(privacyNote(hadPosts, 'closed')).toBe(
+      'Groups can become less private only while they have no posts. This one has had posts, so saving works only if they’ve all been deleted.',
+    );
+  });
+
+  it('says nothing for new groups, groups without posts, or a more private choice', () => {
+    expect(privacyNote(undefined, 'open')).toBeNull();
+    expect(privacyNote({ privacy: 'secret', lastPostAt: null }, 'open')).toBeNull();
+    expect(privacyNote({ ...hadPosts, privacy: 'open' }, 'secret')).toBeNull();
+    expect(privacyNote(hadPosts, 'secret')).toBeNull();
   });
 });
