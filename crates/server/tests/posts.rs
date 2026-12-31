@@ -267,6 +267,29 @@ async fn mentions_and_hashtags_are_stored_and_follow_edits(db: PgPool) {
 
 #[sqlx::test(migrator = "beacon_server::db::MIGRATOR")]
 #[cfg_attr(not(db_tests), ignore = "needs Postgres: set DATABASE_URL")]
+async fn hashtags_of_50_characters_are_kept_whatever_normalising_does_to_them(db: PgPool) {
+    let app = TestApp::new(db);
+    let _owner = app.organisation().await;
+    let ada = app.person("Ada", "member").await;
+    let group = app.group(&ada, "Engines", "open").await;
+
+    // 50 characters as written; lowercasing İ adds a combining dot, so each grows past 50.
+    for written in [format!("İstanbul{}", "a".repeat(42)), "İ".repeat(26)] {
+        let (status, post) = answer(
+            app.send(posting(&ada, &group, &format!("Off to #{written}")))
+                .await,
+        )
+        .await;
+
+        assert_eq!(status, StatusCode::CREATED, "#{written}: {post}");
+        let tag = beacon_server::content::normalise_hashtag(&written).unwrap();
+        assert!(tag.chars().count() > 50, "{tag}");
+        assert_eq!(stored_hashtags(&app, &post).await, [tag]);
+    }
+}
+
+#[sqlx::test(migrator = "beacon_server::db::MIGRATOR")]
+#[cfg_attr(not(db_tests), ignore = "needs Postgres: set DATABASE_URL")]
 async fn authors_edit_their_posts_and_earlier_versions_are_kept(db: PgPool) {
     let app = TestApp::new(db);
     let _owner = app.organisation().await;

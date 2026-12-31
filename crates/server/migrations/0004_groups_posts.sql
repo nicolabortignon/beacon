@@ -98,10 +98,11 @@ create table post_mentions (
 create index post_mentions_user_idx on post_mentions (user_id, post_id desc);
 
 -- The hashtags each post uses, normalised (NFC, lowercase, without '#'). Byte order ("C"), so
--- a prefix search can use the index.
+-- a prefix search can use the index. A hashtag is at most 50 characters as written; normalising
+-- can make it longer (lowercase İ gains a combining dot, NFC can triple a character).
 create table post_hashtags (
     post_id uuid not null references posts (id) on delete cascade,
-    tag text collate "C" not null check (char_length(tag) between 1 and 50),
+    tag text collate "C" not null check (char_length(tag) between 1 and 150),
     primary key (post_id, tag)
 );
 
