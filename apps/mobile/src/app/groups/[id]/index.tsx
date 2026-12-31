@@ -1,18 +1,20 @@
 import type { Group, GroupMember } from '@beacon/core';
 import { ActionButton, Avatar, Badge, Button, ListGroup, ListItem, ProgressCircle, SearchField, SegmentedControl, Text, useTheme } from '@beacon/ui-native';
-import { Stack, useFocusEffect, useLocalSearchParams, useRouter } from 'expo-router';
+import { Stack, useFocusEffect, useLocalSearchParams, useNavigation, useRouter } from 'expo-router';
 import { useCallback, useEffect, useReducer, useRef, useState, type ReactElement } from 'react';
 import { AccessibilityInfo, Alert, FlatList, ScrollView, View } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { useActionSheet } from '@/components/ActionSheetHost';
 import { EmptyState } from '@/components/EmptyState';
 import { ErrorNotice } from '@/components/ErrorNotice';
-import { FeedList } from '@/components/FeedList';
+import { FeedRowView, NewPostsOverlay, feedEmpty, feedFooter, feedRefreshing } from '@/components/FeedList';
 import { GroupAvatar } from '@/components/GroupAvatar';
 import { Icon } from '@/components/Icon';
-import type { ApiError } from '@/lib/api';
+import { usePostMenu } from '@/components/PostCard';
+import type { ApiError, ApiResult } from '@/lib/api';
 import { SEARCH_DEBOUNCE_MS, normalizeQuery } from '@/lib/directory';
 import { appEvents } from '@/lib/events';
+import type { FeedRow } from '@/lib/feed';
 import {
   groupMenuActions,
   memberActionLabel,
@@ -39,11 +41,12 @@ import {
   unarchiveGroup,
 } from '@/lib/groupsApi';
 import { failureDialog } from '@/lib/messages';
-import { canLoadMoreItems, createListReducer, initialListState, type ListRequest, type ListState } from '@/lib/pagedList';
+import { canLoadMoreItems, createListReducer, initialListState, type ListRequest } from '@/lib/pagedList';
 import { jobLine } from '@/lib/profile';
 import { useApi, useSession } from '@/lib/session';
 import { formatDate, parseTime } from '@/lib/time';
 import { useFeed } from '@/lib/useFeed';
+import { useNow } from '@/lib/useNow';
 
 /** Readable column width on tablets, as in the other screens. */
 const MAX_CONTENT_WIDTH = 520;
@@ -61,9 +64,17 @@ type GroupState =
   | { readonly status: 'loaded'; readonly group: Group }
   | { readonly status: 'error'; readonly error: ApiError };
 
+/** The rows of the one list behind all three tabs. */
+type TabRow =
+  | { readonly kind: 'feed'; readonly key: string; readonly row: FeedRow }
+  | { readonly kind: 'about'; readonly key: string }
+  | { readonly kind: 'member'; readonly key: string; readonly member: GroupMember };
+
 const membersReducer = createListReducer<GroupMember>((member) => member.user.id);
 
 const announce = (message: string) => AccessibilityInfo.announceForAccessibilityWithOptions(message, { queue: true });
+
+const isNotFound = (error: ApiError) => error.kind === 'http' && error.status === 404;
 
 function showFailure(title: string, error: ApiError) {
   const dialog = failureDialog(title, error);
@@ -76,27 +87,29 @@ export default function GroupScreen() {
   const api = useApi();
   const { user: me } = useSession();
   const router = useRouter();
+  const navigation = useNavigation();
   const { colors, spacing } = useTheme();
   const insets = useSafeAreaInsets();
+  const now = useNow();
   const showSheet = useActionSheet();
+  const openPostMenu = usePostMenu();
+  const list = useRef<FlatList<TabRow>>(null);
   const [state, setState] = useState<GroupState>({ status: 'loading' });
   const [tab, setTab] = useState<Tab>('posts');
   const [busy, setBusy] = useState(false);
+  const [refreshingGroup, setRefreshingGroup] = useState(false);
   const group = state.status === 'loaded' ? state.group : null;
 
   const loadGroup = useCallback(
-    async (signal?: AbortSignal): Promise<Group | null> => {
+    async (signal?: AbortSignal): Promise<ApiResult<Group>> => {
       const result = await getGroup(api, id, signal);
-      if (result.ok) {
-        setState({ status: 'loaded', group: result.data });
-        return result.data;
-      }
+      if (result.ok) setState({ status: 'loaded', group: result.data });
       // A failed reload keeps the group on screen, unless it's gone (or now secret to the person).
-      if (result.error.kind !== 'aborted') {
-        const gone = result.error.kind === 'http' && result.error.status === 404;
-        setState((current) => (current.status === 'loaded' && !gone ? current : { status: 'error', error: result.error }));
+      else if (result.error.kind !== 'aborted') {
+        const { error } = result;
+        setState((current) => (current.status === 'loaded' && !isNotFound(error) ? current : { status: 'error', error }));
       }
-      return null;
+      return result;
     },
     [api, id],
   );
@@ -162,10 +175,9 @@ export default function GroupScreen() {
 
   if (group === null) {
     if (state.status === 'error') {
-      const missing = state.error.kind === 'http' && state.error.status === 404;
       return (
         <ScrollView contentContainerStyle={{ padding: spacing[400], paddingBottom: insets.bottom + spacing[500] }} style={{ backgroundColor: colors.backgroundBase }}>
-          {missing ? (
+          {isNotFound(state.error) ? (
             <View style={{ minHeight: 320 }}>
               <EmptyState icon="groups" title="This group isn’t available" description="It may have been deleted, or you may no longer have access to it." />
             </View>
@@ -201,14 +213,14 @@ export default function GroupScreen() {
     setBusy(true);
     const result = await cancelJoinRequest(api, group.id);
     // Already answered or cancelled counts as done; the group says what's true now.
-    if (!result.ok && !(result.error.kind === 'http' && result.error.status === 404)) {
+    if (!result.ok && !isNotFound(result.error)) {
       setBusy(false);
       showFailure('Couldn’t cancel your request', result.error);
       return;
     }
     const fresh = await loadGroup();
     setBusy(false);
-    if (fresh !== null) appEvents.emit({ type: 'group-changed', group: fresh });
+    if (fresh.ok) appEvents.emit({ type: 'group-changed', group: fresh.data });
     announce('Request cancelled.');
   };
 
@@ -222,9 +234,13 @@ export default function GroupScreen() {
     appEvents.emit({ type: 'group-left', groupId: group.id });
     announce(`You left ${group.name}.`);
     const fresh = await loadGroup();
-    // A secret group disappears for people who leave it.
-    if (fresh === null) router.back();
-    else feed.reload();
+    // A secret group disappears for people who leave it. Any other failure keeps the screen.
+    if (!fresh.ok && isNotFound(fresh.error)) {
+      if (navigation.isFocused()) router.back();
+      return;
+    }
+    // The posts may now be for members only: start again rather than keep them on screen.
+    feed.restart();
   };
 
   const confirmLeave = () =>
@@ -312,7 +328,7 @@ export default function GroupScreen() {
               style: 'destructive',
               onPress: async () => {
                 const result = await removeMember(api, group.id, member.user.id);
-                if (!result.ok && !(result.error.kind === 'http' && result.error.status === 404)) {
+                if (!result.ok && !isNotFound(result.error)) {
                   showFailure(`Couldn’t remove ${name}`, result.error);
                   return;
                 }
@@ -341,7 +357,8 @@ export default function GroupScreen() {
       })),
     });
 
-  // Layout
+  // Layout: one list for every tab, so the header and its tabs stay in place, and keep screen
+  // reader focus, when the person switches tabs. Tab-specific tools come after the tabs.
 
   const membership = membershipAction(group);
   const header = (
@@ -388,97 +405,155 @@ export default function GroupScreen() {
         ) : null}
       </View>
       <SegmentedControl label="Show" options={TABS} value={tab} onChange={setTab} />
+      {tab === 'members' ? (
+        <View style={{ gap: spacing[300] }}>
+          {canManage ? (
+            <ListGroup>
+              <ListItem
+                title="Join requests"
+                leading={<Icon name="mail" color={colors.neutralContent} />}
+                trailing={requestCount !== null && requestCount > 0 ? <Badge variant="informative">{String(requestCount)}</Badge> : undefined}
+                accessibilityLabel={requestCount === null ? 'Join requests' : `Join requests, ${requestCount === 0 ? 'none waiting' : `${requestCount} waiting`}`}
+                accessibilityHint="Shows people asking to join"
+                chevron
+                onPress={() => router.push({ pathname: '/groups/[id]/requests', params: { id: group.id } })}
+              />
+              <ListItem
+                title="Add people"
+                leading={<Icon name="plus" color={colors.neutralContent} />}
+                accessibilityHint="Choose people to add to the group"
+                chevron
+                onPress={() => router.push({ pathname: '/groups/[id]/add-members', params: { id: group.id } })}
+              />
+            </ListGroup>
+          ) : null}
+          <SearchField label="Search members" value={memberText} onChangeText={setMemberText} autoCapitalize="none" autoComplete="off" />
+        </View>
+      ) : null}
     </View>
   );
 
-  const column = { flex: 1, width: '100%', maxWidth: MAX_CONTENT_WIDTH, alignSelf: 'center' } as const;
+  const rows: TabRow[] =
+    tab === 'posts'
+      ? feed.rows.map((row) => ({ kind: 'feed', key: row.key, row }))
+      : tab === 'about'
+        ? [{ kind: 'about', key: 'about' }]
+        : members.items.map((member) => ({ kind: 'member', key: `member:${member.user.id}`, member }));
+
+  const membersFailed = members.status === 'error' && members.error !== null;
+  const retryMembers = () => (members.request === 'load-more' ? runMembers('load-more', members.query, members.nextCursor) : runMembers('search', members.query, null));
+
+  const membersEmpty = (): ReactElement | undefined => {
+    if (members.request === 'search' && members.status === 'loading') {
+      return (
+        <View style={{ paddingVertical: spacing[600], alignItems: 'center' }}>
+          <ProgressCircle label="Loading members" />
+        </View>
+      );
+    }
+    if (membersFailed && members.items.length === 0 && members.error !== null) return <ErrorNotice error={members.error} onRetry={retryMembers} />;
+    if (members.status !== 'done') return undefined;
+    return (
+      <Text variant="headingXs" style={{ textAlign: 'center', paddingVertical: spacing[600] }}>
+        {members.query !== '' ? `No members match ‘${members.query}’` : 'No members to show'}
+      </Text>
+    );
+  };
+
+  const membersFooter = (): ReactElement | undefined => {
+    if (members.status === 'loading' && members.request === 'load-more') {
+      return (
+        <View style={{ paddingVertical: spacing[400], alignItems: 'center' }}>
+          <ProgressCircle label="Loading more members" />
+        </View>
+      );
+    }
+    if (membersFailed && members.items.length > 0 && members.error !== null) {
+      return <ErrorNotice error={members.error} onRetry={retryMembers} style={{ marginTop: spacing[300] }} />;
+    }
+    return undefined;
+  };
+
+  const postsEmpty = () =>
+    feedEmpty(feed, {
+      spacing,
+      loadingLabel: 'Loading posts',
+      empty: {
+        icon: 'compose',
+        title: 'No posts yet',
+        description: group.viewer.canPost ? 'Start the conversation: write the first post.' : 'Posts in this group will appear here.',
+      },
+      renderError: (error) =>
+        error.kind === 'http' && error.status === 403 ? (
+          <View style={{ minHeight: 240 }}>
+            <EmptyState
+              icon="lock"
+              title="Only members can read these posts"
+              description={
+                group.viewer.pendingRequest
+                  ? 'You’ll see them once your request to join is accepted.'
+                  : group.viewer.canRequest
+                    ? 'Ask to join to read and write posts here.'
+                    : 'Members of this group can read its posts.'
+              }
+            />
+          </View>
+        ) : null,
+    });
+
+  const listEmpty = tab === 'posts' ? postsEmpty() : tab === 'members' ? membersEmpty() : undefined;
+  const listFooter = tab === 'posts' ? feedFooter(feed, spacing) : tab === 'members' ? membersFooter() : undefined;
+
+  const refreshing =
+    tab === 'posts' ? feedRefreshing(feed) : tab === 'members' ? members.request === 'refresh' && members.status === 'loading' : refreshingGroup;
+
+  const refresh = async () => {
+    if (tab === 'posts') feed.reload();
+    if (tab === 'members') runMembers('refresh', members.query, null);
+    setRefreshingGroup(tab === 'about');
+    await loadGroup();
+    setRefreshingGroup(false);
+  };
 
   return (
     <View style={{ flex: 1, backgroundColor: colors.backgroundBase }}>
       <Stack.Screen options={{ title: group.name }} />
-      {tab === 'posts' ? (
-        <View style={{ flex: 1, paddingHorizontal: spacing[400] }}>
-          <FeedList
-            feed={feed}
-            showGroup={false}
-            header={header}
-            bottomInset
-            loadingLabel="Loading posts"
-            empty={{
-              icon: 'compose',
-              title: 'No posts yet',
-              description: group.viewer.canPost ? 'Start the conversation: write the first post.' : 'Posts in this group will appear here.',
-            }}
-            renderError={(error) =>
-              error.kind === 'http' && error.status === 403 ? (
-                <View style={{ minHeight: 240 }}>
-                  <EmptyState
-                    icon="lock"
-                    title="Only members can read these posts"
-                    description={
-                      group.viewer.pendingRequest
-                        ? 'You’ll see them once your request to join is accepted.'
-                        : group.viewer.canRequest
-                          ? 'Ask to join to read and write posts here.'
-                          : 'Members of this group can read its posts.'
-                    }
-                  />
-                </View>
-              ) : null
-            }
-          />
-        </View>
-      ) : tab === 'about' ? (
-        <ScrollView style={{ flex: 1 }} contentContainerStyle={{ paddingHorizontal: spacing[400], paddingBottom: insets.bottom + spacing[500] }}>
-          <View style={column}>
-            {header}
+      <FlatList<TabRow>
+        ref={list}
+        data={rows}
+        extraData={[now, group]}
+        keyExtractor={(row) => row.key}
+        renderItem={({ item }) =>
+          item.kind === 'feed' ? (
+            <FeedRowView row={item.row} showGroup={false} now={now} onPressMore={openPostMenu} />
+          ) : item.kind === 'about' ? (
             <AboutGroup group={group} />
-          </View>
-        </ScrollView>
-      ) : (
-        <View style={{ flex: 1, paddingHorizontal: spacing[400] }}>
-          <MembersList
-            header={
-              <View>
-                {header}
-                <View style={{ gap: spacing[300], paddingBottom: spacing[200] }}>
-                  {canManage ? (
-                    <ListGroup>
-                      <ListItem
-                        title="Join requests"
-                        leading={<Icon name="mail" color={colors.neutralContent} />}
-                        trailing={requestCount !== null && requestCount > 0 ? <Badge variant="informative">{String(requestCount)}</Badge> : undefined}
-                        accessibilityLabel={requestCount === null ? 'Join requests' : `Join requests, ${requestCount === 0 ? 'none waiting' : `${requestCount} waiting`}`}
-                        accessibilityHint="Shows people asking to join"
-                        chevron
-                        onPress={() => router.push({ pathname: '/groups/[id]/requests', params: { id: group.id } })}
-                      />
-                      <ListItem
-                        title="Add people"
-                        leading={<Icon name="plus" color={colors.neutralContent} />}
-                        accessibilityHint="Choose people to add to the group"
-                        chevron
-                        onPress={() => router.push({ pathname: '/groups/[id]/add-members', params: { id: group.id } })}
-                      />
-                    </ListGroup>
-                  ) : null}
-                  <SearchField label="Search members" value={memberText} onChangeText={setMemberText} autoCapitalize="none" autoComplete="off" />
-                </View>
-              </View>
-            }
-            members={members}
-            onRefresh={() => {
-              runMembers('refresh', members.query, null);
-              loadGroup();
-            }}
-            onLoadMore={() => {
-              if (canLoadMoreItems(members)) runMembers('load-more', members.query, members.nextCursor);
-            }}
-            onRetry={() => (members.request === 'load-more' ? runMembers('load-more', members.query, members.nextCursor) : runMembers('search', members.query, null))}
-            onPressMember={openMember}
-          />
-        </View>
-      )}
+          ) : (
+            <MemberRow member={item.member} onPress={() => openMember(item.member)} />
+          )
+        }
+        ListHeaderComponent={header}
+        ListEmptyComponent={listEmpty}
+        ListFooterComponent={listFooter}
+        onEndReached={() => {
+          if (tab === 'posts') feed.loadMore();
+          else if (tab === 'members' && canLoadMoreItems(members)) runMembers('load-more', members.query, members.nextCursor);
+        }}
+        onEndReachedThreshold={0.5}
+        refreshing={refreshing}
+        onRefresh={refresh}
+        keyboardDismissMode="on-drag"
+        keyboardShouldPersistTaps="handled"
+        style={{ flex: 1 }}
+        contentContainerStyle={{
+          paddingHorizontal: spacing[400],
+          paddingBottom: insets.bottom + spacing[500],
+          width: '100%',
+          maxWidth: MAX_CONTENT_WIDTH + 2 * spacing[400],
+          alignSelf: 'center',
+        }}
+      />
+      {tab === 'posts' ? <NewPostsOverlay feed={feed} onShow={() => list.current?.scrollToOffset({ offset: 0, animated: true })} /> : null}
     </View>
   );
 }
@@ -504,60 +579,6 @@ function AboutGroup({ group }: { group: Group }) {
       {archived !== null ? section('Archived', `Archived on ${formatDate(archived)}. Its posts can still be read, but nobody can post, join or ask to join.`) : null}
       {created !== null ? <Text variant="meta">{`Created ${formatDate(created)}`}</Text> : null}
     </View>
-  );
-}
-
-interface MembersListProps {
-  header: ReactElement;
-  members: ListState<GroupMember>;
-  onRefresh: () => void;
-  onLoadMore: () => void;
-  onRetry: () => void;
-  onPressMember: (member: GroupMember) => void;
-}
-
-function MembersList({ header, members, onRefresh, onLoadMore, onRetry, onPressMember }: MembersListProps) {
-  const { spacing } = useTheme();
-  const insets = useSafeAreaInsets();
-  const searching = members.request === 'search' && members.status === 'loading';
-  const failed = members.status === 'error' && members.error !== null;
-  const empty = searching ? (
-    <View style={{ paddingVertical: spacing[600], alignItems: 'center' }}>
-      <ProgressCircle label="Loading members" />
-    </View>
-  ) : failed && members.items.length === 0 && members.error !== null ? (
-    <ErrorNotice error={members.error} onRetry={onRetry} />
-  ) : members.status === 'done' ? (
-    <View style={{ paddingVertical: spacing[600], gap: spacing[100], alignItems: 'center' }}>
-      <Text variant="headingXs" style={{ textAlign: 'center' }}>
-        {members.query !== '' ? `No members match ‘${members.query}’` : 'No members to show'}
-      </Text>
-    </View>
-  ) : undefined;
-  const footer =
-    members.status === 'loading' && members.request === 'load-more' ? (
-      <View style={{ paddingVertical: spacing[400], alignItems: 'center' }}>
-        <ProgressCircle label="Loading more members" />
-      </View>
-    ) : failed && members.items.length > 0 && members.error !== null ? (
-      <ErrorNotice error={members.error} onRetry={onRetry} style={{ marginTop: spacing[300] }} />
-    ) : undefined;
-  return (
-    <FlatList<GroupMember>
-      data={members.items}
-      keyExtractor={(member) => member.user.id}
-      renderItem={({ item }) => <MemberRow member={item} onPress={() => onPressMember(item)} />}
-      ListHeaderComponent={header}
-      ListEmptyComponent={empty}
-      ListFooterComponent={footer}
-      onEndReached={onLoadMore}
-      onEndReachedThreshold={0.5}
-      refreshing={members.request === 'refresh' && members.status === 'loading'}
-      onRefresh={onRefresh}
-      keyboardDismissMode="on-drag"
-      keyboardShouldPersistTaps="handled"
-      contentContainerStyle={{ paddingBottom: insets.bottom + spacing[500], width: '100%', maxWidth: MAX_CONTENT_WIDTH, alignSelf: 'center' }}
-    />
   );
 }
 

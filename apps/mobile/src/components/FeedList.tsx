@@ -1,7 +1,9 @@
 // A feed of post cards (home, group, hashtag): pull to refresh, the next page near the end, the
 // "New since you last looked" divider, and a "New posts" button for posts found in the background,
-// so the list never moves under the person's thumb.
+// so the list never moves under the person's thumb. The parts are exported for lists that show a
+// feed among other content (a group's tabs).
 
+import type { Post } from '@beacon/core';
 import { ProgressCircle, Text, useTheme } from '@beacon/ui-native';
 import { useCallback, useEffect, useRef, type ReactElement, type ReactNode } from 'react';
 import { AccessibilityInfo, FlatList, Pressable, StyleSheet, View, type ListViewToken } from 'react-native';
@@ -18,24 +20,27 @@ import { useNow } from '@/lib/useNow';
 /** Readable column width on tablets, as in the other screens. */
 const MAX_CONTENT_WIDTH = 520;
 
+export interface FeedEmptyCopy {
+  readonly icon: IconName;
+  readonly title: string;
+  readonly description: string;
+  readonly action?: ReactNode;
+}
+
 export interface FeedListProps {
   feed: Feed;
   /** Home and hashtag feeds show each post's group. */
   showGroup: boolean;
-  /** Scrolls with the posts: a group's header, for example. */
-  header?: ReactElement;
-  empty: { readonly icon: IconName; readonly title: string; readonly description: string; readonly action?: ReactNode };
+  empty: FeedEmptyCopy;
   /** Read out while the first page loads, e.g. "Loading posts". */
   loadingLabel: string;
-  /** Replaces the generic error for a first page that failed, e.g. "only members can read posts". */
-  renderError?: (error: ApiError) => ReactNode | null;
   /** Space below the last post: tab screens sit above the tab bar, pushed screens above the home indicator. */
   bottomInset?: boolean;
 }
 
 const VIEWABILITY = { itemVisiblePercentThreshold: 60 };
 
-export function FeedList({ feed, showGroup, header, empty, loadingLabel, renderError, bottomInset = false }: FeedListProps) {
+export function FeedList({ feed, showGroup, empty, loadingLabel, bottomInset = false }: FeedListProps) {
   const { spacing } = useTheme();
   const insets = useSafeAreaInsets();
   const now = useNow();
@@ -57,42 +62,6 @@ export function FeedList({ feed, showGroup, header, empty, loadingLabel, renderE
     if (ids.length > 0) shown.current(ids);
   }, []);
 
-  const hasPending = state.pending !== null;
-  useEffect(() => {
-    if (hasPending) AccessibilityInfo.announceForAccessibilityWithOptions('New posts are available.', { queue: true });
-  }, [hasPending]);
-
-  const showNewPosts = () => {
-    feed.showPending();
-    list.current?.scrollToOffset({ offset: 0, animated: true });
-  };
-
-  const firstLoad = !state.loaded && state.status === 'loading';
-  const firstLoadFailed = !state.loaded && state.status === 'error' && state.error !== null;
-
-  const listEmpty = firstLoad ? (
-    <View style={{ paddingVertical: spacing[600], alignItems: 'center' }}>
-      <ProgressCircle label={loadingLabel} />
-    </View>
-  ) : firstLoadFailed && state.error !== null ? (
-    <View>{renderError?.(state.error) ?? <ErrorNotice error={state.error} onRetry={feed.retry} />}</View>
-  ) : state.loaded ? (
-    <View style={{ minHeight: 320 }}>
-      <EmptyState icon={empty.icon} title={empty.title} description={empty.description}>
-        {empty.action}
-      </EmptyState>
-    </View>
-  ) : undefined;
-
-  const footer =
-    state.status === 'loading' && state.request === 'load-more' ? (
-      <View style={{ paddingVertical: spacing[400], alignItems: 'center' }}>
-        <ProgressCircle label="Loading more posts" />
-      </View>
-    ) : state.status === 'error' && state.loaded && state.error !== null ? (
-      <ErrorNotice error={state.error} onRetry={feed.retry} style={{ marginTop: spacing[300] }} />
-    ) : undefined;
-
   return (
     <View style={{ flex: 1 }}>
       <FlatList<FeedRow>
@@ -100,16 +69,12 @@ export function FeedList({ feed, showGroup, header, empty, loadingLabel, renderE
         data={rows}
         extraData={now}
         keyExtractor={(row) => row.key}
-        renderItem={({ item }) =>
-          item.kind === 'divider' ? <UnreadDivider /> : <PostCard post={item.post} showGroup={showGroup} now={now} onPressMore={openMenu} />
-        }
-        ItemSeparatorComponent={Separator}
-        ListHeaderComponent={header}
-        ListEmptyComponent={listEmpty}
-        ListFooterComponent={footer}
+        renderItem={({ item }) => <FeedRowView row={item} showGroup={showGroup} now={now} onPressMore={openMenu} />}
+        ListEmptyComponent={feedEmpty(feed, { empty, loadingLabel, spacing })}
+        ListFooterComponent={feedFooter(feed, spacing)}
         onEndReached={feed.loadMore}
         onEndReachedThreshold={0.5}
-        refreshing={state.request === 'refresh' && state.status === 'loading'}
+        refreshing={feedRefreshing(feed)}
         onRefresh={state.loaded ? feed.refresh : undefined}
         onViewableItemsChanged={onViewableItemsChanged}
         viewabilityConfig={VIEWABILITY}
@@ -122,18 +87,92 @@ export function FeedList({ feed, showGroup, header, empty, loadingLabel, renderE
           alignSelf: 'center',
         }}
       />
-      {hasPending ? (
-        <View pointerEvents="box-none" style={[StyleSheet.absoluteFill, { alignItems: 'center', paddingTop: spacing[200] }]}>
-          <NewPostsButton onPress={showNewPosts} />
-        </View>
-      ) : null}
+      <NewPostsOverlay feed={feed} onShow={() => list.current?.scrollToOffset({ offset: 0, animated: true })} />
     </View>
   );
 }
 
-function Separator() {
+/** One row of a feed: a post card, or the unread divider. Spaced from the next row. */
+export function FeedRowView({ row, showGroup, now, onPressMore }: { row: FeedRow; showGroup: boolean; now: number; onPressMore: (post: Post) => void }) {
   const { spacing } = useTheme();
-  return <View style={{ height: spacing[300] }} />;
+  return (
+    <View style={{ marginBottom: spacing[300] }}>
+      {row.kind === 'divider' ? <UnreadDivider /> : <PostCard post={row.post} showGroup={showGroup} now={now} onPressMore={onPressMore} />}
+    </View>
+  );
+}
+
+type Spacing = ReturnType<typeof useTheme>['spacing'];
+
+/** What an empty feed shows: a spinner on the first load, the error, or the empty state. */
+export function feedEmpty(
+  feed: Feed,
+  {
+    empty,
+    loadingLabel,
+    spacing,
+    renderError,
+  }: { empty: FeedEmptyCopy; loadingLabel: string; spacing: Spacing; renderError?: (error: ApiError) => ReactNode | null },
+): ReactElement | undefined {
+  const { state } = feed;
+  if (!state.loaded && state.status === 'loading') {
+    return (
+      <View style={{ paddingVertical: spacing[600], alignItems: 'center' }}>
+        <ProgressCircle label={loadingLabel} />
+      </View>
+    );
+  }
+  if (!state.loaded && state.status === 'error' && state.error !== null) {
+    return <View>{renderError?.(state.error) ?? <ErrorNotice error={state.error} onRetry={feed.retry} />}</View>;
+  }
+  if (!state.loaded) return undefined;
+  return (
+    <View style={{ minHeight: 320 }}>
+      <EmptyState icon={empty.icon} title={empty.title} description={empty.description}>
+        {empty.action}
+      </EmptyState>
+    </View>
+  );
+}
+
+/** Under the posts: the next page loading, or why it failed. */
+export function feedFooter(feed: Feed, spacing: Spacing): ReactElement | undefined {
+  const { state } = feed;
+  if (state.status === 'loading' && state.request === 'load-more') {
+    return (
+      <View style={{ paddingVertical: spacing[400], alignItems: 'center' }}>
+        <ProgressCircle label="Loading more posts" />
+      </View>
+    );
+  }
+  if (state.status === 'error' && state.loaded && state.error !== null) {
+    return <ErrorNotice error={state.error} onRetry={feed.retry} style={{ marginTop: spacing[300] }} />;
+  }
+  return undefined;
+}
+
+export function feedRefreshing(feed: Feed): boolean {
+  return feed.state.request === 'refresh' && feed.state.status === 'loading';
+}
+
+/** The floating "New posts" button, over the top of the list, while a check has found some. */
+export function NewPostsOverlay({ feed, onShow }: { feed: Feed; onShow: () => void }) {
+  const { spacing } = useTheme();
+  const hasPending = feed.state.pending !== null;
+  useEffect(() => {
+    if (hasPending) AccessibilityInfo.announceForAccessibilityWithOptions('New posts are available.', { queue: true });
+  }, [hasPending]);
+  if (!hasPending) return null;
+  return (
+    <View pointerEvents="box-none" style={[StyleSheet.absoluteFill, { alignItems: 'center', paddingTop: spacing[200] }]}>
+      <NewPostsButton
+        onPress={() => {
+          feed.showPending();
+          onShow();
+        }}
+      />
+    </View>
+  );
 }
 
 /** "New since you last looked", above the first post the person has already seen. */
@@ -141,7 +180,12 @@ function UnreadDivider() {
   const { colors, spacing } = useTheme();
   const rule = <View style={{ flex: 1, height: StyleSheet.hairlineWidth, backgroundColor: colors.gray[400] }} />;
   return (
-    <View accessible accessibilityRole="header" accessibilityLabel="New since you last looked. Older posts follow." style={{ flexDirection: 'row', alignItems: 'center', gap: spacing[200], paddingVertical: spacing[100] }}>
+    <View
+      accessible
+      accessibilityRole="header"
+      accessibilityLabel="New since you last looked. Older posts follow."
+      style={{ flexDirection: 'row', alignItems: 'center', gap: spacing[200], paddingVertical: spacing[100] }}
+    >
       {rule}
       <Text variant="metaStrong">New since you last looked</Text>
       {rule}

@@ -40,6 +40,8 @@ export interface Feed {
   readonly retry: () => void;
   /** Loads the first page again, e.g. after joining the group: a refresh once loaded. */
   readonly reload: () => void;
+  /** Clears the posts and loads from scratch, e.g. after leaving the group, when they may be unreadable. */
+  readonly restart: () => void;
   /** "New posts": shows what the last check found. */
   readonly showPending: () => void;
   /** Tells the feed which posts are on screen, so the home feed can move its marker. */
@@ -153,6 +155,11 @@ export function useFeed({ scope, load, pinnedSection = false, markSeen, enabled 
       else run(current.loaded ? 'refresh' : 'initial', null);
     }, [run]),
     reload: useCallback(() => run(latest.current.loaded ? 'refresh' : 'initial', null), [run]),
+    restart: useCallback(() => {
+      // A background check still running saw the old posts.
+      checking.current?.abort();
+      run('initial', null);
+    }, [run]),
     showPending: useCallback(() => {
       // A next page still loading belongs to the old list.
       inFlight.current?.abort();
