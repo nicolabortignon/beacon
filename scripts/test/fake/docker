@@ -296,16 +296,17 @@ fake_psql() {
   # got (a partial restore); an explicit BEGIN without its COMMIT is rolled back.
   stream="$(cat)"
   if [ -e "$F/kill-during-load" ]; then
-    # beaconctl dies halfway through the load, as on a reboot or kill -9: kill every beaconctl
-    # process among this one's ancestors. Nothing of the load is committed.
+    # beaconctl dies halfway through the load, as on a reboot or kill -9: kill the beaconctl
+    # processes this one runs under, up to the first ancestor that isn't beaconctl (the test),
+    # so nothing further up is touched, even if its command line mentions beaconctl. Nothing of
+    # the load is committed.
     rm -f "$F/kill-during-load"
-    local pid="$PPID" hops=0 cmd parent victims=""
-    while [ "$hops" -lt 8 ] && [ -n "$pid" ] && [ "$pid" -gt 1 ]; do
+    local pid="$PPID" cmd victims=""
+    while [ -n "$pid" ] && [ "$pid" -gt 1 ]; do
       cmd="$(ps -o command= -p "$pid" 2> /dev/null)"
-      parent="$(ps -o ppid= -p "$pid" 2> /dev/null | tr -d ' ')"
-      case "$cmd" in *beaconctl*) victims="$victims $pid" ;; esac
-      pid="$parent"
-      hops=$((hops + 1))
+      case "$cmd" in *beaconctl*) ;; *) break ;; esac
+      victims="$victims $pid"
+      pid="$(ps -o ppid= -p "$pid" 2> /dev/null | tr -d ' ')"
     done
     # shellcheck disable=SC2086
     [ -z "$victims" ] || kill -KILL $victims 2> /dev/null
