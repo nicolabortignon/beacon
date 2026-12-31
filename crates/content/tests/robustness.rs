@@ -1,27 +1,54 @@
 //! Random and adversarial posts never make `extract` panic, and it returns in time.
 //!
-//! Posts are at most 20,000 code points. The time bound is generous so slow CI machines and debug
-//! builds don't make the suite flaky. To print the times:
-//!   BEACON_MARKDOWN_TIMINGS=1 cargo test -p beacon-content --test robustness -- --nocapture
+//! Posts are at most 20,000 code points. Each adversarial input is built at that size and checked
+//! twice:
+//! - `extract` returns within [`TIME_LIMIT`]: 100 ms in optimised builds, and a looser bound in
+//!   debug builds, which are many times slower;
+//! - time grows about linearly with size. Each input is also timed at a quarter of the size: linear
+//!   work then takes about 4 times as long and quadratic work about 16 times. The check allows 8,
+//!   plus [`GROWTH_SLACK`] so timer noise on tiny times doesn't count.
+//!
+//! To print the times:
+//!   BEACON_MARKDOWN_TIMINGS=1 cargo test -p beacon-content --release --test robustness -- --nocapture
 
 use std::collections::HashSet;
 use std::time::{Duration, Instant};
 
 use beacon_content::{Extracted, extract, normalise_hashtag};
 
-const TIME_LIMIT: Duration = Duration::from_millis(500);
+#[cfg(not(debug_assertions))]
+const TIME_LIMIT: Duration = Duration::from_millis(100);
+#[cfg(debug_assertions)]
+const TIME_LIMIT: Duration = Duration::from_millis(1_000);
+const GROWTH_LIMIT: u32 = 8;
+#[cfg(not(debug_assertions))]
+const GROWTH_SLACK: Duration = Duration::from_millis(5);
+#[cfg(debug_assertions)]
+const GROWTH_SLACK: Duration = Duration::from_millis(20);
 const SIZE: usize = 20_000;
+const UUID: &str = "0190a1b2-c3d4-7e5f-8a9b-0c1d2e3f4a5b";
+
+/// Builds an input of about the given size, in bytes.
+type Build = Box<dyn Fn(usize) -> String>;
 
 /// `unit` repeated to about `size` bytes.
 fn fill(unit: &str, size: usize) -> String {
     unit.repeat((size / unit.len()).max(1))
 }
 
-fn nested_list() -> String {
+/// `unit` repeated between `before` and `after`, to about `size` bytes in all.
+fn between(before: &'static str, unit: &'static str, after: String) -> Build {
+    Box::new(move |size| {
+        let room = size.saturating_sub(before.len() + after.len());
+        format!("{before}{}{after}", fill(unit, room))
+    })
+}
+
+fn nested_list(size: usize) -> String {
     let mut lines = Vec::new();
     let mut length = 0;
     let mut depth = 0;
-    while length < SIZE {
+    while length < size {
         let line = format!("{}- item {depth}", "  ".repeat(depth));
         length += line.len() + 1;
         lines.push(line);
@@ -30,95 +57,187 @@ fn nested_list() -> String {
     lines.join("\n")
 }
 
-fn adversarial() -> Vec<(&'static str, String)> {
-    let half = SIZE / 2;
+fn build(unit: &'static str) -> Build {
+    Box::new(move |size| fill(unit, size))
+}
+
+fn adversarial() -> Vec<(&'static str, Build)> {
     vec![
-        ("*[ repeated", fill("*[", SIZE)),
-        ("deeply nested quotes", fill("> ", SIZE) + "x"),
-        ("quote markers only", fill(">", SIZE)),
-        ("deeply nested lists", nested_list()),
-        ("list markers on one line", fill("- ", SIZE) + "x"),
-        ("ordered list markers on one line", fill("1. ", SIZE) + "x"),
-        ("open brackets", fill("[", SIZE)),
-        ("close brackets", fill("]", SIZE)),
-        ("unclosed links", fill("[a](", SIZE)),
-        ("unclosed images", fill("![a](", SIZE)),
-        ("nested brackets", fill("[", half) + &fill("]", half)),
+        ("*[ repeated", build("*[")),
+        (
+            "deeply nested quotes",
+            Box::new(|size| fill("> ", size) + "x"),
+        ),
+        ("quote markers only", build(">")),
+        ("deeply nested lists", Box::new(nested_list)),
+        (
+            "list markers on one line",
+            Box::new(|size| fill("- ", size) + "x"),
+        ),
+        (
+            "ordered list markers on one line",
+            Box::new(|size| fill("1. ", size) + "x"),
+        ),
+        ("open brackets", build("[")),
+        ("close brackets", build("]")),
+        ("unclosed links", build("[a](")),
+        ("unclosed images", build("![a](")),
+        (
+            "nested brackets",
+            Box::new(|size| fill("[", size / 2) + &fill("]", size / 2)),
+        ),
+        (
+            "nested images",
+            Box::new(|size| fill("![", size / 2) + "a" + &fill("](b)", size / 2)),
+        ),
         (
             "open parentheses after a link",
-            format!("[a]({}", fill("(", SIZE)),
+            Box::new(|size| format!("[a]({}", fill("(", size))),
         ),
-        ("asterisks", fill("*", SIZE)),
-        ("underscores", fill("_", SIZE)),
-        ("tildes", fill("~", SIZE)),
-        ("runs of three tildes", fill("x~~~ ", SIZE)),
-        ("runs of two and three tildes", fill("~~x ~~~y ", SIZE)),
-        ("backticks", fill("`", SIZE)),
-        ("alternating emphasis", fill("*a", SIZE)),
-        ("mixed delimiters", fill("*_~`", SIZE)),
+        ("asterisks", build("*")),
+        ("underscores", build("_")),
+        ("tildes", build("~")),
+        ("runs of three tildes", build("x~~~ ")),
+        ("runs of two and three tildes", build("~~x ~~~y ")),
+        ("backticks", build("`")),
+        ("alternating emphasis", build("*a")),
+        ("mixed delimiters", build("*_~`")),
         (
             "deeply nested emphasis",
-            fill("*a ", half) + &fill(" a*", half),
+            Box::new(|size| fill("*a ", size / 2) + &fill(" a*", size / 2)),
         ),
-        ("angle brackets", fill("<", SIZE)),
-        ("unclosed tags", fill("<a ", SIZE)),
-        ("unclosed comments", fill("<!--", SIZE)),
-        ("HTML block lines", fill("<div>\n", SIZE)),
-        ("inline tags", fill("<b>x</b>", SIZE)),
-        ("character references", fill("&#35;", SIZE)),
-        ("ampersands", fill("&", SIZE)),
-        ("hashes", fill("#", SIZE)),
-        ("hashtags without spaces", fill("#a", SIZE)),
-        ("hashtags with spaces", fill(" #a", SIZE)),
-        ("long hashtag", format!("#{}", fill("a", SIZE))),
+        (
+            "emphasis nested without text",
+            Box::new(|size| fill("*", size / 2) + "a" + &fill("*", size / 2)),
+        ),
+        (
+            "strikethrough nested without text",
+            Box::new(|size| format!("x {}a{}", fill("~~", size / 2), fill("~~", size / 2))),
+        ),
+        (
+            "nested emphasis with links",
+            Box::new(|size| fill("*[", size / 2) + "a" + &fill("](https://x.test)*", size / 2)),
+        ),
+        ("angle brackets", build("<")),
+        ("unclosed tags", build("<a ")),
+        ("unclosed comments", build("<!--")),
+        ("HTML block lines", build("<div>\n")),
+        ("inline tags", build("<b>x</b>")),
+        ("character references", build("&#35;")),
+        ("ampersands", build("&")),
+        ("hashes", build("#")),
+        ("hashtags without spaces", build("#a")),
+        ("hashtags with spaces", build(" #a")),
+        (
+            "long hashtag",
+            Box::new(|size| format!("#{}", fill("a", size))),
+        ),
+        (
+            "joiners inside a hashtag",
+            between("#a", "\u{200c}", "b".to_owned()),
+        ),
+        (
+            "zero-width joiners inside a hashtag",
+            between("#a", "\u{200d}", "b".to_owned()),
+        ),
         (
             "mentions",
-            fill("@[Ana](user:0190a1b2-c3d4-7e5f-8a9b-0c1d2e3f4a5b)", SIZE),
+            build("@[Ana](user:0190a1b2-c3d4-7e5f-8a9b-0c1d2e3f4a5b)"),
         ),
-        ("unclosed mentions", fill("@[", SIZE)),
-        ("bare URLs", fill("https://x.test/#a ", SIZE)),
-        ("URLs without spaces", fill("https://x.test/", SIZE)),
-        ("URLs with backticks", fill("https://x.test/`a ", SIZE)),
+        ("unclosed mentions", build("@[")),
         (
-            "URLs ending in backslashes",
-            fill("https://x.test/a\\", SIZE),
+            "spaces inside a mention name",
+            between("@[a", " ", format!("b](user:{UUID})")),
         ),
+        ("spaces inside text", between("a", " ", "b".to_owned())),
+        (
+            "ideographic spaces inside text",
+            between("a", "\u{3000}", "b".to_owned()),
+        ),
+        (
+            "no-break spaces around text",
+            between("\u{a0}a", "\u{a0}", "b\u{a0}".to_owned()),
+        ),
+        (
+            "spaces inside link text",
+            between("[a", " ", "b](https://x.test)".to_owned()),
+        ),
+        (
+            "spaces inside a code span",
+            between("`a", " ", "b`".to_owned()),
+        ),
+        ("bare URLs", build("https://x.test/#a ")),
+        ("URLs without spaces", build("https://x.test/")),
+        ("URLs with backticks", build("https://x.test/`a ")),
+        ("URLs ending in backslashes", build("https://x.test/a\\")),
         (
             "URLs in images",
-            fill("![https://x.test/_a_](https://y.test) ", SIZE),
+            build("![https://x.test/_a_](https://y.test) "),
         ),
         (
             "URL with open parentheses",
-            format!("https://x.test/{}", fill("(", SIZE)),
+            Box::new(|size| format!("https://x.test/{}", fill("(", size))),
         ),
         (
             "URL with open brackets and parentheses",
-            format!("https://x.test/{}", fill("[(", SIZE)),
+            Box::new(|size| format!("https://x.test/{}", fill("[(", size))),
         ),
         (
             "URL with dots",
-            format!("https://x.test/{}", fill("a.", SIZE)),
+            Box::new(|size| format!("https://x.test/{}", fill("a.", size))),
         ),
         (
             "URL with quotes",
-            format!("https://x.test/{}", fill("\"a", SIZE)),
+            Box::new(|size| format!("https://x.test/{}", fill("\"a", size))),
         ),
-        ("backslashes", fill("\\", SIZE)),
-        ("backslash line breaks", fill("a\\\n", SIZE)),
-        ("newlines", fill("\n", SIZE)),
-        ("spaces", fill(" ", SIZE)),
-        ("hard breaks", fill("a  \n", SIZE)),
-        ("fences", fill("```\n", SIZE)),
-        ("indented code", fill("    x\n", SIZE)),
+        // Many schemes that aren't URLs, then URLs that each need a round of their own, so every
+        // round looks at every scheme again.
+        (
+            "schemes on lines, then URLs with backticks",
+            Box::new(|size| {
+                fill("http://\n", size.saturating_sub(558)) + &"https://x.test/`a ".repeat(31)
+            }),
+        ),
+        (
+            "schemes on one line, then URLs with backticks",
+            Box::new(|size| {
+                fill("http://.", size.saturating_sub(558)) + &" https://x.test/`a".repeat(31)
+            }),
+        ),
+        (
+            "schemes after dots, then URLs with brackets",
+            Box::new(|size| {
+                fill(".http://.", size.saturating_sub(620)) + &".https://x.test/[a] ".repeat(31)
+            }),
+        ),
+        ("URLs after dots", Box::new(|size| fill(".http://x", size))),
+        (
+            "URLs with unclosed brackets",
+            Box::new(|size| fill("https://x.test/[", size)),
+        ),
+        (
+            "schemes in image descriptions",
+            Box::new(|size| format!("![{}](https://y.test)", fill("http://.", size))),
+        ),
+        ("backslashes", build("\\")),
+        ("backslash line breaks", build("a\\\n")),
+        ("newlines", build("\n")),
+        ("spaces", build(" ")),
+        ("hard breaks", build("a  \n")),
+        ("fences", build("```\n")),
+        ("indented code", build("    x\n")),
         (
             "reference definitions",
-            fill("[x]: https://x.test\n", half) + &fill("[x]", half),
+            Box::new(|size| fill("[x]: https://x.test\n", size / 2) + &fill("[x]", size / 2)),
         ),
-        ("setext underlines", fill("a\n=\n", SIZE)),
-        ("combining marks", format!("#{}", fill("a\u{301}", SIZE))),
-        ("astral letters", fill("#\u{1d49c}", SIZE)),
-        ("right-to-left marks", fill("\u{200f}#\u{5d0} ", SIZE)),
-        ("control characters", fill("\u{1}<\u{0}a\u{1}", SIZE)),
+        ("setext underlines", build("a\n=\n")),
+        (
+            "combining marks",
+            Box::new(|size| format!("#{}", fill("a\u{301}", size))),
+        ),
+        ("astral letters", build("#\u{1d49c}")),
+        ("right-to-left marks", build("\u{200f}#\u{5d0} ")),
+        ("control characters", build("\u{1}<\u{0}a\u{1}")),
     ]
 }
 
@@ -158,11 +277,27 @@ fn report(timings: &mut [(String, Duration)]) {
     }
 }
 
+fn time(source: &str) -> Duration {
+    let started = Instant::now();
+    std::hint::black_box(extract(std::hint::black_box(source)));
+    started.elapsed()
+}
+
+/// The fastest of three runs of `extract` on each source. Runs alternate between the two, so a
+/// burst of load on the machine slows both.
+fn best_times(small: &str, large: &str) -> (Duration, Duration) {
+    (0..3).fold(
+        (Duration::MAX, Duration::MAX),
+        |(small_best, large_best), _| (small_best.min(time(small)), large_best.min(time(large))),
+    )
+}
+
 #[test]
 fn adversarial_input_never_panics_and_returns_in_time() {
     let mut timings = Vec::new();
     let mut slow = Vec::new();
-    for (name, source) in adversarial() {
+    for (name, build) in adversarial() {
+        let source = build(SIZE);
         let started = Instant::now();
         let extracted = extract(&source);
         let elapsed = started.elapsed();
@@ -174,6 +309,45 @@ fn adversarial_input_never_panics_and_returns_in_time() {
     }
     report(&mut timings);
     assert!(slow.is_empty(), "too slow: {}", slow.join(", "));
+}
+
+#[test]
+fn adversarial_input_takes_about_linear_time() {
+    let mut quadratic = Vec::new();
+    for (name, build) in adversarial() {
+        let (small, large) = best_times(&build(SIZE / 4), &build(SIZE));
+        if large >= small * GROWTH_LIMIT + GROWTH_SLACK {
+            quadratic.push(format!(
+                "{name}: {small:?} at a quarter of the size, {large:?} at full size"
+            ));
+        }
+    }
+    assert!(
+        quadratic.is_empty(),
+        "time grows too fast: {}",
+        quadratic.join(", ")
+    );
+}
+
+/// Deeply nested input doesn't overflow a small stack: formatting nests at most 64 deep and the
+/// rest is iterative.
+#[test]
+fn deeply_nested_input_fits_a_small_stack() {
+    let inputs: Vec<String> = adversarial()
+        .into_iter()
+        .filter(|(name, _)| name.contains("nested"))
+        .map(|(_, build)| build(SIZE))
+        .collect();
+    std::thread::Builder::new()
+        .stack_size(256 * 1024)
+        .spawn(move || {
+            for source in inputs {
+                std::hint::black_box(extract(&source));
+            }
+        })
+        .expect("thread starts")
+        .join()
+        .expect("no stack overflow");
 }
 
 /// A small seeded PRNG (SplitMix64), so failures are reproducible.
@@ -237,13 +411,17 @@ const PIECES: &[&str] = &[
     "\u{5d0}",
     "\u{1f600}",
     "\u{200f}",
+    "\u{200c}",
+    "\u{200d}",
+    "\u{a0}",
+    "\u{3000}",
     "\u{0}",
     "\u{1}",
     "\r",
     "https://x.test/",
     "http://x.test/(#c)",
     "user:",
-    "0190a1b2-c3d4-7e5f-8a9b-0c1d2e3f4a5b",
+    UUID,
     "&#35;",
     "&amp;",
     "    ",

@@ -23,7 +23,7 @@ use std::ops::Range;
 use pulldown_cmark::{Event, Parser, Tag, TagEnd};
 
 use crate::chars::is_markdown_punctuation;
-use crate::linkify::{UrlRule, is_escaped, url_end, url_rule_at};
+use crate::linkify::{UrlFinder, UrlRule, is_escaped, url_rule_at};
 
 /// Placed right after a `<` that pulldown-cmark would read as HTML. As a control character
 /// between `<` and a tag name it changes nothing else about the parse. The extractor drops every
@@ -62,6 +62,7 @@ pub(crate) fn prepare(original: &str) -> Prepared {
     let mut html: Vec<usize> = Vec::new();
     let mut tildes: Vec<usize> = Vec::new();
     let mut urls: Vec<Range<usize>> = Vec::new();
+    let escapes = escapes(original);
     for _ in 0..MAX_ROUNDS {
         let inserted = insertions(&html, &tildes);
         let source = rewrite(original, &inserted, &urls);
@@ -77,9 +78,9 @@ pub(crate) fn prepare(original: &str) -> Prepared {
         }
         // Then URLs in the text, and only once those are settled URLs in image descriptions:
         // a URL can take the `!` that made an image.
-        let mut found = find_urls(original, &scan.text, &urls, false);
+        let mut found = find_urls(original, &escapes, &scan.text, &urls, false);
         if found.is_empty() {
-            found = find_urls(original, &scan.text, &urls, true);
+            found = find_urls(original, &escapes, &scan.text, &urls, true);
         }
         if !found.is_empty() {
             urls.extend(found);
@@ -164,10 +165,15 @@ fn finish(
 
 /// New bare URLs that start in the runs of text, measured on the original text as linkify-it
 /// measures it. markdown-it's inline rule takes its URLs first, while inline content is parsed.
-/// The core rule then only sees the text tokens left, which end at the next URL or escape, and
-/// never looks inside images. `in_images` picks the runs inside images or the others.
+/// The core rule then only sees the text tokens left, which end at the next URL or escape (see
+/// [`escapes`]), and never looks inside images. `in_images` picks the runs inside images or the
+/// others.
+///
+/// Each pass looks at the places a URL may start in increasing order, so it takes linear time,
+/// however many there are.
 fn find_urls(
     original: &str,
+    escapes: &[usize],
     runs: &[Run],
     known: &[Range<usize>],
     in_images: bool,
@@ -188,12 +194,13 @@ fn find_urls(
 
     let mut found = Vec::new();
     let mut covered = 0;
+    let mut finder = UrlFinder::new(original);
     for &(at, _, rule) in &candidates {
         if rule != UrlRule::Inline || at < covered || inside(known, at) {
             continue;
         }
         // A URL that would run into one found in an earlier round is left out, so rounds only add.
-        if let Some(end) = url_end(original, at, original.len(), rule)
+        if let Some(end) = finder.url_end(at, original.len(), rule)
             && end <= next_start(known, at)
         {
             found.push(at..end);
@@ -207,12 +214,13 @@ fn find_urls(
     let mut taken: Vec<Range<usize>> = known.iter().chain(&found).cloned().collect();
     taken.sort_unstable_by_key(|url| url.start);
     let mut covered = 0;
+    let mut finder = UrlFinder::new(original);
     for &(at, run_end, rule) in &candidates {
         if rule != UrlRule::Core || at < covered || inside(&taken, at) {
             continue;
         }
-        let limit = token_end(original, at, run_end.min(next_start(&taken, at)));
-        if let Some(end) = url_end(original, at, limit, rule) {
+        let limit = token_end(escapes, at, run_end.min(next_start(&taken, at)));
+        if let Some(end) = finder.url_end(at, limit, rule) {
             found.push(at..end);
             covered = end;
             if changes_what_follows(&original[at..end]) {
@@ -243,15 +251,20 @@ fn next_start(urls: &[Range<usize>], offset: usize) -> usize {
     urls.get(index).map_or(usize::MAX, |url| url.start)
 }
 
-/// Where markdown-it's text token that `start` is in ends, at the latest `limit`. A backslash
-/// followed by any character is a token of its own there, while pulldown-cmark keeps `\\a` in
-/// the text around it.
-fn token_end(text: &str, start: usize, limit: usize) -> usize {
+/// Where the backslashes followed by a character are. Each is a token of its own for markdown-it,
+/// so it ends the text token before it, while pulldown-cmark keeps `\\a` in the text around it.
+fn escapes(text: &str) -> Vec<usize> {
     let bytes = text.as_bytes();
-    let limit = limit.min(bytes.len());
-    (start..limit)
-        .find(|&at| bytes[at] == b'\\' && at + 1 < bytes.len())
-        .unwrap_or(limit)
+    (0..bytes.len().saturating_sub(1))
+        .filter(|&at| bytes[at] == b'\\')
+        .collect()
+}
+
+/// Where markdown-it's text token that `start` is in ends, at the latest `limit`: at the first of
+/// the sorted `escapes` from `start` on.
+fn token_end(escapes: &[usize], start: usize, limit: usize) -> usize {
+    let index = escapes.partition_point(|&at| at < start);
+    escapes.get(index).map_or(limit, |&at| at.min(limit))
 }
 
 /// What a parse of the rewritten source shows. Offsets are in the original text.
@@ -598,8 +611,9 @@ mod tests {
     fn the_core_rule_sees_text_up_to_an_escape() {
         let text = "a.https://x.test/a\\b";
         let backslash = text.find('\\').unwrap_or_default();
-        assert_eq!(token_end(text, 2, text.len()), backslash);
+        assert_eq!(token_end(&escapes(text), 2, text.len()), backslash);
+        assert_eq!(token_end(&escapes(text), 2, 10), 10);
         // A backslash that ends the post escapes nothing.
-        assert_eq!(token_end("ab\\", 0, 3), 3);
+        assert_eq!(token_end(&escapes("ab\\"), 0, 3), 3);
     }
 }
