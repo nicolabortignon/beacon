@@ -138,9 +138,23 @@ The plan doesn't spell these out. The fixtures pin each one.
 - In `plainText`, parts are joined with `\n` and empty parts are skipped. List markers, quote markers and dividers add nothing.
 - markdown-it's `commonmark` preset stops nesting blocks at 20 levels and drops what's deeper. No real post nests that deep. The Rust extractor has no such limit.
 
+## How the Rust extractor follows markdown-it
+
+pulldown-cmark can't turn raw HTML off and doesn't linkify, so `beacon-content` rewrites a post before its final parse:
+- **HTML.** Every `<` that pulldown-cmark reads as HTML gets a U+0001 marker after it, so it's text. The extractor drops every U+0001 afterwards.
+- **Bare URLs.** They're matched with a port of linkify-it's validator and markdown-it's two linkify rules. Every ASCII punctuation character inside a URL becomes `%`, so emphasis, code spans and brackets can't claim it, as with markdown-it, which takes a URL before those rules run. The extractor puts the URL as written back in its place.
+- **Rounds.** Both rewrites change how the rest of a post parses, so it's parsed again until a round finds nothing new, for at most 32 rounds. HTML goes first, then URLs in text, then URLs in image descriptions, where markdown-it's inline rule also looks.
+
 ## Known differences in the Rust extractor
 
 Both engines follow CommonMark, but pulldown-cmark and markdown-it differ on a few constructs that no fixture uses. Rust can disagree with TypeScript on these:
-- Runs of three or more tildes, or tilde runs of different lengths (`~~~a~~~`, `~~a~ b~~`).
-- Nesting deeper than markdown-it's limit, described above.
-- Input that needs more rounds of HTML neutralisation than the Rust crate allows. pulldown-cmark has no switch to turn HTML off, so the crate escapes every `<` that it would read as HTML and parses again, for a bounded number of rounds. Each round handles one more line of a stack of HTML-block lines.
+- **Tildes.** Rust can differ on these tilde forms:
+  - runs of three or more tildes (`~~~a~~~`);
+  - tilde runs of different lengths (`~~a~~~`);
+  - single tildes, which pulldown-cmark pairs as subscript. The extractor shows them as tildes again, but emphasis can't pair across them.
+- **Brackets around a bare URL that contains link syntax or an escaped bracket**, such as `[a https://x.test/[b](c) d](e)`. markdown-it decides which brackets are link text before it looks for URLs, so the two can disagree on which brackets form a link.
+- **Nesting** deeper than markdown-it's limit, described above.
+- **Input that needs more rounds than the crate allows.** Examples are hundreds of HTML-block lines that each expose the next, or hundreds of URLs that contain backticks or brackets or end in `\`. Later URLs wait for a new round after such a URL, because making it plain text changes how the text after it parses.
+- **U+0001**, which Rust drops from the text. Posts have no use for it.
+
+In random testing while porting, mentions always agreed. Hashtags and plain text can differ in these cases.

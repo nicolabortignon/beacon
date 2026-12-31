@@ -25,7 +25,7 @@ fn starts_with_ignore_case(text: &str, prefix: &str) -> bool {
         && text.as_bytes()[..prefix.len()].eq_ignore_ascii_case(prefix.as_bytes())
 }
 
-/// Whether the character ending at `index` is backslash-escaped.
+/// Whether the character at `index` is backslash-escaped: an odd number of backslashes before it.
 fn is_escaped(text: &str, index: usize) -> bool {
     text.as_bytes()[..index]
         .iter()
@@ -36,27 +36,51 @@ fn is_escaped(text: &str, index: usize) -> bool {
         == 1
 }
 
-/// Whether a bare URL may start at `start`: `http://` or `https://`, in any case, not preceded by
-/// an ASCII letter or digit, or by an unescaped `+`. That's the union of markdown-it's inline
-/// linkify rule (no scheme character right before the scheme in the same text run) and its core
-/// rule (linkify-it accepts punctuation such as `.` and `-` before the scheme).
-pub(crate) fn is_url_start(text: &str, start: usize) -> bool {
-    let Some(rest) = text.get(start..) else {
-        return false;
-    };
+/// Which of markdown-it's two linkify rules finds a URL at a given position.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum UrlRule {
+    /// The inline rule, which runs while inline content is parsed: the URL takes its characters
+    /// before emphasis, code spans or links can, and trailing `*` characters are left out.
+    Inline,
+    /// The core rule, which runs on text left once inline content is parsed: the URL stops where
+    /// that text does (at emphasis, a code span, a link, an escape or a character reference).
+    Core,
+}
+
+/// Whether a bare URL may start at `start`, and which rule would find it. It starts with `http://`
+/// or `https://`, in any case. What may come before it follows from how markdown-it tokenises:
+///
+/// - The inline rule needs no scheme character (`[A-Za-z0-9+.-]`) right before the scheme in the
+///   same run of text. A backslash escape is a token of its own, so `\a` or `\.` before the scheme
+///   doesn't count, but `\h` takes the scheme's first letter, so `\https://…` is never a URL.
+/// - The core rule (linkify-it) also accepts punctuation such as `.` and `-` before the scheme.
+pub(crate) fn url_rule_at(text: &str, start: usize) -> Option<UrlRule> {
+    let rest = text.get(start..)?;
     if !starts_with_ignore_case(rest, "https://") && !starts_with_ignore_case(rest, "http://") {
-        return false;
+        return None;
     }
-    match text[..start].chars().next_back() {
-        None => true,
-        Some(c) if c.is_ascii_alphanumeric() => false,
-        Some('+') => is_escaped(text, start - 1),
-        Some(_) => true,
+    let Some(before) = text[..start].chars().next_back() else {
+        return Some(UrlRule::Inline);
+    };
+    let before_start = start - before.len_utf8();
+    if before == '\\' {
+        // An unescaped backslash makes `\h` one token; an escaped one ends the text run.
+        return is_escaped(text, before_start).then_some(UrlRule::Inline);
+    }
+    if is_escaped(text, before_start) {
+        return Some(UrlRule::Inline);
+    }
+    match before {
+        '.' | '-' => Some(UrlRule::Core),
+        c if c.is_ascii_alphanumeric() || c == '+' => None,
+        _ => Some(UrlRule::Inline),
     }
 }
 
-/// Where the bare URL starting at `start` ends (exclusive), if one starts there.
-pub(crate) fn url_end(text: &str, start: usize) -> Option<usize> {
+/// Where the bare URL starting at `start` ends (exclusive), if one starts there. linkify-it sees
+/// the text only up to `limit`; the inline rule's URLs also drop trailing asterisks.
+pub(crate) fn url_end(text: &str, start: usize, limit: usize, rule: UrlRule) -> Option<usize> {
+    let text = text.get(..limit)?;
     let rest = text.get(start..)?;
     let scheme = if starts_with_ignore_case(rest, "https:") {
         6
@@ -82,9 +106,10 @@ pub(crate) fn url_end(text: &str, start: usize) -> Option<usize> {
     }
     let host_end = host_port_end(view, after_scheme + 2)?;
     let mut end = path_end(view, host_end);
-    // markdown-it's inline rule leaves trailing asterisks out of the URL.
-    while view.as_bytes()[end - 1] == b'*' {
-        end -= 1;
+    if rule == UrlRule::Inline {
+        while end > after_scheme && view.as_bytes()[end - 1] == b'*' {
+            end -= 1;
+        }
     }
     Some(end)
 }
@@ -317,7 +342,7 @@ mod tests {
     use super::*;
 
     fn url(text: &str) -> Option<&str> {
-        url_end(text, 0).map(|end| &text[..end])
+        url_end(text, 0, text.len(), UrlRule::Inline).map(|end| &text[..end])
     }
 
     #[test]
@@ -382,14 +407,38 @@ mod tests {
 
     #[test]
     fn needs_a_boundary_before_the_scheme() {
-        assert!(is_url_start("https://x.test", 0));
-        assert!(is_url_start("(https://x.test", 1));
-        assert!(is_url_start("a.https://x.test", 2));
-        assert!(is_url_start("\u{e9}https://x.test", 2));
-        assert!(!is_url_start("xhttps://x.test", 1));
-        assert!(!is_url_start("1https://x.test", 1));
-        assert!(!is_url_start("+https://x.test", 1));
-        assert!(is_url_start("\\+https://x.test", 2));
-        assert!(!is_url_start("https:/x.test", 0));
+        let rule = |text: &str| url_rule_at(text, text.find(['h', 'H']).unwrap_or(0));
+        assert_eq!(rule("https://x.test"), Some(UrlRule::Inline));
+        assert_eq!(rule("(https://x.test"), Some(UrlRule::Inline));
+        assert_eq!(rule("_https://x.test"), Some(UrlRule::Inline));
+        assert_eq!(rule("\u{e9}https://x.test"), Some(UrlRule::Inline));
+        assert_eq!(rule("xhttps://x.test"), None);
+        assert_eq!(rule("1https://x.test"), None);
+        assert_eq!(rule("+https://x.test"), None);
+        assert_eq!(rule("https:/x.test"), None);
+    }
+
+    #[test]
+    fn follows_markdown_it_tokens_around_backslashes() {
+        let rule = |text: &str, start: usize| url_rule_at(text, start);
+        // `\h` is one token, so the scheme loses its first letter.
+        assert_eq!(rule("\\https://x.test", 1), None);
+        // An escaped backslash, or any other escape, ends the text run before the scheme.
+        assert_eq!(rule("\\\\https://x.test", 2), Some(UrlRule::Inline));
+        assert_eq!(rule("\\ahttps://x.test", 2), Some(UrlRule::Inline));
+        assert_eq!(rule("\\.https://x.test", 2), Some(UrlRule::Inline));
+        assert_eq!(rule("\\+https://x.test", 2), Some(UrlRule::Inline));
+    }
+
+    #[test]
+    fn leaves_urls_after_dots_and_hyphens_to_the_core_rule() {
+        assert_eq!(url_rule_at("a.https://x.test", 2), Some(UrlRule::Core));
+        assert_eq!(url_rule_at("---https://x.test", 3), Some(UrlRule::Core));
+        let text = "https://x.test/a*";
+        assert_eq!(
+            url_end(text, 0, text.len(), UrlRule::Core),
+            Some(text.len())
+        );
+        assert_eq!(url_end(text, 0, 15, UrlRule::Core), Some(15));
     }
 }

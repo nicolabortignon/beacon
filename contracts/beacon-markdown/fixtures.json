@@ -2160,6 +2160,215 @@
     "plainText": "xhttps://example.com/#a and (https://example.com/#b)"
   },
   {
+    "name": "a URL in an image description is matched, so its underscores stay text",
+    "input": "![see https://x.test/_a_#f](https://y.test)",
+    "ast": [
+      {
+        "type": "paragraph",
+        "children": [
+          {
+            "type": "link",
+            "href": "https://y.test",
+            "children": [
+              {
+                "type": "text",
+                "text": "see https://x.test/_a_#f"
+              }
+            ]
+          }
+        ]
+      }
+    ],
+    "mentions": [],
+    "hashtags": [],
+    "plainText": "see https://x.test/_a_#f"
+  },
+  {
+    "name": "a bare URL takes backticks before a code span can",
+    "input": "https://x.test/`a` and `code`",
+    "ast": [
+      {
+        "type": "paragraph",
+        "children": [
+          {
+            "type": "link",
+            "href": "https://x.test/%60a%60",
+            "children": [
+              {
+                "type": "text",
+                "text": "https://x.test/`a`"
+              }
+            ]
+          },
+          {
+            "type": "text",
+            "text": " and "
+          },
+          {
+            "type": "code",
+            "text": "code"
+          }
+        ]
+      }
+    ],
+    "mentions": [],
+    "hashtags": [],
+    "plainText": "https://x.test/`a` and code"
+  },
+  {
+    "name": "a backtick in a URL doesn't start a code span that hides the next URL",
+    "input": "https://x.test/`a https://y.test/(#b) `",
+    "ast": [
+      {
+        "type": "paragraph",
+        "children": [
+          {
+            "type": "link",
+            "href": "https://x.test/%60a",
+            "children": [
+              {
+                "type": "text",
+                "text": "https://x.test/`a"
+              }
+            ]
+          },
+          {
+            "type": "text",
+            "text": " "
+          },
+          {
+            "type": "link",
+            "href": "https://y.test/(#b)",
+            "children": [
+              {
+                "type": "text",
+                "text": "https://y.test/(#b)"
+              }
+            ]
+          },
+          {
+            "type": "text",
+            "text": " `"
+          }
+        ]
+      }
+    ],
+    "mentions": [],
+    "hashtags": [],
+    "plainText": "https://x.test/`a https://y.test/(#b) `"
+  },
+  {
+    "name": "a bare URL can end in a backslash, which then escapes nothing",
+    "input": "see https://x.test/a\\<https://y.test>",
+    "ast": [
+      {
+        "type": "paragraph",
+        "children": [
+          {
+            "type": "text",
+            "text": "see "
+          },
+          {
+            "type": "link",
+            "href": "https://x.test/a%5C",
+            "children": [
+              {
+                "type": "text",
+                "text": "https://x.test/a\\"
+              }
+            ]
+          },
+          {
+            "type": "link",
+            "href": "https://y.test",
+            "children": [
+              {
+                "type": "text",
+                "text": "https://y.test"
+              }
+            ]
+          }
+        ]
+      }
+    ],
+    "mentions": [],
+    "hashtags": [],
+    "plainText": "see https://x.test/a\\https://y.test"
+  },
+  {
+    "name": "a URL after a dot ends where the next URL starts",
+    "input": "a.https://x.test/https://y.test/",
+    "ast": [
+      {
+        "type": "paragraph",
+        "children": [
+          {
+            "type": "text",
+            "text": "a."
+          },
+          {
+            "type": "link",
+            "href": "https://x.test/",
+            "children": [
+              {
+                "type": "text",
+                "text": "https://x.test/"
+              }
+            ]
+          },
+          {
+            "type": "link",
+            "href": "https://y.test/",
+            "children": [
+              {
+                "type": "text",
+                "text": "https://y.test/"
+              }
+            ]
+          }
+        ]
+      }
+    ],
+    "mentions": [],
+    "hashtags": [],
+    "plainText": "a.https://x.test/https://y.test/"
+  },
+  {
+    "name": "an HTML line doesn't end an image description, and a URL after it is matched",
+    "input": "![see\n<div>\nhttps://x.test/_a_](https://y.test) #tag",
+    "ast": [
+      {
+        "type": "paragraph",
+        "children": [
+          {
+            "type": "link",
+            "href": "https://y.test",
+            "children": [
+              {
+                "type": "text",
+                "text": "see <div> https://x.test/_a_"
+              }
+            ]
+          },
+          {
+            "type": "text",
+            "text": " "
+          },
+          {
+            "type": "hashtag",
+            "tag": "tag",
+            "text": "tag"
+          }
+        ]
+      }
+    ],
+    "mentions": [],
+    "hashtags": [
+      "tag"
+    ],
+    "plainText": "see <div> https://x.test/_a_ #tag"
+  },
+  {
     "name": "mention",
     "input": "Thanks @[Ana Lima](user:0190a1b2-c3d4-7e5f-8a9b-0c1d2e3f4a5b)!",
     "ast": [

@@ -3,6 +3,7 @@
 //! disallowed destination disappear into their text, and mentions take the `@` before them.
 //! Hashtags are then found in text outside links, exactly as in `@beacon/core`.
 
+use std::borrow::Cow;
 use std::collections::HashSet;
 use std::ops::Range;
 
@@ -11,7 +12,7 @@ use uuid::Uuid;
 
 use crate::chars::trim_white_space;
 use crate::hashtag::scan_hashtags;
-use crate::prepare::{Prepared, normalise, options, prepare};
+use crate::prepare::{MARKER, Prepared, normalise, options, prepare};
 
 /// Formatting nested deeper than this adds no structure: its content joins the level above. It
 /// bounds recursion; markdown-it stops nesting much earlier.
@@ -231,6 +232,20 @@ fn literal_offsets(source: &str, range: &Range<usize>, text: &str) -> Vec<usize>
     }
 }
 
+/// Removes the markers `prepare` puts after neutralised `<` characters, moving literal offsets
+/// to match.
+fn without_markers(text: &str, literal: Vec<usize>) -> (String, Vec<usize>) {
+    if !text.contains(MARKER) {
+        return (text.to_owned(), literal);
+    }
+    let removed: Vec<usize> = text.match_indices(MARKER).map(|(index, _)| index).collect();
+    let literal = literal
+        .into_iter()
+        .map(|index| index - removed.partition_point(|&at| at < index) * MARKER.len_utf8())
+        .collect();
+    (text.replace(MARKER, ""), literal)
+}
+
 enum Destination {
     Mention(Uuid),
     Link,
@@ -321,12 +336,12 @@ impl<'a> Extractor<'a> {
             Event::Start(tag) => self.start(tag),
             Event::End(tag) => self.end(tag),
             Event::Text(text) => self.text(&text, range),
-            Event::Code(code) => self
-                .inline()
-                .children()
-                .push(Node::Code(code.into_string())),
+            Event::Code(code) => {
+                let (code, _) = without_markers(&self.restore_code(&code, &range), Vec::new());
+                self.inline().children().push(Node::Code(code));
+            }
             Event::InlineMath(text) | Event::DisplayMath(text) => self.push_text(&text, Vec::new()),
-            Event::Html(html) | Event::InlineHtml(html) => self.raw_html(&html),
+            Event::Html(html) | Event::InlineHtml(html) => self.raw_html(&html, &range),
             Event::SoftBreak | Event::HardBreak => self.inline().children().push(Node::Break),
             Event::Rule => self.flush(),
             Event::FootnoteReference(_) | Event::TaskListMarker(_) => {}
@@ -415,15 +430,16 @@ impl<'a> Extractor<'a> {
     }
 
     fn push_text(&mut self, text: &str, literal: Vec<usize>) {
-        self.inline().push(Node::Text(Text {
-            text: text.to_owned(),
-            literal,
-        }));
+        let (text, literal) = without_markers(text, literal);
+        self.inline().push(Node::Text(Text { text, literal }));
     }
 
     fn text(&mut self, text: &str, range: Range<usize>) {
-        if let Some(code) = self.code.as_mut() {
-            code.push_str(text);
+        if self.code.is_some() {
+            let restored = without_markers(&self.restore_text(text, &range), Vec::new()).0;
+            if let Some(code) = self.code.as_mut() {
+                code.push_str(&restored);
+            }
             return;
         }
         if self.in_html_block {
@@ -482,55 +498,128 @@ impl<'a> Extractor<'a> {
         }
     }
 
-    /// HTML left after the escaping rounds (see `prepare`): shown as text.
-    fn raw_html(&mut self, html: &str) {
+    /// HTML left after the neutralisation rounds (see `prepare`): shown as text.
+    fn raw_html(&mut self, html: &str, range: &Range<usize>) {
+        let html = self.restore_text(html, range).into_owned();
         if self.in_html_block {
             let inline = self.inline();
             if !inline.root.is_empty() {
                 inline.root.push(Node::Break);
             }
-            inline.push(Node::Text(Text {
-                text: html.trim_end_matches('\n').to_owned(),
-                literal: Vec::new(),
-            }));
+            let (text, literal) = without_markers(html.trim_end_matches('\n'), Vec::new());
+            inline.push(Node::Text(Text { text, literal }));
         } else {
-            self.push_text(html, Vec::new());
+            self.push_text(&html, Vec::new());
         }
     }
 
-    fn image_event(&mut self, event: Event<'_>, range: Range<usize>) {
-        let Some(image) = self.image.as_mut() else {
-            return;
+    /// `content` as written. pulldown-cmark reads the prepared source, where ASCII punctuation
+    /// in bare URLs is `%`; a later round can leave a URL inside code, an image or raw HTML. `at`
+    /// is where `content` starts in the source, which it matches byte for byte.
+    fn restore<'c>(&self, content: &'c str, at: usize) -> Cow<'c, str> {
+        let end = at + content.len();
+        let first = self.urls.partition_point(|(url, _)| url.end <= at);
+        let mut restored: Option<String> = None;
+        for (url, written) in self.urls.get(first..).unwrap_or_default() {
+            if url.start >= end {
+                break;
+            }
+            let (from, to) = (url.start.max(at), url.end.min(end));
+            let output = restored.get_or_insert_with(|| content.to_owned());
+            // `%` stands for one ASCII punctuation character, so the lengths match.
+            if let Some(part) = written.get(from - url.start..to - url.start)
+                && output.is_char_boundary(from - at)
+                && output.is_char_boundary(to - at)
+                && part.len() == to - from
+            {
+                output.replace_range(from - at..to - at, part);
+            }
+        }
+        restored.map_or(Cow::Borrowed(content), Cow::Owned)
+    }
+
+    /// Text that pulldown-cmark took straight from the source, as written.
+    fn restore_text<'c>(&self, content: &'c str, range: &Range<usize>) -> Cow<'c, str> {
+        if self.lines_up(content, range.start) {
+            self.restore(content, range.start)
+        } else {
+            Cow::Borrowed(content)
+        }
+    }
+
+    /// A code span's content, as written. pulldown-cmark takes it from between the backtick runs,
+    /// turns line endings into spaces and may strip one space at each end, so it still lines up
+    /// with the source.
+    fn restore_code<'c>(&self, content: &'c str, range: &Range<usize>) -> Cow<'c, str> {
+        let Some(span) = self.source.get(range.clone()) else {
+            return Cow::Borrowed(content);
         };
-        let alt = |image: &mut Image, text: &str, literal: Vec<usize>| {
+        let ticks = span.len() - span.trim_start_matches('`').len();
+        let inner = range.start + ticks..range.end.saturating_sub(ticks);
+        let at = if content.len() + 2 == inner.len() {
+            inner.start + 1
+        } else {
+            inner.start
+        };
+        if self.lines_up(content, at) {
+            self.restore(content, at)
+        } else {
+            Cow::Borrowed(content)
+        }
+    }
+
+    /// Whether `content` is the source from `at`, up to line endings read as spaces.
+    fn lines_up(&self, content: &str, at: usize) -> bool {
+        !self.urls.is_empty()
+            && self
+                .source
+                .as_bytes()
+                .get(at..at + content.len())
+                .is_some_and(|source| {
+                    source
+                        .iter()
+                        .zip(content.as_bytes())
+                        .all(|(&s, &c)| s == c || (s == b'\n' && c == b' '))
+                })
+    }
+
+    fn image_event(&mut self, event: Event<'_>, range: Range<usize>) {
+        let (text, literal) = match event {
+            Event::Start(Tag::Image { .. }) => {
+                if let Some(image) = self.image.as_mut() {
+                    image.depth += 1;
+                }
+                return;
+            }
+            Event::End(TagEnd::Image) => {
+                if let Some(image) = self.image.as_mut() {
+                    image.depth -= 1;
+                    if image.depth == 0 {
+                        self.finish_image();
+                    }
+                }
+                return;
+            }
+            Event::Text(text) => {
+                let literal = literal_offsets(self.source, &range, &text);
+                (self.restore_text(&text, &range).into_owned(), literal)
+            }
+            Event::Code(text) => (self.restore_code(&text, &range).into_owned(), Vec::new()),
+            Event::Html(text) | Event::InlineHtml(text) => {
+                (self.restore_text(&text, &range).into_owned(), Vec::new())
+            }
+            Event::InlineMath(text) | Event::DisplayMath(text) => (text.into_string(), Vec::new()),
+            Event::SoftBreak | Event::HardBreak => (" ".to_owned(), Vec::new()),
+            _ => return,
+        };
+        let (text, literal) = without_markers(&text, literal);
+        if let Some(image) = self.image.as_mut() {
             let offset = image.alt.text.len();
-            image.alt.text.push_str(text);
+            image.alt.text.push_str(&text);
             image
                 .alt
                 .literal
                 .extend(literal.into_iter().map(|index| index + offset));
-        };
-        match event {
-            Event::Start(Tag::Image { .. }) => image.depth += 1,
-            Event::End(TagEnd::Image) => {
-                image.depth -= 1;
-                if image.depth == 0 {
-                    self.finish_image();
-                }
-            }
-            Event::Text(text) => {
-                let literal = literal_offsets(self.source, &range, &text);
-                alt(image, &text, literal);
-            }
-            Event::Code(text)
-            | Event::Html(text)
-            | Event::InlineHtml(text)
-            | Event::InlineMath(text)
-            | Event::DisplayMath(text) => {
-                alt(image, &text, Vec::new());
-            }
-            Event::SoftBreak | Event::HardBreak => alt(image, " ", Vec::new()),
-            _ => {}
         }
     }
 
