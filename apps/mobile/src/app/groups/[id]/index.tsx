@@ -1,7 +1,7 @@
 import type { Group, GroupMember } from '@beacon/core';
 import { ActionButton, Avatar, Badge, Button, ListGroup, ListItem, MAX_CONTENT_WIDTH, ProgressCircle, SearchField, SegmentedControl, Text, useTheme } from '@beacon/ui-native';
 import { Stack, useFocusEffect, useLocalSearchParams, useNavigation, useRouter } from 'expo-router';
-import { useCallback, useEffect, useReducer, useRef, useState, type ReactElement } from 'react';
+import { useCallback, useEffect, useMemo, useReducer, useRef, useState, type ReactElement } from 'react';
 import { AccessibilityInfo, Alert, FlatList, ScrollView, View } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { useActionSheet } from '@/components/ActionSheetHost';
@@ -194,6 +194,10 @@ export default function GroupScreen() {
       return () => controller.abort();
     }, [api, id, canManage]),
   );
+
+  // Stable between renders, so the header and the list's rows aren't redone for unrelated changes.
+  const screenOptions = useMemo(() => ({ title: group?.name ?? '' }), [group?.name]);
+  const listExtraData = useMemo(() => ({ now, group, me }), [now, group, me]);
 
   if (group === null) {
     if (state.status === 'error') {
@@ -552,12 +556,12 @@ export default function GroupScreen() {
 
   return (
     <View style={{ flex: 1, backgroundColor: colors.backgroundBase }}>
-      <Stack.Screen options={{ title: group.name }} />
+      <Stack.Screen options={screenOptions} />
       {tab === 'posts' ? <NewPostsOverlay feed={feed} onShow={() => list.current?.scrollToOffset({ offset: 0, animated: true })} /> : null}
       <FlatList<TabRow>
         ref={list}
         data={rows}
-        extraData={[now, group]}
+        extraData={listExtraData}
         keyExtractor={(row) => row.key}
         renderItem={({ item }) =>
           item.kind === 'feed' ? (

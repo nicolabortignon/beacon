@@ -33,6 +33,11 @@ export interface TrayProps {
   bottomInset?: number;
   /** Runs edge to edge, so pad it yourself; it scrolls when it's taller than the tray. */
   children: ReactNode;
+  /**
+   * False when the content scrolls itself, such as a long FlatList, which mustn't sit inside a
+   * ScrollView. Give it `flexShrink: 1` so it fits the tray (at most 90% of the screen).
+   */
+  scrollable?: boolean;
 }
 
 // Spectrum 2 motion: enter with ease-out, leave sooner with ease-in; the sheet and scrim share one curve.
@@ -71,7 +76,7 @@ function useReduceMotion(): boolean {
  * scrolls, and keeps to a readable width on tablets. Screen readers stay inside it; the scrim, Back
  * and the VoiceOver escape gesture call `onClose`.
  */
-export function Tray({ visible, onClose, onDismiss, accessibilityLabel, bottomInset = 0, children }: TrayProps) {
+export function Tray({ visible, onClose, onDismiss, accessibilityLabel, bottomInset = 0, children, scrollable = true }: TrayProps) {
   const theme = useTheme();
   const { colors, spacing } = theme;
   const { height: windowHeight } = useWindowDimensions();
@@ -185,14 +190,18 @@ export function Tray({ visible, onClose, onDismiss, accessibilityLabel, bottomIn
             },
           ]}
         >
-          <ScrollView
-            style={styles.scroll}
-            contentContainerStyle={{ paddingTop: spacing[200], paddingBottom: bottomInset + spacing[300] }}
-            alwaysBounceVertical={false}
-            keyboardShouldPersistTaps="handled"
-          >
-            {children}
-          </ScrollView>
+          {scrollable ? (
+            <ScrollView
+              style={styles.scroll}
+              contentContainerStyle={{ paddingTop: spacing[200], paddingBottom: bottomInset + spacing[300] }}
+              alwaysBounceVertical={false}
+              keyboardShouldPersistTaps="handled"
+            >
+              {children}
+            </ScrollView>
+          ) : (
+            <View style={[styles.scroll, { flexShrink: 1, paddingTop: spacing[200], paddingBottom: bottomInset + spacing[300] }]}>{children}</View>
+          )}
         </Animated.View>
       </View>
     </Modal>

@@ -1,7 +1,7 @@
 import { GROUP_LIMITS, type UserSummary } from '@beacon/core';
 import { Avatar, InlineAlert, MAX_CONTENT_WIDTH, ProgressCircle, SearchField, Text, useTheme } from '@beacon/ui-native';
 import { Stack, useLocalSearchParams, useNavigation, useRouter } from 'expo-router';
-import { useCallback, useEffect, useReducer, useRef, useState } from 'react';
+import { useCallback, useEffect, useMemo, useReducer, useRef, useState } from 'react';
 import { AccessibilityInfo, FlatList, Pressable, View } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { ErrorNotice } from '@/components/ErrorNotice';
@@ -80,6 +80,27 @@ export default function AddMembersScreen() {
     if (navigation.isFocused()) router.back();
   };
 
+  // The header changes only with the count and progress, not on every keystroke; it calls the latest add.
+  const addLatest = useRef(add);
+  useEffect(() => {
+    addLatest.current = add;
+  });
+  const screenOptions = useMemo(
+    () => ({
+      headerRight: () => (
+        <HeaderButton
+          label={chosen.size > 0 ? `Add ${chosen.size}` : 'Add'}
+          primary
+          disabled={chosen.size === 0}
+          busy={saving}
+          onPress={() => addLatest.current()}
+          accessibilityHint="Adds the people you chose to the group"
+        />
+      ),
+    }),
+    [chosen.size, saving],
+  );
+
   const searching = state.request === 'search' && state.status === 'loading';
   const empty = searching ? (
     <View style={{ paddingVertical: spacing[600], alignItems: 'center' }}>
@@ -95,20 +116,7 @@ export default function AddMembersScreen() {
 
   return (
     <View style={{ flex: 1, backgroundColor: colors.backgroundBase }}>
-      <Stack.Screen
-        options={{
-          headerRight: () => (
-            <HeaderButton
-              label={chosen.size > 0 ? `Add ${chosen.size}` : 'Add'}
-              primary
-              disabled={chosen.size === 0}
-              busy={saving}
-              onPress={add}
-              accessibilityHint="Adds the people you chose to the group"
-            />
-          ),
-        }}
-      />
+      <Stack.Screen options={screenOptions} />
       <View style={{ paddingHorizontal: spacing[400], paddingTop: spacing[200], paddingBottom: spacing[200] }}>
         <View style={{ width: '100%', maxWidth: MAX_CONTENT_WIDTH, alignSelf: 'center', gap: spacing[200] }}>
           <SearchField label="Search people" value={text} onChangeText={setText} autoCapitalize="none" autoComplete="off" />

@@ -8,7 +8,7 @@ import { ActionButton, Avatar, Button, InlineAlert, ListItem, MAX_CONTENT_WIDTH,
 import { Stack, useLocalSearchParams, usePreventRemove, useRouter } from 'expo-router';
 import { useHeaderHeight } from 'expo-router/react-navigation';
 import { useCallback, useEffect, useMemo, useReducer, useRef, useState, type ComponentRef } from 'react';
-import { AccessibilityInfo, Alert, KeyboardAvoidingView, Platform, Pressable, ScrollView, Text as NativeText, TextInput, View } from 'react-native';
+import { AccessibilityInfo, Alert, FlatList, KeyboardAvoidingView, Platform, Pressable, ScrollView, Text as NativeText, TextInput, View } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { ErrorNotice } from '@/components/ErrorNotice';
 import { GroupAvatar } from '@/components/GroupAvatar';
@@ -92,7 +92,6 @@ export default function ComposeScreen() {
 
   // Serialised and checked only when the text changes, not on every caret move.
   const source = useMemo(() => serializeSegments(model.segments), [model.segments]);
-  const ready = target.kind === 'ready';
   const allowed = target.kind === 'ready' && target.allowed;
   const { check, dirty, canSend } = useMemo(() => composerStatus(source, { editing, initialBody, allowed }), [source, editing, initialBody, allowed]);
 
@@ -159,6 +158,23 @@ export default function ComposeScreen() {
     setAlert(failure.fieldErrors.body !== undefined ? { title: 'This post can’t be sent yet', detail: failure.fieldErrors.body } : failure.alert);
   };
 
+  // The header changes only when what it shows does, not on every keystroke; it calls the latest send.
+  const sendLatest = useRef(send);
+  useEffect(() => {
+    sendLatest.current = send;
+  });
+  const sendHint = editing ? 'Saves your changes' : target.kind === 'ready' ? `Posts in ${target.group.name}` : undefined;
+  const screenOptions = useMemo(
+    () => ({
+      title: editing ? 'Edit post' : 'New post',
+      headerLeft: () => <HeaderButton label="Cancel" onPress={() => router.back()} />,
+      headerRight: () => (
+        <HeaderButton label={editing ? 'Save' : 'Post'} primary disabled={!canSend} busy={sending} onPress={() => sendLatest.current()} accessibilityHint={sendHint} />
+      ),
+    }),
+    [editing, router, canSend, sending, sendHint],
+  );
+
   // Suggestions for the @ or # word at the caret.
   const token = activeToken(model.segments, model.selection);
   const tokenKind = token?.kind ?? null;
@@ -197,22 +213,7 @@ export default function ComposeScreen() {
 
   return (
     <KeyboardAvoidingView style={{ flex: 1, backgroundColor: colors.backgroundBase }} behavior={Platform.OS === 'ios' ? 'padding' : undefined} keyboardVerticalOffset={Platform.OS === 'ios' ? headerHeight : 0}>
-      <Stack.Screen
-        options={{
-          title: editing ? 'Edit post' : 'New post',
-          headerLeft: () => <HeaderButton label="Cancel" onPress={() => router.back()} />,
-          headerRight: () => (
-            <HeaderButton
-              label={editing ? 'Save' : 'Post'}
-              primary
-              disabled={!canSend}
-              busy={sending}
-              onPress={send}
-              accessibilityHint={editing ? 'Saves your changes' : ready ? `Posts in ${target.group.name}` : undefined}
-            />
-          ),
-        }}
-      />
+      <Stack.Screen options={screenOptions} />
       <View style={[column, { flex: 1, paddingHorizontal: spacing[400], paddingTop: spacing[200], gap: spacing[200] }]}>
         {target.kind === 'loading' ? (
           <View style={{ alignItems: 'center', paddingVertical: spacing[400] }}>
@@ -339,40 +340,50 @@ export default function ComposeScreen() {
           ))}
         </ScrollView>
       </View>
-      <Tray visible={choosing} onClose={() => setChoosing(false)} bottomInset={insets.bottom} accessibilityLabel="Choose a group">
-        <View style={{ paddingHorizontal: spacing[400], paddingVertical: spacing[200], gap: spacing[75] }}>
-          <Text variant="titleSm" accessibilityRole="header">
-            Post in
-          </Text>
-          <Text variant="meta">Your groups. Some only let admins and moderators post.</Text>
-        </View>
-        {(myGroups ?? []).map((group) => (
-          <ListItem
-            key={group.id}
-            title={group.name}
-            strong
-            meta={[group.posting === 'admins' ? `${privacyLabel(group.privacy)} · admins and moderators post` : privacyLabel(group.privacy)]}
-            leading={<GroupAvatar name={group.name} size={36} />}
-            onPress={() => {
-              setChoosing(false);
-              chooseGroup(group.id);
-            }}
-          />
-        ))}
-        {myGroups !== null && myGroups.length === 0 ? (
-          <View style={{ padding: spacing[400], gap: spacing[200] }}>
-            <Text tone="subdued">You’re not in any groups you can post in yet.</Text>
-            <Button
-              variant="secondary"
+      <Tray visible={choosing} onClose={() => setChoosing(false)} bottomInset={insets.bottom} accessibilityLabel="Choose a group" scrollable={false}>
+        {/* Up to 500 groups: a list that renders only what's on screen. */}
+        <FlatList
+          data={myGroups ?? []}
+          keyExtractor={(group) => group.id}
+          renderItem={({ item: group }) => (
+            <ListItem
+              title={group.name}
+              strong
+              meta={[group.posting === 'admins' ? `${privacyLabel(group.privacy)} · admins and moderators post` : privacyLabel(group.privacy)]}
+              leading={<GroupAvatar name={group.name} size={36} />}
               onPress={() => {
                 setChoosing(false);
-                router.navigate('/groups');
+                chooseGroup(group.id);
               }}
-            >
-              Find groups
-            </Button>
-          </View>
-        ) : null}
+            />
+          )}
+          ListHeaderComponent={
+            <View style={{ paddingHorizontal: spacing[400], paddingVertical: spacing[200], gap: spacing[75] }}>
+              <Text variant="titleSm" accessibilityRole="header">
+                Post in
+              </Text>
+              <Text variant="meta">Your groups. Some only let admins and moderators post.</Text>
+            </View>
+          }
+          ListEmptyComponent={
+            myGroups !== null ? (
+              <View style={{ padding: spacing[400], gap: spacing[200] }}>
+                <Text tone="subdued">You’re not in any groups you can post in yet.</Text>
+                <Button
+                  variant="secondary"
+                  onPress={() => {
+                    setChoosing(false);
+                    router.navigate('/groups');
+                  }}
+                >
+                  Find groups
+                </Button>
+              </View>
+            ) : undefined
+          }
+          keyboardShouldPersistTaps="handled"
+          style={{ flexGrow: 0, flexShrink: 1 }}
+        />
       </Tray>
     </KeyboardAvoidingView>
   );
