@@ -1,3 +1,4 @@
+import linkifyPackage from 'linkify-it/package.json';
 import { describe, expect, it } from 'vitest';
 import fixtures from '../../../../contracts/beacon-markdown/fixtures.json';
 import type { Block } from './ast';
@@ -19,6 +20,12 @@ describe('Beacon Markdown conformance fixtures', () => {
   it('has at least 60 uniquely named cases', () => {
     expect(cases.length).toBeGreaterThanOrEqual(60);
     expect(new Set(cases.map((fixture) => fixture.name)).size).toBe(cases.length);
+  });
+
+  it('finds bare URLs with linkify-it 6.1, which the Rust extractor ports', () => {
+    // The root package.json pins it with an override. Before moving to another version, compare
+    // its rules with crates/content/src/linkify.rs.
+    expect(linkifyPackage.version).toMatch(/^6\.1\.\d+$/);
   });
 
   describe.each(cases)('$name', (fixture) => {
