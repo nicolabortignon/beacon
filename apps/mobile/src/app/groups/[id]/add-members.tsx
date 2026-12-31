@@ -1,6 +1,6 @@
 import { GROUP_LIMITS, type UserSummary } from '@beacon/core';
 import { Avatar, InlineAlert, ProgressCircle, SearchField, Text, useTheme } from '@beacon/ui-native';
-import { Stack, useLocalSearchParams, useRouter } from 'expo-router';
+import { Stack, useLocalSearchParams, useNavigation, useRouter } from 'expo-router';
 import { useCallback, useEffect, useReducer, useRef, useState } from 'react';
 import { AccessibilityInfo, FlatList, Pressable, View } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
@@ -22,6 +22,7 @@ export default function AddMembersScreen() {
   const { id } = useLocalSearchParams<{ id: string }>();
   const api = useApi();
   const router = useRouter();
+  const navigation = useNavigation();
   const { colors, spacing } = useTheme();
   const insets = useSafeAreaInsets();
   const [text, setText] = useState('');
@@ -77,7 +78,8 @@ export default function AddMembersScreen() {
       added === 0 ? 'Everyone you chose was already a member.' : added === 1 ? 'Added 1 person.' : `Added ${added} people.`,
       { queue: true },
     );
-    router.back();
+    // The person may have gone back already while the request ran.
+    if (navigation.isFocused()) router.back();
   };
 
   const searching = state.request === 'search' && state.status === 'loading';

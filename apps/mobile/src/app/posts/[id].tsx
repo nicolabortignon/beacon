@@ -1,6 +1,6 @@
 import type { Post } from '@beacon/core';
 import { ProgressCircle, useTheme } from '@beacon/ui-native';
-import { useLocalSearchParams, useRouter } from 'expo-router';
+import { useLocalSearchParams, useNavigation, useRouter } from 'expo-router';
 import { useCallback, useEffect, useState } from 'react';
 import { View } from 'react-native';
 import { EmptyState } from '@/components/EmptyState';
@@ -13,13 +13,18 @@ import { getPost } from '@/lib/groupsApi';
 import { useApi } from '@/lib/session';
 import { useNow } from '@/lib/useNow';
 
-type PostState = { readonly status: 'loading' } | { readonly status: 'loaded'; readonly post: Post } | { readonly status: 'error'; readonly error: ApiError };
+type PostState =
+  | { readonly status: 'loading' }
+  | { readonly status: 'loaded'; readonly post: Post }
+  | { readonly status: 'error'; readonly error: ApiError }
+  | { readonly status: 'deleted' };
 
 /** One post (`GET /posts/{id}`), for links to a post. */
 export default function PostScreen() {
   const { id } = useLocalSearchParams<{ id: string }>();
   const api = useApi();
   const router = useRouter();
+  const navigation = useNavigation();
   const { spacing } = useTheme();
   const now = useNow();
   const openMenu = usePostMenu();
@@ -41,14 +46,18 @@ export default function PostScreen() {
     return () => controller.abort();
   }, [load]);
 
-  // Edited or pinned from its menu here or elsewhere; deleted posts leave.
+  // Edited or pinned from its menu here or elsewhere. Deleted here, the screen leaves; deleted from
+  // another screen above this one, it says so (going back from here would close the wrong screen).
   useEffect(
     () =>
       appEvents.subscribe((event) => {
         if (event.type === 'post-updated' && event.post.id === id) setState({ status: 'loaded', post: event.post });
-        if (event.type === 'post-removed' && event.postId === id && router.canGoBack()) router.back();
+        if (event.type === 'post-removed' && event.postId === id) {
+          if (navigation.isFocused() && router.canGoBack()) router.back();
+          else setState({ status: 'deleted' });
+        }
       }),
-    [id, router],
+    [id, navigation, router],
   );
 
   const refresh = async () => {
@@ -62,6 +71,10 @@ export default function PostScreen() {
       {state.status === 'loading' ? (
         <View style={{ alignItems: 'center', paddingVertical: spacing[600] }}>
           <ProgressCircle label="Loading the post" />
+        </View>
+      ) : state.status === 'deleted' ? (
+        <View style={{ minHeight: 320 }}>
+          <EmptyState icon="compose" title="This post was deleted" description="It’s no longer available." />
         </View>
       ) : state.status === 'error' ? (
         state.error.kind === 'http' && state.error.status === 404 ? (
