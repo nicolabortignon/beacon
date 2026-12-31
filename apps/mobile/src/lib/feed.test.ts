@@ -253,11 +253,12 @@ describe('background checks', () => {
   });
 
   it('leaves pin changes in group feeds for the next refresh, because they move posts', () => {
+    // 8 was pinned elsewhere: it stays where it is for now. 3 is in neither list, so it has gone.
     const checked = feedReducer(groupLoaded(), {
       type: 'checked',
       page: { pinned: [post(8, { pinned: true })], items: [post(9, { body: 'Edited' }), post(7)], nextCursor: 'x' },
     });
-    expect(ids(checked.pinned)).toEqual([3]);
+    expect(ids(checked.pinned)).toEqual([]);
     expect(ids(checked.items)).toEqual([9, 8, 7, 6, 5]);
     expect(checked.items[0]!.body).toBe('Edited');
     expect(checked.items[1]!.pinned).toBe(false);
@@ -365,6 +366,16 @@ describe('posts a check no longer finds', () => {
       page: { pinned: [], items: [post(9), post(8), post(7), post(6), post(5), post(3)], nextCursor: null },
     });
     expect(ids(unpinned.pinned)).toEqual([3]);
+  });
+
+  it('leave the pinned section when deleted, even when older than a first page with more to come', () => {
+    // The first page lists every pinned post, so one missing from it has gone, whatever its date.
+    const checked = feedReducer(groupLoaded(), {
+      type: 'checked',
+      page: { pinned: [], items: [post(9), post(8), post(7), post(6), post(5)], nextCursor: 'c2' },
+    });
+    expect(ids(checked.pinned)).toEqual([]);
+    expect(ids(checked.items)).toEqual([9, 8, 7, 6, 5]);
   });
 
   it('leave the pinned section even when newer than every other post', () => {

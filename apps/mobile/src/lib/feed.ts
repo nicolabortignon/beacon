@@ -113,9 +113,8 @@ export function feedReducer(state: FeedState, action: FeedAction): FeedState {
       // A first page that is loading, or failed, will be replaced anyway.
       if (!state.loaded) return state;
       if (state.items.length === 0 && state.pinned.length === 0) return { ...firstPage(state, action.page), status: state.status };
-      // Posts the page should list but doesn't have been deleted, or can no longer be read. Only
-      // the list holds the person's own new posts; pinned posts all came from the server.
-      const current = withoutPosts(state, missingFrom(action.page, state.newestFetchedId), missingFrom(action.page, null));
+      // Posts the page should list but doesn't have been deleted, or can no longer be read.
+      const current = withoutPosts(state, missingFrom(action.page, state.newestFetchedId), missingPinned(action.page));
       if (hasUnseenPosts(current.items, action.page.items)) return { ...current, pending: action.page };
       // Nothing new: take edits to the posts on screen, but never move them. With a pinned section,
       // pinning or unpinning moves a post, so that waits for the next refresh. Nothing is missing
@@ -218,6 +217,16 @@ export function missingFrom(page: FeedPageData, newestFetchedId: string | null):
     if (page.nextCursor === null) return true;
     return oldest !== undefined && !isNewer(oldest.id, post.id);
   };
+}
+
+/**
+ * Pinned posts a fresh first page no longer has. A first page lists every pinned post, so one that's
+ * missing has gone, whatever its date, unless it's among the page's posts (unpinned meanwhile: it
+ * waits for the next refresh to move).
+ */
+export function missingPinned(page: FeedPageData): (post: Post) => boolean {
+  const listed = new Set([...(page.pinned ?? []), ...page.items].map((post) => post.id));
+  return (post) => !listed.has(post.id);
 }
 
 /** The answer when a feed can no longer be read: forbidden (a closed group), or not found (secret). */
