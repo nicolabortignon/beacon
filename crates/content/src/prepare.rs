@@ -151,9 +151,14 @@ fn insertions(html: &[usize], tildes: &[usize]) -> Vec<(usize, char)> {
 
 /// `original` with the `inserted` characters added, and ASCII punctuation inside `urls` replaced
 /// by `%`, which keeps every offset.
+///
+/// Backticks are kept on a line that starts with three or more of them. Such a line holds text
+/// only because backticks follow on it, which a backtick fence's info string can't hold; without
+/// the URL's backticks it could open a code block.
 fn rewrite(original: &str, inserted: &[(usize, char)], urls: &[Range<usize>]) -> String {
     let mut output = String::with_capacity(original.len() + inserted.len());
     let (mut next_insert, mut next_url) = (0, 0);
+    let mut fence_line = starts_like_a_backtick_fence(original);
     for (offset, c) in original.char_indices() {
         while let Some(&(at, character)) = inserted.get(next_insert)
             && at <= offset
@@ -165,16 +170,30 @@ fn rewrite(original: &str, inserted: &[(usize, char)], urls: &[Range<usize>]) ->
             next_url += 1;
         }
         let in_url = urls.get(next_url).is_some_and(|url| url.start <= offset);
-        output.push(if in_url && c.is_ascii_punctuation() {
-            '%'
-        } else {
-            c
-        });
+        output.push(
+            if in_url && c.is_ascii_punctuation() && !(c == '`' && fence_line) {
+                '%'
+            } else {
+                c
+            },
+        );
+        if c == '\n' {
+            fence_line = starts_like_a_backtick_fence(&original[offset + 1..]);
+        }
     }
     for &(_, character) in inserted.get(next_insert..).unwrap_or_default() {
         output.push(character);
     }
     output
+}
+
+/// Whether `line` starts with three backticks after indentation and anything that could be a quote
+/// or list marker.
+fn starts_like_a_backtick_fence(line: &str) -> bool {
+    line.trim_start_matches(|c: char| {
+        matches!(c, ' ' | '\t' | '>' | '-' | '+' | '*' | '.' | ')') || c.is_ascii_digit()
+    })
+    .starts_with("```")
 }
 
 /// Moves the URLs to their place in the rewritten source: each character inserted before a URL
@@ -215,12 +234,14 @@ fn find_urls(
     let bytes = original.as_bytes();
     let mut candidates = Vec::new();
     for run in runs.iter().filter(|run| run.in_image == in_images) {
+        // The inline rule sees the rest of the paragraph, or of the image description.
+        let visible = run.description_end.unwrap_or(original.len());
         for at in run.range.clone() {
             if matches!(bytes.get(at), Some(b'h' | b'H'))
                 && let Some(rule) = url_rule_at(original, at)
                 && (rule == UrlRule::Inline || !run.in_image)
             {
-                candidates.push((at, run.range.end, rule));
+                candidates.push((at, run.range.end, visible, rule));
             }
         }
     }
@@ -229,12 +250,12 @@ fn find_urls(
     let mut found = Vec::new();
     let mut covered = 0;
     let mut finder = UrlFinder::new(original);
-    for &(at, _, rule) in &candidates {
+    for &(at, _, visible, rule) in &candidates {
         if rule != UrlRule::Inline || at < covered || inside(known, at) {
             continue;
         }
         // A URL that would run into one found in an earlier round is left out, so rounds only add.
-        if let Some(end) = finder.url_end(at, original.len(), rule)
+        if let Some(end) = finder.url_end(at, visible, rule)
             && end <= next_start(known, at)
         {
             found.push(at..end);
@@ -249,7 +270,7 @@ fn find_urls(
     taken.sort_unstable_by_key(|url| url.start);
     let mut covered = 0;
     let mut finder = UrlFinder::new(original);
-    for &(at, run_end, rule) in &candidates {
+    for &(at, run_end, _, rule) in &candidates {
         if rule != UrlRule::Core || at < covered || inside(&taken, at) {
             continue;
         }
@@ -320,6 +341,8 @@ struct Run {
     /// Inside an image's description, which markdown-it parses on its own: its inline rule finds
     /// URLs there, even when the image is inside a link.
     in_image: bool,
+    /// For a run inside an image, where the description ends: a URL there can't run past it.
+    description_end: Option<usize>,
 }
 
 /// Parses the rewritten source, which has the `inserted` characters in it.
@@ -338,6 +361,8 @@ fn scan(source: &str, inserted: &[(usize, char)]) -> Scan {
     let doubles = double_tilde_runs(source);
     // The links and images the parser is inside: `true` for an image.
     let mut containers: Vec<bool> = Vec::new();
+    // For each image the parser is inside: its first run, and where its description ends so far.
+    let mut images: Vec<(usize, usize)> = Vec::new();
     let mut in_code_block = false;
     let mut in_html_block = false;
     // Where the paragraph, heading or tight list item whose text is being read starts.
@@ -346,11 +371,30 @@ fn scan(source: &str, inserted: &[(usize, char)]) -> Scan {
     let mut neutralising = false;
     let mut first_line = false;
     for (event, range) in Parser::new_ext(source, options()).into_offset_iter() {
+        // A description ends where the last event inside it does. An image's end event spans the
+        // whole image, destination included.
+        if !matches!(event, Event::End(TagEnd::Image))
+            && let Some((_, end)) = images.last_mut()
+        {
+            *end = (*end).max(range.end);
+        }
         match event {
             Event::Start(Tag::Link { .. }) => containers.push(false),
-            Event::Start(Tag::Image { .. }) => containers.push(true),
-            Event::End(TagEnd::Link | TagEnd::Image) => {
+            Event::Start(Tag::Image { .. }) => {
+                containers.push(true);
+                images.push((text.len(), range.start));
+            }
+            Event::End(TagEnd::Link) => {
                 containers.pop();
+            }
+            Event::End(TagEnd::Image) => {
+                containers.pop();
+                if let Some((first, end)) = images.pop() {
+                    // Runs of images nested in this one already have their own end.
+                    for run in text.iter_mut().skip(first) {
+                        run.description_end.get_or_insert(end);
+                    }
+                }
             }
             Event::Start(Tag::Paragraph | Tag::Heading { .. } | Tag::Item) => block = range.start,
             Event::Start(Tag::CodeBlock(_)) => in_code_block = true,
@@ -410,7 +454,11 @@ fn scan(source: &str, inserted: &[(usize, char)]) -> Scan {
                     {
                         run.range.end = range.end;
                     }
-                    _ if verbatim => text.push(Run { range, in_image }),
+                    _ if verbatim => text.push(Run {
+                        range,
+                        in_image,
+                        description_end: None,
+                    }),
                     // A character reference is a token of its own for markdown-it.
                     _ => {}
                 }
@@ -424,6 +472,7 @@ fn scan(source: &str, inserted: &[(usize, char)]) -> Scan {
         .map(|run| Run {
             range: to_original(run.range.start)..to_original(run.range.end),
             in_image: run.in_image,
+            description_end: run.description_end.map(to_original),
         })
         .collect();
     let tildes = tildes.into_iter().map(to_original).collect();

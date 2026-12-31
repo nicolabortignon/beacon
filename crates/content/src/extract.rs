@@ -611,6 +611,10 @@ impl<'a> Extractor<'a> {
             }
             Event::InlineMath(text) | Event::DisplayMath(text) => (text.into_string(), Vec::new()),
             Event::SoftBreak | Event::HardBreak => (" ".to_owned(), Vec::new()),
+            // Single tildes, which markdown-it keeps as text.
+            Event::Start(Tag::Subscript) | Event::End(TagEnd::Subscript) => {
+                ("~".to_owned(), Vec::new())
+            }
             _ => return,
         };
         let (text, literal) = without_markers(&text, literal);

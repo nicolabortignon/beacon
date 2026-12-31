@@ -2960,6 +2960,79 @@
     "plainText": "see <div> https://x.test/_a_ #tag"
   },
   {
+    "name": "a URL in an image description ends with the description",
+    "input": "![https://x.test/\"a](https://y.test)#tag\"",
+    "ast": [
+      {
+        "type": "paragraph",
+        "children": [
+          {
+            "type": "link",
+            "href": "https://y.test",
+            "children": [
+              {
+                "type": "text",
+                "text": "https://x.test/\"a"
+              }
+            ]
+          },
+          {
+            "type": "hashtag",
+            "tag": "tag",
+            "text": "tag"
+          },
+          {
+            "type": "text",
+            "text": "\""
+          }
+        ]
+      }
+    ],
+    "mentions": [],
+    "hashtags": [
+      "tag"
+    ],
+    "plainText": "https://x.test/\"a#tag\""
+  },
+  {
+    "name": "a URL's backtick keeps a line that starts with backticks from opening a code block",
+    "input": "``` https://x.test/`a\n#tag",
+    "ast": [
+      {
+        "type": "paragraph",
+        "children": [
+          {
+            "type": "text",
+            "text": "``` "
+          },
+          {
+            "type": "link",
+            "href": "https://x.test/%60a",
+            "children": [
+              {
+                "type": "text",
+                "text": "https://x.test/`a"
+              }
+            ]
+          },
+          {
+            "type": "break"
+          },
+          {
+            "type": "hashtag",
+            "tag": "tag",
+            "text": "tag"
+          }
+        ]
+      }
+    ],
+    "mentions": [],
+    "hashtags": [
+      "tag"
+    ],
+    "plainText": "``` https://x.test/`a\n#tag"
+  },
+  {
     "name": "mention",
     "input": "Thanks @[Ana Lima](user:0190a1b2-c3d4-7e5f-8a9b-0c1d2e3f4a5b)!",
     "ast": [
@@ -4342,6 +4415,55 @@
     "mentions": [],
     "hashtags": [],
     "plainText": ""
+  },
+  {
+    "name": "an image description keeps single tildes",
+    "input": "![a ~b~ c](https://x.test) and ![~](https://x.test) #tag",
+    "ast": [
+      {
+        "type": "paragraph",
+        "children": [
+          {
+            "type": "link",
+            "href": "https://x.test",
+            "children": [
+              {
+                "type": "text",
+                "text": "a ~b~ c"
+              }
+            ]
+          },
+          {
+            "type": "text",
+            "text": " and "
+          },
+          {
+            "type": "link",
+            "href": "https://x.test",
+            "children": [
+              {
+                "type": "text",
+                "text": "~"
+              }
+            ]
+          },
+          {
+            "type": "text",
+            "text": " "
+          },
+          {
+            "type": "hashtag",
+            "tag": "tag",
+            "text": "tag"
+          }
+        ]
+      }
+    ],
+    "mentions": [],
+    "hashtags": [
+      "tag"
+    ],
+    "plainText": "a ~b~ c and ~ #tag"
   },
   {
     "name": "tables are plain text",
