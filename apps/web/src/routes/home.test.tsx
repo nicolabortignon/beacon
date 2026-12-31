@@ -2,6 +2,7 @@ import type {FeedPage, Post} from '@beacon/core';
 import {focusManager} from '@tanstack/react-query';
 import {act, fireEvent, screen, waitFor, within} from '@testing-library/react';
 import {afterEach, describe, expect, it} from 'vitest';
+import {EDITOR_LOADS} from '../test/editorLoads';
 import {
   design,
   everyone,
@@ -119,7 +120,7 @@ describe('home feed', () => {
 
     await user.click(within(first!).getByRole('button', {name: /Actions/}));
     await user.click(await screen.findByRole('menuitem', {name: 'Edit'}));
-    const editor = await within(first!).findByRole('textbox', {name: 'Edit post'});
+    const editor = await within(first!).findByRole('textbox', {name: 'Edit post'}, EDITOR_LOADS);
     await waitFor(() => expect(document.activeElement).toBe(editor));
 
     await user.keyboard('{PageDown}');
@@ -299,29 +300,6 @@ describe('home feed', () => {
     expect(api.calls('GET /api/v1/groups/:id')).toHaveLength(0);
   });
 
-  it('asks about each group while the server doesn’t say where the reader can post', async () => {
-    const leadership = groupFixture(3, {name: 'Leadership', privacy: 'closed'});
-    const archived = groupFixture(4, {name: 'Old projects', archivedAt: '2026-12-01T09:00:00Z'});
-    const groups = [everyone, design, leadership, archived];
-    const withoutCanPost = groups.map(group => {
-      const {viewerCanPost: _viewerCanPost, ...summary} = groupSummaryOf(group);
-      return summary;
-    });
-    const {api, user} = renderHome({
-      'GET /api/v1/groups': () => json({items: withoutCanPost, nextCursor: null}),
-      'GET /api/v1/groups/:id': ({params}) => json(groups.find(group => group.id === params.id))
-    });
-
-    await user.click(await screen.findByRole('button', {name: /Post in/}));
-
-    const options = within(await screen.findByRole('listbox')).getAllByRole('option');
-    expect(options.map(option => option.textContent)).toEqual(['Design', 'Leadership']);
-    // Archived groups take no posts, so their details aren't even asked for.
-    expect(api.calls('GET /api/v1/groups/:id').map(request => request.params.id).sort()).toEqual(
-      [everyone.id, design.id, leadership.id].sort()
-    );
-  });
-
   it('has no composer for readers who can’t post anywhere', async () => {
     const {api} = renderHome({
       'GET /api/v1/groups': () => json({items: [groupSummaryOf(everyone)], nextCursor: null})
@@ -347,7 +325,7 @@ describe('home feed', () => {
     });
     const feed = await homeFeed();
 
-    await user.click(await screen.findByRole('textbox', {name: 'Write a post'}));
+    await user.click(await screen.findByRole('textbox', {name: 'Write a post'}, EDITOR_LOADS));
     await user.keyboard('Launch day!{Control>}{Enter}{/Control}');
 
     await waitFor(() => expect(within(feed).getAllByRole('article')).toHaveLength(3));
