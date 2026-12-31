@@ -28,8 +28,9 @@
 # Environment (set in compose.yaml): REPO_SSH_URL, BRANCH (main), INTERVAL (60 seconds),
 # CARGO_BUILD_JOBS (2), CARGO_LTO (off), BUILD_MEMORY (1536m; empty uses Docker's default
 # builder without a cap), MIN_AVAILABLE_MB (empty: BUILD_MEMORY + 512), WATCHDOG_MB (512),
-# BUILD_CACHE_LIMIT (10gb, for the dedicated builder only), DOCKER (docker). Also
-# CANCEL_COOLDOWN (600 seconds) and WATCHDOG_INTERVAL (5 seconds).
+# BUILD_CACHE_LIMIT (10gb, for the dedicated builder only), MIN_FREE_GB (5: no build starts with
+# less free disk on the stack's volume), DOCKER (docker). Also CANCEL_COOLDOWN (600 seconds)
+# and WATCHDOG_INTERVAL (5 seconds).
 set -uo pipefail
 
 STACK="${STACK:-/stack}"
@@ -52,6 +53,7 @@ WATCHDOG_INTERVAL="${WATCHDOG_INTERVAL:-5}"
 CANCEL_COOLDOWN="${CANCEL_COOLDOWN:-600}"
 BUILD_CPU_SHARES="${BUILD_CPU_SHARES:-256}"  # Docker's default is 1024
 BUILD_CACHE_LIMIT="${BUILD_CACHE_LIMIT-10gb}"
+MIN_FREE_GB="${MIN_FREE_GB:-5}"
 IMAGE_REPO="beacon-staging"
 BUILDER="beacon-staging-builder"
 # buildx keeps its builder list here, so the dedicated builder survives updater restarts.
@@ -182,6 +184,14 @@ warn_stack_drift() {
   fi
 }
 
+free_gb() { df -Pk "$STACK" 2>/dev/null | awk 'NR == 2 { printf "%d", $4 / 1024 / 1024 }'; }
+
+# postpone <sha> <reason> <message>: log why a build waits, once per commit and reason.
+postpone() {
+  if [ "$POSTPONED" != "$1 $2" ]; then log "$3"; fi
+  POSTPONED="$1 $2"
+}
+
 mem_available_mb() { awk '/^MemAvailable:/ { printf "%d", $2 / 1024 }' "${MEMINFO:-/proc/meminfo}" 2>/dev/null; }
 
 to_bytes() {  # 1536m -> 1610612736
@@ -235,12 +245,8 @@ ensure_builder() {
 
 # build <sha> <version> <image>: 0 built, 1 failed, 75 stopped by the watchdog (try later).
 build() {
-  local sha="$1" version="$2" image="$3" logfile="$STATE/build-${1:0:7}.log" start free_kb old
+  local sha="$1" version="$2" image="$3" logfile="$STATE/build-${1:0:7}.log" start old
   local builder_args=() pid rc avail stopped=""
-  free_kb="$(df -Pk "$STACK" 2>/dev/null | awk 'NR == 2 { print $4 }')"
-  if [ "${free_kb:-0}" -lt $((10 * 1024 * 1024)) ]; then
-    log "Warning: less than 10 GB free on the stack's volume"
-  fi
   if [ -n "$BUILD_MEMORY" ]; then
     ensure_builder || return 1
     builder_args=(--builder "$BUILDER")
@@ -293,7 +299,7 @@ prune_build_cache() {
 }
 
 cycle() {
-  local remote sha last failed version tag image rc avail gate
+  local remote sha last failed version tag image rc avail gate free
   setup_ok || return 0
   if [ -e "$ATTENTION" ]; then
     note "Deploys are stopped until a person deals with $ATTENTION and runs beaconctl resolve. It says: $(head -n 1 "$ATTENTION" | cut -d' ' -f2-)"
@@ -342,22 +348,21 @@ cycle() {
   else
     # Checked before anything else, so a postponed build costs nothing but this check.
     if [ "$(date +%s)" -lt "$RETRY_AFTER" ]; then
-      if [ "$POSTPONED" != "$sha cooldown" ]; then
-        log "Waiting $(( (RETRY_AFTER - $(date +%s) + 59) / 60 )) min before building ${sha:0:7} again (the watchdog stopped its last build)"
-        POSTPONED="$sha cooldown"
-      fi
+      postpone "$sha" cooldown "Waiting $(( (RETRY_AFTER - $(date +%s) + 59) / 60 )) min before building ${sha:0:7} again (the watchdog stopped its last build)"
       return 0
     fi
     avail="$(mem_available_mb)"
     gate="$(min_available_mb)"
     if [ -n "$avail" ] && [ "$avail" -lt "$gate" ]; then
-      if [ "$POSTPONED" != "$sha" ]; then
-        log "Postponing the build of ${sha:0:7}: the NAS has $avail MiB of memory available and builds wait for $gate MiB"
-        POSTPONED="$sha"
-      fi
+      postpone "$sha" memory "Postponing the build of ${sha:0:7}: the NAS has $avail MiB of memory available and builds wait for $gate MiB"
       return 0
     fi
-    if [ "$POSTPONED" = "$sha" ]; then log "Memory is available again ($avail MiB)"; fi
+    free="$(free_gb)"
+    if [ -n "$free" ] && [ "$free" -lt "$MIN_FREE_GB" ]; then
+      postpone "$sha" disk "Postponing the build of ${sha:0:7}: only $free GB free on the stack's volume, and builds need $MIN_FREE_GB GB (old images: docker image ls beacon-staging; dumps: backups/)"
+      return 0
+    fi
+    if [ -n "$POSTPONED" ]; then log "Starting the postponed build of ${sha:0:7} ($avail MiB of memory and $free GB of disk available)"; fi
     POSTPONED=""
     export GIT_SSH_COMMAND
     GIT_SSH_COMMAND="$(ssh_command)"
@@ -383,6 +388,7 @@ cycle() {
     fi
     if [ "$rc" != 0 ]; then
       write_state "$FAILED" "$sha"
+      prune_build_cache
       return 1
     fi
   fi

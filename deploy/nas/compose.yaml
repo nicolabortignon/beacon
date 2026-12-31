@@ -101,6 +101,7 @@ services:
       BUILD_MEMORY: ${UPDATER_BUILD_MEMORY:-1536m}
       MIN_AVAILABLE_MB: ${UPDATER_MIN_AVAILABLE_MB:-}
       WATCHDOG_MB: ${UPDATER_WATCHDOG_MB:-512}
+      MIN_FREE_GB: ${UPDATER_MIN_FREE_GB:-5}
       # Where buildx remembers the dedicated builder (survives updater restarts).
       BUILDX_CONFIG: /stack/updater/buildx
       DOCKER: docker
@@ -110,8 +111,9 @@ services:
       - ${BEACON_STACK_DIR:?missing in .env}:/stack
     security_opt:
       - no-new-privileges:true
-    # Lets a deploy in progress finish when the updater is stopped.
-    stop_grace_period: 5m
+    # Lets a deploy in progress finish when the updater is stopped (a deploy that rolls back,
+    # with health checks for both versions and a database restore, can take several minutes).
+    stop_grace_period: 10m
     logging: *logging
 
 volumes:

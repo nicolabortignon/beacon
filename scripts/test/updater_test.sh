@@ -211,6 +211,26 @@ cycles 1
 assert_eq "$((1536 * 1024 * 1024)) 256" "$(cat "$FAKE/builder" 2> /dev/null)" "an older one is recreated with them"
 assert_ok "...keeping its cache" grep -q '^buildx rm --keep-state beacon-staging-builder' "$FAKE/calls"
 
+section "updater: disk space"
+new_nas
+sha="$(head_sha)"
+cycles 2 MIN_FREE_GB=999999
+assert_eq 0 "$(builds)" "no build starts below the free disk floor"
+assert_eq 1 "$(grep -c "GB free" "$OUT")" "...and it says so once"
+assert_eq "" "$(state failed)" "...without marking the commit failed"
+cycles 1
+assert_eq "$sha" "$(state last-main)" "with 5 GB free (the default floor) it builds"
+commit two > /dev/null
+touch "$FAKE/fail-build"
+: > "$FAKE/calls"
+cycles 1
+rm -f "$FAKE/fail-build"
+assert_ok "a failed build trims the build cache too" grep -q '^buildx prune --builder beacon-staging-builder' "$FAKE/calls"
+
+section "updater: its compose service"
+updater_service="$(sed -n '/^  updater:/,/^[^ ]/p' "$ROOT/deploy/nas/compose.yaml")"
+assert_ok "a stop waits up to 10 minutes for a deploy in progress" grep -q '^    stop_grace_period: 10m$' <<< "$updater_service"
+
 section "updater: what it says when it starts"
 new_nas
 (
