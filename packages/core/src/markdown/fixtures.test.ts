@@ -12,6 +12,8 @@ interface Fixture {
   mentions: string[];
   hashtags: string[];
   plainText: string;
+  /** Present, and true, only for posts whose blocks nest too deep. */
+  tooDeep?: boolean;
 }
 
 const cases = fixtures as unknown as Fixture[];
@@ -33,11 +35,12 @@ describe('Beacon Markdown conformance fixtures', () => {
       expect(parseBeaconMarkdown(fixture.input)).toStrictEqual(fixture.ast);
     });
 
-    it('extracts the expected mentions, hashtags and plain text', () => {
+    it('extracts the expected mentions, hashtags, plain text and depth flag', () => {
       expect(extractBeaconMarkdown(fixture.input)).toStrictEqual({
         mentions: fixture.mentions,
         hashtags: fixture.hashtags,
         plainText: fixture.plainText,
+        tooDeep: fixture.tooDeep ?? false,
       });
     });
   });

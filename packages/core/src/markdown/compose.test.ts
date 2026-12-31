@@ -62,7 +62,12 @@ describe('serializeMention', () => {
     expect(parseBeaconMarkdown(source)).toStrictEqual([
       { type: 'paragraph', children: [{ type: 'mention', userId: ANA, name: expected }] },
     ]);
-    expect(extractBeaconMarkdown(source)).toStrictEqual({ mentions: [ANA], hashtags: [], plainText: `@${expected}` });
+    expect(extractBeaconMarkdown(source)).toStrictEqual({
+      mentions: [ANA],
+      hashtags: [],
+      plainText: `@${expected}`,
+      tooDeep: false,
+    });
   };
 
   it.each([

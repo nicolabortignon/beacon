@@ -9,7 +9,7 @@ The rules below are copied from the v0.0.3 plan (`docs/plans/2026-12-31-v0.0.3-g
 
 ## Fixture format
 
-An array of `{name, input, ast, mentions, hashtags, plainText}`:
+An array of `{name, input, ast, mentions, hashtags, plainText, tooDeep?}`:
 
 | Field | Meaning |
 |---|---|
@@ -19,10 +19,11 @@ An array of `{name, input, ast, mentions, hashtags, plainText}`:
 | `mentions` | Unique user IDs, lowercase, in order of first appearance |
 | `hashtags` | Unique normalised tags, in order of first appearance |
 | `plainText` | What a reader sees |
+| `tooDeep` | Present, and `true`, only when blocks nest too deep (see Nesting). Absent means `false` |
 
 **Who must match what**
-- **TypeScript** matches all four outputs exactly.
-- **Rust** matches `mentions` and `hashtags` exactly. It compares `plainText` after collapsing every run of whitespace to one space (on both sides), so the two CommonMark engines don't fight over where newlines fall around HTML blocks and similar constructs.
+- **TypeScript** matches every output exactly.
+- **Rust** matches `mentions`, `hashtags` and `tooDeep` exactly. It compares `plainText` after collapsing every run of whitespace to one space (on both sides), so the two CommonMark engines don't fight over where newlines fall around HTML blocks and similar constructs. For a post that's too deep only `tooDeep` is compared: the server rejects it.
 
 ## Rules
 
@@ -80,7 +81,7 @@ type Inline =
   | { type: 'break' };
 ```
 
-**Extraction.** Both languages produce the same three results:
+**Extraction.** Both languages produce the same four results:
 - `mentions`: unique user IDs, in order of first appearance.
 - `hashtags`: unique normalised tags, in order of first appearance.
 - `plainText`: what a reader sees.
@@ -88,6 +89,7 @@ type Inline =
   - Blocks, list items and line breaks are separated by `\n`.
   - The result is trimmed.
   - TypeScript matches the fixtures exactly; Rust matches them once runs of whitespace are collapsed to one space.
+- `tooDeep` (`too_deep` in Rust): whether lists or quotes nest 20 levels deep. The server rejects such a post (see Nesting).
 
 ## Details settled here
 
@@ -145,7 +147,9 @@ The plan doesn't spell these out. The fixtures pin each one.
 
 **Nesting**
 - Strong, emphasis and strikethrough nest at most 64 levels deep. Formatting opened deeper adds no structure: its content joins the level above and merges with the text there, so a `#` at its start is no longer at the start of a text node. CommonMark sets no limit, and markdown-it has none for these. Both implementations apply this one, which keeps the tree, and every walk over it, shallow.
-- Blocks nest at most 20 levels deep, counting each block quote, each list and each list item. markdown-it's `commonmark` preset drops what's inside the deepest level: the content of a block quote nested 20 deep, or of an item in a list nested 10 deep. The Rust extractor skips the same content, so the server never stores mentions or hashtags that clients don't show. No real post nests that deep.
+- Blocks nest at most 20 levels deep, counting each block quote, each list and each list item. markdown-it's `commonmark` preset hides what's inside the deepest level, such as the content of a block quote nested 20 deep or of an item in a list nested 10 deep. After a list item there, it also drops the rest of the quote or post around the list.
+  - So a post whose lists or quotes nest 20 levels deep is too deep. Both implementations report `tooDeep`, even when nothing would be hidden, and the server rejects the post (`validation_failed` on `body`). Composers warn before sending. No real post nests that deep.
+  - Neither implementation imitates the cut-off for the other results. `extractBeaconMarkdown` describes what markdown-it shows, and the Rust extractor describes the post as written.
 
 ## How the Rust extractor follows markdown-it
 
@@ -172,6 +176,7 @@ Both engines follow CommonMark, but pulldown-cmark and markdown-it differ on a f
 - **Letters added in Unicode 17**, such as the Beria Erfe and Sidetic scripts. Hashtags follow each runtime's `\p{L}`. Node 26 knows Unicode 17 and the Rust `regex` crate (regex-syntax 0.8.12) Unicode 16, so such a tag is a hashtag only in TypeScript. Other JavaScript engines, such as Hermes, have their own Unicode version.
 - **Input that needs more rounds than the crate allows.** Examples are hundreds of HTML-block lines that each expose the next, or hundreds of URLs that contain backticks or brackets or end in `\`. Later URLs wait for a new round after such a URL, because making it plain text changes how the text after it parses.
 - **Backticks after a URL on a line that starts with three backticks.** Such a URL keeps its backticks, which would otherwise let the line open a code block (see the bare URL rewrite above), so they can pair with later backticks into a code span.
+- **Tabs after nested block markers.** The engines can expand them differently and so disagree on how deep blocks nest. Rarely, a post is too deep for only one of them: 41 of 60,000 random posts with tabs among 10 to 24 block markers, and none of 60,000 without tabs.
 - **U+0001**, which Rust drops from the text. Posts have no use for it.
 
 In random testing, 115 of 48,245 posts that mix every construct differed: none in mentions, 13 in hashtags and 114 in plain text, almost all through the tilde and bracket cases above. Posts built only from brackets, URLs and mentions differ in mentions too (35 of 150,000), all through the bracket and image cases.

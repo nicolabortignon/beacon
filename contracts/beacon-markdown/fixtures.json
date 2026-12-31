@@ -1213,7 +1213,8 @@
     "hashtags": [
       "a"
     ],
-    "plainText": "#a"
+    "plainText": "#a",
+    "tooDeep": true
   },
   {
     "name": "lists and list items count towards the nesting limit",
@@ -1426,7 +1427,240 @@
     "hashtags": [
       "d"
     ],
-    "plainText": "#d"
+    "plainText": "#d",
+    "tooDeep": true
+  },
+  {
+    "name": "content after a list nested 10 deep is dropped, and the post is too deep",
+    "input": "Normal text\n\n- - - - - - - - - - x\n\nHi @[Victim](user:0190a1b2-c3d4-7e5f-8a9b-0c1d2e3f4a5b) #spam",
+    "ast": [
+      {
+        "type": "paragraph",
+        "children": [
+          {
+            "type": "text",
+            "text": "Normal text"
+          }
+        ]
+      },
+      {
+        "type": "list",
+        "ordered": false,
+        "start": null,
+        "items": [
+          [
+            {
+              "type": "list",
+              "ordered": false,
+              "start": null,
+              "items": [
+                [
+                  {
+                    "type": "list",
+                    "ordered": false,
+                    "start": null,
+                    "items": [
+                      [
+                        {
+                          "type": "list",
+                          "ordered": false,
+                          "start": null,
+                          "items": [
+                            [
+                              {
+                                "type": "list",
+                                "ordered": false,
+                                "start": null,
+                                "items": [
+                                  [
+                                    {
+                                      "type": "list",
+                                      "ordered": false,
+                                      "start": null,
+                                      "items": [
+                                        [
+                                          {
+                                            "type": "list",
+                                            "ordered": false,
+                                            "start": null,
+                                            "items": [
+                                              [
+                                                {
+                                                  "type": "list",
+                                                  "ordered": false,
+                                                  "start": null,
+                                                  "items": [
+                                                    [
+                                                      {
+                                                        "type": "list",
+                                                        "ordered": false,
+                                                        "start": null,
+                                                        "items": [
+                                                          [
+                                                            {
+                                                              "type": "list",
+                                                              "ordered": false,
+                                                              "start": null,
+                                                              "items": [
+                                                                []
+                                                              ]
+                                                            }
+                                                          ]
+                                                        ]
+                                                      }
+                                                    ]
+                                                  ]
+                                                }
+                                              ]
+                                            ]
+                                          }
+                                        ]
+                                      ]
+                                    }
+                                  ]
+                                ]
+                              }
+                            ]
+                          ]
+                        }
+                      ]
+                    ]
+                  }
+                ]
+              ]
+            }
+          ]
+        ]
+      }
+    ],
+    "mentions": [],
+    "hashtags": [],
+    "plainText": "Normal text",
+    "tooDeep": true
+  },
+  {
+    "name": "a list nested 9 deep is not too deep",
+    "input": "Normal text\n\n- - - - - - - - - x\n\nHi #ok",
+    "ast": [
+      {
+        "type": "paragraph",
+        "children": [
+          {
+            "type": "text",
+            "text": "Normal text"
+          }
+        ]
+      },
+      {
+        "type": "list",
+        "ordered": false,
+        "start": null,
+        "items": [
+          [
+            {
+              "type": "list",
+              "ordered": false,
+              "start": null,
+              "items": [
+                [
+                  {
+                    "type": "list",
+                    "ordered": false,
+                    "start": null,
+                    "items": [
+                      [
+                        {
+                          "type": "list",
+                          "ordered": false,
+                          "start": null,
+                          "items": [
+                            [
+                              {
+                                "type": "list",
+                                "ordered": false,
+                                "start": null,
+                                "items": [
+                                  [
+                                    {
+                                      "type": "list",
+                                      "ordered": false,
+                                      "start": null,
+                                      "items": [
+                                        [
+                                          {
+                                            "type": "list",
+                                            "ordered": false,
+                                            "start": null,
+                                            "items": [
+                                              [
+                                                {
+                                                  "type": "list",
+                                                  "ordered": false,
+                                                  "start": null,
+                                                  "items": [
+                                                    [
+                                                      {
+                                                        "type": "list",
+                                                        "ordered": false,
+                                                        "start": null,
+                                                        "items": [
+                                                          [
+                                                            {
+                                                              "type": "paragraph",
+                                                              "children": [
+                                                                {
+                                                                  "type": "text",
+                                                                  "text": "x"
+                                                                }
+                                                              ]
+                                                            }
+                                                          ]
+                                                        ]
+                                                      }
+                                                    ]
+                                                  ]
+                                                }
+                                              ]
+                                            ]
+                                          }
+                                        ]
+                                      ]
+                                    }
+                                  ]
+                                ]
+                              }
+                            ]
+                          ]
+                        }
+                      ]
+                    ]
+                  }
+                ]
+              ]
+            }
+          ]
+        ]
+      },
+      {
+        "type": "paragraph",
+        "children": [
+          {
+            "type": "text",
+            "text": "Hi "
+          },
+          {
+            "type": "hashtag",
+            "tag": "ok",
+            "text": "ok"
+          }
+        ]
+      }
+    ],
+    "mentions": [],
+    "hashtags": [
+      "ok"
+    ],
+    "plainText": "Normal text\nx\nHi #ok"
   },
   {
     "name": "code span strips one space on each side",

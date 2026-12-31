@@ -119,6 +119,37 @@ const ADVERSARIAL: [string, Build][] = [
   ['control characters', (size) => fill('\u0001<\u0000a\u0001', size)],
 ];
 
+// Blocks nest at most 20 levels deep, counting each quote, list and list item. markdown-it hides
+// content deeper than that, so such a post is too deep. beacon-content's robustness suite checks
+// the same cases, so the two agree.
+const DEEP_FAMILIES = new Set([
+  'deeply nested quotes',
+  'quote markers only',
+  'deeply nested lists',
+  'list markers on one line',
+  'ordered list markers on one line',
+]);
+
+/** A list nested `depth` deep by indentation. */
+const indentedList = (depth: number) =>
+  Array.from({ length: depth }, (_, level) => `${'  '.repeat(level)}- item ${level}`).join('\n');
+
+const NESTING: [string, string, boolean][] = [
+  ['quotes nested 19 deep', `${'> '.repeat(19)}x`, false],
+  ['quotes nested 20 deep', `${'> '.repeat(20)}x`, true],
+  ['empty quotes nested 20 deep', '> '.repeat(20), true],
+  ['lists nested 9 deep', `${'- '.repeat(9)}x`, false],
+  ['lists nested 10 deep', `${'- '.repeat(10)}x`, true],
+  ['ordered lists nested 10 deep', `${'1. '.repeat(10)}x`, true],
+  ['lists nested 10 deep, then a paragraph', `${'- '.repeat(10)}x\n\nHi #spam`, true],
+  ['indented lists nested 9 deep', indentedList(9), false],
+  ['indented lists nested 10 deep', indentedList(10), true],
+  ['lists in quotes, 19 levels', `${'> '.repeat(5)}${'- '.repeat(7)}x`, false],
+  ['lists in quotes, 20 levels', `${'> '.repeat(6)}${'- '.repeat(7)}x`, true],
+  ['quotes in lists, 19 levels', `${'- '.repeat(9)}> x`, false],
+  ['quotes in lists, 20 levels', `${'- '.repeat(9)}> > x`, true],
+];
+
 const timings: [string, number][] = [];
 
 afterAll(() => {
@@ -201,11 +232,18 @@ describe('adversarial input', () => {
     expect(elapsed).toBeLessThan(TIME_LIMIT_MS);
     // Every walk over the tree is recursive, so its depth must stay small.
     expect(inlineDepth(blocks)).toBeLessThanOrEqual(MAX_INLINE_DEPTH);
+    expect(extract.tooDeep).toBe(DEEP_FAMILIES.has(name));
   });
 
   it.each(ADVERSARIAL)('%s: time grows about linearly with size', (_name, build) => {
     const [small, large] = bestTimes(build(SIZE / 4), build(SIZE));
     expect(large).toBeLessThan(GROWTH_LIMIT * small + GROWTH_SLACK_MS);
+  });
+});
+
+describe('nesting limit', () => {
+  it.each(NESTING)('%s', (_name, source, tooDeep) => {
+    expect(extractBeaconMarkdown(source).tooDeep).toBe(tooDeep);
   });
 });
 

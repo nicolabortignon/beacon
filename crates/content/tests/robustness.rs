@@ -241,6 +241,71 @@ fn adversarial() -> Vec<(&'static str, Build)> {
     ]
 }
 
+/// Blocks nest at most 20 levels deep, counting each quote, list and list item. markdown-it hides
+/// content deeper than that, so such a post is too deep. `@beacon/core`'s robustness suite checks
+/// the same cases, so the two agree.
+const DEEP_FAMILIES: &[&str] = &[
+    "deeply nested quotes",
+    "quote markers only",
+    "deeply nested lists",
+    "list markers on one line",
+    "ordered list markers on one line",
+];
+
+/// A list nested `depth` deep by indentation.
+fn indented_list(depth: usize) -> String {
+    (0..depth)
+        .map(|level| format!("{}- item {level}", "  ".repeat(level)))
+        .collect::<Vec<_>>()
+        .join("\n")
+}
+
+fn nesting() -> Vec<(&'static str, String, bool)> {
+    vec![
+        ("quotes nested 19 deep", "> ".repeat(19) + "x", false),
+        ("quotes nested 20 deep", "> ".repeat(20) + "x", true),
+        ("empty quotes nested 20 deep", "> ".repeat(20), true),
+        ("lists nested 9 deep", "- ".repeat(9) + "x", false),
+        ("lists nested 10 deep", "- ".repeat(10) + "x", true),
+        ("ordered lists nested 10 deep", "1. ".repeat(10) + "x", true),
+        (
+            "lists nested 10 deep, then a paragraph",
+            "- ".repeat(10) + "x\n\nHi #spam",
+            true,
+        ),
+        ("indented lists nested 9 deep", indented_list(9), false),
+        ("indented lists nested 10 deep", indented_list(10), true),
+        (
+            "lists in quotes, 19 levels",
+            "> ".repeat(5) + &"- ".repeat(7) + "x",
+            false,
+        ),
+        (
+            "lists in quotes, 20 levels",
+            "> ".repeat(6) + &"- ".repeat(7) + "x",
+            true,
+        ),
+        ("quotes in lists, 19 levels", "- ".repeat(9) + "> x", false),
+        ("quotes in lists, 20 levels", "- ".repeat(9) + "> > x", true),
+    ]
+}
+
+#[test]
+fn posts_nested_20_blocks_deep_are_too_deep() {
+    let mut wrong = Vec::new();
+    for (name, source, too_deep) in nesting() {
+        if extract(&source).too_deep != too_deep {
+            wrong.push(name);
+        }
+    }
+    for (name, build) in adversarial() {
+        if extract(&build(SIZE)).too_deep != DEEP_FAMILIES.contains(&name) {
+            wrong.push(name);
+        }
+    }
+    assert!(wrong.is_empty(), "wrong too_deep: {}", wrong.join(", "));
+}
+
 /// What holds for every result, whatever the input.
 fn check_invariants(source: &str, extracted: &Extracted) {
     let unique: HashSet<_> = extracted.mentions.iter().collect();
