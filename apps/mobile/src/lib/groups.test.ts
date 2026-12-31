@@ -5,6 +5,7 @@ import {
   canRemoveMember,
   groupMenuActions,
   groupMeta,
+  leaveGroupMessage,
   memberActionLabel,
   memberActions,
   memberCountLabel,
@@ -12,6 +13,7 @@ import {
   postMenuActions,
   postingBlockedReason,
   postsAccess,
+  removeMemberMessage,
 } from './groups';
 
 const NO_FLAGS: GroupViewer = {
@@ -57,9 +59,9 @@ describe('the group header', () => {
   });
 
   it('builds the More sheet from the flags alone', () => {
-    expect(groupMenuActions(group())).toEqual([]);
-    expect(groupMenuActions(group({ canEdit: true, canArchive: true, canLeave: true }))).toEqual(['edit', 'archive', 'leave']);
-    expect(groupMenuActions(group({ canArchive: true }, { archivedAt: '2026-12-31T00:00:00Z' }))).toEqual(['unarchive']);
+    expect(groupMenuActions(group(), true)).toEqual([]);
+    expect(groupMenuActions(group({ canEdit: true, canArchive: true, canLeave: true }), true)).toEqual(['edit', 'archive', 'leave']);
+    expect(groupMenuActions(group({ canArchive: true }, { archivedAt: '2026-12-31T00:00:00Z' }), true)).toEqual(['unarchive']);
   });
 });
 
@@ -130,9 +132,32 @@ describe('member actions', () => {
     expect(actions.map(memberActionLabel)).toEqual(['View profile', 'Make an admin', 'Make a member', 'Remove from group']);
   });
 
-  it('do not change your own role from your own row', () => {
-    const actions = memberActions(group({ canChangeRoles: true }, { viewerRole: 'admin' }), member('u-1', 'admin'), 'u-1');
-    expect(actions).toEqual([{ kind: 'profile' }]);
+  it('offer Leave, never Remove, on your own row, and let an admin step down', () => {
+    const admin = memberActions(group({ canChangeRoles: true, canLeave: true }, { viewerRole: 'admin' }), member('u-1', 'admin'), 'u-1');
+    expect(admin.map(memberActionLabel)).toEqual(['View profile', 'Step down to moderator', 'Step down to member', 'Leave group']);
+    const moderator = memberActions(group({ canLeave: true }, { viewerRole: 'moderator' }), member('u-1', 'moderator'), 'u-1');
+    expect(moderator).toEqual([{ kind: 'profile' }, { kind: 'leave' }]);
+    expect(memberActions(group({ canLeave: false }, { viewerRole: 'member', isCompany: true }), member('u-1', 'member'), 'u-1')).toEqual([{ kind: 'profile' }]);
+  });
+
+  it('offer no leaving or removing until the app knows who the person is', () => {
+    const actions = memberActions(group({ canChangeRoles: true, canLeave: true }, { viewerRole: 'admin' }), member('u-2', 'member'), null);
+    expect(actions.map((action) => action.kind)).toEqual(['profile', 'set-role', 'set-role']);
+  });
+});
+
+describe('leaving the group', () => {
+  it('is in the More sheet only once the app knows who the person is', () => {
+    expect(groupMenuActions(group({ canLeave: true }), true)).toEqual(['leave']);
+    expect(groupMenuActions(group({ canLeave: true }), false)).toEqual([]);
+  });
+
+  it('says what coming back takes, for the person leaving and for someone removed', () => {
+    expect(leaveGroupMessage('open')).toBe('Its posts will leave your feed. You can join again at any time.');
+    expect(leaveGroupMessage('secret')).toBe('Its posts will leave your feed, and you won’t be able to find it. To come back, someone will need to add you.');
+    expect(removeMemberMessage('open')).toBe('They can join again at any time.');
+    expect(removeMemberMessage('closed')).toBe('To come back, they’ll need to ask to join or be added again.');
+    expect(removeMemberMessage('secret')).toBe('To come back, someone will need to add them again.');
   });
 });
 

@@ -1,7 +1,8 @@
 // What groups, posts and members show and offer, without React. Actions come from the server's
 // `viewer` flags and are never worked out again here; the one exception is "Remove from group",
 // which the plan has clients decide from roles (its rules table), with the server having the final
-// say. Copy is British English. Pure, so it can be unit-tested in Node.
+// say. Leaving and removing also need to know which member is the person. Copy is British English.
+// Pure, so it can be unit-tested in Node.
 
 import type { Group, GroupMember, GroupPosting, GroupPrivacy, GroupRef, GroupRole, GroupSummary, Post } from '@beacon/core';
 import { formatTimeAgo, parseTime } from './time';
@@ -107,13 +108,40 @@ export function postingBlockedReason(group: Pick<Group, 'viewer' | 'archivedAt' 
 
 export type GroupMenuAction = 'edit' | 'archive' | 'unarchive' | 'leave';
 
-/** The group's "More" sheet, from the viewer flags. */
-export function groupMenuActions(group: Pick<Group, 'viewer' | 'archivedAt'>): GroupMenuAction[] {
+/**
+ * The group's "More" sheet, from the viewer flags. Leaving removes the person by their ID, so it
+ * waits until the app knows who they are (after a cold start offline, it may not yet).
+ */
+export function groupMenuActions(group: Pick<Group, 'viewer' | 'archivedAt'>, viewerKnown: boolean): GroupMenuAction[] {
   const actions: GroupMenuAction[] = [];
   if (group.viewer.canEdit) actions.push('edit');
   if (group.viewer.canArchive) actions.push(group.archivedAt === null ? 'archive' : 'unarchive');
-  if (group.viewer.canLeave) actions.push('leave');
+  if (group.viewer.canLeave && viewerKnown) actions.push('leave');
   return actions;
+}
+
+/** Confirming "Leave group": what coming back takes. */
+export function leaveGroupMessage(privacy: GroupPrivacy): string {
+  switch (privacy) {
+    case 'open':
+      return 'Its posts will leave your feed. You can join again at any time.';
+    case 'closed':
+      return 'Its posts will leave your feed. To come back, you’ll need to ask to join.';
+    case 'secret':
+      return 'Its posts will leave your feed, and you won’t be able to find it. To come back, someone will need to add you.';
+  }
+}
+
+/** Confirming "Remove from group": what coming back takes for them. Nobody asks to join a secret group. */
+export function removeMemberMessage(privacy: GroupPrivacy): string {
+  switch (privacy) {
+    case 'open':
+      return 'They can join again at any time.';
+    case 'closed':
+      return 'To come back, they’ll need to ask to join or be added again.';
+    case 'secret':
+      return 'To come back, someone will need to add them again.';
+  }
 }
 
 // Posts
@@ -142,16 +170,42 @@ export function canRemoveMember(group: Pick<GroupSummary, 'isCompany' | 'viewerR
   return group.viewerRole === 'moderator' && member.role === 'member';
 }
 
-export type MemberAction = { readonly kind: 'profile' } | { readonly kind: 'set-role'; readonly role: GroupRole } | { readonly kind: 'remove' };
+export type MemberAction =
+  | { readonly kind: 'profile' }
+  | { readonly kind: 'set-role'; readonly role: GroupRole }
+  /** A role change on the person's own row. The server refuses it for the last admin. */
+  | { readonly kind: 'step-down'; readonly role: GroupRole }
+  | { readonly kind: 'remove' }
+  /** On the person's own row: the group's own "Leave group", never "Remove". */
+  | { readonly kind: 'leave' };
 
-/** A member's sheet: their profile, role changes (when the viewer may change roles) and removal. */
+/**
+ * A member's sheet: their profile, role changes when the viewer may change roles (on their own row,
+ * stepping down), and removal, or leaving on their own row. Until the app knows who the person is,
+ * their own row can't be told apart, so nobody can be removed and nobody can leave from here.
+ */
 export function memberActions(group: Group, member: GroupMember, viewerId: string | null): MemberAction[] {
   const actions: MemberAction[] = [{ kind: 'profile' }];
-  if (group.viewer.canChangeRoles && member.user.id !== viewerId) {
-    for (const role of ROLE_ORDER) if (role !== member.role) actions.push({ kind: 'set-role', role });
+  const own = viewerId !== null && member.user.id === viewerId;
+  if (group.viewer.canChangeRoles) {
+    for (const role of ROLE_ORDER) if (role !== member.role) actions.push(own ? { kind: 'step-down', role } : { kind: 'set-role', role });
   }
-  if (canRemoveMember(group, member, viewerId)) actions.push({ kind: 'remove' });
+  if (own) {
+    if (group.viewer.canLeave) actions.push({ kind: 'leave' });
+  } else if (viewerId !== null && canRemoveMember(group, member, viewerId)) actions.push({ kind: 'remove' });
   return actions;
+}
+
+/** "an admin", "a moderator", "a member". */
+export function roleWithArticle(role: GroupRole): string {
+  switch (role) {
+    case 'admin':
+      return 'an admin';
+    case 'moderator':
+      return 'a moderator';
+    case 'member':
+      return 'a member';
+  }
 }
 
 export function memberActionLabel(action: MemberAction): string {
@@ -160,7 +214,11 @@ export function memberActionLabel(action: MemberAction): string {
       return 'View profile';
     case 'remove':
       return 'Remove from group';
+    case 'leave':
+      return 'Leave group';
     case 'set-role':
-      return action.role === 'member' ? 'Make a member' : `Make ${action.role === 'admin' ? 'an admin' : 'a moderator'}`;
+      return `Make ${roleWithArticle(action.role)}`;
+    case 'step-down':
+      return `Step down to ${roleLabel(action.role).toLowerCase()}`;
   }
 }

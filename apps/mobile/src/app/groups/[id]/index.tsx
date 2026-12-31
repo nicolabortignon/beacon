@@ -17,6 +17,7 @@ import { appEvents } from '@/lib/events';
 import type { FeedRow } from '@/lib/feed';
 import {
   groupMenuActions,
+  leaveGroupMessage,
   memberActionLabel,
   memberActions,
   memberCountLabel,
@@ -25,7 +26,9 @@ import {
   postsAccess,
   privacyDescription,
   privacyLabel,
+  removeMemberMessage,
   roleLabel,
+  roleWithArticle,
   type GroupMenuAction,
   type MemberAction,
 } from '@/lib/groups';
@@ -86,7 +89,7 @@ function showFailure(title: string, error: ApiError) {
 export default function GroupScreen() {
   const { id } = useLocalSearchParams<{ id: string }>();
   const api = useApi();
-  const { user: me } = useSession();
+  const { user: me, refresh: checkSession } = useSession();
   const router = useRouter();
   const navigation = useNavigation();
   const { colors, spacing } = useTheme();
@@ -171,6 +174,15 @@ export default function GroupScreen() {
     return () => clearTimeout(timer);
   }, [tab, group, memberQuery, members.query, membersLoaded, runMembers]);
 
+  // Leaving, and telling the person's own row apart, need to know who they are. After a cold start
+  // offline the session may not have been confirmed yet: ask again on each visit until it is.
+  const viewerKnown = me !== null;
+  useFocusEffect(
+    useCallback(() => {
+      if (!viewerKnown) checkSession();
+    }, [viewerKnown, checkSession]),
+  );
+
   // Pending requests, counted for admins and moderators.
   const canManage = group?.viewer.canManageMembers === true;
   const [requestCount, setRequestCount] = useState<number | null>(null);
@@ -237,7 +249,12 @@ export default function GroupScreen() {
   };
 
   const leave = async () => {
-    if (me === null) return;
+    if (me === null) {
+      // Not offered until the person is known; said, rather than ignored, if it ever is.
+      Alert.alert('Couldn’t leave the group', 'Beacon hasn’t confirmed your account yet. Check your connection, then try again.', undefined, { cancelable: true });
+      checkSession();
+      return;
+    }
     const result = await removeMember(api, group.id, me.id);
     if (!result.ok) {
       showFailure('Couldn’t leave the group', result.error);
@@ -254,11 +271,7 @@ export default function GroupScreen() {
   const confirmLeave = () =>
     Alert.alert(
       `Leave ${group.name}?`,
-      group.privacy === 'open'
-        ? 'Its posts will leave your feed. You can join again at any time.'
-        : group.privacy === 'closed'
-          ? 'Its posts will leave your feed. To come back, you’ll need to ask to join.'
-          : 'Its posts will leave your feed, and you won’t be able to find it. To come back, someone will need to add you.',
+      leaveGroupMessage(group.privacy),
       [
         { text: 'Cancel', style: 'cancel' },
         { text: 'Leave', style: 'destructive', onPress: leave },
@@ -294,7 +307,7 @@ export default function GroupScreen() {
     leave: { label: 'Leave group', hint: 'Asks you to confirm first', destructive: true, run: confirmLeave },
   };
 
-  const menu = groupMenuActions(group);
+  const menu = groupMenuActions(group, viewerKnown);
   const openMenu = () =>
     showSheet({
       title: group.name,
@@ -322,13 +335,29 @@ export default function GroupScreen() {
           return;
         }
         dispatchMembers({ type: 'replace', item: result.data });
-        announce(`${name} is now ${action.role === 'admin' ? 'an admin' : action.role === 'moderator' ? 'a moderator' : 'a member'}.`);
+        announce(`${name} is now ${roleWithArticle(action.role)}.`);
         return;
       }
+      case 'step-down': {
+        // The server refuses it for the group's last admin (last_admin), and says why.
+        const result = await changeMemberRole(api, group.id, member.user.id, action.role);
+        if (!result.ok) {
+          showFailure('Couldn’t change your role', result.error);
+          return;
+        }
+        dispatchMembers({ type: 'replace', item: result.data });
+        announce(`You’re now ${roleWithArticle(action.role)}.`);
+        // What the person may do here has changed.
+        loadGroup();
+        return;
+      }
+      case 'leave':
+        confirmLeave();
+        return;
       case 'remove':
         Alert.alert(
           `Remove ${name} from ${group.name}?`,
-          group.privacy === 'open' ? 'They can join again at any time.' : 'To come back, they’ll need to ask to join or be added again.',
+          removeMemberMessage(group.privacy),
           [
             { text: 'Cancel', style: 'cancel' },
             {
@@ -357,10 +386,10 @@ export default function GroupScreen() {
       title: member.user.displayName,
       message: roleLabel(member.role),
       actions: memberActions(group, member, me?.id ?? null).map((action) => ({
-        key: action.kind === 'set-role' ? `role:${action.role}` : action.kind,
+        key: action.kind === 'set-role' || action.kind === 'step-down' ? `role:${action.role}` : action.kind,
         label: memberActionLabel(action),
-        destructive: action.kind === 'remove',
-        accessibilityHint: action.kind === 'remove' ? 'Asks you to confirm first' : undefined,
+        destructive: action.kind === 'remove' || action.kind === 'leave',
+        accessibilityHint: action.kind === 'remove' || action.kind === 'leave' ? 'Asks you to confirm first' : undefined,
         onPress: () => runMemberAction(member, action),
       })),
     });
@@ -382,7 +411,7 @@ export default function GroupScreen() {
         <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: spacing[100] }}>
           {group.isCompany ? <Badge variant="informative">Company-wide</Badge> : null}
           {group.archivedAt !== null ? <Badge variant="notice">Archived</Badge> : null}
-          {group.viewerRole === 'admin' || group.viewerRole === 'moderator' ? <Badge>{`You’re ${group.viewerRole === 'admin' ? 'an admin' : 'a moderator'}`}</Badge> : null}
+          {group.viewerRole === 'admin' || group.viewerRole === 'moderator' ? <Badge>{`You’re ${roleWithArticle(group.viewerRole)}`}</Badge> : null}
         </View>
       ) : null}
       {group.viewer.pendingRequest ? <Text tone="subdued">You’ve asked to join. A group admin or moderator will answer your request.</Text> : null}
