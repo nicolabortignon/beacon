@@ -223,7 +223,8 @@ async fn lock_post(
 pub struct PostBodyRequest {
     /// Beacon Markdown: 1 to 20,000 characters after trimming, at least one of them visible,
     /// mentioning at most 50 people and using at most 30 hashtags. No control characters but tab
-    /// and newline.
+    /// and newline. Lists and quotes nest at most 19 levels deep, and no line may be indented so
+    /// that the apps could show it as code where CommonMark continues a paragraph.
     #[schema(
         example = "Welcome, @[Ada Lovelace](user:0190f5a4-1c2d-7e3f-8a9b-0c1d2e3f4a5b)! #hello"
     )]
@@ -251,6 +252,12 @@ pub(crate) fn check_body(raw: &str) -> Result<(String, Extracted), ApiError> {
     let extracted = content::extract(body);
     if extracted.too_deep {
         return Err(invalid("Lists and quotes can nest at most 19 levels deep."));
+    }
+    if let Some(line) = extracted.ambiguous_indent_line {
+        return Err(invalid(&format!(
+            "Line {line} has extra spaces before a list or quote marker, so it can't be shown \
+             reliably. Remove them."
+        )));
     }
     if extracted.mentions.len() > MAX_MENTIONS {
         return Err(invalid("Mention at most 50 people in one post."));
@@ -945,6 +952,40 @@ mod tests {
         assert!(check_body(&quotes(19)).is_ok());
         assert_eq!(
             message(check_body(&quotes(20))),
+            "Lists and quotes can nest at most 19 levels deep."
+        );
+    }
+
+    #[test]
+    fn lines_indented_so_the_apps_could_show_them_as_code_are_refused() {
+        // markdown-it would show line 2 as code and lose the link definition after it, while
+        // CommonMark continues the paragraph.
+        assert_eq!(
+            message(check_body(
+                ">> Hello\n    - there\n[r]: https://a.test \"x\""
+            )),
+            "Line 2 has extra spaces before a list or quote marker, so it can't be shown \
+             reliably. Remove them."
+        );
+        assert_eq!(
+            message(check_body("Intro\n\n> Quote\n>\n> > Hello\n      > x")),
+            "Line 6 has extra spaces before a list or quote marker, so it can't be shown \
+             reliably. Remove them."
+        );
+        // A list nested four columns in starts a list item: it isn't ambiguous.
+        assert!(check_body("- a\n    - b").is_ok());
+        assert!(check_body("> Quote\n\n    code").is_ok());
+    }
+
+    #[test]
+    fn nesting_too_deep_is_reported_before_an_ambiguous_indent() {
+        let body = format!("{}deep\n\n>> Hello\n    - there", "> ".repeat(20));
+        let extracted = content::extract(&body);
+        assert!(extracted.too_deep);
+        assert!(extracted.ambiguous_indent_line.is_some());
+
+        assert_eq!(
+            message(check_body(&body)),
             "Lists and quotes can nest at most 19 levels deep."
         );
     }

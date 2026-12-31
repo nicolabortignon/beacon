@@ -1193,7 +1193,8 @@ export interface components {
             /**
              * @description Beacon Markdown: 1 to 20,000 characters after trimming, at least one of them visible,
              *     mentioning at most 50 people and using at most 30 hashtags. No control characters but tab
-             *     and newline.
+             *     and newline. Lists and quotes nest at most 19 levels deep, and no line may be indented so
+             *     that the apps could show it as code where CommonMark continues a paragraph.
              * @example Welcome, @[Ada Lovelace](user:0190f5a4-1c2d-7e3f-8a9b-0c1d2e3f4a5b)! #hello
              */
             body: string;

@@ -119,6 +119,46 @@ async fn posts_are_validated(db: PgPool) {
 
 #[sqlx::test(migrator = "beacon_server::db::MIGRATOR")]
 #[cfg_attr(not(db_tests), ignore = "needs Postgres: set DATABASE_URL")]
+async fn bodies_the_apps_could_show_differently_are_refused_with_the_line(db: PgPool) {
+    let app = TestApp::new(db);
+    let _owner = app.organisation().await;
+    let ada = app.person("Ada", "member").await;
+    let group = app.group(&ada, "Engines", "open").await;
+    let post = app.write(&ada, &group, "Written first").await;
+    // The apps' markdown-it would show line 2 as code and lose the link definition after it.
+    let ambiguous = ">> Hello\n    - there\n[r]: https://a.test \"x\"";
+    let because = "Line 2 has extra spaces before a list or quote marker, so it can't be shown reliably. Remove them.";
+
+    for call in [
+        posting(&ada, &group, ambiguous),
+        ada.patch(&post_uri(&post, ""), json!({"body": ambiguous})),
+    ] {
+        let (status, problem) = answer(app.send(call).await).await;
+        assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY);
+        assert_eq!(problem["code"], "validation_failed");
+        assert_eq!(
+            problem["errors"],
+            json!([{"field": "body", "message": because}])
+        );
+    }
+    // Nesting too deep is reported first.
+    let both = format!("{}deep\n\n>> Hello\n    - there", "> ".repeat(20));
+    let (status, problem) = answer(app.send(posting(&ada, &group, &both)).await).await;
+    assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY);
+    assert_eq!(
+        problem["errors"],
+        json!([{"field": "body", "message": "Lists and quotes can nest at most 19 levels deep."}])
+    );
+    // A list nested four columns in is fine.
+    let nested = app.send(posting(&ada, &group, "- a\n    - b")).await;
+    assert_eq!(nested.status(), StatusCode::CREATED);
+    let (_, unchanged) = answer(app.send(ada.get(&post_uri(&post, ""))).await).await;
+    assert_eq!(unchanged["body"], "Written first");
+    assert_eq!(unchanged["editedAt"], Value::Null);
+}
+
+#[sqlx::test(migrator = "beacon_server::db::MIGRATOR")]
+#[cfg_attr(not(db_tests), ignore = "needs Postgres: set DATABASE_URL")]
 async fn an_invalid_body_is_reported_only_to_those_who_may_write_it(db: PgPool) {
     let app = TestApp::new(db);
     let owner = app.organisation().await;
