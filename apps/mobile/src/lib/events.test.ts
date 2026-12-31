@@ -1,6 +1,6 @@
 import type { Post } from '@beacon/core';
 import { describe, expect, it, vi } from 'vitest';
-import { createEventBus, feedActionFor, postScreenActionFor, restartsFeed, type AppEvent } from './events';
+import { createEventBus, feedActionFor, postScreenActionFor, type AppEvent } from './events';
 
 const post = (groupId: string): Post => ({
   id: 'p-1',
@@ -59,16 +59,6 @@ describe('feedActionFor', () => {
     expect(feedActionFor({ kind: 'home' }, left)).toEqual({ type: 'group-left', groupId: 'g-1' });
     expect(feedActionFor({ kind: 'hashtag', tag: 'x' }, left)).toEqual({ type: 'group-left', groupId: 'g-1' });
     expect(feedActionFor({ kind: 'group', groupId: 'g-1' }, left)).toBeNull();
-  });
-});
-
-describe('restartsFeed', () => {
-  it('starts the left group’s own feed again, since its posts may now be for members only', () => {
-    const left: AppEvent = { type: 'group-left', groupId: 'g-1' };
-    expect(restartsFeed({ kind: 'group', groupId: 'g-1' }, left)).toBe(true);
-    expect(restartsFeed({ kind: 'group', groupId: 'g-2' }, left)).toBe(false);
-    expect(restartsFeed({ kind: 'home' }, left)).toBe(false);
-    expect(restartsFeed({ kind: 'group', groupId: 'g-1' }, { type: 'post-removed', postId: 'p-1' })).toBe(false);
   });
 });
 

@@ -7,7 +7,7 @@ import { useFocusEffect } from 'expo-router';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { AppState } from 'react-native';
 import type { ApiResult } from './api';
-import { appEvents, feedActionFor, restartsFeed, type FeedScope } from './events';
+import { appEvents, feedActionFor, type FeedScope } from './events';
 import {
   FEED_CHECK_INTERVAL_MS,
   canLoadMore,
@@ -32,6 +32,11 @@ export interface UseFeedOptions {
   readonly markSeen?: (postId: string) => void;
   /** False while the feed can't be read yet (a group the person hasn't joined), so nothing loads. */
   readonly enabled?: boolean;
+  /**
+   * Called when a background check finds the feed can no longer be read (it then starts again), so
+   * the screen can update the rest: a group screen reloads the group for its header.
+   */
+  readonly onUnreadable?: () => void;
 }
 
 export interface Feed {
@@ -40,7 +45,7 @@ export interface Feed {
   readonly refresh: () => void;
   readonly loadMore: () => void;
   readonly retry: () => void;
-  /** Loads the first page again, e.g. after joining the group: a refresh once loaded. */
+  /** Loads the first page again (a refresh once loaded), unless one is already loading. */
   readonly reload: () => void;
   /** "New posts": shows what the last check found. */
   readonly showPending: () => void;
@@ -48,7 +53,7 @@ export interface Feed {
   readonly postsShown: (postIds: readonly string[]) => void;
 }
 
-export function useFeed({ scope, load, pinnedSection = false, markSeen, enabled = true }: UseFeedOptions): Feed {
+export function useFeed({ scope, load, pinnedSection = false, markSeen, enabled = true, onUnreadable }: UseFeedOptions): Feed {
   const [state, setState] = useState(() => initialFeedState({ pinnedSection }));
   const requestCount = useRef(0);
   const inFlight = useRef<AbortController | null>(null);
@@ -95,9 +100,15 @@ export function useFeed({ scope, load, pinnedSection = false, markSeen, enabled 
     };
   }, [enabled, run]);
 
+  const unreadable = useRef(onUnreadable);
+  useEffect(() => {
+    unreadable.current = onUnreadable;
+  });
+
   /**
    * A quiet first-page fetch: newer posts wait behind "New posts", and most failures are ignored.
-   * A feed that can no longer be read starts again, which empties it and says why.
+   * A feed that can no longer be read starts again, which empties it and says why, and the screen
+   * hears about it.
    */
   const check = useCallback(async () => {
     if (!enabled || !latest.current.loaded || latest.current.status === 'loading') return;
@@ -107,7 +118,10 @@ export function useFeed({ scope, load, pinnedSection = false, markSeen, enabled 
     const result = await load(null, controller.signal);
     if (controller.signal.aborted) return;
     if (result.ok) dispatch({ type: 'checked', page: result.data });
-    else if (isUnreadable(result.error)) run('initial', null);
+    else if (isUnreadable(result.error)) {
+      run('initial', null);
+      unreadable.current?.();
+    }
   }, [dispatch, enabled, load, run]);
 
   const focusedBefore = useRef(false);
@@ -138,17 +152,13 @@ export function useFeed({ scope, load, pinnedSection = false, markSeen, enabled 
   useEffect(
     () =>
       appEvents.subscribe((event) => {
-        if (restartsFeed(scopeRef.current, event)) {
-          run('initial', null);
-          return;
-        }
         const action = feedActionFor(scopeRef.current, event);
         if (action === null) return;
         // A check still running saw the posts from before this change, and would bring them back.
         checking.current?.abort();
         dispatch(action);
       }),
-    [dispatch, run, scopeKey],
+    [dispatch, scopeKey],
   );
 
   const sent = useRef<string | null>(null);
@@ -180,7 +190,11 @@ export function useFeed({ scope, load, pinnedSection = false, markSeen, enabled 
       if (current.request === 'load-more') run('load-more', current.nextCursor);
       else run(current.loaded ? 'refresh' : 'initial', null);
     }, [run]),
-    reload: useCallback(() => run(latest.current.loaded ? 'refresh' : 'initial', null), [run]),
+    reload: useCallback(() => {
+      const current = latest.current;
+      if (current.status === 'loading' && current.request !== 'load-more') return;
+      run(current.loaded ? 'refresh' : 'initial', null);
+    }, [run]),
     showPending: useCallback(() => {
       const requestId = requestCount.current + 1;
       if (!dispatch({ type: 'show-pending', requestId })) return;

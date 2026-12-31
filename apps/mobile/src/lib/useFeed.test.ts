@@ -246,20 +246,44 @@ describe('useFeed', () => {
   });
 
   it('leaves the feed alone when a check is answered 403 by something other than Beacon', async () => {
-    const { server, feed } = renderFeed({ scope: { kind: 'group', groupId: 'g-1' }, markSeen: undefined });
+    const onUnreadable = vi.fn();
+    const { server, feed } = renderFeed({ scope: { kind: 'group', groupId: 'g-1' }, markSeen: undefined, onUnreadable });
     await server.last.answer(page([post(5), post(4)]));
     await refocus();
     await server.last.answer({ ok: false, error: { kind: 'http', status: 403, code: null, title: null, detail: null, fieldErrors: [], retryAfterSeconds: null } });
     expect(server.requests).toHaveLength(2);
     expect(ids(feed().state.items)).toEqual([5, 4]);
+    expect(onUnreadable).not.toHaveBeenCalled();
   });
 
-  it('starts a group’s feed again when the person leaves the group', async () => {
+  it('leaves a group’s own feed alone when the person leaves: the screen reloads it once, when the role changes', async () => {
     const { server, feed } = renderFeed({ scope: { kind: 'group', groupId: 'g-1' }, pinnedSection: true, markSeen: undefined });
     await server.last.answer(page([post(5), post(4)]));
     act(() => appEvents.emit({ type: 'group-left', groupId: 'g-1' }));
+    expect(server.requests).toHaveLength(1);
+    expect(ids(feed().state.items)).toEqual([5, 4]);
+  });
+
+  it('doesn’t start the first page again while one is already loading', async () => {
+    const { server, feed } = renderFeed();
+    await server.last.answer(page([post(5), post(4)]));
+    act(() => {
+      feed().refresh();
+    });
+    act(() => {
+      feed().reload();
+    });
     expect(server.requests).toHaveLength(2);
-    expect(feed().state).toMatchObject({ loaded: false, items: [] });
+    expect(server.last.signal.aborted).toBe(false);
+  });
+
+  it('tells the screen when a check finds the feed can no longer be read, so it can update the rest', async () => {
+    const onUnreadable = vi.fn();
+    const { server } = renderFeed({ scope: { kind: 'group', groupId: 'g-1' }, markSeen: undefined, onUnreadable });
+    await server.last.answer(page([post(5), post(4)]));
+    await refocus();
+    await server.last.answer(forbidden);
+    expect(onUnreadable).toHaveBeenCalledTimes(1);
   });
 
   it('applies the person’s own changes from other screens', async () => {

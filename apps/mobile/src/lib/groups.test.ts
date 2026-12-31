@@ -13,6 +13,7 @@ import {
   postMenuActions,
   postingBlockedReason,
   postsAccess,
+  postsNeedReload,
   removeMemberMessage,
 } from './groups';
 
@@ -75,6 +76,15 @@ describe('reading the group’s posts', () => {
     expect(postsAccess(group({ canLeave: true, canPost: true }, { viewerRole: 'moderator' }))).not.toBe(
       postsAccess(group({ canLeave: true, canPost: true }, { viewerRole: 'member' })),
     );
+  });
+
+  it('reloads the posts for a change of access, unless the feed found out first', () => {
+    const member = group({ canLeave: true, canPost: true }, { viewerRole: 'member' });
+    const left = group({ canJoin: true });
+    expect(postsNeedReload(null, member, false)).toBe(false);
+    expect(postsNeedReload(postsAccess(member), member, false)).toBe(false);
+    expect(postsNeedReload(postsAccess(member), left, false)).toBe(true);
+    expect(postsNeedReload(postsAccess(member), left, true)).toBe(false);
   });
 
   it('stays the same when only the group’s details change', () => {

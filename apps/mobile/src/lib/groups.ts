@@ -106,6 +106,14 @@ export function postingBlockedReason(group: Pick<Group, 'viewer' | 'archivedAt' 
   return 'You can’t post in this group.';
 }
 
+/**
+ * Whether a group the server sent means the posts must load again: the person's access changed
+ * since `previousAccess` (null before the first load), and the feed didn't find out first itself.
+ */
+export function postsNeedReload(previousAccess: string | null, group: Pick<Group, 'viewerRole' | 'viewer'>, feedIsCurrent: boolean): boolean {
+  return previousAccess !== null && previousAccess !== postsAccess(group) && !feedIsCurrent;
+}
+
 export type GroupMenuAction = 'edit' | 'archive' | 'unarchive' | 'leave';
 
 /**

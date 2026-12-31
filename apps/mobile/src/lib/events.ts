@@ -59,16 +59,11 @@ export function feedActionFor(scope: FeedScope, event: AppEvent): FeedAction | n
     case 'post-removed':
       return { type: 'post-removed', postId: event.postId };
     case 'group-left':
-      // The group's own feed starts again instead (restartsFeed).
+      // The group's own screen reloads its feed once the person's role there has changed.
       return scope.kind === 'group' ? null : { type: 'group-left', groupId: event.groupId };
     case 'group-changed':
       return null;
   }
-}
-
-/** True when the event means the feed must load from scratch: its group was left, so its posts may now be for members only. */
-export function restartsFeed(scope: FeedScope, event: AppEvent): boolean {
-  return event.type === 'group-left' && scope.kind === 'group' && scope.groupId === event.groupId;
 }
 
 export type PostScreenAction = { readonly kind: 'replace'; readonly post: Post } | { readonly kind: 'deleted' } | { readonly kind: 'reload' };

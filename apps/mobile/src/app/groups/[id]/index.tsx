@@ -24,6 +24,7 @@ import {
   membershipAction,
   postingDescription,
   postsAccess,
+  postsNeedReload,
   privacyDescription,
   privacyLabel,
   removeMemberMessage,
@@ -103,10 +104,22 @@ export default function GroupScreen() {
   const [refreshingGroup, setRefreshingGroup] = useState(false);
   const group = state.status === 'loaded' ? state.group : null;
 
+  // Joined, approved, removed or given another role (here or elsewhere): the posts load again, once,
+  // so "Only members can read these posts" goes after an approval and post actions stay current.
+  // When the feed itself found out (a check answered forbidden), it has already started again.
+  const lastAccess = useRef<string | null>(null);
+  const reloadPosts = useRef<() => void>(() => undefined);
+  const showGroup = useCallback((next: Group, feedIsCurrent = false) => {
+    setState({ status: 'loaded', group: next });
+    const reload = postsNeedReload(lastAccess.current, next, feedIsCurrent);
+    lastAccess.current = postsAccess(next);
+    if (reload) reloadPosts.current();
+  }, []);
+
   const loadGroup = useCallback(
-    async (signal?: AbortSignal): Promise<ApiResult<Group>> => {
+    async (signal?: AbortSignal, feedIsCurrent = false): Promise<ApiResult<Group>> => {
       const result = await getGroup(api, id, signal);
-      if (result.ok) setState({ status: 'loaded', group: result.data });
+      if (result.ok) showGroup(result.data, feedIsCurrent);
       // A failed reload keeps the group on screen, unless it's gone (or now secret to the person).
       else if (result.error.kind !== 'aborted') {
         const { error } = result;
@@ -114,7 +127,7 @@ export default function GroupScreen() {
       }
       return result;
     },
-    [api, id],
+    [api, id, showGroup],
   );
 
   // Loaded on every visit, so counts and flags are fresh after editing, requests or adding people.
@@ -127,24 +140,20 @@ export default function GroupScreen() {
   );
 
   const changed = (next: Group) => {
-    setState({ status: 'loaded', group: next });
+    showGroup(next);
     appEvents.emit({ type: 'group-changed', group: next });
   };
 
   // Posts: pinned first. A closed group's posts are for members only; the server says so (403).
   const loadPosts = useCallback((cursor: string | null, signal: AbortSignal) => listGroupPosts(api, id, { cursor }, signal), [api, id]);
-  const feed = useFeed({ scope: { kind: 'group', groupId: id }, load: loadPosts, pinnedSection: true, enabled: group !== null });
-  // Joined, approved, or given another role (here or elsewhere): the posts load again, so a request
-  // accepted elsewhere replaces "Only members can read these posts", and post actions are current.
-  const access = group === null ? null : postsAccess(group);
-  const lastAccess = useRef(access);
-  const { reload: reloadPosts } = feed;
+  // A check found the posts can no longer be read (removed, or the group closed): the header too.
+  const lostAccess = useCallback(() => {
+    loadGroup(undefined, true);
+  }, [loadGroup]);
+  const feed = useFeed({ scope: { kind: 'group', groupId: id }, load: loadPosts, pinnedSection: true, enabled: group !== null, onUnreadable: lostAccess });
   useEffect(() => {
-    if (access === null || access === lastAccess.current) return;
-    const previous = lastAccess.current;
-    lastAccess.current = access;
-    if (previous !== null) reloadPosts();
-  }, [access, reloadPosts]);
+    reloadPosts.current = feed.reload;
+  }, [feed.reload]);
 
   // Members: loaded when the tab is first opened, searched as the person types.
   const [members, dispatchMembers] = useReducer(membersReducer, undefined, () => initialListState<GroupMember>());
@@ -282,7 +291,8 @@ export default function GroupScreen() {
       showFailure('Couldn’t leave the group', result.error);
       return;
     }
-    // The group's feed starts again from this event: its posts may now be for members only.
+    // Home and hashtag feeds drop the group's posts. This screen's posts load again once the
+    // reloaded group shows the person's new role (they may now be for members only).
     appEvents.emit({ type: 'group-left', groupId: group.id });
     announce(`You left ${group.name}.`);
     refreshMembers();
