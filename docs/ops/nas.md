@@ -153,13 +153,15 @@ Dumps are in `backups/`. The name says when the dump was taken (UTC) and which v
 By hand, from `/volume1/docker/beacon-staging` (the same steps `beaconctl restore` runs):
 
 ```sh
-./beaconctl compose stop beacon
+./beaconctl compose rm -sf beacon     # removed, not stopped: a reboot can't bring it back mid-restore
 ./beaconctl compose exec -T postgres psql -U beacon -d postgres \
   -c 'DROP DATABASE IF EXISTS beacon WITH (FORCE)' -c 'CREATE DATABASE beacon OWNER beacon'
-gunzip -c backups/<file>.sql.gz | ./beaconctl compose exec -T postgres \
-  psql -U beacon -d beacon -v ON_ERROR_STOP=1 --single-transaction -q
+{ echo 'BEGIN;' && gunzip -c backups/<file>.sql.gz && echo 'COMMIT;'; } |
+  ./beaconctl compose exec -T postgres psql -U beacon -d beacon -v ON_ERROR_STOP=1 -q
 ./beaconctl compose up -d beacon
 ```
+
+The load is one explicit transaction: if the stream is cut short, nothing of it is committed (`--single-transaction` would commit whatever arrived).
 
 ## Settings
 

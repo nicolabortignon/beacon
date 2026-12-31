@@ -324,9 +324,13 @@ restore_db() {
   compose exec -T postgres psql --username=beacon --dbname=postgres --quiet --set ON_ERROR_STOP=1 \
     --command 'DROP DATABASE IF EXISTS beacon WITH (FORCE)' \
     --command 'CREATE DATABASE beacon OWNER beacon' > /dev/null || return 1
-  gzip -dc "$file" |
+  # One explicit transaction, not --single-transaction: psql commits a --single-transaction
+  # load when its input ends, even if the stream was cut short (the client feeding it died). A
+  # BEGIN without its COMMIT is rolled back, so a cut stream leaves an empty database, never a
+  # partial one. COMMIT is only sent once the whole dump went through.
+  { printf 'BEGIN;\n' && gzip -dc "$file" && printf 'COMMIT;\n'; } |
     compose exec -T postgres psql --username=beacon --dbname=beacon --quiet --set ON_ERROR_STOP=1 \
-      --single-transaction > /dev/null || return 1
+      > /dev/null || return 1
 }
 
 # ---------------------------------------------------------------- deploy

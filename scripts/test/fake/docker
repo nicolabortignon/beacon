@@ -181,10 +181,11 @@ fake_pg_dump() {
 }
 
 fake_psql() {
-  local commands=0 content
+  local commands=0 single=0 stream content
   while [ $# -gt 0 ]; do
     case "$1" in
       --command | -c) commands=$((commands + 1)); shift ;;
+      --single-transaction | -1) single=1 ;;
     esac
     shift
   done
@@ -194,9 +195,23 @@ fake_psql() {
     echo "dropped" >> "$F/events"
     return 0
   fi
-  # A dump on stdin, loaded in one transaction: if it fails, nothing changes.
-  content="$(sed -n 's/^DB://p')"
+  # A dump on stdin. With cut-restore, the stream ends early, as when the client feeding it dies:
+  # psql reaches end of input after the first lines. --single-transaction then commits what it
+  # got (a partial restore); an explicit BEGIN without its COMMIT is rolled back.
+  stream="$(cat)"
+  if [ -e "$F/cut-restore" ]; then
+    stream="$(printf '%s\n' "$stream" | sed -n '1,/^DB:/p' | sed '$d')"
+    if [ "$single" = 1 ]; then echo "PARTIAL" > "$F/db"; fi
+    echo "cut" >> "$F/events"
+    return 1
+  fi
   fail_if restore
+  if [ "$single" = 0 ] && ! { printf '%s\n' "$stream" | head -n 1 | grep -qx 'BEGIN;' &&
+    printf '%s\n' "$stream" | tail -n 1 | grep -qx 'COMMIT;'; }; then
+    echo "fake psql: the load isn't one transaction (no --single-transaction, no BEGIN ... COMMIT)" >&2
+    return 2
+  fi
+  content="$(printf '%s\n' "$stream" | sed -n 's/^DB://p')"
   echo "$content" > "$F/db"
   echo "restored $content" >> "$F/events"
 }

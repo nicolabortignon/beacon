@@ -150,6 +150,17 @@ assert_eq "sha256:$R1" "$(running)" "Beacon keeps running"
 assert_eq $((before + 2)) "$(dumps)" "no safety dump was needed (only the two test files are new)"
 rm -f "$STACK/backups/beacon-20261231T00000"*
 
+section "beaconctl restore: a stream cut short"
+echo "data+current" > "$FAKE/db"
+dump="$(ls -1 "$STACK/backups" | grep -v pre-restore | grep '\.sql\.gz$' | tail -n 1)"
+touch "$FAKE/cut-restore"
+assert_eq 2 "$(rc restore "backups/$dump" --yes)" "a restore whose stream is cut short fails"
+rm -f "$FAKE/cut-restore"
+assert_eq "" "$(db)" "...and commits nothing of it (the database is left empty, not partial)"
+rm -f "$STACK/NEEDS_ATTENTION" "$STACK/RESTORING"
+if ctl restore "backups/$dump" --yes; then pass; else fail "the same restore then works"; show_output; fi
+rm -f "$STACK/NEEDS_ATTENTION"
+
 section "beaconctl backup: dumps are never overwritten"
 # Dumps are named after the second they're taken in and the running tag. Fill this second and
 # the next two with older dumps under the name the next backup would use.
