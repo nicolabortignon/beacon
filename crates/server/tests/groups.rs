@@ -52,6 +52,7 @@ async fn creating_a_group_makes_the_creator_its_admin(db: PgPool) {
     assert_eq!(group["lastPostAt"], Value::Null);
     assert_eq!(group["memberCount"], 1);
     assert_eq!(group["viewerRole"], "admin");
+    assert_eq!(group["viewerCanPost"], true);
     assert_eq!(
         group["viewer"],
         json!({
@@ -153,6 +154,12 @@ async fn my_groups_list_the_company_group_first_then_by_latest_post(db: PgPool) 
     assert_eq!(status, StatusCode::OK);
     let busy_summary = &list["items"][1];
     assert_eq!(busy_summary["viewerRole"], "admin");
+    assert_eq!(busy_summary["viewerCanPost"], true);
+    assert_eq!(
+        list["items"][0]["viewerCanPost"], false,
+        "the company group's posting is for admins"
+    );
+    assert_eq!(list["items"][4]["viewerCanPost"], false, "archived");
     assert_eq!(busy_summary["memberCount"], 1);
     assert!(busy_summary["lastPostAt"].is_string());
     assert!(
@@ -179,6 +186,8 @@ async fn discover_lists_open_and_closed_groups_i_am_not_in_by_name(db: PgPool) {
 
     assert_eq!(names, ["Compilers", "engines"]);
     assert_eq!(next, None);
+    let (_, discover) = answer(app.send(ada.get("/api/v1/groups?scope=discover")).await).await;
+    assert_eq!(discover["items"][0]["viewerCanPost"], false, "not a member");
 }
 
 #[sqlx::test(migrator = "beacon_server::db::MIGRATOR")]

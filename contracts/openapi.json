@@ -3643,7 +3643,8 @@
           "archivedAt",
           "memberCount",
           "lastPostAt",
-          "viewerRole"
+          "viewerRole",
+          "viewerCanPost"
         ],
         "properties": {
           "archivedAt": {
@@ -3683,6 +3684,10 @@
           },
           "privacy": {
             "$ref": "#/components/schemas/GroupPrivacy"
+          },
+          "viewerCanPost": {
+            "type": "boolean",
+            "description": "Whether the caller may post in the group now (as `Group.viewer.canPost`)."
           },
           "viewerRole": {
             "oneOf": [

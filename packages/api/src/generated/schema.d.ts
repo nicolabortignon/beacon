@@ -995,6 +995,8 @@ export interface components {
             name: string;
             posting: components["schemas"]["GroupPosting"];
             privacy: components["schemas"]["GroupPrivacy"];
+            /** @description Whether the caller may post in the group now (as `Group.viewer.canPost`). */
+            viewerCanPost: boolean;
             viewerRole: components["schemas"]["GroupRole"] | null;
         };
         /** @description Changes to a group's settings. Fields left out stay as they are. */

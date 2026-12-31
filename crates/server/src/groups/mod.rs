@@ -182,6 +182,8 @@ pub struct GroupSummary {
     /// The caller's role, or `null` when they aren't a member.
     #[schema(required = true)]
     pub viewer_role: Option<GroupRole>,
+    /// Whether the caller may post in the group now (as `Group.viewer.canPost`).
+    pub viewer_can_post: bool,
 }
 
 /// What the caller may do in a group. The server decides; clients use it to offer actions, and
@@ -294,9 +296,11 @@ impl GroupRow {
         })
     }
 
-    fn summary(self) -> Result<GroupSummary, ApiError> {
+    fn summary(self, org_role: OrgRole) -> Result<GroupSummary, ApiError> {
+        let viewer_can_post = policy::post(&self.facts(), &self.actor(org_role)?).is_ok();
         Ok(GroupSummary {
             viewer_role: GroupRole::parse(self.viewer_role)?,
+            viewer_can_post,
             id: self.id,
             name: self.name,
             privacy: self.privacy,
@@ -331,7 +335,7 @@ impl GroupRow {
         let description = self.description.clone();
         let created_at = self.created_at;
         Ok(Group {
-            summary: self.summary()?,
+            summary: self.summary(org_role)?,
             description,
             created_at,
             viewer,
@@ -577,7 +581,7 @@ pub(crate) async fn list(
     Ok(Json(GroupPage {
         items: rows
             .into_iter()
-            .map(GroupRow::summary)
+            .map(|row| row.summary(auth.user.org_role))
             .collect::<Result<_, _>>()?,
         next_cursor: None,
     }))
@@ -633,7 +637,7 @@ async fn discover(auth: &AuthSession, query: &GroupListQuery) -> Result<GroupPag
     Ok(GroupPage {
         items: rows
             .into_iter()
-            .map(GroupRow::summary)
+            .map(|row| row.summary(auth.user.org_role))
             .collect::<Result<_, _>>()?,
         next_cursor,
     })
