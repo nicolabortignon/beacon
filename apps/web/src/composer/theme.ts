@@ -17,7 +17,11 @@ export const composerTheme: EditorThemeClasses & {mention: string} = {
   heading: {
     h1: style({font: 'title-xl', color: 'heading', margin: 0}),
     h2: style({font: 'title-lg', color: 'heading', margin: 0}),
-    h3: style({font: 'title', color: 'heading', margin: 0})
+    h3: style({font: 'title', color: 'heading', margin: 0}),
+    // Lower levels become level 3 as they arrive; until then they look like it.
+    h4: style({font: 'title', color: 'heading', margin: 0}),
+    h5: style({font: 'title', color: 'heading', margin: 0}),
+    h6: style({font: 'title', color: 'heading', margin: 0})
   },
   quote: style({
     margin: 0,

@@ -1,4 +1,5 @@
 import {IDEMPOTENCY_KEY_HEADER} from '@beacon/core';
+import {$getRoot, type LexicalEditor} from 'lexical';
 import {fireEvent, screen, waitFor, within} from '@testing-library/react';
 import {describe, expect, it, vi} from 'vitest';
 import {
@@ -269,6 +270,46 @@ describe('PostComposer', () => {
     await waitFor(() =>
       expect(api.calls(CREATE)[0]?.body).toEqual({
         body: 'typed and data, relative, [handbook](https://handbook.example/)'
+      })
+    );
+  });
+
+  it('applies only the formatting a post can hold', async () => {
+    vi.stubGlobal('ClipboardEvent', class ClipboardEvent extends Event {});
+    vi.stubGlobal('DragEvent', class DragEvent extends Event {});
+    const {api, user, editor} = renderComposer();
+    const box = await editor();
+
+    await user.click(box);
+    await user.keyboard('Big news{Control>}a{/Control}{Control>}u{/Control}');
+    const lexical = (box as unknown as {__lexicalEditor: LexicalEditor}).__lexicalEditor;
+    const underlined = () =>
+      lexical
+        .getEditorState()
+        .read(() => $getRoot().getAllTextNodes().some(node => node.hasFormat('underline')));
+    expect(underlined()).toBe(false);
+
+    await user.keyboard('{Control>}a{/Control}{Backspace}');
+    fireEvent.paste(box, {
+      clipboardData: {
+        types: ['text/html', 'text/plain'],
+        files: [],
+        getData: (type: string) =>
+          type === 'text/html'
+            ? '<h5>Results</h5><p>H<sub>2</sub>O, E=mc<sup>2</sup>, <mark>marked</mark> and ' +
+              '<u>underlined</u></p>'
+            : ''
+      }
+    });
+
+    await waitFor(() => expect(box.textContent).toContain('underlined'));
+    expect(box.querySelector('h4, h5, h6, sub, sup, mark')).toBeNull();
+    expect(box.querySelector('h3')?.textContent).toBe('Results');
+    expect(underlined()).toBe(false);
+    await user.keyboard(sendShortcut);
+    await waitFor(() =>
+      expect(api.calls(CREATE)[0]?.body).toEqual({
+        body: '### Results\n\nH2O, E=mc2, marked and underlined'
       })
     );
   });
