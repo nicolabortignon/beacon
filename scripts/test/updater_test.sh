@@ -201,6 +201,16 @@ cycles 1
 assert_fails "at 600 MiB the build carries on" grep -q "down to 600 MiB" "$OUT"
 rm -f "$FAKE/build-drains-memory"
 
+section "updater: the build container"
+new_nas
+cycles 1
+assert_eq "$((1536 * 1024 * 1024)) 256" "$(cat "$FAKE/builder" 2> /dev/null)" "it gets the memory cap and low CPU shares"
+echo "$((1536 * 1024 * 1024)) 0" > "$FAKE/builder"  # one made before CPU shares were set
+commit two > /dev/null
+cycles 1
+assert_eq "$((1536 * 1024 * 1024)) 256" "$(cat "$FAKE/builder" 2> /dev/null)" "an older one is recreated with them"
+assert_ok "...keeping its cache" grep -q '^buildx rm --keep-state beacon-staging-builder' "$FAKE/calls"
+
 section "updater: what it says when it starts"
 new_nas
 (

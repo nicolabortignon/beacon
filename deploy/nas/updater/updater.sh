@@ -50,6 +50,7 @@ HEADROOM_MB=512
 WATCHDOG_MB="${WATCHDOG_MB:-512}"
 WATCHDOG_INTERVAL="${WATCHDOG_INTERVAL:-5}"
 CANCEL_COOLDOWN="${CANCEL_COOLDOWN:-600}"
+BUILD_CPU_SHARES="${BUILD_CPU_SHARES:-256}"  # Docker's default is 1024
 BUILD_CACHE_LIMIT="${BUILD_CACHE_LIMIT-10gb}"
 IMAGE_REPO="beacon-staging"
 BUILDER="beacon-staging-builder"
@@ -208,12 +209,14 @@ min_available_mb() {
   fi
 }
 
-# The dedicated BuildKit container: memory capped (no swap), one build step at a time. Its cache
-# lives in a Docker volume, kept when the container is recreated for a new limit.
+# The dedicated BuildKit container: memory capped (no swap), low CPU shares (the NAS's other
+# services win when they compete for the CPU), one build step at a time. Its cache lives in a
+# Docker volume, kept when the container is recreated for new settings.
 ensure_builder() {
-  local want have
-  want="$(to_bytes "$BUILD_MEMORY")" || { log "BUILD_MEMORY must look like 1536m or 2g, not '$BUILD_MEMORY'"; return 1; }
-  have="$("${DOCKER_CMD[@]}" inspect --format '{{.HostConfig.Memory}}' "buildx_buildkit_${BUILDER}0" 2>/dev/null || true)"
+  local want have bytes
+  bytes="$(to_bytes "$BUILD_MEMORY")" || { log "BUILD_MEMORY must look like 1536m or 2g, not '$BUILD_MEMORY'"; return 1; }
+  want="$bytes $BUILD_CPU_SHARES"
+  have="$("${DOCKER_CMD[@]}" inspect --format '{{.HostConfig.Memory}} {{.HostConfig.CpuShares}}' "buildx_buildkit_${BUILDER}0" 2>/dev/null || true)"
   if [ "$have" = "$want" ] && "${DOCKER_CMD[@]}" buildx inspect "$BUILDER" > /dev/null 2>&1; then return 0; fi
   if [ -n "$have" ] || "${DOCKER_CMD[@]}" buildx inspect "$BUILDER" > /dev/null 2>&1; then
     "${DOCKER_CMD[@]}" buildx rm --keep-state "$BUILDER" > /dev/null 2>&1 ||
@@ -222,11 +225,12 @@ ensure_builder() {
   printf '[worker.oci]\n  max-parallelism = 1\n' > "$STATE/buildkitd.toml"
   if ! "${DOCKER_CMD[@]}" buildx create --name "$BUILDER" --driver docker-container \
     --driver-opt "memory=$BUILD_MEMORY" --driver-opt "memory-swap=$BUILD_MEMORY" \
+    --driver-opt "cpu-shares=$BUILD_CPU_SHARES" \
     --buildkitd-config "$STATE/buildkitd.toml" --bootstrap > /dev/null 2>&1; then
     log "Couldn't start the build container $BUILDER"
     return 1
   fi
-  log "Build container $BUILDER is ready (memory limit $BUILD_MEMORY, one step at a time)"
+  log "Build container $BUILDER is ready (memory limit $BUILD_MEMORY, CPU shares $BUILD_CPU_SHARES, one step at a time)"
 }
 
 # build <sha> <version> <image>: 0 built, 1 failed, 75 stopped by the watchdog (try later).
