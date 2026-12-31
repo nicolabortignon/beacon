@@ -5,19 +5,24 @@
 #   scripts/release.sh X.Y.Z [--dry-run]
 #
 # Run it on develop. It checks that develop is clean, has everything from origin, contains
-# origin/main, and that X.Y.Z is newer than VERSION and its tag is free. Then it:
+# origin/main, that local main has nothing unpushed, that neither branch is checked out in
+# another worktree, and that X.Y.Z is newer than VERSION and its tag is free. Then it:
 #   1. writes VERSION and syncs it into Cargo.toml, every package.json and apps/mobile/app.json
 #      (see scripts/lib/version.sh), and moves the CHANGELOG.md "Unreleased" entries under
 #      "## [X.Y.Z] - <today>";
 #   2. refreshes Cargo.lock (cargo update -w) and package-lock.json (npm install
 #      --package-lock-only);
-#   3. commits "chore(release): vX.Y.Z" on develop and pushes it;
-#   4. merges develop into main (--no-ff, "Release vX.Y.Z"), adds the annotated tag vX.Y.Z and
-#      pushes main and the tag together; the NAS updater then deploys main;
-#   5. fast-forwards develop to main, so the tag is part of develop too, and pushes develop.
+#   3. commits "chore(release): vX.Y.Z" on develop (the one direct commit to develop that the
+#      Git rules allow);
+#   4. merges develop into main (--no-ff, "Release vX.Y.Z") and adds the annotated tag vX.Y.Z;
+#   5. fast-forwards develop to main, so the tag is part of develop too;
+#   6. pushes develop, main and the tag in one atomic push: all of them or none. The NAS
+#      updater then deploys main.
+# Nothing reaches origin before step 6, so a release that stops early leaves origin as it was.
 #
 # --dry-run runs the checks and shows the version changes as a diff, changing nothing.
-# RELEASE_SKIP_LOCKFILES=1 skips step 2 (used by scripts/test/release_test.sh).
+# RELEASE_SKIP_LOCKFILES=1 skips step 2. Only for trying the script out: a release without
+# refreshed lockfiles fails the image build (cargo build --locked).
 set -euo pipefail
 
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
@@ -78,6 +83,28 @@ if git rev-parse --verify --quiet origin/main > /dev/null; then
 fi
 check "$([ -z "$(git tag --list "$TAG")" ] && [ -z "$(git ls-remote --tags origin "refs/tags/$TAG" 2> /dev/null)" ] && echo 0 || echo 1)" \
   "the tag $TAG is free"
+# git won't switch to a branch that another worktree has checked out, and moving it under that
+# worktree would leave its files out of step.
+worktree_conflicts() {
+  local here line path=""
+  here="$(cd "$(git rev-parse --show-toplevel)" && pwd -P)"
+  git worktree list --porcelain | while IFS= read -r line; do
+    case "$line" in
+      "worktree "*) path="${line#worktree }" ;;
+      "branch refs/heads/main" | "branch refs/heads/develop")
+        if [ "$(cd "$path" 2> /dev/null && pwd -P)" != "$here" ]; then
+          printf '%s is checked out in %s\n' "${line#branch refs/heads/}" "$path"
+        fi
+        ;;
+    esac
+  done
+}
+conflicts="$(worktree_conflicts)"
+check "$([ -z "$conflicts" ] && echo 0 || echo 1)" "main and develop aren't checked out in another worktree"
+if [ -n "$conflicts" ]; then
+  printf '%s\n' "$conflicts" | sed 's/^/      /'
+  echo "      (switch that worktree to another branch, or remove it: git worktree remove <path>)"
+fi
 check "$(status changelog_has_entries CHANGELOG.md)" "CHANGELOG.md has entries under Unreleased"
 check "$(status command -v node)" "node is available (it edits the JSON manifests)"
 
@@ -101,10 +128,11 @@ if [ "$DRY_RUN" = 1 ]; then
   cat <<EOF
 ==> Then (not in a dry run)
     refresh Cargo.lock and package-lock.json
-    git commit -m "chore(release): $TAG" && git push origin develop
+    git commit -m "chore(release): $TAG"            (on develop)
     git switch main && git merge --ff-only origin/main && git merge --no-ff develop -m "Release $TAG"
-    git tag -a $TAG && git push --atomic origin main $TAG
-    git switch develop && git merge --ff-only main && git push origin develop
+    git tag -a $TAG
+    git switch develop && git merge --ff-only main
+    git push --atomic origin develop main $TAG      (all three, or none)
 EOF
   if [ "$FAILED" = 1 ]; then die "Some checks failed: a real run would stop before changing anything."; fi
   exit 0
@@ -117,6 +145,14 @@ fi
 STEP=""
 FILES=()
 synced=""
+START_DEVELOP="$(git rev-parse develop)"
+START_MAIN="$(git rev-parse --verify --quiet main || true)"
+# Puts local develop, main and the tag back where they were before the release.
+undo_local() {
+  printf 'git switch develop && git reset --keep %s' "$START_DEVELOP"
+  if [ -n "$START_MAIN" ]; then printf ' && git branch -f main %s' "$START_MAIN"; else printf ' && git branch -D main'; fi
+  if git rev-parse --verify --quiet "refs/tags/$TAG" > /dev/null; then printf ' && git tag -d %s' "$TAG"; fi
+}
 on_exit() {
   local rc=$?
   [ "$rc" != 0 ] || return 0
@@ -126,19 +162,16 @@ on_exit() {
       # The tree was clean when the release started, so every change here is ours to undo.
       git checkout --quiet HEAD -- . 2> /dev/null || true
       echo "  The files were put back as they were; nothing was committed. Fix the cause and run it again." >&2 ;;
-    "pushing develop")
-      echo "  The release commit is on your local develop. Push it (git push origin develop), then finish by hand:" >&2
-      echo "  git switch main && git merge --no-ff develop -m \"Release $TAG\" && git tag -a $TAG -m \"Beacon $NEW\" && git push --atomic origin main $TAG" >&2 ;;
-    "merging into main" | "tagging")
+    "merging into main" | "tagging" | "updating develop")
       git merge --abort 2> /dev/null || true
       git switch --quiet develop 2> /dev/null || true
-      echo "  develop is pushed with the release commit, but main isn't merged or tagged. Finish by hand:" >&2
-      echo "  git switch main && git merge --no-ff develop -m \"Release $TAG\" && git tag -a $TAG -m \"Beacon $NEW\" && git push --atomic origin main $TAG" >&2 ;;
-    "pushing main and the tag")
-      echo "  main and $TAG exist locally but aren't on origin. Retry: git push --atomic origin main $TAG" >&2
-      echo "  Then: git switch develop && git merge --ff-only main && git push origin develop" >&2 ;;
-    "updating develop")
-      echo "  $TAG is released. Finish with: git switch develop && git merge --ff-only main && git push origin develop" >&2 ;;
+      echo "  Nothing was pushed: origin is as it was. To undo the local steps, then run the release again:" >&2
+      echo "    $(undo_local)" >&2 ;;
+    "pushing")
+      echo "  Nothing reached origin (the push is all or nothing). If the network failed, retry:" >&2
+      echo "    git push --atomic origin develop main $TAG" >&2
+      echo "  If origin refused it (say develop moved meanwhile), undo the local release, pull, and run it again:" >&2
+      echo "    $(undo_local)" >&2 ;;
   esac
 }
 trap on_exit EXIT
@@ -168,9 +201,6 @@ git add -- "${FILES[@]}"
 git commit --quiet -m "chore(release): $TAG"
 say "Committed chore(release): $TAG on develop"
 
-STEP="pushing develop"
-git push --quiet origin develop
-
 STEP="merging into main"
 if git rev-parse --verify --quiet main > /dev/null; then
   git switch --quiet main
@@ -189,13 +219,13 @@ git tag --annotate "$TAG" --file "$notes"
 rm -f "$notes"
 say "Merged develop into main and tagged $TAG"
 
-STEP="pushing main and the tag"
-git push --quiet --atomic origin main "$TAG"
-
 STEP="updating develop"
 git switch --quiet develop
 git merge --quiet --ff-only main
-git push --quiet origin develop
+
+STEP="pushing"
+say "Pushing develop, main and $TAG"
+git push --quiet --atomic origin develop main "$TAG"
 
 STEP=""
-say "Released $TAG: main and the tag are on origin, and develop includes them"
+say "Released $TAG: develop, main and the tag are on origin"
