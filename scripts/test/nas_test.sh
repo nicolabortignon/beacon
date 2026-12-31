@@ -620,6 +620,40 @@ rm -f "$STACK/NEEDS_ATTENTION"
 echo beacon-staging_pgdata > "$STACK/db-volume"  # recorded on the old volume
 if ctl deploy beacon-staging:0.0.1-1111111; then pass; else fail "a stack recorded on the old volume switches too"; show_output; fi
 
+section "PostgreSQL on the volume compose.yaml names"
+# Renaming an external volume in compose.yaml doesn't change postgres's configuration hash, so
+# Compose before 2.32 (the fake, by default) keeps the container on the old volume, and 2.32 and
+# later (compose-checks-volumes) recreate it while Beacon still runs on it.
+new_stack
+image 0.0.1-1111111 "$R1"
+image 0.0.2-2222222 "$R2"
+image 0.0.3-3333333 "$R3"
+ctl deploy beacon-staging:0.0.1-1111111 || { fail "set-up deploy"; show_output; }
+before_switch() {  # PostgreSQL runs on beacon-staging_pgdata, which holds the data
+  echo "com.docker.compose.project=beacon-staging com.docker.compose.volume=pgdata" > "$FAKE/volumes/beacon-staging_pgdata"
+  echo beacon-staging_pgdata > "$FAKE/postgres"
+  echo beacon-staging_pgdata > "$STACK/db-volume"
+  rm -rf "$FAKE/volume-data"
+  : > "$FAKE/events"
+}
+before_switch
+if ctl deploy beacon-staging:0.0.2-2222222; then pass; else fail "with Compose before 2.32, a deploy still moves PostgreSQL to that volume"; show_output; fi
+assert_eq beacon-staging_db "$(cat "$FAKE/postgres")" "...which it then has mounted"
+assert_ok "...recreated once Beacon was stopped" grep -qx "postgres recreated on beacon-staging_db, beacon exited" "$FAKE/events"
+assert_eq "data+$R1" "$(cat "$FAKE/volume-data/beacon-staging_pgdata" 2> /dev/null)" "...leaving the data on the old volume"
+assert_eq "sha256:$R2" "$(running)" "...and the new version runs"
+assert_eq beacon-staging_db "$(cat "$STACK/db-volume")" "...on the volume it records"
+before_switch
+touch "$FAKE/compose-checks-volumes"
+if ctl deploy beacon-staging:0.0.3-3333333; then pass; else fail "with Compose 2.32 or later, a deploy moves it too"; show_output; fi
+assert_ok "...and Beacon is stopped before PostgreSQL is recreated" grep -qx "postgres recreated on beacon-staging_db, beacon exited" "$FAKE/events"
+assert_fails "...never while it runs" grep -q "beacon running" "$FAKE/events"
+before_switch
+assert_eq 0 "$(rc backup)" "a backup before the switch works"
+assert_eq beacon-staging_pgdata "$(cat "$FAKE/postgres")" "...without moving PostgreSQL"
+assert_eq "sha256:$R3" "$(running)" "...or stopping Beacon"
+rm -f "$FAKE/compose-checks-volumes"
+
 section "the database volume and compose down -v"
 new_stack
 image 0.0.1-1111111 "$R1"

@@ -75,6 +75,7 @@ KEEP_IMAGES="${KEEP_IMAGES:-5}"
 REVISION_LABEL="org.opencontainers.image.revision"
 IMAGE_REPO="beacon-staging"
 PGDATA_VOLUME="beacon-staging_db"
+PGDATA_TARGET="/var/lib/postgresql"  # where compose.yaml mounts it in the postgres container
 DB_VOLUME_FILE="$STACK_DIR/db-volume"
 read -r -a DOCKER_CMD <<< "${DOCKER:-docker}"
 
@@ -286,9 +287,24 @@ ensure_volume() {
   docker_ volume create "$PGDATA_VOLUME" > /dev/null
 }
 
-# record_volume: a version of Beacon started on the data in PGDATA_VOLUME (see guard_empty_database).
+# postgres_volume: the volume the postgres container has mounted for its data ("" if there's no
+# container).
+postgres_volume() {
+  local cid
+  cid="$(compose ps --all --quiet postgres 2> /dev/null | head -n 1)"
+  [ -n "$cid" ] || return 0
+  docker_ inspect --format "{{range .Mounts}}{{if eq .Destination \"$PGDATA_TARGET\"}}{{.Name}}{{end}}{{end}}" \
+    "$cid" 2> /dev/null || true
+}
+
+# record_volume: a version of Beacon started on the data in the volume PostgreSQL has mounted (see
+# guard_empty_database), as the container reports it rather than as compose.yaml names it.
 record_volume() {
-  if { printf '%s\n' "$PGDATA_VOLUME" > "$DB_VOLUME_FILE.tmp" && mv -f "$DB_VOLUME_FILE.tmp" "$DB_VOLUME_FILE"; } 2> /dev/null; then
+  local volume
+  volume="$(postgres_volume)"
+  if [ -z "$volume" ]; then
+    log "Warning: couldn't tell which volume PostgreSQL has mounted, so $DB_VOLUME_FILE wasn't updated"
+  elif { printf '%s\n' "$volume" > "$DB_VOLUME_FILE.tmp" && mv -f "$DB_VOLUME_FILE.tmp" "$DB_VOLUME_FILE"; } 2> /dev/null; then
     fix_owner "$DB_VOLUME_FILE"
   else
     log "Warning: couldn't write $DB_VOLUME_FILE"
@@ -382,10 +398,35 @@ refuse_if_attention() {
   [ "$refused" = 0 ] || exit 3
 }
 
+# start_postgres [--no-recreate]: PostgreSQL running and healthy on PGDATA_VOLUME. If its container
+# has another volume mounted (compose.yaml names a new one), Beacon is stopped first and the
+# container recreated on purpose: renaming an external volume doesn't change the service's
+# configuration, so Compose before 2.32 keeps the container on the old volume, and 2.32 and later
+# recreate it while Beacon still runs on it. PG_SWITCHED_FROM then names the volume it left.
+# With --no-recreate (backup), a container on another volume is left as it is.
+PG_SWITCHED_FROM=""
 start_postgres() {
+  local mounted
   ensure_volume || return 1
-  log "Starting PostgreSQL (if needed) and waiting until it's healthy"
-  compose up --detach --wait --wait-timeout 180 postgres
+  mounted="$(postgres_volume)"
+  if [ -n "$mounted" ] && [ "$mounted" != "$PGDATA_VOLUME" ]; then
+    if [ "${1:-}" = --no-recreate ]; then
+      log "PostgreSQL still runs on the volume $mounted (compose.yaml names $PGDATA_VOLUME: the next deploy moves it there)"
+      compose up --detach --wait --wait-timeout 180 --no-recreate postgres
+      return
+    fi
+    log "PostgreSQL runs on the volume $mounted, but compose.yaml names $PGDATA_VOLUME: stopping Beacon, then recreating PostgreSQL on $PGDATA_VOLUME"
+    if beacon_running; then compose stop beacon; fi
+    compose up --detach --wait --wait-timeout 180 --force-recreate postgres || return 1
+    PG_SWITCHED_FROM="$mounted"
+  else
+    log "Starting PostgreSQL (if needed) and waiting until it's healthy"
+    compose up --detach --wait --wait-timeout 180 postgres || return 1
+  fi
+  mounted="$(postgres_volume)"
+  [ "$mounted" = "$PGDATA_VOLUME" ] && return 0
+  err "PostgreSQL has ${mounted:-no volume} mounted for its data, not $PGDATA_VOLUME"
+  return 1
 }
 
 # ---------------------------------------------------------------- database
@@ -797,7 +838,7 @@ cmd_backup() {
   require_stack
   acquire_lock
   ensure_dirs
-  start_postgres
+  start_postgres --no-recreate
   local file tag
   tag="$(env_get BEACON_IMAGE_TAG)"
   file="$(backup_db "${tag:-none}")"
