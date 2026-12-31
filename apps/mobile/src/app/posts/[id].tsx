@@ -7,7 +7,7 @@ import { EmptyState } from '@/components/EmptyState';
 import { ErrorNotice } from '@/components/ErrorNotice';
 import { PostCard, usePostMenu } from '@/components/PostCard';
 import { StackScroll } from '@/components/Screen';
-import type { ApiError } from '@/lib/api';
+import { isProblem, type ApiError } from '@/lib/api';
 import { appEvents, postScreenActionFor } from '@/lib/events';
 import { isUnreadable } from '@/lib/feed';
 import { getPost } from '@/lib/groupsApi';
@@ -93,11 +93,11 @@ export default function PostScreen() {
           <EmptyState icon="compose" title="This post was deleted" description="It’s no longer available." />
         </View>
       ) : state.status === 'error' ? (
-        state.error.kind === 'http' && state.error.status === 404 ? (
+        isProblem(state.error, 'not_found') ? (
           <View style={{ minHeight: 320 }}>
             <EmptyState icon="compose" title="This post isn’t available" description="It may have been deleted, or it’s in a group you can’t see." />
           </View>
-        ) : state.error.kind === 'http' && state.error.status === 403 ? (
+        ) : isProblem(state.error, 'forbidden') ? (
           <View style={{ minHeight: 320 }}>
             <EmptyState icon="lock" title="Only members can read this post" description="It’s in a group whose posts are for members only." />
           </View>

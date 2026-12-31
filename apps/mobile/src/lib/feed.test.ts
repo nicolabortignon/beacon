@@ -123,6 +123,20 @@ describe('paging', () => {
     expect(paged).toMatchObject({ loaded: false, status: 'error', items: [] });
   });
 
+  it('keeps the posts when a 403 or 404 doesn’t come from Beacon (a proxy, firewall or maintenance page)', () => {
+    for (const status of [403, 404]) {
+      const failed = run(
+        [
+          { type: 'start', request: 'refresh', requestId: 2 },
+          { type: 'failed', requestId: 2, error: { kind: 'http', status, code: null, title: null, detail: null, fieldErrors: [], retryAfterSeconds: null } },
+        ],
+        homeLoaded(),
+      );
+      expect(failed).toMatchObject({ loaded: true, status: 'error' });
+      expect(failed.items).toHaveLength(5);
+    }
+  });
+
   it('shows pinned posts in their own section on group feeds only, never twice', () => {
     const state = run(
       [

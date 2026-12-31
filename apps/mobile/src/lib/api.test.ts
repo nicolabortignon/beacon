@@ -1,5 +1,5 @@
 import { describe, expect, it, vi } from 'vitest';
-import { apiUrl, createApiClient, endsSession, parseRetryAfter, type ApiError, type ApiFetch, type ApiRequestInit } from './api';
+import { apiUrl, createApiClient, endsSession, isProblem, parseRetryAfter, type ApiError, type ApiFetch, type ApiRequestInit } from './api';
 
 interface FakeAnswer {
   status: number;
@@ -271,5 +271,24 @@ describe('endsSession', () => {
     expect(endsSession(http(401, 'invalid_credentials'))).toBe(false);
     expect(endsSession(http(403, 'forbidden'))).toBe(false);
     expect(endsSession({ kind: 'network' })).toBe(false);
+  });
+});
+
+describe('isProblem', () => {
+  const http = (status: number, code: Extract<ApiError, { kind: 'http' }>['code']): ApiError => ({
+    kind: 'http',
+    status,
+    code,
+    title: null,
+    detail: null,
+    fieldErrors: [],
+    retryAfterSeconds: null,
+  });
+
+  it('tells Beacon’s own answers from the same status sent by a proxy', () => {
+    expect(isProblem(http(404, 'not_found'), 'not_found')).toBe(true);
+    expect(isProblem(http(404, null), 'not_found')).toBe(false);
+    expect(isProblem(http(403, 'forbidden'), 'not_found')).toBe(false);
+    expect(isProblem({ kind: 'network' }, 'not_found')).toBe(false);
   });
 });

@@ -4,7 +4,7 @@
 // changes (new, edited, pinned, deleted posts). Pure, so it can be unit-tested in Node.
 
 import type { Post } from '@beacon/core';
-import type { ApiError } from './api';
+import { isProblem, type ApiError } from './api';
 
 /** How often a feed on screen checks for new posts until realtime arrives (0.0.5). */
 export const FEED_CHECK_INTERVAL_MS = 60_000;
@@ -229,9 +229,13 @@ export function missingPinned(page: FeedPageData): (post: Post) => boolean {
   return (post) => !listed.has(post.id);
 }
 
-/** The answer when a feed can no longer be read: forbidden (a closed group), or not found (secret). */
+/**
+ * Beacon's answer when a feed can no longer be read: `forbidden` (a closed group) or `not_found`
+ * (secret). The same statuses from anything else (a proxy, a maintenance page) are treated like any
+ * other failure, which keeps the feed.
+ */
 export function isUnreadable(error: ApiError): boolean {
-  return error.kind === 'http' && (error.status === 403 || error.status === 404);
+  return isProblem(error, 'forbidden') || isProblem(error, 'not_found');
 }
 
 /** How many posts "New posts" would add: those in the held page that aren't listed yet. */

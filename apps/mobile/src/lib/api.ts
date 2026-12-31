@@ -196,6 +196,14 @@ export function endsSession(error: ApiError): boolean {
   return error.kind === 'http' && error.status === 401 && (error.code === 'unauthorized' || error.code === null);
 }
 
+/**
+ * True when Beacon itself gave this answer: its problem body carries the code. A proxy, firewall or
+ * maintenance page can send the same status without it, and that says nothing about the request.
+ */
+export function isProblem(error: ApiError, code: ApiErrorCode): boolean {
+  return error.kind === 'http' && error.code === code;
+}
+
 /** `https://host` + `/api/v1` + path + query string. */
 export function apiUrl(baseUrl: string, path: string, query?: RequestOptions<unknown>['query']): string {
   const params = Object.entries(query ?? {}).flatMap(([key, value]) =>

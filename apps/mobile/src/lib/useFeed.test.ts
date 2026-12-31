@@ -245,6 +245,15 @@ describe('useFeed', () => {
     expect(feed().state).toMatchObject({ loaded: false, status: 'error', error: { status: 403 } });
   });
 
+  it('leaves the feed alone when a check is answered 403 by something other than Beacon', async () => {
+    const { server, feed } = renderFeed({ scope: { kind: 'group', groupId: 'g-1' }, markSeen: undefined });
+    await server.last.answer(page([post(5), post(4)]));
+    await refocus();
+    await server.last.answer({ ok: false, error: { kind: 'http', status: 403, code: null, title: null, detail: null, fieldErrors: [], retryAfterSeconds: null } });
+    expect(server.requests).toHaveLength(2);
+    expect(ids(feed().state.items)).toEqual([5, 4]);
+  });
+
   it('starts a group’s feed again when the person leaves the group', async () => {
     const { server, feed } = renderFeed({ scope: { kind: 'group', groupId: 'g-1' }, pinnedSection: true, markSeen: undefined });
     await server.last.answer(page([post(5), post(4)]));

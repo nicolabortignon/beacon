@@ -11,7 +11,7 @@ import { FeedRowView, NewPostsOverlay, feedEmpty, feedFooter, feedRefreshing } f
 import { GroupAvatar } from '@/components/GroupAvatar';
 import { Icon } from '@/components/Icon';
 import { usePostMenu } from '@/components/PostCard';
-import type { ApiError, ApiResult } from '@/lib/api';
+import { isProblem, type ApiError, type ApiResult } from '@/lib/api';
 import { SEARCH_DEBOUNCE_MS, normalizeQuery } from '@/lib/directory';
 import { appEvents } from '@/lib/events';
 import type { FeedRow } from '@/lib/feed';
@@ -76,7 +76,8 @@ const membersReducer = createListReducer<GroupMember>((member) => member.user.id
 
 const announce = (message: string) => AccessibilityInfo.announceForAccessibilityWithOptions(message, { queue: true });
 
-const isNotFound = (error: ApiError) => error.kind === 'http' && error.status === 404;
+/** Beacon's own "not found": the group is gone, or secret to the person. A proxy's 404 isn't. */
+const isNotFound = (error: ApiError) => isProblem(error, 'not_found');
 
 function showFailure(title: string, error: ApiError) {
   const dialog = failureDialog(title, error);
@@ -543,7 +544,7 @@ export default function GroupScreen() {
         description: group.viewer.canPost ? 'Start the conversation: write the first post.' : 'Posts in this group will appear here.',
       },
       renderError: (error) =>
-        error.kind === 'http' && error.status === 403 ? (
+        isProblem(error, 'forbidden') ? (
           <View style={{ minHeight: 240 }}>
             <EmptyState
               icon="lock"
