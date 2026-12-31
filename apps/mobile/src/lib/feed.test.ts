@@ -193,6 +193,24 @@ describe('the "New since you last looked" divider', () => {
     ]);
   });
 
+  it('never goes right under the person’s own new post', () => {
+    const posted = run([
+      { type: 'start', request: 'initial', requestId: 1 },
+      { type: 'page', requestId: 1, page: { items: [post(10), post(9)], nextCursor: null, seenPostId: pid(10) } },
+      { type: 'post-created', post: post(12) },
+    ]);
+    expect(feedRows(posted).map((row) => row.key)).toEqual([`post:${pid(12)}`, `post:${pid(10)}`, `post:${pid(9)}`]);
+  });
+
+  it('still goes above the first seen post when others posted before the person did', () => {
+    const posted = run([
+      { type: 'start', request: 'initial', requestId: 1 },
+      { type: 'page', requestId: 1, page: { items: [post(11), post(10), post(9)], nextCursor: null, seenPostId: pid(10) } },
+      { type: 'post-created', post: post(12) },
+    ]);
+    expect(feedRows(posted).map((row) => row.key)).toEqual([`post:${pid(12)}`, `post:${pid(11)}`, 'divider:new', `post:${pid(10)}`, `post:${pid(9)}`]);
+  });
+
   it('lists pinned posts before the others in group feeds', () => {
     const rows = feedRows(groupLoaded());
     expect(rows[0]).toMatchObject({ kind: 'post', section: 'pinned', key: `pinned:${pid(3)}` });

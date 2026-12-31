@@ -302,10 +302,23 @@ export type FeedRow =
   | { readonly kind: 'post'; readonly key: string; readonly post: Post; readonly section: 'pinned' | 'latest' }
   | { readonly kind: 'divider'; readonly key: 'divider:new' };
 
+/**
+ * The divider's place among the posts. The person's own new posts at the top (newer than anything
+ * the server has listed) are left out, so it never sits right under what they just wrote.
+ */
+function dividerIndex(state: FeedState): number | null {
+  const newest = state.newestFetchedId;
+  if (newest === null) return null;
+  const firstFetched = state.items.findIndex((post) => !isNewer(post.id, newest));
+  if (firstFetched === -1) return null;
+  const index = unreadDividerIndex(state.items.slice(firstFetched), state.seenPostId);
+  return index === null ? null : firstFetched + index;
+}
+
 /** The rows a feed list shows: pinned posts first (group feeds), then the rest with the divider. */
 export function feedRows(state: FeedState): FeedRow[] {
   const rows: FeedRow[] = state.pinned.map((post) => ({ kind: 'post', key: `pinned:${post.id}`, post, section: 'pinned' }));
-  const divider = unreadDividerIndex(state.items, state.seenPostId);
+  const divider = dividerIndex(state);
   state.items.forEach((post, index) => {
     if (index === divider) rows.push({ kind: 'divider', key: 'divider:new' });
     rows.push({ kind: 'post', key: `post:${post.id}`, post, section: 'latest' });
