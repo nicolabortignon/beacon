@@ -143,7 +143,7 @@ The plan doesn't spell these out. The fixtures pin each one.
 
 **Nesting**
 - Strong, emphasis and strikethrough nest at most 64 levels deep. Formatting opened deeper adds no structure: its content joins the level above and merges with the text there, so a `#` at its start is no longer at the start of a text node. CommonMark sets no limit, and markdown-it has none for these. Both implementations apply this one, which keeps the tree, and every walk over it, shallow.
-- markdown-it's `commonmark` preset stops nesting blocks at 20 levels and drops what's deeper. No real post nests that deep. The Rust extractor has no such limit.
+- Blocks nest at most 20 levels deep, counting each block quote, each list and each list item. markdown-it's `commonmark` preset drops what's inside the deepest level: the content of a block quote nested 20 deep, or of an item in a list nested 10 deep. The Rust extractor skips the same content, so the server never stores mentions or hashtags that clients don't show. No real post nests that deep.
 
 ## How the Rust extractor follows markdown-it
 
@@ -161,7 +161,6 @@ Both engines follow CommonMark, but pulldown-cmark and markdown-it differ on a f
   - `~~` that pulldown-cmark's laxer rules let open or close where markdown-it's flanking rules don't (`a~~.`);
   - single tildes, which pulldown-cmark pairs as subscript. The extractor shows them as tildes again, but emphasis can't pair across them.
 - **Brackets around a bare URL that contains link syntax or an escaped bracket**, such as `[a https://x.test/[b](c) d](e)`. markdown-it decides which brackets are link text before it looks for URLs, so the two can disagree on which brackets form a link.
-- **Nesting** deeper than markdown-it's limit, described above.
 - **Input that needs more rounds than the crate allows.** Examples are hundreds of HTML-block lines that each expose the next, or hundreds of URLs that contain backticks or brackets or end in `\`. Later URLs wait for a new round after such a URL, because making it plain text changes how the text after it parses.
 - **U+0001**, which Rust drops from the text. Posts have no use for it.
 

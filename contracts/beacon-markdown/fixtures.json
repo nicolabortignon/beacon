@@ -1001,6 +1001,434 @@
     "plainText": "a\n\n  b"
   },
   {
+    "name": "blocks nested 20 deep are dropped",
+    "input": "> > > > > > > > > > > > > > > > > > > #a\n\n> > > > > > > > > > > > > > > > > > > > #b @[Ana](user:0190a1b2-c3d4-7e5f-8a9b-0c1d2e3f4a5b)",
+    "ast": [
+      {
+        "type": "quote",
+        "children": [
+          {
+            "type": "quote",
+            "children": [
+              {
+                "type": "quote",
+                "children": [
+                  {
+                    "type": "quote",
+                    "children": [
+                      {
+                        "type": "quote",
+                        "children": [
+                          {
+                            "type": "quote",
+                            "children": [
+                              {
+                                "type": "quote",
+                                "children": [
+                                  {
+                                    "type": "quote",
+                                    "children": [
+                                      {
+                                        "type": "quote",
+                                        "children": [
+                                          {
+                                            "type": "quote",
+                                            "children": [
+                                              {
+                                                "type": "quote",
+                                                "children": [
+                                                  {
+                                                    "type": "quote",
+                                                    "children": [
+                                                      {
+                                                        "type": "quote",
+                                                        "children": [
+                                                          {
+                                                            "type": "quote",
+                                                            "children": [
+                                                              {
+                                                                "type": "quote",
+                                                                "children": [
+                                                                  {
+                                                                    "type": "quote",
+                                                                    "children": [
+                                                                      {
+                                                                        "type": "quote",
+                                                                        "children": [
+                                                                          {
+                                                                            "type": "quote",
+                                                                            "children": [
+                                                                              {
+                                                                                "type": "quote",
+                                                                                "children": [
+                                                                                  {
+                                                                                    "type": "paragraph",
+                                                                                    "children": [
+                                                                                      {
+                                                                                        "type": "hashtag",
+                                                                                        "tag": "a",
+                                                                                        "text": "a"
+                                                                                      }
+                                                                                    ]
+                                                                                  }
+                                                                                ]
+                                                                              }
+                                                                            ]
+                                                                          }
+                                                                        ]
+                                                                      }
+                                                                    ]
+                                                                  }
+                                                                ]
+                                                              }
+                                                            ]
+                                                          }
+                                                        ]
+                                                      }
+                                                    ]
+                                                  }
+                                                ]
+                                              }
+                                            ]
+                                          }
+                                        ]
+                                      }
+                                    ]
+                                  }
+                                ]
+                              }
+                            ]
+                          }
+                        ]
+                      }
+                    ]
+                  }
+                ]
+              }
+            ]
+          }
+        ]
+      },
+      {
+        "type": "quote",
+        "children": [
+          {
+            "type": "quote",
+            "children": [
+              {
+                "type": "quote",
+                "children": [
+                  {
+                    "type": "quote",
+                    "children": [
+                      {
+                        "type": "quote",
+                        "children": [
+                          {
+                            "type": "quote",
+                            "children": [
+                              {
+                                "type": "quote",
+                                "children": [
+                                  {
+                                    "type": "quote",
+                                    "children": [
+                                      {
+                                        "type": "quote",
+                                        "children": [
+                                          {
+                                            "type": "quote",
+                                            "children": [
+                                              {
+                                                "type": "quote",
+                                                "children": [
+                                                  {
+                                                    "type": "quote",
+                                                    "children": [
+                                                      {
+                                                        "type": "quote",
+                                                        "children": [
+                                                          {
+                                                            "type": "quote",
+                                                            "children": [
+                                                              {
+                                                                "type": "quote",
+                                                                "children": [
+                                                                  {
+                                                                    "type": "quote",
+                                                                    "children": [
+                                                                      {
+                                                                        "type": "quote",
+                                                                        "children": [
+                                                                          {
+                                                                            "type": "quote",
+                                                                            "children": [
+                                                                              {
+                                                                                "type": "quote",
+                                                                                "children": [
+                                                                                  {
+                                                                                    "type": "quote",
+                                                                                    "children": []
+                                                                                  }
+                                                                                ]
+                                                                              }
+                                                                            ]
+                                                                          }
+                                                                        ]
+                                                                      }
+                                                                    ]
+                                                                  }
+                                                                ]
+                                                              }
+                                                            ]
+                                                          }
+                                                        ]
+                                                      }
+                                                    ]
+                                                  }
+                                                ]
+                                              }
+                                            ]
+                                          }
+                                        ]
+                                      }
+                                    ]
+                                  }
+                                ]
+                              }
+                            ]
+                          }
+                        ]
+                      }
+                    ]
+                  }
+                ]
+              }
+            ]
+          }
+        ]
+      }
+    ],
+    "mentions": [],
+    "hashtags": [
+      "a"
+    ],
+    "plainText": "#a"
+  },
+  {
+    "name": "lists and list items count towards the nesting limit",
+    "input": "> > > > > > > > > > > > > > > > > > - #c\n\n> > > > > > > > > > > > > > > > > - #d",
+    "ast": [
+      {
+        "type": "quote",
+        "children": [
+          {
+            "type": "quote",
+            "children": [
+              {
+                "type": "quote",
+                "children": [
+                  {
+                    "type": "quote",
+                    "children": [
+                      {
+                        "type": "quote",
+                        "children": [
+                          {
+                            "type": "quote",
+                            "children": [
+                              {
+                                "type": "quote",
+                                "children": [
+                                  {
+                                    "type": "quote",
+                                    "children": [
+                                      {
+                                        "type": "quote",
+                                        "children": [
+                                          {
+                                            "type": "quote",
+                                            "children": [
+                                              {
+                                                "type": "quote",
+                                                "children": [
+                                                  {
+                                                    "type": "quote",
+                                                    "children": [
+                                                      {
+                                                        "type": "quote",
+                                                        "children": [
+                                                          {
+                                                            "type": "quote",
+                                                            "children": [
+                                                              {
+                                                                "type": "quote",
+                                                                "children": [
+                                                                  {
+                                                                    "type": "quote",
+                                                                    "children": [
+                                                                      {
+                                                                        "type": "quote",
+                                                                        "children": [
+                                                                          {
+                                                                            "type": "quote",
+                                                                            "children": [
+                                                                              {
+                                                                                "type": "list",
+                                                                                "ordered": false,
+                                                                                "start": null,
+                                                                                "items": [
+                                                                                  []
+                                                                                ]
+                                                                              }
+                                                                            ]
+                                                                          }
+                                                                        ]
+                                                                      }
+                                                                    ]
+                                                                  }
+                                                                ]
+                                                              }
+                                                            ]
+                                                          }
+                                                        ]
+                                                      }
+                                                    ]
+                                                  }
+                                                ]
+                                              }
+                                            ]
+                                          }
+                                        ]
+                                      }
+                                    ]
+                                  }
+                                ]
+                              }
+                            ]
+                          }
+                        ]
+                      }
+                    ]
+                  }
+                ]
+              }
+            ]
+          }
+        ]
+      },
+      {
+        "type": "quote",
+        "children": [
+          {
+            "type": "quote",
+            "children": [
+              {
+                "type": "quote",
+                "children": [
+                  {
+                    "type": "quote",
+                    "children": [
+                      {
+                        "type": "quote",
+                        "children": [
+                          {
+                            "type": "quote",
+                            "children": [
+                              {
+                                "type": "quote",
+                                "children": [
+                                  {
+                                    "type": "quote",
+                                    "children": [
+                                      {
+                                        "type": "quote",
+                                        "children": [
+                                          {
+                                            "type": "quote",
+                                            "children": [
+                                              {
+                                                "type": "quote",
+                                                "children": [
+                                                  {
+                                                    "type": "quote",
+                                                    "children": [
+                                                      {
+                                                        "type": "quote",
+                                                        "children": [
+                                                          {
+                                                            "type": "quote",
+                                                            "children": [
+                                                              {
+                                                                "type": "quote",
+                                                                "children": [
+                                                                  {
+                                                                    "type": "quote",
+                                                                    "children": [
+                                                                      {
+                                                                        "type": "quote",
+                                                                        "children": [
+                                                                          {
+                                                                            "type": "list",
+                                                                            "ordered": false,
+                                                                            "start": null,
+                                                                            "items": [
+                                                                              [
+                                                                                {
+                                                                                  "type": "paragraph",
+                                                                                  "children": [
+                                                                                    {
+                                                                                      "type": "hashtag",
+                                                                                      "tag": "d",
+                                                                                      "text": "d"
+                                                                                    }
+                                                                                  ]
+                                                                                }
+                                                                              ]
+                                                                            ]
+                                                                          }
+                                                                        ]
+                                                                      }
+                                                                    ]
+                                                                  }
+                                                                ]
+                                                              }
+                                                            ]
+                                                          }
+                                                        ]
+                                                      }
+                                                    ]
+                                                  }
+                                                ]
+                                              }
+                                            ]
+                                          }
+                                        ]
+                                      }
+                                    ]
+                                  }
+                                ]
+                              }
+                            ]
+                          }
+                        ]
+                      }
+                    ]
+                  }
+                ]
+              }
+            ]
+          }
+        ]
+      }
+    ],
+    "mentions": [],
+    "hashtags": [
+      "d"
+    ],
+    "plainText": "#d"
+  },
+  {
     "name": "code span strips one space on each side",
     "input": "`` a ` b `` and ` c `",
     "ast": [

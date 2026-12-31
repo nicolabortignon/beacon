@@ -19,6 +19,10 @@ use crate::prepare::{MARKER, Prepared, normalise, options, prepare};
 /// `@beacon/core` applies the same one.
 const MAX_GROUP_DEPTH: usize = 64;
 
+/// markdown-it's `commonmark` preset stops at this many nested block quotes, lists and list items:
+/// what's inside the deepest ones is dropped, so clients never show it.
+const MAX_BLOCK_DEPTH: usize = 20;
+
 /// Mentions, hashtags and plain text of a post body, as `extract` returns them.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct Extracted {
@@ -298,6 +302,8 @@ struct Extractor<'a> {
     image: Option<Image>,
     code: Option<String>,
     in_html_block: bool,
+    /// Block quotes, lists and list items open around the current event.
+    depth: usize,
     parts: Vec<String>,
     mentions: Vec<Uuid>,
     seen_mentions: HashSet<Uuid>,
@@ -316,6 +322,7 @@ impl<'a> Extractor<'a> {
             image: None,
             code: None,
             in_html_block: false,
+            depth: 0,
             parts: Vec::new(),
             mentions: Vec::new(),
             seen_mentions: HashSet::new(),
@@ -329,6 +336,24 @@ impl<'a> Extractor<'a> {
     }
 
     fn event(&mut self, event: Event<'_>, range: Range<usize>) {
+        // Content nested MAX_BLOCK_DEPTH deep is skipped; the containers around it still end the
+        // blocks before and after them.
+        match event {
+            Event::Start(Tag::BlockQuote(_) | Tag::List(_) | Tag::Item) => {
+                self.depth += 1;
+                if self.depth > MAX_BLOCK_DEPTH {
+                    return;
+                }
+            }
+            Event::End(TagEnd::BlockQuote(_) | TagEnd::List(_) | TagEnd::Item) => {
+                self.depth = self.depth.saturating_sub(1);
+                if self.depth >= MAX_BLOCK_DEPTH {
+                    return;
+                }
+            }
+            _ if self.depth >= MAX_BLOCK_DEPTH => return,
+            _ => {}
+        }
         if self.image.is_some() {
             self.image_event(event, range);
             return;
