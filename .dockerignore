@@ -1,0 +1,49 @@
+# Build context for deploy/Dockerfile (`docker buildx build -f deploy/Dockerfile .`).
+# Keep it small and free of secrets. Each stage copies only what it needs.
+
+# Version control, editors and local tooling
+.git
+.github
+.claude
+.secrets
+.vscode
+.idea
+**/.DS_Store
+**/*.swp
+**/*.log
+
+# Secrets and environment files
+**/.env
+**/.env.*
+**/*.p8
+**/*.p12
+**/*.jks
+**/*.keystore
+**/*.mobileprovision
+**/google-services.json
+**/GoogleService-Info.plist
+
+# Dependencies and build output: rebuilt inside the image
+**/target
+**/node_modules
+**/dist
+**/coverage
+**/*.tsbuildinfo
+**/.vite
+**/playwright-report
+**/test-results
+apps/web/public/fonts
+
+# Not part of the image
+docs
+deploy
+scripts
+*.md
+
+# Mobile app: only its package.json, which keeps `npm ci` in sync with the lockfile
+apps/mobile/**
+!apps/mobile/package.json
+
+# Fonts: Geist Mono (in git) plus, when present locally, the Switzer web fonts
+fonts/Switzer_Complete/**
+!fonts/Switzer_Complete/Fonts/WEB/fonts/*.woff2

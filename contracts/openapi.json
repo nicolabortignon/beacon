@@ -1,0 +1,152 @@
+{
+  "openapi": "3.1.0",
+  "info": {
+    "title": "Beacon API",
+    "description": "HTTP API of Beacon, the self-hosted company communications platform.\n\nVersion 1 lives under `/api/v1`; the operational endpoints `/api/health` and `/api/ready` are unversioned. Errors use RFC 9457 problem details (`application/problem+json`).",
+    "version": "1"
+  },
+  "paths": {
+    "/api/health": {
+      "get": {
+        "tags": [
+          "system"
+        ],
+        "summary": "Liveness and build identity",
+        "description": "Answers without touching the database, so it works as a liveness probe. Clients also use it\nto recognise a Beacon server and show its version.",
+        "operationId": "getHealth",
+        "responses": {
+          "200": {
+            "description": "The server is running.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Health"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/ready": {
+      "get": {
+        "tags": [
+          "system"
+        ],
+        "summary": "Readiness",
+        "description": "Ready once the database is connected, migrated and answering queries.",
+        "operationId": "getReadiness",
+        "responses": {
+          "200": {
+            "description": "Ready to serve requests.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Ready"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "Not ready yet.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/NotReady"
+                }
+              }
+            }
+          }
+        }
+      }
+    }
+  },
+  "components": {
+    "schemas": {
+      "Health": {
+        "type": "object",
+        "description": "The server is up.",
+        "required": [
+          "status",
+          "name",
+          "version",
+          "commit",
+          "startedAt"
+        ],
+        "properties": {
+          "commit": {
+            "type": "string",
+            "description": "Git commit the server was built from, or `dev` for local builds.",
+            "example": "548b888"
+          },
+          "name": {
+            "type": "string",
+            "description": "Always `Beacon`.",
+            "example": "Beacon"
+          },
+          "startedAt": {
+            "type": "string",
+            "format": "date-time",
+            "description": "When the server process started.",
+            "example": "2026-12-30T20:15:00Z"
+          },
+          "status": {
+            "type": "string",
+            "enum": [
+              "ok"
+            ]
+          },
+          "version": {
+            "type": "string",
+            "description": "Server version (SemVer).",
+            "example": "0.0.1"
+          }
+        }
+      },
+      "NotReady": {
+        "type": "object",
+        "description": "The server is running but can't serve requests yet.",
+        "required": [
+          "status",
+          "reason"
+        ],
+        "properties": {
+          "reason": {
+            "type": "string",
+            "description": "What isn't ready: `database` while it's unreachable or being migrated.",
+            "enum": [
+              "database"
+            ]
+          },
+          "status": {
+            "type": "string",
+            "enum": [
+              "unavailable"
+            ]
+          }
+        }
+      },
+      "Ready": {
+        "type": "object",
+        "description": "The server can serve requests.",
+        "required": [
+          "status"
+        ],
+        "properties": {
+          "status": {
+            "type": "string",
+            "enum": [
+              "ready"
+            ]
+          }
+        }
+      }
+    }
+  },
+  "tags": [
+    {
+      "name": "system",
+      "description": "Liveness, readiness and build identity."
+    }
+  ]
+}

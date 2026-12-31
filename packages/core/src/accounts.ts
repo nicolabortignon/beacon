@@ -1,0 +1,174 @@
+/**
+ * Beacon accounts API (v0.0.2): request and response shapes shared by the web and mobile apps.
+ *
+ * Mirrors the contract in docs/plans/2026-12-30-v0.0.2-accounts.md. When the server's OpenAPI
+ * contract lands, these are checked against (or replaced by) the generated types in @beacon/api.
+ * All timestamps are RFC 3339 strings; all IDs are UUIDv7 strings.
+ */
+
+export type ClientKind = 'web' | 'mobile';
+export type OrgRole = 'owner' | 'admin' | 'member';
+export type InviteRole = Exclude<OrgRole, 'owner'>;
+export type UserStatus = 'active' | 'deactivated';
+
+export interface UserSummary {
+  id: string;
+  displayName: string;
+  jobTitle: string | null;
+  department: string | null;
+}
+
+export interface User {
+  id: string;
+  email: string;
+  displayName: string;
+  jobTitle: string | null;
+  department: string | null;
+  location: string | null;
+  pronouns: string | null;
+  bio: string | null;
+  timeZone: string | null;
+  orgRole: OrgRole;
+  status: UserStatus;
+  createdAt: string;
+}
+
+/** `GET /users/{id}` adds the reporting line. */
+export interface UserProfile extends User {
+  manager: UserSummary | null;
+  reports: UserSummary[];
+}
+
+export interface Session {
+  id: string;
+  client: ClientKind;
+  userAgent: string | null;
+  ip: string | null;
+  createdAt: string;
+  lastSeenAt: string;
+  expiresAt: string;
+  /** True for the session making the request. */
+  current: boolean;
+}
+
+export interface Invite {
+  id: string;
+  email: string;
+  orgRole: InviteRole;
+  invitedBy: UserSummary;
+  createdAt: string;
+  expiresAt: string;
+}
+
+export interface Page<T> {
+  items: T[];
+  nextCursor: string | null;
+}
+
+/** `GET /setup` */
+export interface SetupStatus {
+  needsSetup: boolean;
+  orgName: string | null;
+}
+
+/** `POST /setup` */
+export interface SetupRequest {
+  setupToken: string;
+  orgName: string;
+  owner: { email: string; displayName: string; password: string };
+  client: ClientKind;
+}
+
+/** `POST /auth/login` */
+export interface LoginRequest {
+  email: string;
+  password: string;
+  client: ClientKind;
+}
+
+/**
+ * Returned by setup, login and invite acceptance. `token` is present only for mobile clients;
+ * web clients receive an HttpOnly `beacon_session` cookie instead.
+ */
+export interface AuthResponse {
+  user: User;
+  token?: string;
+}
+
+/** `GET /auth/session` */
+export interface SessionResponse {
+  user: User;
+  session: Session;
+}
+
+/** `GET /me/sessions` */
+export interface SessionList {
+  items: Session[];
+}
+
+/** `POST /me/sessions/revoke-others` */
+export interface RevokeOthersResponse {
+  revoked: number;
+}
+
+/** `PATCH /users/me` */
+export type ProfileUpdate = Partial<
+  Pick<User, 'displayName' | 'jobTitle' | 'department' | 'location' | 'pronouns' | 'bio' | 'timeZone'>
+>;
+
+/** `POST /invites` */
+export interface CreateInviteRequest {
+  email: string;
+  orgRole?: InviteRole;
+}
+
+export interface CreateInviteResponse {
+  invite: Invite;
+  inviteUrl: string;
+}
+
+/** `GET /invites` */
+export interface InviteList {
+  items: Invite[];
+}
+
+/** `GET /invites/{token}/preview` */
+export interface InvitePreview {
+  orgName: string;
+  email: string;
+}
+
+/** `POST /invites/{token}/accept` */
+export interface AcceptInviteRequest {
+  displayName: string;
+  password: string;
+  client: ClientKind;
+}
+
+export type ApiErrorCode =
+  | 'unauthorized'
+  | 'invalid_credentials'
+  | 'setup_required'
+  | 'setup_completed'
+  | 'invalid_setup_token'
+  | 'invite_invalid'
+  | 'invite_expired'
+  | 'weak_password'
+  | 'email_taken'
+  | 'forbidden'
+  | 'not_found'
+  | 'rate_limited'
+  | 'validation_failed';
+
+/** RFC 9457 problem details with Beacon's `code` extension. */
+export interface ApiProblem {
+  type: string;
+  title: string;
+  status: number;
+  detail?: string;
+  code?: ApiErrorCode;
+  errors?: { field: string; message: string }[];
+}
+
+/** Header that every cookie-authenticated unsafe request must send (CSRF guard). */
+export const CLIENT_HEADER = 'X-Beacon-Client';

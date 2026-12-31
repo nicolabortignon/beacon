@@ -33,7 +33,7 @@ Self-hosted company communications: groups, feeds, announcements, chat and a peo
 source scripts/dev/env.sh                          # Node 26 LTS + Rust on PATH
 npm install                                        # JavaScript workspaces
 docker compose -f deploy/compose.dev.yaml up -d    # Postgres for development
-cargo test                                         # server tests
+DATABASE_URL=postgres://beacon:beacon@localhost:5432/beacon cargo test   # server tests, incl. database tests
 npm run dev:web                                    # web app on http://localhost:5173
 ```
 

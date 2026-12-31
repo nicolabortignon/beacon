@@ -1,0 +1,31 @@
+/*
+ * Beacon's global type rules. Everything else is styled by S2 components and the style macro.
+ *
+ * - Switzer is the text face (14px and up), set through S2's own --s2-font-family-sans hook.
+ * - Geist Mono is for small text: metadata, helper text, values and code. That text stays at 12px
+ *   on every device; it doesn't grow with S2's touch (large) scale.
+ * - Nothing is ever set below 11px.
+ *
+ * S2's CSS lives in cascade layers, so these unlayered rules take precedence over it.
+ */
+
+:root {
+  --s2-font-family-sans: "Switzer", ui-sans-serif, system-ui, sans-serif;
+  --beacon-font-mono: "Geist Mono", ui-monospace, monospace;
+}
+
+/* Field help text and error messages, which React Aria marks with these slots. */
+[slot="description"],
+[slot="errorMessage"] {
+  font-family: var(--beacon-font-mono);
+  font-size: 12px;
+  line-height: 16px;
+}
+
+code,
+kbd,
+pre {
+  font-family: var(--beacon-font-mono);
+  font-size: 12px;
+  line-height: 1.5;
+}
