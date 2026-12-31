@@ -125,6 +125,33 @@ describe('admin: manage people', () => {
     expect(await screen.findByRole('heading', {name: 'No pending invites'})).toBeDefined();
   });
 
+  it('offers to revoke an admin’s invite only to owners, as the server allows', async () => {
+    const adminInvite: Invite = {
+      ...pendingInvite,
+      id: '0190a5d2-0000-7000-a000-000000000002',
+      email: 'ada@northwind.example',
+      orgRole: 'admin'
+    };
+    const routes = {'GET /api/v1/invites': () => json({items: [pendingInvite, adminInvite]})};
+    const revokeButtons = async () => {
+      const table = await screen.findByRole('grid', {name: 'Pending invites'});
+      await within(table).findByRole('row', {name: /ada@northwind.example/});
+      return within(table)
+        .queryAllByRole('button', {name: /^Revoke invite for/})
+        .map(button => button.getAttribute('aria-label'));
+    };
+
+    const {unmount} = renderAdmin(admin, routes);
+    expect(await revokeButtons()).toEqual(['Revoke invite for sam@northwind.example']);
+    unmount();
+
+    renderAdmin(owner, routes);
+    expect(await revokeButtons()).toEqual([
+      'Revoke invite for sam@northwind.example',
+      'Revoke invite for ada@northwind.example'
+    ]);
+  });
+
   it('copes without clipboard access by selecting the link', async () => {
     const {user} = renderAdmin(owner);
     await invite(user, 'sam.okafor@northwind.example');

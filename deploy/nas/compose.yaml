@@ -1,0 +1,117 @@
+# Beacon staging stack on the NAS, in /volume1/docker/beacon-staging (see docs/ops/nas.md).
+#
+# scripts/deploy-nas.sh copies this file to the NAS: edit it in the repository, not on the NAS.
+# Run it through beaconctl, which supplies the right paths and Docker command:
+#   ./beaconctl status | deploy <image> | rollback | backup | logs [service]
+#   ./beaconctl compose --profile updater up -d --build updater   # start the auto-updater
+#
+# Settings come from .env next to this file (created on the first deploy, mode 600):
+#   BEACON_STACK_DIR     absolute path of this directory on the NAS. Bind mounts use it, so they
+#                        also resolve when Compose runs inside the updater container (which sees
+#                        this directory at /stack).
+#   BEACON_HOST_PORT     port for the web app and API (8100 or the next free one)
+#   POSTGRES_PASSWORD    database password
+#   BEACON_IMAGE_TAG     running image tag, BEACON_PREVIOUS_TAG the one before (set by beaconctl)
+#   REPO_SSH_URL         repository the updater watches (git@github.com:<owner>/<repo>.git)
+#   BEACON_PUBLIC_URL    optional: the address people use when it isn't http://<nas>:<port>
+#
+# Images: beacon-staging:<version>-<sha7>, plus beacon-staging:current and :previous.
+
+# A fixed project name, so the stack is the same whether Compose runs here or in the updater.
+name: beacon-staging
+
+x-logging: &logging
+  driver: json-file
+  options:
+    max-size: 10m
+    max-file: "5"
+
+services:
+  postgres:
+    image: postgres:19-trixie
+    # `always` (not `unless-stopped`) brings the stack back after NAS firmware updates and
+    # reboots, even if a container happened to be stopped at that moment.
+    restart: always
+    environment:
+      POSTGRES_USER: beacon
+      POSTGRES_DB: beacon
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?missing in .env}
+    volumes:
+      # PostgreSQL 18+ keeps its data in /var/lib/postgresql/<major>/docker: mount the parent.
+      # A Docker volume, not a folder in the share: UGOS's shared-folder permissions stop the
+      # database's own user (uid 999) from using a bind-mounted folder, so it never starts.
+      - pgdata:/var/lib/postgresql
+    healthcheck:
+      test: ["CMD", "pg_isready", "-h", "127.0.0.1", "-U", "beacon", "-d", "beacon"]
+      interval: 5s
+      timeout: 3s
+      retries: 12
+      start_period: 30s
+    shm_size: 256mb
+    stop_grace_period: 60s
+    logging: *logging
+
+  beacon:
+    # Images are built on the Mac (scripts/deploy-nas.sh) or by the updater, never pulled.
+    image: beacon-staging:${BEACON_IMAGE_TAG:-none}
+    pull_policy: never
+    restart: always
+    init: true
+    depends_on:
+      postgres:
+        condition: service_healthy
+    environment:
+      BEACON_DATABASE_URL: postgres://beacon:${POSTGRES_PASSWORD:?missing in .env}@postgres:5432/beacon
+      BEACON_LOG: ${BEACON_LOG:-info}
+      BEACON_PUBLIC_URL: ${BEACON_PUBLIC_URL:-}
+    ports:
+      - "${BEACON_HOST_PORT:?missing in .env}:8080"
+    read_only: true
+    tmpfs:
+      - /tmp
+    cap_drop:
+      - ALL
+    security_opt:
+      - no-new-privileges:true
+    stop_grace_period: 30s
+    logging: *logging
+
+  # Polls the repository's main branch and builds and deploys each new commit. Optional: it
+  # needs a GitHub deploy key in updater/deploy_key, so it only starts with --profile updater.
+  # Builds are frugal, because the NAS's other services need its memory: two cargo jobs, no
+  # LTO, one build step at a time in a builder capped at BUILD_MEMORY, and no build starts
+  # while the NAS has less than MIN_AVAILABLE_MB of memory available.
+  updater:
+    profiles: ["updater"]
+    build:
+      context: ./updater
+    image: beacon-staging-updater:local
+    restart: always
+    init: true
+    # Host networking lets beaconctl reach the published port on 127.0.0.1 from inside the
+    # updater, exactly as it does when run directly on the NAS. The updater listens on nothing.
+    network_mode: host
+    environment:
+      REPO_SSH_URL: ${REPO_SSH_URL:-}
+      BRANCH: ${UPDATER_BRANCH:-main}
+      INTERVAL: ${UPDATER_INTERVAL:-60}
+      CARGO_BUILD_JOBS: ${UPDATER_CARGO_JOBS:-2}
+      CARGO_LTO: ${UPDATER_CARGO_LTO:-off}
+      BUILD_MEMORY: ${UPDATER_BUILD_MEMORY:-1536m}
+      MIN_AVAILABLE_MB: ${UPDATER_MIN_AVAILABLE_MB:-1536}
+      # Where buildx remembers the dedicated builder (survives updater restarts).
+      BUILDX_CONFIG: /stack/updater/buildx
+      DOCKER: docker
+    volumes:
+      # Docker socket access is root-equivalent on the NAS: the updater runs only our scripts.
+      - /var/run/docker.sock:/var/run/docker.sock
+      - ${BEACON_STACK_DIR:?missing in .env}:/stack
+    security_opt:
+      - no-new-privileges:true
+    # Lets a deploy in progress finish when the updater is stopped.
+    stop_grace_period: 5m
+    logging: *logging
+
+volumes:
+  # beacon-staging_pgdata. Back it up with `beaconctl backup` (SQL dumps in backups/).
+  pgdata:

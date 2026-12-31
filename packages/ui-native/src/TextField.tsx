@@ -24,6 +24,7 @@ export function TextField({
   style,
   onFocus,
   onBlur,
+  multiline = false,
   ref,
   ...props
 }: TextFieldProps) {
@@ -48,6 +49,10 @@ export function TextField({
   else if (invalid) borderColor = focused ? colors.negativeBorderFocus : colors.negativeBorder;
   else if (focused) borderColor = colors.borderStrong;
 
+  const textStyle = theme.textStyle('ui');
+  // Multiline fields (a bio) start four lines tall and keep the ramp's line height.
+  const lines = textStyle.lineHeight ?? textStyle.fontSize ?? 17;
+
   return (
     <View style={[{ gap: spacing[85], alignSelf: 'stretch' }, style]}>
       {/* The input carries the label and helper text for screen readers (once each), so the
@@ -64,6 +69,7 @@ export function TextField({
         placeholderTextColor={colors.detailText}
         selectionColor={colors.accentContent}
         keyboardAppearance={theme.colorScheme}
+        multiline={multiline}
         onFocus={(event) => {
           setFocused(true);
           onFocus?.(event);
@@ -73,13 +79,14 @@ export function TextField({
           onBlur?.(event);
         }}
         style={[
-          theme.textStyle('ui'),
+          textStyle,
           {
             // Line height on a single-line TextInput misplaces the text on iOS; height does the job.
-            lineHeight: undefined,
-            minHeight: theme.minTouchTarget,
+            lineHeight: multiline ? textStyle.lineHeight : undefined,
+            minHeight: multiline ? lines * 4 + spacing[200] * 2 : theme.minTouchTarget,
+            textAlignVertical: multiline ? 'top' : 'center',
             paddingHorizontal: spacing[300],
-            paddingVertical: spacing[100],
+            paddingVertical: multiline ? spacing[200] : spacing[100],
             borderWidth: theme.borderWidth[200],
             borderRadius: theme.cornerRadius.medium,
             borderCurve: 'continuous',

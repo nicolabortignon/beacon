@@ -5,6 +5,8 @@ use std::net::{IpAddr, Ipv4Addr, SocketAddr};
 use std::path::PathBuf;
 use std::str::FromStr;
 
+use axum::http::Uri;
+
 /// Listen address used when `BEACON_BIND` is unset.
 pub const DEFAULT_BIND: SocketAddr = SocketAddr::new(IpAddr::V4(Ipv4Addr::UNSPECIFIED), 8080);
 /// Web app directory used when `BEACON_WEB_DIR` is unset (its location in the container image).
@@ -30,6 +32,175 @@ pub struct Config {
     pub log_format: LogFormat,
     /// Git commit the server was built from (`BEACON_GIT_SHA`).
     pub git_sha: String,
+    /// Where people reach Beacon (`BEACON_PUBLIC_URL`), such as `https://beacon.example.com`:
+    /// the base of invite links, the expected `Origin` of browser requests, and whether session
+    /// cookies are `Secure`. Without it, each request's own origin is used.
+    pub public_url: Option<PublicUrl>,
+    /// Reverse proxies whose `X-Forwarded-For` and `X-Forwarded-Proto` headers are believed
+    /// (`BEACON_TRUSTED_PROXIES`): a comma-separated list of addresses or CIDR ranges, such as
+    /// `172.18.0.2` or `10.0.0.0/8, ::1`. Empty by default: the headers are then ignored and the
+    /// connecting address is the client's, because anyone can send them.
+    ///
+    /// - Published straight from Docker (as on the NAS), connections keep the client's real
+    ///   address: leave it empty.
+    /// - Behind a reverse proxy such as Caddy, set the proxy's address. Otherwise every client
+    ///   appears to come from the proxy and shares its rate limits.
+    pub trusted_proxies: TrustedProxies,
+}
+
+/// Reverse proxies allowed to report the client's address and scheme. See
+/// [`Config::trusted_proxies`].
+#[derive(Clone, Default, PartialEq, Eq)]
+pub struct TrustedProxies(Vec<IpNet>);
+
+impl TrustedProxies {
+    /// Whether `ip` is one of the trusted proxies.
+    pub fn contains(&self, ip: IpAddr) -> bool {
+        self.0.iter().any(|net| net.contains(ip))
+    }
+
+    pub fn is_empty(&self) -> bool {
+        self.0.is_empty()
+    }
+}
+
+impl FromStr for TrustedProxies {
+    type Err = ConfigError;
+
+    /// `10.0.0.0/8, 192.168.1.10, ::1`: addresses and CIDR ranges, separated by commas.
+    fn from_str(value: &str) -> Result<Self, Self::Err> {
+        value
+            .split(',')
+            .map(str::trim)
+            .filter(|entry| !entry.is_empty())
+            .map(|entry| {
+                entry
+                    .parse()
+                    .map_err(|()| ConfigError::InvalidTrustedProxy(entry.to_owned()))
+            })
+            .collect::<Result<_, _>>()
+            .map(Self)
+    }
+}
+
+impl fmt::Debug for TrustedProxies {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_list().entries(&self.0).finish()
+    }
+}
+
+/// An IP network: an address and a prefix length, such as `10.0.0.0/8`. A bare address is a
+/// network of one.
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub struct IpNet {
+    network: IpAddr,
+    prefix: u8,
+}
+
+impl IpNet {
+    pub fn contains(&self, ip: IpAddr) -> bool {
+        match (self.network, ip.to_canonical()) {
+            (IpAddr::V4(network), IpAddr::V4(ip)) => {
+                u32::from(ip) & v4_mask(self.prefix) == u32::from(network)
+            }
+            (IpAddr::V6(network), IpAddr::V6(ip)) => {
+                u128::from(ip) & v6_mask(self.prefix) == u128::from(network)
+            }
+            _ => false,
+        }
+    }
+}
+
+/// The netmask of an IPv4 prefix length (at most 32).
+fn v4_mask(prefix: u8) -> u32 {
+    u32::MAX.checked_shl(32 - u32::from(prefix)).unwrap_or(0)
+}
+
+/// The netmask of an IPv6 prefix length (at most 128).
+fn v6_mask(prefix: u8) -> u128 {
+    u128::MAX.checked_shl(128 - u32::from(prefix)).unwrap_or(0)
+}
+
+impl FromStr for IpNet {
+    type Err = ();
+
+    fn from_str(value: &str) -> Result<Self, ()> {
+        let (address, prefix) = match value.split_once('/') {
+            Some((address, prefix)) => (address, Some(prefix)),
+            None => (value, None),
+        };
+        let address = address.parse::<IpAddr>().map_err(|_| ())?.to_canonical();
+        let max = if address.is_ipv4() { 32 } else { 128 };
+        let prefix = match prefix {
+            Some(prefix) => prefix.parse::<u8>().map_err(|_| ())?,
+            None => max,
+        };
+        if prefix > max {
+            return Err(());
+        }
+        // Keep only the network bits, so `10.1.2.3/8` means `10.0.0.0/8`.
+        let network = match address {
+            IpAddr::V4(ip) => IpAddr::V4((u32::from(ip) & v4_mask(prefix)).into()),
+            IpAddr::V6(ip) => IpAddr::V6((u128::from(ip) & v6_mask(prefix)).into()),
+        };
+        Ok(Self { network, prefix })
+    }
+}
+
+impl fmt::Debug for IpNet {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        write!(f, "{}/{}", self.network, self.prefix)
+    }
+}
+
+/// The origin people reach Beacon at, normalised: lowercase, without a default port or a
+/// trailing slash.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct PublicUrl {
+    origin: String,
+    https: bool,
+}
+
+impl PublicUrl {
+    /// `https://beacon.example.com`, or with a port: `http://nas.local:8091`.
+    pub fn origin(&self) -> &str {
+        &self.origin
+    }
+
+    pub fn is_https(&self) -> bool {
+        self.https
+    }
+}
+
+impl FromStr for PublicUrl {
+    type Err = ConfigError;
+
+    fn from_str(value: &str) -> Result<Self, Self::Err> {
+        let invalid = || ConfigError::InvalidPublicUrl(value.to_owned());
+        let uri: Uri = value.parse().map_err(|_| invalid())?;
+        let https = match uri.scheme_str().map(str::to_ascii_lowercase).as_deref() {
+            Some("https") => true,
+            Some("http") => false,
+            _ => return Err(invalid()),
+        };
+        let authority = uri.authority().ok_or_else(invalid)?;
+        let path_is_root = matches!(uri.path(), "" | "/");
+        if !path_is_root || uri.query().is_some() || authority.as_str().contains('@') {
+            return Err(invalid());
+        }
+        let host = authority.host().to_ascii_lowercase();
+        if host.is_empty() {
+            return Err(invalid());
+        }
+        let default_port = if https { 443 } else { 80 };
+        let origin = match authority.port_u16() {
+            Some(port) if port != default_port => {
+                format!("{}://{host}:{port}", if https { "https" } else { "http" })
+            }
+            _ => format!("{}://{host}", if https { "https" } else { "http" }),
+        };
+        Ok(Self { origin, https })
+    }
 }
 
 /// Log output format.
@@ -49,6 +220,16 @@ pub enum ConfigError {
     InvalidBind(String),
     #[error("BEACON_LOG_FORMAT must be \"json\" or \"pretty\" (got {0:?})")]
     InvalidLogFormat(String),
+    #[error(
+        "BEACON_PUBLIC_URL must be an http or https origin without a path, such as \
+         https://beacon.example.com (got {0:?})"
+    )]
+    InvalidPublicUrl(String),
+    #[error(
+        "BEACON_TRUSTED_PROXIES must list IP addresses or CIDR ranges separated by commas, such \
+         as 172.18.0.2 or 10.0.0.0/8 (got {0:?})"
+    )]
+    InvalidTrustedProxy(String),
 }
 
 impl Config {
@@ -74,6 +255,13 @@ impl Config {
             Some(value) => value.parse()?,
             None => LogFormat::default(),
         };
+        let public_url = var("BEACON_PUBLIC_URL")
+            .map(|value| value.parse())
+            .transpose()?;
+        let trusted_proxies = var("BEACON_TRUSTED_PROXIES")
+            .map(|value| value.parse())
+            .transpose()?
+            .unwrap_or_default();
 
         Ok(Self {
             bind,
@@ -82,6 +270,8 @@ impl Config {
             log_filter: var("BEACON_LOG").unwrap_or_else(|| DEFAULT_LOG_FILTER.to_owned()),
             log_format,
             git_sha: var("BEACON_GIT_SHA").unwrap_or_else(|| DEFAULT_GIT_SHA.to_owned()),
+            public_url,
+            trusted_proxies,
         })
     }
 }
@@ -113,6 +303,11 @@ impl fmt::Debug for Config {
             .field("log_filter", &self.log_filter)
             .field("log_format", &self.log_format)
             .field("git_sha", &self.git_sha)
+            .field(
+                "public_url",
+                &self.public_url.as_ref().map(PublicUrl::origin),
+            )
+            .field("trusted_proxies", &self.trusted_proxies)
             .finish()
     }
 }
@@ -138,6 +333,8 @@ mod tests {
         assert_eq!(config.log_filter, "info");
         assert_eq!(config.log_format, LogFormat::Json);
         assert_eq!(config.git_sha, "dev");
+        assert_eq!(config.public_url, None);
+        assert!(config.trusted_proxies.is_empty());
     }
 
     #[test]
@@ -152,6 +349,8 @@ mod tests {
             ("BEACON_LOG", "debug,sqlx=warn"),
             ("BEACON_LOG_FORMAT", "pretty"),
             ("BEACON_GIT_SHA", "548b888"),
+            ("BEACON_PUBLIC_URL", "https://beacon.example.com"),
+            ("BEACON_TRUSTED_PROXIES", "172.18.0.2"),
         ])
         .unwrap();
 
@@ -164,6 +363,8 @@ mod tests {
                 log_filter: "debug,sqlx=warn".to_owned(),
                 log_format: LogFormat::Pretty,
                 git_sha: "548b888".to_owned(),
+                public_url: Some("https://beacon.example.com".parse().unwrap()),
+                trusted_proxies: "172.18.0.2".parse().unwrap(),
             }
         );
     }
@@ -198,6 +399,113 @@ mod tests {
             config_from(&[("BEACON_LOG_FORMAT", "xml")]),
             Err(ConfigError::InvalidLogFormat("xml".to_owned()))
         );
+        assert_eq!(
+            config_from(&[("BEACON_PUBLIC_URL", "beacon.example.com")]),
+            Err(ConfigError::InvalidPublicUrl(
+                "beacon.example.com".to_owned()
+            ))
+        );
+    }
+
+    #[test]
+    fn trusted_proxies_are_addresses_and_ranges() {
+        let proxies: TrustedProxies = "10.0.0.0/8, 192.168.1.10,::1, fd00::/8,".parse().unwrap();
+
+        for inside in [
+            "10.200.3.4",
+            "192.168.1.10",
+            "::1",
+            "fd12:3456::1",
+            "::ffff:10.0.0.1",
+        ] {
+            assert!(proxies.contains(inside.parse().unwrap()), "{inside}");
+        }
+        for outside in ["11.0.0.1", "192.168.1.11", "::2", "fe80::1", "203.0.113.9"] {
+            assert!(!proxies.contains(outside.parse().unwrap()), "{outside}");
+        }
+        assert_eq!(
+            format!("{proxies:?}"),
+            "[10.0.0.0/8, 192.168.1.10/32, ::1/128, fd00::/8]"
+        );
+    }
+
+    #[test]
+    fn host_bits_in_a_range_are_ignored() {
+        let proxies: TrustedProxies = "10.1.2.3/8, 0.0.0.0/0".parse().unwrap();
+
+        assert_eq!(format!("{proxies:?}"), "[10.0.0.0/8, 0.0.0.0/0]");
+        assert!(
+            proxies.contains("203.0.113.9".parse().unwrap()),
+            "/0 is everything"
+        );
+    }
+
+    #[test]
+    fn unusable_trusted_proxies_are_rejected() {
+        for value in [
+            "nope",
+            "10.0.0.0/33",
+            "::1/129",
+            "10.0.0.0/x",
+            "10.0.0.0/8, 300.1.1.1",
+        ] {
+            let error = config_from(&[("BEACON_TRUSTED_PROXIES", value)]).unwrap_err();
+            assert!(
+                matches!(error, ConfigError::InvalidTrustedProxy(_)),
+                "{value}: {error}"
+            );
+        }
+    }
+
+    #[test]
+    fn public_urls_are_normalised_origins() {
+        let origin = |value: &str| {
+            value
+                .parse::<PublicUrl>()
+                .map(|url| url.origin().to_owned())
+        };
+
+        assert_eq!(
+            origin("https://Beacon.Example.com/").as_deref(),
+            Ok("https://beacon.example.com")
+        );
+        assert_eq!(
+            origin("https://beacon.example.com:443").as_deref(),
+            Ok("https://beacon.example.com")
+        );
+        assert_eq!(
+            origin("http://nas.local:8091").as_deref(),
+            Ok("http://nas.local:8091")
+        );
+        assert_eq!(
+            origin("http://[::1]:8080").as_deref(),
+            Ok("http://[::1]:8080")
+        );
+        assert!(
+            "https://beacon.example.com"
+                .parse::<PublicUrl>()
+                .unwrap()
+                .is_https()
+        );
+        assert!(!"http://nas.local".parse::<PublicUrl>().unwrap().is_https());
+    }
+
+    #[test]
+    fn public_urls_must_be_bare_web_origins() {
+        for value in [
+            "beacon.example.com",
+            "ftp://beacon.example.com",
+            "https://beacon.example.com/beacon",
+            "https://beacon.example.com/?x=1",
+            "https://user:pass@beacon.example.com",
+            "/relative",
+        ] {
+            assert_eq!(
+                value.parse::<PublicUrl>(),
+                Err(ConfigError::InvalidPublicUrl(value.to_owned())),
+                "{value}"
+            );
+        }
     }
 
     #[test]

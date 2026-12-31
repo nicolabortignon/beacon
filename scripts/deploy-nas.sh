@@ -1,0 +1,282 @@
+#!/usr/bin/env bash
+#
+# Build Beacon on this Mac and deploy it to the staging NAS.
+#
+#   scripts/deploy-nas.sh [--dry-run] [--allow-dirty]
+#
+# 1. Builds beacon-staging:<version>-<sha7> for linux/amd64 (cross-compiled, no emulation).
+# 2. Streams the image to the NAS: docker save | gzip | ssh ... docker load.
+# 3. Installs the stack files in /volume1/docker/beacon-staging: compose.yaml, beaconctl, the
+#    updater and, when present here, the local-only Switzer fonts. The first run also creates
+#    .env with a random database password and the first free port from 8100.
+# 4. Runs `beaconctl deploy` on the NAS: backup, swap, health check, automatic rollback. The
+#    deploy keeps running on the NAS if this script or the connection is interrupted.
+#
+# Options:
+#   --dry-run      print the plan; build nothing and don't connect to the NAS
+#   --allow-dirty  deploy uncommitted changes (tag and commit get a "-dirty" suffix)
+#
+# Settings: ~/.config/beacon/nas.env, written by scripts/nas/bootstrap.sh (NAS_HOST, NAS_USER,
+# NAS_KEY, NAS_DOCKER; optional NAS_PORT=22, NAS_STACK_DIR=/volume1/docker/beacon-staging,
+# NAS_PLATFORM=linux/amd64).
+# BEACON_NAS_ENV points to another settings file.
+set -euo pipefail
+
+usage() { sed -n '3,/^set -euo/{/^set -euo/d;s/^# \{0,1\}//;p;}' "$0"; }
+say() { printf '==> %s\n' "$*"; }
+ok() { printf '  ✓ %s\n' "$*"; }
+err() { printf '✗ %s\n' "$*" >&2; }
+die() { err "$*"; exit 1; }
+
+DRY_RUN=0
+ALLOW_DIRTY=0
+for arg in "$@"; do
+  case "$arg" in
+    --dry-run) DRY_RUN=1 ;;
+    --allow-dirty) ALLOW_DIRTY=1 ;;
+    -h | --help) usage; exit 0 ;;
+    *) err "Unknown option: $arg"; usage >&2; exit 64 ;;
+  esac
+done
+
+ROOT="$(cd "$(dirname "$0")/.." && pwd)"
+cd "$ROOT"
+
+# ---------------------------------------------------------------- what to deploy
+
+VERSION="$(tr -d '[:space:]' < VERSION)"
+[[ "$VERSION" =~ ^[0-9]+\.[0-9]+\.[0-9]+([.-][0-9A-Za-z.-]+)?$ ]] || die "VERSION doesn't hold a version: '$VERSION'"
+SHA="$(git rev-parse HEAD)"
+SHA7="${SHA:0:7}"
+BRANCH="$(git rev-parse --abbrev-ref HEAD)"
+DIRTY=0
+[ -z "$(git status --porcelain)" ] || DIRTY=1
+if [ "$DIRTY" = 1 ] && [ "$ALLOW_DIRTY" = 1 ]; then
+  GIT_SHA="$SHA-dirty"
+  TAG="$VERSION-$SHA7-dirty-$(date -u +%Y%m%d%H%M%S)"
+else
+  GIT_SHA="$SHA"
+  TAG="$VERSION-$SHA7"
+fi
+IMAGE="beacon-staging:$TAG"
+
+say "Beacon $VERSION from $BRANCH at $SHA7 -> $IMAGE"
+if [ "$DIRTY" = 1 ] && [ "$ALLOW_DIRTY" = 0 ]; then
+  git status --short | head -n 10 | sed 's/^/    /' >&2
+  if [ "$DRY_RUN" = 0 ]; then die "The working tree has uncommitted changes. Commit them, or pass --allow-dirty."; fi
+  err "The working tree has uncommitted changes: a real run needs --allow-dirty."
+fi
+
+# ---------------------------------------------------------------- NAS settings
+
+NAS_ENV="${BEACON_NAS_ENV:-$HOME/.config/beacon/nas.env}"
+if [ ! -f "$NAS_ENV" ]; then
+  err "No NAS settings at $NAS_ENV."
+  err "Run scripts/nas/bootstrap.sh once, in a terminal, to set up SSH and Docker access to the NAS."
+  exit 1
+fi
+# shellcheck disable=SC1090
+. "$NAS_ENV"
+for var in NAS_HOST NAS_USER NAS_KEY; do
+  [ -n "${!var:-}" ] || die "$var is missing from $NAS_ENV (re-run scripts/nas/bootstrap.sh)"
+done
+NAS_DOCKER="${NAS_DOCKER:-docker}"
+NAS_PORT="${NAS_PORT:-22}"
+PLATFORM="${NAS_PLATFORM:-linux/amd64}"
+STACK="${NAS_STACK_DIR:-/volume1/docker/beacon-staging}"
+[[ "$STACK" =~ ^/[A-Za-z0-9._/-]+$ ]] || die "NAS_STACK_DIR must be an absolute path without spaces: $STACK"
+[[ "$NAS_DOCKER" =~ ^(sudo\ -n\ )?[A-Za-z0-9/._-]*docker$ ]] || die "NAS_DOCKER should be 'docker' or 'sudo -n docker', not '$NAS_DOCKER'"
+[[ "$NAS_PORT" =~ ^[0-9]+$ ]] || die "NAS_PORT must be a number: $NAS_PORT"
+
+FONTS=()
+for f in fonts/Switzer_Complete/Fonts/WEB/fonts/*.woff2; do
+  if [ -f "$f" ]; then FONTS+=("$f"); fi
+done
+
+BUILD=(docker buildx build --platform "$PLATFORM" --provenance=false --sbom=false --load
+  --build-arg "VERSION=$VERSION" --build-arg "GIT_SHA=$GIT_SHA" --build-arg BUILD_SOURCE=mac
+  --tag "$IMAGE" --file deploy/Dockerfile .)
+
+if [ "$DRY_RUN" = 1 ]; then
+  cat <<EOF
+==> Plan (dry run: nothing is built, nothing on the NAS changes)
+    NAS      $NAS_USER@$NAS_HOST:$NAS_PORT, stack $STACK, Docker via '$NAS_DOCKER'
+    1. Build    ${BUILD[*]}
+    2. Upload   docker save $IMAGE | gzip | ssh $NAS_USER@$NAS_HOST '$NAS_DOCKER load'
+    3. Stack    create $STACK/{backups,fonts,src,updater,logs}
+                install compose.yaml, beaconctl, updater/{Dockerfile,updater.sh,.dockerignore}
+                and ${#FONTS[@]} Switzer font file(s) into fonts/
+    4. Config   only if $STACK/.env doesn't exist yet: create it with a random hex
+                POSTGRES_PASSWORD and the first free port from 8100
+    5. Deploy   beaconctl deploy $IMAGE (backup, start, health and readiness check,
+                automatic rollback with database restore)
+    6. Updater  rebuild and restart it, if it's running
+    7. Open     http://$NAS_HOST:<port from .env>
+EOF
+  exit 0
+fi
+
+# ---------------------------------------------------------------- SSH (one shared connection)
+
+command -v docker > /dev/null 2>&1 || die "docker isn't on PATH (run: source scripts/dev/env.sh)"
+docker buildx version > /dev/null 2>&1 || die "docker buildx isn't available (is Docker Desktop running?)"
+[ -f "$NAS_KEY" ] || die "SSH key $NAS_KEY not found (re-run scripts/nas/bootstrap.sh)"
+
+CTL_DIR="$(mktemp -d /tmp/beacon-ssh.XXXXXX)"
+STAGE=""
+# LogLevel=ERROR: the NAS's OpenSSH lacks post-quantum key exchange, and newer ssh clients warn
+# about that on every connection.
+SSH_OPTS=(-i "$NAS_KEY" -p "$NAS_PORT" -o IdentitiesOnly=yes -o BatchMode=yes -o LogLevel=ERROR -o ConnectTimeout=10
+  -o ServerAliveInterval=15 -o ServerAliveCountMax=4 -o StrictHostKeyChecking=accept-new
+  -o ControlMaster=auto -o "ControlPath=$CTL_DIR/%C" -o ControlPersist=120)
+nas() { ssh "${SSH_OPTS[@]}" "$NAS_USER@$NAS_HOST" "$@"; }
+cleanup() {
+  ssh "${SSH_OPTS[@]}" -O exit "$NAS_USER@$NAS_HOST" > /dev/null 2>&1 || true
+  rm -rf "$CTL_DIR"
+  if [ -n "$STAGE" ]; then rm -rf "$STAGE"; fi
+}
+trap cleanup EXIT
+
+say "Checking the NAS ($NAS_USER@$NAS_HOST)"
+nas true || die "Can't log in to $NAS_USER@$NAS_HOST over SSH (is SSH enabled? re-run scripts/nas/bootstrap.sh)"
+CHECK="$(nas "for t in bash flock gzip tar tail; do command -v \$t > /dev/null 2>&1 || echo missing:\$t; done
+  command -v curl > /dev/null 2>&1 || command -v wget > /dev/null 2>&1 || echo missing:curl
+  $NAS_DOCKER version --format 'arch:{{.Server.Arch}}' 2> /dev/null || echo docker:unusable
+  $NAS_DOCKER compose version --short > /dev/null 2>&1 || echo compose:missing")"
+case "$CHECK" in *missing:*) die "Missing on the NAS: $(printf '%s\n' "$CHECK" | sed -n 's/^missing://p' | tr '\n' ' ')" ;; esac
+case "$CHECK" in *docker:unusable*) die "Docker doesn't work on the NAS with '$NAS_DOCKER' (re-run scripts/nas/bootstrap.sh)" ;; esac
+case "$CHECK" in *compose:missing*) die "Docker Compose isn't available on the NAS ('$NAS_DOCKER compose')" ;; esac
+NAS_ARCH="$(printf '%s\n' "$CHECK" | sed -n 's/^arch://p')"
+[ "linux/$NAS_ARCH" = "$PLATFORM" ] || die "The NAS runs $NAS_ARCH but the build targets $PLATFORM (set NAS_PLATFORM)"
+ok "SSH, Docker ($NAS_ARCH) and the tools beaconctl needs are there"
+
+# ---------------------------------------------------------------- build and upload
+
+say "Building $IMAGE for $PLATFORM"
+start="$(date +%s)"
+"${BUILD[@]}"
+revision="$(docker image inspect --format '{{ index .Config.Labels "org.opencontainers.image.revision" }}' "$IMAGE")"
+arch="$(docker image inspect --format '{{.Architecture}}' "$IMAGE")"
+[ "$revision" = "$GIT_SHA" ] || die "$IMAGE has revision '$revision', expected $GIT_SHA"
+[ "linux/$arch" = "$PLATFORM" ] || die "$IMAGE is $arch, expected $PLATFORM"
+ok "Built in $(($(date +%s) - start))s"
+
+say "Uploading $IMAGE to the NAS"
+start="$(date +%s)"
+docker save "$IMAGE" | gzip -1 | nas "$NAS_DOCKER load" | sed 's/^/    /'
+ok "Uploaded in $(($(date +%s) - start))s"
+
+# ---------------------------------------------------------------- stack files
+
+say "Installing the stack files in $STACK"
+nas "mkdir -p '$STACK/backups' '$STACK/fonts' '$STACK/src' '$STACK/updater' '$STACK/logs'" ||
+  die "Couldn't create $STACK on the NAS (is $(dirname "$STACK") writable by $NAS_USER?)"
+STAGE="$(mktemp -d /tmp/beacon-stack.XXXXXX)"
+mkdir -p "$STAGE/updater" "$STAGE/fonts"
+install -m 0644 deploy/nas/compose.yaml "$STAGE/compose.yaml"
+install -m 0755 deploy/nas/beaconctl "$STAGE/beaconctl"
+install -m 0644 deploy/nas/updater/Dockerfile "$STAGE/updater/Dockerfile"
+install -m 0644 deploy/nas/updater/.dockerignore "$STAGE/updater/.dockerignore"
+install -m 0755 deploy/nas/updater/updater.sh "$STAGE/updater/updater.sh"
+MEMBERS=(compose.yaml beaconctl updater/Dockerfile updater/.dockerignore updater/updater.sh)
+for f in ${FONTS[@]+"${FONTS[@]}"}; do
+  install -m 0644 "$f" "$STAGE/fonts/$(basename "$f")"
+  MEMBERS+=("fonts/$(basename "$f")")
+done
+# Listing files (not directories) leaves the directories' owners and modes alone. The deploy
+# lock keeps the files from changing under a deploy the updater may be running.
+(cd "$STAGE" && COPYFILE_DISABLE=1 tar --no-xattrs --no-mac-metadata -czf - "${MEMBERS[@]}") |
+  nas "flock -w 900 '$STACK/deploy.lock' tar -xzf - -C '$STACK' --no-same-owner"
+ok "compose.yaml, beaconctl, updater files and ${#FONTS[@]} Switzer font file(s)"
+
+random_hex() {
+  if command -v openssl > /dev/null 2>&1; then openssl rand -hex "$1"
+  else od -An -N"$1" -tx1 /dev/urandom | tr -d ' \n'; fi
+}
+
+repo_ssh_url() {
+  local url
+  url="$(git remote get-url origin 2>/dev/null || true)"
+  case "$url" in
+    https://github.com/*) url="${url#https://github.com/}"; printf 'git@github.com:%s.git' "${url%.git}" ;;
+    git@* | ssh://*) printf '%s' "$url" ;;
+  esac
+}
+
+# Runs on the NAS: the first free TCP port from 8100, i.e. not listening and not published by
+# a container.
+free_port_script() {
+  cat <<'REMOTE'
+used="$( { ss -Htln 2>/dev/null || netstat -tln 2>/dev/null; } | awk '{ print $4 }'; $1 ps --format '{{.Ports}}' 2>/dev/null)"
+for port in $(seq 8100 8199); do
+  printf '%s\n' "$used" | grep -Eq "[:.]$port(\$|->|[^0-9])" || { echo "$port"; exit 0; }
+done
+exit 1
+REMOTE
+}
+
+if nas "test -f '$STACK/.env'"; then
+  PORT="$(nas "sed -n 's/^BEACON_HOST_PORT=//p' '$STACK/.env' | tail -n 1")"
+  ok "Keeping the existing .env (port $PORT)"
+else
+  PORT="$(free_port_script | nas "bash -s -- '$NAS_DOCKER'")" || die "No free port between 8100 and 8199 on the NAS"
+  # Hex only: the password goes into the database URL, where / # ? @ : and % would break it.
+  {
+    echo "# Beacon staging stack, created by scripts/deploy-nas.sh on $(date -u +%Y-%m-%d). Keep it private."
+    echo "# beaconctl updates BEACON_IMAGE_TAG and BEACON_PREVIOUS_TAG."
+    echo "BEACON_STACK_DIR=$STACK"
+    echo "BEACON_HOST_PORT=$PORT"
+    echo "POSTGRES_PASSWORD=$(random_hex 24)"
+    echo "BEACON_IMAGE_TAG="
+    echo "BEACON_PREVIOUS_TAG="
+    echo "# Repository the auto-updater watches (it also needs updater/deploy_key: see docs/ops/nas.md)."
+    echo "REPO_SSH_URL=$(repo_ssh_url)"
+  } | nas "umask 077 && set -o noclobber && cat > '$STACK/.env' && chmod 600 '$STACK/.env'"
+  ok "Created .env (port $PORT, random database password)"
+fi
+
+# ---------------------------------------------------------------- deploy
+
+say "Deploying $IMAGE on the NAS"
+RUN_ID="$(date -u +%Y%m%dT%H%M%SZ)"
+set +e
+nas "bash -s -- '$STACK' '$NAS_DOCKER' '$IMAGE' '$RUN_ID'" <<'REMOTE'
+stack="$1" docker="$2" image="$3" run="$4"
+cd "$stack" || exit 1
+log="logs/deploy-$run.log"
+# nohup and a log file: the deploy finishes even if the SSH session goes away.
+( DOCKER="$docker" nohup ./beaconctl deploy "$image" > "$log" 2>&1 < /dev/null; echo "$?" > "$log.rc" ) > /dev/null 2>&1 &
+pid=$!
+if tail --pid="$$" -n 0 /dev/null > /dev/null 2>&1; then
+  tail -n +1 -F --pid="$pid" "$log" 2> /dev/null
+else
+  wait "$pid"; cat "$log"
+fi
+wait "$pid" 2> /dev/null
+rc="$(cat "$log.rc" 2> /dev/null || echo 1)"
+ls -1t logs/deploy-*.log 2> /dev/null | tail -n +21 | while read -r old; do rm -f "$old" "$old.rc"; done
+exit "$rc"
+REMOTE
+rc=$?
+set -e
+
+if [ "$rc" = 255 ]; then
+  err "Lost the SSH connection. The deploy carries on by itself on the NAS; check it with:"
+  err "  ssh -i $NAS_KEY -p $NAS_PORT -o LogLevel=ERROR $NAS_USER@$NAS_HOST \"DOCKER='$NAS_DOCKER' $STACK/beaconctl status\""
+  exit 1
+fi
+
+if [ -n "$(nas "$NAS_DOCKER compose -f '$STACK/compose.yaml' --profile updater ps --status running --quiet updater" 2>/dev/null)" ]; then
+  say "Updating the auto-updater"
+  nas "$NAS_DOCKER compose -f '$STACK/compose.yaml' --profile updater up --detach --build updater" 2>&1 | tail -n 2 | sed 's/^/    /'
+fi
+
+if [ "$rc" != 0 ]; then
+  err "The deploy of $IMAGE failed (exit $rc): see the output above."
+  exit "$rc"
+fi
+health="$(curl -fsS --max-time 5 "http://$NAS_HOST:$PORT/api/health" 2>/dev/null || true)"
+if [ -n "$health" ]; then
+  ok "Live: $(printf '%s' "$health" | sed -n 's/.*"version":"\([^"]*\)".*/Beacon \1/p'), commit $(printf '%s' "$health" | sed -n 's/.*"commit":"\([^"]*\)".*/\1/p' | cut -c1-12)"
+fi
+say "Open http://$NAS_HOST:$PORT"
