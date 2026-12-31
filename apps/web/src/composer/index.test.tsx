@@ -38,6 +38,12 @@ async function renderComposer() {
 const writeBox = () => screen.getByRole('textbox', {name: 'Write a post'});
 const isEditor = (element: Element | null) => element?.getAttribute('contenteditable') === 'true';
 
+/**
+ * Waiting for the editor to appear: each test loads its chunk afresh (Lexical and all), which can
+ * take more than a second while other test files run.
+ */
+const editorLoads = {timeout: 5000};
+
 /** Lets a new editor finish setting up: it would take focus by then. */
 const settle = () => act(() => new Promise(resolve => setTimeout(resolve, 20)));
 
@@ -59,7 +65,7 @@ describe('PostComposer', () => {
 
     becomeIdle();
 
-    await waitFor(() => expect(isEditor(writeBox())).toBe(true));
+    await waitFor(() => expect(isEditor(writeBox())).toBe(true), editorLoads);
     expect(chunk.loads).toBe(1);
     // Nobody asked for it, so it doesn't take focus.
     await settle();
@@ -71,7 +77,7 @@ describe('PostComposer', () => {
 
     await user.hover(writeBox());
 
-    await waitFor(() => expect(isEditor(writeBox())).toBe(true));
+    await waitFor(() => expect(isEditor(writeBox())).toBe(true), editorLoads);
     await settle();
     expect(document.activeElement).toBe(document.body);
   });
@@ -82,7 +88,7 @@ describe('PostComposer', () => {
 
     await user.tab();
 
-    await waitFor(() => expect(isEditor(document.activeElement)).toBe(true));
+    await waitFor(() => expect(isEditor(document.activeElement)).toBe(true), editorLoads);
     await user.keyboard('Hello');
     expect(writeBox().textContent).toBe('Hello');
   });
@@ -98,7 +104,7 @@ describe('PostComposer', () => {
     await user.tab();
     finishLoading();
 
-    await waitFor(() => expect(isEditor(writeBox())).toBe(true));
+    await waitFor(() => expect(isEditor(writeBox())).toBe(true), editorLoads);
     await settle();
     expect(document.activeElement).toBe(screen.getByRole('button', {name: 'Elsewhere'}));
   });
@@ -115,7 +121,7 @@ describe('PostComposer', () => {
     await user.paste(' world');
     finishLoading();
 
-    await waitFor(() => expect(isEditor(document.activeElement)).toBe(true));
+    await waitFor(() => expect(isEditor(document.activeElement)).toBe(true), editorLoads);
     await user.keyboard('!');
     expect(writeBox().textContent).toBe('Hello world!');
   });
@@ -140,7 +146,7 @@ describe('PostComposer', () => {
     await user.click(await screen.findByRole('option', {name: 'Leadership'}));
     finishLoading();
 
-    await waitFor(() => expect(isEditor(writeBox())).toBe(true));
+    await waitFor(() => expect(isEditor(writeBox())).toBe(true), editorLoads);
     expect(screen.getByText('Only members of Leadership can see this post.')).toBeDefined();
   });
 
@@ -162,7 +168,7 @@ describe('PostComposer', () => {
 
     await user.click(screen.getByRole('button', {name: 'Try again'}));
 
-    await waitFor(() => expect(isEditor(writeBox())).toBe(true));
+    await waitFor(() => expect(isEditor(writeBox())).toBe(true), editorLoads);
     expect(writeBox().textContent).toBe('Draft');
     expect(screen.queryByRole('heading', {name: 'The editor couldn’t load'})).toBeNull();
   });
