@@ -1,4 +1,4 @@
-import type {GroupRef, Post, UserSummary} from '@beacon/core';
+import {type GroupRef, parseBeaconMarkdown, type Post, type UserSummary} from '@beacon/core';
 import {
   ActionMenu,
   AlertDialog,
@@ -18,7 +18,6 @@ import {Initials} from '../app/Initials';
 import {PostEditor} from '../composer';
 import {errorMessage} from '../lib/errors';
 import {groupHref, personHref, postHref} from '../lib/links';
-import {parseBeaconMarkdown} from '../lib/markdown';
 import {forgetPost, postsApi, storePost} from '../lib/posts';
 import {toast} from '../lib/toast';
 import {BeaconMarkdown} from './BeaconMarkdown';

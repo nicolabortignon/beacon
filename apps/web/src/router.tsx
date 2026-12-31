@@ -1,3 +1,4 @@
+import {normaliseHashtag} from '@beacon/core';
 import {ProgressCircle} from '@react-spectrum/s2';
 import {style} from '@react-spectrum/s2/style' with {type: 'macro'};
 import {type QueryClient, QueryClientProvider} from '@tanstack/react-query';
@@ -6,6 +7,7 @@ import {
   createRoute,
   createRouter,
   lazyRouteComponent,
+  notFound,
   redirect,
   type RouterHistory
 } from '@tanstack/react-router';
@@ -16,7 +18,6 @@ import {loadSession, safeReturnPath, setupStatusQuery, watchForSignOut} from './
 import {ComingSoon} from './routes/coming-soon';
 import {RouteError} from './routes/error';
 import {NotFoundPage} from './routes/not-found';
-import {normaliseHashtag} from './lib/markdown';
 
 /**
  * Each page is its own chunk, loaded when it's first visited, so the first load carries only the
@@ -106,12 +107,15 @@ const postRoute = createRoute({
 const hashtagRoute = createRoute({
   getParentRoute: () => shellRoute,
   path: 'hashtags/$tag',
-  // One address (and one cached feed) per hashtag: #Launch and #launch are the same.
+  // One address (and one cached feed) per hashtag: #Launch and #launch are the same. An address
+  // with no hashtag in it has no page.
   beforeLoad: ({params}) => {
     const tag = normaliseHashtag(params.tag);
+    if (tag === null) throw notFound();
     if (tag !== params.tag) throw redirect({to: '/hashtags/$tag', params: {tag}, replace: true});
   },
-  component: pages.hashtag
+  component: pages.hashtag,
+  notFoundComponent: NotFoundPage
 });
 
 /** Search text from the address, trimmed; empty means none. (Numbers arrive parsed as JSON.) */

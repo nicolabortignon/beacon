@@ -1,3 +1,4 @@
+import {type Block, parseBeaconMarkdown} from '@beacon/core';
 import {$createCodeNode} from '@lexical/code-core';
 import {$createAutoLinkNode, $createLinkNode} from '@lexical/link';
 import {$createListItemNode, $createListNode} from '@lexical/list';
@@ -14,12 +15,15 @@ import {
   type TextFormatType
 } from 'lexical';
 import {describe, expect, it} from 'vitest';
-import type {Block} from '../lib/markdown';
 import {$importBeaconAst} from './importAst';
-import {$countMentionsAndHashtags, $exportBody, $importBody, escapeLineStarts} from './markdown';
+import {$countMentionsAndHashtags, $exportBody, escapeLineStarts} from './markdown';
 import {$createMentionNode} from './MentionNode';
 import {COMPOSER_NODES} from './nodes';
 
+/** Loads a post into the editor as the composer does for editing: through the parser's AST. */
+function $importBody(body: string) {
+  $importBeaconAst(parseBeaconMarkdown(body));
+}
 
 const THEO = '0190a5d2-0000-7000-8000-000000000003';
 

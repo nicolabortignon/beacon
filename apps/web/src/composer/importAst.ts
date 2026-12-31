@@ -1,3 +1,4 @@
+import type {Block, Inline} from '@beacon/core';
 import {$createCodeNode} from '@lexical/code-core';
 import {$createAutoLinkNode, $createLinkNode} from '@lexical/link';
 import {$createListItemNode, $createListNode, type ListNode} from '@lexical/list';
@@ -12,9 +13,8 @@ import {
   type LexicalNode,
   type TextFormatType
 } from 'lexical';
-import type {Block, Inline} from '../lib/markdown';
 import {$createLiteralHashNode} from './LiteralHashNode';
-import {HASHTAG} from './markdown';
+import {hashtagsIn} from './markdown';
 import {$createMentionNode} from './MentionNode';
 
 /**
@@ -113,12 +113,12 @@ function $text(text: string, formats: readonly TextFormatType[]) {
 function $plainText(text: string, formats: readonly TextFormatType[]): LexicalNode[] {
   const nodes: LexicalNode[] = [];
   let position = 0;
-  for (const match of text.matchAll(HASHTAG)) {
-    if (match.index > position) nodes.push($text(text.slice(position, match.index), formats));
+  for (const {index} of hashtagsIn(text)) {
+    if (index > position) nodes.push($text(text.slice(position, index), formats));
     const hash = $createLiteralHashNode();
     for (const format of formats) hash.toggleFormat(format);
     nodes.push(hash);
-    position = match.index + 1;
+    position = index + 1;
   }
   if (position < text.length) nodes.push($text(text.slice(position), formats));
   return nodes;

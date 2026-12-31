@@ -26,7 +26,6 @@ import {errorMessage} from '../lib/errors';
 import {plural} from '../lib/format';
 import {discoverGroupsQuery, myGroupsQuery} from '../lib/groups';
 import {groupHref} from '../lib/links';
-import {normaliseHashtag} from '../lib/markdown';
 
 /** Typing pauses this long before Discover is searched. */
 export const GROUP_SEARCH_DELAY_MS = 300;
@@ -80,7 +79,7 @@ function groupLine(group: GroupSummary): string {
 
 /** Lower case and composed, so searching ignores case and how accents were typed. */
 function searchable(text: string): string {
-  return normaliseHashtag(text);
+  return text.normalize('NFC').toLowerCase();
 }
 
 /** Your groups and the groups you could join, with search, and creating a group. */

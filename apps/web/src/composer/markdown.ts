@@ -1,7 +1,7 @@
+import {activeTokenAt, normaliseHashtag, serializeMention} from '@beacon/core';
 import {CodeNode} from '@lexical/code-core';
 import {$isAutoLinkNode, $isLinkNode} from '@lexical/link';
 import {
-  $convertFromMarkdownString,
   $convertToMarkdownString,
   BOLD_ITALIC_STAR,
   BOLD_ITALIC_UNDERSCORE,
@@ -35,8 +35,7 @@ import {
   type LexicalNode,
   ParagraphNode
 } from 'lexical';
-import {normaliseHashtag, serializeMention} from '../lib/markdown';
-import {$createLiteralHashNode, $isLiteralHashNode, LiteralHashNode} from './LiteralHashNode';
+import {$isLiteralHashNode, LiteralHashNode} from './LiteralHashNode';
 import {$createMentionNode, $isMentionNode, MentionNode} from './MentionNode';
 
 // The composer writes Beacon Markdown with @lexical/markdown, plus these rules:
@@ -51,8 +50,40 @@ import {$createMentionNode, $isMentionNode, MentionNode} from './MentionNode';
 
 const NEVER = /(?!)/;
 
-/** A hashtag, by the plan's rule: after a boundary, `#`, a letter, then up to 49 more. */
-export const HASHTAG = /(?<=^|[\s([{"'“‘«])#(\p{L}[\p{L}\p{M}\p{Nd}_]{0,49})(?![\p{L}\p{M}\p{Nd}_])/gu;
+/** A hashtag in a run of text: where its `#` is, and the tag as written after it. */
+export interface HashtagMatch {
+  index: number;
+  text: string;
+}
+
+/** `text` without the zero-width (non-)joiners at its end, which a tag never ends with. */
+function withoutTrailingJoiners(text: string): string {
+  let end = text.length;
+  while (end > 0 && (text.charCodeAt(end - 1) === 0x200c || text.charCodeAt(end - 1) === 0x200d)) {
+    end--;
+  }
+  return text.slice(0, end);
+}
+
+/**
+ * The hashtags the parser finds in `text` when it's one text node, by @beacon/core's rules:
+ * `activeTokenAt` knows where a hashtag may start and how far its characters run, and
+ * `normaliseHashtag` whether they make one.
+ */
+export function hashtagsIn(text: string): HashtagMatch[] {
+  const found: HashtagMatch[] = [];
+  let from = 0;
+  for (;;) {
+    const hash = text.indexOf('#', from);
+    if (hash === -1) return found;
+    from = hash + 1;
+    const token = activeTokenAt(text, hash + 1);
+    if (token?.kind !== 'hashtag' || token.start !== hash) continue;
+    const tag = withoutTrailingJoiners(text.slice(hash + 1, token.end));
+    if (normaliseHashtag(tag) !== null) found.push({index: hash, text: tag});
+    from = hash + 1 + tag.length;
+  }
+}
 
 /** A bare URL, which the parser turns into a link. Written as typed. */
 const BARE_URL = /https?:\/\/[^\s<]+/giu;
@@ -66,11 +97,12 @@ function mapAroundKept(
   outside: (part: string) => string,
   inside: (part: string) => string
 ): string {
-  const keep: Array<[number, number]> = [];
-  for (const pattern of [HASHTAG, BARE_URL]) {
-    for (const match of text.matchAll(pattern)) {
-      keep.push([match.index, match.index + match[0].length]);
-    }
+  const keep: Array<[number, number]> = hashtagsIn(text).map(hashtag => [
+    hashtag.index,
+    hashtag.index + 1 + hashtag.text.length
+  ]);
+  for (const match of text.matchAll(BARE_URL)) {
+    keep.push([match.index, match.index + match[0].length]);
   }
   keep.sort((a, b) => a[0] - b[0]);
   let output = '';
@@ -163,27 +195,22 @@ const FORMATTED_TEXT: TextMatchTransformer = {
   type: 'text-match'
 };
 
-/** A `#` that must stay text: `\#` (also read from `&#35;` when editing). */
+/** A `#` that must stay text (one escaped in the post being edited): `\#`. */
 const LITERAL_HASH: TextMatchTransformer = {
   dependencies: [LiteralHashNode],
   export: (node, _exportChildren, exportFormat) => {
     if (!$isLiteralHashNode(node)) return null;
     return usingStandIns ? exportFormat(node, LITERAL_HASH_STAND_IN) : '\\#';
   },
-  importRegExp: /\\#|&#0*35;|&#[xX]0*23;/,
   regExp: NEVER,
-  replace: textNode => {
-    textNode.replace($createLiteralHashNode());
-  },
   type: 'text-match'
 };
 
-/** A mention, as `@[Name](user:<id>)`. Also read back from Markdown, and typed in full. */
+/** A mention, written as `@[Name](user:<id>)`. Also typed in full. */
 const MENTION: TextMatchTransformer = {
   dependencies: [MentionNode],
   export: node =>
     $isMentionNode(node) ? serializeMention(node.getName(), node.getUserId()) : null,
-  importRegExp: /@\[((?:\\.|[^\\\]\n])+)\]\(user:([0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12})\)/i,
   regExp: /@\[((?:\\.|[^\\\]\n])+)\]\(user:([0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12})\)$/i,
   replace: (textNode, match) => {
     const name = (match[1] ?? '').replace(/\\(.)/g, '$1');
@@ -312,17 +339,6 @@ export function $exportBody(): string {
   }
 }
 
-/**
- * Loads a post's Markdown into the editor, for editing.
- *
- * TEMPORARY: until feature/content lands this uses @lexical/markdown's line-by-line reader.
- * Once `parseBeaconMarkdown` is in @beacon/core, switch to `$importBeaconAst` (importAst.ts),
- * which builds the editor content from the parser's AST and so reads exactly what readers see.
- */
-export function $importBody(body: string): void {
-  $convertFromMarkdownString(body, BEACON_TRANSFORMERS);
-}
-
 /** What the server limits: distinct people mentioned and distinct hashtags. */
 export function $countMentionsAndHashtags(): {mentions: number; hashtags: number} {
   const mentions = new Set<string>();
@@ -335,8 +351,8 @@ export function $countMentionsAndHashtags(): {mentions: number; hashtags: number
         node.hasFormat('code') ||
         $findMatchingParent(node, parent => parent instanceof CodeNode || $isLinkNode(parent));
       if (!inCodeOrLink && node.getType() === 'text') {
-        for (const match of node.getTextContent().matchAll(HASHTAG)) {
-          hashtags.add(normaliseHashtag(match[1] ?? ''));
+        for (const hashtag of hashtagsIn(node.getTextContent())) {
+          hashtags.add(normaliseHashtag(hashtag.text) ?? hashtag.text);
         }
       }
     }

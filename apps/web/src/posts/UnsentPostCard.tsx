@@ -1,3 +1,4 @@
+import {parseBeaconMarkdown} from '@beacon/core';
 import {
   AlertDialog,
   Button,
@@ -11,7 +12,6 @@ import {useQueryClient} from '@tanstack/react-query';
 import {useId, useMemo, useRef, useState} from 'react';
 import {Initials} from '../app/Initials';
 import {DraftEditor} from '../composer';
-import {parseBeaconMarkdown} from '../lib/markdown';
 import {discardUnsentPost, retryUnsentPost, type UnsentPost} from '../lib/unsent';
 import {BeaconMarkdown} from './BeaconMarkdown';
 import {Byline, byline, card, header, metaRow} from './PostCard';

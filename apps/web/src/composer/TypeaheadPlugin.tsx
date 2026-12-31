@@ -1,4 +1,9 @@
-import type {HashtagCount, UserSummary} from '@beacon/core';
+import {
+  type ActiveToken,
+  activeTokenAt,
+  type HashtagCount,
+  type UserSummary
+} from '@beacon/core';
 import {
   LexicalTypeaheadMenuPlugin,
   MenuOption,
@@ -15,7 +20,6 @@ import {plural} from '../lib/format';
 import {roleLine} from '../lib/people';
 import {postsApi} from '../lib/posts';
 import {$createMentionNode} from './MentionNode';
-import {type ActiveToken, activeTokenAt} from './tokens';
 
 /** Suggestions asked for at a time. */
 const SUGGESTIONS = 8;

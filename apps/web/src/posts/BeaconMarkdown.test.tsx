@@ -1,6 +1,6 @@
+import type {Block, Inline} from '@beacon/core';
 import {render, screen, within} from '@testing-library/react';
 import {describe, expect, it} from 'vitest';
-import type {Block, Inline} from '../lib/markdown';
 import {BeaconMarkdown} from './BeaconMarkdown';
 
 // Until the content track's fixtures land (contracts/beacon-markdown/fixtures.json), these tests

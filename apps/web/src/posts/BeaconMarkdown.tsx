@@ -1,9 +1,9 @@
+import type {Block, Inline} from '@beacon/core';
 import {Link} from '@react-spectrum/s2';
 import {style} from '@react-spectrum/s2/style' with {type: 'macro'};
 import type {ReactNode} from 'react';
 import {VisuallyHidden} from 'react-aria-components';
 import {type ExternalHref, hashtagHref, personHref} from '../lib/links';
-import type {Block, Inline} from '../lib/markdown';
 
 // Posts are read a lot, so their text is set for reading: Switzer at body size, with room
 // between blocks. Code is Geist Mono at 12px (global.css).

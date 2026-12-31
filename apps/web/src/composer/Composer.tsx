@@ -1,4 +1,4 @@
-import {type GroupRef, POST_LIMITS, type Post} from '@beacon/core';
+import {type GroupRef, parseBeaconMarkdown, POST_LIMITS, type Post} from '@beacon/core';
 import {$isAutoLinkNode, LinkNode} from '@lexical/link';
 import {AutoLinkPlugin} from '@lexical/react/LexicalAutoLinkPlugin';
 import {type InitialConfigType, LexicalComposer} from '@lexical/react/LexicalComposer';
@@ -40,7 +40,8 @@ import {postsApi, storePost} from '../lib/posts';
 import {setupStatusQuery, useCurrentUser} from '../lib/session';
 import {toast} from '../lib/toast';
 import {sendNewPost} from '../lib/unsent';
-import {$countMentionsAndHashtags, $exportBody, $importBody, BEACON_TRANSFORMERS} from './markdown';
+import {$importBeaconAst} from './importAst';
+import {$countMentionsAndHashtags, $exportBody, BEACON_TRANSFORMERS} from './markdown';
 import {COMPOSER_NODES} from './nodes';
 import {composerTheme} from './theme';
 import {isAllowedUrl, refocus, shortcut, Toolbar} from './Toolbar';
@@ -445,7 +446,10 @@ function EditorFrame({
       onError: error => {
         throw error;
       },
-      editorState: initialBody === undefined ? undefined : () => $importBody(initialBody)
+      editorState:
+        initialBody === undefined
+          ? undefined
+          : () => $importBeaconAst(parseBeaconMarkdown(initialBody))
     }),
     // The editor is set up once; later changes to the body don't reset it.
     // eslint-disable-next-line react-hooks/exhaustive-deps

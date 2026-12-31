@@ -83,6 +83,14 @@ describe('a hashtag’s feed', () => {
     );
   });
 
+  it('says an address without a hashtag in it is not found, without asking the server', async () => {
+    const {api} = renderApp('/hashtags/2026');
+
+    expect(await screen.findByRole('heading', {level: 1, name: 'Page not found'})).toBeDefined();
+    expect(screen.getByRole('navigation', {name: 'Main'})).toBeDefined();
+    expect(api.calls('GET /api/v1/hashtags/:tag/posts')).toHaveLength(0);
+  });
+
   it('says when no posts use it yet', async () => {
     renderApp('/hashtags/quiet', {
       routes: {
