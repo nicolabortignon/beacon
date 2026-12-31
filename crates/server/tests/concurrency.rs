@@ -7,16 +7,167 @@ mod common;
 
 use std::time::Duration;
 
-use axum::http::StatusCode;
-use common::accounts::TestApp;
+use axum::http::{HeaderName, StatusCode};
+use common::accounts::{Call, TestApp};
 use common::groups::{
     group_uri, hold_row, id_of, post_uri, send_in_background, until_waiting_for_locks,
 };
-use serde_json::json;
+use serde_json::{Value, json};
 use sqlx::PgPool;
 
 /// Generous: answers that don't wait for a lock come back in milliseconds.
 const NO_WAIT: Duration = Duration::from_secs(5);
+
+/// Sends `calls` while the group's row is held, so each gets past every check made before
+/// locking it, then lets go: they reach the locked part one after another, in no fixed order.
+/// The answers, sorted by status.
+async fn queued_behind_the_group(
+    app: &TestApp,
+    group: &Value,
+    calls: [Call; 2],
+) -> Vec<(StatusCode, Value)> {
+    let held = hold_row(app, "groups", id_of(group)).await;
+    let handles = calls.map(|call| send_in_background(app, call));
+    until_waiting_for_locks(app, 2).await;
+    drop(held);
+    let mut answers = Vec::new();
+    for handle in handles {
+        answers.push(handle.await.unwrap());
+    }
+    answers.sort_by_key(|(status, _)| status.as_u16());
+    answers
+}
+
+#[sqlx::test(migrator = "beacon_server::db::MIGRATOR")]
+#[cfg_attr(not(db_tests), ignore = "needs Postgres: set DATABASE_URL")]
+async fn of_two_admins_leaving_at_once_one_stays(db: PgPool) {
+    let app = TestApp::new(db);
+    let _owner = app.organisation().await;
+    let ada = app.person("Ada", "member").await;
+    let bea = app.person("Bea", "member").await;
+    let group = app.group(&ada, "Engines", "open").await;
+    app.make_member(&group, &bea, "admin").await;
+
+    let leave = |who: &common::groups::Person| {
+        who.delete(&group_uri(&group, &format!("/members/{}", who.id)))
+    };
+    let answers = queued_behind_the_group(&app, &group, [leave(&ada), leave(&bea)]).await;
+    assert_eq!(answers[0].0, StatusCode::NO_CONTENT);
+    assert_eq!(
+        (answers[1].0, &answers[1].1["code"]),
+        (StatusCode::CONFLICT, &json!("last_admin"))
+    );
+    let admins: i64 = sqlx::query_scalar(
+        "select count(*) from group_members where group_id = $1 and role = 'admin'",
+    )
+    .bind(id_of(&group))
+    .fetch_one(&app.db)
+    .await
+    .unwrap();
+    assert_eq!(admins, 1);
+}
+
+#[sqlx::test(migrator = "beacon_server::db::MIGRATOR")]
+#[cfg_attr(not(db_tests), ignore = "needs Postgres: set DATABASE_URL")]
+async fn of_two_pins_at_once_past_the_limit_one_is_refused(db: PgPool) {
+    let app = TestApp::new(db);
+    let _owner = app.organisation().await;
+    let ada = app.person("Ada", "member").await;
+    let bea = app.person("Bea", "member").await;
+    let group = app.group(&ada, "Engines", "open").await;
+    app.make_member(&group, &bea, "moderator").await;
+    let mut posts = Vec::new();
+    for n in 0..4 {
+        posts.push(app.write(&ada, &group, &format!("Post {n}")).await);
+    }
+    for post in &posts[..2] {
+        let (status, _) =
+            common::groups::answer(app.send(ada.post(&post_uri(post, "/pin"))).await).await;
+        assert_eq!(status, StatusCode::OK);
+    }
+
+    let answers = queued_behind_the_group(
+        &app,
+        &group,
+        [
+            ada.post(&post_uri(&posts[2], "/pin")),
+            bea.post(&post_uri(&posts[3], "/pin")),
+        ],
+    )
+    .await;
+    assert_eq!(answers[0].0, StatusCode::OK);
+    assert_eq!(
+        (answers[1].0, &answers[1].1["code"]),
+        (StatusCode::CONFLICT, &json!("pin_limit"))
+    );
+    let pinned: i64 = sqlx::query_scalar(
+        "select count(*) from posts where group_id = $1 and pinned_at is not null",
+    )
+    .bind(id_of(&group))
+    .fetch_one(&app.db)
+    .await
+    .unwrap();
+    assert_eq!(pinned, 3);
+}
+
+#[sqlx::test(migrator = "beacon_server::db::MIGRATOR")]
+#[cfg_attr(not(db_tests), ignore = "needs Postgres: set DATABASE_URL")]
+async fn asking_twice_at_once_to_join_makes_one_request(db: PgPool) {
+    let app = TestApp::new(db);
+    let _owner = app.organisation().await;
+    let ada = app.person("Ada", "member").await;
+    let cy = app.person("Cy", "member").await;
+    let group = app.group(&ada, "Engines", "closed").await;
+
+    let join = || cy.post(&group_uri(&group, "/join"));
+    let answers = queued_behind_the_group(&app, &group, [join(), join()]).await;
+    assert_eq!(
+        (answers[0].0, answers[1].0),
+        (StatusCode::OK, StatusCode::OK)
+    );
+    assert_eq!(answers[0].1["request"]["user"]["id"], json!(cy.id));
+    assert_eq!(answers[0].1["request"]["id"], answers[1].1["request"]["id"]);
+    let pending: i64 = sqlx::query_scalar(
+        "select count(*) from group_join_requests where group_id = $1 and user_id = $2",
+    )
+    .bind(id_of(&group))
+    .bind(cy.id)
+    .fetch_one(&app.db)
+    .await
+    .unwrap();
+    assert_eq!(pending, 1);
+}
+
+#[sqlx::test(migrator = "beacon_server::db::MIGRATOR")]
+#[cfg_attr(not(db_tests), ignore = "needs Postgres: set DATABASE_URL")]
+async fn the_same_post_sent_twice_at_once_is_posted_once(db: PgPool) {
+    let app = TestApp::new(db);
+    let _owner = app.organisation().await;
+    let ada = app.person("Ada", "member").await;
+    let group = app.group(&ada, "Engines", "open").await;
+
+    let send = || {
+        ada.post(&group_uri(&group, "/posts"))
+            .json(json!({"body": "Once #launch"}))
+            .header(HeaderName::from_static("idempotency-key"), "compose-1")
+    };
+    let answers = queued_behind_the_group(&app, &group, [send(), send()]).await;
+    assert_eq!(
+        (answers[0].0, answers[1].0),
+        (StatusCode::OK, StatusCode::CREATED)
+    );
+    assert_eq!(answers[0].1, answers[1].1);
+    let (posts, counted): (i64, Option<i32>) = sqlx::query_as(
+        "select (select count(*) from posts where author_id = $1), \
+                (select post_count from group_hashtag_counts where group_id = $2 and tag = 'launch')",
+    )
+    .bind(ada.id)
+    .bind(id_of(&group))
+    .fetch_one(&app.db)
+    .await
+    .unwrap();
+    assert_eq!((posts, counted), (1, Some(1)));
+}
 
 #[sqlx::test(migrator = "beacon_server::db::MIGRATOR")]
 #[cfg_attr(not(db_tests), ignore = "needs Postgres: set DATABASE_URL")]
