@@ -8,6 +8,7 @@ export type { FontFamilies } from './fontStyle';
 export { InlineAlert, type InlineAlertProps } from './InlineAlert';
 export { ListGroup, ListItem, type ListGroupProps, type ListItemProps } from './ListItem';
 export { SearchField, type SearchFieldProps } from './SearchField';
+export { SegmentedControl, type SegmentedControlOption, type SegmentedControlProps } from './SegmentedControl';
 export { Text, type TextProps, type TextTone } from './Text';
 export { TextField, type TextFieldProps } from './TextField';
 export { MIN_TOUCH_TARGET, ThemeProvider, createTheme, useTheme, type ThemeProviderProps } from './theme';
