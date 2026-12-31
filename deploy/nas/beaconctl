@@ -892,14 +892,16 @@ cmd_restore() {
   ensure_dirs
   start_postgres
   tag="$(env_get BEACON_IMAGE_TAG)"
-  if [ -e "$RESTORING_FILE" ]; then
-    # The database may not even exist: an interrupted restore had dropped it.
-    log "An earlier restore didn't finish (RESTORING), so the database is empty: no safety backup"
+  log "Taking a safety backup of the current database first"
+  if safety="$(backup_db "${tag:-none}-pre-restore")"; then
+    log "Safety backup: ${safety#"$STACK_DIR"/}"
+  elif [ -e "$RESTORING_FILE" ]; then
+    # An earlier restore was interrupted and may have dropped the database: nothing to save then.
+    # (RESTORING alone doesn't skip the safety dump: it may be stale, over a live database.)
+    log "No safety backup: an earlier restore didn't finish (RESTORING), so there's no database to save"
     safety=""
   else
-    log "Taking a safety backup of the current database first"
-    safety="$(backup_db "${tag:-none}-pre-restore")" || die "The safety backup failed; nothing was changed"
-    log "Safety backup: ${safety#"$STACK_DIR"/}"
+    die "The safety backup failed; nothing was changed"
   fi
   # Once more, now: if the dump changed or vanished meanwhile, stop while Beacon still runs.
   check_dump "$file" || die "Nothing was changed: Beacon keeps running (the safety dump stays in backups/)."

@@ -538,6 +538,21 @@ if ctl restore "backups/$dump" --yes; then pass; else fail "loading the dump aga
 assert_ok "...and removes RESTORING" test ! -e "$STACK/RESTORING"
 assert_eq "data+$R1" "$(db)" "...with the data back"
 assert_eq "sha256:$R1" "$(running)" "...and Beacon running"
+# A stale RESTORING over a live database (a restore finished, but couldn't remove it): the next
+# restore still takes a safety dump.
+safety_dumps() { ls -1 "$STACK/backups" | grep -c -- '-pre-restore\.sql\.gz$'; }
+echo "2026-12-31T00:00:00Z A restore of backups/x.sql.gz started and hasn't finished." > "$STACK/RESTORING"
+before="$(safety_dumps)"
+if ctl restore "backups/$dump" --yes; then pass; else fail "a restore over a stale RESTORING works"; show_output; fi
+assert_eq $((before + 1)) "$(safety_dumps)" "...and still takes a safety dump of the live database"
+safety="$(ls -1 "$STACK/backups" | grep -- '-pre-restore\.sql\.gz$' | sort | tail -n 1)"
+assert_ok "...with its data" sh -c "gzip -dc '$STACK/backups/$safety' | grep -qx 'DB:data+$R1'"
+# RESTORING and no database at all: nothing to save, so the restore goes on without.
+echo "2026-12-31T00:00:00Z A restore of backups/x.sql.gz started and hasn't finished." > "$STACK/RESTORING"
+echo "<missing>" > "$FAKE/db"
+if ctl restore "backups/$dump" --yes; then pass; else fail "a restore after one that left no database works"; show_output; fi
+assert_ok "...without a safety dump, saying why" grep -q "No safety backup" "$OUT"
+assert_eq "data+$R1" "$(db)" "...with the data back"
 
 section "RESTORING: a rollback killed halfway"
 image 0.0.3-3333333 "$R3" never-ready
