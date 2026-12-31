@@ -1,0 +1,107 @@
+import type { Post } from '@beacon/core';
+import { describe, expect, it, vi } from 'vitest';
+import type { ApiError, ApiResult } from '../api';
+import { postedDifferently, sendPost, type Attempt } from './submission';
+
+const http = (status: number, extra: Partial<Extract<ApiError, { kind: 'http' }>> = {}): ApiError => ({
+  kind: 'http',
+  status,
+  code: null,
+  title: null,
+  detail: null,
+  fieldErrors: [],
+  retryAfterSeconds: null,
+  ...extra,
+});
+
+const keyRejected = http(422, { code: 'validation_failed', fieldErrors: [{ field: 'Idempotency-Key', message: 'This key was used for another post.' }] });
+
+const created = (groupId: string, body: string): Post => ({
+  id: 'p-1',
+  group: { id: groupId, name: 'Design', privacy: 'open' },
+  author: { id: 'u-1', displayName: 'Ada Lovelace', jobTitle: null, department: null },
+  body,
+  createdAt: '2026-12-31T09:00:00Z',
+  editedAt: null,
+  pinned: false,
+  viewer: { canEdit: true, canDelete: true, canPin: false },
+});
+
+/** Answers each create call in turn, recording the key it was sent with. */
+function server(...answers: ApiResult<Post>[]) {
+  const keys: string[] = [];
+  const create = vi.fn(async (_groupId: string, _body: string, key: string) => {
+    keys.push(key);
+    const answer = answers.shift();
+    if (answer === undefined) throw new Error('Unexpected request');
+    return answer;
+  });
+  return { create, keys };
+}
+
+const keys = () => {
+  let count = 0;
+  return () => `key-${++count}`;
+};
+
+const draft = { groupId: 'g-1', body: 'Hello' };
+
+describe('sendPost', () => {
+  it('reuses the key only to retry the same post after an unclear failure', async () => {
+    const newKey = keys();
+    const first = server({ ok: false, error: { kind: 'timeout' } });
+    const failed = await sendPost(first.create, draft, null, newKey);
+    expect(failed.unclear).toEqual({ key: 'key-1', groupId: 'g-1', body: 'Hello' });
+
+    const retry = server({ ok: true, data: created('g-1', 'Hello') });
+    const sent = await sendPost(retry.create, draft, failed.unclear, newKey);
+    expect(retry.keys).toEqual(['key-1']);
+    expect(sent.unclear).toBeNull();
+  });
+
+  it('counts network errors, server errors and unreadable answers as unclear, and refusals as clear', async () => {
+    for (const error of [{ kind: 'network' } as const, http(502), { kind: 'invalid-response', status: 201 } as const]) {
+      const outcome = await sendPost(server({ ok: false, error }).create, draft, null, keys());
+      expect(outcome.unclear).not.toBeNull();
+    }
+    for (const error of [http(422, { code: 'validation_failed' }), http(409, { code: 'group_archived' }), http(429), http(403)]) {
+      const outcome = await sendPost(server({ ok: false, error }).create, draft, null, keys());
+      expect(outcome.unclear).toBeNull();
+    }
+  });
+
+  it('uses a new key once the body or the group has changed', async () => {
+    const unclear: Attempt = { key: 'old', groupId: 'g-1', body: 'Hello' };
+    const edited = server({ ok: true, data: created('g-1', 'Hello there') });
+    await sendPost(edited.create, { groupId: 'g-1', body: 'Hello there' }, unclear, keys());
+    expect(edited.keys).toEqual(['key-1']);
+    const moved = server({ ok: true, data: created('g-2', 'Hello') });
+    await sendPost(moved.create, { groupId: 'g-2', body: 'Hello' }, unclear, keys());
+    expect(moved.keys).toEqual(['key-1']);
+  });
+
+  it('tries once more with a new key when the server turns the key down', async () => {
+    const unclear: Attempt = { key: 'old', groupId: 'g-1', body: 'Hello' };
+    const retried = server({ ok: false, error: keyRejected }, { ok: true, data: created('g-1', 'Hello') });
+    const outcome = await sendPost(retried.create, draft, unclear, keys());
+    expect(retried.keys).toEqual(['old', 'key-1']);
+    expect(outcome.result.ok).toBe(true);
+
+    const refusedTwice = server({ ok: false, error: keyRejected }, { ok: false, error: keyRejected });
+    const failed = await sendPost(refusedTwice.create, draft, unclear, keys());
+    expect(refusedTwice.create).toHaveBeenCalledTimes(2);
+    expect(failed.result.ok).toBe(false);
+  });
+});
+
+describe('postedDifferently', () => {
+  it('spots a post that isn’t the one sent', () => {
+    expect(postedDifferently(draft, created('g-1', 'Hello'))).toBe(false);
+    expect(postedDifferently(draft, created('g-1', 'Hello, earlier version'))).toBe(true);
+    expect(postedDifferently(draft, created('g-2', 'Hello'))).toBe(true);
+  });
+
+  it('ignores differences the server may make to line endings and surrounding space', () => {
+    expect(postedDifferently({ groupId: 'g-1', body: 'One\r\nTwo' }, created('g-1', 'One\nTwo\n'))).toBe(false);
+  });
+});

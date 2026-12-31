@@ -62,7 +62,7 @@ Built to the v0.0.3 contract (`docs/plans/2026-12-31-v0.0.3-groups-posts.md`). A
   - Each change the input reports becomes one edit at the caret, whichever order the platform reports text and selection in. Deleting into a mention removes all of it, and typing inside one turns it back into text.
   - On send, segments serialise to Beacon Markdown. Editing a post turns its mentions back into segments only where that gives back exactly the same text.
   - Above the keyboard: people and hashtag suggestions for the `@` or `#` word at the caret, and a toolbar for bold, italic, lists, quotes, code and links.
-  - It also states who can see the post, mirrors the server's limits and sends one `Idempotency-Key` per session.
+  - It also states who can see the post and mirrors the server's limits. Its `Idempotency-Key` is reused only to retry the same post to the same group after a failure that leaves it unclear whether it was posted (`submission.ts`).
 - **Trays, not popovers:** post, member and group actions open one app-wide `ActionSheet` (`components/ActionSheetHost.tsx`). An action that asks for confirmation runs only once the sheet has closed.
 - **Screens:**
   - Home: the feed and a compose button.

@@ -3,7 +3,7 @@
 // serialised to Beacon Markdown on send. A Markdown toolbar and mention and hashtag suggestions sit
 // above the keyboard, and "who can see this" is stated before posting.
 
-import type { GroupRef, GroupSummary, HashtagCount, UserSummary } from '@beacon/core';
+import type { GroupRef, GroupSummary, HashtagCount, Post, UserSummary } from '@beacon/core';
 import { ActionButton, Avatar, Button, InlineAlert, ListItem, ProgressCircle, Text, Tray, useTheme } from '@beacon/ui-native';
 import { Stack, useLocalSearchParams, usePreventRemove, useRouter } from 'expo-router';
 import { useHeaderHeight } from 'expo-router/react-navigation';
@@ -15,10 +15,11 @@ import { GroupAvatar } from '@/components/GroupAvatar';
 import { HeaderButton } from '@/components/HeaderButton';
 import { Icon, type IconName } from '@/components/Icon';
 import { listUsers } from '@/lib/accountsApi';
-import type { ApiError } from '@/lib/api';
+import type { ApiError, ApiResult } from '@/lib/api';
 import { checkBody } from '@/lib/composer/limits';
 import { activeToken, mentionLabel, segmentsFromSource, serializeSegments } from '@/lib/composer/segments';
 import { composerReducer, initialComposerState } from '@/lib/composer/state';
+import { postedDifferently, sendPost, type Attempt } from '@/lib/composer/submission';
 import type { ToolbarFormat } from '@/lib/composer/toolbar';
 import { appEvents } from '@/lib/events';
 import { formFailure } from '@/lib/forms';
@@ -75,8 +76,9 @@ export default function ComposeScreen() {
   const [model, dispatch] = useReducer(composerReducer, initialComposerState);
   const [target, setTarget] = useState<Target>({ kind: 'loading' });
   const [initialBody, setInitialBody] = useState('');
-  // One key per composer session: sending again after a lost answer returns the original post.
-  const [idempotencyKey] = useState(() => newIdempotencyKey());
+  // A send that may have created the post without saying so: retrying the same post reuses its key,
+  // so the server returns that post instead of posting twice (submission.ts).
+  const unclearAttempt = useRef<Attempt | null>(null);
   const [sending, setSending] = useState(false);
   const [done, setDone] = useState(false);
   const [leaving, setLeaving] = useState(false);
@@ -185,8 +187,25 @@ export default function ComposeScreen() {
     if (!canSend || sending || target.kind !== 'ready') return;
     setSending(true);
     setAlert(null);
-    const result = editing && postId !== null ? await editPost(api, postId, check.body) : await createPost(api, target.group.id, check.body, idempotencyKey);
+    const draft = { groupId: target.group.id, body: check.body };
+    let result: ApiResult<Post>;
+    if (editing && postId !== null) result = await editPost(api, postId, check.body);
+    else {
+      const outcome = await sendPost((groupId, body, key) => createPost(api, groupId, body, key), draft, unclearAttempt.current, newIdempotencyKey);
+      unclearAttempt.current = outcome.unclear;
+      result = outcome.result;
+    }
     setSending(false);
+    if (result.ok && !editing && postedDifferently(draft, result.data)) {
+      // An earlier try was posted after all, and it isn't what's in the composer now: say so, and
+      // keep the draft. Sending again posts it as a new post.
+      appEvents.emit({ type: 'post-created', post: result.data });
+      setAlert({
+        title: 'An earlier version was posted',
+        detail: `An earlier try reached ‘${result.data.group.name}’ after all, and it differs from what you’re sending now. Check it in the group before you send again.`,
+      });
+      return;
+    }
     if (result.ok) {
       appEvents.emit(editing ? { type: 'post-updated', post: result.data } : { type: 'post-created', post: result.data });
       announce(editing ? 'Post saved.' : 'Posted.');
