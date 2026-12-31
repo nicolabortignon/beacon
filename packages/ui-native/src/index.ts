@@ -1,4 +1,5 @@
 export { ActionButton, ProgressCircle, type ActionButtonProps, type ProgressCircleProps } from './ActionButton';
+export { ActionSheet, type ActionSheetAction, type ActionSheetProps } from './ActionSheet';
 export { Avatar, type AvatarProps } from './Avatar';
 export { Badge, type BadgeProps } from './Badge';
 export { Button, type ButtonProps } from './Button';
@@ -13,3 +14,4 @@ export { Text, type TextProps, type TextTone } from './Text';
 export { TextField, type TextFieldProps } from './TextField';
 export { MIN_TOUCH_TARGET, ThemeProvider, createTheme, useTheme, type ThemeProviderProps } from './theme';
 export type { Theme } from './themeModel';
+export { Tray, type TrayProps } from './Tray';
