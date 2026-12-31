@@ -123,6 +123,7 @@ The plan doesn't spell these out. The fixtures pin each one.
 - The destination must be exactly `user:` followed by a UUID in the 8-4-4-4-12 hexadecimal form. Nothing may follow it, and braces or a missing hyphen are not allowed. The scheme `user:` is case-insensitive too, like every URL scheme.
 - The name is the link text as plain text: formatting is removed, code spans keep their text, line breaks become spaces, and the result is trimmed. If it's empty, the link isn't a mention, and since `user:` isn't an allowed scheme it renders as its text.
 - The `@` that belongs to the mention is the last character of the text node right before the link, when that character is an unescaped `@`. `@@[Ana](…)` shows `@@Ana`, and `@**[Ana](…)**` keeps its `@`.
+- An autolink is a link like any other, so `<user:…>` is a mention named `user:…`. CommonMark lets an autolink sit in link text. Inside an allowed link or a mention it's plain text, since links never nest, but in the text of a link shown as text it keeps its meaning, as nothing nests once that link is gone: in `[a <user:…> b](javascript:x)` it's a mention.
 - `serializeMention` escapes all ASCII punctuation, not just the characters that matter today. CommonMark allows a backslash before any of them, and escaped they're plain text, so nothing in a name can become brackets, formatting, code, an autolink or a character reference. It also lowercases the UUID.
 - It drops control characters because none belong in a name and parsers don't keep them all: NUL becomes U+FFFD.
 - It throws a `TypeError` when the user ID isn't a UUID in the 8-4-4-4-12 form. User IDs come from the directory, so that's a bug in the caller, and the link would show as plain text rather than as a mention.
@@ -148,21 +149,29 @@ The plan doesn't spell these out. The fixtures pin each one.
 
 ## How the Rust extractor follows markdown-it
 
-pulldown-cmark can't turn raw HTML off, doesn't linkify and pairs tildes its own way, so `beacon-content` rewrites a post before its final parse:
+pulldown-cmark can't turn raw HTML off, doesn't linkify, pairs tildes its own way and doesn't close a code fence followed by a tab, so `beacon-content` rewrites a post before its final parse:
+- **Tabs after a code fence** become spaces. pulldown-cmark 0.13 only skips spaces after a closing fence, so a tab would leave the code block open, while CommonMark and markdown-it allow tabs.
 - **HTML.** Every `<` that pulldown-cmark reads as HTML gets a U+0001 marker after it, so it's text. The extractor drops every U+0001 afterwards.
 - **Bare URLs.** They're matched with a port of linkify-it's validator and markdown-it's two linkify rules. Every ASCII punctuation character inside a URL becomes `%`, so emphasis, code spans and brackets can't claim it, as with markdown-it, which takes a URL before those rules run. The extractor puts the URL as written back in its place.
+  - A URL in an image description ends with the description, which markdown-it parses on its own.
+  - On a line that starts with three backticks, a URL keeps its backticks. The line holds text only because a backtick follows the fence-like run, and without the URL's backticks it could open a code block.
 - **Tildes.** markdown-it only strikes through with `~~`. Single tildes are text: pulldown-cmark reads them as subscript, which the extractor shows as tildes again. A run of three inside a paragraph is a literal `~` and a `~~` for markdown-it, while pulldown-cmark only pairs runs of equal length. So when the run has whitespace on one side only, it gets a backslash before its first tilde. That doesn't happen when pulldown-cmark's laxer rules could then pair the `~~` with a partner markdown-it wouldn't take.
 - **Rounds.** These rewrites change how the rest of a post parses, so it's parsed again until a round finds nothing new, for at most 32 rounds. HTML goes first, then URLs in text, then URLs in image descriptions, where markdown-it's inline rule also looks, and runs of three tildes last.
 
 ## Known differences in the Rust extractor
 
-Both engines follow CommonMark, but pulldown-cmark and markdown-it differ on a few constructs that no fixture uses. Rust can disagree with TypeScript on these:
-- **Tildes.** Rust can differ on these tilde forms:
-  - runs of four or more tildes, and runs of three with no whitespace beside them (`a~~~b`);
-  - `~~` that pulldown-cmark's laxer rules let open or close where markdown-it's flanking rules don't (`a~~.`);
-  - single tildes, which pulldown-cmark pairs as subscript. The extractor shows them as tildes again, but emphasis can't pair across them.
-- **Brackets around a bare URL that contains link syntax or an escaped bracket**, such as `[a https://x.test/[b](c) d](e)`. markdown-it decides which brackets are link text before it looks for URLs, so the two can disagree on which brackets form a link.
+Both engines follow CommonMark, but pulldown-cmark and markdown-it differ on a few constructs that no fixture uses. Rust can disagree with TypeScript on these, in mentions, hashtags or plain text:
+- **Tildes.**
+  - Runs of four or more tildes, and runs of three with no whitespace beside them (`a~~~b`).
+  - `~~` flanking. pulldown-cmark lets any `~~` open that isn't followed by whitespace, and close right after another tilde, where markdown-it follows CommonMark's flanking rules: `a~~.b~~` is struck through only in Rust.
+  - Single tildes, which pulldown-cmark pairs as subscript. The extractor shows them as tildes again, but emphasis can't pair across them.
+- **Brackets that a bare URL changes.** markdown-it decides which brackets form links before it looks for URLs, so a URL's characters still count there: a backslash at its end still escapes the next character, and link syntax inside it still keeps the brackets around it from forming a link. The Rust extractor makes the URL plain text first, so those brackets can then form a link, or a mention: `[https://x.test/\](user:…)` and `[a https://x.test/[b](c) d](user:…)` are mentions only in Rust.
+- **A link inside an image inside a link**, such as `[![[a](b)](c)](d)`. CommonMark keeps only the innermost link, as pulldown-cmark does. markdown-it doesn't look inside the image and keeps the outer link too, so with `user:…` as `d` it's a mention only in TypeScript.
+- **U+0085, U+2028 and U+2029.** pulldown-cmark counts them as whitespace when it pairs `*`, `_` and `~~`, and markdown-it doesn't, so emphasis beside them can pair differently: `a *\u2028b*` is emphasised only in TypeScript, and `*\u2028*#t` holds a hashtag only there. Both count them as whitespace for hashtags and trimming.
+- **Form feed and vertical tab**, which pulldown-cmark accepts as spaces in some block syntax: `#` followed by a form feed starts a heading only in Rust. The plan's post limits make the server reject C0 control characters other than tab and newline before it calls `extract`, so stored posts never hold them.
+- **Letters added in Unicode 17**, such as the Beria Erfe and Sidetic scripts. Hashtags follow each runtime's `\p{L}`. Node 26 knows Unicode 17 and the Rust `regex` crate (regex-syntax 0.8.12) Unicode 16, so such a tag is a hashtag only in TypeScript. Other JavaScript engines, such as Hermes, have their own Unicode version.
 - **Input that needs more rounds than the crate allows.** Examples are hundreds of HTML-block lines that each expose the next, or hundreds of URLs that contain backticks or brackets or end in `\`. Later URLs wait for a new round after such a URL, because making it plain text changes how the text after it parses.
+- **Backticks after a URL on a line that starts with three backticks.** Such a URL keeps its backticks, which would otherwise let the line open a code block (see the bare URL rewrite above), so they can pair with later backticks into a code span.
 - **U+0001**, which Rust drops from the text. Posts have no use for it.
 
-In random testing while porting, mentions always agreed. Hashtags and plain text can differ in these cases.
+In random testing, 115 of 48,245 posts that mix every construct differed: none in mentions, 13 in hashtags and 114 in plain text, almost all through the tilde and bracket cases above. Posts built only from brackets, URLs and mentions differ in mentions too (35 of 150,000), all through the bracket and image cases.

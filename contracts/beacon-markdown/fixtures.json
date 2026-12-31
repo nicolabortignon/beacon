@@ -3784,6 +3784,51 @@
     "plainText": "@Ana"
   },
   {
+    "name": "an autolink to a user is a mention, also in the text of a link shown as text",
+    "input": "<user:0190a1b2-c3d4-7e5f-8a9b-0c1d2e3f4a5b> and [a <user:0190a1b2-c3d4-7e5f-8a9b-0c1d2e3f4a5c> b](javascript:x) and [c <user:0190a1b2-c3d4-7e5f-8a9b-0c1d2e3f4a5b> d](https://x.test)",
+    "ast": [
+      {
+        "type": "paragraph",
+        "children": [
+          {
+            "type": "mention",
+            "userId": "0190a1b2-c3d4-7e5f-8a9b-0c1d2e3f4a5b",
+            "name": "user:0190a1b2-c3d4-7e5f-8a9b-0c1d2e3f4a5b"
+          },
+          {
+            "type": "text",
+            "text": " and a "
+          },
+          {
+            "type": "mention",
+            "userId": "0190a1b2-c3d4-7e5f-8a9b-0c1d2e3f4a5c",
+            "name": "user:0190a1b2-c3d4-7e5f-8a9b-0c1d2e3f4a5c"
+          },
+          {
+            "type": "text",
+            "text": " b and "
+          },
+          {
+            "type": "link",
+            "href": "https://x.test",
+            "children": [
+              {
+                "type": "text",
+                "text": "c user:0190a1b2-c3d4-7e5f-8a9b-0c1d2e3f4a5b d"
+              }
+            ]
+          }
+        ]
+      }
+    ],
+    "mentions": [
+      "0190a1b2-c3d4-7e5f-8a9b-0c1d2e3f4a5b",
+      "0190a1b2-c3d4-7e5f-8a9b-0c1d2e3f4a5c"
+    ],
+    "hashtags": [],
+    "plainText": "@user:0190a1b2-c3d4-7e5f-8a9b-0c1d2e3f4a5b and a @user:0190a1b2-c3d4-7e5f-8a9b-0c1d2e3f4a5c b and c user:0190a1b2-c3d4-7e5f-8a9b-0c1d2e3f4a5b d"
+  },
+  {
     "name": "an at sign before formatting is not part of a mention",
     "input": "@**[Ana](user:0190a1b2-c3d4-7e5f-8a9b-0c1d2e3f4a5b)**",
     "ast": [
