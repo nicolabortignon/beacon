@@ -18,14 +18,15 @@
 # - If the commit is already running (pushed from the Mac), or its image already exists, the
 #   build is skipped.
 # - Builds must not starve the NAS's other services. No build starts while MemAvailable is
-#   below MIN_AVAILABLE_MB (it waits for the next poll instead). Builds run in a dedicated
-#   BuildKit container capped at BUILD_MEMORY, one step at a time, with CARGO_BUILD_JOBS rustc
-#   jobs and LTO set to CARGO_LTO. If the cap is hit, the build fails; nothing else is affected.
+#   below MIN_AVAILABLE_MB, by default the build container's cap plus 512 MiB (it waits for the
+#   next poll instead). Builds run in a dedicated BuildKit container capped at BUILD_MEMORY, one
+#   step at a time, with CARGO_BUILD_JOBS rustc jobs and LTO set to CARGO_LTO. If the cap is
+#   hit, the build fails; nothing else is affected.
 #
 # Environment (set in compose.yaml): REPO_SSH_URL, BRANCH (main), INTERVAL (60 seconds),
 # CARGO_BUILD_JOBS (2), CARGO_LTO (off), BUILD_MEMORY (1536m; empty uses Docker's default
-# builder without a cap), MIN_AVAILABLE_MB (1536), BUILD_CACHE_LIMIT (10gb, for the dedicated
-# builder only), DOCKER (docker).
+# builder without a cap), MIN_AVAILABLE_MB (empty: BUILD_MEMORY + 512), BUILD_CACHE_LIMIT
+# (10gb, for the dedicated builder only), DOCKER (docker).
 set -uo pipefail
 
 STACK="${STACK:-/stack}"
@@ -41,7 +42,8 @@ INTERVAL="${INTERVAL:-60}"
 JOBS="${CARGO_BUILD_JOBS:-2}"
 LTO="${CARGO_LTO-off}"
 BUILD_MEMORY="${BUILD_MEMORY-1536m}"
-MIN_AVAILABLE_MB="${MIN_AVAILABLE_MB:-1536}"
+MIN_AVAILABLE_MB="${MIN_AVAILABLE_MB:-}"
+HEADROOM_MB=512
 BUILD_CACHE_LIMIT="${BUILD_CACHE_LIMIT-10gb}"
 IMAGE_REPO="beacon-staging"
 BUILDER="beacon-staging-builder"
@@ -186,6 +188,19 @@ to_bytes() {  # 1536m -> 1610612736
   esac
 }
 
+# min_available_mb: the MemAvailable a build waits for. By default the build container's cap plus
+# HEADROOM_MB, so the NAS's other services keep that much while a build runs at its cap.
+min_available_mb() {
+  local cap
+  if [ -n "$MIN_AVAILABLE_MB" ]; then
+    echo "$MIN_AVAILABLE_MB"
+  elif [ -n "$BUILD_MEMORY" ] && cap="$(to_bytes "$BUILD_MEMORY")"; then
+    echo $((cap / 1024 / 1024 + HEADROOM_MB))
+  else
+    echo $((1536 + HEADROOM_MB))  # an uncapped build: as if capped at the default
+  fi
+}
+
 # The dedicated BuildKit container: memory capped (no swap), one build step at a time. Its cache
 # lives in a Docker volume, kept when the container is recreated for a new limit.
 ensure_builder() {
@@ -244,7 +259,7 @@ prune_build_cache() {
 }
 
 cycle() {
-  local remote sha last failed version tag image rc avail
+  local remote sha last failed version tag image rc avail gate
   setup_ok || return 0
   if [ -e "$ATTENTION" ]; then
     note "Deploys are stopped until a person deals with $ATTENTION and runs beaconctl resolve. It says: $(head -n 1 "$ATTENTION" | cut -d' ' -f2-)"
@@ -293,9 +308,10 @@ cycle() {
   else
     # Checked before anything else, so a postponed build costs nothing but this check.
     avail="$(mem_available_mb)"
-    if [ -n "$avail" ] && [ "$avail" -lt "$MIN_AVAILABLE_MB" ]; then
+    gate="$(min_available_mb)"
+    if [ -n "$avail" ] && [ "$avail" -lt "$gate" ]; then
       if [ "$POSTPONED" != "$sha" ]; then
-        log "Postponing the build of ${sha:0:7}: the NAS has $avail MiB of memory available and builds wait for $MIN_AVAILABLE_MB MiB"
+        log "Postponing the build of ${sha:0:7}: the NAS has $avail MiB of memory available and builds wait for $gate MiB"
         POSTPONED="$sha"
       fi
       return 0
@@ -360,9 +376,20 @@ cycle() {
   esac
 }
 
+# What the updater will do, logged once when it starts.
+announce() {
+  log "Beacon updater: watching ${REPO:-<REPO_SSH_URL not set>} ($BRANCH) every ${INTERVAL}s"
+  log "Builds start when the NAS has $(min_available_mb) MiB of memory available; build container memory limit ${BUILD_MEMORY:-none}, $JOBS cargo jobs"
+  case "$("${DOCKER_CMD[@]}" info --format '{{.SwapLimit}}' 2> /dev/null)" in
+    true) log "Swap accounting works: the build container can't use swap beyond its memory limit" ;;
+    false) log "Note: Docker reports \"No swap limit support\": the build container's memory limit doesn't cover swap, so a build can also push the NAS into swap" ;;
+    *) log "Couldn't ask Docker whether swap accounting works" ;;
+  esac
+}
+
 main() {
   mkdir -p "$STATE"
-  log "Beacon updater: watching ${REPO:-<REPO_SSH_URL not set>} ($BRANCH) every ${INTERVAL}s"
+  announce
   while [ "$STOP" = 0 ]; do
     cycle || true
     [ "$STOP" = 0 ] || break

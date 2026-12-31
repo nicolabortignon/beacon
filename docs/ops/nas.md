@@ -113,7 +113,7 @@ beaconctl() { (. ~/.config/beacon/nas.env && ssh -i "$NAS_KEY" -o LogLevel=ERROR
 
 - It polls `main` every 60 s, and acts only when `main` **moves** past the commit it last handled (`updater/last-main`). A push from the Mac or a manual rollback stays in place until the next release.
 - If `main`'s commit is already running (because you pushed it from the Mac) or already built, it skips the build.
-- **Frugal builds.** The NAS's memory is shared with many other services, so a build never starts while the NAS has less than 1.5 GiB available. It waits for a later poll and logs once that it's waiting. Builds run in their own BuildKit container (`beacon-staging-builder`), capped at 1.5 GiB without swap, one build step at a time, with 2 cargo jobs and no LTO. If a build hits the cap, that build fails ("cannot allocate memory" in its log) and nothing else on the NAS is affected. The builder's cache is trimmed to 10 GB, and other apps' build caches are never touched.
+- **Frugal builds.** The NAS's memory is shared with many other services, so a build never starts while the NAS has less than 2 GiB available: the build container's 1.5 GiB cap plus 512 MiB for everything else. It waits for a later poll and logs once that it's waiting. (The NAS usually has 1.9–2.6 GiB available, so some polls wait.) When it starts, the updater logs whether Docker's swap accounting works: without it (`docker info` says "No swap limit support"), the cap doesn't cover swap. Builds run in their own BuildKit container (`beacon-staging-builder`), capped at 1.5 GiB without swap, one build step at a time, with 2 cargo jobs and no LTO. If a build hits the cap, that build fails ("cannot allocate memory" in its log) and nothing else on the NAS is affected. The builder's cache is trimmed to 10 GB, and other apps' build caches are never touched.
 - While `NEEDS_ATTENTION` exists, it neither builds nor deploys (see [When Beacon needs a person](#when-beacon-needs-a-person)).
 - A commit whose build or deploy failed is written to `updater/failed` and isn't retried until `main` moves again. To retry it, delete that file: `rm updater/failed`. To redeploy `main` from scratch, delete `updater/last-main`.
 - Each build's log goes to `updater/build-<sha7>.log` (the newest 5 are kept).
@@ -176,11 +176,11 @@ gunzip -c backups/<file>.sql.gz | ./beaconctl compose exec -T postgres \
 | `UPDATER_CARGO_JOBS` | `2` | Parallel rustc jobs in NAS builds |
 | `UPDATER_CARGO_LTO` | `off` | Release LTO setting for NAS builds (`off`, `thin`, or empty to keep `Cargo.toml`'s) |
 | `UPDATER_BUILD_MEMORY` | `1536m` | Memory cap of the build container (empty: Docker's default builder, uncapped) |
-| `UPDATER_MIN_AVAILABLE_MB` | `1536` | MemAvailable a build waits for before it starts |
+| `UPDATER_MIN_AVAILABLE_MB` | the cap + 512 (`2048`) | MemAvailable a build waits for before it starts |
 | `BEACON_LOG` | `info` | Server log filter |
 | `BEACON_PUBLIC_URL` | empty | The address people use, if it isn't `http://<nas>:<port>` (e.g. behind a proxy). Requests from that origin pass the server's origin check. |
 
-After changing updater settings, run `beaconctl compose --profile updater up -d updater`. A new `UPDATER_BUILD_MEMORY` recreates the build container and keeps its cache. If NAS builds keep hitting the memory cap, raise `UPDATER_BUILD_MEMORY` and `UPDATER_MIN_AVAILABLE_MB` together, or deploy from the Mac. `scripts/deploy-nas.sh` reads `NAS_PORT` (default 22), `NAS_STACK_DIR` and `NAS_PLATFORM` (default `linux/amd64`) from `nas.env` when they're set.
+After changing updater settings, run `beaconctl compose --profile updater up -d updater`. A new `UPDATER_BUILD_MEMORY` recreates the build container and keeps its cache. If NAS builds keep hitting the memory cap, raise `UPDATER_BUILD_MEMORY` (the memory builds wait for follows it), or deploy from the Mac. `scripts/deploy-nas.sh` reads `NAS_PORT` (default 22), `NAS_STACK_DIR` and `NAS_PLATFORM` (default `linux/amd64`) from `nas.env` when they're set.
 
 ## Build times
 

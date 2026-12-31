@@ -164,6 +164,40 @@ rm -f "$FAKE/beaconctl-rc"
 cycles 1
 assert_eq "$sha" "$(state last-main)" "...and is tried again on the next poll"
 
+section "updater: builds wait for the build container's memory cap plus 512 MiB"
+new_nas
+memory 1800
+cycles 1
+assert_eq 0 "$(builds)" "with the default 1536m cap, 1800 MiB available isn't enough"
+assert_ok "...it says builds wait for 2048 MiB" grep -q "builds wait for 2048 MiB" "$OUT"
+memory 2100
+cycles 1
+assert_eq 1 "$(builds)" "2100 MiB is enough"
+commit two > /dev/null
+memory 1600
+cycles 1 BUILD_MEMORY=1g
+assert_eq 2 "$(builds)" "with a 1g cap, 1600 MiB is enough (it waits for 1536 MiB)"
+commit three > /dev/null
+cycles 1 MIN_AVAILABLE_MB=1700
+assert_eq 2 "$(builds)" "an explicit MIN_AVAILABLE_MB wins"
+
+section "updater: what it says when it starts"
+new_nas
+(
+  export PATH="$FAKEBIN:$PATH" DOCKER="$FAKEBIN/docker"
+  . "$UPDATER"
+  announce
+) > "$OUT" 2>&1
+assert_ok "it names the memory it waits for" grep -q "2048 MiB" "$OUT"
+assert_ok "it says swap accounting works, when it does" grep -q "Swap accounting works" "$OUT"
+echo false > "$FAKE/swap-limit"
+(
+  export PATH="$FAKEBIN:$PATH" DOCKER="$FAKEBIN/docker"
+  . "$UPDATER"
+  announce
+) > "$OUT" 2>&1
+assert_ok "...and warns when Docker has no swap limit support" grep -q "No swap limit support" "$OUT"
+
 # ---------------------------------------------------------------- summary
 
 echo

@@ -80,7 +80,8 @@ services:
   # needs a GitHub deploy key in updater/deploy_key, so it only starts with --profile updater.
   # Builds are frugal, because the NAS's other services need its memory: two cargo jobs, no
   # LTO, one build step at a time in a builder capped at BUILD_MEMORY, and no build starts
-  # while the NAS has less than MIN_AVAILABLE_MB of memory available.
+  # while the NAS has less than MIN_AVAILABLE_MB of memory available (by default the cap plus
+  # 512 MiB).
   updater:
     profiles: ["updater"]
     build:
@@ -98,7 +99,7 @@ services:
       CARGO_BUILD_JOBS: ${UPDATER_CARGO_JOBS:-2}
       CARGO_LTO: ${UPDATER_CARGO_LTO:-off}
       BUILD_MEMORY: ${UPDATER_BUILD_MEMORY:-1536m}
-      MIN_AVAILABLE_MB: ${UPDATER_MIN_AVAILABLE_MB:-1536}
+      MIN_AVAILABLE_MB: ${UPDATER_MIN_AVAILABLE_MB:-}
       # Where buildx remembers the dedicated builder (survives updater restarts).
       BUILDX_CONFIG: /stack/updater/buildx
       DOCKER: docker
