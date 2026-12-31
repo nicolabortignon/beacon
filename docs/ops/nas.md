@@ -50,7 +50,9 @@ If step 5 fails, Beacon rolls back automatically:
 
 If the database can't be restored, or the previous version isn't healthy either, `beaconctl` exits with status 2 and writes `NEEDS_ATTENTION`: see [When Beacon needs a person](#when-beacon-needs-a-person).
 
-The old version was stopped before the dump, so nothing was written between dump and restore, and **the rollback loses no data**. On success, the images are retagged `current` and `previous`, and old images are pruned (the newest 5 version tags are kept, plus the running and previous ones).
+The old version was stopped before the dump, so nothing was written between dump and restore, and **the rollback loses no data**. On success, the images are retagged `current` and `previous`, and old images are pruned (the newest 5 version tags are kept, plus the running and previous ones). Once the new version is healthy, a failure in that bookkeeping (a full disk, say) is only a warning.
+
+If `beaconctl` itself stops partway, through an unexpected error or because `.env` can't be written, it doesn't leave Beacon down: before exiting it starts the previous version again, restoring the dump first if the new version had already started, and records the outcome in `deploy.log`. Before stopping the running version it also makes sure that version's image is still tagged, so the rollback can start it.
 
 Deploying the version that's already running and healthy does nothing. A push deploy runs `beaconctl` on the NAS under `nohup`, so a dropped connection or an interrupted script doesn't stop it halfway. `beaconctl` itself ignores hang-ups and Ctrl-C while it deploys.
 

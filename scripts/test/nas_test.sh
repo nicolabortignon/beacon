@@ -99,7 +99,7 @@ assert_eq 1 "$(rc deploy beacon-staging:0.0.3-3333333)" "a version that never ge
 assert_eq "sha256:$R2" "$(running)" "the previous version runs again"
 assert_eq 0.0.2-2222222 "$(env_of BEACON_IMAGE_TAG)" ".env names the previous version again"
 assert_eq "data+$R1+$R2" "$(db)" "the database is as it was: the failed version's migration is undone"
-assert_ok "deploy.log says it rolled back" logged "0.0.3-3333333: failed (rolled back to 0.0.2-2222222)"
+assert_ok "deploy.log says it rolled back" logged "0.0.3-3333333: failed (not healthy; rolled back to 0.0.2-2222222)"
 assert_ok "the output shows the failed version's logs" grep -q "fake log line" "$OUT"
 
 section "beaconctl: usage errors and refusals"
@@ -243,6 +243,42 @@ image 0.0.3-3333333 "$R3" never-ready
 assert_eq 1 "$(rc deploy beacon-staging:0.0.3-3333333)" "a failed first deploy exits 1 (nothing to roll back to)"
 assert_ok "...removing the broken version's container" test ! -e "$FAKE/beacon"
 assert_ok "...without NEEDS_ATTENTION" test ! -e "$STACK/NEEDS_ATTENTION"
+
+section "beaconctl deploy: recovery when beaconctl stops halfway"
+new_stack
+image 0.0.1-1111111 "$R1"
+image 0.0.2-2222222 "$R2"
+image 0.0.3-3333333 "$R3"
+ctl deploy beacon-staging:0.0.1-1111111 && ctl deploy beacon-staging:0.0.2-2222222 || fail "set-up deploys"
+touch "$FAKE/fail-stop"  # the container stops, but the command fails (set -e ends beaconctl)
+assert_eq 1 "$(rc deploy beacon-staging:0.0.3-3333333)" "a deploy that dies after stopping the old version exits 1"
+rm -f "$FAKE/fail-stop"
+assert_eq "sha256:$R2" "$(running)" "...and the old version runs again"
+assert_ok "...and deploy.log says so" logged "0.0.3-3333333: failed (beaconctl stopped unexpectedly; 0.0.2-2222222 runs again)"
+
+echo "$STACK" > "$FAKE/readonly-after-dump"  # the disk fills up right after the dump
+assert_eq 1 "$(rc deploy beacon-staging:0.0.3-3333333)" "a deploy that can't write .env exits 1"
+chmod u+w "$STACK"
+assert_eq "sha256:$R2" "$(running)" "...and the old version runs again"
+assert_eq 0.0.2-2222222 "$(env_of BEACON_IMAGE_TAG)" "...and .env still names it"
+assert_ok "...and deploy.log says why" logged "0.0.3-3333333: failed (couldn't write .env; 0.0.2-2222222 runs again)"
+assert_eq "data+$R1+$R2" "$(db)" "the database wasn't touched"
+
+touch "$FAKE/fail-tag"  # bookkeeping after a healthy deploy fails
+assert_eq 0 "$(rc deploy beacon-staging:0.0.3-3333333)" "a healthy deploy whose bookkeeping fails still succeeds"
+rm -f "$FAKE/fail-tag"
+assert_eq "sha256:$R3" "$(running)" "...and the new version keeps running"
+assert_ok "...with a warning" grep -q "Warning: couldn't tag" "$OUT"
+assert_ok "...and deploy.log records it" logged "0.0.2-2222222 -> 0.0.3-3333333: ok"
+
+image 0.0.4-4444444 "$(rev 4444444)" never-ready
+echo "$STACK" > "$FAKE/readonly-after-start"  # the disk fills up while the new version starts
+assert_eq 1 "$(rc deploy beacon-staging:0.0.4-4444444)" "a failed deploy rolls back even when .env can't be written"
+chmod u+w "$STACK"
+assert_eq "sha256:$R3" "$(running)" "...and the old version runs again"
+assert_eq "data+$R1+$R2+$R3" "$(db)" "...on the restored database"
+assert_ok "...and deploy.log says .env needs fixing" logged "rolled back to 0.0.3-3333333, but .env still names 0.0.4-4444444"
+assert_ok "...and so does the output" grep -q "set BEACON_IMAGE_TAG=0.0.3-3333333" "$OUT"
 
 # ---------------------------------------------------------------- summary
 
