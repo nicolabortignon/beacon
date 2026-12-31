@@ -220,20 +220,23 @@ describe('group page', () => {
     const homeKey = feedKey({kind: 'home'});
     const hashtagKey = feedKey({kind: 'hashtag', tag: 'launch'});
 
-    /** Home and hashtag feeds that already hold the group's posts, as after visiting them. */
-    function cacheOtherFeeds(queryClient: ReturnType<typeof renderApp>['queryClient']) {
+    /** Home and hashtag feeds that already hold a group's posts, as after visiting them. */
+    function cacheOtherFeeds(
+      queryClient: ReturnType<typeof renderApp>['queryClient'],
+      groupPosts: Post[] = boardPosts
+    ) {
       const page = (items: Post[]) => ({items, nextCursor: null, seenPostId: null});
       queryClient.setQueryData<FeedData>(homeKey, {
-        pages: [page([...boardPosts, elsewhere])],
+        pages: [page([...groupPosts, elsewhere])],
         pageParams: [null]
       });
       queryClient.setQueryData<FeedData>(hashtagKey, {
-        pages: [page([boardPosts[0]!, elsewhere])],
+        pages: [page([groupPosts[0]!, elsewhere])],
         pageParams: [null]
       });
       queryClient.setQueryData<FeedPageData>(
         ['feed-latest', 'home'],
-        page([...boardPosts, elsewhere])
+        page([...groupPosts, elsewhere])
       );
     }
 
@@ -287,6 +290,48 @@ describe('group page', () => {
         hashtag: [elsewhere.id],
         latestHome: [elsewhere.id]
       });
+    });
+
+    it('leave only the home feed when the group is open, at once and without the server', async () => {
+      const lounge = groupFixture(8, {
+        name: 'Lounge',
+        privacy: 'open',
+        viewerRole: 'member',
+        viewer: viewerAs.member
+      });
+      const loungePosts = postsFixture(2, 2, {group: groupRefOf(lounge)});
+      let isMember = true;
+      const {user, queryClient} = renderGroup(lounge, {
+        'GET /api/v1/groups/:id': () =>
+          json(isMember ? lounge : {...lounge, viewerRole: null, viewer: viewerAs.outsider}),
+        'GET /api/v1/groups/:id/posts': () =>
+          json({pinned: [], items: loungePosts, nextCursor: null}),
+        'DELETE /api/v1/groups/:id/members/:userId': () => {
+          isMember = false;
+          return noContent();
+        },
+        // Held back: whatever the home feed shows comes from the reader leaving.
+        'GET /api/v1/feed': () => new Promise<Response>(() => {})
+      });
+      cacheOtherFeeds(queryClient, loungePosts);
+      await screen.findByRole('feed', {name: 'Posts in Lounge'});
+
+      await user.click(
+        within(await openMoreActions(user)).getByRole('menuitem', {name: 'Leave group…'})
+      );
+      await user.click(
+        within(await screen.findByRole('alertdialog')).getByRole('button', {name: 'Leave'})
+      );
+
+      expect(await screen.findByText('You left Lounge.')).toBeDefined();
+      expect(cachedIds(queryClient)).toEqual({
+        home: [elsewhere.id],
+        hashtag: [loungePosts[0]!.id, elsewhere.id],
+        latestHome: [elsewhere.id]
+      });
+      // Anyone can read an open group: its own feed stays.
+      const feed = await screen.findByRole('feed', {name: 'Posts in Lounge'});
+      expect(within(feed).getAllByRole('article')).toHaveLength(2);
     });
 
     it('aren’t available when the server no longer has them, and the page says why', async () => {
