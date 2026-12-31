@@ -357,18 +357,15 @@ pub(crate) async fn load<'e>(
         .await
 }
 
-/// Like [`load`], locking the group's row until the transaction ends, so changes to one group's
-/// members, settings and pins happen one at a time.
-pub(crate) async fn lock(
-    conn: &mut PgConnection,
-    id: Uuid,
-    viewer: Uuid,
-) -> Result<Option<GroupRow>, sqlx::Error> {
-    sqlx::query_as(concat!(select_group!(), " for update of g"))
-        .bind(viewer)
+/// Waits for the group's row lock and holds it until the transaction ends, so changes to one
+/// group's members, settings, pins and posts happen one at a time. `for no key update` leaves
+/// rows that only refer to the group, such as new members, free to be written meanwhile.
+pub(crate) async fn lock_row(conn: &mut PgConnection, id: Uuid) -> Result<(), sqlx::Error> {
+    sqlx::query("select 1 from groups where id = $1 for no key update")
         .bind(id)
-        .fetch_optional(conn)
-        .await
+        .execute(conn)
+        .await?;
+    Ok(())
 }
 
 /// The group at path `id` if the caller can see it; otherwise `not_found`.
@@ -380,13 +377,22 @@ pub(crate) async fn visible(auth: &AuthSession, id: &str) -> Result<GroupRow, Ap
     Ok(group)
 }
 
-/// Like [`visible`], locking the group's row (see [`lock`]).
+/// Like [`visible`], then locks the group's row (see [`lock_row`]) and loads it again, so what
+/// the caller may do is decided on the group as it is once the lock is theirs. Only people who
+/// can see the group ever wait for its lock.
 pub(crate) async fn lock_visible(
     conn: &mut PgConnection,
     auth: &AuthSession,
     id: &str,
 ) -> Result<(GroupRow, GroupFacts, Actor), ApiError> {
-    let group = lock(conn, parse_id(id)?, auth.user.id)
+    let id = parse_id(id)?;
+    let group = load(&mut *conn, id, auth.user.id)
+        .await?
+        .ok_or(ApiError::NotFound)?;
+    policy::see_group(&group.facts(), &group.actor(auth.user.org_role)?)?;
+    lock_row(&mut *conn, id).await?;
+    // A statement of its own, so it sees whatever changed while waiting for the lock.
+    let group = load(&mut *conn, id, auth.user.id)
         .await?
         .ok_or(ApiError::NotFound)?;
     let facts = group.facts();

@@ -1,10 +1,14 @@
 //! Driving the groups and posts API in tests: an organisation whose people are signed in
 //! without the cost of password hashing, groups, posts, and reading the answers.
 
+use std::time::Duration;
+
 use axum::body::Body;
 use axum::http::{Response, StatusCode};
 use beacon_server::auth::token::Token;
 use serde_json::{Value, json};
+use sqlx::{Postgres, Transaction};
+use tokio::task::JoinHandle;
 use uuid::Uuid;
 
 use super::accounts::{Call, TestApp};
@@ -221,4 +225,41 @@ pub fn group_uri(group: &Value, rest: &str) -> String {
 /// `/api/v1/posts/{id}` and below.
 pub fn post_uri(post: &Value, rest: &str) -> String {
     format!("/api/v1/posts/{}{rest}", id_of(post))
+}
+
+/// Sends `call` from a task of its own, so the test can go on while it waits for a lock.
+pub fn send_in_background(app: &TestApp, call: Call) -> JoinHandle<(StatusCode, Value)> {
+    let app = app.clone();
+    tokio::spawn(async move { answer(app.send(call).await).await })
+}
+
+/// Begins a transaction of the test's own that holds the row of `table` with `id` locked until
+/// it commits or is dropped.
+pub async fn hold_row(app: &TestApp, table: &str, id: Uuid) -> Transaction<'static, Postgres> {
+    let sql = match table {
+        "groups" => "select 1 from groups where id = $1 for update",
+        "posts" => "select 1 from posts where id = $1 for update",
+        _ => panic!("no lock for {table}"),
+    };
+    let mut held = app.db.begin().await.unwrap();
+    sqlx::query(sql).bind(id).execute(&mut *held).await.unwrap();
+    held
+}
+
+/// Waits until `count` sessions of the test's database are waiting for a lock.
+pub async fn until_waiting_for_locks(app: &TestApp, count: i64) {
+    for _ in 0..1000 {
+        let waiting: i64 = sqlx::query_scalar(
+            "select count(*) from pg_stat_activity \
+             where datname = current_database() and wait_event_type = 'Lock'",
+        )
+        .fetch_one(&app.db)
+        .await
+        .unwrap();
+        if waiting >= count {
+            return;
+        }
+        tokio::time::sleep(Duration::from_millis(10)).await;
+    }
+    panic!("{count} requests never queued for the lock");
 }

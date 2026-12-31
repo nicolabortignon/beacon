@@ -184,8 +184,9 @@ pub(crate) async fn load<'e>(
         .await
 }
 
-/// The post at path `id` if `allowed` lets `auth`'s user act on it, locking it (and with
-/// `lock_group`, its group) until the transaction ends.
+/// The post at path `id` if `allowed` lets `auth`'s user act on it, locked until the
+/// transaction ends (with `lock_group`, its group too, taken first). `allowed` is asked before
+/// locking, so only people who may act ever wait, and again on the post as it is once locked.
 async fn lock_post(
     conn: &mut PgConnection,
     auth: &AuthSession,
@@ -194,15 +195,20 @@ async fn lock_post(
     allowed: impl Fn(&PostRow) -> Result<(), ApiError>,
 ) -> Result<PostRow, ApiError> {
     let id: Uuid = id.parse().map_err(|_| ApiError::NotFound)?;
-    let query = if lock_group {
-        concat!(select_posts!(), "where p.id = $2 for update of p, g")
-    } else {
-        concat!(select_posts!(), "where p.id = $2 for update of p")
-    };
-    let post = sqlx::query_as::<_, PostRow>(query)
-        .bind(auth.user.id)
+    let post = load(&mut *conn, id, auth.user.id)
+        .await?
+        .filter(|post| !post.deleted)
+        .ok_or(ApiError::NotFound)?;
+    allowed(&post)?;
+    if lock_group {
+        groups::lock_row(&mut *conn, post.group_id).await?;
+    }
+    sqlx::query("select 1 from posts where id = $1 for no key update")
         .bind(id)
-        .fetch_optional(conn)
+        .execute(&mut *conn)
+        .await?;
+    // A statement of its own, so it sees whatever changed while waiting for the locks.
+    let post = load(&mut *conn, id, auth.user.id)
         .await?
         .filter(|post| !post.deleted)
         .ok_or(ApiError::NotFound)?;
