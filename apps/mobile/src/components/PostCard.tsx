@@ -1,0 +1,212 @@
+// A post in a feed: its group (on feeds that mix groups), author, time, labels and body, with a
+// "More" action sheet built from the post's viewer flags.
+
+import type { Post } from '@beacon/core';
+import { ActionButton, Avatar, Text, useTheme } from '@beacon/ui-native';
+import { useRouter } from 'expo-router';
+import { memo, useCallback, useMemo } from 'react';
+import { AccessibilityInfo, Alert, Linking, Pressable, View } from 'react-native';
+import { useActionSheet } from '@/components/ActionSheetHost';
+import { BeaconMarkdown } from '@/components/BeaconMarkdown';
+import { Icon } from '@/components/Icon';
+import type { ApiError } from '@/lib/api';
+import { appEvents } from '@/lib/events';
+import { postMenuActions, type PostMenuAction } from '@/lib/groups';
+import { deletePost, pinPost, unpinPost } from '@/lib/groupsApi';
+import { parsePostBody } from '@/lib/markdown/parse';
+import { failureDialog } from '@/lib/messages';
+import { useApi } from '@/lib/session';
+import { formatDateTime, formatTimeAgo, parseTime } from '@/lib/time';
+
+const announce = (message: string) => AccessibilityInfo.announceForAccessibilityWithOptions(message, { queue: true });
+
+/** Nothing opens when the session ended: sign-in is already showing. */
+function showFailure(title: string, error: ApiError) {
+  const dialog = failureDialog(title, error);
+  if (dialog !== null) Alert.alert(dialog.title, dialog.message, undefined, { cancelable: true });
+}
+
+const ACTION_LABELS: Readonly<Record<PostMenuAction, string>> = {
+  edit: 'Edit post',
+  pin: 'Pin post',
+  unpin: 'Unpin post',
+  delete: 'Delete post',
+};
+
+const ACTION_HINTS: Readonly<Record<PostMenuAction, string>> = {
+  edit: 'Opens the post for editing',
+  pin: 'Shows it at the top of the group’s posts',
+  unpin: 'Returns it to its place among the group’s posts',
+  delete: 'Asks you to confirm first',
+};
+
+/** Opens a post's action sheet: edit, pin or unpin, delete, as its viewer flags allow. */
+export function usePostMenu(): (post: Post) => void {
+  const api = useApi();
+  const router = useRouter();
+  const showSheet = useActionSheet();
+
+  return useCallback(
+    (post: Post) => {
+      const remove = async () => {
+        const result = await deletePost(api, post.id);
+        // Already gone counts as done.
+        if (result.ok || (result.error.kind === 'http' && result.error.status === 404)) {
+          appEvents.emit({ type: 'post-removed', postId: post.id });
+          announce('Post deleted.');
+        } else {
+          showFailure('Couldn’t delete the post', result.error);
+        }
+      };
+      const setPinned = async (pinned: boolean) => {
+        const result = pinned ? await pinPost(api, post.id) : await unpinPost(api, post.id);
+        if (result.ok) {
+          appEvents.emit({ type: 'post-updated', post: result.data });
+          announce(pinned ? 'Post pinned.' : 'Post unpinned.');
+        } else {
+          showFailure(pinned ? 'Couldn’t pin the post' : 'Couldn’t unpin the post', result.error);
+        }
+      };
+      const run = (action: PostMenuAction) => {
+        switch (action) {
+          case 'edit':
+            router.push({ pathname: '/compose', params: { postId: post.id } });
+            return;
+          case 'pin':
+          case 'unpin':
+            setPinned(action === 'pin');
+            return;
+          case 'delete':
+            Alert.alert(
+              'Delete this post?',
+              'It will be removed for everyone, and this can’t be undone.',
+              [
+                { text: 'Cancel', style: 'cancel' },
+                { text: 'Delete', style: 'destructive', onPress: remove },
+              ],
+              // Back closes it on Android, as Cancel does.
+              { cancelable: true },
+            );
+            return;
+        }
+      };
+      showSheet({
+        title: `Post by ${post.author.displayName}`,
+        actions: postMenuActions(post).map((action) => ({
+          key: action,
+          label: ACTION_LABELS[action],
+          destructive: action === 'delete',
+          accessibilityHint: ACTION_HINTS[action],
+          onPress: () => run(action),
+        })),
+      });
+    },
+    [api, router, showSheet],
+  );
+}
+
+export interface PostCardProps {
+  post: Post;
+  /** On feeds that mix groups (home, hashtags); a group's own feed leaves it out. */
+  showGroup: boolean;
+  /** For relative times; the list updates it every minute. */
+  now: number;
+  onPressMore: (post: Post) => void;
+}
+
+export const PostCard = memo(function PostCard({ post, showGroup, now, onPressMore }: PostCardProps) {
+  const theme = useTheme();
+  const { colors, spacing, cornerRadius } = theme;
+  const router = useRouter();
+  const blocks = useMemo(() => parsePostBody(post.body), [post.body]);
+  const created = parseTime(post.createdAt);
+  const edited = post.editedAt !== null;
+  const timeText = [created === null ? null : formatTimeAgo(created, now), edited ? 'edited' : null].filter((part) => part !== null).join(' · ');
+  const spokenTime = created === null ? null : `posted ${formatTimeAgo(created, now)}, ${formatDateTime(created)}`;
+  const hasActions = postMenuActions(post).length > 0;
+
+  const openLink = useCallback((href: string) => {
+    Linking.openURL(href).catch(() => Alert.alert('Couldn’t open the link', href, undefined, { cancelable: true }));
+  }, []);
+  const openPerson = useCallback((userId: string) => router.push({ pathname: '/people/[id]', params: { id: userId } }), [router]);
+  const openHashtag = useCallback((tag: string) => router.push({ pathname: '/hashtags/[tag]', params: { tag } }), [router]);
+
+  return (
+    <View style={{ backgroundColor: colors.backgroundLayer1, borderRadius: cornerRadius.large, borderCurve: 'continuous', padding: spacing[300], gap: spacing[200] }}>
+      {showGroup || post.pinned ? (
+        <View style={{ flexDirection: 'row', alignItems: 'center', gap: spacing[200], marginTop: -spacing[100], marginBottom: -spacing[100] }}>
+          {showGroup ? (
+            <Pressable
+              accessibilityRole="link"
+              accessibilityLabel={`In ${post.group.name}`}
+              accessibilityHint="Opens the group"
+              onPress={() => router.push({ pathname: '/groups/[id]', params: { id: post.group.id } })}
+              style={({ pressed }) => ({
+                flexShrink: 1,
+                flexDirection: 'row',
+                alignItems: 'center',
+                gap: spacing[100],
+                minHeight: theme.minTouchTarget,
+                borderRadius: cornerRadius.medium,
+                paddingHorizontal: spacing[100],
+                marginLeft: -spacing[100],
+                backgroundColor: pressed ? colors.gray[200] : 'transparent',
+              })}
+            >
+              <Icon name="groups" color={colors.neutralSubduedContent} size={16} />
+              <Text variant="metaStrong" numberOfLines={1} style={{ flexShrink: 1, color: colors.neutralContent }}>
+                {post.group.name}
+              </Text>
+            </Pressable>
+          ) : null}
+          {post.pinned ? (
+            <View
+              accessible
+              accessibilityLabel="Pinned post"
+              style={{ flexDirection: 'row', alignItems: 'center', gap: spacing[75], minHeight: theme.minTouchTarget, marginLeft: showGroup ? 'auto' : 0 }}
+            >
+              <Icon name="pin" color={colors.neutralSubduedContent} size={16} />
+              <Text variant="meta">Pinned</Text>
+            </View>
+          ) : null}
+        </View>
+      ) : null}
+      <View style={{ flexDirection: 'row', alignItems: 'flex-start', gap: spacing[200] }}>
+        <Pressable
+          accessibilityRole="link"
+          accessibilityLabel={[post.author.displayName, spokenTime, edited ? 'edited' : null].filter((part) => part !== null).join(', ')}
+          accessibilityHint="Opens their profile"
+          onPress={() => openPerson(post.author.id)}
+          style={({ pressed }) => ({
+            flex: 1,
+            flexDirection: 'row',
+            alignItems: 'center',
+            gap: spacing[200],
+            minHeight: theme.minTouchTarget,
+            borderRadius: cornerRadius.medium,
+            backgroundColor: pressed ? colors.gray[200] : 'transparent',
+          })}
+        >
+          <Avatar name={post.author.displayName} size={40} />
+          <View style={{ flex: 1, gap: spacing[25] }}>
+            <Text variant="titleSm" numberOfLines={2}>
+              {post.author.displayName}
+            </Text>
+            {timeText !== '' ? <Text variant="meta">{timeText}</Text> : null}
+          </View>
+        </Pressable>
+        {hasActions ? (
+          <ActionButton
+            label={`More actions for the post by ${post.author.displayName}`}
+            accessibilityHint="Opens a list of actions"
+            onPress={() => onPressMore(post)}
+            style={{ marginRight: -spacing[100], marginTop: -spacing[50] }}
+          >
+            <Icon name="more" color={colors.neutralContent} />
+          </ActionButton>
+        ) : null}
+      </View>
+      <BeaconMarkdown blocks={blocks} onPressLink={openLink} onPressMention={openPerson} onPressHashtag={openHashtag} />
+    </View>
+  );
+});
