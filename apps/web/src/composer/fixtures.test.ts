@@ -1,0 +1,63 @@
+import {type Block, extractBeaconMarkdown, parseBeaconMarkdown} from '@beacon/core';
+import {createEditor} from 'lexical';
+import {describe, expect, it} from 'vitest';
+import {beaconMarkdownFixtures} from '../test/beaconMarkdownFixtures';
+import {$importBeaconAst} from './importAst';
+import {$exportBody} from './markdown';
+import {COMPOSER_NODES} from './nodes';
+
+// Every case of the shared fixtures, opened for editing and saved untouched, reads back as the
+// same tree: editing a post changes only what the writer changes.
+
+/**
+ * Posts the editor can't hold exactly, and why. For these, what readers see stays the same: the
+ * same text, mentions and hashtags.
+ */
+const HELD_LOOSELY: Readonly<Record<string, string>> = {
+  'formatting nested more than 64 deep adds no structure, so text joins the level above':
+    'The editor has one level of each format.',
+  'bullet list': 'Lists of one kind that follow each other are one list in the editor.',
+  'nested lists and loose items': 'A list item holds lines, not paragraphs.',
+  'nested quotes with a list': 'A quote holds lines, not blocks.',
+  'empty mention names are not mentions': 'Spaces at the end of a post are trimmed.',
+  'a URL ending in asterisks leaves them out':
+    'Formatting that runs on into a link is written on each side of it.',
+  'a non-breaking space alone is trimmed': 'A post of spaces alone is empty.'
+};
+
+/** Opens a post's tree in the editor, as editing does, and writes it out again untouched. */
+function throughTheEditor(blocks: Block[]): string {
+  const editor = createEditor({
+    namespace: 'test',
+    nodes: COMPOSER_NODES,
+    onError: error => {
+      throw error;
+    }
+  });
+  editor.update(() => $importBeaconAst(blocks), {discrete: true});
+  return editor.getEditorState().read(() => $exportBody());
+}
+
+/** What a reader sees, without regard to how it's spaced or broken into lines. */
+function seen(source: string) {
+  const {mentions, hashtags, plainText} = extractBeaconMarkdown(source);
+  return {mentions, hashtags, plainText: plainText.replace(/\s+/g, ' ')};
+}
+
+describe.each(beaconMarkdownFixtures)('the composer: $name', fixture => {
+  const reason = HELD_LOOSELY[fixture.name];
+  if (reason === undefined) {
+    it('writes the post back as Markdown that reads the same', () => {
+      expect(parseBeaconMarkdown(throughTheEditor(fixture.ast))).toStrictEqual(fixture.ast);
+    });
+  } else {
+    it(`shows readers the same post (${reason})`, () => {
+      expect(seen(throughTheEditor(fixture.ast))).toEqual(seen(fixture.input));
+    });
+  }
+});
+
+it('names only fixtures that exist among those the editor holds loosely', () => {
+  const names = new Set(beaconMarkdownFixtures.map(fixture => fixture.name));
+  expect(Object.keys(HELD_LOOSELY).filter(name => !names.has(name))).toEqual([]);
+});
