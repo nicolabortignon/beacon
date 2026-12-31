@@ -1,6 +1,6 @@
 import type { User } from '@beacon/core';
 import { describe, expect, it } from 'vitest';
-import { hasErrors, matchFieldErrors, profileChanges, profileDraft, validateProfile, validateSignIn } from './validation';
+import { PROFILE_FIELDS, firstInvalidField, hasErrors, matchFieldErrors, profileChanges, profileDraft, validateProfile, validateSignIn } from './validation';
 
 const user: User = {
   id: 'u1',
@@ -85,5 +85,16 @@ describe('hasErrors', () => {
     expect(hasErrors({})).toBe(false);
     expect(hasErrors({ email: undefined })).toBe(false);
     expect(hasErrors({ email: 'Enter your email address.' })).toBe(true);
+  });
+});
+
+describe('firstInvalidField', () => {
+  it('picks the first field with an error in the order the form shows them', () => {
+    expect(firstInvalidField({ bio: 'Too long.', jobTitle: 'Too long.' }, PROFILE_FIELDS)).toBe('jobTitle');
+    expect(firstInvalidField({ timeZone: undefined, bio: 'Too long.' }, PROFILE_FIELDS)).toBe('bio');
+  });
+
+  it('returns null when no field has an error', () => {
+    expect(firstInvalidField({}, PROFILE_FIELDS)).toBeNull();
   });
 });

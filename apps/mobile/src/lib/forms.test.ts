@@ -1,7 +1,7 @@
 import type { ProfileUpdate, User } from '@beacon/core';
 import { describe, expect, it, vi } from 'vitest';
 import type { ApiError, ApiResult } from './api';
-import { saveProfile, submitSignIn } from './forms';
+import { SESSION_ENDED, saveProfile, signInNotice, submitSignIn } from './forms';
 import { profileDraft } from './validation';
 
 const user: User = {
@@ -71,6 +71,10 @@ describe('submitSignIn', () => {
     expect(outcome).toEqual({ kind: 'failed', fieldErrors: { email: 'Enter a valid email address.' }, alert: null });
   });
 
+  it('treats a sign-in cancelled by a server change as cancelled, with no message', async () => {
+    expect(await submitSignIn({ email: 'ada@example.com', password: 'pw' }, failing({ kind: 'aborted' }))).toEqual({ kind: 'cancelled' });
+  });
+
   it('explains an unreachable server', async () => {
     const outcome = await submitSignIn({ email: 'ada@example.com', password: 'pw' }, failing({ kind: 'network' }));
     expect(outcome).toMatchObject({ alert: { title: "Can't reach the server" } });
@@ -126,5 +130,23 @@ describe('saveProfile', () => {
   it('explains other failures in an alert', async () => {
     const outcome = await saveProfile(user, { ...profileDraft(user), pronouns: 'she/her' }, failing(httpError(503)));
     expect(outcome).toMatchObject({ kind: 'failed', fieldErrors: {}, alert: { title: "The server isn't available right now" } });
+  });
+});
+
+describe('signInNotice', () => {
+  const wrongDetails = { title: 'Email or password is incorrect', detail: 'Check them and try again.' };
+
+  it('shows the session-ended notice until the person tries to sign in', () => {
+    expect(signInNotice(null, 'expired', 0)).toEqual({ message: SESSION_ENDED, tone: 'notice' });
+    expect(signInNotice(null, null, 0)).toBeNull();
+  });
+
+  it('shows the last attempt\'s error instead', () => {
+    expect(signInNotice(wrongDetails, 'expired', 1)).toEqual({ message: wrongDetails, tone: 'error' });
+  });
+
+  it('does not bring the session-ended notice back after an attempt', () => {
+    // An attempt that only had field errors leaves no alert.
+    expect(signInNotice(null, 'expired', 1)).toBeNull();
   });
 });

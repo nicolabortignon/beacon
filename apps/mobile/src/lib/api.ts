@@ -161,16 +161,14 @@ export function createApiClient(options: ApiClientOptions): ApiClient {
         return parsed === undefined ? failure({ kind: 'invalid-response', status }) : { ok: true, data: parsed };
       }
 
-      const problem = parseProblem(parseJson(text));
-      if (status === 401 && token !== null && (problem.code === 'unauthorized' || problem.code === null)) {
-        onUnauthorized?.(token);
-      }
-      return failure({
+      const error: ApiError = {
         kind: 'http',
         status,
-        ...problem,
+        ...parseProblem(parseJson(text)),
         retryAfterSeconds: parseRetryAfter(response.headers.get('Retry-After'), now()),
-      });
+      };
+      if (token !== null && endsSession(error)) onUnauthorized?.(token);
+      return failure(error);
     } finally {
       clearTimeout(timer);
       signal?.removeEventListener('abort', cancel);
@@ -178,6 +176,14 @@ export function createApiClient(options: ApiClientOptions): ApiClient {
   }
 
   return { baseUrl, authenticated: token !== null, request };
+}
+
+/**
+ * True when the server rejected the session token: a 401 with code `unauthorized`, or with no
+ * problem body (a proxy). Other 401 codes, such as wrong sign-in details, don't end a session.
+ */
+export function endsSession(error: ApiError): boolean {
+  return error.kind === 'http' && error.status === 401 && (error.code === 'unauthorized' || error.code === null);
 }
 
 /** `https://host` + `/api/v1` + path + query string. */

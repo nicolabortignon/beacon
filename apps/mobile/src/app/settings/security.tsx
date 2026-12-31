@@ -5,8 +5,8 @@ import { AccessibilityInfo, Alert, View } from 'react-native';
 import { Icon } from '@/components/Icon';
 import { StackScroll } from '@/components/Screen';
 import { listSessions, revokeOtherSessions, revokeSession } from '@/lib/accountsApi';
-import { describeDevice, lastActiveLabel, revokedOthersMessage, signedInLabel, sortSessions } from '@/lib/devices';
-import { apiErrorMessage, type ErrorMessage } from '@/lib/messages';
+import { describeDevice, lastActiveLabel, revokedOthersMessage, signOutLabel, signedInLabel, sortSessions } from '@/lib/devices';
+import { apiErrorMessage, failureDialog, type ErrorMessage } from '@/lib/messages';
 import { useApi } from '@/lib/session';
 
 type DevicesState =
@@ -15,6 +15,14 @@ type DevicesState =
   | { readonly status: 'error'; readonly message: ErrorMessage };
 
 const announce = (message: string) => AccessibilityInfo.announceForAccessibilityWithOptions(message, { queue: true });
+
+/**
+ * Failed actions open a dialog, which is seen wherever the list is scrolled to; Back closes it on
+ * Android. Nothing opens when the session ended: sign-in is already showing.
+ */
+const showFailure = (dialog: { readonly title: string; readonly message: string } | null) => {
+  if (dialog !== null) Alert.alert(dialog.title, dialog.message, undefined, { cancelable: true });
+};
 
 /**
  * "Signed-in devices" (the web app's /settings/security): every session on the account, with
@@ -27,7 +35,6 @@ export default function SignedInDevicesScreen() {
   const [refreshing, setRefreshing] = useState(false);
   const [revoking, setRevoking] = useState<ReadonlySet<string>>(new Set());
   const [revokingOthers, setRevokingOthers] = useState(false);
-  const [actionError, setActionError] = useState<ErrorMessage | null>(null);
 
   const load = useCallback(
     async (signal?: AbortSignal) => {
@@ -46,7 +53,6 @@ export default function SignedInDevicesScreen() {
 
   const refresh = async () => {
     setRefreshing(true);
-    setActionError(null);
     await load();
     setRefreshing(false);
   };
@@ -57,7 +63,6 @@ export default function SignedInDevicesScreen() {
   const revoke = async (session: Session) => {
     const { name } = describeDevice(session.userAgent, session.client);
     setRevoking((current) => new Set(current).add(session.id));
-    setActionError(null);
     const result = await revokeSession(api, session.id);
     setRevoking((current) => {
       const next = new Set(current);
@@ -69,17 +74,16 @@ export default function SignedInDevicesScreen() {
       removeSessions((other) => other.id !== session.id);
       announce(`Signed out of ${name}.`);
     } else {
-      setActionError(apiErrorMessage(result.error));
+      showFailure(failureDialog(`Couldn't sign out of ${name}`, result.error));
     }
   };
 
   const revokeOthers = async () => {
     setRevokingOthers(true);
-    setActionError(null);
     const result = await revokeOtherSessions(api);
     setRevokingOthers(false);
     if (!result.ok) {
-      setActionError(apiErrorMessage(result.error));
+      showFailure(failureDialog("Couldn't sign out of other devices", result.error));
       return;
     }
     removeSessions((session) => session.current);
@@ -88,10 +92,15 @@ export default function SignedInDevicesScreen() {
 
   // Signing out of several devices at once is confirmed first.
   const confirmRevokeOthers = () =>
-    Alert.alert('Sign out of all other devices?', "You'll stay signed in on this device.", [
-      { text: 'Cancel', style: 'cancel' },
-      { text: 'Sign out', style: 'destructive', onPress: revokeOthers },
-    ]);
+    Alert.alert(
+      'Sign out of all other devices?',
+      "You'll stay signed in on this device.",
+      [
+        { text: 'Cancel', style: 'cancel' },
+        { text: 'Sign out', style: 'destructive', onPress: revokeOthers },
+      ],
+      { cancelable: true },
+    );
 
   const now = Date.now();
   const hasOthers = state.status === 'loaded' && state.sessions.some((session) => !session.current);
@@ -99,11 +108,6 @@ export default function SignedInDevicesScreen() {
   return (
     <StackScroll refreshing={refreshing} onRefresh={refresh}>
       <Text tone="subdued">These devices are signed in to your account. If you don't recognise one, sign out of it.</Text>
-      {actionError !== null ? (
-        <InlineAlert variant="negative" title={actionError.title}>
-          {actionError.detail}
-        </InlineAlert>
-      ) : null}
       {state.status === 'loading' ? (
         <View style={{ alignItems: 'center', paddingVertical: spacing[600] }}>
           <ProgressCircle label="Loading signed-in devices" />
@@ -172,7 +176,7 @@ function DeviceRow({ session, now, busy, onRevoke }: { session: Session; now: nu
             fillStyle="outline"
             isPending={busy}
             onPress={onRevoke}
-            accessibilityLabel={`Sign out of ${device.name}`}
+            accessibilityLabel={signOutLabel(session, now)}
             style={{ alignSelf: 'center' }}
           >
             Sign out

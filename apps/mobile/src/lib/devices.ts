@@ -83,6 +83,16 @@ export function lastActiveLabel(session: Session, now: number): string {
   return lastSeen === null ? 'Last active time unknown' : `Active ${formatTimeAgo(lastSeen, now)}`;
 }
 
+/**
+ * The screen reader name of a device's sign-out button: "Sign out of iPhone, active 3 hours ago".
+ * The activity tells devices with the same name apart.
+ */
+export function signOutLabel(session: Session, now: number): string {
+  const { name } = describeDevice(session.userAgent, session.client);
+  const activity = lastActiveLabel(session, now);
+  return `Sign out of ${name}, ${activity.charAt(0).toLowerCase()}${activity.slice(1)}`;
+}
+
 /** "Signed in 12 Dec 2026". */
 export function signedInLabel(session: Session): string | null {
   const created = parseTime(session.createdAt);

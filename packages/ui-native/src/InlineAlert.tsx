@@ -13,6 +13,8 @@ export interface InlineAlertProps {
   children?: string;
   /** Read out by screen readers when it appears or its text changes (queued). Default true. */
   announce?: boolean;
+  /** Changing it reads the alert out again, e.g. when the same error happens twice in a row. */
+  announceKey?: string | number;
   /** At most one action, such as "Try again", shown under the text. */
   action?: ReactNode;
   style?: StyleProp<ViewStyle>;
@@ -27,7 +29,7 @@ const GLYPHS: Record<StatusVariant, GlyphName | null> = {
 };
 
 /** Spectrum 2 style inline alert: a bordered message about the current view. */
-export function InlineAlert({ variant = 'neutral', title, children, announce = true, action, style }: InlineAlertProps) {
+export function InlineAlert({ variant = 'neutral', title, children, announce = true, announceKey, action, style }: InlineAlertProps) {
   const theme = useTheme();
   const { visual } = statusColors(theme.colors, variant);
   const glyph = GLYPHS[variant];
@@ -37,7 +39,7 @@ export function InlineAlert({ variant = 'neutral', title, children, announce = t
   // reading the button press that caused it.
   useEffect(() => {
     if (announce) AccessibilityInfo.announceForAccessibilityWithOptions(message, { queue: true });
-  }, [announce, message]);
+  }, [announce, message, announceKey]);
 
   return (
     <View

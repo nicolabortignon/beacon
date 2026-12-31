@@ -9,6 +9,10 @@ describe('jobLine', () => {
     expect(jobLine({ jobTitle: null, department: 'Research' })).toBe('Research');
     expect(jobLine({ jobTitle: ' ', department: null })).toBeNull();
   });
+
+  it('tolerates fields missing from an older or newer server', () => {
+    expect(jobLine({ department: 'Research' } as unknown as { jobTitle: string | null; department: string | null })).toBe('Research');
+  });
 });
 
 describe('roleLabel', () => {

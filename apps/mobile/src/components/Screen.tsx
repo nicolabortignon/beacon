@@ -1,5 +1,5 @@
 import { Text, useTheme } from '@beacon/ui-native';
-import type { ReactNode } from 'react';
+import type { ComponentRef, ReactNode, Ref } from 'react';
 import { KeyboardAvoidingView, Platform, RefreshControl, ScrollView, View } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
@@ -83,13 +83,22 @@ export function ScrollScreen({ title, headerAction, children, ...refresh }: Titl
  * Content of a screen pushed onto the stack, under its native header: scrolls, stays clear of the
  * keyboard and the home indicator, with optional pull to refresh.
  */
-export function StackScroll({ children, ...refresh }: RefreshProps & { children: ReactNode }) {
+export function StackScroll({
+  children,
+  scrollRef,
+  ...refresh
+}: RefreshProps & {
+  children: ReactNode;
+  /** For screens that scroll to something, such as the first field with an error. */
+  scrollRef?: Ref<ComponentRef<typeof ScrollView>>;
+}) {
   const { colors, spacing } = useTheme();
   const insets = useSafeAreaInsets();
   const refreshControl = useRefreshControl(refresh);
   return (
     <KeyboardAvoidingView style={{ flex: 1, backgroundColor: colors.backgroundBase }} behavior={Platform.OS === 'ios' ? 'padding' : undefined}>
       <ScrollView
+        ref={scrollRef}
         keyboardShouldPersistTaps="handled"
         contentInsetAdjustmentBehavior="automatic"
         refreshControl={refreshControl}

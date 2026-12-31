@@ -5,7 +5,7 @@ import { useEffect, useRef, useState, type ComponentRef } from 'react';
 import { View, type TextInput } from 'react-native';
 import { BrandTile } from '@/components/BrandTile';
 import { FormScreen } from '@/components/Screen';
-import { submitSignIn } from '@/lib/forms';
+import { signInNotice, submitSignIn } from '@/lib/forms';
 import type { ErrorMessage } from '@/lib/messages';
 import { displayHost } from '@/lib/serverAddress';
 import { useSession } from '@/lib/session';
@@ -36,8 +36,6 @@ function useServerLabel(url: string, knownVersion: string | undefined): string {
   return unreachable ? `${host} · not reachable right now` : host;
 }
 
-const SESSION_ENDED: ErrorMessage = { title: 'Your session has ended', detail: 'Sign in again to continue.' };
-
 export default function SignInScreen() {
   const { spacing } = useTheme();
   const router = useRouter();
@@ -46,6 +44,7 @@ export default function SignInScreen() {
   const [password, setPassword] = useState('');
   const [fieldErrors, setFieldErrors] = useState<FieldErrors<SignInField>>({});
   const [alert, setAlert] = useState<ErrorMessage | null>(null);
+  const [attempts, setAttempts] = useState(0);
   const [pending, setPending] = useState(false);
   const passwordInput = useRef<ComponentRef<typeof TextInput>>(null);
   const serverLabel = useServerLabel(server?.url ?? '', server?.version);
@@ -55,22 +54,24 @@ export default function SignInScreen() {
   const submit = async () => {
     if (pending) return;
     setPending(true);
-    setAlert(null);
+    // The previous alert stays until this attempt's outcome replaces it.
     const outcome = await submitSignIn({ email, password }, signIn);
     // Signed in: the navigator replaces this screen with the app.
     if (outcome.kind === 'signed-in') return;
     setPending(false);
+    if (outcome.kind === 'cancelled') return;
+    setAttempts((count) => count + 1);
     setFieldErrors(outcome.fieldErrors);
     setAlert(outcome.alert);
   };
 
-  // One message at a time: a sign-in error replaces the "session ended" notice.
-  const notice = alert ?? (signedOutReason === 'expired' ? SESSION_ENDED : null);
+  const notice = signInNotice(alert, signedOutReason, attempts);
 
   return (
     <FormScreen
       footer={
-        <Button variant="secondary" fillStyle="outline" onPress={() => router.push('/connect')}>
+        // Not while signing in: the answer would belong to the server being left.
+        <Button variant="secondary" fillStyle="outline" disabled={pending} onPress={() => router.push('/connect')}>
           Change server
         </Button>
       }
@@ -81,9 +82,10 @@ export default function SignInScreen() {
         <Text variant="meta">{serverLabel}</Text>
       </View>
       {notice !== null ? (
-        // Neutral for the notice, so the Sign in button stays the only accent on the screen.
-        <InlineAlert variant={alert !== null ? 'negative' : 'neutral'} title={notice.title}>
-          {notice.detail}
+        // Neutral for the notice, so the Sign in button stays the only accent on the screen. Each
+        // attempt reads its outcome out, even when it's the same error as last time.
+        <InlineAlert variant={notice.tone === 'error' ? 'negative' : 'neutral'} title={notice.message.title} announceKey={attempts}>
+          {notice.message.detail}
         </InlineAlert>
       ) : null}
       <TextField

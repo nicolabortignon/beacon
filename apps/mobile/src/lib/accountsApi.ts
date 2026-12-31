@@ -1,13 +1,14 @@
 // Typed calls for the accounts endpoints of the v0.0.2 contract
-// (docs/plans/2026-12-30-v0.0.2-accounts.md), with light shape checks so a malformed answer becomes
-// an `invalid-response` error instead of a crash while rendering.
+// (docs/plans/2026-12-30-v0.0.2-accounts.md). Every answer is parsed before screens see it: a
+// malformed answer becomes an `invalid-response` error instead of a crash while rendering.
 
 import type {
-  AuthResponse,
   LoginRequest,
+  OrgRole,
   Page,
   ProfileUpdate,
   RevokeOthersResponse,
+  Session,
   SessionList,
   SessionResponse,
   User,
@@ -35,9 +36,9 @@ export function login(
     body,
     signal,
     parse: (data) => {
-      if (!isRecord(data)) return undefined;
-      const { user, token } = data as Partial<AuthResponse>;
-      return isRecord(user) && typeof token === 'string' && token !== '' ? { user, token } : undefined;
+      if (!isRecord(data) || typeof data.token !== 'string' || data.token === '') return undefined;
+      const user = parseUser(data.user);
+      return user === undefined ? undefined : { user, token: data.token };
     },
   });
 }
@@ -46,7 +47,12 @@ export function login(
 export function getSession(api: ApiClient, signal?: AbortSignal): Promise<ApiResult<SessionResponse>> {
   return api.request('GET', '/auth/session', {
     signal,
-    parse: (data) => (isRecord(data) && isRecord(data.user) && isRecord(data.session) ? (data as unknown as SessionResponse) : undefined),
+    parse: (data) => {
+      if (!isRecord(data)) return undefined;
+      const user = parseUser(data.user);
+      const session = parseSession(data.session);
+      return user === undefined || session === undefined ? undefined : { user, session };
+    },
   });
 }
 
@@ -56,7 +62,14 @@ export function logout(api: ApiClient, signal?: AbortSignal): Promise<ApiResult<
 }
 
 export function listSessions(api: ApiClient, signal?: AbortSignal): Promise<ApiResult<SessionList>> {
-  return api.request('GET', '/me/sessions', { signal, parse: (data) => (hasItems(data) ? (data as unknown as SessionList) : undefined) });
+  return api.request('GET', '/me/sessions', {
+    signal,
+    parse: (data) => {
+      // All or nothing: a device missing from this list would look safely signed out.
+      const items = isRecord(data) ? parseEvery(data.items, parseSession) : undefined;
+      return items === undefined ? undefined : { items };
+    },
+  });
 }
 
 export function revokeSession(api: ApiClient, id: string): Promise<ApiResult<void>> {
@@ -71,7 +84,7 @@ export function revokeOtherSessions(api: ApiClient): Promise<ApiResult<RevokeOth
 
 /** `PATCH /users/me` with only the fields that changed. */
 export function updateProfile(api: ApiClient, update: ProfileUpdate): Promise<ApiResult<User>> {
-  return api.request('PATCH', '/users/me', { body: update, parse: (data) => (isUser(data) ? data : undefined) });
+  return api.request('PATCH', '/users/me', { body: update, parse: parseUser });
 }
 
 export interface DirectoryQuery {
@@ -85,8 +98,12 @@ export function listUsers(api: ApiClient, query: DirectoryQuery, signal?: AbortS
   return api.request('GET', '/users', {
     query: { q: query.q?.trim(), cursor: query.cursor, limit: query.limit ?? DIRECTORY_PAGE_SIZE },
     signal,
-    parse: (data) =>
-      hasItems(data) && (data.nextCursor === null || typeof data.nextCursor === 'string') ? (data as unknown as Page<UserSummary>) : undefined,
+    parse: (data) => {
+      if (!isRecord(data)) return undefined;
+      const items = parseList(data.items, parseUserSummary);
+      const nextCursor = nullableText(data.nextCursor);
+      return items === undefined || nextCursor === undefined ? undefined : { items, nextCursor };
+    },
   });
 }
 
@@ -94,14 +111,93 @@ export function listUsers(api: ApiClient, query: DirectoryQuery, signal?: AbortS
 export function getUser(api: ApiClient, id: string, signal?: AbortSignal): Promise<ApiResult<UserProfile>> {
   return api.request('GET', `/users/${encodeURIComponent(id)}`, {
     signal,
-    parse: (data) => (isUser(data) && Array.isArray(data.reports) ? (data as unknown as UserProfile) : undefined),
+    parse: parseUserProfile,
   });
 }
 
-function hasItems(data: unknown): data is Record<string, unknown> & { items: unknown[] } {
-  return isRecord(data) && Array.isArray(data.items);
+// Parsing. Optional fields a server leaves out read as null; text fields of the wrong type make the
+// answer malformed. People lists (directory, reports) drop malformed entries, so one bad record
+// doesn't hide the rest; the sessions list is all or nothing (see listSessions).
+
+/** Missing or null is null; text is text; anything else is malformed (undefined). */
+function nullableText(value: unknown): string | null | undefined {
+  if (value === null || value === undefined) return null;
+  return typeof value === 'string' ? value : undefined;
 }
 
-function isUser(data: unknown): data is User & Record<string, unknown> {
-  return isRecord(data) && typeof data.id === 'string' && typeof data.displayName === 'string';
+/** The entries that parse, or undefined when `value` isn't a list. */
+function parseList<T>(value: unknown, parseItem: (item: unknown) => T | undefined): T[] | undefined {
+  if (!Array.isArray(value)) return undefined;
+  return value.flatMap((item: unknown) => {
+    const parsed = parseItem(item);
+    return parsed === undefined ? [] : [parsed];
+  });
+}
+
+/** Every entry parsed, or undefined when `value` isn't a list or any entry fails. */
+function parseEvery<T>(value: unknown, parseItem: (item: unknown) => T | undefined): T[] | undefined {
+  const parsed = parseList(value, parseItem);
+  return parsed !== undefined && Array.isArray(value) && parsed.length === value.length ? parsed : undefined;
+}
+
+const ORG_ROLES: readonly string[] = ['owner', 'admin', 'member'] satisfies OrgRole[];
+
+export function parseUserSummary(data: unknown): UserSummary | undefined {
+  if (!isRecord(data) || typeof data.id !== 'string' || typeof data.displayName !== 'string') return undefined;
+  const jobTitle = nullableText(data.jobTitle);
+  const department = nullableText(data.department);
+  if (jobTitle === undefined || department === undefined) return undefined;
+  return { id: data.id, displayName: data.displayName, jobTitle, department };
+}
+
+export function parseUser(data: unknown): User | undefined {
+  const summary = parseUserSummary(data);
+  if (summary === undefined || !isRecord(data) || typeof data.email !== 'string') return undefined;
+  const location = nullableText(data.location);
+  const pronouns = nullableText(data.pronouns);
+  const bio = nullableText(data.bio);
+  const timeZone = nullableText(data.timeZone);
+  if (location === undefined || pronouns === undefined || bio === undefined || timeZone === undefined) return undefined;
+  return {
+    ...summary,
+    email: data.email,
+    location,
+    pronouns,
+    bio,
+    timeZone,
+    // A role or status from a newer server reads as the plainest one; only the server decides
+    // what someone may do.
+    orgRole: typeof data.orgRole === 'string' && ORG_ROLES.includes(data.orgRole) ? (data.orgRole as OrgRole) : 'member',
+    status: data.status === 'deactivated' ? 'deactivated' : 'active',
+    createdAt: typeof data.createdAt === 'string' ? data.createdAt : '',
+  };
+}
+
+export function parseUserProfile(data: unknown): UserProfile | undefined {
+  const user = parseUser(data);
+  if (user === undefined || !isRecord(data)) return undefined;
+  const manager = data.manager === null || data.manager === undefined ? null : parseUserSummary(data.manager);
+  if (manager === undefined) return undefined;
+  return { ...user, manager, reports: parseList(data.reports, parseUserSummary) ?? [] };
+}
+
+/**
+ * A session needs only its ID: every other field falls back to unknown, so a malformed field never
+ * hides a signed-in device. A session not clearly marked as this one counts as another device,
+ * which keeps "Sign out of all other devices" available.
+ */
+export function parseSession(data: unknown): Session | undefined {
+  if (!isRecord(data) || typeof data.id !== 'string') return undefined;
+  const text = (value: unknown) => (typeof value === 'string' ? value : null);
+  const time = (value: unknown) => (typeof value === 'string' ? value : '');
+  return {
+    id: data.id,
+    client: data.client === 'mobile' ? 'mobile' : 'web',
+    userAgent: text(data.userAgent),
+    ip: text(data.ip),
+    createdAt: time(data.createdAt),
+    lastSeenAt: time(data.lastSeenAt),
+    expiresAt: time(data.expiresAt),
+    current: data.current === true,
+  };
 }

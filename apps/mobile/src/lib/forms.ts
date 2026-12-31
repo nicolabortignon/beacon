@@ -42,7 +42,11 @@ export function formFailure<F extends string>(
   return { kind: 'failed', fieldErrors: {}, alert: message(error) };
 }
 
-export type SignInOutcome = { readonly kind: 'signed-in' } | FormFailure<SignInField>;
+export type SignInOutcome =
+  | { readonly kind: 'signed-in' }
+  /** Abandoned, because the app connected to another server meanwhile: nothing to report. */
+  | { readonly kind: 'cancelled' }
+  | FormFailure<SignInField>;
 
 export async function submitSignIn(
   values: SignInValues,
@@ -51,7 +55,9 @@ export async function submitSignIn(
   const fieldErrors = validateSignIn(values);
   if (hasErrors(fieldErrors)) return { kind: 'failed', fieldErrors, alert: null };
   const result = await signIn({ email: values.email.trim(), password: values.password });
-  return result.ok ? { kind: 'signed-in' } : formFailure(result.error, SIGN_IN_FIELDS, signInErrorMessage);
+  if (result.ok) return { kind: 'signed-in' };
+  if (result.error.kind === 'aborted') return { kind: 'cancelled' };
+  return formFailure(result.error, SIGN_IN_FIELDS, signInErrorMessage);
 }
 
 export type SaveProfileOutcome =
@@ -71,4 +77,22 @@ export async function saveProfile(
   if (Object.keys(changes).length === 0) return { kind: 'unchanged' };
   const result = await update(changes);
   return result.ok ? { kind: 'saved', user: result.data } : formFailure(result.error, PROFILE_FIELDS);
+}
+
+/** Shown on sign-in after the server ended the session. */
+export const SESSION_ENDED: ErrorMessage = { title: 'Your session has ended', detail: 'Sign in again to continue.' };
+
+/**
+ * The one message on the sign-in screen: the last attempt's alert, which stays until the next
+ * outcome replaces it, or else the session-ended notice, only until the first attempt, so that
+ * retries don't read it out again.
+ */
+export function signInNotice(
+  alert: ErrorMessage | null,
+  signedOutReason: 'expired' | null,
+  attempts: number,
+): { readonly message: ErrorMessage; readonly tone: 'error' | 'notice' } | null {
+  if (alert !== null) return { message: alert, tone: 'error' };
+  if (signedOutReason === 'expired' && attempts === 0) return { message: SESSION_ENDED, tone: 'notice' };
+  return null;
 }

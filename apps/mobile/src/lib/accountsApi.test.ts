@@ -1,6 +1,6 @@
 import type { User } from '@beacon/core';
 import { describe, expect, it, vi } from 'vitest';
-import { getUser, listUsers, login, revokeOtherSessions, revokeSession, updateProfile } from './accountsApi';
+import { getSession, getUser, listSessions, listUsers, login, revokeOtherSessions, revokeSession, updateProfile } from './accountsApi';
 import { createApiClient, type ApiFetch } from './api';
 
 const user: User = {
@@ -88,5 +88,65 @@ describe('profile and session calls', () => {
   it('returns how many other sessions were revoked', async () => {
     const { api } = clientAnswering(200, { revoked: 2 });
     expect(await revokeOtherSessions(api)).toEqual({ ok: true, data: { revoked: 2 } });
+  });
+});
+
+describe('answer parsing', () => {
+  const { email: _email, location: _location, pronouns: _pronouns, bio: _bio, timeZone: _timeZone, ...withoutOptional } = user;
+
+  it('treats omitted optional fields as null, so screens never see undefined', async () => {
+    const { api } = clientAnswering(200, { ...withoutOptional, email: 'ada@example.com', jobTitle: undefined, reports: [] });
+    const result = await getUser(api, user.id);
+    expect(result).toMatchObject({ ok: true, data: { location: null, pronouns: null, bio: null, timeZone: null, jobTitle: null, manager: null } });
+  });
+
+  it('rejects a profile whose manager is not a person', async () => {
+    const { api } = clientAnswering(200, { ...user, manager: 'Grace', reports: [] });
+    expect(await getUser(api, user.id)).toEqual({ ok: false, error: { kind: 'invalid-response', status: 200 } });
+  });
+
+  it('rejects a profile with fields of the wrong type', async () => {
+    const { api } = clientAnswering(200, { ...user, jobTitle: 42, manager: null, reports: [] });
+    expect(await getUser(api, user.id)).toEqual({ ok: false, error: { kind: 'invalid-response', status: 200 } });
+  });
+
+  it('drops malformed people from lists instead of failing the whole page', async () => {
+    const grace = { id: 'u2', displayName: 'Grace Hopper', jobTitle: null, department: 'Navy' };
+    const profile = clientAnswering(200, { ...user, manager: grace, reports: [grace, { id: 7 }, null] });
+    expect(await getUser(profile.api, user.id)).toMatchObject({ ok: true, data: { manager: grace, reports: [grace] } });
+
+    const page = clientAnswering(200, { items: [grace, { displayName: 'No id' }], nextCursor: undefined });
+    expect(await listUsers(page.api, {})).toEqual({ ok: true, data: { items: [grace], nextCursor: null } });
+  });
+
+  describe('sessions', () => {
+    const session = {
+      id: 's1',
+      client: 'mobile',
+      userAgent: 'Beacon/0.0.2 (iOS 18.2; iPhone)',
+      ip: '192.168.1.20',
+      createdAt: '2026-12-30T10:00:00Z',
+      lastSeenAt: '2026-12-30T10:00:00Z',
+      expiresAt: '2027-03-30T10:00:00Z',
+      current: true,
+    };
+
+    it('reads the user and session of a session answer', async () => {
+      const { api } = clientAnswering(200, { user, session });
+      expect(await getSession(api)).toEqual({ ok: true, data: { user, session } });
+    });
+
+    it('keeps a device with malformed details, reading them as unknown and the device as another one', async () => {
+      const { api } = clientAnswering(200, { items: [session, { ...session, id: 's2', current: 'yes', ip: 42, userAgent: {} }] });
+      expect(await listSessions(api)).toEqual({
+        ok: true,
+        data: { items: [session, { ...session, id: 's2', current: false, ip: null, userAgent: null }] },
+      });
+    });
+
+    it('fails the whole list when a device has no ID, rather than hiding it', async () => {
+      const { api } = clientAnswering(200, { items: [session, { ...session, id: 3 }] });
+      expect(await listSessions(api)).toEqual({ ok: false, error: { kind: 'invalid-response', status: 200 } });
+    });
   });
 });
