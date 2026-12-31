@@ -150,9 +150,10 @@ describe('member actions', () => {
     expect(memberActions(group({ canLeave: false }, { viewerRole: 'member', isCompany: true }), member('u-1', 'member'), 'u-1')).toEqual([{ kind: 'profile' }]);
   });
 
-  it('offer no leaving or removing until the app knows who the person is', () => {
-    const actions = memberActions(group({ canChangeRoles: true, canLeave: true }, { viewerRole: 'admin' }), member('u-2', 'member'), null);
-    expect(actions.map((action) => action.kind)).toEqual(['profile', 'set-role', 'set-role']);
+  it('offer only the profile until the app knows who the person is, since any row could be theirs', () => {
+    const admin = group({ canChangeRoles: true, canLeave: true }, { viewerRole: 'admin' });
+    expect(memberActions(admin, member('u-2', 'member'), null)).toEqual([{ kind: 'profile' }]);
+    expect(memberActions(admin, member('u-1', 'admin'), null)).toEqual([{ kind: 'profile' }]);
   });
 });
 

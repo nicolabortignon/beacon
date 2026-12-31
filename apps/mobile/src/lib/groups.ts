@@ -190,17 +190,18 @@ export type MemberAction =
 /**
  * A member's sheet: their profile, role changes when the viewer may change roles (on their own row,
  * stepping down), and removal, or leaving on their own row. Until the app knows who the person is,
- * their own row can't be told apart, so nobody can be removed and nobody can leave from here.
+ * any row could be theirs, so only the profile is offered.
  */
 export function memberActions(group: Group, member: GroupMember, viewerId: string | null): MemberAction[] {
   const actions: MemberAction[] = [{ kind: 'profile' }];
-  const own = viewerId !== null && member.user.id === viewerId;
+  if (viewerId === null) return actions;
+  const own = member.user.id === viewerId;
   if (group.viewer.canChangeRoles) {
     for (const role of ROLE_ORDER) if (role !== member.role) actions.push(own ? { kind: 'step-down', role } : { kind: 'set-role', role });
   }
   if (own) {
     if (group.viewer.canLeave) actions.push({ kind: 'leave' });
-  } else if (viewerId !== null && canRemoveMember(group, member, viewerId)) actions.push({ kind: 'remove' });
+  } else if (canRemoveMember(group, member, viewerId)) actions.push({ kind: 'remove' });
   return actions;
 }
 
