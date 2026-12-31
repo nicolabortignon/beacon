@@ -133,11 +133,15 @@ describe('PostComposer', () => {
     expect(within(list).getAllByRole('option')).toHaveLength(3);
     expect(api.calls('GET /api/v1/users').at(-1)?.url.search).toBe('?q=Col&limit=8');
     expect(await screen.findByText('3 people found. Use the arrow keys to choose.')).toBeDefined();
+    expect(box.getAttribute('aria-autocomplete')).toBe('list');
+    expect(box.getAttribute('aria-haspopup')).toBe('listbox');
     expect(box.getAttribute('aria-activedescendant')).toBe('typeahead-item-0');
 
     await user.keyboard('{ArrowDown}');
     expect(box.getAttribute('aria-activedescendant')).toBe('typeahead-item-1');
     expect(document.getElementById('typeahead-item-1')?.getAttribute('aria-selected')).toBe('true');
+    // Screen readers hear the suggestion the arrow keys moved to.
+    expect(await screen.findByText('Colleague 101, Analyst · Finance, 2 of 3')).toBeDefined();
     await user.keyboard('{Enter}');
 
     expect(screen.queryByRole('listbox', {name: 'Suggested people'})).toBeNull();

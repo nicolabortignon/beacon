@@ -454,6 +454,9 @@ function EditorFrame({
                 aria-label={label}
                 aria-describedby={describedBy}
                 aria-multiline
+                // @ and # offer suggestions, in a listbox (see TypeaheadPlugin).
+                aria-autocomplete="list"
+                aria-haspopup="listbox"
                 role="textbox"
                 className={editable}
                 aria-placeholder="Write a post…"

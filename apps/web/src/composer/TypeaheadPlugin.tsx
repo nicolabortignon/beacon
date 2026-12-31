@@ -168,6 +168,11 @@ export function TypeaheadPlugin() {
     setToken(query === null || !found ? null : {kind: found.kind, query});
   }, []);
 
+  // The suggestion the reader moved to with the arrow keys, to announce it; reset with each new
+  // list, which is announced by its size instead.
+  const [highlighted, setHighlighted] = useState<number | null>(null);
+  useEffect(() => setHighlighted(null), [options]);
+
   const onSelectOption = useCallback(
     (
       selected: SuggestionOption,
@@ -192,10 +197,13 @@ export function TypeaheadPlugin() {
   );
 
   const isLoading = token?.kind === 'mention' ? people.isFetching : hashtags.isFetching;
+  const active = highlighted === null ? undefined : options[highlighted];
   const announcement =
     token === null || isLoading
       ? ''
-      : token.kind === 'mention'
+      : active
+        ? `${describe(active.suggestion)}, ${(highlighted ?? 0) + 1} of ${options.length}`
+        : token.kind === 'mention'
         ? options.length > 0
           ? `${plural(options.length, 'person', 'people')} found. Use the arrow keys to choose.`
           : 'No people found.'
@@ -221,7 +229,9 @@ export function TypeaheadPlugin() {
           anchorElementRef.current && token && options.length > 0 ? (
             <SuggestionList
               container={anchorElementRef.current}
-              label={token.kind === 'mention' ? 'Suggested people' : 'Suggested hashtags'}>
+              label={token.kind === 'mention' ? 'Suggested people' : 'Suggested hashtags'}
+              selectedIndex={selectedIndex}
+              onHighlight={setHighlighted}>
               {options.map((item, index) => (
                 <li
                   key={item.key}
@@ -255,21 +265,44 @@ export function TypeaheadPlugin() {
 function SuggestionList({
   container,
   label,
+  selectedIndex,
+  onHighlight,
   children
 }: {
   container: HTMLElement;
   label: string;
+  selectedIndex: number | null;
+  /** Called when the reader moves the highlight (not when the list opens). */
+  onHighlight: (index: number) => void;
   children: ReactNode;
 }) {
   useEffect(() => {
     queueMicrotask(() => container.setAttribute('aria-label', label));
   }, [container, label]);
+  const opened = useRef(false);
+  useEffect(() => {
+    if (!opened.current) {
+      opened.current = true;
+      return;
+    }
+    if (selectedIndex !== null) onHighlight(selectedIndex);
+  }, [selectedIndex, onHighlight]);
   return createPortal(
     <ul className={menu} role="presentation">
       {children}
     </ul>,
     container
   );
+}
+
+/** A suggestion as screen readers hear it: "Maya Lindqvist, Chief Operating Officer". */
+function describe(suggestion: Suggestion): string {
+  if (suggestion.kind === 'mention') {
+    const role = roleLine(suggestion.person);
+    return role ? `${suggestion.person.displayName}, ${role}` : suggestion.person.displayName;
+  }
+  const {hashtag} = suggestion;
+  return `#${hashtag.tag}, ${plural(hashtag.postCount, 'post', 'posts')}`;
 }
 
 function SuggestionContent({suggestion}: {suggestion: Suggestion}) {
