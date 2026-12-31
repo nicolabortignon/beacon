@@ -14,11 +14,11 @@ use sqlx::PgPool;
 use uuid::Uuid;
 
 /// A secret group with a post (pinned, with a hashtag) and a pending join request from
-/// `asker`, made while the group was still closed.
+/// `asker`. Going secret cancels pending requests and nobody can ask to join a secret group,
+/// so the request is put in directly: probes of it then meet a request that could be decided,
+/// and only the group being secret can turn them away.
 async fn secret_group(app: &TestApp, admin: &Person, asker: &Person) -> (Value, Value, String) {
     let group = app.group(admin, "Skunkworks", "closed").await;
-    let (_, asked) = answer(app.send(asker.post(&group_uri(&group, "/join"))).await).await;
-    let request = asked["request"]["id"].as_str().unwrap().to_owned();
     let post = app.write(admin, &group, "Plans for #skunkworks").await;
     let (status, secret) = answer(
         app.send(admin.patch(&group_uri(&group, ""), json!({"privacy": "secret"})))
@@ -30,7 +30,15 @@ async fn secret_group(app: &TestApp, admin: &Person, asker: &Person) -> (Value, 
         (StatusCode::OK, &json!("secret"))
     );
     app.send(admin.post(&post_uri(&post, "/pin"))).await;
-    (secret, post, request)
+    let request: Uuid = sqlx::query_scalar(
+        "insert into group_join_requests (group_id, user_id) values ($1::uuid, $2) returning id",
+    )
+    .bind(secret["id"].as_str().unwrap())
+    .bind(asker.id)
+    .fetch_one(&app.db)
+    .await
+    .unwrap();
+    (secret, post, request.to_string())
 }
 
 /// Every request that names the group, one of its posts or its join request, labelled.
@@ -173,10 +181,7 @@ async fn every_endpoint_answers_404_to_non_members(db: PgPool) {
             .fetch_one(&app.db)
             .await
             .unwrap();
-    assert_eq!(
-        status, "cancelled",
-        "becoming secret cancelled it, not the outsiders"
-    );
+    assert_eq!(status, "pending", "no outsider approved or declined it");
 }
 
 #[sqlx::test(migrator = "beacon_server::db::MIGRATOR")]
