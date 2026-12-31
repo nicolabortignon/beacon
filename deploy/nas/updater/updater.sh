@@ -429,7 +429,8 @@ cycle() {
     return 0
   fi
 
-  "$STACK/beaconctl" deploy "$image"
+  # In the foreground: the updater waits for the deploy and logs its output itself.
+  BEACONCTL_FOREGROUND=1 "$STACK/beaconctl" deploy "$image"
   rc=$?
   case "$rc" in
     0)

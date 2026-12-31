@@ -27,12 +27,17 @@
 #   before it exits, and records it in deploy.log. (Not after kill -9 or a power cut: RESTORING
 #   and the empty database check below cover those.)
 #
+# deploy, rollback and restore run in the background under nohup, with their output in
+# logs/<command>-<time>-<pid>.log, which beaconctl shows until they finish: Ctrl-C or a dropped
+# SSH session stops only the showing. BEACONCTL_FOREGROUND=1 runs them in the foreground.
+#
 # Environment:
 #   DOCKER          Docker command, e.g. "sudo -n docker" (default: docker)
 #   HEALTH_TIMEOUT  seconds a new version gets to become healthy (default: 120)
 #   LOCK_TIMEOUT    seconds to wait while another deploy holds the lock (default: 900)
 #   KEEP_BACKUPS    database dumps to keep (default: 14)
 #   KEEP_IMAGES     beacon images to keep, plus the running and previous ones (default: 5)
+#   BEACONCTL_FOREGROUND  1: run deploy, rollback and restore in the foreground (the updater does)
 #
 # Exit codes: 0 done, 1 failed (the previous version runs again), 2 needs a person to look
 # (written to NEEDS_ATTENTION, see below), 3 refused because NEEDS_ATTENTION or RESTORING exists,
@@ -59,6 +64,7 @@ COMPOSE_FILE="$STACK_DIR/compose.yaml"
 ENV_FILE="$STACK_DIR/.env"
 LOCK_FILE="$STACK_DIR/deploy.lock"
 BACKUP_DIR="$STACK_DIR/backups"
+LOG_DIR="$STACK_DIR/logs"
 DEPLOY_LOG="$STACK_DIR/deploy.log"
 ATTENTION_FILE="$STACK_DIR/NEEDS_ATTENTION"
 RESTORING_FILE="$STACK_DIR/RESTORING"
@@ -203,6 +209,42 @@ ensure_dirs() {
   # A dump that was interrupted leaves a .partial file. The callers hold the deploy lock, so
   # no dump is being written now.
   rm -f "$BACKUP_DIR"/*.sql.gz.partial 2> /dev/null || true
+}
+
+# run_detached <command> [arguments]: deploy, rollback and restore mustn't stop halfway because
+# the SSH session that started them dropped or someone pressed Ctrl-C. A closed connection kills
+# whatever writes to it (SIGPIPE), docker compose included, so they run once more in the
+# background, under nohup, with their output in logs/<command>-<time>-<pid>.log, and this
+# process just shows that log until they finish, then exits with their exit code. With
+# BEACONCTL_FOREGROUND=1 it returns at once and the command runs here: in that background run,
+# in the updater, and under scripts/deploy-nas.sh, which runs beaconctl under nohup itself.
+run_detached() {
+  [ "${BEACONCTL_FOREGROUND:-}" != 1 ] || return 0
+  local cmd="$1" logfile pid rc=0
+  # Private, like the dumps: UGOS's shared-folder ACLs ignore umask.
+  { mkdir -p "$LOG_DIR" && chmod 700 "$LOG_DIR"; } || die "Can't create $LOG_DIR"
+  logfile="$LOG_DIR/$cmd-$(date -u +%Y%m%dT%H%M%SZ)-$$.log"
+  { : > "$logfile" && chmod 600 "$logfile"; } || die "Can't create $logfile"
+  BEACONCTL_FOREGROUND=1 nohup "$STACK_DIR/$(basename "${BASH_SOURCE[0]}")" "$@" > "$logfile" 2>&1 < /dev/null &
+  pid=$!
+  log "Running in the background (pid $pid), so neither Ctrl-C nor a dropped connection stops it halfway; output also in ${logfile#"$STACK_DIR"/}"
+  if tail --pid="$$" -n 0 /dev/null > /dev/null 2>&1; then
+    # GNU tail: shows the log as it grows and stops once the background run has ended.
+    tail -n +1 -F --pid="$pid" "$logfile" 2> /dev/null || true
+    wait "$pid" || rc=$?
+  else
+    wait "$pid" || rc=$?
+    cat "$logfile" || true
+  fi
+  prune_logs "$cmd"
+  exit "$rc"
+}
+
+# prune_logs <command>: keep that command's newest 20 logs in logs/.
+prune_logs() {
+  local old
+  { ls -1 "$LOG_DIR" 2> /dev/null | grep -- "^$1-[0-9]\{8\}T[0-9]\{6\}Z.*\.log\$" | sort -r | tail -n +21 || true; } |
+    while read -r old; do rm -f "$LOG_DIR/$old" "$LOG_DIR/$old.rc"; done
 }
 
 acquire_lock() {
@@ -633,8 +675,9 @@ deploy_tag() {
 
   from_tag="$(env_get BEACON_IMAGE_TAG)"
   log "== $kind $image (commit $revision); running now: ${from_tag:-nothing}"
-  # From here on, a dropped SSH session or Ctrl-C must not leave the stack half-deployed.
-  trap '' HUP INT TERM
+  # From here on, a dropped SSH session or Ctrl-C must not leave the stack half-deployed (in the
+  # foreground too: see run_detached).
+  trap '' HUP INT TERM PIPE
 
   ensure_dirs
   start_postgres || { record "$kind" "$from_tag" "$tag" "failed (PostgreSQL not healthy)"; die "PostgreSQL didn't become healthy"; }
@@ -709,6 +752,7 @@ cmd_deploy() {
   local tag
   tag="$(parse_tag "$1")"
   require_stack
+  run_detached deploy "$1"
   acquire_lock
   refuse_if_attention
   deploy_tag "$tag" deploy
@@ -717,6 +761,7 @@ cmd_deploy() {
 cmd_rollback() {
   [ $# -eq 0 ] || usage_error "rollback takes no arguments"
   require_stack
+  run_detached rollback
   acquire_lock
   refuse_if_attention
   local prev
@@ -757,8 +802,9 @@ cmd_restore() {
   [ "$yes" = 1 ] || die "This replaces the whole database with $(basename "$file"). Run it again with --yes to confirm."
   check_dump "$file" || die "Nothing was changed."
   require_stack
+  run_detached restore "$file" --yes
   acquire_lock
-  trap '' HUP INT TERM
+  trap '' HUP INT TERM PIPE
   ensure_dirs
   start_postgres
   tag="$(env_get BEACON_IMAGE_TAG)"

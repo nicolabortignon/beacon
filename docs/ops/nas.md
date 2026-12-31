@@ -19,7 +19,7 @@ Only `/volume1/docker/beacon-staging` belongs to Beacon. Leave `/volume1/docker/
 | `.env` | Settings and secrets (mode 600), created by the first push deploy. See [Settings](#settings). |
 | `beaconctl` | Deploys and day-to-day operations. A copy of `deploy/nas/beaconctl`. |
 | `backups/` | Database dumps: `beacon-<UTC time>-<tag that was running>.sql.gz`, newest 14 kept |
-| `logs/` | Output of each push deploy (`deploy-<UTC time>.log`, private) |
+| `logs/` | Output of each deploy, rollback, restore and push deploy (`<command>-<UTC time>….log`, private), newest 20 of each kept |
 | `deploy.log` | Deploy history, one line per deploy, rollback or restore |
 | `deploy.lock` | Makes sure only one deploy runs at a time |
 | `NEEDS_ATTENTION` | Only when something needs a person: what happened and what to do. Deploys wait until `beaconctl resolve` (see [When Beacon needs a person](#when-beacon-needs-a-person)). |
@@ -60,7 +60,7 @@ The old version was stopped before the dump, so nothing was written between dump
 
 If `beaconctl` itself stops partway through an error (an unexpected failure, a full disk, `.env` that can't be written) or a signal it doesn't ignore, it doesn't leave Beacon down: before exiting it starts the previous version again, restoring the dump first if the new version had already started, and records the outcome in `deploy.log`. That covers errors, not `kill -9` or a power cut, which end it on the spot: then `deploy.log` has no line for that deploy, `RESTORING` stops deploys if a restore was cut short, and the empty-database check stops a deploy onto a database whose data is gone (see [When Beacon needs a person](#when-beacon-needs-a-person)). Before stopping the running version it also makes sure that version's image is still tagged, so the rollback can start it.
 
-Deploying the version that's already running and healthy does nothing. A push deploy runs `beaconctl` on the NAS under `nohup`, so a dropped connection or an interrupted script doesn't stop it halfway. `beaconctl` itself ignores hang-ups and Ctrl-C while it deploys.
+Deploying the version that's already running and healthy does nothing. `beaconctl deploy`, `rollback` and `restore` run in the background under `nohup`, with their output in `logs/<command>-<UTC time>-<pid>.log`, and show that log until they finish. Ctrl-C or a dropped connection only stops the showing, not the command (`beaconctl status` and the log show how it went), and the exit status is the command's. A push deploy does the same with its own log, `logs/deploy-<UTC time>.log`. `BEACONCTL_FOREGROUND=1` runs them in the foreground instead, as the updater does.
 
 ## One-time setup
 

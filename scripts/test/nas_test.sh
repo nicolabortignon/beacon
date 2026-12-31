@@ -374,6 +374,50 @@ assert_eq 0.0.2-2222222 "$(env_of BEACON_IMAGE_TAG)" "...which .env names"
 assert_ok "...and deploy.log says so" logged "0.0.3-3333333: failed (beaconctl stopped unexpectedly; rolled back to 0.0.2-2222222)"
 assert_ok "...leaving no RESTORING behind" test ! -e "$STACK/RESTORING"
 
+section "beaconctl: deploy, rollback and restore carry on when the connection drops"
+new_stack
+image 0.0.1-1111111 "$R1"
+image 0.0.2-2222222 "$R2"
+if ctl deploy beacon-staging:0.0.1-1111111; then pass; else fail "a deploy works"; show_output; fi
+assert_ok "...in the background" grep -q "Running in the background (pid [0-9][0-9]*)" "$OUT"
+log="$(ls -1 "$STACK/logs" 2> /dev/null | grep '^deploy-.*\.log$' | tail -n 1)"
+assert_ok "...with its output in logs/deploy-<time>.log" grep -q "== Deployed beacon-staging:0.0.1-1111111" "$STACK/logs/${log:-none}"
+assert_ok "...shown here too" grep -q "== Deployed beacon-staging:0.0.1-1111111" "$OUT"
+assert_eq "drwx------" "$(ls -ld "$STACK/logs" | cut -c1-10)" "...in a private folder"
+assert_eq "-rw-------" "$(ls -l "$STACK/logs/${log:-none}" 2> /dev/null | cut -c1-10)" "...and private itself"
+touch "$STACK/NEEDS_ATTENTION"
+assert_eq 3 "$(rc deploy beacon-staging:0.0.2-2222222)" "beaconctl exits with the background run's exit code"
+rm -f "$STACK/NEEDS_ATTENTION"
+# The connection drops: here, what reads the output goes away after the first line. beaconctl,
+# and docker compose under it, used to die of SIGPIPE at their next line of output.
+(cd "$STACK" && PATH="$FAKEBIN:$PATH" DOCKER="$FAKEBIN/docker" HEALTH_TIMEOUT=0 LOCK_TIMEOUT=0 \
+  ./beaconctl deploy beacon-staging:0.0.2-2222222 2>&1 | head -n 1 > /dev/null)
+assert_eq "sha256:$R2" "$(running)" "a deploy whose connection drops still finishes"
+assert_ok "...and records it" logged "0.0.1-1111111 -> 0.0.2-2222222: ok"
+# On the NAS, GNU tail shows the log as it grows, until the background run ends.
+gnu_tail="$(command -v gtail 2> /dev/null || true)"
+if [ -z "$gnu_tail" ] && tail --pid=$$ -n 0 /dev/null > /dev/null 2>&1; then gnu_tail="$(command -v tail)"; fi
+if [ -n "$gnu_tail" ]; then
+  mkdir -p "$TMP/gnu-tail" && ln -sf "$gnu_tail" "$TMP/gnu-tail/tail"
+  if PATH="$TMP/gnu-tail:$PATH" ctl rollback; then pass; else fail "with GNU tail, a rollback works"; show_output; fi
+  assert_ok "...and its output is shown to the end" grep -q "== Deployed beacon-staging:0.0.1-1111111" "$OUT"
+else
+  echo "  (no GNU tail here: following the log with tail --pid isn't tested)"
+fi
+i=1
+while [ "$i" -le 25 ]; do : > "$STACK/logs/restore-202001$(printf '%02d' "$i")T000000Z-1.log"; i=$((i + 1)); done
+deploy_logs="$(ls -1 "$STACK/logs" | grep -c '^deploy-.*\.log$')"
+dump="$(ls -1 "$STACK/backups" | grep '\.sql\.gz$' | grep -v pre-restore | tail -n 1)"
+if ctl restore "backups/$dump" --yes; then pass; else fail "a restore works"; show_output; fi
+assert_eq 20 "$(ls -1 "$STACK/logs" | grep -c '^restore-.*\.log$')" "...and the newest 20 restore logs are kept"
+newest="$(ls -1 "$STACK/logs" | grep '^restore-.*\.log$' | sort | tail -n 1)"
+assert_ok "...its own among them" grep -q "Database restored" "$STACK/logs/$newest"
+assert_eq "$deploy_logs" "$(ls -1 "$STACK/logs" | grep -c '^deploy-.*\.log$')" "...and the deploy logs stay"
+export BEACONCTL_FOREGROUND=1
+if ctl rollback; then pass; else fail "BEACONCTL_FOREGROUND=1 runs it here"; show_output; fi
+assert_fails "...not in the background" grep -q "Running in the background" "$OUT"
+unset BEACONCTL_FOREGROUND
+
 section "beaconctl: .env with a key written twice"
 new_stack
 image 0.0.1-1111111 "$R1"

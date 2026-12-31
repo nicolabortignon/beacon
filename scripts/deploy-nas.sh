@@ -275,8 +275,9 @@ umask 077
 mkdir -p logs && chmod 700 logs
 log="logs/deploy-$run.log"
 : > "$log" && chmod 600 "$log"
-# nohup and a log file: the deploy finishes even if the SSH session goes away.
-( DOCKER="$docker" nohup ./beaconctl deploy "$image" > "$log" 2>&1 < /dev/null; echo "$?" > "$log.rc"; chmod 600 "$log.rc" ) > /dev/null 2>&1 &
+# nohup and a log file: the deploy finishes even if the SSH session goes away. (beaconctl would
+# do the same by itself; BEACONCTL_FOREGROUND=1 keeps it to this one log.)
+( DOCKER="$docker" BEACONCTL_FOREGROUND=1 nohup ./beaconctl deploy "$image" > "$log" 2>&1 < /dev/null; echo "$?" > "$log.rc"; chmod 600 "$log.rc" ) > /dev/null 2>&1 &
 pid=$!
 if tail --pid="$$" -n 0 /dev/null > /dev/null 2>&1; then
   tail -n +1 -F --pid="$pid" "$log" 2> /dev/null

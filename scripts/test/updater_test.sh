@@ -51,6 +51,7 @@ new_nas() {
   git -C "$WORK" push --quiet origin main
   printf '%s\n' "BEACON_STACK_DIR=$STACK" BEACON_HOST_PORT=8100 > "$STACK/.env"
   printf '%s\n' '#!/usr/bin/env bash' 'echo "$*" >> "$FAKE/beaconctl-calls"' \
+    'echo "${BEACONCTL_FOREGROUND:-}" > "$FAKE/beaconctl-foreground"' \
     'exit "$(cat "$FAKE/beaconctl-rc" 2> /dev/null || echo 0)"' > "$STACK/beaconctl"
   chmod 755 "$STACK/beaconctl"
   memory 3000
@@ -92,6 +93,7 @@ sha="$(head_sha)"
 cycles 1
 assert_eq 1 "$(builds)" "it builds the commit"
 assert_ok "...as beacon-staging:<version>-<sha7>" grep -qx "deploy beacon-staging:0.1.0-${sha:0:7}" "$FAKE/beaconctl-calls"
+assert_eq 1 "$(cat "$FAKE/beaconctl-foreground")" "...in the foreground (the updater waits for it and logs its output)"
 assert_eq "$sha" "$(state last-main)" "...and remembers it handled the commit"
 cycles 1
 assert_eq 1 "$(deploys)" "the next poll does nothing"
