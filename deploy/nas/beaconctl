@@ -50,7 +50,8 @@
 #
 # RESTORING: written before a restore drops the database, removed once the dump is loaded. If
 # it's still there, a restore was interrupted (a kill, a reboot) and the database is empty:
-# deploys refuse to run, as with NEEDS_ATTENTION, until `beaconctl restore` loads a dump.
+# deploys refuse to run, as with NEEDS_ATTENTION, and so does backup, until `beaconctl restore`
+# loads a dump.
 #
 # Empty database: when .env names a version that was deployed, its database can't be empty. If
 # it is, a deploy writes NEEDS_ATTENTION and refuses (exit 3) instead of starting Beacon afresh.
@@ -852,6 +853,14 @@ cmd_backup() {
   [ $# -eq 0 ] || usage_error "backup takes no arguments"
   require_stack
   acquire_lock
+  # The database is empty or incomplete then: a dump of it would only push good dumps out,
+  # perhaps the one RESTORING says to load.
+  if [ -e "$RESTORING_FILE" ]; then
+    err "Not backing up: a restore didn't finish (RESTORING), so the database is empty or incomplete. It says:"
+    sed 's/^/  /' "$RESTORING_FILE" >&2
+    err "Load that dump first: a restore that finishes removes RESTORING."
+    exit 3
+  fi
   ensure_dirs
   start_postgres --no-recreate
   local file tag
