@@ -295,20 +295,40 @@ describe('home feed', () => {
 
     const options = within(await screen.findByRole('listbox')).getAllByRole('option');
     expect(options.map(option => option.textContent)).toEqual(['Design', 'Leadership']);
+    // The group list says where the reader can post: no group is asked about.
+    expect(api.calls('GET /api/v1/groups/:id')).toHaveLength(0);
+  });
+
+  it('asks about each group while the server doesn’t say where the reader can post', async () => {
+    const leadership = groupFixture(3, {name: 'Leadership', privacy: 'closed'});
+    const archived = groupFixture(4, {name: 'Old projects', archivedAt: '2026-12-01T09:00:00Z'});
+    const groups = [everyone, design, leadership, archived];
+    const withoutCanPost = groups.map(group => {
+      const {viewerCanPost: _viewerCanPost, ...summary} = groupSummaryOf(group);
+      return summary;
+    });
+    const {api, user} = renderHome({
+      'GET /api/v1/groups': () => json({items: withoutCanPost, nextCursor: null}),
+      'GET /api/v1/groups/:id': ({params}) => json(groups.find(group => group.id === params.id))
+    });
+
+    await user.click(await screen.findByRole('button', {name: /Post in/}));
+
+    const options = within(await screen.findByRole('listbox')).getAllByRole('option');
+    expect(options.map(option => option.textContent)).toEqual(['Design', 'Leadership']);
     // Archived groups take no posts, so their details aren't even asked for.
-    expect(api.calls('GET /api/v1/groups/:id').map(request => request.params.id)).not.toContain(
-      archived.id
+    expect(api.calls('GET /api/v1/groups/:id').map(request => request.params.id).sort()).toEqual(
+      [everyone.id, design.id, leadership.id].sort()
     );
   });
 
   it('has no composer for readers who can’t post anywhere', async () => {
     const {api} = renderHome({
-      'GET /api/v1/groups': () => json({items: [groupSummaryOf(everyone)], nextCursor: null}),
-      'GET /api/v1/groups/:id': () => json(everyone)
+      'GET /api/v1/groups': () => json({items: [groupSummaryOf(everyone)], nextCursor: null})
     });
 
     await screen.findByRole('heading', {name: 'Your feed is empty'});
-    await waitFor(() => expect(api.calls('GET /api/v1/groups/:id')).toHaveLength(1));
+    await waitFor(() => expect(api.calls('GET /api/v1/groups')).toHaveLength(1));
     await act(async () => {});
     expect(screen.queryByRole('status', {name: 'Loading the editor'})).toBeNull();
     expect(screen.queryByRole('textbox', {name: 'Write a post'})).toBeNull();
