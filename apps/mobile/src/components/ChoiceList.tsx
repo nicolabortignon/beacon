@@ -58,10 +58,10 @@ export function ChoiceList<T extends string>({ label, choices, value, onChange }
                 {/* Spectrum 2's radio: selected, the ring fills in around a small dot. */}
                 <View
                   style={{
-                    width: theme.controlSize.large,
-                    height: theme.controlSize.large,
-                    borderRadius: theme.controlSize.large / 2,
-                    borderWidth: selected ? (theme.controlSize.large - theme.radioSelectionIndicator) / 2 : theme.borderWidth[200],
+                    width: theme.controlSize.medium,
+                    height: theme.controlSize.medium,
+                    borderRadius: theme.controlSize.medium / 2,
+                    borderWidth: selected ? (theme.controlSize.medium - theme.radioSelectionIndicator) / 2 : theme.borderWidth[200],
                     borderColor: disabled ? colors.disabledContent : selected ? colors.neutralContent : colors.borderStrong,
                   }}
                 />

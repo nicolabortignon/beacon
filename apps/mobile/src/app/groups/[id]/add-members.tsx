@@ -194,8 +194,8 @@ function ChoosablePerson({ person, chosen, disabled, onPress }: { person: UserSu
       </View>
       <View
         style={{
-          width: theme.controlSize.large,
-          height: theme.controlSize.large,
+          width: theme.controlSize.medium,
+          height: theme.controlSize.medium,
           borderRadius: theme.cornerRadius.small,
           borderWidth: theme.borderWidth[200],
           borderColor: disabled ? colors.disabledContent : chosen ? colors.neutralContent : colors.borderStrong,
@@ -204,7 +204,7 @@ function ChoosablePerson({ person, chosen, disabled, onPress }: { person: UserSu
           justifyContent: 'center',
         }}
       >
-        {chosen ? <Icon name="checkmark" color={colors.gray[25]} size={theme.controlSize.large - 2 * theme.borderWidth[200]} /> : null}
+        {chosen ? <Icon name="checkmark" color={colors.gray[25]} size={theme.controlSize.medium - 2 * theme.borderWidth[200]} /> : null}
       </View>
     </Pressable>
   );

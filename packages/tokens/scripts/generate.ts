@@ -187,10 +187,13 @@ export function buildSpectrumModel({ version, tokens }: SpectrumSource): Spectru
     baseHeight: perScale((scale) =>
       namedScale(tokens, /^base-height-(.+)$/, (name) => dimension(name, scale)),
     ),
-    // Checkboxes and radio buttons share one scale; a selected radio keeps a dot this wide.
+    // Checkbox and radio button sizes. Spectrum deprecated checkbox-control-size-* and
+    // radio-button-control-size-* ("consolidated into the shared control-size-* scale"), and React
+    // Spectrum S2 sizes both controls from this scale, so it's the one to use.
     controlSize: perScale((scale) =>
       namedScale(tokens, /^control-size-(.+)$/, (name) => dimension(name, scale)),
     ),
+    // The dot a selected radio button keeps inside its filled ring.
     radioSelectionIndicator: invariantDimension('radio-button-selection-indicator'),
     opacity: { disabled: asOpacity(invariant('opacity-disabled'), 'opacity-disabled') },
     fontSize: perScale((scale) =>

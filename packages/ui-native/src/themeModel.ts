@@ -35,7 +35,7 @@ export interface Theme {
   readonly focusRing: typeof focusRing;
   /** Spectrum control heights at the large (touch) scale. */
   readonly controlHeight: (typeof baseHeight)['mobile'];
-  /** Spectrum checkbox and radio sizes at the large (touch) scale. */
+  /** Spectrum's shared control sizes (checkboxes, radio buttons) at the large (touch) scale; `medium` is the default size. */
   readonly controlSize: (typeof controlSize)['mobile'];
   /** The dot a selected radio button keeps. */
   readonly radioSelectionIndicator: number;
