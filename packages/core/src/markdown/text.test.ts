@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { isWhiteSpace, trimWhiteSpace } from './text';
+import { isWhiteSpace, normaliseBlockTabs, trimWhiteSpace } from './text';
 
 // Unicode's White_Space property, which Rust's char::is_whitespace follows.
 const WHITE_SPACE = [
@@ -31,5 +31,44 @@ describe('trimWhiteSpace', () => {
 
   it('keeps whitespace inside the text', () => {
     expect(trimWhiteSpace(` a${' '.repeat(10)}\u3000b `)).toBe(`a${' '.repeat(10)}\u3000b`);
+  });
+});
+
+// The same cases as normalise_block_tabs in beacon-content's prepare.rs: the two must agree.
+const BLOCK_TABS: [string, string][] = [
+  ["", ""],
+  ["no tabs\n> here", "no tabs\n> here"],
+  [">\tx", ">   x"],
+  ["> >\tx", "> > x"],
+  [">>\t\tx", ">>      x"],
+  ["\t>\tx", "    >   x"],
+  ["> -\tx", "> - x"],
+  ["-\t>\tx", "-   >   x"],
+  ["> 1.\tx", "> 1.    x"],
+  ["> 123456789)\tx", "> 123456789)    x"],
+  ["> 1234567890.\tx", "> 1234567890.\tx"],
+  ["> -x\ty", "> -x\ty"],
+  ["> x\t>\ty", "> x\t>\ty"],
+  [">\t\r\n>\t\r>\tx\n-\tx", ">   \r\n>   \r>   x\n-\tx"],
+  ["*\t>\t*", "*   >   *"],
+  ["> \t", ">   "],
+  [">  \t  >\t", ">     > "],
+  ["    >\tcode", "    >   code"],
+  ["+\t>\t+x", "+   >   +x"],
+  ["> \u00e9\t", "> \u00e9\t"],
+  ["\t>", "    >"],
+  [" \t \t>x", "        >x"],
+  ["\t-\t>x", "\t-   >x"],
+  ["-\t\t>x", "-       >x"],
+  ["1.\t>", "1.  >"],
+  ["\t\t\t>", "            >"],
+  ["> \t>\tx", ">   >   x"],
+  ["\t\tx\n\t1.\tx", "\t\tx\n\t1.\tx"],
+  ["x\t>", "x\t>"],
+];
+
+describe('normaliseBlockTabs', () => {
+  it.each(BLOCK_TABS)('expands only the tabs before or after a > in the block prefix of %j', (input, expected) => {
+    expect(normaliseBlockTabs(input)).toBe(expected);
   });
 });
