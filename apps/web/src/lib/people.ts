@@ -1,4 +1,4 @@
-import type {UserSummary} from '@beacon/core';
+import type {User, UserSummary} from '@beacon/core';
 import {infiniteQueryOptions, queryOptions} from '@tanstack/react-query';
 import {accountsApi} from './accounts';
 
@@ -24,4 +24,9 @@ export function profileQuery(id: string) {
 /** "Software Engineer · Engineering" */
 export function roleLine({jobTitle, department}: Pick<UserSummary, 'jobTitle' | 'department'>) {
   return [jobTitle, department].filter(Boolean).join(' · ');
+}
+
+/** The short form of a person that posts and lists carry. */
+export function userSummaryOf({id, displayName, jobTitle, department}: User): UserSummary {
+  return {id, displayName, jobTitle, department};
 }
