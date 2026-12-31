@@ -28,7 +28,17 @@ const HELD_LOOSELY: Readonly<Record<string, string>> = {
   'blocks nested 20 deep are dropped': 'A quote holds lines, not quotes.',
   'lists and list items count towards the nesting limit': 'A quote holds lines, not quotes.',
   'closing fences followed by a tab in a quote and a list item':
-    'A quote or list item holds lines, not code blocks.'
+    'A quote or list item holds lines: its code block becomes inline code.',
+  // Tabs after quote markers (expanded to tab stops of 4) nest quotes and lists, and make code.
+  'tabs after a quote marker expand to tab stops of 4, so these list markers are code':
+    'A quote holds lines, not lists or quotes: its code becomes inline code.',
+  'tabs after quote markers at several columns':
+    'A quote holds lines, not quotes: its code becomes inline code.',
+  'tabs indent code in a nested quote':
+    'A quote holds lines, not quotes: its code becomes inline code.',
+  'tabs in a list prefix without a quote marker stay tabs':
+    'A list item holds lines: its code block becomes inline code.',
+  'URLs and HTML after tabs that expand keep their places': 'A quote holds lines, not quotes.'
 };
 
 /** Opens a post's tree in the editor, as editing does, and writes it out again untouched. */
