@@ -167,12 +167,16 @@ async fn every_endpoint_answers_404_to_non_members(db: PgPool) {
     assert_eq!(seen_by_member["archivedAt"], Value::Null);
     let (_, posts) = answer(app.send(colleague.get(&group_uri(&group, "/posts"))).await).await;
     assert_eq!(posts["pinned"][0]["body"], "Plans for #skunkworks");
-    let (_, requests) = answer(
-        app.send(ada.get(&group_uri(&group, "/join-requests")))
-            .await,
-    )
-    .await;
-    assert_eq!(requests["items"][0]["id"], json!(request));
+    let status: String =
+        sqlx::query_scalar("select status from group_join_requests where id = $1::uuid")
+            .bind(&request)
+            .fetch_one(&app.db)
+            .await
+            .unwrap();
+    assert_eq!(
+        status, "cancelled",
+        "becoming secret cancelled it, not the outsiders"
+    );
 }
 
 #[sqlx::test(migrator = "beacon_server::db::MIGRATOR")]

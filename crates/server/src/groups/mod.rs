@@ -824,8 +824,8 @@ where
 ///
 /// Changes a group's name, description, privacy or posting. For the group's admins. A group can
 /// always become more private; it can become less private only while it has no posts
-/// (`privacy_widening`). The company group stays open (`company_group`). Changes are audited by
-/// field name.
+/// (`privacy_widening`). Making it secret cancels its pending join requests. The company group
+/// stays open (`company_group`). Changes are audited by field name.
 #[utoipa::path(
     patch,
     path = "/v1/groups/{id}",
@@ -901,6 +901,18 @@ pub(crate) async fn update(
         .bind(posting.as_str())
         .execute(&mut *tx)
         .await?;
+        if privacy == GroupPrivacy::Secret && current.privacy != GroupPrivacy::Secret {
+            // People who asked to join can no longer see the group, so their requests end.
+            sqlx::query(
+                "update group_join_requests \
+                 set status = 'cancelled', decided_at = now(), decided_by = $2 \
+                 where group_id = $1 and status = 'pending'",
+            )
+            .bind(current.id)
+            .bind(auth.user.id)
+            .execute(&mut *tx)
+            .await?;
+        }
         audit::record(
             &mut tx,
             audit::Entry {

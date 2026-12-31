@@ -189,6 +189,34 @@ async fn requests_can_be_declined_or_cancelled(db: PgPool) {
 
 #[sqlx::test(migrator = "beacon_server::db::MIGRATOR")]
 #[cfg_attr(not(db_tests), ignore = "needs Postgres: set DATABASE_URL")]
+async fn making_a_group_secret_cancels_its_pending_requests(db: PgPool) {
+    let app = TestApp::new(db);
+    let _owner = app.organisation().await;
+    let ada = app.person("Ada", "member").await;
+    let grace = app.person("Grace", "member").await;
+    let group = app.group(&ada, "Engines", "closed").await;
+    app.send(grace.post(&group_uri(&group, "/join"))).await;
+
+    let secret = ada.patch(&group_uri(&group, ""), json!({"privacy": "secret"}));
+    assert_eq!(app.send(secret).await.status(), StatusCode::OK);
+
+    let (_, list) = answer(
+        app.send(ada.get(&group_uri(&group, "/join-requests")))
+            .await,
+    )
+    .await;
+    assert_eq!(list["items"], json!([]));
+    let (status, decided_by): (String, Option<uuid::Uuid>) =
+        sqlx::query_as("select status, decided_by from group_join_requests where group_id = $1")
+            .bind(id_of(&group))
+            .fetch_one(&app.db)
+            .await
+            .unwrap();
+    assert_eq!((status.as_str(), decided_by), ("cancelled", Some(ada.id)));
+}
+
+#[sqlx::test(migrator = "beacon_server::db::MIGRATOR")]
+#[cfg_attr(not(db_tests), ignore = "needs Postgres: set DATABASE_URL")]
 async fn only_admins_and_moderators_see_and_answer_requests(db: PgPool) {
     let app = TestApp::new(db);
     let owner = app.organisation().await;

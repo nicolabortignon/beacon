@@ -199,8 +199,8 @@ export interface paths {
          * Change a group
          * @description Changes a group's name, description, privacy or posting. For the group's admins. A group can
          *     always become more private; it can become less private only while it has no posts
-         *     (`privacy_widening`). The company group stays open (`company_group`). Changes are audited by
-         *     field name.
+         *     (`privacy_widening`). Making it secret cancels its pending join requests. The company group
+         *     stays open (`company_group`). Changes are audited by field name.
          */
         patch: operations["updateGroup"];
         trace?: never;
