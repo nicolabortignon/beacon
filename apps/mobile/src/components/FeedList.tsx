@@ -5,7 +5,7 @@
 
 import type { Post } from '@beacon/core';
 import { ProgressCircle, Text, useTheme } from '@beacon/ui-native';
-import { useCallback, useEffect, useRef, type ReactElement, type ReactNode } from 'react';
+import { useCallback, useEffect, useMemo, useRef, type ReactElement, type ReactNode } from 'react';
 import { AccessibilityInfo, FlatList, Pressable, StyleSheet, View, type ListViewToken } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { EmptyState } from '@/components/EmptyState';
@@ -38,7 +38,12 @@ export interface FeedListProps {
   bottomInset?: boolean;
 }
 
-const VIEWABILITY = { itemVisiblePercentThreshold: 60 };
+/**
+ * When a post counts as shown: mostly on screen, or, for a post taller than the screen, filling at
+ * least half of it (React Native measures the first against the post's own height, which a long
+ * post never reaches).
+ */
+const SHOWN_WHEN = [{ itemVisiblePercentThreshold: 60 }, { viewAreaCoveragePercentThreshold: 50 }] as const;
 
 export function FeedList({ feed, showGroup, empty, loadingLabel, bottomInset = false }: FeedListProps) {
   const { spacing } = useTheme();
@@ -61,6 +66,7 @@ export function FeedList({ feed, showGroup, empty, loadingLabel, bottomInset = f
     });
     if (ids.length > 0) shown.current(ids);
   }, []);
+  const viewability = useMemo(() => SHOWN_WHEN.map((viewabilityConfig) => ({ viewabilityConfig, onViewableItemsChanged })), [onViewableItemsChanged]);
 
   return (
     <View style={{ flex: 1 }}>
@@ -76,8 +82,7 @@ export function FeedList({ feed, showGroup, empty, loadingLabel, bottomInset = f
         onEndReachedThreshold={0.5}
         refreshing={feedRefreshing(feed)}
         onRefresh={state.loaded ? feed.refresh : undefined}
-        onViewableItemsChanged={onViewableItemsChanged}
-        viewabilityConfig={VIEWABILITY}
+        viewabilityConfigCallbackPairs={viewability}
         style={{ flex: 1 }}
         contentContainerStyle={{
           paddingTop: spacing[200],
