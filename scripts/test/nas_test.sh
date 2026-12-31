@@ -296,6 +296,13 @@ assert_eq "data+$R1+$R2+$R3" "$(db)" "...on the restored database"
 assert_ok "...and deploy.log says .env needs fixing" logged "rolled back to 0.0.3-3333333, but .env still names 0.0.4-4444444"
 assert_ok "...and so does the output" grep -q "set BEACON_IMAGE_TAG=0.0.3-3333333" "$OUT"
 
+section "beaconctl: .env with a key written twice"
+new_stack
+image 0.0.1-1111111 "$R1"
+echo "BEACON_IMAGE_TAG=" >> "$STACK/.env"  # someone added the key again by hand
+if ctl deploy beacon-staging:0.0.1-1111111; then pass; else fail "a deploy still works"; show_output; fi
+assert_eq "0.0.1-1111111 0.0.1-1111111" "$(sed -n 's/^BEACON_IMAGE_TAG=//p' "$STACK/.env" | tr '\n' ' ' | sed 's/ $//')" "...setting every copy of the key"
+
 section "configuration"
 assert_ok "deploy/.env.example leaves the password empty, so Compose's guard stops an unedited copy" \
   grep -qx 'POSTGRES_PASSWORD=' "$ROOT/deploy/.env.example"

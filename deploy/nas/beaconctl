@@ -93,13 +93,15 @@ env_get() {
 }
 
 # Replace (or add) KEY=VALUE atomically, keeping the file private.
-# Every step is checked (callers may run it where set -e is off): a failed write, say on a full
-# disk, must leave the old file in place, never a truncated one.
+# Every copy of the key is replaced, so the new file has as many lines as the old one (or one
+# more), which is what proves the write was complete. Every step is checked (callers may run it
+# where set -e is off): a failed write, say on a full disk, must leave the old file in place,
+# never a truncated one.
 env_set() {
   local key="$1" value="$2" tmp
   tmp="$(mktemp "$STACK_DIR/.env.XXXXXX" 2> /dev/null)" || return 1
   if awk -v k="$key" -v v="$value" '
-    index($0, k "=") == 1 { if (!done) print k "=" v; done = 1; next }
+    index($0, k "=") == 1 { print k "=" v; done = 1; next }
     { print }
     END { if (!done) print k "=" v }
   ' "$ENV_FILE" > "$tmp" 2> /dev/null &&
