@@ -367,6 +367,18 @@ describe('posts a check no longer finds', () => {
     expect(ids(unpinned.pinned)).toEqual([3]);
   });
 
+  it('leave the pinned section even when newer than every other post', () => {
+    const loaded = run(
+      [
+        { type: 'start', request: 'initial', requestId: 1 },
+        { type: 'page', requestId: 1, page: { pinned: [post(20, { pinned: true })], items: [post(9), post(8)], nextCursor: 'c2' } },
+      ],
+      initialFeedState({ pinnedSection: true }),
+    );
+    const checked = feedReducer(loaded, { type: 'checked', page: { pinned: [], items: [post(9), post(8)], nextCursor: 'c2' } });
+    expect(ids(checked.pinned)).toEqual([]);
+  });
+
   it('hand the seen marker over to the next older post', () => {
     const checked = feedReducer(homeLoaded(), { type: 'checked', page: { items: [post(9), post(8), post(7)], nextCursor: 'c2' } });
     expect(ids(checked.items)).toEqual([9, 8, 7, 6]);

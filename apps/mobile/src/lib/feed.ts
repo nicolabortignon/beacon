@@ -113,8 +113,9 @@ export function feedReducer(state: FeedState, action: FeedAction): FeedState {
       // A first page that is loading, or failed, will be replaced anyway.
       if (!state.loaded) return state;
       if (state.items.length === 0 && state.pinned.length === 0) return { ...firstPage(state, action.page), status: state.status };
-      // Posts the page should list but doesn't have been deleted, or can no longer be read.
-      const current = withoutPosts(state, missingFrom(action.page, state.newestFetchedId));
+      // Posts the page should list but doesn't have been deleted, or can no longer be read. Only
+      // the list holds the person's own new posts; pinned posts all came from the server.
+      const current = withoutPosts(state, missingFrom(action.page, state.newestFetchedId), missingFrom(action.page, null));
       if (hasUnseenPosts(current.items, action.page.items)) return { ...current, pending: action.page };
       // Nothing new: take edits to the posts on screen, but never move them. With a pinned section,
       // pinning or unpinning moves a post, so that waits for the next refresh. Nothing is missing
@@ -163,14 +164,17 @@ function firstPage(state: FeedState, page: FeedPageData): FeedState {
   };
 }
 
-/** The feed without some posts. The newest fetched post, if it goes, hands over to the next older one. */
-function withoutPosts(state: FeedState, leaves: (post: Post) => boolean): FeedState {
-  if (!state.items.some(leaves) && !state.pinned.some(leaves)) return state;
+/**
+ * The feed without some posts (`leavesPinned` for the pinned section, if it differs). The newest
+ * fetched post, if it goes, hands over to the next older one.
+ */
+function withoutPosts(state: FeedState, leaves: (post: Post) => boolean, leavesPinned: (post: Post) => boolean = leaves): FeedState {
+  if (!state.items.some(leaves) && !state.pinned.some(leavesPinned)) return state;
   const items = state.items.filter((post) => !leaves(post));
   const newest = state.newestFetchedId;
   return {
     ...state,
-    pinned: state.pinned.filter((post) => !leaves(post)),
+    pinned: state.pinned.filter((post) => !leavesPinned(post)),
     items,
     // The person's own new posts are newer than every fetched post, so they're skipped here.
     newestFetchedId: newest === null ? null : (items.find((post) => !isNewer(post.id, newest))?.id ?? null),
