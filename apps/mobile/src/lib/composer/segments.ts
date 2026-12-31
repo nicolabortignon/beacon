@@ -1,0 +1,283 @@
+// The composer's model, without React. The TextInput shows plain text with mentions as a styled
+// `@Name`, never as Markdown; alongside it the composer keeps a list of segments (text and
+// mentions). Every change the input reports is turned back into one edit and applied to the
+// segments: deleting into a mention removes the whole mention, and typing inside one turns it back
+// into plain text. On send, the segments are serialised to Beacon Markdown. Pure, so it can be
+// unit-tested in Node.
+
+import { activeTokenAt, serializeMention, type ActiveToken } from './coreSeam';
+
+export type Segment =
+  | { readonly kind: 'text'; readonly text: string }
+  | { readonly kind: 'mention'; readonly userId: string; readonly name: string };
+
+/** Offsets in the text the input shows, in UTF-16 code units as React Native reports them. */
+export interface Selection {
+  readonly start: number;
+  readonly end: number;
+}
+
+/** Replace `[start, end)` of the shown text with `text`. */
+export interface TextEdit {
+  readonly start: number;
+  readonly end: number;
+  readonly text: string;
+}
+
+export interface Range {
+  readonly start: number;
+  readonly end: number;
+}
+
+export interface SegmentSpan extends Range {
+  readonly segment: Segment;
+}
+
+/** How a mention reads in the input and in posts. */
+export function mentionLabel(name: string): string {
+  return `@${name}`;
+}
+
+export function segmentText(segment: Segment): string {
+  return segment.kind === 'text' ? segment.text : mentionLabel(segment.name);
+}
+
+/** The text the input shows. */
+export function displayText(segments: readonly Segment[]): string {
+  return segments.map(segmentText).join('');
+}
+
+/** Each segment with its offsets in the shown text. */
+export function segmentSpans(segments: readonly Segment[]): SegmentSpan[] {
+  let offset = 0;
+  return segments.map((segment) => {
+    const start = offset;
+    offset += segmentText(segment).length;
+    return { segment, start, end: offset };
+  });
+}
+
+export function mentionRanges(segments: readonly Segment[]): Range[] {
+  return segmentSpans(segments).flatMap(({ segment, start, end }) => (segment.kind === 'mention' ? [{ start, end }] : []));
+}
+
+/** Adjacent text segments merged and empty ones dropped, so every edit sees one shape. */
+export function normalizeSegments(segments: readonly Segment[]): Segment[] {
+  const result: Segment[] = [];
+  for (const segment of segments) {
+    if (segment.kind === 'text') {
+      if (segment.text === '') continue;
+      const last = result[result.length - 1];
+      if (last?.kind === 'text') {
+        result[result.length - 1] = { kind: 'text', text: last.text + segment.text };
+        continue;
+      }
+    }
+    result.push(segment);
+  }
+  return result;
+}
+
+// Working out what changed
+
+const isHighSurrogate = (code: number) => code >= 0xd800 && code <= 0xdbff;
+const isLowSurrogate = (code: number) => code >= 0xdc00 && code <= 0xdfff;
+/** True when `index` falls between the two halves of an emoji or other astral character. */
+const splitsPair = (text: string, index: number) =>
+  index > 0 && index < text.length && isHighSurrogate(text.charCodeAt(index - 1)) && isLowSurrogate(text.charCodeAt(index));
+
+function touchesMention(edit: TextEdit, mentions: readonly Range[]): boolean {
+  return mentions.some((mention) =>
+    edit.end > edit.start ? edit.start < mention.end && edit.end > mention.start : mention.start < edit.start && edit.start < mention.end,
+  );
+}
+
+/**
+ * The single edit that turns `previous` into `next`. When characters repeat, an insertion or
+ * deletion could have happened at several places; `caretHint` (the last selection reported, which
+ * on some platforms arrives just before the text and on others just after) picks the place nearest
+ * the caret, then one that leaves mentions intact.
+ */
+export function inferEdit(previous: string, next: string, caretHint: number, mentions: readonly Range[] = []): TextEdit {
+  const minLength = Math.min(previous.length, next.length);
+  let prefix = 0;
+  while (prefix < minLength && previous.charCodeAt(prefix) === next.charCodeAt(prefix)) prefix++;
+  let suffix = 0;
+  while (suffix < minLength && previous.charCodeAt(previous.length - 1 - suffix) === next.charCodeAt(next.length - 1 - suffix)) suffix++;
+
+  if (previous === next) {
+    const caret = Math.min(Math.max(caretHint, 0), previous.length);
+    return { start: caret, end: caret, text: '' };
+  }
+
+  if (prefix + suffix < minLength) {
+    // One region was replaced (autocorrect, a paste over a selection, a predictive suggestion).
+    while (prefix > 0 && (splitsPair(previous, prefix) || splitsPair(next, prefix))) prefix--;
+    while (suffix > 0 && (splitsPair(previous, previous.length - suffix) || splitsPair(next, next.length - suffix))) suffix--;
+    return { start: prefix, end: previous.length - suffix, text: next.slice(prefix, next.length - suffix) };
+  }
+
+  // A pure insertion or deletion of `size` units, starting anywhere in [low, high].
+  const deleting = previous.length > next.length;
+  const size = Math.abs(previous.length - next.length);
+  const low = Math.max(0, minLength - suffix);
+  const high = Math.min(prefix, minLength);
+  let best: TextEdit | null = null;
+  let bestScore: readonly number[] = [];
+  for (let start = low; start <= high; start++) {
+    if (splitsPair(previous, start) || splitsPair(next, start) || splitsPair(deleting ? previous : next, start + size)) continue;
+    const edit: TextEdit = deleting ? { start, end: start + size, text: '' } : { start, end: start, text: next.slice(start, start + size) };
+    // The hint is the caret either before the change (start for typing, start + size for Backspace)
+    // or after it (start + size for typing, start for Backspace).
+    const distance = Math.min(Math.abs(start - caretHint), Math.abs(start + size - caretHint));
+    const score = [distance, touchesMention(edit, mentions) ? 1 : 0, start === caretHint ? 0 : 1];
+    if (best === null || compareScores(score, bestScore) < 0) {
+      best = edit;
+      bestScore = score;
+    }
+  }
+  // Only reachable if every place splits a character, which a real input never reports.
+  return best ?? { start: prefix, end: previous.length - suffix, text: next.slice(prefix, next.length - suffix) };
+}
+
+function compareScores(a: readonly number[], b: readonly number[]): number {
+  for (let index = 0; index < a.length; index++) {
+    const difference = (a[index] ?? 0) - (b[index] ?? 0);
+    if (difference !== 0) return difference;
+  }
+  return 0;
+}
+
+// Applying edits
+
+export interface EditResult {
+  readonly segments: Segment[];
+  /** Where the caret goes: after the inserted text. */
+  readonly selection: Selection;
+  /**
+   * True when the result isn't simply the edit applied to the shown text, because the edit reached
+   * into a mention and the whole mention went. The input must then be given the caret.
+   */
+  readonly adjusted: boolean;
+}
+
+/**
+ * Replaces `[start, end)` of the shown text with `replacement`. A range that reaches into a mention
+ * grows to cover all of it; an insertion strictly inside a mention turns that mention into text.
+ */
+export function replaceRange(segments: readonly Segment[], range: Range, replacement: readonly Segment[]): EditResult {
+  const spans = segmentSpans(segments);
+  let { start, end } = range;
+  if (end > start) {
+    for (const span of spans) {
+      if (span.segment.kind === 'mention' && start < span.end && end > span.start) {
+        start = Math.min(start, span.start);
+        end = Math.max(end, span.end);
+      }
+    }
+  }
+  const before: Segment[] = [];
+  const after: Segment[] = [];
+  for (const span of spans) {
+    if (span.end <= start) before.push(span.segment);
+    else if (span.start >= end) after.push(span.segment);
+    else {
+      // Text cut by the range keeps what lies outside it. A mention here either lies inside the
+      // range (removed) or contains the insertion point (kept as the text it showed).
+      const text = segmentText(span.segment);
+      before.push({ kind: 'text', text: text.slice(0, Math.max(0, start - span.start)) });
+      after.push({ kind: 'text', text: text.slice(Math.max(0, end - span.start)) });
+    }
+  }
+  const inserted = displayText(replacement).length;
+  const caret = start + inserted;
+  return {
+    segments: normalizeSegments([...before, ...replacement, ...after]),
+    selection: { start: caret, end: caret },
+    adjusted: start !== range.start || end !== range.end,
+  };
+}
+
+export function applyEdit(segments: readonly Segment[], edit: TextEdit): EditResult {
+  return replaceRange(segments, edit, [{ kind: 'text', text: edit.text }]);
+}
+
+/** Applies a change the input reported: its new text, given the selection reported before it. */
+export function applyTextChange(segments: readonly Segment[], next: string, selection: Selection): EditResult {
+  const edit = inferEdit(displayText(segments), next, selection.start, mentionRanges(segments));
+  return applyEdit(segments, edit);
+}
+
+// Suggestions
+
+/** The `@` or `#` word at the caret, found within the text around it (never inside a mention). */
+export function activeToken(segments: readonly Segment[], selection: Selection): ActiveToken | null {
+  if (selection.start !== selection.end) return null;
+  const caret = selection.start;
+  for (const span of segmentSpans(segments)) {
+    if (span.segment.kind !== 'text' || caret < span.start || caret > span.end) continue;
+    const token = activeTokenAt(span.segment.text, caret - span.start);
+    return token === null ? null : { ...token, start: token.start + span.start, end: token.end + span.start };
+  }
+  return null;
+}
+
+/** Replaces the typed `@query` with a mention and a space, unless a space already follows. */
+export function insertMention(segments: readonly Segment[], token: Range, person: { readonly id: string; readonly displayName: string }): EditResult {
+  const spaceFollows = /^\s/.test(displayText(segments).slice(token.end, token.end + 1));
+  const mention: Segment = { kind: 'mention', userId: person.id, name: person.displayName };
+  const result = replaceRange(segments, token, spaceFollows ? [mention] : [mention, { kind: 'text', text: ' ' }]);
+  const caret = result.selection.start + (spaceFollows ? 1 : 0);
+  return { ...result, selection: { start: caret, end: caret }, adjusted: true };
+}
+
+/** Replaces the typed `#query` with the chosen tag and a space, unless a space already follows. */
+export function insertHashtag(segments: readonly Segment[], token: Range, tag: string): EditResult {
+  const spaceFollows = /^\s/.test(displayText(segments).slice(token.end, token.end + 1));
+  const result = replaceRange(segments, token, [{ kind: 'text', text: spaceFollows ? `#${tag}` : `#${tag} ` }]);
+  const caret = result.selection.start + (spaceFollows ? 1 : 0);
+  return { ...result, selection: { start: caret, end: caret }, adjusted: true };
+}
+
+// Beacon Markdown
+
+/** The Markdown source for the segments: text as typed, mentions as `@[Name](user:<uuid>)`. */
+export function serializeSegments(segments: readonly Segment[]): string {
+  return segments.map((segment) => (segment.kind === 'text' ? segment.text : serializeMention(segment.name, segment.userId))).join('');
+}
+
+/** Control characters the server refuses: C0 except tab and newline (a lone CR becomes a newline). */
+const REFUSED_CONTROLS = /[\u0000-\u0008\u000b\u000c\u000e-\u001f]/g;
+
+/** The body as it is sent: `\r\n` stored as `\n`, refused control characters dropped, trimmed. */
+export function prepareBody(source: string): string {
+  return source.replace(/\r\n?/g, '\n').replace(REFUSED_CONTROLS, '').trim();
+}
+
+const UUID = '[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}';
+const MENTION_SOURCE = new RegExp(`@\\[((?:\\\\[\\s\\S]|[^\\\\\\]\\n])+)\\]\\(user:(${UUID})\\)`, 'g');
+/** Fenced code blocks and code spans: mention syntax there is code, and stays as typed. */
+const CODE = /^ {0,3}(`{3,}|~{3,})[^\n]*\n[\s\S]*?(?:^ {0,3}\1[ \t]*$|(?![\s\S]))|(`+)[^`\n][^\n]*?\2/gm;
+
+/**
+ * Segments for a post being edited: each `@[Name](user:<uuid>)` becomes a mention again, but only
+ * where serialising it gives back exactly the same characters, so editing never changes text the
+ * person didn't touch.
+ */
+export function segmentsFromSource(source: string): Segment[] {
+  const code: Range[] = [...source.matchAll(CODE)].map((match) => ({ start: match.index, end: match.index + match[0].length }));
+  const segments: Segment[] = [];
+  let offset = 0;
+  for (const match of source.matchAll(MENTION_SOURCE)) {
+    const start = match.index;
+    const end = start + match[0].length;
+    if (code.some((range) => start < range.end && end > range.start)) continue;
+    const name = (match[1] ?? '').replace(/\\([\s\S])/g, '$1');
+    const userId = (match[2] ?? '').toLowerCase();
+    if (name.trim() === '' || serializeMention(name, userId) !== match[0]) continue;
+    segments.push({ kind: 'text', text: source.slice(offset, start) }, { kind: 'mention', userId, name });
+    offset = end;
+  }
+  segments.push({ kind: 'text', text: source.slice(offset) });
+  return normalizeSegments(segments);
+}
