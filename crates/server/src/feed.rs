@@ -274,12 +274,14 @@ pub(crate) async fn hashtag(
     let typed = tag.strip_prefix('#').unwrap_or(&tag);
     let tag = content::normalise_hashtag(typed).ok_or(ApiError::NotFound)?;
     let (limit, cursor) = query.page()?;
+    // The cursor bounds h.post_id, not p.id, so the (tag, post_id) index starts at it rather
+    // than reading every newer post with the tag first.
     let rows = sqlx::query_as::<_, PostRow>(concat!(
         select_posts!(),
         "join post_hashtags h on h.post_id = p.id and h.tag = $2 \
          where p.deleted_at is null and ",
         sql_can_read_posts!(),
-        " and p.id < coalesce($3::uuid, 'ffffffff-ffff-ffff-ffff-ffffffffffff') \
+        " and h.post_id < coalesce($3::uuid, 'ffffffff-ffff-ffff-ffff-ffffffffffff') \
          order by p.id desc limit $4"
     ))
     .bind(auth.user.id)

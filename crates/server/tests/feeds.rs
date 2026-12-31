@@ -365,6 +365,43 @@ async fn home_feed_cursors_stay_stable_while_new_posts_arrive(db: PgPool) {
 
 #[sqlx::test(migrator = "beacon_server::db::MIGRATOR")]
 #[cfg_attr(not(db_tests), ignore = "needs Postgres: set DATABASE_URL")]
+async fn hashtag_feed_cursors_stay_stable_while_new_posts_arrive(db: PgPool) {
+    let app = TestApp::new(db);
+    let _owner = app.organisation().await;
+    let ada = app.person("Ada", "member").await;
+    let group = app.group(&ada, "Engines", "open").await;
+    let mut tagged = Vec::new();
+    for n in 0..5 {
+        tagged.push(app.write(&ada, &group, &format!("#launch {n}")).await);
+        app.write(&ada, &group, &format!("Untagged {n}")).await;
+    }
+    let newest_first: Vec<Value> = tagged.iter().rev().map(|post| post["id"].clone()).collect();
+    let uri = "/api/v1/hashtags/launch/posts?limit=2";
+
+    let first = page(&app, &ada, uri).await;
+    app.write(&ada, &group, "#launch later").await;
+    let cursor = first["nextCursor"].as_str().unwrap();
+    let second = page(&app, &ada, &format!("{uri}&cursor={cursor}")).await;
+    app.write(&ada, &group, "#launch later still").await;
+    let cursor = second["nextCursor"].as_str().unwrap();
+    let third = page(&app, &ada, &format!("{uri}&cursor={cursor}")).await;
+
+    let paged: Vec<Value> = [&first, &second, &third]
+        .iter()
+        .flat_map(|page| {
+            page["items"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .map(|post| post["id"].clone())
+        })
+        .collect();
+    assert_eq!(paged, newest_first);
+    assert_eq!(third["nextCursor"], Value::Null);
+}
+
+#[sqlx::test(migrator = "beacon_server::db::MIGRATOR")]
+#[cfg_attr(not(db_tests), ignore = "needs Postgres: set DATABASE_URL")]
 async fn group_feed_cursors_stay_stable_while_new_posts_arrive(db: PgPool) {
     let app = TestApp::new(db);
     let owner = app.organisation().await;
