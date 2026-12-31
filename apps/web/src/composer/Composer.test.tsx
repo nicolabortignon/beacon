@@ -54,6 +54,15 @@ function descriptionOf(element: Element): string {
 }
 
 const postButton = () => screen.getByRole('button', {name: 'Post'});
+
+/** The server's answer to a post whose lists and quotes nest too deep, word for word. */
+const TOO_DEEP = 'Lists and quotes can nest at most 19 levels deep.';
+
+/** A bulleted list nested `depth` deep: each list and each item is a level. */
+function nestedList(depth: number): string {
+  return Array.from({length: depth}, (_, level) => `${'  '.repeat(level)}- level ${level + 1}`)
+    .join('\n');
+}
 const sendShortcut = '{Control>}{Enter}{/Control}';
 
 describe('PostComposer', () => {
@@ -436,6 +445,35 @@ describe('PostEditor', () => {
     expect(api.calls(EDIT)).toHaveLength(0);
   });
 
+  it('won’t save lists nested past the limit, and says so', async () => {
+    const deep = postFixture(4, {body: nestedList(20), viewer: {canEdit: true}});
+    const onDone = vi.fn();
+    const {api, user} = renderComponent(<PostEditor post={deep} onDone={onDone} />, {
+      routes: {[EDIT]: () => json(deep)}
+    });
+    const box = await screen.findByRole('textbox', {name: 'Edit post'});
+    await waitFor(() => expect(document.activeElement).toBe(box));
+
+    await user.keyboard(` and more${sendShortcut}`);
+
+    expect(await screen.findByText(TOO_DEEP)).toBeDefined();
+    expect(api.calls(EDIT)).toHaveLength(0);
+    expect(onDone).not.toHaveBeenCalled();
+  });
+
+  it('shows the server’s reason when it finds the post too deep all the same', async () => {
+    const {user, editor} = renderEditor({
+      [EDIT]: () =>
+        problem(422, 'validation_failed', {errors: [{field: 'body', message: TOO_DEEP}]})
+    });
+    const box = await editor();
+    await waitFor(() => expect(document.activeElement).toBe(box));
+
+    await user.keyboard(` Doors open at 9.${sendShortcut}`);
+
+    expect(await screen.findByText(`Your changes weren’t saved. ${TOO_DEEP}`)).toBeDefined();
+  });
+
   it('keeps the changes and says why when saving fails', async () => {
     const {user, onDone, editor} = renderEditor({[EDIT]: () => problem(403, 'forbidden')});
     const box = await editor();
@@ -470,5 +508,14 @@ describe('bodyProblem', () => {
     expect(bodyProblem('Hi', {mentions: 0, hashtags: 31})).toBe(
       'You can use up to 30 different hashtags in a post.'
     );
+  });
+
+  it('refuses lists and quotes nested 20 levels deep, as the server does', () => {
+    expect(bodyProblem(nestedList(20), none)).toBe(TOO_DEEP);
+    // Each list and each item counts: 10 lists are 20 levels, 9 are 18.
+    expect(bodyProblem(nestedList(10), none)).toBe(TOO_DEEP);
+    expect(bodyProblem(nestedList(9), none)).toBeNull();
+    expect(bodyProblem(`${'> '.repeat(20)}deep`, none)).toBe(TOO_DEEP);
+    expect(bodyProblem(`${'> '.repeat(19)}deep`, none)).toBeNull();
   });
 });

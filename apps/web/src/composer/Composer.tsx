@@ -1,4 +1,10 @@
-import {type GroupRef, parseBeaconMarkdown, POST_LIMITS, type Post} from '@beacon/core';
+import {
+  extractBeaconMarkdown,
+  type GroupRef,
+  parseBeaconMarkdown,
+  POST_LIMITS,
+  type Post
+} from '@beacon/core';
 import {$isAutoLinkNode, LinkNode} from '@lexical/link';
 import {AutoLinkPlugin} from '@lexical/react/LexicalAutoLinkPlugin';
 import {type InitialConfigType, LexicalComposer} from '@lexical/react/LexicalComposer';
@@ -75,7 +81,10 @@ const URL_MATCHERS = [
 
 
 
-/** Why a body can't be sent as it is, or null. Mirrors the server's limits. */
+/**
+ * Why a body can't be sent as it is, or null. Mirrors the server's limits, and its words where it
+ * has them.
+ */
 export function bodyProblem(
   body: string,
   {mentions, hashtags}: {mentions: number; hashtags: number}
@@ -87,6 +96,10 @@ export function bodyProblem(
       `Posts can be up to ${POST_LIMITS.maxLength.toLocaleString('en-GB')} characters; ` +
       `this one has ${length.toLocaleString('en-GB')}.`
     );
+  }
+  // Readers' apps would hide what's past the limit, so the server refuses such a post.
+  if (extractBeaconMarkdown(body).tooDeep) {
+    return 'Lists and quotes can nest at most 19 levels deep.';
   }
   if (mentions > POST_LIMITS.maxMentions) {
     return `You can mention up to ${POST_LIMITS.maxMentions} people in a post.`;

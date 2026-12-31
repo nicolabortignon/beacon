@@ -74,6 +74,23 @@ describe('a post the server refused', () => {
     expect((await composer()).textContent).toBe('');
   });
 
+  it('shows the server’s reason word for word when it finds the post too deep', async () => {
+    const tooDeep = 'Lists and quotes can nest at most 19 levels deep.';
+    const {user} = renderHome(() =>
+      problem(422, 'validation_failed', {errors: [{field: 'body', message: tooDeep}]})
+    );
+    const feed = await homeFeed();
+
+    await user.click(await composer());
+    await user.keyboard(`Launch day!${sendShortcut}`);
+
+    expect(
+      await screen.findByText(`Your post in Design wasn’t published. ${tooDeep}`)
+    ).toBeDefined();
+    const [card] = within(feed).getAllByRole('article');
+    expect(within(card!).getByText(tooDeep)).toBeDefined();
+  });
+
   it('is sent again with the same key, and replaced by the post once published', async () => {
     let attempts = 0;
     const {api, user} = renderHome(request =>
