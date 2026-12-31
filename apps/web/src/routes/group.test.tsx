@@ -289,6 +289,16 @@ describe('group page', () => {
       });
     });
 
+    it('aren’t available when the server no longer has them, and the page says why', async () => {
+      renderGroup(board, {'GET /api/v1/groups/:id/posts': () => problem(404, 'not_found')});
+
+      expect(
+        await screen.findByRole('heading', {name: 'Posts in Board aren’t available'})
+      ).toBeDefined();
+      // Archived groups stay readable, so that's not offered as a reason.
+      expect(screen.getByText('The group may have been made secret or deleted.')).toBeDefined();
+    });
+
     it('disappear when the server refuses them on a refetch, as after being removed', async () => {
       let removed = false;
       const {queryClient} = renderGroup(board, {

@@ -155,7 +155,7 @@ function GroupFeed({group}: {group: Group}) {
         problemOf(error)?.status === 404 ? (
           <IllustratedMessage>
             <Heading>{`Posts in ${group.name} aren’t available`}</Heading>
-            <Content>The group may have been archived, made secret or deleted.</Content>
+            <Content>The group may have been made secret or deleted.</Content>
           </IllustratedMessage>
         ) : problemOf(error)?.status === 403 ? (
           <IllustratedMessage>
