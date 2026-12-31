@@ -89,6 +89,14 @@ export function membershipAction(group: Pick<Group, 'viewer'>): MembershipAction
   return null;
 }
 
+/**
+ * What decides which of the group's posts the person can read and act on: their role, and whether
+ * they may post. When it changes (a request approved, a role changed), the posts load again.
+ */
+export function postsAccess(group: Pick<Group, 'viewerRole' | 'viewer'>): string {
+  return `${group.viewerRole ?? 'none'}:${group.viewer.canPost ? 'post' : 'read'}`;
+}
+
 export type GroupMenuAction = 'edit' | 'archive' | 'unarchive' | 'leave';
 
 /** The group's "More" sheet, from the viewer flags. */

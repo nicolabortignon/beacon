@@ -22,6 +22,7 @@ import {
   memberCountLabel,
   membershipAction,
   postingDescription,
+  postsAccess,
   privacyDescription,
   privacyLabel,
   roleLabel,
@@ -131,6 +132,17 @@ export default function GroupScreen() {
   // Posts: pinned first. A closed group's posts are for members only; the server says so (403).
   const loadPosts = useCallback((cursor: string | null, signal: AbortSignal) => listGroupPosts(api, id, { cursor }, signal), [api, id]);
   const feed = useFeed({ scope: { kind: 'group', groupId: id }, load: loadPosts, pinnedSection: true, enabled: group !== null });
+  // Joined, approved, or given another role (here or elsewhere): the posts load again, so a request
+  // accepted elsewhere replaces "Only members can read these posts", and post actions are current.
+  const access = group === null ? null : postsAccess(group);
+  const lastAccess = useRef(access);
+  const { reload: reloadPosts } = feed;
+  useEffect(() => {
+    if (access === null || access === lastAccess.current) return;
+    const previous = lastAccess.current;
+    lastAccess.current = access;
+    if (previous !== null) reloadPosts();
+  }, [access, reloadPosts]);
 
   // Members: loaded when the tab is first opened, searched as the person types.
   const [members, dispatchMembers] = useReducer(membersReducer, undefined, () => initialListState<GroupMember>());
@@ -204,9 +216,9 @@ export default function GroupScreen() {
       showFailure(group.privacy === 'open' ? 'Couldn’t join the group' : 'Couldn’t ask to join', result.error);
       return;
     }
+    // The posts load again once the new role shows (postsAccess).
     changed(result.data.group);
     announce(result.data.group.viewerRole !== null ? `You’ve joined ${group.name}.` : 'Request sent. A group admin or moderator will answer it.');
-    feed.reload();
   };
 
   const cancelRequest = async () => {

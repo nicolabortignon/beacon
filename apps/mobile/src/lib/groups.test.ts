@@ -10,6 +10,7 @@ import {
   memberCountLabel,
   membershipAction,
   postMenuActions,
+  postsAccess,
 } from './groups';
 
 const NO_FLAGS: GroupViewer = {
@@ -58,6 +59,24 @@ describe('the group header', () => {
     expect(groupMenuActions(group())).toEqual([]);
     expect(groupMenuActions(group({ canEdit: true, canArchive: true, canLeave: true }))).toEqual(['edit', 'archive', 'leave']);
     expect(groupMenuActions(group({ canArchive: true }, { archivedAt: '2026-12-31T00:00:00Z' }))).toEqual(['unarchive']);
+  });
+});
+
+describe('reading the group’s posts', () => {
+  it('needs the posts loaded again when the person’s role or permission to post changes', () => {
+    const before = postsAccess(group({ canRequest: true, pendingRequest: true }));
+    expect(postsAccess(group({ canLeave: true, canPost: true }, { viewerRole: 'member' }))).not.toBe(before);
+    expect(postsAccess(group({ canLeave: true }, { viewerRole: 'member', posting: 'admins' }))).not.toBe(
+      postsAccess(group({ canLeave: true, canPost: true }, { viewerRole: 'member' })),
+    );
+    expect(postsAccess(group({ canLeave: true, canPost: true }, { viewerRole: 'moderator' }))).not.toBe(
+      postsAccess(group({ canLeave: true, canPost: true }, { viewerRole: 'member' })),
+    );
+  });
+
+  it('stays the same when only the group’s details change', () => {
+    const access = postsAccess(group({ canPost: true }, { viewerRole: 'member' }));
+    expect(postsAccess(group({ canPost: true }, { viewerRole: 'member', name: 'Renamed', memberCount: 9 }))).toBe(access);
   });
 });
 
