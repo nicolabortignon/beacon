@@ -8,7 +8,8 @@ import { ErrorNotice } from '@/components/ErrorNotice';
 import { PostCard, usePostMenu } from '@/components/PostCard';
 import { StackScroll } from '@/components/Screen';
 import type { ApiError } from '@/lib/api';
-import { appEvents } from '@/lib/events';
+import { appEvents, postScreenActionFor } from '@/lib/events';
+import { isUnreadable } from '@/lib/feed';
 import { getPost } from '@/lib/groupsApi';
 import { useApi } from '@/lib/session';
 import { useNow } from '@/lib/useNow';
@@ -35,7 +36,11 @@ export default function PostScreen() {
     async (signal?: AbortSignal) => {
       const result = await getPost(api, id, signal);
       if (result.ok) setState({ status: 'loaded', post: result.data });
-      else if (result.error.kind !== 'aborted') setState({ status: 'error', error: result.error });
+      // A failed reload keeps the post on screen, unless it's gone or no longer readable.
+      else if (result.error.kind !== 'aborted') {
+        const { error } = result;
+        setState((current) => (current.status === 'loaded' && !isUnreadable(error) ? current : { status: 'error', error }));
+      }
     },
     [api, id],
   );
@@ -48,16 +53,27 @@ export default function PostScreen() {
 
   // Edited or pinned from its menu here or elsewhere. Deleted here, the screen leaves; deleted from
   // another screen above this one, it says so (going back from here would close the wrong screen).
+  // After leaving its group, it's loaded again: it may now be for members only.
+  const groupId = state.status === 'loaded' ? state.post.group.id : null;
   useEffect(
     () =>
       appEvents.subscribe((event) => {
-        if (event.type === 'post-updated' && event.post.id === id) setState({ status: 'loaded', post: event.post });
-        if (event.type === 'post-removed' && event.postId === id) {
-          if (navigation.isFocused() && router.canGoBack()) router.back();
-          else setState({ status: 'deleted' });
+        const action = postScreenActionFor(id, groupId, event);
+        if (action === null) return;
+        switch (action.kind) {
+          case 'replace':
+            setState({ status: 'loaded', post: action.post });
+            return;
+          case 'deleted':
+            if (navigation.isFocused() && router.canGoBack()) router.back();
+            else setState({ status: 'deleted' });
+            return;
+          case 'reload':
+            load();
+            return;
         }
       }),
-    [id, navigation, router],
+    [id, groupId, load, navigation, router],
   );
 
   const refresh = async () => {
@@ -80,6 +96,10 @@ export default function PostScreen() {
         state.error.kind === 'http' && state.error.status === 404 ? (
           <View style={{ minHeight: 320 }}>
             <EmptyState icon="compose" title="This post isn’t available" description="It may have been deleted, or it’s in a group you can’t see." />
+          </View>
+        ) : state.error.kind === 'http' && state.error.status === 403 ? (
+          <View style={{ minHeight: 320 }}>
+            <EmptyState icon="lock" title="Only members can read this post" description="It’s in a group whose posts are for members only." />
           </View>
         ) : (
           <ErrorNotice error={state.error} onRetry={refresh} />

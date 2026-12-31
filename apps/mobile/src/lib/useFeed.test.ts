@@ -245,6 +245,14 @@ describe('useFeed', () => {
     expect(feed().state).toMatchObject({ loaded: false, status: 'error', error: { status: 403 } });
   });
 
+  it('starts a group’s feed again when the person leaves the group', async () => {
+    const { server, feed } = renderFeed({ scope: { kind: 'group', groupId: 'g-1' }, pinnedSection: true, markSeen: undefined });
+    await server.last.answer(page([post(5), post(4)]));
+    act(() => appEvents.emit({ type: 'group-left', groupId: 'g-1' }));
+    expect(server.requests).toHaveLength(2);
+    expect(feed().state).toMatchObject({ loaded: false, items: [] });
+  });
+
   it('applies the person’s own changes from other screens', async () => {
     const { server, feed } = renderFeed();
     await server.last.answer(page([post(5), post(4)]));

@@ -1,6 +1,6 @@
 import type { Post } from '@beacon/core';
 import { describe, expect, it, vi } from 'vitest';
-import { createEventBus, feedActionFor, type AppEvent } from './events';
+import { createEventBus, feedActionFor, postScreenActionFor, restartsFeed, type AppEvent } from './events';
 
 const post = (groupId: string): Post => ({
   id: 'p-1',
@@ -54,8 +54,46 @@ describe('feedActionFor', () => {
     }
   });
 
-  it("removes a left group's posts from the home feed only", () => {
-    expect(feedActionFor({ kind: 'home' }, { type: 'group-left', groupId: 'g-1' })).toEqual({ type: 'group-left', groupId: 'g-1' });
-    expect(feedActionFor({ kind: 'hashtag', tag: 'x' }, { type: 'group-left', groupId: 'g-1' })).toBeNull();
+  it("removes a left group's posts from the home and hashtag feeds", () => {
+    const left: AppEvent = { type: 'group-left', groupId: 'g-1' };
+    expect(feedActionFor({ kind: 'home' }, left)).toEqual({ type: 'group-left', groupId: 'g-1' });
+    expect(feedActionFor({ kind: 'hashtag', tag: 'x' }, left)).toEqual({ type: 'group-left', groupId: 'g-1' });
+    expect(feedActionFor({ kind: 'group', groupId: 'g-1' }, left)).toBeNull();
+  });
+});
+
+describe('restartsFeed', () => {
+  it('starts the left group’s own feed again, since its posts may now be for members only', () => {
+    const left: AppEvent = { type: 'group-left', groupId: 'g-1' };
+    expect(restartsFeed({ kind: 'group', groupId: 'g-1' }, left)).toBe(true);
+    expect(restartsFeed({ kind: 'group', groupId: 'g-2' }, left)).toBe(false);
+    expect(restartsFeed({ kind: 'home' }, left)).toBe(false);
+    expect(restartsFeed({ kind: 'group', groupId: 'g-1' }, { type: 'post-removed', postId: 'p-1' })).toBe(false);
+  });
+});
+
+describe('postScreenActionFor', () => {
+  const shown = post('g-1');
+
+  it('shows an edit or pin of the post, and says when it was deleted', () => {
+    const edited = { ...shown, body: 'Edited' };
+    expect(postScreenActionFor(shown.id, shown.group.id, { type: 'post-updated', post: edited })).toEqual({ kind: 'replace', post: edited });
+    expect(postScreenActionFor(shown.id, shown.group.id, { type: 'post-removed', postId: shown.id })).toEqual({ kind: 'deleted' });
+  });
+
+  it('loads the post again when the person leaves its group, since they may no longer be able to read it', () => {
+    expect(postScreenActionFor(shown.id, shown.group.id, { type: 'group-left', groupId: 'g-1' })).toEqual({ kind: 'reload' });
+    expect(postScreenActionFor(shown.id, shown.group.id, { type: 'group-left', groupId: 'g-2' })).toBeNull();
+  });
+
+  it('can say the post was deleted before it has loaded', () => {
+    expect(postScreenActionFor('p-1', null, { type: 'post-removed', postId: 'p-1' })).toEqual({ kind: 'deleted' });
+    expect(postScreenActionFor('p-1', null, { type: 'group-left', groupId: 'g-1' })).toBeNull();
+  });
+
+  it('ignores other posts, and the group changing', () => {
+    expect(postScreenActionFor(shown.id, shown.group.id, { type: 'post-removed', postId: 'p-2' })).toBeNull();
+    expect(postScreenActionFor(shown.id, shown.group.id, { type: 'post-updated', post: { ...shown, id: 'p-2' } })).toBeNull();
+    expect(postScreenActionFor(shown.id, shown.group.id, { type: 'post-created', post: { ...shown, id: 'p-2' } })).toBeNull();
   });
 });

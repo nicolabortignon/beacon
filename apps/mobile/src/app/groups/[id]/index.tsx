@@ -231,16 +231,12 @@ export default function GroupScreen() {
       showFailure('Couldn’t leave the group', result.error);
       return;
     }
+    // The group's feed starts again from this event: its posts may now be for members only.
     appEvents.emit({ type: 'group-left', groupId: group.id });
     announce(`You left ${group.name}.`);
     const fresh = await loadGroup();
     // A secret group disappears for people who leave it. Any other failure keeps the screen.
-    if (!fresh.ok && isNotFound(fresh.error)) {
-      if (navigation.isFocused()) router.back();
-      return;
-    }
-    // The posts may now be for members only: start again rather than keep them on screen.
-    feed.restart();
+    if (!fresh.ok && isNotFound(fresh.error) && navigation.isFocused()) router.back();
   };
 
   const confirmLeave = () =>

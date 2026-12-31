@@ -7,7 +7,7 @@ import { useFocusEffect } from 'expo-router';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { AppState } from 'react-native';
 import type { ApiResult } from './api';
-import { appEvents, feedActionFor, type FeedScope } from './events';
+import { appEvents, feedActionFor, restartsFeed, type FeedScope } from './events';
 import {
   FEED_CHECK_INTERVAL_MS,
   canLoadMore,
@@ -42,8 +42,6 @@ export interface Feed {
   readonly retry: () => void;
   /** Loads the first page again, e.g. after joining the group: a refresh once loaded. */
   readonly reload: () => void;
-  /** Clears the posts and loads from scratch, e.g. after leaving the group, when they may be unreadable. */
-  readonly restart: () => void;
   /** "New posts": shows what the last check found. */
   readonly showPending: () => void;
   /** Tells the feed which posts are on screen, so the home feed can move its marker. */
@@ -140,13 +138,17 @@ export function useFeed({ scope, load, pinnedSection = false, markSeen, enabled 
   useEffect(
     () =>
       appEvents.subscribe((event) => {
+        if (restartsFeed(scopeRef.current, event)) {
+          run('initial', null);
+          return;
+        }
         const action = feedActionFor(scopeRef.current, event);
         if (action === null) return;
         // A check still running saw the posts from before this change, and would bring them back.
         checking.current?.abort();
         dispatch(action);
       }),
-    [dispatch, scopeKey],
+    [dispatch, run, scopeKey],
   );
 
   const sent = useRef<string | null>(null);
@@ -179,11 +181,6 @@ export function useFeed({ scope, load, pinnedSection = false, markSeen, enabled 
       else run(current.loaded ? 'refresh' : 'initial', null);
     }, [run]),
     reload: useCallback(() => run(latest.current.loaded ? 'refresh' : 'initial', null), [run]),
-    restart: useCallback(() => {
-      // A background check still running saw the old posts.
-      checking.current?.abort();
-      run('initial', null);
-    }, [run]),
     showPending: useCallback(() => {
       const requestId = requestCount.current + 1;
       if (!dispatch({ type: 'show-pending', requestId })) return;

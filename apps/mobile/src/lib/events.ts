@@ -1,7 +1,7 @@
 // Changes the person makes on one screen that other screens on the stack must show without a
 // refetch: a new post appears at the top of the feed it was written from, an edit or pin shows
-// everywhere the post is listed, a left group's posts leave the home feed. Pure, so it can be
-// unit-tested in Node.
+// everywhere the post is listed, a left group's posts leave the home and hashtag feeds. Pure, so
+// it can be unit-tested in Node.
 
 import type { Group, Post } from '@beacon/core';
 import type { FeedAction } from './feed';
@@ -59,7 +59,34 @@ export function feedActionFor(scope: FeedScope, event: AppEvent): FeedAction | n
     case 'post-removed':
       return { type: 'post-removed', postId: event.postId };
     case 'group-left':
-      return scope.kind === 'home' ? { type: 'group-left', groupId: event.groupId } : null;
+      // The group's own feed starts again instead (restartsFeed).
+      return scope.kind === 'group' ? null : { type: 'group-left', groupId: event.groupId };
+    case 'group-changed':
+      return null;
+  }
+}
+
+/** True when the event means the feed must load from scratch: its group was left, so its posts may now be for members only. */
+export function restartsFeed(scope: FeedScope, event: AppEvent): boolean {
+  return event.type === 'group-left' && scope.kind === 'group' && scope.groupId === event.groupId;
+}
+
+export type PostScreenAction = { readonly kind: 'replace'; readonly post: Post } | { readonly kind: 'deleted' } | { readonly kind: 'reload' };
+
+/**
+ * What a screen showing one post does with an event: show the edit, say it was deleted, or load it
+ * again. `groupId` is null until the post has loaded.
+ */
+export function postScreenActionFor(postId: string, groupId: string | null, event: AppEvent): PostScreenAction | null {
+  switch (event.type) {
+    case 'post-updated':
+      return event.post.id === postId ? { kind: 'replace', post: event.post } : null;
+    case 'post-removed':
+      return event.postId === postId ? { kind: 'deleted' } : null;
+    case 'group-left':
+      // The person may no longer be able to read it.
+      return event.groupId === groupId ? { kind: 'reload' } : null;
+    case 'post-created':
     case 'group-changed':
       return null;
   }

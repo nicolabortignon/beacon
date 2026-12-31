@@ -58,7 +58,7 @@ export type FeedAction =
   | { readonly type: 'post-created'; readonly post: Post }
   | { readonly type: 'post-updated'; readonly post: Post }
   | { readonly type: 'post-removed'; readonly postId: string }
-  /** The person left a group: its posts leave the home feed. */
+  /** The person left a group: its posts leave the home and hashtag feeds. */
   | { readonly type: 'group-left'; readonly groupId: string };
 
 export function initialFeedState(options: { readonly pinnedSection?: boolean } = {}): FeedState {
