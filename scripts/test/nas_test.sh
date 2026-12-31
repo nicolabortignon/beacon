@@ -364,6 +364,8 @@ if [ "$(uname -s)" = Darwin ]; then
   assert_ok "...showing what it says" grep -q "beaconctl restore backups/some.sql.gz --yes" "$OUT"
   assert_ok "...and how to clear it" grep -q "beaconctl resolve" "$OUT"
   assert_eq "$builds" "$(grep -c 'buildx build' "$FAKE/calls")" "...before building anything"
+  : > "$STACK/NEEDS_ATTENTION"
+  assert_eq 1 "$(push; echo $?)" "...even when the file is empty"
   rm -f "$STACK/NEEDS_ATTENTION"
 else
   section "scripts/deploy-nas.sh: skipped (it runs on macOS only)"

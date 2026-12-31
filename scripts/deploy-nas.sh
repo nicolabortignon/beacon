@@ -152,10 +152,9 @@ NAS_ARCH="$(printf '%s\n' "$CHECK" | sed -n 's/^arch://p')"
 [ "linux/$NAS_ARCH" = "$PLATFORM" ] || die "The NAS runs $NAS_ARCH but the build targets $PLATFORM (set NAS_PLATFORM)"
 ok "SSH, Docker ($NAS_ARCH) and the tools beaconctl needs are there"
 # beaconctl would refuse to deploy anyway: say so before spending minutes on a build.
-ATTENTION="$(nas "cat '$STACK/NEEDS_ATTENTION' 2> /dev/null" || true)"
-if [ -n "$ATTENTION" ]; then
+if nas "test -e '$STACK/NEEDS_ATTENTION'"; then
   err "The NAS stack needs a person first, so nothing is deployed. $STACK/NEEDS_ATTENTION says:"
-  printf '%s\n' "$ATTENTION" | sed 's/^/    /' >&2
+  nas "cat '$STACK/NEEDS_ATTENTION'" 2> /dev/null | sed 's/^/    /' >&2 || true
   err "Fix that, then run beaconctl resolve on the NAS (docs/ops/nas.md: When Beacon needs a person)."
   exit 1
 fi
@@ -242,6 +241,7 @@ if nas "test -f '$STACK/.env'"; then
 else
   PORT="$(free_port_script | nas "bash -s -- '$NAS_DOCKER'")" || die "No free port between 8100 and 8199 on the NAS"
   # Hex only: the password goes into the database URL, where / # ? @ : and % would break it.
+  # The file is made private before the password goes in (UGOS's ACLs ignore umask).
   {
     echo "# Beacon staging stack, created by scripts/deploy-nas.sh on $(date -u +%Y-%m-%d). Keep it private."
     echo "# beaconctl updates BEACON_IMAGE_TAG and BEACON_PREVIOUS_TAG."
@@ -252,7 +252,7 @@ else
     echo "BEACON_PREVIOUS_TAG="
     echo "# Repository the auto-updater watches (it also needs updater/deploy_key: see docs/ops/nas.md)."
     echo "REPO_SSH_URL=$(repo_ssh_url)"
-  } | nas "umask 077 && set -o noclobber && cat > '$STACK/.env' && chmod 600 '$STACK/.env'"
+  } | nas "umask 077 && set -o noclobber && : > '$STACK/.env' && chmod 600 '$STACK/.env' && cat >> '$STACK/.env'"
   ok "Created .env (port $PORT, random database password)"
 fi
 
