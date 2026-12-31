@@ -15,7 +15,9 @@
 #   until the branch moves again, or until someone deletes that file.
 # - While /stack/NEEDS_ATTENTION exists (beaconctl writes it when a failure needs a person), it
 #   neither builds nor deploys, until a person runs `beaconctl resolve`. The same goes for
-#   /stack/RESTORING (a restore that didn't finish), until a restore finishes.
+#   /stack/RESTORING (a restore that didn't finish), until a restore finishes. If a deploy exits 2
+#   without leaving NEEDS_ATTENTION (beaconctl couldn't write it), the updater writes it, or, if
+#   it can't either, holds every deploy until it's restarted.
 # - If the commit is already running (pushed from the Mac), or its image already exists, the
 #   build is skipped.
 # - Builds must not starve the NAS's other services. No build starts while MemAvailable is
@@ -70,6 +72,7 @@ LAST_NOTE=""
 ANNOUNCED=""
 POSTPONED=""
 RETRY_AFTER=0  # after the watchdog stopped a build: no new build before this time (epoch seconds)
+HOLD=""        # why every deploy is held (see the exit 2 case in cycle); only a restart clears it
 note() {
   if [ "$*" != "$LAST_NOTE" ]; then log "$*"; fi
   LAST_NOTE="$*"
@@ -303,6 +306,10 @@ prune_build_cache() {
 cycle() {
   local remote sha last failed version tag image rc avail gate free
   setup_ok || return 0
+  if [ -n "$HOLD" ]; then
+    note "Holding all deploys: $HOLD. Once that's fixed, restart the updater: beaconctl compose --profile updater restart updater"
+    return 0
+  fi
   if [ -e "$RESTORING" ]; then
     note "Deploys are stopped: a database restore didn't finish ($RESTORING), so the database may be empty. It says: $(head -n 1 "$RESTORING" | cut -d' ' -f2-)"
     return 0
@@ -416,7 +423,22 @@ cycle() {
       ;;
     2)
       write_state "$FAILED" "$sha"
-      log "Deploying $image failed and needs a person (exit 2, details above, and in $ATTENTION); ${sha:0:7} won't be retried"
+      log "Deploying $image failed and needs a person (exit 2, details above); ${sha:0:7} won't be retried"
+      # beaconctl writes NEEDS_ATTENTION when it exits 2. If it couldn't (a full disk, say), write
+      # it here, or else hold every deploy, so the next commit isn't deployed on top of the damage.
+      if [ ! -e "$ATTENTION" ]; then
+        if printf '%s %s\n  %s\n' "$(date -u +%Y-%m-%dT%H:%M:%SZ)" \
+          "beaconctl deploy $image exited 2 (it needs a person) and left no NEEDS_ATTENTION." \
+          "See the updater's log (beaconctl logs updater) and beaconctl status. Once Beacon is fine: beaconctl resolve" \
+          > "$ATTENTION.tmp" 2> /dev/null && mv -f "$ATTENTION.tmp" "$ATTENTION" 2> /dev/null; then
+          chown "$(stack_owner)" "$ATTENTION" 2> /dev/null || true
+          log "Wrote $ATTENTION, which beaconctl couldn't"
+        else
+          rm -f "$ATTENTION.tmp" 2> /dev/null
+          HOLD="deploying $image needed a person (exit 2) and $ATTENTION couldn't be written"
+          log "Couldn't write $ATTENTION either: holding all deploys until the updater is restarted"
+        fi
+      fi
       return 1
       ;;
     3)

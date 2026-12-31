@@ -158,6 +158,7 @@ echo 2 > "$FAKE/beaconctl-rc"
 cycles 1
 assert_eq "$failed_sha" "$(state failed)" "a deploy that needs a person (exit 2) marks the commit failed"
 assert_ok "...and points at NEEDS_ATTENTION" grep -q "NEEDS_ATTENTION" "$OUT"
+rm -f "$STACK/NEEDS_ATTENTION"  # a person resolved it (the updater wrote it: the fake beaconctl doesn't)
 sha="$(commit three)"
 echo 3 > "$FAKE/beaconctl-rc"
 cycles 1
@@ -165,6 +166,22 @@ assert_eq "$failed_sha" "$(state failed)" "a deploy refused because of NEEDS_ATT
 rm -f "$FAKE/beaconctl-rc"
 cycles 1
 assert_eq "$sha" "$(state last-main)" "...and is tried again on the next poll"
+
+section "updater: an exit 2 that left no NEEDS_ATTENTION"
+new_nas
+echo 2 > "$FAKE/beaconctl-rc"  # say the disk was full when beaconctl tried to write the marker
+cycles 2
+assert_ok "it writes NEEDS_ATTENTION itself" test -f "$STACK/NEEDS_ATTENTION"
+assert_ok "...saying what happened" grep -q "exited 2" "$STACK/NEEDS_ATTENTION"
+assert_eq 1 "$(deploys)" "...and deploys nothing more"
+rm -f "$STACK/NEEDS_ATTENTION"
+commit two > /dev/null
+chmod a-w "$STACK"  # and the updater can't write it either
+cycles 2
+chmod u+w "$STACK"
+rm -f "$FAKE/beaconctl-rc"
+assert_ok "if it can't write it, it holds every deploy" grep -q "Holding all deploys" "$OUT"
+assert_eq 2 "$(deploys)" "...deploying nothing more"
 
 section "updater: RESTORING stops it"
 new_nas
