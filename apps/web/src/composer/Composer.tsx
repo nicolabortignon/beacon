@@ -97,9 +97,18 @@ export function bodyProblem(
       `this one has ${length.toLocaleString('en-GB')}.`
     );
   }
+  const {tooDeep, ambiguousIndentLine} = extractBeaconMarkdown(body);
   // Readers' apps would hide what's past the limit, so the server refuses such a post.
-  if (extractBeaconMarkdown(body).tooDeep) {
+  if (tooDeep) {
     return 'Lists and quotes can nest at most 19 levels deep.';
+  }
+  // Readers' apps could show the line as code and hide or reshape what follows; the server refuses
+  // it too, and flags a few more lines than this.
+  if (ambiguousIndentLine !== null) {
+    return (
+      `Line ${ambiguousIndentLine} has extra spaces before a list or quote marker, ` +
+      `so it can't be shown reliably. Remove them.`
+    );
   }
   if (mentions > POST_LIMITS.maxMentions) {
     return `You can mention up to ${POST_LIMITS.maxMentions} people in a post.`;

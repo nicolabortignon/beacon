@@ -58,6 +58,10 @@ const postButton = () => screen.getByRole('button', {name: 'Post'});
 /** The server's answer to a post whose lists and quotes nest too deep, word for word. */
 const TOO_DEEP = 'Lists and quotes can nest at most 19 levels deep.';
 
+/** The server's answer to a post whose second line has an ambiguous indent, word for word. */
+const AMBIGUOUS_LINE_2 =
+  "Line 2 has extra spaces before a list or quote marker, so it can't be shown reliably. Remove them.";
+
 /** A bulleted list nested `depth` deep: each list and each item is a level. */
 function nestedList(depth: number): string {
   return Array.from({length: depth}, (_, level) => `${'  '.repeat(level)}- level ${level + 1}`)
@@ -474,6 +478,21 @@ describe('PostEditor', () => {
     expect(await screen.findByText(`Your changes weren’t saved. ${TOO_DEEP}`)).toBeDefined();
   });
 
+  it('shows the server’s reason for an indent it flags and the composer doesn’t', async () => {
+    // The server flags a few more lines than the composer, as a body error.
+    const because = AMBIGUOUS_LINE_2.replace('Line 2', 'Line 3');
+    const {user, editor} = renderEditor({
+      [EDIT]: () =>
+        problem(422, 'validation_failed', {errors: [{field: 'body', message: because}]})
+    });
+    const box = await editor();
+    await waitFor(() => expect(document.activeElement).toBe(box));
+
+    await user.keyboard(` Doors open at 9.${sendShortcut}`);
+
+    expect(await screen.findByText(`Your changes weren’t saved. ${because}`)).toBeDefined();
+  });
+
   it('keeps the changes and says why when saving fails', async () => {
     const {user, onDone, editor} = renderEditor({[EDIT]: () => problem(403, 'forbidden')});
     const box = await editor();
@@ -517,5 +536,18 @@ describe('bodyProblem', () => {
     expect(bodyProblem(nestedList(9), none)).toBeNull();
     expect(bodyProblem(`${'> '.repeat(20)}deep`, none)).toBe(TOO_DEEP);
     expect(bodyProblem(`${'> '.repeat(19)}deep`, none)).toBeNull();
+  });
+
+  it('refuses a line readers’ apps could show as code, naming it as the server does', () => {
+    expect(bodyProblem('>> Hello\n    - there\n[r]: https://a.test "x"', none)).toBe(
+      AMBIGUOUS_LINE_2
+    );
+    expect(bodyProblem('Intro\n\n>> Hello\n    - there', none)).toBe(
+      AMBIGUOUS_LINE_2.replace('Line 2', 'Line 4')
+    );
+    // A list nested four columns in starts a list item, which every reader shows alike.
+    expect(bodyProblem('- a\n    - b', none)).toBeNull();
+    // Nesting too deep is reported first, as the server does.
+    expect(bodyProblem(`${'> '.repeat(20)}deep\n\n>> Hello\n    - there`, none)).toBe(TOO_DEEP);
   });
 });
