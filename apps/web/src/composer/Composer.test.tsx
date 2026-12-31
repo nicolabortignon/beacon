@@ -1,5 +1,6 @@
 import {IDEMPOTENCY_KEY_HEADER} from '@beacon/core';
 import {$getRoot, type LexicalEditor} from 'lexical';
+import {Profiler} from 'react';
 import {fireEvent, screen, waitFor, within} from '@testing-library/react';
 import {describe, expect, it, vi} from 'vitest';
 import {
@@ -316,6 +317,25 @@ describe('PostComposer', () => {
         body: '### Results\n\nH2O, E=mc2, marked and underlined'
       })
     );
+  });
+
+  it('doesn’t re-render while the reader types plain text', async () => {
+    let commits = 0;
+    const {user} = renderComponent(
+      <Profiler id="composer" onRender={() => (commits += 1)}>
+        <PostComposer groups={[groupRefOf(design)]} />
+      </Profiler>
+    );
+    const box = await screen.findByRole('textbox', {name: 'Write a post'});
+    await user.click(box);
+    // The first character enables Post.
+    await user.keyboard('H');
+    await waitFor(() => expect(postButton().hasAttribute('disabled')).toBe(false));
+
+    commits = 0;
+    await user.keyboard('ello there, everyone');
+
+    expect(commits).toBeLessThanOrEqual(1);
   });
 
   it('closes the link form with Escape, back on its button', async () => {

@@ -97,6 +97,17 @@ function $blockOf(node: LexicalNode): Block {
   return top === null || top.getType() === 'paragraph' ? 'paragraph' : 'other';
 }
 
+function sameToolbarState(a: ToolbarState, b: ToolbarState): boolean {
+  return (
+    a.isLink === b.isLink &&
+    a.block === b.block &&
+    a.formats.bold === b.formats.bold &&
+    a.formats.italic === b.formats.italic &&
+    a.formats.strikethrough === b.formats.strikethrough &&
+    a.formats.code === b.formats.code
+  );
+}
+
 function $readToolbarState(): ToolbarState {
   const selection = $getSelection();
   if (!$isRangeSelection(selection)) return INITIAL;
@@ -137,10 +148,13 @@ export function Toolbar() {
   const [state, setState] = useState<ToolbarState>(INITIAL);
 
   useEffect(() => {
-    const refresh = () => editor.read(() => setState($readToolbarState()));
+    // Most updates (typing) change nothing the toolbar shows: those don't re-render it.
+    const show = (next: ToolbarState) =>
+      setState(previous => (sameToolbarState(previous, next) ? previous : next));
+    const refresh = () => editor.read(() => show($readToolbarState()));
     return mergeRegister(
       editor.registerUpdateListener(({editorState}) =>
-        editorState.read(() => setState($readToolbarState()))
+        editorState.read(() => show($readToolbarState()))
       ),
       editor.registerCommand(
         SELECTION_CHANGE_COMMAND,
