@@ -311,10 +311,23 @@ pushed="$(env_of BEACON_IMAGE_TAG)"
 assert_ok "the pushed image is deployed" test -n "$pushed"
 assert_eq "$(cat "$FAKE/tags/beacon-staging=$pushed")" "$(running)" "...and runs"
 assert_ok "the output says it's live" grep -q "Live: Beacon" "$OUT"
+assert_ok "it created the database volume itself" grep -q "Created the database volume beacon-staging_pgdata" "$OUT"
 password="$(env_of POSTGRES_PASSWORD)"
 if push; then pass; else fail "a second push deploy succeeds"; show_output; fi
 assert_eq "$password" "$(env_of POSTGRES_PASSWORD)" "...and keeps the existing .env"
+assert_ok "...and the volume" grep -q "Database volume beacon-staging_pgdata is there" "$OUT"
 assert_eq 2 "$(ls -1 "$STACK/logs" | grep -c '^deploy-.*\.log$')" "each push deploy leaves its log on the NAS"
+assert_eq "drwx------" "$(ls -ld "$STACK/logs" | cut -c1-10)" "the logs folder is private"
+assert_eq "" "$(ls -l "$STACK/logs" | sed 1d | cut -c1-10 | grep -v -- '-rw-------')" "...and so are the logs in it"
+
+printf '%s\n' "2026-12-31T00:00:00Z Deploy of beacon-staging:x failed and the database couldn't be restored." \
+  "  beaconctl restore backups/some.sql.gz --yes" > "$STACK/NEEDS_ATTENTION"
+builds="$(grep -c 'buildx build' "$FAKE/calls")"
+assert_eq 1 "$(push; echo $?)" "a push deploy stops when the NAS has NEEDS_ATTENTION"
+assert_ok "...showing what it says" grep -q "beaconctl restore backups/some.sql.gz --yes" "$OUT"
+assert_ok "...and how to clear it" grep -q "beaconctl resolve" "$OUT"
+assert_eq "$builds" "$(grep -c 'buildx build' "$FAKE/calls")" "...before building anything"
+rm -f "$STACK/NEEDS_ATTENTION"
 
 # ---------------------------------------------------------------- summary
 

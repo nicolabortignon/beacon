@@ -19,7 +19,7 @@ Only `/volume1/docker/beacon-staging` belongs to Beacon. Leave `/volume1/docker/
 | `.env` | Settings and secrets (mode 600), created by the first push deploy. See [Settings](#settings). |
 | `beaconctl` | Deploys and day-to-day operations. A copy of `deploy/nas/beaconctl`. |
 | `backups/` | Database dumps: `beacon-<UTC time>-<tag that was running>.sql.gz`, newest 14 kept |
-| `logs/` | Output of each push deploy (`deploy-<UTC time>.log`) |
+| `logs/` | Output of each push deploy (`deploy-<UTC time>.log`, private) |
 | `deploy.log` | Deploy history, one line per deploy, rollback or restore |
 | `deploy.lock` | Makes sure only one deploy runs at a time |
 | `NEEDS_ATTENTION` | Only when something needs a person: what happened and what to do. Deploys wait until `beaconctl resolve` (see [When Beacon needs a person](#when-beacon-needs-a-person)). |
@@ -130,7 +130,7 @@ Some failures can't be fixed by an automatic rollback. `beaconctl` then exits wi
 | `beaconctl restore` couldn't load the dump | Beacon's container is removed | `beaconctl restore <the safety dump it names> --yes` |
 | `beaconctl restore` loaded the dump, but the running version isn't healthy with it | The version is left running | Deploy the version the dump came from, or restore the safety dump |
 
-While `NEEDS_ATTENTION` exists, `beaconctl deploy` and `beaconctl rollback` refuse to run (status 3), so nothing deploys on top of a broken database. `backup`, `restore`, `status` and `logs` still work. `beaconctl status` shows the file's content at the top. Once Beacon is fine again, clear it:
+While `NEEDS_ATTENTION` exists, `beaconctl deploy` and `beaconctl rollback` refuse to run (status 3), so nothing deploys on top of a broken database, and `scripts/deploy-nas.sh` stops before it builds anything. `backup`, `restore`, `status` and `logs` still work. `beaconctl status` shows the file's content at the top. Once Beacon is fine again, clear it:
 
 ```sh
 beaconctl resolve
