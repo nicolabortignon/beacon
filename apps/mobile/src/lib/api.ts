@@ -22,6 +22,11 @@ const KNOWN_CODES: Readonly<Record<ApiErrorCode, true>> = {
   not_found: true,
   rate_limited: true,
   validation_failed: true,
+  group_archived: true,
+  last_admin: true,
+  company_group: true,
+  privacy_widening: true,
+  pin_limit: true,
 };
 const ERROR_CODES: ReadonlySet<string> = new Set(Object.keys(KNOWN_CODES));
 
