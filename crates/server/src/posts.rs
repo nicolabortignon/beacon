@@ -315,18 +315,16 @@ fn idempotency_key(headers: &HeaderMap) -> Result<Option<String>, ApiError> {
         })
 }
 
-/// Replaces a post's mentions and hashtags with `extracted`'s. Mentions of IDs that aren't
+/// Replaces the mentions and hashtags of `post`, an undeleted post in `group`, with
+/// `extracted`'s, and keeps the group's hashtag counts in step. Mentions of IDs that aren't
 /// people are dropped.
 async fn save_extracted(
     conn: &mut PgConnection,
     post: Uuid,
+    group: Uuid,
     extracted: &Extracted,
 ) -> Result<(), sqlx::Error> {
     sqlx::query("delete from post_mentions where post_id = $1")
-        .bind(post)
-        .execute(&mut *conn)
-        .await?;
-    sqlx::query("delete from post_hashtags where post_id = $1")
         .bind(post)
         .execute(&mut *conn)
         .await?;
@@ -338,14 +336,66 @@ async fn save_extracted(
     .bind(&extracted.mentions)
     .execute(&mut *conn)
     .await?;
-    sqlx::query(
-        "insert into post_hashtags (post_id, tag) select $1, unnest($2::text[]) \
-         on conflict do nothing",
+    let removed: Vec<String> = sqlx::query_scalar(
+        "delete from post_hashtags where post_id = $1 and tag <> all($2) returning tag",
     )
     .bind(post)
     .bind(&extracted.hashtags)
+    .fetch_all(&mut *conn)
+    .await?;
+    let added: Vec<String> = sqlx::query_scalar(
+        "insert into post_hashtags (post_id, tag) select $1, unnest($2::text[]) \
+         on conflict do nothing returning tag",
+    )
+    .bind(post)
+    .bind(&extracted.hashtags)
+    .fetch_all(&mut *conn)
+    .await?;
+    count_hashtags(conn, group, &added, &removed).await
+}
+
+/// Counts one more post in `group` for each `added` tag and one fewer for each `removed` one
+/// (never both for a tag), deleting counts that reach zero. One upsert makes every change, rows
+/// in tag order: separate statements for the two kinds could deadlock with another writer.
+async fn count_hashtags(
+    conn: &mut PgConnection,
+    group: Uuid,
+    added: &[String],
+    removed: &[String],
+) -> Result<(), sqlx::Error> {
+    let mut changes: Vec<(&str, i32)> = added
+        .iter()
+        .map(|tag| (tag.as_str(), 1))
+        .chain(removed.iter().map(|tag| (tag.as_str(), -1)))
+        .collect();
+    if changes.is_empty() {
+        return Ok(());
+    }
+    // Every writer takes the rows in the same order, so two can't wait for each other.
+    changes.sort_unstable();
+    let (tags, changes): (Vec<&str>, Vec<i32>) = changes.into_iter().unzip();
+    sqlx::query(
+        "insert into group_hashtag_counts (group_id, tag, post_count) \
+         select $1, c.tag, c.change \
+         from unnest($2::text[], $3::int4[]) with ordinality as c (tag, change, n) order by c.n \
+         on conflict (group_id, tag) \
+         do update set post_count = group_hashtag_counts.post_count + excluded.post_count",
+    )
+    .bind(group)
+    .bind(&tags)
+    .bind(&changes)
     .execute(&mut *conn)
     .await?;
+    if !removed.is_empty() {
+        sqlx::query(
+            "delete from group_hashtag_counts \
+             where group_id = $1 and tag = any($2) and post_count <= 0",
+        )
+        .bind(group)
+        .bind(removed)
+        .execute(&mut *conn)
+        .await?;
+    }
     Ok(())
 }
 
@@ -472,7 +522,7 @@ pub(crate) async fn create(
             Earlier::Nothing => Err(anyhow::anyhow!("the post with this key vanished").into()),
         };
     };
-    save_extracted(&mut tx, post_id, &extracted).await?;
+    save_extracted(&mut tx, post_id, group.id, &extracted).await?;
     sqlx::query("update groups set last_post_at = now() where id = $1")
         .bind(group.id)
         .execute(&mut *tx)
@@ -565,7 +615,7 @@ pub(crate) async fn update(
             .bind(&body)
             .execute(&mut *tx)
             .await?;
-        save_extracted(&mut tx, current.id, &extracted).await?;
+        save_extracted(&mut tx, current.id, current.group_id, &extracted).await?;
     }
     let post = load(&mut *tx, current.id, auth.user.id)
         .await?
@@ -614,6 +664,12 @@ pub(crate) async fn delete(
         .bind(auth.user.id)
         .execute(&mut *tx)
         .await?;
+    // Its hashtags stay with it, for moderation, but no longer count.
+    let tags: Vec<String> = sqlx::query_scalar("select tag from post_hashtags where post_id = $1")
+        .bind(post.id)
+        .fetch_all(&mut *tx)
+        .await?;
+    count_hashtags(&mut tx, post.group_id, &[], &tags).await?;
     if !is_author {
         audit::record(
             &mut tx,

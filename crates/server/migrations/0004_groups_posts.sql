@@ -108,6 +108,20 @@ create table post_hashtags (
 
 create index post_hashtags_tag_idx on post_hashtags (tag, post_id desc);
 
+-- How many undeleted posts in each group use each hashtag, changed in the same transaction as
+-- post_hashtags, so GET /hashtags sums a few rows per tag over the groups the caller may read
+-- instead of counting posts. Writers add +1 and -1 changes in one upsert, then delete the rows
+-- they brought to zero, so committed counts are positive. (No check on post_count: Postgres
+-- checks the row an upsert proposes, -1 for a decrement, before finding the conflict.)
+create table group_hashtag_counts (
+    group_id uuid not null references groups (id),
+    tag text collate "C" not null check (char_length(tag) between 1 and 150),
+    post_count integer not null,
+    primary key (group_id, tag)
+);
+
+create index group_hashtag_counts_tag_idx on group_hashtag_counts (tag, group_id);
+
 -- How far down their home feed each person has looked: the newest post they've seen.
 create table feed_markers (
     user_id uuid primary key references users (id),

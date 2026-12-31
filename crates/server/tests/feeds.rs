@@ -242,6 +242,97 @@ async fn hashtag_feeds_and_counts_cover_only_posts_the_caller_can_read(db: PgPoo
     );
 }
 
+/// Checks that the per-group hashtag counts match the undeleted posts' hashtags exactly.
+async fn assert_counts_match_posts(app: &TestApp) {
+    let (counted, actual): (Value, Value) = sqlx::query_as(
+        "select \
+           (select coalesce(jsonb_object_agg(group_id::text || ' ' || tag, post_count), '{}') \
+            from group_hashtag_counts), \
+           (select coalesce(jsonb_object_agg(key, n), '{}') from ( \
+              select p.group_id::text || ' ' || h.tag as key, count(*) as n \
+              from post_hashtags h join posts p on p.id = h.post_id \
+              where p.deleted_at is null group by 1) actual)",
+    )
+    .fetch_one(&app.db)
+    .await
+    .unwrap();
+    assert_eq!(counted, actual);
+}
+
+#[sqlx::test(migrator = "beacon_server::db::MIGRATOR")]
+#[cfg_attr(not(db_tests), ignore = "needs Postgres: set DATABASE_URL")]
+async fn hashtag_counts_follow_creates_edits_and_deletes(db: PgPool) {
+    let app = TestApp::new(db);
+    let _owner = app.organisation().await;
+    let ada = app.person("Ada", "member").await;
+    let engines = app.group(&ada, "Engines", "open").await;
+    let looms = app.group(&ada, "Looms", "open").await;
+    let first = app.write(&ada, &engines, "#alpha #beta").await;
+    let second = app.write(&ada, &engines, "#alpha").await;
+    app.write(&ada, &looms, "#alpha #gamma").await;
+    assert_eq!(
+        counts(&app, &ada, "").await,
+        json!([
+            {"tag": "alpha", "postCount": 3},
+            {"tag": "beta", "postCount": 1},
+            {"tag": "gamma", "postCount": 1},
+        ])
+    );
+
+    let edit = ada.patch(&post_uri(&first, ""), json!({"body": "#beta #delta"}));
+    assert_eq!(app.send(edit).await.status(), StatusCode::OK);
+    assert_eq!(
+        counts(&app, &ada, "").await,
+        json!([
+            {"tag": "alpha", "postCount": 2},
+            {"tag": "beta", "postCount": 1},
+            {"tag": "delta", "postCount": 1},
+            {"tag": "gamma", "postCount": 1},
+        ])
+    );
+    app.send(ada.delete(&post_uri(&second, ""))).await;
+    app.send(ada.delete(&post_uri(&first, ""))).await;
+    assert_eq!(
+        counts(&app, &ada, "").await,
+        json!([{"tag": "alpha", "postCount": 1}, {"tag": "gamma", "postCount": 1}])
+    );
+    assert_counts_match_posts(&app).await;
+}
+
+#[sqlx::test(migrator = "beacon_server::db::MIGRATOR")]
+#[cfg_attr(not(db_tests), ignore = "needs Postgres: set DATABASE_URL")]
+async fn hashtag_counts_follow_privacy_and_never_show_secret_use(db: PgPool) {
+    let app = TestApp::new(db);
+    let owner = app.organisation().await;
+    let ada = app.person("Ada", "member").await;
+    let open = app.group(&ada, "Open", "open").await;
+    let secret = app.group(&ada, "Secret", "secret").await;
+    app.write(&ada, &open, "#launch").await;
+    for n in 0..5 {
+        app.write(&ada, &secret, &format!("#hidden #launch {n}"))
+            .await;
+    }
+
+    assert_eq!(
+        counts(&app, &owner, "").await,
+        json!([{"tag": "launch", "postCount": 1}])
+    );
+    assert_eq!(counts(&app, &owner, "?q=h").await, json!([]));
+    assert_eq!(
+        counts(&app, &ada, "").await,
+        json!([{"tag": "launch", "postCount": 6}, {"tag": "hidden", "postCount": 5}])
+    );
+    let close = ada.patch(&group_uri(&open, ""), json!({"privacy": "closed"}));
+    assert_eq!(app.send(close).await.status(), StatusCode::OK);
+    assert_eq!(counts(&app, &owner, "").await, json!([]));
+    assert_eq!(counts(&app, &owner, "?q=la").await, json!([]));
+    assert_eq!(
+        counts(&app, &ada, "?q=la").await,
+        json!([{"tag": "launch", "postCount": 6}])
+    );
+    assert_counts_match_posts(&app).await;
+}
+
 #[sqlx::test(migrator = "beacon_server::db::MIGRATOR")]
 #[cfg_attr(not(db_tests), ignore = "needs Postgres: set DATABASE_URL")]
 async fn home_feed_cursors_stay_stable_while_new_posts_arrive(db: PgPool) {
