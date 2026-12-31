@@ -2,7 +2,17 @@ import type {FeedPage, Post} from '@beacon/core';
 import {focusManager} from '@tanstack/react-query';
 import {act, screen, waitFor, within} from '@testing-library/react';
 import {afterEach, describe, expect, it} from 'vitest';
-import {postFixture, postId, postsFixture} from '../test/fixtures';
+import {
+  design,
+  everyone,
+  groupFixture,
+  groupSummaryOf,
+  owner,
+  postFixture,
+  postId,
+  postsFixture,
+  summaryOf
+} from '../test/fixtures';
 import {watchIntersections} from '../test/intersection';
 import {json, type MockRoutes, noContent} from '../test/mockApi';
 import {renderApp} from '../test/renderApp';
@@ -210,5 +220,66 @@ describe('home feed', () => {
 
     const [article] = within(await homeFeed()).getAllByRole('article');
     expect(within(article!).getByRole('link', {name: 'Design'})).toBeDefined();
+  });
+  it('offers to post in the groups the reader can post in', async () => {
+    const leadership = groupFixture(3, {name: 'Leadership', privacy: 'closed'});
+    const archived = groupFixture(4, {name: 'Old projects', archivedAt: '2026-12-01T09:00:00Z'});
+    const groups = [everyone, design, leadership, archived];
+    const {api, user} = renderHome({
+      'GET /api/v1/groups': () => json({items: groups.map(groupSummaryOf), nextCursor: null}),
+      'GET /api/v1/groups/:id': ({params}) => json(groups.find(group => group.id === params.id))
+    });
+
+    await user.click(await screen.findByRole('button', {name: /Post in/}));
+
+    const options = within(await screen.findByRole('listbox')).getAllByRole('option');
+    expect(options.map(option => option.textContent)).toEqual(['Design', 'Leadership']);
+    // Archived groups take no posts, so their details aren't even asked for.
+    expect(api.calls('GET /api/v1/groups/:id').map(request => request.params.id)).not.toContain(
+      archived.id
+    );
+  });
+
+  it('has no composer for readers who can’t post anywhere', async () => {
+    const {api} = renderHome({
+      'GET /api/v1/groups': () => json({items: [groupSummaryOf(everyone)], nextCursor: null}),
+      'GET /api/v1/groups/:id': () => json(everyone)
+    });
+
+    await screen.findByRole('heading', {name: 'Your feed is empty'});
+    await waitFor(() => expect(api.calls('GET /api/v1/groups/:id')).toHaveLength(1));
+    await act(async () => {});
+    expect(screen.queryByRole('status', {name: 'Loading the editor'})).toBeNull();
+    expect(screen.queryByRole('textbox', {name: 'Write a post'})).toBeNull();
+  });
+
+  it('shows a new post at the top of the feed at once', async () => {
+    let answer: (response: Response) => void = () => {};
+    const {api, user} = renderHome({
+      'GET /api/v1/feed': () => feedPage(postsFixture(2, 2)),
+      'GET /api/v1/groups': () => json({items: [groupSummaryOf(design)], nextCursor: null}),
+      'GET /api/v1/groups/:id': () => json(design),
+      'POST /api/v1/groups/:id/posts': () =>
+        new Promise<Response>(resolve => {
+          answer = resolve;
+        })
+    });
+    const feed = await homeFeed();
+
+    await user.click(await screen.findByRole('textbox', {name: 'Write a post'}));
+    await user.keyboard('Launch day!{Control>}{Enter}{/Control}');
+
+    await waitFor(() => expect(within(feed).getAllByRole('article')).toHaveLength(3));
+    const [pending] = within(feed).getAllByRole('article');
+    expect(pending?.getAttribute('aria-busy')).toBe('true');
+    expect(within(pending!).getByText('Posting…')).toBeDefined();
+    expect(within(pending!).getByText('Launch day!')).toBeDefined();
+
+    await waitFor(() => expect(api.calls('POST /api/v1/groups/:id/posts')).toHaveLength(1));
+    answer(json(postFixture(3, {body: 'Launch day!', author: summaryOf(owner)}), {status: 201}));
+    await waitFor(() =>
+      expect(within(feed).getAllByRole('article')[0]?.getAttribute('data-post-id')).toBe(postId(3))
+    );
+    expect(within(feed).getAllByRole('article')).toHaveLength(3);
   });
 });

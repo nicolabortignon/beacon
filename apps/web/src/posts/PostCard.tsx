@@ -8,12 +8,14 @@ import {
   Text
 } from '@react-spectrum/s2';
 import DeleteIcon from '@react-spectrum/s2/icons/Delete';
+import EditIcon from '@react-spectrum/s2/icons/Edit';
 import PinOffIcon from '@react-spectrum/s2/icons/PinOff';
 import PinOnIcon from '@react-spectrum/s2/icons/PinOn';
 import {iconStyle, style} from '@react-spectrum/s2/style' with {type: 'macro'};
 import {useMutation, useQueryClient} from '@tanstack/react-query';
-import {type ReactNode, type Ref, useId, useMemo, useState} from 'react';
+import {type ReactNode, type Ref, useId, useMemo, useRef, useState} from 'react';
 import {Initials} from '../app/Initials';
+import {PostEditor} from '../composer';
 import {errorMessage} from '../lib/errors';
 import {groupHref, personHref, postHref} from '../lib/links';
 import {parseBeaconMarkdown} from '../lib/markdown';
@@ -87,11 +89,13 @@ export function PostCard({
   const bodyId = useId();
   const blocks = useMemo(() => parseBeaconMarkdown(post.body), [post.body]);
   const pending = isPendingPost(post);
+  const [isEditing, setEditing] = useState(false);
+  const menuButton = useRef<{focus(): void} | null>(null);
   return (
     <article
       ref={articleRef}
       aria-labelledby={titleId}
-      aria-describedby={bodyId}
+      aria-describedby={isEditing ? undefined : bodyId}
       aria-busy={pending || undefined}
       tabIndex={feedPosition ? 0 : undefined}
       aria-posinset={feedPosition?.posInSet}
@@ -146,10 +150,28 @@ export function PostCard({
               )}
             </div>
           </div>
-          {!pending && <PostActions post={post} onDeleted={onDeleted} />}
+          {!pending && !isEditing && (
+            <PostActions
+              post={post}
+              onDeleted={onDeleted}
+              onEdit={() => setEditing(true)}
+              menuButton={menuButton}
+            />
+          )}
         </div>
         <div id={bodyId}>
-          <BeaconMarkdown blocks={blocks} />
+          {isEditing ? (
+            <PostEditor
+              post={post}
+              onDone={() => {
+                setEditing(false);
+                // Back to where editing started.
+                requestAnimationFrame(() => menuButton.current?.focus());
+              }}
+            />
+          ) : (
+            <BeaconMarkdown blocks={blocks} />
+          )}
         </div>
       </div>
     </article>
@@ -157,7 +179,17 @@ export function PostCard({
 }
 
 /** The post's overflow menu, with only what `post.viewer` allows. Deleting asks first. */
-function PostActions({post, onDeleted}: {post: Post; onDeleted?: (postId: string) => void}) {
+function PostActions({
+  post,
+  onDeleted,
+  onEdit,
+  menuButton
+}: {
+  post: Post;
+  onDeleted?: (postId: string) => void;
+  onEdit: () => void;
+  menuButton: Ref<{focus(): void}>;
+}) {
   const queryClient = useQueryClient();
   const [confirmingDelete, setConfirmingDelete] = useState(false);
 
@@ -193,18 +225,26 @@ function PostActions({post, onDeleted}: {post: Post; onDeleted?: (postId: string
       )
   });
 
-  const {canPin, canDelete} = post.viewer;
-  if (!canPin && !canDelete) return null;
+  const {canEdit, canPin, canDelete} = post.viewer;
+  if (!canEdit && !canPin && !canDelete) return null;
   return (
     <>
       <ActionMenu
+        ref={menuButton as never}
         isQuiet
         aria-label={`Actions for the post by ${post.author.displayName}`}
         onAction={key => {
-          if (key === 'pin' || key === 'unpin') pin.mutate(key === 'pin');
+          if (key === 'edit') onEdit();
+          else if (key === 'pin' || key === 'unpin') pin.mutate(key === 'pin');
           else if (key === 'delete') setConfirmingDelete(true);
         }}>
         {[
+          canEdit && (
+            <MenuItem key="edit" id="edit" textValue="Edit">
+              <EditIcon />
+              <Text slot="label">Edit</Text>
+            </MenuItem>
+          ),
           canPin &&
             (post.pinned ? (
               <MenuItem key="unpin" id="unpin" textValue="Unpin">

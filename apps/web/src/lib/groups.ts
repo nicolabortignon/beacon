@@ -5,6 +5,7 @@ import type {
   CreateGroupRequest,
   Group,
   GroupMember,
+  GroupRef,
   GroupRole,
   GroupSummary,
   GroupUpdate,
@@ -167,4 +168,9 @@ export function canRemoveMember({
   if (group.isCompany || member.user.id === viewerId) return false;
   if (group.viewerRole === 'admin') return true;
   return group.viewerRole === 'moderator' && member.role === 'member';
+}
+
+/** The short form of a group that posts carry. */
+export function groupRefOf({id, name, privacy}: GroupRef): GroupRef {
+  return {id, name, privacy};
 }

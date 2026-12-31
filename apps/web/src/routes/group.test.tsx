@@ -5,10 +5,12 @@ import {
   admin,
   colleagues,
   design,
+  everyone,
   groupFixture,
   leadership,
   member,
   owner,
+  postFixture,
   postsFixture,
   summaryOf,
   viewerAs
@@ -63,6 +65,33 @@ describe('group page', () => {
     const articles = within(await screen.findByRole('feed')).getAllByRole('article');
     expect(articles).toHaveLength(3);
     expect(within(articles[0]!).getByText('Pinned')).toBeDefined();
+  });
+
+  it('lets members post, saying who will see the post', async () => {
+    const {api, user} = renderGroup(design, {
+      'POST /api/v1/groups/:id/posts': ({body}) =>
+        json(postFixture(3, {body: (body as {body: string}).body}), {status: 201})
+    });
+
+    const box = await screen.findByRole('textbox', {name: 'Write a post'});
+    expect(screen.queryByRole('button', {name: /Post in/})).toBeNull();
+    expect(screen.getByText('Everyone at Northwind can see this post.')).toBeDefined();
+    await user.click(box);
+    await user.keyboard('Crit at 3pm{Control>}{Enter}{/Control}');
+
+    const feed = await screen.findByRole('feed', {name: 'Posts in Design'});
+    await waitFor(() =>
+      expect(within(feed).getAllByRole('article')[0]?.textContent).toContain('Crit at 3pm')
+    );
+    expect(api.calls('POST /api/v1/groups/:id/posts')[0]?.params.id).toBe(design.id);
+  });
+
+  it('has no composer for people who can’t post in the group', async () => {
+    renderGroup(everyone);
+
+    await groupHeading('Everyone');
+    expect(screen.queryByRole('status', {name: 'Loading the editor'})).toBeNull();
+    expect(screen.queryByRole('textbox', {name: 'Write a post'})).toBeNull();
   });
 
   it('explains a group that doesn’t exist or is secret', async () => {

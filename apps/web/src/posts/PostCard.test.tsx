@@ -78,6 +78,47 @@ describe('PostCard', () => {
     ]);
   });
 
+  it('offers Edit, Pin and Delete when the server allows them all', async () => {
+    const {user} = renderComponent(
+      <PostCard post={postFixture(1, {viewer: {canEdit: true, canPin: true, canDelete: true}})} />
+    );
+
+    await user.click(screen.getByRole('button', {name: /Actions/}));
+
+    const menu = await screen.findByRole('menu');
+    expect(within(menu).getAllByRole('menuitem').map(item => item.textContent)).toEqual([
+      'Edit',
+      'Pin',
+      'Delete…'
+    ]);
+  });
+
+  it('edits in place, then returns to the actions menu', async () => {
+    const post = postFixture(1, {body: 'Launch day!', viewer: {canEdit: true}});
+    const {api, user} = renderComponent(<PostCard post={post} />, {
+      routes: {
+        'PATCH /api/v1/posts/:id': ({body}) =>
+          json({...post, ...(body as {body: string}), editedAt: '2026-12-31T10:00:00Z'})
+      }
+    });
+
+    await user.click(screen.getByRole('button', {name: /Actions/}));
+    await user.click(await screen.findByRole('menuitem', {name: 'Edit'}));
+    const editor = await within(article()).findByRole('textbox', {name: 'Edit post'});
+    expect(screen.queryByRole('button', {name: /Actions/})).toBeNull();
+    await waitFor(() => expect(document.activeElement).toBe(editor));
+    await user.keyboard(' Doors open at 9.');
+    await user.click(screen.getByRole('button', {name: 'Save'}));
+
+    await waitFor(() => expect(screen.queryByRole('textbox', {name: 'Edit post'})).toBeNull());
+    expect(api.calls('PATCH /api/v1/posts/:id')[0]?.body).toEqual({
+      body: 'Launch day! Doors open at 9.'
+    });
+    await waitFor(() =>
+      expect(document.activeElement).toBe(screen.getByRole('button', {name: /Actions/}))
+    );
+  });
+
   it('pins a post, and offers to unpin it afterwards', async () => {
     const post = postFixture(1, {viewer: {canPin: true}});
     const {user, api} = renderComponent(<PostCard post={post} />, {

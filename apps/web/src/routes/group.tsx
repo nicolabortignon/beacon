@@ -23,7 +23,8 @@ import {MembersPanel} from '../groups/MembersPanel';
 import {POSTING_LABELS, PRIVACY_DESCRIPTIONS, PRIVACY_LABELS} from '../groups/privacy';
 import {errorMessage} from '../lib/errors';
 import {formatDate} from '../lib/format';
-import {groupQuery} from '../lib/groups';
+import {PostComposer} from '../composer';
+import {groupQuery, groupRefOf} from '../lib/groups';
 import {problemOf} from '../lib/http';
 import {Feed} from '../posts/Feed';
 import {metadata} from '../posts/RelativeTime';
@@ -134,6 +135,15 @@ function GroupView({group}: {group: Group}) {
 }
 
 function GroupPosts({group}: {group: Group}) {
+  return (
+    <>
+      {group.viewer.canPost && <PostComposer groups={[groupRefOf(group)]} />}
+      <GroupFeed group={group} />
+    </>
+  );
+}
+
+function GroupFeed({group}: {group: Group}) {
   return (
     <Feed
       // Joining or leaving changes what the reader may see: start the feed afresh.
