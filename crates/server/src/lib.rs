@@ -11,6 +11,7 @@ pub mod healthcheck;
 pub mod http;
 pub mod invites;
 pub mod openapi;
+mod page;
 pub mod policy;
 mod server;
 pub mod setup;

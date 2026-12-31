@@ -215,6 +215,1224 @@
         ]
       }
     },
+    "/api/v1/groups": {
+      "get": {
+        "tags": [
+          "groups"
+        ],
+        "summary": "Groups",
+        "description": "`scope=mine` (the default): every group the caller is in, up to 500, archived ones included:\nthe company group first, then by latest post (newest first, groups without posts last), then\nby name. `scope=discover`: open and closed groups the caller isn't in and that aren't\narchived, by name, paginated with `cursor` and `limit`; `q` matches names, forgiving typos.",
+        "operationId": "listGroups",
+        "parameters": [
+          {
+            "name": "scope",
+            "in": "query",
+            "description": "`mine` (the default) or `discover`.",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "description": "Which groups to list.",
+              "enum": [
+                "mine",
+                "discover"
+              ]
+            }
+          },
+          {
+            "name": "q",
+            "in": "query",
+            "description": "Discover only: matches group names, forgiving typos.",
+            "required": false,
+            "schema": {
+              "type": "string"
+            },
+            "example": "eng"
+          },
+          {
+            "name": "cursor",
+            "in": "query",
+            "description": "Discover only: the `nextCursor` of the previous page.",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "limit",
+            "in": "query",
+            "description": "Discover only: page size, 1 to 50 (default 20).",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "format": "int32",
+              "maximum": 50,
+              "minimum": 1
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Groups.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/GroupPage"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "`unauthorized`.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiProblem"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "`validation_failed`: a bad `scope`, `limit`, `cursor` or `q`.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiProblem"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "session": []
+          },
+          {
+            "bearer": []
+          }
+        ]
+      },
+      "post": {
+        "tags": [
+          "groups"
+        ],
+        "summary": "Create a group",
+        "description": "Creates a group with the caller as its admin. Creating groups and posts shares one limit:\n20 a minute per person.",
+        "operationId": "createGroup",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/CreateGroupRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "201": {
+            "description": "Created.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Group"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "`unauthorized`.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiProblem"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "`validation_failed`.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiProblem"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "`rate_limited`.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiProblem"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "session": []
+          },
+          {
+            "bearer": []
+          }
+        ]
+      }
+    },
+    "/api/v1/groups/{id}": {
+      "get": {
+        "tags": [
+          "groups"
+        ],
+        "summary": "A group",
+        "description": "A group the caller can see, with what they may do in it.",
+        "operationId": "getGroup",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "description": "The group's ID.",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "The group.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Group"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "`unauthorized`.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiProblem"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "`not_found`: no such group, or a secret group the caller isn't in.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiProblem"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "session": []
+          },
+          {
+            "bearer": []
+          }
+        ]
+      },
+      "patch": {
+        "tags": [
+          "groups"
+        ],
+        "summary": "Change a group",
+        "description": "Changes a group's name, description, privacy or posting. For the group's admins. A group can\nalways become more private; it can become less private only while it has no posts\n(`privacy_widening`). The company group stays open (`company_group`). Changes are audited by\nfield name.",
+        "operationId": "updateGroup",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "description": "The group's ID.",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/GroupUpdate"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "The changed group.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Group"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "`unauthorized`.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiProblem"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "`forbidden`: not a group admin.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiProblem"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "`not_found`.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiProblem"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "`privacy_widening` or `company_group`.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiProblem"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "`validation_failed`.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiProblem"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "session": []
+          },
+          {
+            "bearer": []
+          }
+        ]
+      }
+    },
+    "/api/v1/groups/{id}/archive": {
+      "post": {
+        "tags": [
+          "groups"
+        ],
+        "summary": "Archive a group",
+        "description": "Archives a group: everyone who could read it still can, but nobody can post in it, edit its\nposts, join it or ask to join until it's unarchived. For the group's admins, and the\norganisation's owners and admins as oversight. The company group can't be archived.\nArchiving an archived group changes nothing.",
+        "operationId": "archiveGroup",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "description": "The group's ID.",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "The archived group.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Group"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "`unauthorized`.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiProblem"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "`forbidden`.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiProblem"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "`not_found`.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiProblem"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "`company_group`.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiProblem"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "session": []
+          },
+          {
+            "bearer": []
+          }
+        ]
+      }
+    },
+    "/api/v1/groups/{id}/join": {
+      "post": {
+        "tags": [
+          "groups"
+        ],
+        "summary": "Join a group",
+        "description": "Joins an open group straight away (`request` is `null`). For a closed group, asks to join\nand returns the pending request; asking again returns the same request. Calling it as a\nmember changes nothing. Archived groups can't be joined (`group_archived`).",
+        "operationId": "joinGroup",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "description": "The group's ID.",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Joined, or asked to join.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/JoinGroupResponse"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "`unauthorized`.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiProblem"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "`not_found`.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiProblem"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "`group_archived`.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiProblem"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "session": []
+          },
+          {
+            "bearer": []
+          }
+        ]
+      }
+    },
+    "/api/v1/groups/{id}/join-request": {
+      "delete": {
+        "tags": [
+          "groups"
+        ],
+        "summary": "Cancel my request to join",
+        "description": "Withdraws the caller's pending request to join a group.",
+        "operationId": "cancelJoinRequest",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "description": "The group's ID.",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": "Cancelled."
+          },
+          "401": {
+            "description": "`unauthorized`.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiProblem"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "`not_found`: no such group, or no pending request.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiProblem"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "session": []
+          },
+          {
+            "bearer": []
+          }
+        ]
+      }
+    },
+    "/api/v1/groups/{id}/join-requests": {
+      "get": {
+        "tags": [
+          "groups"
+        ],
+        "summary": "Join requests",
+        "description": "A group's pending join requests from active people, oldest first. For the group's admins\nand moderators.",
+        "operationId": "listJoinRequests",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "description": "The group's ID.",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Pending requests.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/JoinRequestList"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "`unauthorized`.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiProblem"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "`forbidden`: not a group admin or moderator.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiProblem"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "`not_found`.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiProblem"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "session": []
+          },
+          {
+            "bearer": []
+          }
+        ]
+      }
+    },
+    "/api/v1/groups/{id}/join-requests/{requestId}/approve": {
+      "post": {
+        "tags": [
+          "groups"
+        ],
+        "summary": "Approve a join request",
+        "description": "Lets the person in as a member. For the group's admins and moderators. Audited.",
+        "operationId": "approveJoinRequest",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "description": "The group's ID.",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          },
+          {
+            "name": "requestId",
+            "in": "path",
+            "description": "The request's ID.",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": "Approved: they're a member."
+          },
+          "401": {
+            "description": "`unauthorized`.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiProblem"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "`forbidden`: not a group admin or moderator.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiProblem"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "`not_found`: no such group or pending request.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiProblem"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "session": []
+          },
+          {
+            "bearer": []
+          }
+        ]
+      }
+    },
+    "/api/v1/groups/{id}/join-requests/{requestId}/decline": {
+      "post": {
+        "tags": [
+          "groups"
+        ],
+        "summary": "Decline a join request",
+        "description": "Turns the request down. For the group's admins and moderators. Audited.",
+        "operationId": "declineJoinRequest",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "description": "The group's ID.",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          },
+          {
+            "name": "requestId",
+            "in": "path",
+            "description": "The request's ID.",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": "Declined."
+          },
+          "401": {
+            "description": "`unauthorized`.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiProblem"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "`forbidden`: not a group admin or moderator.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiProblem"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "`not_found`: no such group or pending request.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiProblem"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "session": []
+          },
+          {
+            "bearer": []
+          }
+        ]
+      }
+    },
+    "/api/v1/groups/{id}/members": {
+      "get": {
+        "tags": [
+          "groups"
+        ],
+        "summary": "A group's members",
+        "description": "Active members of a group the caller can see: admins, then moderators, then members, each\nby name. Paginated with `cursor` and `limit`.",
+        "operationId": "listGroupMembers",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "description": "The group's ID.",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          },
+          {
+            "name": "q",
+            "in": "query",
+            "description": "Matches names, emails, job titles and departments.",
+            "required": false,
+            "schema": {
+              "type": "string"
+            },
+            "example": "ada"
+          },
+          {
+            "name": "cursor",
+            "in": "query",
+            "description": "The `nextCursor` of the previous page.",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "limit",
+            "in": "query",
+            "description": "Page size, 1 to 50 (default 20).",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "format": "int32",
+              "maximum": 50,
+              "minimum": 1
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "A page of members.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/GroupMemberPage"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "`unauthorized`.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiProblem"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "`not_found`.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiProblem"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "`validation_failed`: a bad `limit`, `cursor` or `q`.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiProblem"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "session": []
+          },
+          {
+            "bearer": []
+          }
+        ]
+      },
+      "post": {
+        "tags": [
+          "groups"
+        ],
+        "summary": "Add members",
+        "description": "Adds 1 to 50 active people to a group as members; people already in it are skipped, and\nadding someone approves their pending request. For the group's admins and moderators. Each\naddition is audited.",
+        "operationId": "addGroupMembers",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "description": "The group's ID.",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/AddMembersRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "Added.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AddMembersResponse"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "`unauthorized`.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiProblem"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "`forbidden`: not a group admin or moderator.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiProblem"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "`not_found`.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiProblem"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "`validation_failed`: no one, too many, or someone who isn't an active person.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiProblem"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "session": []
+          },
+          {
+            "bearer": []
+          }
+        ]
+      }
+    },
+    "/api/v1/groups/{id}/members/{userId}": {
+      "delete": {
+        "tags": [
+          "groups"
+        ],
+        "summary": "Leave a group, or remove someone",
+        "description": "With the caller's own ID: leaves the group, which any member can do (not audited). With\nsomeone else's: removes them; group admins remove anyone, moderators remove members only\n(audited). The last admin can't leave or be removed (`last_admin`), and nobody leaves the\ncompany group (`company_group`).",
+        "operationId": "removeGroupMember",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "description": "The group's ID.",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          },
+          {
+            "name": "userId",
+            "in": "path",
+            "description": "The member's user ID: the caller's own to leave.",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": "Left, or removed."
+          },
+          "401": {
+            "description": "`unauthorized`.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiProblem"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "`forbidden`.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiProblem"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "`not_found`: no such group or member.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiProblem"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "`last_admin` or `company_group`.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiProblem"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "session": []
+          },
+          {
+            "bearer": []
+          }
+        ]
+      },
+      "patch": {
+        "tags": [
+          "groups"
+        ],
+        "summary": "Change a member's role",
+        "description": "Makes a member an admin, moderator or member. For the group's admins. The last admin can't\nbe demoted (`last_admin`), and roles in the company group follow organisation roles\n(`company_group`). Changes are audited.",
+        "operationId": "changeGroupMemberRole",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "description": "The group's ID.",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          },
+          {
+            "name": "userId",
+            "in": "path",
+            "description": "The member's user ID.",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ChangeRoleRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "The member, with their new role.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/GroupMember"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "`unauthorized`.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiProblem"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "`forbidden`: not a group admin.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiProblem"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "`not_found`: no such group or member.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiProblem"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "`last_admin` or `company_group`.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiProblem"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "`validation_failed`.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiProblem"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "session": []
+          },
+          {
+            "bearer": []
+          }
+        ]
+      }
+    },
+    "/api/v1/groups/{id}/unarchive": {
+      "post": {
+        "tags": [
+          "groups"
+        ],
+        "summary": "Unarchive a group",
+        "description": "Brings an archived group back. For whoever may archive it. Unarchiving a group that isn't\narchived changes nothing.",
+        "operationId": "unarchiveGroup",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "description": "The group's ID.",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "The group.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Group"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "`unauthorized`.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiProblem"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "`forbidden`.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiProblem"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "`not_found`.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiProblem"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "session": []
+          },
+          {
+            "bearer": []
+          }
+        ]
+      }
+    },
     "/api/v1/invites": {
       "get": {
         "tags": [
@@ -1023,6 +2241,41 @@
         },
         "additionalProperties": false
       },
+      "AddMembersRequest": {
+        "type": "object",
+        "description": "Add people to a group.",
+        "required": [
+          "userIds"
+        ],
+        "properties": {
+          "userIds": {
+            "type": "array",
+            "items": {
+              "type": "string",
+              "format": "uuid"
+            },
+            "description": "1 to 50 active people.",
+            "maxItems": 50,
+            "minItems": 1
+          }
+        },
+        "additionalProperties": false
+      },
+      "AddMembersResponse": {
+        "type": "object",
+        "description": "How many people were added.",
+        "required": [
+          "added"
+        ],
+        "properties": {
+          "added": {
+            "type": "integer",
+            "format": "int64",
+            "description": "People added; those already in the group are skipped.",
+            "minimum": 0
+          }
+        }
+      },
       "ApiErrorCode": {
         "type": "string",
         "description": "The kinds of problems clients handle, as the `code` member of a problem.",
@@ -1106,6 +2359,19 @@
           }
         }
       },
+      "ChangeRoleRequest": {
+        "type": "object",
+        "description": "Change a member's role.",
+        "required": [
+          "role"
+        ],
+        "properties": {
+          "role": {
+            "$ref": "#/components/schemas/GroupRole"
+          }
+        },
+        "additionalProperties": false
+      },
       "ClientKind": {
         "type": "string",
         "description": "The kind of app a session belongs to.",
@@ -1113,6 +2379,33 @@
           "web",
           "mobile"
         ]
+      },
+      "CreateGroupRequest": {
+        "type": "object",
+        "description": "Create a group.",
+        "required": [
+          "name",
+          "privacy"
+        ],
+        "properties": {
+          "description": {
+            "type": "string",
+            "description": "Plain text, up to 1,000 characters."
+          },
+          "name": {
+            "type": "string",
+            "description": "1 to 80 characters.",
+            "example": "Engineering"
+          },
+          "posting": {
+            "$ref": "#/components/schemas/GroupPosting",
+            "description": "Defaults to `members`."
+          },
+          "privacy": {
+            "$ref": "#/components/schemas/GroupPrivacy"
+          }
+        },
+        "additionalProperties": false
       },
       "CreateInviteRequest": {
         "type": "object",
@@ -1167,6 +2460,269 @@
             "type": "string",
             "description": "Why it was rejected.",
             "example": "Enter a name of up to 100 characters."
+          }
+        }
+      },
+      "Group": {
+        "allOf": [
+          {
+            "$ref": "#/components/schemas/GroupSummary"
+          },
+          {
+            "type": "object",
+            "required": [
+              "description",
+              "createdAt",
+              "viewer"
+            ],
+            "properties": {
+              "createdAt": {
+                "type": "string",
+                "format": "date-time"
+              },
+              "description": {
+                "type": "string",
+                "description": "Plain text."
+              },
+              "viewer": {
+                "$ref": "#/components/schemas/GroupViewer"
+              }
+            }
+          }
+        ],
+        "description": "A group, with what the caller may do in it."
+      },
+      "GroupMember": {
+        "type": "object",
+        "description": "Someone in a group.",
+        "required": [
+          "user",
+          "role",
+          "joinedAt"
+        ],
+        "properties": {
+          "joinedAt": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "role": {
+            "$ref": "#/components/schemas/GroupRole"
+          },
+          "user": {
+            "$ref": "#/components/schemas/UserSummary"
+          }
+        }
+      },
+      "GroupMemberPage": {
+        "type": "object",
+        "description": "A page of a group's members.",
+        "required": [
+          "items",
+          "nextCursor"
+        ],
+        "properties": {
+          "items": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/GroupMember"
+            }
+          },
+          "nextCursor": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Pass as `cursor` for the next page; `null` on the last page."
+          }
+        }
+      },
+      "GroupPage": {
+        "type": "object",
+        "description": "A list of groups.",
+        "required": [
+          "items",
+          "nextCursor"
+        ],
+        "properties": {
+          "items": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/GroupSummary"
+            }
+          },
+          "nextCursor": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Pass as `cursor` for the next page; `null` on the last page (always, for `mine`)."
+          }
+        }
+      },
+      "GroupPosting": {
+        "type": "string",
+        "description": "Who may post in a group.",
+        "enum": [
+          "members",
+          "admins"
+        ]
+      },
+      "GroupPrivacy": {
+        "type": "string",
+        "description": "Who can find a group and read it.",
+        "enum": [
+          "open",
+          "closed",
+          "secret"
+        ]
+      },
+      "GroupRole": {
+        "type": "string",
+        "description": "A member's role in a group.",
+        "enum": [
+          "admin",
+          "moderator",
+          "member"
+        ]
+      },
+      "GroupSummary": {
+        "type": "object",
+        "description": "A group as listed.",
+        "required": [
+          "id",
+          "name",
+          "privacy",
+          "posting",
+          "isCompany",
+          "archivedAt",
+          "memberCount",
+          "lastPostAt",
+          "viewerRole"
+        ],
+        "properties": {
+          "archivedAt": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "date-time"
+          },
+          "id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "isCompany": {
+            "type": "boolean",
+            "description": "The company-wide group everyone belongs to."
+          },
+          "lastPostAt": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "date-time",
+            "description": "When the latest post was written."
+          },
+          "memberCount": {
+            "type": "integer",
+            "format": "int64",
+            "description": "Active members."
+          },
+          "name": {
+            "type": "string",
+            "example": "Engineering"
+          },
+          "posting": {
+            "$ref": "#/components/schemas/GroupPosting"
+          },
+          "privacy": {
+            "$ref": "#/components/schemas/GroupPrivacy"
+          },
+          "viewerRole": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/GroupRole",
+                "description": "The caller's role, or `null` when they aren't a member."
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        }
+      },
+      "GroupUpdate": {
+        "type": "object",
+        "description": "Changes to a group's settings. Fields left out stay as they are.",
+        "properties": {
+          "description": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Plain text, up to 1,000 characters; empty or `null` clears it."
+          },
+          "name": {
+            "type": "string",
+            "description": "1 to 80 characters.",
+            "example": "Engineering"
+          },
+          "posting": {
+            "$ref": "#/components/schemas/GroupPosting"
+          },
+          "privacy": {
+            "$ref": "#/components/schemas/GroupPrivacy",
+            "description": "A group can always become more private (open, closed, secret). It can become less\nprivate only while it has no posts."
+          }
+        },
+        "additionalProperties": false
+      },
+      "GroupViewer": {
+        "type": "object",
+        "description": "What the caller may do in a group. The server decides; clients use it to offer actions, and\nthe server still has the final say.",
+        "required": [
+          "pendingRequest",
+          "canPost",
+          "canEdit",
+          "canArchive",
+          "canManageMembers",
+          "canChangeRoles",
+          "canJoin",
+          "canRequest",
+          "canLeave"
+        ],
+        "properties": {
+          "canArchive": {
+            "type": "boolean",
+            "description": "Archive the group, or unarchive it."
+          },
+          "canChangeRoles": {
+            "type": "boolean"
+          },
+          "canEdit": {
+            "type": "boolean",
+            "description": "Change the name, description, privacy and posting."
+          },
+          "canJoin": {
+            "type": "boolean"
+          },
+          "canLeave": {
+            "type": "boolean",
+            "description": "Leaving can still fail with `last_admin` when they're the group's only admin."
+          },
+          "canManageMembers": {
+            "type": "boolean",
+            "description": "Add members and answer join requests."
+          },
+          "canPost": {
+            "type": "boolean"
+          },
+          "canRequest": {
+            "type": "boolean"
+          },
+          "pendingRequest": {
+            "type": "boolean",
+            "description": "They've asked to join and are waiting for an answer."
           }
         }
       },
@@ -1288,6 +2844,69 @@
           "admin",
           "member"
         ]
+      },
+      "JoinGroupResponse": {
+        "type": "object",
+        "description": "Joined: the group, and for closed groups the pending request.",
+        "required": [
+          "group",
+          "request"
+        ],
+        "properties": {
+          "group": {
+            "$ref": "#/components/schemas/Group"
+          },
+          "request": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/JoinRequest",
+                "description": "The pending request when the group is closed; `null` when the caller is a member."
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        }
+      },
+      "JoinRequest": {
+        "type": "object",
+        "description": "A pending request to join a closed group.",
+        "required": [
+          "id",
+          "user",
+          "createdAt"
+        ],
+        "properties": {
+          "createdAt": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "user": {
+            "$ref": "#/components/schemas/UserSummary",
+            "description": "Who asked."
+          }
+        }
+      },
+      "JoinRequestList": {
+        "type": "object",
+        "description": "Pending join requests.",
+        "required": [
+          "items"
+        ],
+        "properties": {
+          "items": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/JoinRequest"
+            },
+            "description": "Oldest first."
+          }
+        }
       },
       "LoginRequest": {
         "type": "object",
@@ -1810,6 +3429,10 @@
     {
       "name": "invites",
       "description": "Inviting people by link."
+    },
+    {
+      "name": "groups",
+      "description": "Groups, their members and requests to join."
     }
   ]
 }

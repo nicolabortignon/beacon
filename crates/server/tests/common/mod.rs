@@ -2,6 +2,7 @@
 #![allow(dead_code)] // Each test binary uses a different subset.
 
 pub mod accounts;
+pub mod groups;
 
 use axum::Router;
 use axum::body::{Body, Bytes, to_bytes};

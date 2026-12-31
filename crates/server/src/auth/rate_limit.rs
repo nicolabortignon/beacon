@@ -1,6 +1,7 @@
-//! In-memory rate limits for the public endpoints that check secrets: sign-in, setup and invite
-//! acceptance. An attempt counts against every (limit, key) it carries, each over its own
-//! sliding window. Limits are per server process, which is fine for one replica.
+//! In-memory rate limits for the public endpoints that check secrets (sign-in, setup and invite
+//! acceptance) and for creating posts and groups. An attempt counts against every (limit, key)
+//! it carries, each over its own sliding window. Limits are per server process, which is fine
+//! for one replica.
 //!
 //! Sign-in counts failures only (a successful attempt is forgiven), and limits each email per
 //! IP address strictly but each email overall only loosely, so a colleague guessing someone's
@@ -30,6 +31,8 @@ pub enum Limit {
     Setup,
     /// `POST /invites/{token}/accept`, per IP address and per invite: 10 a minute.
     InviteAccept,
+    /// Posts and groups created by one person, together: 20 a minute.
+    Create,
 }
 
 impl Limit {
@@ -38,6 +41,7 @@ impl Limit {
             Self::LoginPerIp | Self::LoginPerAccountIp | Self::InviteAccept => 10,
             Self::LoginPerAccount => 50,
             Self::Setup => 5,
+            Self::Create => 20,
         }
     }
 
@@ -59,6 +63,11 @@ pub fn ip_key(ip: IpAddr) -> String {
             format!("ip:{network}/64")
         }
     }
+}
+
+/// The key that limits what one person creates.
+pub fn user_key(user: uuid::Uuid) -> String {
+    format!("user:{user}")
 }
 
 /// Counts recent attempts per limit and key.
