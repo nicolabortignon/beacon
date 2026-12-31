@@ -99,7 +99,10 @@ export function AdminPeoplePage() {
         heading="Pending invites"
         description="Each link works once and expires after 7 days."
         headingRef={pendingHeading}>
-        <PendingInvites onRevoked={() => pendingHeading.current?.focus()} />
+        <PendingInvites
+          canRevokeAdminInvites={user?.orgRole === 'owner'}
+          onRevoked={() => pendingHeading.current?.focus()}
+        />
       </PageSection>
     </PageLayout>
   );
@@ -241,8 +244,17 @@ function CreatedInvite({invite, inviteUrl}: CreateInviteResponse) {
   );
 }
 
-/** `onRevoked` runs once an invite is revoked, when its row (and focused button) goes away. */
-function PendingInvites({onRevoked}: {onRevoked: () => void}) {
+/**
+ * `onRevoked` runs once an invite is revoked, when its row (and focused button) goes away. Only
+ * owners may revoke an admin's invite (the server refuses admins), so only they get its button.
+ */
+function PendingInvites({
+  canRevokeAdminInvites,
+  onRevoked
+}: {
+  canRevokeAdminInvites: boolean;
+  onRevoked: () => void;
+}) {
   const invites = useQuery(invitesQuery);
   if (invites.isPending) return <ProgressCircle isIndeterminate aria-label="Loading invites" />;
   if (invites.isError) {
@@ -284,7 +296,9 @@ function PendingInvites({onRevoked}: {onRevoked: () => void}) {
               <span className={mono}>{formatDate(invite.expiresAt)}</span>
             </Cell>
             <Cell>
-              <RevokeInvite invite={invite} onRevoked={onRevoked} />
+              {(invite.orgRole !== 'admin' || canRevokeAdminInvites) && (
+                <RevokeInvite invite={invite} onRevoked={onRevoked} />
+              )}
             </Cell>
           </Row>
         )}
