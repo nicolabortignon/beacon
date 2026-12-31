@@ -1,0 +1,150 @@
+// @vitest-environment jsdom
+// useFeed against fake page loads: React runs it for real (jsdom), React Native's AppState and Expo
+// Router's focus effect are small stand-ins, and each test answers requests when it chooses to.
+
+import type { Post } from '@beacon/core';
+import { act, renderHook } from '@testing-library/react';
+import { afterEach, describe, expect, it, vi } from 'vitest';
+import type { ApiResult } from './api';
+import { appEvents, type FeedScope } from './events';
+import type { FeedPageData } from './feed';
+import { useFeed, type UseFeedOptions } from './useFeed';
+
+/** Screens the hook is focused on; `refocus()` blurs and focuses them again, as navigating back does. */
+const focus = vi.hoisted(() => ({ screens: new Set<() => void>() }));
+
+vi.mock('react-native', () => ({
+  AppState: { currentState: 'active', addEventListener: () => ({ remove: () => undefined }) },
+}));
+
+vi.mock('expo-router', async () => {
+  const React = await import('react');
+  return {
+    useFocusEffect(effect: () => undefined | (() => void)) {
+      const [visit, setVisit] = React.useState(0);
+      React.useEffect(() => {
+        const refocus = () => setVisit((count) => count + 1);
+        focus.screens.add(refocus);
+        return () => {
+          focus.screens.delete(refocus);
+        };
+      }, []);
+      React.useEffect(() => effect(), [effect, visit]);
+    },
+  };
+});
+
+/** UUIDv7-shaped IDs that sort by `n`, like real post IDs sort by time. */
+const pid = (n: number) => `01900000-0000-7000-8000-${String(n).padStart(12, '0')}`;
+
+const post = (n: number, overrides: Partial<Post> = {}): Post => ({
+  id: pid(n),
+  group: { id: 'g-1', name: 'Design', privacy: 'open' },
+  author: { id: 'u-1', displayName: 'Ada Lovelace', jobTitle: null, department: null },
+  body: `Post ${n}`,
+  createdAt: '2026-12-31T09:00:00Z',
+  editedAt: null,
+  pinned: false,
+  viewer: { canEdit: false, canDelete: false, canPin: false },
+  ...overrides,
+});
+
+const ids = (posts: readonly Post[]) => posts.map((p) => Number(p.id.slice(-12)));
+
+const page = (posts: readonly Post[], extra: Partial<FeedPageData> = {}): ApiResult<FeedPageData> => ({
+  ok: true,
+  data: { items: posts, nextCursor: null, ...extra },
+});
+
+interface Request {
+  readonly cursor: string | null;
+  readonly signal: AbortSignal;
+  /** Answers the request, as the server would. */
+  answer(result: ApiResult<FeedPageData>): Promise<void>;
+}
+
+/** A page loader whose requests wait until the test answers them; aborting one answers `aborted`. */
+function createServer() {
+  const requests: Request[] = [];
+  const load = vi.fn(
+    (cursor: string | null, signal: AbortSignal) =>
+      new Promise<ApiResult<FeedPageData>>((resolve) => {
+        signal.addEventListener('abort', () => resolve({ ok: false, error: { kind: 'aborted' } }));
+        requests.push({
+          cursor,
+          signal,
+          answer: (result) =>
+            act(async () => {
+              resolve(result);
+            }),
+        });
+      }),
+  );
+  return {
+    load,
+    requests,
+    /** The latest request, which is the one still waiting in most tests. */
+    get last(): Request {
+      const request = requests[requests.length - 1];
+      if (request === undefined) throw new Error('No request was made');
+      return request;
+    },
+  };
+}
+
+function renderFeed(options: Partial<UseFeedOptions> & { scope?: FeedScope } = {}) {
+  const server = createServer();
+  const markSeen = vi.fn();
+  const hook = renderHook((props: Partial<UseFeedOptions>) => useFeed({ scope: { kind: 'home' }, load: server.load, markSeen, ...options, ...props }), {
+    initialProps: {},
+  });
+  return { server, markSeen, hook, feed: () => hook.result.current };
+}
+
+/** Blurs and focuses the screen again, which checks for new posts. */
+const refocus = () =>
+  act(() => {
+    for (const screen of focus.screens) screen();
+  });
+
+afterEach(() => {
+  focus.screens.clear();
+});
+
+describe('useFeed', () => {
+  it('loads the first page, then the next one near the end', async () => {
+    const { server, feed } = renderFeed();
+    expect(server.requests).toHaveLength(1);
+    await server.last.answer(page([post(5), post(4)], { nextCursor: 'c2', seenPostId: null }));
+    expect(ids(feed().state.items)).toEqual([5, 4]);
+
+    act(() => feed().loadMore());
+    expect(server.last.cursor).toBe('c2');
+    await server.last.answer(page([post(3)]));
+    expect(ids(feed().state.items)).toEqual([5, 4, 3]);
+    expect(feed().state.status).toBe('done');
+  });
+
+  it('loads nothing while disabled', () => {
+    const { server } = renderFeed({ enabled: false });
+    expect(server.requests).toHaveLength(0);
+  });
+
+  it('checks for new posts when the screen comes back into focus, and holds them behind "New posts"', async () => {
+    const { server, feed } = renderFeed();
+    await server.last.answer(page([post(5), post(4)]));
+    await refocus();
+    expect(server.requests).toHaveLength(2);
+    await server.last.answer(page([post(6), post(5), post(4)]));
+    expect(ids(feed().state.items)).toEqual([5, 4]);
+    expect(feed().state.pending).not.toBeNull();
+  });
+
+  it('applies the person’s own changes from other screens', async () => {
+    const { server, feed } = renderFeed();
+    await server.last.answer(page([post(5), post(4)]));
+    act(() => appEvents.emit({ type: 'post-removed', postId: pid(4) }));
+    expect(ids(feed().state.items)).toEqual([5]);
+  });
+});
+
