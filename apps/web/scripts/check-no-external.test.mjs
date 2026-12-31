@@ -1,0 +1,73 @@
+// @vitest-environment node
+import {mkdirSync, mkdtempSync, rmSync, writeFileSync} from 'node:fs';
+import {tmpdir} from 'node:os';
+import path from 'node:path';
+import {afterEach, beforeEach, describe, expect, it} from 'vitest';
+import {findExternalUrls, findTypekitReferences} from './check-no-external.mjs';
+
+/** @type {string} */
+let dir;
+
+beforeEach(() => {
+  dir = mkdtempSync(path.join(tmpdir(), 'beacon-external-'));
+  mkdirSync(path.join(dir, 'assets'));
+  mkdirSync(path.join(dir, 'fonts'));
+});
+
+afterEach(() => {
+  rmSync(dir, {recursive: true, force: true});
+});
+
+describe('findTypekitReferences', () => {
+  it('reports every file that mentions Typekit, in any case, including nested ones', () => {
+    writeFileSync(path.join(dir, 'index.html'), '<link href="https://use.typekit.net/abc.css">');
+    writeFileSync(path.join(dir, 'assets', 'app.js'), 'window.TypeKit.load()');
+    writeFileSync(path.join(dir, 'assets', 'clean.js'), 'console.log("ok")');
+
+    expect(findTypekitReferences(dir).sort()).toEqual(
+      [path.join('assets', 'app.js'), 'index.html'].sort()
+    );
+  });
+
+  it("accepts S2's fallback font stack, which names adobe-clean but loads nothing", () => {
+    writeFileSync(
+      path.join(dir, 'assets', 's2-styles.css'),
+      '.a{font-family:var(--s2-font-family-sans,adobe-clean-spectrum-vf),adobe-clean,system-ui}'
+    );
+
+    expect(findTypekitReferences(dir)).toEqual([]);
+  });
+});
+
+describe('findExternalUrls', () => {
+  it('reports absolute URLs to other hosts, with the file they appear in', () => {
+    writeFileSync(path.join(dir, 'index.html'), '<script src="https://cdn.example.com/lib.js">');
+    writeFileSync(
+      path.join(dir, 'assets', 'app.js'),
+      'fetch(`http://analytics.example.net/collect?id=1`)'
+    );
+
+    expect(findExternalUrls(dir)).toEqual(
+      expect.arrayContaining([
+        {file: 'index.html', url: 'https://cdn.example.com/lib.js'},
+        {file: path.join('assets', 'app.js'), url: 'http://analytics.example.net/collect?id=1'}
+      ])
+    );
+    expect(findExternalUrls(dir)).toHaveLength(2);
+  });
+
+  it("allows XML namespaces, React's error page link and the router's fallback origin", () => {
+    writeFileSync(
+      path.join(dir, 'assets', 'app.js'),
+      'a="http://www.w3.org/2000/svg";b=`https://react.dev/errors/`+c;d=`http://localhost`'
+    );
+
+    expect(findExternalUrls(dir)).toEqual([]);
+  });
+
+  it('skips binary files such as fonts, whose metadata can hold licence URLs', () => {
+    writeFileSync(path.join(dir, 'fonts', 'Font.woff2'), 'wOF2 https://scripts.sil.org/OFL');
+
+    expect(findExternalUrls(dir)).toEqual([]);
+  });
+});

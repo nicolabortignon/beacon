@@ -1,0 +1,18 @@
+#!/usr/bin/env bash
+#
+# A fake `ssh` for the NAS tooling tests: runs the remote command on this machine. Control
+# commands (-O exit) do nothing. With $FAKE_SSH_WARNING set, it first prints that warning on
+# stderr, as a real ssh does on some connections.
+set -u
+while [ $# -gt 0 ]; do
+  case "$1" in
+    -O) exit 0 ;;
+    -i | -p | -o | -l | -F | -E) shift 2 ;;
+    -*) shift ;;
+    *) break ;;
+  esac
+done
+[ $# -gt 0 ] || exit 255
+shift
+if [ -n "${FAKE_SSH_WARNING:-}" ]; then echo "$FAKE_SSH_WARNING" >&2; fi
+exec bash -c "$*"

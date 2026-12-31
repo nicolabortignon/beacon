@@ -1,0 +1,72 @@
+import optimizeLocales from '@react-aria/optimize-locales-plugin';
+import react from '@vitejs/plugin-react';
+import macros from 'unplugin-parcel-macros';
+import {defineConfig} from 'vitest/config';
+import {stubS2Fonts} from './plugins/stub-s2-fonts.ts';
+
+export default defineConfig({
+  plugins: [
+    // The macro plugin must come first so `with {type: 'macro'}` imports are evaluated before
+    // other plugins transform the module.
+    macros.vite(),
+    react(),
+    // Replaces S2's Adobe font loader; see plugins/stub-s2-fonts.ts.
+    {...stubS2Fonts(), enforce: 'pre'},
+    // Beacon is in British English (the S2 Provider's locale), so the other languages S2 and
+    // React Aria ship are dropped. Their English strings exist only as en-US, which they also use
+    // for en-GB, so en-US is kept too.
+    optimizeLocales.vite({locales: ['en-GB', 'en-US']})
+  ],
+  optimizeDeps: {
+    // The style macro runs at build time, in Node; browsers never load it. Without this, the
+    // dependency scan tries to resolve it for the browser, fails, and skips pre-bundling.
+    exclude: ['@react-spectrum/s2/style'],
+    rolldownOptions: {
+      // The optimiser doesn't run Vite plugins, so it needs its own copy of the stub.
+      plugins: [stubS2Fonts()]
+    }
+  },
+  build: {
+    target: ['es2022'],
+    cssMinify: 'lightningcss',
+    rolldownOptions: {
+      output: {
+        // S2 and the style macro emit atomic CSS that overlaps heavily between components, so one
+        // shared stylesheet is smaller than per-route CSS chunks.
+        codeSplitting: {
+          groups: [
+            {
+              name: 's2-styles',
+              test: /macro-(.*)\.css$|@react-spectrum[\\/]s2[\\/].*\.css$/
+            }
+          ]
+        }
+      }
+    }
+  },
+  server: {
+    port: 5173,
+    strictPort: true,
+    proxy: {
+      '/api': {target: 'http://127.0.0.1:8080', ws: true}
+    }
+  },
+  test: {
+    environment: 'jsdom',
+    setupFiles: ['./src/test/setup.ts'],
+    include: ['src/**/*.test.{ts,tsx}', 'scripts/**/*.test.mjs', 'plugins/**/*.test.ts'],
+    restoreMocks: true,
+    unstubGlobals: true,
+    // The macro plugin keeps the CSS it generates in memory while transforming a file. A module
+    // restored from Vitest's on-disk cache skips that transform, so its macro-*.css import can't
+    // be resolved.
+    fsModuleCache: false,
+    server: {
+      deps: {
+        // S2's modules import CSS. Inlining sends them through Vite, which handles the CSS and
+        // applies the font loader stub, instead of Node loading them directly.
+        inline: ['@react-spectrum/s2']
+      }
+    }
+  }
+});

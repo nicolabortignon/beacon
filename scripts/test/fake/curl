@@ -1,0 +1,26 @@
+#!/usr/bin/env bash
+#
+# A fake `curl` for the NAS tooling tests: answers Beacon's /api/health and /api/ready from the
+# fake Docker state in $FAKE (see scripts/test/fake/docker), whatever the host and port.
+set -u
+F="${FAKE:?FAKE must point to the fake Docker state directory}"
+url="" out=""
+while [ $# -gt 0 ]; do
+  case "$1" in
+    -o) out="$2"; shift ;;
+    http://* | https://*) url="$1" ;;
+  esac
+  shift
+done
+# Connection refused unless beacon runs.
+[ -f "$F/beacon" ] && [ "$(awk '{ print $1 }' "$F/beacon")" = running ] || exit 7
+id="$(awk '{ print $2 }' "$F/beacon")"
+rev="$(awk '{ print $1 }' "$F/ids/$(printf '%s' "$id" | tr '/:' '%=')")"
+behaviour="$(cat "$F/behaviour-$rev" 2> /dev/null || echo ok)"
+[ "$behaviour" != down ] || exit 7
+case "$url" in
+  */api/health) body="{\"version\":\"0.0.0\",\"commit\":\"$rev\",\"startedAt\":\"2026-12-30T00:00:00Z\"}" ;;
+  */api/ready) [ "$behaviour" = ok ] || exit 22; body='{"ready":true}' ;;
+  *) exit 22 ;;
+esac
+if [ -z "$out" ]; then printf '%s' "$body"; elif [ "$out" != /dev/null ]; then printf '%s' "$body" > "$out"; fi

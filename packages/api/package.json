@@ -1,0 +1,24 @@
+{
+  "name": "@beacon/api",
+  "version": "0.0.1",
+  "private": true,
+  "description": "Beacon HTTP API: types generated from the server's OpenAPI document, plus a typed fetch client.",
+  "type": "module",
+  "exports": {
+    ".": "./src/index.ts"
+  },
+  "scripts": {
+    "generate": "openapi-typescript ../../contracts/openapi.json --output src/generated/schema.d.ts",
+    "typecheck": "tsc --noEmit",
+    "test": "vitest run",
+    "check:generated": "openapi-typescript ../../contracts/openapi.json --output .schema.check.d.ts && cmp -s .schema.check.d.ts src/generated/schema.d.ts; s=$?; rm -f .schema.check.d.ts; exit $s"
+  },
+  "dependencies": {
+    "openapi-fetch": "~0.17.0"
+  },
+  "devDependencies": {
+    "openapi-typescript": "7.13.0",
+    "typescript": "~6.0.3",
+    "vitest": "~5.1.2"
+  }
+}

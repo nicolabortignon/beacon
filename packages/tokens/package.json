@@ -1,0 +1,24 @@
+{
+  "name": "@beacon/tokens",
+  "version": "0.0.1",
+  "private": true,
+  "description": "Beacon design tokens: Spectrum 2 values resolved for light/dark and desktop/mobile, plus Beacon's type ramp.",
+  "type": "module",
+  "main": "./src/index.ts",
+  "types": "./src/index.ts",
+  "exports": {
+    ".": "./src/index.ts"
+  },
+  "sideEffects": false,
+  "scripts": {
+    "build": "node scripts/build.mjs",
+    "typecheck": "tsc --noEmit -p .",
+    "test": "vitest run"
+  },
+  "devDependencies": {
+    "@adobe/spectrum-tokens": "~15.9.1",
+    "@types/node": "~26.6.12",
+    "typescript": "~6.0.3",
+    "vitest": "~5.1.2"
+  }
+}
