@@ -67,7 +67,7 @@ Built to the v0.0.3 contract (`docs/plans/2026-12-31-v0.0.3-groups-posts.md`). A
 - **Screens:**
   - Home: the feed and a compose button.
   - Groups: Yours and Discover with search, and a create-group screen.
-  - A group: Posts, About and Members, join, ask to join or leave, editing and archiving for admins, join requests and adding people for admins and moderators.
+  - A group: Posts, About and Members, join, ask to join or leave, editing and archiving for admins, join requests and adding people for admins and moderators. All three tabs are one `FlatList` under one header, so switching tabs keeps the tabs (and screen reader focus) in place.
   - Also a hashtag's posts, a single post, and the composer.
 
 **Temporary until `feature/content` lands** (each file says how to swap it):
