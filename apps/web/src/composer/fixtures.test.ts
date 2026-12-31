@@ -38,7 +38,19 @@ const HELD_LOOSELY: Readonly<Record<string, string>> = {
     'A quote holds lines, not quotes: its code becomes inline code.',
   'tabs in a list prefix without a quote marker stay tabs':
     'A list item holds lines: its code block becomes inline code.',
-  'URLs and HTML after tabs that expand keep their places': 'A quote holds lines, not quotes.'
+  'URLs and HTML after tabs that expand keep their places': 'A quote holds lines, not quotes.',
+  // Ambiguous indents: the server refuses these posts, so none is ever edited. Saved from the
+  // editor, the line markdown-it shows as code is written as a fenced code block, which isn't
+  // ambiguous.
+  'an indented list marker after a paragraph in nested quotes, before a link definition':
+    'A quote holds lines, not quotes.',
+  'an indented list marker after a paragraph in nested quotes, before lists that nest too deep':
+    'A quote holds lines, not quotes or lists.',
+  'an indented ordered list marker after a paragraph in nested quotes, before a link definition':
+    'A quote holds lines, not quotes.',
+  'an indented heading after a paragraph in nested quotes': 'A quote holds lines, not quotes.',
+  'indented code in a new list item right after a paragraph is not an ambiguous indent':
+    'A list item holds lines: its code block becomes inline code.'
 };
 
 /** Opens a post's tree in the editor, as editing does, and writes it out again untouched. */
