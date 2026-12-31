@@ -152,7 +152,48 @@ const NESTING: [string, string, boolean][] = [
   ['lists in quotes, 20 levels', `${'> '.repeat(6)}${'- '.repeat(7)}x`, true],
   ['quotes in lists, 19 levels', `${'- '.repeat(9)}> x`, false],
   ['quotes in lists, 20 levels', `${'- '.repeat(9)}> > x`, true],
+  ['quotes with tabs nested 19 deep', `${'>\t'.repeat(19)}x`, false],
+  ['quotes with tabs nested 20 deep', `${'>\t'.repeat(20)}x`, true],
+  // markdown-it would nest this 20 levels deep without the tab expansion; CommonMark reads code.
+  [
+    'tabs after quote markers before list markers',
+    `> - > - ${'\t- '.repeat(8)}\tx\nHi @[Victim](user:${UUID}) #spam`,
+    false,
+  ],
+  // pulldown-cmark would continue the quote at the fourth column without the tab expansion and
+  // nest it 20 levels deep; CommonMark reads code.
+  ['a tab before quote markers', `>\n\t${'>'.repeat(20)}x`, false],
 ];
+
+// Random posts with tabs before and after quote markers. beacon-content's robustness suite builds
+// the same posts with the same generator and checks the same summary of which are too deep.
+const TAB_PIECES = ['> ', '>', '>\t', '\t', ' ', '  ', '- ', '- \t', '* ', '1. ', '2)\t', 'x', 'y #t', '\n'];
+const TAB_POSTS = 2_000;
+
+/** mulberry32, returning whole 32-bit values so Rust can repeat it exactly. */
+function mulberry32(seed: number): () => number {
+  let state = seed >>> 0;
+  return () => {
+    state = (state + 0x6d2b79f5) >>> 0;
+    let t = state;
+    t = Math.imul(t ^ (t >>> 15), t | 1);
+    t ^= t + Math.imul(t ^ (t >>> 7), t | 61);
+    return (t ^ (t >>> 14)) >>> 0;
+  };
+}
+
+function tabPosts(): string[] {
+  const next = mulberry32(2026);
+  const pick = (count: number) => Math.floor((next() * count) / 4294967296);
+  const posts: string[] = [];
+  for (let post = 0; post < TAB_POSTS; post++) {
+    let source = '';
+    const pieces = 4 + pick(40);
+    for (let piece = 0; piece < pieces; piece++) source += TAB_PIECES[pick(TAB_PIECES.length)];
+    posts.push(`${source}\n\t#spam`);
+  }
+  return posts;
+}
 
 const timings: [string, number][] = [];
 
@@ -248,6 +289,20 @@ describe('adversarial input', () => {
 describe('nesting limit', () => {
   it.each(NESTING)('%s', (_name, source, tooDeep) => {
     expect(extractBeaconMarkdown(source).tooDeep).toBe(tooDeep);
+  });
+
+  it('flags random posts with tabs next to quote markers as too deep when beacon-content does', () => {
+    let tooDeep = 0;
+    // FNV-1a over one byte per post, 1 if it's too deep. Hashtags aren't compared: a line indented
+    // 4 columns after a paragraph in a nested block can still be code here and text in Rust (see
+    // the README's known differences).
+    let hash = 0x811c9dc5;
+    for (const source of tabPosts()) {
+      const deep = extractBeaconMarkdown(source).tooDeep;
+      if (deep) tooDeep++;
+      hash = Math.imul(hash ^ (deep ? 1 : 0), 0x01000193) >>> 0;
+    }
+    expect({ tooDeep, hash: hash.toString(16) }).toStrictEqual({ tooDeep: 15, hash: '93c1271a' });
   });
 });
 

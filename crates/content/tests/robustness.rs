@@ -297,7 +297,89 @@ fn nesting() -> Vec<(&'static str, String, bool)> {
         ),
         ("quotes in lists, 19 levels", "- ".repeat(9) + "> x", false),
         ("quotes in lists, 20 levels", "- ".repeat(9) + "> > x", true),
+        (
+            "quotes with tabs nested 19 deep",
+            ">\t".repeat(19) + "x",
+            false,
+        ),
+        (
+            "quotes with tabs nested 20 deep",
+            ">\t".repeat(20) + "x",
+            true,
+        ),
+        // markdown-it would nest this 20 levels deep without the tab expansion; CommonMark reads
+        // code.
+        (
+            "tabs after quote markers before list markers",
+            format!(
+                "> - > - {}\tx\nHi @[Victim](user:{UUID}) #spam",
+                "\t- ".repeat(8)
+            ),
+            false,
+        ),
+        // pulldown-cmark would continue the quote at the fourth column without the tab expansion
+        // and nest it 20 levels deep; CommonMark reads code.
+        (
+            "a tab before quote markers",
+            format!(">\n\t{}x", ">".repeat(20)),
+            false,
+        ),
     ]
+}
+
+/// Random posts with tabs before and after quote markers. `@beacon/core`'s robustness suite
+/// builds the same posts with the same generator and checks the same summary of which are too
+/// deep.
+const TAB_PIECES: &[&str] = &[
+    "> ", ">", ">\t", "\t", " ", "  ", "- ", "- \t", "* ", "1. ", "2)\t", "x", "y #t", "\n",
+];
+const TAB_POSTS: usize = 2_000;
+
+/// mulberry32, as `@beacon/core`'s suite computes it, so both build the same posts.
+struct Mulberry32(u32);
+
+impl Mulberry32 {
+    fn next(&mut self) -> u32 {
+        self.0 = self.0.wrapping_add(0x6d2b_79f5);
+        let mut t = self.0;
+        t = (t ^ (t >> 15)).wrapping_mul(t | 1);
+        t ^= t.wrapping_add((t ^ (t >> 7)).wrapping_mul(t | 61));
+        t ^ (t >> 14)
+    }
+
+    /// An index below `count`, as `Math.floor(next * count / 2 ** 32)`.
+    fn pick(&mut self, count: usize) -> usize {
+        let count = u64::try_from(count).expect("small count");
+        usize::try_from((u64::from(self.next()) * count) >> 32).expect("below the count")
+    }
+}
+
+fn tab_posts() -> Vec<String> {
+    let mut random = Mulberry32(2026);
+    (0..TAB_POSTS)
+        .map(|_| {
+            let pieces = 4 + random.pick(40);
+            let source: String = (0..pieces)
+                .map(|_| TAB_PIECES[random.pick(TAB_PIECES.len())])
+                .collect();
+            source + "\n\t#spam"
+        })
+        .collect()
+}
+
+#[test]
+fn random_posts_with_tabs_next_to_quote_markers_are_too_deep_as_in_typescript() {
+    let mut too_deep = 0;
+    // FNV-1a over one byte per post, 1 if it's too deep. Hashtags aren't compared: a line
+    // indented 4 columns after a paragraph in a nested block can still be text here and code in
+    // TypeScript (see the README's known differences).
+    let mut hash: u32 = 0x811c_9dc5;
+    for source in tab_posts() {
+        let deep = extract(&source).too_deep;
+        too_deep += usize::from(deep);
+        hash = (hash ^ u32::from(deep)).wrapping_mul(0x0100_0193);
+    }
+    assert_eq!((too_deep, format!("{hash:x}")), (15, "93c1271a".to_owned()));
 }
 
 #[test]
