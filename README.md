@@ -55,14 +55,17 @@ BEACON_DATABASE_URL=postgres://beacon:beacon@localhost:5432/beacon BEACON_BIND=1
 | `BEACON_BIND` | `0.0.0.0:8080` | Listen address |
 | `BEACON_WEB_DIR` | `/app/web` | The built web app (`apps/web/dist` in development) |
 | `BEACON_PUBLIC_URL` | none | Optional: where people reach Beacon, such as `https://beacon.example.com` (see below) |
+| `BEACON_TRUSTED_PROXIES` | none | Reverse proxies whose `X-Forwarded-For` and `X-Forwarded-Proto` headers are believed: addresses or CIDR ranges separated by commas, such as `172.18.0.2` or `10.0.0.0/8`. Without it those headers are ignored, and rate limits and the signed-in devices list use the connecting address. |
 | `BEACON_LOG` | `info` | Log filter, such as `info,beacon_server=debug` |
 | `BEACON_LOG_FORMAT` | `json` | `json`, or `pretty` for development |
 | `BEACON_GIT_SHA` | `dev` | The commit `/api/health` reports (set when the image is built) |
 
-`BEACON_PUBLIC_URL` is an origin, without a path. Set it when Beacon is behind a reverse proxy. When it's set:
+Behind a reverse proxy, set `BEACON_TRUSTED_PROXIES` to the proxy's address, and usually `BEACON_PUBLIC_URL` too.
+
+`BEACON_PUBLIC_URL` is an origin, without a path. When it's set:
 - Requests from the web app that change something are accepted when their `Origin` header exactly matches it (scheme, host and port), even if the proxy rewrites the `Host` header. Without it, the `Origin` must match the `Host` the request was sent to.
 - Invite links start with it. Without it, they use the address of the request that created the invite.
-- Session cookies are `Secure` when it's an `https` URL. Without it, they're `Secure` only when the proxy sends `X-Forwarded-Proto: https`.
+- Session cookies are `Secure` when it's an `https` URL. Without it, they're `Secure` only when a trusted proxy sends `X-Forwarded-Proto: https`.
 
 ### First-run setup
 
