@@ -69,6 +69,20 @@ describe('apiFetch', () => {
     expect(await request.json()).toEqual({email: 'a@example.com', password: 'x'});
   });
 
+  it('sends extra headers, without letting them replace the client header', async () => {
+    const fetch = stubFetch(() => Response.json({}, {status: 201}));
+
+    await apiFetch('/groups/42/posts', {
+      method: 'POST',
+      body: {body: 'Hello'},
+      headers: {'Idempotency-Key': 'key-1', 'X-Beacon-Client': 'mobile'}
+    });
+
+    const request = fetch.mock.calls[0]![0];
+    expect(request.headers.get('Idempotency-Key')).toBe('key-1');
+    expect(request.headers.get('X-Beacon-Client')).toBe('web');
+  });
+
   it('adds non-empty query parameters', async () => {
     const fetch = stubFetch(() => Response.json({items: [], nextCursor: null}));
 
