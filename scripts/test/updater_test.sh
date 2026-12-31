@@ -1,0 +1,136 @@
+#!/usr/bin/env bash
+#
+# Tests for the NAS auto-updater (deploy/nas/updater/updater.sh). Each test sources the updater
+# and runs its cycle() against a local git repository standing in for GitHub, the fake Docker
+# and curl in scripts/test/fake/, and a fake beaconctl. Nothing touches a real Docker daemon.
+#
+#   scripts/test/updater_test.sh
+#
+# Needs bash (3.2 is fine), git and the usual Unix tools.
+set -uo pipefail
+
+ROOT="$(cd "$(dirname "$0")/../.." && pwd)"
+FAKEBIN="$ROOT/scripts/test/fake"
+UPDATER="$ROOT/deploy/nas/updater/updater.sh"
+
+PASS=0
+FAIL=0
+pass() { PASS=$((PASS + 1)); }
+fail() { FAIL=$((FAIL + 1)); printf '  ✗ %s\n' "$*"; }
+assert_eq() {  # <expected> <actual> <what>
+  if [ "$1" = "$2" ]; then pass; else fail "$3"; printf '      expected: %s\n      actual:   %s\n' "$1" "$2"; fi
+}
+assert_ok() { local what="$1"; shift; if "$@" > /dev/null 2>&1; then pass; else fail "$what"; fi; }
+assert_fails() { local what="$1"; shift; if "$@" > /dev/null 2>&1; then fail "$what"; else pass; fi; }
+section() { printf '%s\n' "-- $*"; }
+
+TMP="$(mktemp -d)"
+trap 'rm -rf "$TMP"' EXIT
+export GIT_CONFIG_GLOBAL=/dev/null GIT_CONFIG_NOSYSTEM=1
+export GIT_AUTHOR_NAME="Updater Test" GIT_AUTHOR_EMAIL="updater-test@example.invalid"
+export GIT_COMMITTER_NAME="Updater Test" GIT_COMMITTER_EMAIL="updater-test@example.invalid"
+
+# ---------------------------------------------------------------- helpers
+
+N=0
+# new_nas: a fresh "GitHub" repository, stack directory and fake Docker.
+new_nas() {
+  N=$((N + 1))
+  ORIGIN="$TMP/origin$N.git"
+  WORK="$TMP/work$N"
+  export STACK="$TMP/stack$N" FAKE="$TMP/fake$N" MEMINFO="$TMP/meminfo$N"
+  mkdir -p "$STACK/updater" "$FAKE"
+  git init --quiet --bare -b main "$ORIGIN"
+  git init --quiet -b main "$WORK"
+  mkdir -p "$WORK/deploy/nas/updater"
+  echo 0.1.0 > "$WORK/VERSION"
+  echo "FROM scratch" > "$WORK/deploy/Dockerfile"
+  git -C "$WORK" add -A
+  git -C "$WORK" commit --quiet -m "first"
+  git -C "$WORK" remote add origin "$ORIGIN"
+  git -C "$WORK" push --quiet origin main
+  printf '%s\n' "BEACON_STACK_DIR=$STACK" BEACON_HOST_PORT=8100 > "$STACK/.env"
+  printf '%s\n' '#!/usr/bin/env bash' 'echo "$*" >> "$FAKE/beaconctl-calls"' \
+    'exit "$(cat "$FAKE/beaconctl-rc" 2> /dev/null || echo 0)"' > "$STACK/beaconctl"
+  chmod 755 "$STACK/beaconctl"
+  memory 3000
+  export REPO_SSH_URL="$ORIGIN"
+}
+memory() { printf 'MemTotal: 7864320 kB\nMemAvailable: %d kB\n' $(($1 * 1024)) > "$MEMINFO"; }  # <MiB>
+commit() {  # a new commit on main; prints its SHA
+  echo "$1" > "$WORK/change.txt"
+  git -C "$WORK" add change.txt
+  git -C "$WORK" commit --quiet -m "$1"
+  git -C "$WORK" push --quiet origin main
+  git -C "$WORK" rev-parse HEAD
+}
+head_sha() { git -C "$WORK" rev-parse HEAD; }
+# cycles <n> [VAR=value...]: source the updater with the given settings and run n polls.
+OUT="$TMP/out"
+cycles() {
+  local n="$1"
+  shift
+  (
+    export PATH="$FAKEBIN:$PATH" DOCKER="$FAKEBIN/docker" INTERVAL=1 "$@"
+    # shellcheck source=../../deploy/nas/updater/updater.sh
+    . "$UPDATER"
+    while [ "$n" -gt 0 ]; do cycle; n=$((n - 1)); done
+  ) > "$OUT" 2>&1
+}
+show_output() { sed 's/^/      | /' "$OUT"; }
+deploys() { if [ -f "$FAKE/beaconctl-calls" ]; then grep -c '^deploy ' "$FAKE/beaconctl-calls"; else echo 0; fi; }
+builds() { if [ -f "$FAKE/calls" ]; then grep -c '^buildx build' "$FAKE/calls"; else echo 0; fi; }
+state() { cat "$STACK/updater/$1" 2> /dev/null; }
+
+# ---------------------------------------------------------------- the basics
+
+section "updater: a new commit on main is built and deployed"
+new_nas
+sha="$(head_sha)"
+cycles 1
+assert_eq 1 "$(builds)" "it builds the commit"
+assert_ok "...as beacon-staging:<version>-<sha7>" grep -qx "deploy beacon-staging:0.1.0-${sha:0:7}" "$FAKE/beaconctl-calls"
+assert_eq "$sha" "$(state last-main)" "...and remembers it handled the commit"
+cycles 1
+assert_eq 1 "$(deploys)" "the next poll does nothing"
+assert_ok "...and says it's up to date" grep -q "Up to date" "$OUT"
+
+section "updater: failures wait for a new commit"
+sha="$(commit two)"
+touch "$FAKE/fail-build"
+cycles 2
+assert_eq "$sha" "$(state failed)" "a failed build is recorded"
+assert_eq 1 "$(deploys)" "...and not deployed"
+assert_eq 2 "$(builds)" "...and not retried on the next poll"
+rm -f "$FAKE/fail-build"
+sha="$(commit three)"
+echo 1 > "$FAKE/beaconctl-rc"
+cycles 1
+assert_eq 2 "$(deploys)" "the next commit is built and deployed"
+assert_eq "$sha" "$(state failed)" "a failed deploy is recorded too"
+rm -f "$FAKE/beaconctl-rc"
+sha="$(commit four)"
+cycles 1
+assert_eq "$sha" "$(state last-main)" "a later good commit is handled"
+assert_eq "" "$(state failed)" "...and clears the old failure"
+
+section "updater: the memory gate"
+sha="$(commit five)"
+memory 1000
+cycles 2 MIN_AVAILABLE_MB=1536
+assert_eq 4 "$(builds)" "no build starts while memory is short"
+assert_eq 1 "$(grep -c "Postponing the build of ${sha:0:7}" "$OUT")" "...and it says so once"
+assert_fails "...without even checking the commit out" test "$(git -C "$STACK/src" rev-parse HEAD 2> /dev/null)" = "$sha"
+memory 3000
+cycles 1 MIN_AVAILABLE_MB=1536
+assert_eq "$sha" "$(state last-main)" "once memory is back, it builds and deploys"
+
+# ---------------------------------------------------------------- summary
+
+echo
+if [ "$FAIL" = 0 ]; then
+  echo "updater_test: all $PASS checks passed"
+else
+  echo "updater_test: $FAIL of $((PASS + FAIL)) checks failed"
+  exit 1
+fi

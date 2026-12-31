@@ -26,7 +26,7 @@
 # builder only), DOCKER (docker).
 set -uo pipefail
 
-STACK=/stack
+STACK="${STACK:-/stack}"
 STATE="$STACK/updater"
 SRC="$STACK/src"
 KEY="$STATE/deploy_key"
@@ -169,7 +169,7 @@ warn_stack_drift() {
   fi
 }
 
-mem_available_mb() { awk '/^MemAvailable:/ { printf "%d", $2 / 1024 }' /proc/meminfo 2>/dev/null; }
+mem_available_mb() { awk '/^MemAvailable:/ { printf "%d", $2 / 1024 }' "${MEMINFO:-/proc/meminfo}" 2>/dev/null; }
 
 to_bytes() {  # 1536m -> 1610612736
   local number="${1%[kKmMgG]}" unit="${1##*[0-9]}"
@@ -354,4 +354,5 @@ main() {
   log "Updater stopped"
 }
 
-main "$@"
+# Run, unless sourced (scripts/test/updater_test.sh sources it to test cycle()).
+if [ "${BASH_SOURCE[0]}" = "$0" ]; then main "$@"; fi
