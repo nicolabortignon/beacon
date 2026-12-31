@@ -270,11 +270,15 @@ assert_ok "...and says how to clear it" grep -q "beaconctl resolve" "$OUT"
 assert_eq 3 "$(rc rollback)" "rollback refuses too"
 assert_fails "...touching nothing" grep -q "compose.*up" <<< "$(tail -n +"$((calls_before + 1))" "$FAKE/calls")"
 assert_ok "status shows it" sh -c "cd '$STACK' && PATH='$FAKEBIN:$PATH' DOCKER='$FAKEBIN/docker' ./beaconctl status 2>&1 | grep -q 'NEEDS ATTENTION'"
-assert_eq 0 "$(rc backup)" "backup still works"
+before="$(dumps)"
+assert_eq 3 "$(rc backup)" "backup refuses while RESTORING is there: the database is empty"
+assert_ok "...saying why" grep -q "RESTORING" "$OUT"
+assert_eq "$before" "$(dumps)" "...so it neither dumps it nor prunes a good dump"
 if ctl restore "backups/$dump" --yes; then pass; else fail "restore still works, to repair the database"; show_output; fi
 assert_eq "data+$R1+$R2" "$(db)" "...and brings the data back"
 assert_eq "sha256:$R2" "$(running)" "...and starts the matching version"
 assert_ok "...but leaves NEEDS_ATTENTION for a person to clear" test -f "$ATTENTION"
+assert_eq 0 "$(rc backup)" "backup works with NEEDS_ATTENTION alone"
 assert_eq 0 "$(rc resolve)" "resolve clears it"
 assert_ok "...removing the file" test ! -e "$ATTENTION"
 assert_ok "...and recording that" logged "NEEDS_ATTENTION cleared"
@@ -302,6 +306,27 @@ rm -f "$FAKE/fail-restore"
 assert_ok "...with NEEDS_ATTENTION naming the safety dump" grep -q "pre-restore" "$ATTENTION"
 assert_ok "...and beacon's container removed" test ! -e "$FAKE/beacon"
 rm -f "$ATTENTION"
+# When the DROP itself fails, the database is unchanged, and the notes must say so.
+new_stack
+ATTENTION="$STACK/NEEDS_ATTENTION"
+image 0.0.1-1111111 "$R1"
+image 0.0.2-2222222 "$R2"
+image 0.0.3-3333333 "$R3" never-ready
+ctl deploy beacon-staging:0.0.1-1111111 && ctl deploy beacon-staging:0.0.2-2222222 || { fail "set-up deploys"; show_output; }
+dump="$(ls -1 "$STACK/backups" | grep '\.sql\.gz$' | grep -v pre-restore | tail -n 1)"
+touch "$FAKE/fail-drop"
+assert_eq 2 "$(rc restore "backups/$dump" --yes)" "a restore whose DROP fails exits 2"
+assert_ok "...with NEEDS_ATTENTION saying the database is unchanged" grep -q "unchanged" "$ATTENTION"
+assert_fails "...not that it may be empty" grep -q "empty" "$ATTENTION"
+assert_ok "...and no RESTORING" test ! -e "$STACK/RESTORING"
+assert_eq "data+$R1+$R2" "$(db)" "...and the data is still there"
+rm -f "$ATTENTION"
+ctl deploy beacon-staging:0.0.2-2222222 || { fail "set-up deploy"; show_output; }
+assert_eq 2 "$(rc deploy beacon-staging:0.0.3-3333333)" "a rollback whose DROP fails exits 2"
+assert_ok "...with NEEDS_ATTENTION saying the database still holds what the failed version left" grep -q "still holds what beacon-staging:0.0.3-3333333 left" "$ATTENTION"
+assert_fails "...not that it may be empty" grep -q "empty" "$ATTENTION"
+assert_ok "...and no RESTORING" test ! -e "$STACK/RESTORING"
+rm -f "$FAKE/fail-drop" "$ATTENTION"
 new_stack
 image 0.0.3-3333333 "$R3" never-ready
 assert_eq 1 "$(rc deploy beacon-staging:0.0.3-3333333)" "a failed first deploy exits 1 (nothing to roll back to)"
@@ -417,6 +442,17 @@ export BEACONCTL_FOREGROUND=1
 if ctl rollback; then pass; else fail "BEACONCTL_FOREGROUND=1 runs it here"; show_output; fi
 assert_fails "...not in the background" grep -q "Running in the background" "$OUT"
 unset BEACONCTL_FOREGROUND
+# Run as root (sudo, or the updater's container), beaconctl hands what it creates to the stack
+# directory's owner, so the NAS user can still read and replace it: the logs too.
+mkdir -p "$TMP/as-root"
+printf '%s\n' '#!/bin/sh' 'if [ "$1" = -u ]; then echo 0; else exec /usr/bin/id "$@"; fi' > "$TMP/as-root/id"
+printf '%s\n' '#!/bin/sh' 'if [ "$1" = -c ]; then echo 4242:4242; else exec /usr/bin/stat "$@"; fi' > "$TMP/as-root/stat"
+printf '%s\n' '#!/bin/sh' "echo \"\$*\" >> '$TMP/chowns'" > "$TMP/as-root/chown"
+chmod +x "$TMP/as-root/id" "$TMP/as-root/stat" "$TMP/as-root/chown"
+: > "$TMP/chowns"
+if PATH="$TMP/as-root:$PATH" ctl rollback; then pass; else fail "a rollback run as root works"; show_output; fi
+log="$(ls -1t "$STACK/logs" | grep '^rollback-' | head -n 1)"
+assert_ok "...and hands its log to the stack directory's owner" grep -qF "4242:4242 $STACK/logs $STACK/logs/$log" "$TMP/chowns"
 
 section "beaconctl: .env with a key written twice"
 new_stack
@@ -534,6 +570,21 @@ if ctl restore "backups/$dump" --yes; then pass; else fail "loading the dump aga
 assert_ok "...and removes RESTORING" test ! -e "$STACK/RESTORING"
 assert_eq "data+$R1" "$(db)" "...with the data back"
 assert_eq "sha256:$R1" "$(running)" "...and Beacon running"
+# A stale RESTORING over a live database (a restore finished, but couldn't remove it): the next
+# restore still takes a safety dump.
+safety_dumps() { ls -1 "$STACK/backups" | grep -c -- '-pre-restore\.sql\.gz$'; }
+echo "2026-12-31T00:00:00Z A restore of backups/x.sql.gz started and hasn't finished." > "$STACK/RESTORING"
+before="$(safety_dumps)"
+if ctl restore "backups/$dump" --yes; then pass; else fail "a restore over a stale RESTORING works"; show_output; fi
+assert_eq $((before + 1)) "$(safety_dumps)" "...and still takes a safety dump of the live database"
+safety="$(ls -1 "$STACK/backups" | grep -- '-pre-restore\.sql\.gz$' | sort | tail -n 1)"
+assert_ok "...with its data" sh -c "gzip -dc '$STACK/backups/$safety' | grep -qx 'DB:data+$R1'"
+# RESTORING and no database at all: nothing to save, so the restore goes on without.
+echo "2026-12-31T00:00:00Z A restore of backups/x.sql.gz started and hasn't finished." > "$STACK/RESTORING"
+echo "<missing>" > "$FAKE/db"
+if ctl restore "backups/$dump" --yes; then pass; else fail "a restore after one that left no database works"; show_output; fi
+assert_ok "...without a safety dump, saying why" grep -q "No safety backup" "$OUT"
+assert_eq "data+$R1" "$(db)" "...with the data back"
 
 section "RESTORING: a rollback killed halfway"
 image 0.0.3-3333333 "$R3" never-ready
@@ -576,6 +627,12 @@ image 0.0.2-2222222 "$R2"
 image 0.0.3-3333333 "$R3"
 ctl deploy beacon-staging:0.0.1-1111111 && ctl deploy beacon-staging:0.0.2-2222222 || { fail "set-up deploys"; show_output; }
 assert_eq beacon-staging_db "$(cat "$STACK/db-volume" 2> /dev/null)" "a deploy records which volume the data lives in"
+touch "$FAKE/fail-query"  # PostgreSQL runs, but can't be asked anything
+assert_eq 1 "$(rc deploy beacon-staging:0.0.3-3333333)" "a deploy that can't ask PostgreSQL whether the database is empty exits 1"
+rm -f "$FAKE/fail-query"
+assert_ok "...without NEEDS_ATTENTION: that says nothing about the data" test ! -e "$STACK/NEEDS_ATTENTION"
+assert_eq "sha256:$R2" "$(running)" "...stopping nothing"
+assert_ok "...and records it" logged "0.0.3-3333333: failed (couldn't query PostgreSQL)"
 echo "" > "$FAKE/db"  # the data is gone
 before="$(dumps)"
 assert_eq 3 "$(rc deploy beacon-staging:0.0.3-3333333)" "a deploy onto an emptied database is refused"
@@ -593,6 +650,14 @@ echo "" > "$FAKE/db"  # someone removed the volume
 assert_eq 3 "$(rc deploy beacon-staging:0.0.3-3333333)" "...and onto a removed volume, recreated empty"
 assert_ok "...saying the volume was missing" grep -q "was missing" "$OUT"
 rm -f "$STACK/NEEDS_ATTENTION"
+rm -f "$STACK/db-volume"  # nothing says where the data lived any more
+assert_eq 3 "$(rc deploy beacon-staging:0.0.3-3333333)" "...and when db-volume is missing too: where the data lived is unknown"
+assert_ok "...saying so" grep -q "db-volume" "$STACK/NEEDS_ATTENTION"
+assert_ok "...and how to start over on purpose" grep -q "empty BEACON_IMAGE_TAG" "$STACK/NEEDS_ATTENTION"
+set_env BEACON_IMAGE_TAG ""
+assert_eq 0 "$(rc resolve)" "...which works: resolve"
+if ctl deploy beacon-staging:0.0.3-3333333; then pass; else fail "...then deploy on the empty database"; show_output; fi
+assert_eq beacon-staging_db "$(cat "$STACK/db-volume" 2> /dev/null)" "...which records the volume again"
 new_stack
 echo "" > "$FAKE/db"
 image 0.0.1-1111111 "$R1"
@@ -603,16 +668,56 @@ new_stack
 image 0.0.1-1111111 "$R1"
 image 0.0.2-2222222 "$R2"
 ctl deploy beacon-staging:0.0.1-1111111 || { fail "set-up deploy"; show_output; }
-rm -f "$STACK/db-volume"  # a stack from before the switch: no volume recorded
-echo "" > "$FAKE/db"       # the new volume starts empty
-if ctl deploy beacon-staging:0.0.2-2222222; then pass; else fail "the first deploy after a change of volume may start on an empty database"; show_output; fi
+# A stack from before the switch: PostgreSQL runs on beacon-staging_pgdata, and no db-volume.
+echo "com.docker.compose.project=beacon-staging com.docker.compose.volume=pgdata" > "$FAKE/volumes/beacon-staging_pgdata"
+echo beacon-staging_pgdata > "$FAKE/postgres"
+rm -f "$STACK/db-volume"
+if ctl deploy beacon-staging:0.0.2-2222222; then pass; else fail "the deploy that moves PostgreSQL to the new, empty volume goes ahead"; show_output; fi
 assert_ok "...and says why" grep -q "change of database volume" "$OUT"
 assert_eq beacon-staging_db "$(cat "$STACK/db-volume" 2> /dev/null)" "...and records the new volume"
 echo "" > "$FAKE/db"
 assert_eq 3 "$(rc deploy beacon-staging:0.0.1-1111111)" "after that, an emptied database is refused again"
 rm -f "$STACK/NEEDS_ATTENTION"
+echo beacon-staging_pgdata > "$FAKE/postgres"
 echo beacon-staging_pgdata > "$STACK/db-volume"  # recorded on the old volume
 if ctl deploy beacon-staging:0.0.1-1111111; then pass; else fail "a stack recorded on the old volume switches too"; show_output; fi
+echo beacon-staging_pgdata > "$STACK/db-volume"  # PostgreSQL was moved by hand (compose up), not by beaconctl
+echo "" > "$FAKE/db"
+if ctl deploy beacon-staging:0.0.2-2222222; then pass; else fail "so does one whose PostgreSQL was moved to the new volume by hand"; show_output; fi
+
+section "PostgreSQL on the volume compose.yaml names"
+# Renaming an external volume in compose.yaml doesn't change postgres's configuration hash, so
+# Compose before 2.32 (the fake, by default) keeps the container on the old volume, and 2.32 and
+# later (compose-checks-volumes) recreate it while Beacon still runs on it.
+new_stack
+image 0.0.1-1111111 "$R1"
+image 0.0.2-2222222 "$R2"
+image 0.0.3-3333333 "$R3"
+ctl deploy beacon-staging:0.0.1-1111111 || { fail "set-up deploy"; show_output; }
+before_switch() {  # PostgreSQL runs on beacon-staging_pgdata, which holds the data
+  echo "com.docker.compose.project=beacon-staging com.docker.compose.volume=pgdata" > "$FAKE/volumes/beacon-staging_pgdata"
+  echo beacon-staging_pgdata > "$FAKE/postgres"
+  echo beacon-staging_pgdata > "$STACK/db-volume"
+  rm -rf "$FAKE/volume-data"
+  : > "$FAKE/events"
+}
+before_switch
+if ctl deploy beacon-staging:0.0.2-2222222; then pass; else fail "with Compose before 2.32, a deploy still moves PostgreSQL to that volume"; show_output; fi
+assert_eq beacon-staging_db "$(cat "$FAKE/postgres")" "...which it then has mounted"
+assert_ok "...recreated once Beacon was stopped" grep -qx "postgres recreated on beacon-staging_db, beacon exited" "$FAKE/events"
+assert_eq "data+$R1" "$(cat "$FAKE/volume-data/beacon-staging_pgdata" 2> /dev/null)" "...leaving the data on the old volume"
+assert_eq "sha256:$R2" "$(running)" "...and the new version runs"
+assert_eq beacon-staging_db "$(cat "$STACK/db-volume")" "...on the volume it records"
+before_switch
+touch "$FAKE/compose-checks-volumes"
+if ctl deploy beacon-staging:0.0.3-3333333; then pass; else fail "with Compose 2.32 or later, a deploy moves it too"; show_output; fi
+assert_ok "...and Beacon is stopped before PostgreSQL is recreated" grep -qx "postgres recreated on beacon-staging_db, beacon exited" "$FAKE/events"
+assert_fails "...never while it runs" grep -q "beacon running" "$FAKE/events"
+before_switch
+assert_eq 0 "$(rc backup)" "a backup before the switch works"
+assert_eq beacon-staging_pgdata "$(cat "$FAKE/postgres")" "...without moving PostgreSQL"
+assert_eq "sha256:$R3" "$(running)" "...or stopping Beacon"
+rm -f "$FAKE/compose-checks-volumes"
 
 section "the database volume and compose down -v"
 new_stack

@@ -37,6 +37,14 @@ describe('apiErrorMessage', () => {
     expect(apiErrorMessage(http(429, 'rate_limited', 120)).detail).toBe('Try again in 2 minutes.');
   });
 
+  it('explains the group and post conflicts', () => {
+    expect(apiErrorMessage(http(409, 'group_archived')).title).toBe('This group is archived');
+    expect(apiErrorMessage(http(409, 'last_admin')).detail).toBe('Make someone else an admin first.');
+    expect(apiErrorMessage(http(409, 'company_group')).title).toBe('This can’t be changed in the company-wide group');
+    expect(apiErrorMessage(http(409, 'privacy_widening')).title).toBe('This group can’t be made less private');
+    expect(apiErrorMessage(http(409, 'pin_limit')).title).toBe('This group already has 3 pinned posts');
+  });
+
   it('falls back to the status', () => {
     expect(apiErrorMessage(http(502)).title).toBe("The server isn't available right now");
     expect(apiErrorMessage(http(418)).detail).toBe('The server answered with an error (HTTP 418). Try again.');
