@@ -113,7 +113,7 @@ describe('unsent posts when a session ends', () => {
       .catch(() => {});
   }
 
-  it('keeps them in this tab, and gives them back when the same person signs in again', async () => {
+  it('keeps them in this tab, for the same person signing in again', async () => {
     const queryClient = signedInWithUnsentPosts();
 
     await expireSession(queryClient);
@@ -138,7 +138,7 @@ describe('unsent posts when a session ends', () => {
     expect(sessionStorage.length).toBe(0);
   });
 
-  it('keeps nothing when the reader signs out, even if their session had already ended', async () => {
+  it('keeps nothing when the reader signs out, even after their session ended', async () => {
     const queryClient = signedInWithUnsentPosts();
 
     await queryClient
