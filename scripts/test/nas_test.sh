@@ -57,6 +57,11 @@ ctl() {
 }
 rc() { ctl "$@"; echo $?; }
 env_of() { sed -n "s/^$1=//p" "$STACK/.env" | tail -n 1; }
+# set_env <key> <value>: change a setting in .env, as a person would by hand.
+set_env() {
+  awk -v k="$1" -v v="$2" 'index($0, k "=") == 1 { print k "=" v; next } { print }' \
+    "$STACK/.env" > "$TMP/env.new" && cat "$TMP/env.new" > "$STACK/.env"
+}
 running() { if [ -f "$FAKE/beacon" ]; then awk '$1 == "running" { print $2 }' "$FAKE/beacon"; fi; }
 tag_id() { cat "$FAKE/tags/beacon-staging=$1" 2> /dev/null; }
 db() { cat "$FAKE/db"; }
@@ -284,6 +289,11 @@ assert_eq 2 "$(rc deploy beacon-staging:0.0.5-5555555)" "a deploy whose previous
 assert_ok "...with NEEDS_ATTENTION" grep -q "isn't healthy either" "$ATTENTION"
 assert_eq "data+$R1+$R2+$(rev 4444444)" "$(db)" "...after restoring the database"
 assert_eq "sha256:$(rev 4444444)" "$(running)" "...and the previous version is left running, to recover by itself"
+rm -f "$ATTENTION"
+echo "$STACK/.env" > "$FAKE/unreadable-after-start"  # .env can't be rewritten from here on
+assert_eq 2 "$(rc deploy beacon-staging:0.0.5-5555555)" "...also when .env can't be rewritten"
+chmod 600 "$STACK/.env"
+assert_ok "...and then NEEDS_ATTENTION says to fix .env" grep -q "set BEACON_IMAGE_TAG=0.0.4-4444444" "$ATTENTION"
 rm -f "$ATTENTION" "$FAKE/behaviour-$(rev 4444444)"
 dump="$(ls -1 "$STACK/backups" | grep -v pre-restore | tail -n 1)"
 touch "$FAKE/fail-restore"
@@ -331,10 +341,17 @@ assert_eq 1 "$(rc deploy beacon-staging:0.0.4-4444444)" "a failed deploy rolls b
 chmod u+w "$STACK"
 assert_eq "sha256:$R3" "$(running)" "...and the old version runs again"
 assert_eq "data+$R1+$R2+$R3" "$(db)" "...on the restored database"
-assert_ok "...and deploy.log says .env needs fixing" logged "rolled back to 0.0.3-3333333, but .env still names 0.0.4-4444444"
-assert_ok "...and so does the output" grep -q "set BEACON_IMAGE_TAG=0.0.3-3333333" "$OUT"
-assert_ok "...and that RESTORING couldn't be removed" grep -q "RESTORING couldn't be removed" "$OUT"
+assert_eq 0.0.3-3333333 "$(env_of BEACON_IMAGE_TAG)" "...which .env names (it was set before the restore)"
+assert_ok "...and says RESTORING couldn't be removed" grep -q "RESTORING couldn't be removed" "$OUT"
 rm -f "$STACK/RESTORING"
+
+image 0.0.5-5555555 "$(rev 5555555)" never-ready
+echo "$STACK/.env" > "$FAKE/unreadable-after-start"  # .env can't be rewritten (or read) from here on
+assert_eq 1 "$(rc deploy beacon-staging:0.0.5-5555555)" "a rollback that can't rewrite .env still starts the old version"
+chmod 600 "$STACK/.env"
+assert_eq "sha256:$R3" "$(running)" "...which runs"
+assert_ok "...and deploy.log says .env needs fixing" logged "rolled back to 0.0.3-3333333, but .env still names 0.0.5-5555555"
+assert_ok "...and so does the output" grep -q "set BEACON_IMAGE_TAG=0.0.3-3333333" "$OUT"
 
 section "beaconctl: .env with a key written twice"
 new_stack
@@ -452,6 +469,29 @@ if ctl restore "backups/$dump" --yes; then pass; else fail "loading the dump aga
 assert_ok "...and removes RESTORING" test ! -e "$STACK/RESTORING"
 assert_eq "data+$R1" "$(db)" "...with the data back"
 assert_eq "sha256:$R1" "$(running)" "...and Beacon running"
+
+section "RESTORING: a rollback killed halfway"
+image 0.0.3-3333333 "$R3" never-ready
+ctl deploy beacon-staging:0.0.2-2222222 || { fail "set-up deploy"; show_output; }
+touch "$FAKE/kill-during-load"
+ctl deploy beacon-staging:0.0.3-3333333  # killed while the rollback loads the dump
+assert_ok "a rollback killed halfway leaves RESTORING behind" test -f "$STACK/RESTORING"
+assert_eq 0.0.2-2222222 "$(env_of BEACON_IMAGE_TAG)" "...with .env naming the version the dump goes with"
+assert_ok "...which RESTORING says will start" grep -q "beacon-staging:0.0.2-2222222" "$STACK/RESTORING"
+dump="$(sed -n 's/^ *beaconctl restore \(backups\/[^ ]*\) --yes$/\1/p' "$STACK/RESTORING")"
+if ctl restore "$dump" --yes; then pass; else fail "loading that dump again works"; show_output; fi
+assert_eq "sha256:$R2" "$(running)" "...and starts that version"
+touch "$FAKE/fail-restore"
+echo "$STACK/.env" > "$FAKE/unreadable-after-start"
+assert_eq 2 "$(rc deploy beacon-staging:0.0.3-3333333)" "a rollback whose restore fails while .env can't be rewritten exits 2"
+rm -f "$FAKE/fail-restore"
+chmod 600 "$STACK/.env"
+assert_ok "...and NEEDS_ATTENTION says to fix .env first" grep -q "set BEACON_IMAGE_TAG=0.0.2-2222222" "$STACK/NEEDS_ATTENTION"
+set_env BEACON_IMAGE_TAG 0.0.2-2222222  # what it says to do; then the restore RESTORING names
+dump="$(sed -n 's/^ *beaconctl restore \(backups\/[^ ]*\) --yes$/\1/p' "$STACK/RESTORING")"
+if ctl restore "$dump" --yes; then pass; else fail "...after which that restore brings the database back"; show_output; fi
+assert_eq "sha256:$R2" "$(running)" "...with 0.0.2-2222222 running"
+assert_eq 0 "$(rc resolve)" "...and resolve lets deploys go on"
 
 section "RESTORING: no restore starts if the marker can't be written"
 image 0.0.3-3333333 "$R3" never-ready

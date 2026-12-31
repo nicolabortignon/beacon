@@ -16,6 +16,8 @@
 #   readonly-after-dump, readonly-after-start, readonly-after-restore
 #                       hold a directory to make read-only at that moment (a full disk)
 #   truncate-after-dump holds a file to empty right after the next pg_dump
+#   unreadable-after-start
+#                       holds a file to make unreadable once beacon starts (so .env can't be rewritten)
 #   kill-during-load    the next restore kills beaconctl (kill -9) halfway through the load
 #   dump-trailer        extra blank lines pg_dump writes after its end marker
 #   build-drains-memory the next build drops MemAvailable in $MEMINFO to this many kB
@@ -126,6 +128,7 @@ compose_up() {
       db="$(cat "$F/db")"
       case "$db" in *"+$rev"*) ;; *) echo "$db+$rev" > "$F/db" ;; esac
       make_readonly readonly-after-start
+      if [ -f "$F/unreadable-after-start" ]; then chmod 000 "$(cat "$F/unreadable-after-start")"; rm -f "$F/unreadable-after-start"; fi
       ;;
     updater) : > "$F/updater-running" ;;
     *) unsupported "compose up $service" ;;
