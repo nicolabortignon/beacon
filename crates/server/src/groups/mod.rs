@@ -617,7 +617,7 @@ async fn discover(auth: &AuthSession, query: &GroupListQuery) -> Result<GroupPag
          from groups g left join group_members vm on vm.group_id = g.id and vm.user_id = $1 \
          where vm.user_id is null and g.archived_at is null and g.privacy in ('open', 'closed') \
            and ($2::text is null or lower(g.name) like $3 or $2 <% lower(g.name)) \
-           and ($4::text is null or (lower(g.name), g.id) > ($4, $5)) \
+           and (lower(g.name), g.id) > (coalesce($4::text, ''), coalesce($5::uuid, '00000000-0000-0000-0000-000000000000')) \
          order by lower(g.name), g.id limit $6"
     ))
     .bind(auth.user.id)

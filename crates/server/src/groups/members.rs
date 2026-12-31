@@ -242,9 +242,9 @@ pub(crate) async fn list(
         select_members!(),
         "where m.group_id = $1 and u.status = 'active' \
            and ($2::text is null or u.search_text like $2) \
-           and ($3::int4 is null or \
-                (case m.role when 'admin' then 0 when 'moderator' then 1 else 2 end, \
-                 lower(u.display_name), u.id) > ($3, $4, $5)) \
+           and (case m.role when 'admin' then 0 when 'moderator' then 1 else 2 end, \
+                lower(u.display_name), u.id) \
+               > (coalesce($3::int4, -1), coalesce($4::text, ''), coalesce($5::uuid, '00000000-0000-0000-0000-000000000000')) \
          order by rank, sort_name, u.id limit $6"
     ))
     .bind(group.id)

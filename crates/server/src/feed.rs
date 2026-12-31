@@ -96,7 +96,7 @@ pub(crate) async fn home(
     let rows = sqlx::query_as::<_, PostRow>(concat!(
         select_posts!(),
         "where vm.user_id is not null and p.deleted_at is null \
-           and ($2::uuid is null or p.id < $2) \
+           and p.id < coalesce($2::uuid, 'ffffffff-ffff-ffff-ffff-ffffffffffff') \
          order by p.id desc limit $3"
     ))
     .bind(auth.user.id)
@@ -217,7 +217,7 @@ pub(crate) async fn group(
     let rows = sqlx::query_as::<_, PostRow>(concat!(
         select_posts!(),
         "where p.group_id = $2 and p.deleted_at is null and p.pinned_at is null \
-           and ($3::uuid is null or p.id < $3) \
+           and p.id < coalesce($3::uuid, 'ffffffff-ffff-ffff-ffff-ffffffffffff') \
          order by p.id desc limit $4"
     ))
     .bind(auth.user.id)
@@ -279,7 +279,7 @@ pub(crate) async fn hashtag(
         "join post_hashtags h on h.post_id = p.id and h.tag = $2 \
          where p.deleted_at is null and ",
         sql_can_read_posts!(),
-        " and ($3::uuid is null or p.id < $3) \
+        " and p.id < coalesce($3::uuid, 'ffffffff-ffff-ffff-ffff-ffffffffffff') \
          order by p.id desc limit $4"
     ))
     .bind(auth.user.id)
