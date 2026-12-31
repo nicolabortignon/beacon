@@ -2,12 +2,13 @@ import {style} from '@react-spectrum/s2/style' with {type: 'macro'};
 import type {ReactNode, RefObject} from 'react';
 import {PageHeading} from './PageHeading';
 
-const page = style({
+const page = style<{isNarrow?: boolean}>({
   display: 'flex',
   flexDirection: 'column',
   gap: 24,
   width: 'full',
-  maxWidth: 960,
+  // Feeds read best in a narrower column.
+  maxWidth: {default: 960, isNarrow: 720},
   padding: {default: 16, md: 32},
   boxSizing: 'border-box'
 });
@@ -32,6 +33,8 @@ interface PageLayoutProps {
   description?: ReactNode;
   /** Buttons beside the heading. */
   actions?: ReactNode;
+  /** A narrower column, for feeds. */
+  isNarrow?: boolean;
   children?: ReactNode;
 }
 
@@ -41,10 +44,11 @@ export function PageLayout({
   heading: headingText,
   description: text,
   actions,
+  isNarrow,
   children
 }: PageLayoutProps) {
   return (
-    <div className={page}>
+    <div className={page({isNarrow})}>
       <title>{`${title} · Beacon`}</title>
       <div className={header}>
         <div>

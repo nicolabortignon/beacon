@@ -5,7 +5,7 @@ import {type ApiErrorCode, type ApiProblem, CLIENT_HEADER} from '@beacon/core';
 export const API_BASE = '/api/v1';
 
 /** Methods that change state. Cookie-authenticated requests with these must name the client. */
-const UNSAFE_METHODS: ReadonlySet<string> = new Set(['POST', 'PUT', 'PATCH', 'DELETE']);
+export const UNSAFE_METHODS: ReadonlySet<string> = new Set(['POST', 'PUT', 'PATCH', 'DELETE']);
 
 export type HttpMethod = 'GET' | 'POST' | 'PUT' | 'PATCH' | 'DELETE';
 
@@ -15,6 +15,8 @@ export interface ApiRequestOptions {
   body?: unknown;
   /** Query parameters. Empty values (undefined, null or '') are left out. */
   query?: Record<string, string | number | null | undefined>;
+  /** Extra request headers, such as `Idempotency-Key`. */
+  headers?: Record<string, string>;
   signal?: AbortSignal;
 }
 
@@ -110,7 +112,7 @@ function buildUrl(path: string, query: ApiRequestOptions['query']): string {
  */
 export async function apiFetch<T>(path: string, options: ApiRequestOptions = {}): Promise<T> {
   const method = options.method ?? 'GET';
-  const headers = new Headers({Accept: 'application/json'});
+  const headers = new Headers({...options.headers, Accept: 'application/json'});
   if (UNSAFE_METHODS.has(method)) headers.set(CLIENT_HEADER, 'web');
   let body: string | undefined;
   if (options.body !== undefined) {
