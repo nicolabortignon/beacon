@@ -280,6 +280,16 @@ assert_eq "data+$R1+$R2+$R3" "$(db)" "...on the restored database"
 assert_ok "...and deploy.log says .env needs fixing" logged "rolled back to 0.0.3-3333333, but .env still names 0.0.4-4444444"
 assert_ok "...and so does the output" grep -q "set BEACON_IMAGE_TAG=0.0.3-3333333" "$OUT"
 
+section "configuration"
+assert_ok "deploy/.env.example leaves the password empty, so Compose's guard stops an unedited copy" \
+  grep -qx 'POSTGRES_PASSWORD=' "$ROOT/deploy/.env.example"
+for f in deploy/compose.yaml deploy/nas/compose.yaml; do
+  for setting in BEACON_PUBLIC_URL BEACON_TRUSTED_PROXIES; do
+    assert_ok "$f passes $setting on, empty by default" grep -qF "$setting: \${$setting:-}" "$ROOT/$f"
+  done
+done
+assert_ok "deploy/.env.example documents BEACON_TRUSTED_PROXIES" grep -qx 'BEACON_TRUSTED_PROXIES=' "$ROOT/deploy/.env.example"
+
 # ---------------------------------------------------------------- deploy-nas.sh
 
 # The "NAS" is a directory here: the fake ssh runs the remote commands locally, and the fake

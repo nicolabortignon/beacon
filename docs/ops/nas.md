@@ -89,11 +89,11 @@ scripts/deploy-nas.sh --allow-dirty  # deploy uncommitted work (tag ends in -dir
 To run `beaconctl` from the Mac, add this helper to your shell:
 
 ```sh
-beaconctl() { (. ~/.config/beacon/nas.env && ssh -i "$NAS_KEY" -o LogLevel=ERROR "$NAS_USER@$NAS_HOST" \
-  "DOCKER='$NAS_DOCKER' /volume1/docker/beacon-staging/beaconctl $*"); }
+beaconctl() { (. ~/.config/beacon/nas.env && ssh -i "$NAS_KEY" -p "${NAS_PORT:-22}" -o BatchMode=yes -o LogLevel=ERROR \
+  "$NAS_USER@$NAS_HOST" "DOCKER='$NAS_DOCKER' ${NAS_STACK_DIR:-/volume1/docker/beacon-staging}/beaconctl $*"); }
 ```
 
-(`LogLevel=ERROR` hides the warning that the NAS's SSH server lacks post-quantum key exchange.) On the NAS itself, run `cd /volume1/docker/beacon-staging` and then `./beaconctl …`.
+(`BatchMode=yes` makes it fail at once instead of asking for a password when the key doesn't work. `LogLevel=ERROR` hides the warning that the NAS's SSH server lacks post-quantum key exchange.) On the NAS itself, run `cd /volume1/docker/beacon-staging` and then `./beaconctl …`.
 
 | Command | What it does |
 |---|---|
@@ -115,7 +115,8 @@ beaconctl() { (. ~/.config/beacon/nas.env && ssh -i "$NAS_KEY" -o LogLevel=ERROR
 - If `main`'s commit is already running (because you pushed it from the Mac) or already built, it skips the build.
 - **Frugal builds.** The NAS's memory is shared with many other services, so a build never starts while the NAS has less than 2 GiB available: the build container's 1.5 GiB cap plus 512 MiB for everything else. It waits for a later poll and logs once that it's waiting. (The NAS usually has 1.9–2.6 GiB available, so some polls wait.) While a build runs, a watchdog checks every 5 s: if the NAS drops below 512 MiB available (its other services grew), it stops the build container, logs why, and tries again 10 minutes later. That doesn't count as a failure, and the layers already built are kept. When it starts, the updater logs whether Docker's swap accounting works: without it (`docker info` says "No swap limit support"), the cap doesn't cover swap. Builds run in their own BuildKit container (`beacon-staging-builder`), capped at 1.5 GiB without swap and with a low CPU weight (`cpu-shares` 256 against Docker's default 1024, so other services win when they compete for the CPU), one build step at a time, with 2 cargo jobs and no LTO. If a build hits the cap, that build fails ("cannot allocate memory" in its log) and nothing else on the NAS is affected. No build starts with less than 5 GB free on the volume (it waits and logs that once). The builder's cache is trimmed to 10 GB after every build, failed ones included, and other apps' build caches are never touched.
 - While `NEEDS_ATTENTION` exists, it neither builds nor deploys (see [When Beacon needs a person](#when-beacon-needs-a-person)).
-- A commit whose build or deploy failed is written to `updater/failed` and isn't retried until `main` moves again. To retry it, delete that file: `rm updater/failed`. To redeploy `main` from scratch, delete `updater/last-main`.
+- A commit whose build or deploy failed is written to `updater/failed` and isn't retried until `main` moves again. To retry it, delete that file: `rm updater/failed`.
+- Deleting `updater/last-main` makes the updater handle `main`'s current commit again: after a manual rollback or a push from the Mac, that deploys `main` (building it first if its image is gone). If that commit is already running, it only records it: nothing is rebuilt or redeployed.
 - Each build's log goes to `updater/build-<sha7>.log` (the newest 5 are kept).
 - The updater only builds and deploys images. Changes to `compose.yaml`, `beaconctl` or the updater itself arrive with the next `scripts/deploy-nas.sh`; until then the updater logs a note that they differ.
 - To pause it: `beaconctl compose --profile updater stop updater` (it comes back after a NAS reboot). A stop waits up to 10 minutes for a deploy in progress to finish. To turn it off until you start it again: `beaconctl compose --profile updater rm --stop --force updater`.
@@ -180,9 +181,10 @@ gunzip -c backups/<file>.sql.gz | ./beaconctl compose exec -T postgres \
 | `UPDATER_WATCHDOG_MB` | `512` | A running build is stopped (and retried later) when MemAvailable drops below this |
 | `UPDATER_MIN_FREE_GB` | `5` | Free disk (GB) on the stack's volume a build needs before it starts |
 | `BEACON_LOG` | `info` | Server log filter |
-| `BEACON_PUBLIC_URL` | empty | The address people use, if it isn't `http://<nas>:<port>` (e.g. behind a proxy). Requests from that origin pass the server's origin check. |
+| `BEACON_PUBLIC_URL` | empty | The address people use, if it isn't `http://<nas>:<port>` (e.g. behind a proxy). Requests from that origin pass the server's origin check. Read from 0.0.2 on. |
+| `BEACON_TRUSTED_PROXIES` | empty | Reverse proxies whose `X-Forwarded-For` and `X-Forwarded-Proto` headers the server believes: a comma-separated list of IPs or CIDRs. Empty ignores those headers. Leave it empty when people reach the NAS port directly (Docker's port publishing shows their real addresses); set it to the proxy's address or network when Beacon sits behind Caddy or another reverse proxy. Read from 0.0.2 on. |
 
-After changing updater settings, run `beaconctl compose --profile updater up -d updater`. A new `UPDATER_BUILD_MEMORY` recreates the build container and keeps its cache. If NAS builds keep hitting the memory cap, raise `UPDATER_BUILD_MEMORY` (the memory builds wait for follows it), or deploy from the Mac. `scripts/deploy-nas.sh` reads `NAS_PORT` (default 22), `NAS_STACK_DIR` and `NAS_PLATFORM` (default `linux/amd64`) from `nas.env` when they're set.
+`BEACON_PUBLIC_URL` and `BEACON_TRUSTED_PROXIES` are read by Beacon 0.0.2 and later; 0.0.1 ignores them. After changing them, run `beaconctl compose up -d beacon` to recreate the container with the new values. After changing updater settings, run `beaconctl compose --profile updater up -d updater`. A new `UPDATER_BUILD_MEMORY` recreates the build container and keeps its cache. If NAS builds keep hitting the memory cap, raise `UPDATER_BUILD_MEMORY` (the memory builds wait for follows it), or deploy from the Mac. `scripts/deploy-nas.sh` reads `NAS_PORT` (default 22), `NAS_STACK_DIR` and `NAS_PLATFORM` (default `linux/amd64`) from `nas.env` when they're set.
 
 ## Build times
 

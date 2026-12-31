@@ -14,6 +14,9 @@
 #   BEACON_IMAGE_TAG     running image tag, BEACON_PREVIOUS_TAG the one before (set by beaconctl)
 #   REPO_SSH_URL         repository the updater watches (git@github.com:<owner>/<repo>.git)
 #   BEACON_PUBLIC_URL    optional: the address people use when it isn't http://<nas>:<port>
+#   BEACON_TRUSTED_PROXIES
+#                        optional: reverse proxies whose X-Forwarded-For/-Proto headers count
+#                        (both read by Beacon 0.0.2 and later; see docs/ops/nas.md)
 #
 # Images: beacon-staging:<version>-<sha7>, plus beacon-staging:current and :previous.
 
@@ -64,6 +67,7 @@ services:
       BEACON_DATABASE_URL: postgres://beacon:${POSTGRES_PASSWORD:?missing in .env}@postgres:5432/beacon
       BEACON_LOG: ${BEACON_LOG:-info}
       BEACON_PUBLIC_URL: ${BEACON_PUBLIC_URL:-}
+      BEACON_TRUSTED_PROXIES: ${BEACON_TRUSTED_PROXIES:-}
     ports:
       - "${BEACON_HOST_PORT:?missing in .env}:8080"
     read_only: true
