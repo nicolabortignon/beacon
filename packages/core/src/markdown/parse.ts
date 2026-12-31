@@ -317,7 +317,9 @@ function finishInline(nodes: RawInline[], hashtags: boolean): Inline[] {
   for (const node of nodes) {
     switch (node.type) {
       case 'text':
-        if (hashtags) out.push(...splitHashtags(node.text, new Set(node.literal)));
+        // A loop rather than push(...pieces), which puts every piece on the stack: a long text can
+        // hold thousands.
+        if (hashtags) for (const piece of splitHashtags(node.text, new Set(node.literal))) out.push(piece);
         else out.push({ type: 'text', text: node.text });
         break;
       case 'strong':

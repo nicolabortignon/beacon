@@ -9,8 +9,24 @@ export const MAX_HASHTAG_LENGTH = 50;
 // length checked afterwards: a run longer than the limit is not a hashtag at all, rather than a
 // truncated one.
 const HASHTAG_BODY = /\p{L}[\p{L}\p{M}\p{Nd}_\u200c\u200d]*/uy;
-const TRAILING_JOINERS = /[\u200c\u200d]+$/;
-const WHOLE_HASHTAG_BODY = /^\p{L}(?:[\p{L}\p{M}\p{Nd}_\u200c\u200d]*[\p{L}\p{M}\p{Nd}_])?$/u;
+
+/**
+ * `body` without the zero-width joiners and non-joiners at its end. A loop rather than a regular
+ * expression: `/[\u200c\u200d]+$/` is retried from every position of a long run of joiners inside
+ * the body, which takes quadratic time.
+ */
+function withoutTrailingJoiners(body: string): string {
+  let end = body.length;
+  while (end > 0 && (body.charCodeAt(end - 1) === 0x200c || body.charCodeAt(end - 1) === 0x200d)) end--;
+  return body.slice(0, end);
+}
+
+/** The hashtag body that starts at `index`, without trailing joiners, or an empty string. */
+function hashtagBodyAt(text: string, index: number): string {
+  HASHTAG_BODY.lastIndex = index;
+  const match = HASHTAG_BODY.exec(text);
+  return match === null ? '' : withoutTrailingJoiners(match[0]);
+}
 
 /** NFC, then lowercase (Unicode's default, locale-independent mapping). */
 function normaliseTag(body: string): string {
@@ -24,7 +40,7 @@ function normaliseTag(body: string): string {
  */
 export function normaliseHashtag(input: string): string | null {
   const body = input.startsWith('#') ? input.slice(1) : input;
-  if (!WHOLE_HASHTAG_BODY.test(body) || codePointLength(body) > MAX_HASHTAG_LENGTH) return null;
+  if (body === '' || hashtagBodyAt(body, 0) !== body || codePointLength(body) > MAX_HASHTAG_LENGTH) return null;
   return normaliseTag(body);
 }
 
@@ -46,10 +62,8 @@ export function splitHashtags(text: string, literal: ReadonlySet<number>): TextP
     if (literal.has(hash)) continue;
     // Every boundary character is in the BMP, so one UTF-16 unit is enough to check.
     if (hash > 0 && !isTokenBoundary(text.charAt(hash - 1))) continue;
-    HASHTAG_BODY.lastIndex = hash + 1;
-    const match = HASHTAG_BODY.exec(text);
-    if (match === null) continue;
-    const body = match[0].replace(TRAILING_JOINERS, '');
+    const body = hashtagBodyAt(text, hash + 1);
+    if (body === '') continue;
     from = hash + 1 + body.length;
     if (codePointLength(body) > MAX_HASHTAG_LENGTH) continue;
     if (hash > pending) pieces.push({ type: 'text', text: text.slice(pending, hash) });

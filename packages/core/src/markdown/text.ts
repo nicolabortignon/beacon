@@ -3,9 +3,8 @@
 
 // Unicode White_Space, which is what Rust's char::is_whitespace uses. JavaScript's \s and trim()
 // differ: they include U+FEFF and leave out U+0085.
+// Every White_Space character is a single UTF-16 unit.
 const WHITE_SPACE = /[\t\n\v\f\r \u0085\u00a0\u1680\u2000-\u200a\u2028\u2029\u202f\u205f\u3000]/;
-const LEADING_WHITE_SPACE = /^[\t\n\v\f\r \u0085\u00a0\u1680\u2000-\u200a\u2028\u2029\u202f\u205f\u3000]+/;
-const TRAILING_WHITE_SPACE = /[\t\n\v\f\r \u0085\u00a0\u1680\u2000-\u200a\u2028\u2029\u202f\u205f\u3000]+$/;
 
 /**
  * Characters after which a hashtag may start, besides whitespace: opening brackets and quotes, and
@@ -18,8 +17,17 @@ export function isWhiteSpace(char: string): boolean {
   return WHITE_SPACE.test(char);
 }
 
+/**
+ * Removes White_Space from both ends. Loops rather than regular expressions: a pattern such as
+ * `/\s+$/` is retried from every position of a long run of spaces inside the text, which takes
+ * quadratic time.
+ */
 export function trimWhiteSpace(text: string): string {
-  return text.replace(LEADING_WHITE_SPACE, '').replace(TRAILING_WHITE_SPACE, '');
+  let start = 0;
+  let end = text.length;
+  while (start < end && isWhiteSpace(text.charAt(start))) start++;
+  while (end > start && isWhiteSpace(text.charAt(end - 1))) end--;
+  return text.slice(start, end);
 }
 
 /** Whether a hashtag (or, in a composer, a mention) may start after `char`. */
