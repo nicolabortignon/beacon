@@ -40,8 +40,8 @@ describe('apiErrorMessage', () => {
   it('explains the group and post conflicts', () => {
     expect(apiErrorMessage(http(409, 'group_archived')).title).toBe('This group is archived');
     expect(apiErrorMessage(http(409, 'last_admin')).detail).toBe('Make someone else an admin first.');
-    expect(apiErrorMessage(http(409, 'company_group')).title).toBe("This can't be changed in the company-wide group");
-    expect(apiErrorMessage(http(409, 'privacy_widening')).title).toBe("This group can't be made less private");
+    expect(apiErrorMessage(http(409, 'company_group')).title).toBe('This can’t be changed in the company-wide group');
+    expect(apiErrorMessage(http(409, 'privacy_widening')).title).toBe('This group can’t be made less private');
     expect(apiErrorMessage(http(409, 'pin_limit')).title).toBe('This group already has 3 pinned posts');
   });
 

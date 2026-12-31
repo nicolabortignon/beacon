@@ -84,12 +84,12 @@ function httpErrorMessage(error: Extract<ApiError, { kind: 'http' }>): ErrorMess
       return { title: 'A group needs at least one admin', detail: 'Make someone else an admin first.' };
     case 'company_group':
       return {
-        title: "This can't be changed in the company-wide group",
+        title: 'This can’t be changed in the company-wide group',
         detail: 'Everyone in your organisation belongs to it, and its roles follow their organisation roles.',
       };
     case 'privacy_widening':
       return {
-        title: "This group can't be made less private",
+        title: 'This group can’t be made less private',
         detail: 'It already has posts, and they were written for a smaller audience.',
       };
     case 'pin_limit':

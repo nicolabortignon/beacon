@@ -304,7 +304,8 @@ export default function ComposeScreen() {
         ) : null}
       </View>
       {shownSuggestions !== null ? (
-        <View accessibilityLabel="Suggestions" style={[column, { borderTopWidth: theme.borderWidth[100], borderTopColor: colors.gray[200], backgroundColor: colors.backgroundLayer1 }]}>
+        // Not a grouping element for screen readers: the count is announced, and each row says what it does.
+        <View style={[column, { borderTopWidth: theme.borderWidth[100], borderTopColor: colors.gray[200], backgroundColor: colors.backgroundLayer1 }]}>
           {shownSuggestions.kind === 'people'
             ? shownSuggestions.items.map((person) => (
                 <ListItem

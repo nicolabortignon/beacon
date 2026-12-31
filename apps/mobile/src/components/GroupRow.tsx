@@ -24,7 +24,7 @@ export function GroupRow({ group, now }: { group: GroupSummary; now: number }) {
           </View>
         ) : undefined
       }
-      accessibilityLabel={[group.name, role !== null ? `you're ${role === 'Admin' ? 'an admin' : 'a moderator'}` : null, meta].filter((part) => part !== null).join(', ')}
+      accessibilityLabel={[group.name, role !== null ? `you’re ${role === 'Admin' ? 'an admin' : 'a moderator'}` : null, meta].filter((part) => part !== null).join(', ')}
       accessibilityHint="Opens the group"
       onPress={() => router.push({ pathname: '/groups/[id]', params: { id: group.id } })}
     />
