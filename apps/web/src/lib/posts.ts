@@ -165,12 +165,15 @@ export function isNewer(id: string, than: string): boolean {
 
 /**
  * Whether `latest` (the newest page, just fetched) has posts that the feed's first page doesn't
- * show and that are newer than its oldest post. Posts that were deleted, or that only moved onto
- * the newest page because others were deleted, don't count.
+ * show (pinned or not) and that are newer than its oldest post. Posts that were deleted, or that
+ * only moved onto the newest page because others were deleted, don't count.
  */
-export function hasUnseenPosts(firstPage: readonly Post[], latest: readonly Post[]): boolean {
-  const shown = new Set(firstPage.map(post => post.id));
-  const oldest = firstPage.at(-1)?.id;
+export function hasUnseenPosts(
+  firstPage: Pick<FeedPageData, 'items' | 'pinned'>,
+  latest: readonly Post[]
+): boolean {
+  const shown = new Set([...(firstPage.pinned ?? []), ...firstPage.items].map(post => post.id));
+  const oldest = firstPage.items.at(-1)?.id;
   return latest.some(
     post => !shown.has(post.id) && (oldest === undefined || isNewer(post.id, oldest))
   );
@@ -187,6 +190,26 @@ function updateFeeds(
   }
 }
 
+/**
+ * The same for the background checks' copies of each feed's newest page (`latestPostsQuery`),
+ * which the "New posts" button compares with the feed: they must agree on what the reader did.
+ */
+function updateLatest(
+  queryClient: QueryClient,
+  update: (page: FeedPageData, key: QueryKey) => FeedPageData
+) {
+  for (const [key, page] of queryClient.getQueriesData<FeedPageData>({
+    queryKey: ['feed-latest']
+  })) {
+    if (page) queryClient.setQueryData<FeedPageData>(key, update(page, key));
+  }
+}
+
+/** `page` with `change` applied to its posts, pinned or not. */
+function mapPosts(page: FeedPageData, change: (posts: Post[]) => Post[]): FeedPageData {
+  return {...page, items: change(page.items), ...(page.pinned ? {pinned: change(page.pinned)} : {})};
+}
+
 function mapPages(data: FeedData, map: (page: FeedPageData, index: number) => FeedPageData) {
   return {...data, pages: data.pages.map(map)};
 }
@@ -200,13 +223,10 @@ export function storePost(queryClient: QueryClient, post: Post): void {
   queryClient.setQueryData(postKeys.detail(post.id), post);
   const replace = (posts: Post[]) => posts.map(cached => (cached.id === post.id ? post : cached));
   updateFeeds(queryClient, (data, key) => {
-    const updated = mapPages(data, page => ({
-      ...page,
-      items: replace(page.items),
-      ...(page.pinned ? {pinned: replace(page.pinned)} : {})
-    }));
+    const updated = mapPages(data, page => mapPosts(page, replace));
     return isGroupFeedOf(key, post.group.id) ? movePinned(updated, post) : updated;
   });
+  updateLatest(queryClient, page => mapPosts(page, replace));
 }
 
 /**
@@ -248,13 +268,9 @@ function movePinned(data: FeedData, post: Post): FeedData {
 
 /** Takes a deleted post out of every cached feed. */
 export function forgetPost(queryClient: QueryClient, postId: string): void {
-  updateFeeds(queryClient, data =>
-    mapPages(data, page => ({
-      ...page,
-      items: page.items.filter(item => item.id !== postId),
-      ...(page.pinned ? {pinned: page.pinned.filter(pinned => pinned.id !== postId)} : {})
-    }))
-  );
+  const without = (posts: Post[]) => posts.filter(post => post.id !== postId);
+  updateFeeds(queryClient, data => mapPages(data, page => mapPosts(page, without)));
+  updateLatest(queryClient, page => mapPosts(page, without));
   queryClient.removeQueries({queryKey: postKeys.detail(postId), exact: true});
 }
 

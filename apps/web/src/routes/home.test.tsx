@@ -231,6 +231,8 @@ describe('home feed', () => {
     await waitFor(() =>
       expect(document.activeElement?.getAttribute('data-post-id')).toBe(postId(1))
     );
+    // The background check still has the deleted post; it isn't a new one.
+    expect(screen.queryByRole('button', {name: 'New posts'})).toBeNull();
   });
 
   it('shows a post’s group and links to it', async () => {

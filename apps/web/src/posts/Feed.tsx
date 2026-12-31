@@ -297,7 +297,7 @@ function NewPostsButton({
     initialData: firstPage,
     initialDataUpdatedAt: updatedAt
   });
-  const hasNewPosts = hasUnseenPosts(firstPage.items, latest.data.items);
+  const hasNewPosts = hasUnseenPosts(firstPage, latest.data.items);
   return (
     <>
       <div role="status" className={visuallyHidden}>

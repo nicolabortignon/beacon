@@ -24,22 +24,30 @@ const ids = (posts: readonly Post[] | undefined) => (posts ?? []).map(post => po
 
 describe('hasUnseenPosts', () => {
   const shown = postsFixture(3, 10); // 10, 9, 8
+  const page = (items: Post[], pinned?: Post[]) => ({items, pinned});
 
   it('is false when the newest page matches what the feed shows', () => {
-    expect(hasUnseenPosts(shown, postsFixture(3, 10))).toBe(false);
+    expect(hasUnseenPosts(page(shown), postsFixture(3, 10))).toBe(false);
   });
 
   it('is true for a post newer than the feed shows', () => {
-    expect(hasUnseenPosts(shown, postsFixture(3, 11))).toBe(true);
+    expect(hasUnseenPosts(page(shown), postsFixture(3, 11))).toBe(true);
   });
 
   it('notices posts that arrived below one the reader just wrote', () => {
     const mine = postFixture(12);
-    expect(hasUnseenPosts([mine, ...shown], [mine, postFixture(11), ...shown])).toBe(true);
+    expect(hasUnseenPosts(page([mine, ...shown]), [mine, postFixture(11), ...shown])).toBe(true);
   });
 
   it('ignores older posts that move up because newer ones were deleted', () => {
-    expect(hasUnseenPosts(shown, [postFixture(10), postFixture(8), postFixture(7)])).toBe(false);
+    expect(
+      hasUnseenPosts(page(shown), [postFixture(10), postFixture(8), postFixture(7)])
+    ).toBe(false);
+  });
+
+  it('counts pinned posts as shown', () => {
+    const [ten, nine, eight] = shown;
+    expect(hasUnseenPosts(page([ten!, eight!], [nine!]), shown)).toBe(false);
   });
 });
 

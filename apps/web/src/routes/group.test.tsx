@@ -94,6 +94,28 @@ describe('group page', () => {
     expect(screen.queryByRole('textbox', {name: 'Write a post'})).toBeNull();
   });
 
+  it('pins a post without offering it as a new one', async () => {
+    const posts = postsFixture(3, 3, {viewer: {canPin: true}});
+    const {user} = renderGroup(design, {
+      'GET /api/v1/groups/:id/posts': () => json({pinned: [], items: posts, nextCursor: null}),
+      'POST /api/v1/posts/:id/pin': ({params}) =>
+        json({...posts.find(post => post.id === params.id), pinned: true})
+    });
+    const feed = await screen.findByRole('feed', {name: 'Posts in Design'});
+
+    await user.click(within(within(feed).getAllByRole('article')[1]!).getByRole('button', {
+      name: /Actions/
+    }));
+    await user.click(await screen.findByRole('menuitem', {name: 'Pin'}));
+
+    await waitFor(() =>
+      expect(within(feed).getAllByRole('article')[0]?.getAttribute('data-post-id')).toBe(
+        posts[1]!.id
+      )
+    );
+    expect(screen.queryByRole('button', {name: 'New posts'})).toBeNull();
+  });
+
   it('explains a group that doesn’t exist or is secret', async () => {
     renderApp(`/groups/${design.id}`, {
       routes: {'GET /api/v1/groups/:id': () => problem(404, 'not_found')}
