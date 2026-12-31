@@ -1,0 +1,20 @@
+[package]
+name = "beacon-content"
+description = "Beacon Markdown: extracts mentions, hashtags and plain text from post bodies."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+publish.workspace = true
+
+[dependencies]
+pulldown-cmark.workspace = true
+regex.workspace = true
+unicode-normalization.workspace = true
+uuid.workspace = true
+
+[dev-dependencies]
+serde.workspace = true
+serde_json.workspace = true
+
+[lints]
+workspace = true

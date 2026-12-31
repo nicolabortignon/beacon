@@ -158,7 +158,13 @@ export type ApiErrorCode =
   | 'forbidden'
   | 'not_found'
   | 'rate_limited'
-  | 'validation_failed';
+  | 'validation_failed'
+  // v0.0.3: groups and posts
+  | 'group_archived'
+  | 'last_admin'
+  | 'company_group'
+  | 'privacy_widening'
+  | 'pin_limit';
 
 /** RFC 9457 problem details with Beacon's `code` extension. */
 export interface ApiProblem {

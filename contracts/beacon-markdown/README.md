@@ -1,0 +1,184 @@
+# Beacon Markdown conformance fixtures
+
+`fixtures.json` is the shared contract for the two Beacon Markdown implementations:
+
+- **TypeScript:** `parseBeaconMarkdown` and `extractBeaconMarkdown` in `@beacon/core` (`packages/core/src/markdown/`), used by the web and mobile apps to render posts.
+- **Rust:** `beacon_content::extract` (`crates/content`), used by the server to store mentions and hashtags.
+
+The rules below are copied from the v0.0.3 plan (`docs/plans/2026-12-31-v0.0.3-groups-posts.md`), followed by the details the plan leaves open and how they were settled. The fixtures were written by hand from these rules, never by recording what an implementation produced. When a parser disagrees with a fixture, check the rules first.
+
+## Fixture format
+
+An array of `{name, input, ast, mentions, hashtags, plainText, tooDeep?}`:
+
+| Field | Meaning |
+|---|---|
+| `name` | Unique, readable description |
+| `input` | Beacon Markdown source |
+| `ast` | What `parseBeaconMarkdown(input)` returns |
+| `mentions` | Unique user IDs, lowercase, in order of first appearance |
+| `hashtags` | Unique normalised tags, in order of first appearance |
+| `plainText` | What a reader sees |
+| `tooDeep` | Present, and `true`, only when blocks nest too deep (see Nesting). Absent means `false` |
+
+**Who must match what**
+- **TypeScript** matches every output exactly.
+- **Rust** matches `mentions`, `hashtags` and `tooDeep` exactly. It compares `plainText` after collapsing every run of whitespace to one space (on both sides), so the two CommonMark engines don't fight over where newlines fall around HTML blocks and similar constructs. For a post that's too deep only `tooDeep` is compared: the server rejects it.
+
+## Rules
+
+CommonMark 0.31, with these changes.
+
+**Turned off**
+- Raw HTML: shown as literal text.
+- Images: `![alt](url)` becomes a link labelled with its alt text. Nothing loads remote images.
+- Tables and footnotes.
+- Heading levels 4–6: they render as level 3.
+
+**Turned on**
+- Strikethrough: `~~text~~`.
+- Bare URLs that start with `http://` or `https://` become links. Schemeless domains and emails don't.
+- A single newline inside a paragraph is a line break, as in chat.
+
+**Links.** Only `http:`, `https:` and `mailto:` destinations become links. Any other link, `javascript:` included, renders as its text.
+
+**Mentions**
+- The syntax is `@[Display Name](user:<uuid>)`.
+- Any link whose destination is `user:` followed by a UUID is a mention, as long as its name is not empty.
+- One `@` immediately before the link belongs to the mention.
+- The UUID is matched case-insensitively and reported in lowercase.
+- What's shown is the name inside the brackets, as plain text.
+- Composers write mentions with `serializeMention(name, userId)`. It backslash-escapes every ASCII punctuation character in the name, so names round-trip exactly, whatever characters they hold. Escaping only `]` and `\` isn't enough: `A*B*C` would come back as `ABC`, and an unbalanced `[` would break the link.
+  - Names are single-line: line breaks become spaces, other control characters except tab are dropped, and the name is trimmed.
+  - For any name already in that form, parsing the result gives exactly one mention with that name and the lowercase UUID. `extractBeaconMarkdown` and the Rust `extract` agree on it.
+
+**Hashtags**
+- A hashtag is `#` followed by a letter (`\p{L}`), then letters, combining marks (`\p{M}`), digits (`\p{Nd}`), `_`, or zero-width non-joiners and joiners (U+200C, U+200D), which Persian and other scripts need inside words.
+  - It can't start with a joiner, and trailing joiners aren't part of it. `#می‌خواهم` is the tag `می‌خواهم`, ZWNJ included.
+  - It's 1–50 characters long after the `#`, joiners included; anything longer is not a hashtag.
+- It's recognised only at the start of a text node, or after whitespace, one of `( [ { " ' “ ‘ «`, or a direction mark (U+200E LRM, U+200F RLM, U+061C ALM).
+  - So `C#`, `page#top` and `https://x.test/#a` aren't hashtags.
+  - Hashtags never occur inside code, links or mentions.
+- The normalised form is Unicode NFC, then lowercase. Joiners stay in the tag.
+
+**AST.** `parseBeaconMarkdown(source)` returns `Block[]`. Adjacent text nodes are merged.
+
+```ts
+type Block =
+  | { type: 'paragraph'; children: Inline[] }
+  | { type: 'heading'; level: 1 | 2 | 3; children: Inline[] }
+  | { type: 'quote'; children: Block[] }
+  | { type: 'list'; ordered: boolean; start: number | null; items: Block[][] }
+  | { type: 'code'; lang: string | null; text: string }
+  | { type: 'divider' };
+type Inline =
+  | { type: 'text'; text: string }
+  | { type: 'strong' | 'em' | 'del'; children: Inline[] }
+  | { type: 'code'; text: string }
+  | { type: 'link'; href: string; children: Inline[] }
+  | { type: 'mention'; userId: string; name: string }
+  | { type: 'hashtag'; tag: string; text: string } // tag: normalised; text: as written, without '#'
+  | { type: 'break' };
+```
+
+**Extraction.** Both languages produce the same four results:
+- `mentions`: unique user IDs, in order of first appearance.
+- `hashtags`: unique normalised tags, in order of first appearance.
+- `plainText`: what a reader sees.
+  - Mentions appear as `@Name`, hashtags as `#text`, links as their text, and code as it is.
+  - Blocks, list items and line breaks are separated by `\n`.
+  - The result is trimmed.
+  - TypeScript matches the fixtures exactly; Rust matches them once runs of whitespace are collapsed to one space.
+- `tooDeep` (`too_deep` in Rust): whether lists or quotes nest 20 levels deep. The server rejects such a post (see Nesting).
+
+## Details settled here
+
+The plan doesn't spell these out. The fixtures pin each one.
+
+**Text and whitespace**
+- "Whitespace" means characters with the Unicode `White_Space` property, in both languages. This applies to hashtag boundaries, trimming `plainText` and trimming mention names. (JavaScript's `trim()` and `\s` differ slightly: they include U+FEFF and leave out U+0085.)
+- Line endings are normalised first: `\r\n` and a lone `\r` become `\n`. NUL becomes U+FFFD, as CommonMark requires.
+
+**Escapes and character references**
+- A `#` or `@` written as a backslash escape (`\#`, `\@`) or a character reference (`&#35;`, `&num;`, `&#64;`) is literal. It never starts a hashtag and is never taken into a mention. This is how a writer keeps `#word` from becoming a hashtag; wrapping it in a code span also works.
+
+**Links**
+- A link's `href` is its destination as CommonMark renderers write it: percent-encoded, with an internationalised host in punycode (markdown-it's `normalizeLink`). Its scheme is lowercased first (`HTTPS:` becomes `https:`), so renderers can compare it exactly.
+- The text of an autolink or a bare URL is the URL exactly as written.
+- The scheme check is on the destination after backslash escapes and character references are decoded, so `javascript&colon;` is still `javascript:`. The scheme must match `^(https?|mailto):`, case-insensitively. Relative links, fragments (`#top`), protocol-relative links (`//host`) and every other scheme render as their text.
+- "Renders as its text" means the link markup disappears and its content stays in place, formatting included. That content is ordinary text again: it merges with the text around it and can hold hashtags.
+- Email autolinks (`<ana@example.com>`) are CommonMark syntax and link to `mailto:`. Bare emails stay text.
+- A link with no text stays a link with no children. It adds nothing to `plainText`.
+
+**Bare URLs** follow markdown-it's linkify rule (linkify-it, `http:` and `https:` only, no fuzzy links, emails or IP addresses):
+- The scheme needs a boundary before it: `xhttps://…` is not a URL.
+- The URL ends at whitespace, at `<` or `>`, at unbalanced brackets, and before trailing punctuation such as `.`, `,`, `!` or `?`. Balanced `()`, `[]` and `{}` stay inside it.
+- Trailing `*` characters are left out.
+- A URL is matched before emphasis, so `_` and `*` inside it are part of it.
+
+**Images**
+- An image with an allowed source becomes a link whose only child is its alt text, as plain text (formatting removed). An empty alt text gives a link with no children.
+- An image inside a link or a mention name is just its alt text, so links never nest.
+- An image with a disallowed source renders as its alt text, which is ordinary text again.
+
+**Mentions**
+- The destination must be exactly `user:` followed by a UUID in the 8-4-4-4-12 hexadecimal form. Nothing may follow it, and braces or a missing hyphen are not allowed. The scheme `user:` is case-insensitive too, like every URL scheme.
+- The name is the link text as plain text: formatting is removed, code spans keep their text, line breaks become spaces, and the result is trimmed. If it's empty, the link isn't a mention, and since `user:` isn't an allowed scheme it renders as its text.
+- The `@` that belongs to the mention is the last character of the text node right before the link, when that character is an unescaped `@`. `@@[Ana](…)` shows `@@Ana`, and `@**[Ana](…)**` keeps its `@`.
+- An autolink is a link like any other, so `<user:…>` is a mention named `user:…`. CommonMark lets an autolink sit in link text. Inside an allowed link or a mention it's plain text, since links never nest, but in the text of a link shown as text it keeps its meaning, as nothing nests once that link is gone: in `[a <user:…> b](javascript:x)` it's a mention.
+- `serializeMention` escapes all ASCII punctuation, not just the characters that matter today. CommonMark allows a backslash before any of them, and escaped they're plain text, so nothing in a name can become brackets, formatting, code, an autolink or a character reference. It also lowercases the UUID.
+- It drops control characters because none belong in a name and parsers don't keep them all: NUL becomes U+FFFD.
+- It throws a `TypeError` when the user ID isn't a UUID in the 8-4-4-4-12 form. User IDs come from the directory, so that's a bug in the caller, and the link would show as plain text rather than as a mention.
+- The round trip is tested over random names (ASCII punctuation, emoji and ZWJ sequences, Hebrew, Arabic and Persian, ZWJ and ZWNJ, combining marks, bidi marks, inner whitespace) in both languages, and the fixtures pin a few by hand. A fixture also shows why escaping matters: unescaped, `@[A*B*C](…)` is named `ABC`.
+
+**Hashtags**
+- The length limit counts Unicode code points as written, before normalisation.
+- A hashtag's boundary is checked in the merged text node. `x[#tag](/page)` renders as `x#tag`, which isn't a hashtag. A `#` right after a mention, link, code span or formatting starts a new text node, so `*x*#tag` contains a hashtag.
+- The joiners and the three direction marks are the only invisible format characters (`\p{Cf}`) with a role. Others, such as U+200B (zero-width space) or U+202B (right-to-left embedding), are neither tag characters nor boundaries.
+- Emoji aren't tag characters, so an emoji ends a hashtag, whether or not a ZWJ sequence follows. `#team👩‍💻` is the tag `team`.
+- Normalisation is NFC, then lowercase, using Unicode's default (locale-independent) case mapping.
+- In TypeScript, `String.prototype.normalize` is used only when it exists and works. Where it doesn't (some Hermes builds), the tag is only lowercased. The server's normalisation is the one that counts.
+
+**Blocks**
+- `code.text` is the block's content without its final newline. `lang` is the first word of a fence's info string, after backslash escapes and character references are decoded, or `null` when there isn't one.
+- `list.start` is the first item's number for ordered lists, including `1` and `0`. It's `null` for bullet lists.
+- An empty list item is an empty array of blocks.
+- In `plainText`, parts are joined with `\n` and empty parts are skipped. List markers, quote markers and dividers add nothing.
+
+**Nesting**
+- Strong, emphasis and strikethrough nest at most 64 levels deep. Formatting opened deeper adds no structure: its content joins the level above and merges with the text there, so a `#` at its start is no longer at the start of a text node. CommonMark sets no limit, and markdown-it has none for these. Both implementations apply this one, which keeps the tree, and every walk over it, shallow.
+- Blocks nest at most 20 levels deep, counting each block quote, each list and each list item. markdown-it's `commonmark` preset hides what's inside the deepest level, such as the content of a block quote nested 20 deep or of an item in a list nested 10 deep. After a list item there, it also drops the rest of the quote or post around the list.
+  - So a post whose lists or quotes nest 20 levels deep is too deep. Both implementations report `tooDeep`, even when nothing would be hidden, and the server rejects the post (`validation_failed` on `body`). Composers warn before sending. No real post nests that deep.
+  - Neither implementation imitates the cut-off for the other results. `extractBeaconMarkdown` describes what markdown-it shows, and the Rust extractor describes the post as written.
+
+## How the Rust extractor follows markdown-it
+
+pulldown-cmark can't turn raw HTML off, doesn't linkify, pairs tildes its own way and doesn't close a code fence followed by a tab, so `beacon-content` rewrites a post before its final parse:
+- **Tabs after a code fence** become spaces. pulldown-cmark 0.13 only skips spaces after a closing fence, so a tab would leave the code block open, while CommonMark and markdown-it allow tabs.
+- **HTML.** Every `<` that pulldown-cmark reads as HTML gets a U+0001 marker after it, so it's text. The extractor drops every U+0001 afterwards.
+- **Bare URLs.** They're matched with a port of linkify-it's validator and markdown-it's two linkify rules. Every ASCII punctuation character inside a URL becomes `%`, so emphasis, code spans and brackets can't claim it, as with markdown-it, which takes a URL before those rules run. The extractor puts the URL as written back in its place.
+  - A URL in an image description ends with the description, which markdown-it parses on its own.
+  - On a line that starts with three backticks, one URL backtick may stay. The line holds text only because a backtick follows the fence-like run. When every such backtick is in a URL, the first stays, or the line could open a code block.
+- **Tildes.** markdown-it only strikes through with `~~`. Single tildes are text: pulldown-cmark reads them as subscript, which the extractor shows as tildes again. A run of three inside a paragraph is a literal `~` and a `~~` for markdown-it, while pulldown-cmark only pairs runs of equal length. So when the run has whitespace on one side only, it gets a backslash before its first tilde. pulldown-cmark's rules are laxer, though: once escaped, a run that markdown-it lets only open can close too. So a few checks within the run's paragraph skip the escape when another tilde run could become a partner markdown-it wouldn't take. The checks are a heuristic: they leave some runs alone that would have been safe to escape, and rarely escape one they shouldn't (see Known differences).
+- **Rounds.** These rewrites change how the rest of a post parses, so it's parsed again until a round finds nothing new, for at most 32 rounds. HTML goes first, then URLs in text, then URLs in image descriptions, where markdown-it's inline rule also looks, and runs of three tildes last.
+
+## Known differences in the Rust extractor
+
+Both engines follow CommonMark, but pulldown-cmark and markdown-it differ on a few constructs that no fixture uses. Rust can disagree with TypeScript on these, in mentions, hashtags or plain text:
+- **Tildes.**
+  - Runs of four or more tildes, and runs of three with no whitespace beside them (`a~~~b`).
+  - Runs of three that the extractor leaves alone on purpose, because escaping them could let pulldown-cmark pair them with a partner markdown-it wouldn't take: `~~ ~~~#a~~` holds a hashtag only in TypeScript. Rarely, the checks escape a run they shouldn't.
+  - `~~` flanking. pulldown-cmark lets any `~~` open that isn't followed by whitespace, and close right after another tilde, where markdown-it follows CommonMark's flanking rules: `a~~.b~~` is struck through only in Rust.
+  - Single tildes, which pulldown-cmark pairs as subscript. The extractor shows them as tildes again, but emphasis can't pair across them.
+- **Brackets that a bare URL changes.** markdown-it decides which brackets form links before it looks for URLs, so a URL's characters still count there. A backslash at its end still escapes the next character, link syntax inside it still keeps the brackets around it from forming a link, and a backtick in it still pairs into a code span that can hide a bracket. The Rust extractor makes the URL plain text first, so those brackets can then form a link, or a mention: `[https://x.test/\](user:…)`, `[a https://x.test/[b](c) d](user:…)` and ``[http://x/`](user:…)` `` are mentions only in Rust.
+- **A bare URL before an autolink in a link's text.** markdown-it's core linkify rule skips the text of links, but the skip stops at an autolink nested in that text, so a bare URL before the autolink becomes a link. When the outer link renders as text, a hashtag in that URL is one only in Rust: `[http://t/(#c)<a@v>]()`.
+- **A link inside an image inside a link**, such as `[![[a](b)](c)](d)`. CommonMark keeps only the innermost link, as pulldown-cmark does. markdown-it doesn't look inside the image and keeps the outer link too, so with `user:…` as `d` it's a mention only in TypeScript.
+- **U+0085, U+2028 and U+2029.** pulldown-cmark counts them as whitespace when it pairs `*`, `_` and `~~`, and markdown-it doesn't, so emphasis beside them can pair differently: `a *\u2028b*` is emphasised only in TypeScript, and `*\u2028*#t` holds a hashtag only there. Both count them as whitespace for hashtags and trimming.
+- **Form feed and vertical tab**, which pulldown-cmark accepts as spaces in some block syntax: `#` followed by a form feed starts a heading only in Rust. The plan's post limits make the server reject C0 control characters other than tab and newline before it calls `extract`, so stored posts never hold them.
+- **Letters added in Unicode 17**, such as the Beria Erfe and Sidetic scripts. Hashtags follow each runtime's `\p{L}`. Node 26 knows Unicode 17 and the Rust `regex` crate (regex-syntax 0.8.12) Unicode 16, so such a tag is a hashtag only in TypeScript. Other JavaScript engines, such as Hermes, have their own Unicode version.
+- **Input that needs more rounds than the crate allows.** Examples are hundreds of HTML-block lines that each expose the next, or hundreds of URLs that contain backticks or brackets or end in `\`. Later URLs wait for a new round after such a URL, because making it plain text changes how the text after it parses.
+- **A URL backtick kept on a line that starts with three backticks** (see the bare URL rewrite above). It can pair with a backtick on a later line of the paragraph into a code span.
+- **Tabs after nested block markers.** The engines can expand them differently and so disagree on how deep blocks nest. Rarely, a post is too deep for only one of them: 41 of 60,000 random posts with tabs among 10 to 24 block markers, and none of 60,000 without tabs.
+- **U+0001**, which Rust drops from the text. Posts have no use for it.
+
+In random testing, 115 of 48,245 posts that mix every construct differed: none in mentions, 13 in hashtags and 114 in plain text, almost all through the tilde and bracket cases above. Posts built only from brackets, URLs and mentions differ in mentions too (35 of 150,000), all through the bracket and image cases.

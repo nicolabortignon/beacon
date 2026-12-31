@@ -1,0 +1,5971 @@
+[
+  {
+    "name": "paragraph",
+    "input": "Hello, world.",
+    "ast": [
+      {
+        "type": "paragraph",
+        "children": [
+          {
+            "type": "text",
+            "text": "Hello, world."
+          }
+        ]
+      }
+    ],
+    "mentions": [],
+    "hashtags": [],
+    "plainText": "Hello, world."
+  },
+  {
+    "name": "empty input",
+    "input": "",
+    "ast": [],
+    "mentions": [],
+    "hashtags": [],
+    "plainText": ""
+  },
+  {
+    "name": "blank lines only",
+    "input": "\n\n   \n\t\n",
+    "ast": [],
+    "mentions": [],
+    "hashtags": [],
+    "plainText": ""
+  },
+  {
+    "name": "paragraphs are separated by one newline",
+    "input": "First paragraph.\n\nSecond paragraph.",
+    "ast": [
+      {
+        "type": "paragraph",
+        "children": [
+          {
+            "type": "text",
+            "text": "First paragraph."
+          }
+        ]
+      },
+      {
+        "type": "paragraph",
+        "children": [
+          {
+            "type": "text",
+            "text": "Second paragraph."
+          }
+        ]
+      }
+    ],
+    "mentions": [],
+    "hashtags": [],
+    "plainText": "First paragraph.\nSecond paragraph."
+  },
+  {
+    "name": "a single newline is a line break",
+    "input": "Line one\nLine two",
+    "ast": [
+      {
+        "type": "paragraph",
+        "children": [
+          {
+            "type": "text",
+            "text": "Line one"
+          },
+          {
+            "type": "break"
+          },
+          {
+            "type": "text",
+            "text": "Line two"
+          }
+        ]
+      }
+    ],
+    "mentions": [],
+    "hashtags": [],
+    "plainText": "Line one\nLine two"
+  },
+  {
+    "name": "hard breaks with two spaces and a backslash",
+    "input": "a  \nb\\\nc",
+    "ast": [
+      {
+        "type": "paragraph",
+        "children": [
+          {
+            "type": "text",
+            "text": "a"
+          },
+          {
+            "type": "break"
+          },
+          {
+            "type": "text",
+            "text": "b"
+          },
+          {
+            "type": "break"
+          },
+          {
+            "type": "text",
+            "text": "c"
+          }
+        ]
+      }
+    ],
+    "mentions": [],
+    "hashtags": [],
+    "plainText": "a\nb\nc"
+  },
+  {
+    "name": "CRLF and CR line endings",
+    "input": "one\r\ntwo\r\n\r\nthree\rfour",
+    "ast": [
+      {
+        "type": "paragraph",
+        "children": [
+          {
+            "type": "text",
+            "text": "one"
+          },
+          {
+            "type": "break"
+          },
+          {
+            "type": "text",
+            "text": "two"
+          }
+        ]
+      },
+      {
+        "type": "paragraph",
+        "children": [
+          {
+            "type": "text",
+            "text": "three"
+          },
+          {
+            "type": "break"
+          },
+          {
+            "type": "text",
+            "text": "four"
+          }
+        ]
+      }
+    ],
+    "mentions": [],
+    "hashtags": [],
+    "plainText": "one\ntwo\nthree\nfour"
+  },
+  {
+    "name": "surrounding blank lines and indentation",
+    "input": "\n\n   Hello  \n\n",
+    "ast": [
+      {
+        "type": "paragraph",
+        "children": [
+          {
+            "type": "text",
+            "text": "Hello"
+          }
+        ]
+      }
+    ],
+    "mentions": [],
+    "hashtags": [],
+    "plainText": "Hello"
+  },
+  {
+    "name": "headings 1 to 3",
+    "input": "# One\n## Two\n### Three",
+    "ast": [
+      {
+        "type": "heading",
+        "level": 1,
+        "children": [
+          {
+            "type": "text",
+            "text": "One"
+          }
+        ]
+      },
+      {
+        "type": "heading",
+        "level": 2,
+        "children": [
+          {
+            "type": "text",
+            "text": "Two"
+          }
+        ]
+      },
+      {
+        "type": "heading",
+        "level": 3,
+        "children": [
+          {
+            "type": "text",
+            "text": "Three"
+          }
+        ]
+      }
+    ],
+    "mentions": [],
+    "hashtags": [],
+    "plainText": "One\nTwo\nThree"
+  },
+  {
+    "name": "headings 4 to 6 render as level 3",
+    "input": "#### Four\n##### Five\n###### Six",
+    "ast": [
+      {
+        "type": "heading",
+        "level": 3,
+        "children": [
+          {
+            "type": "text",
+            "text": "Four"
+          }
+        ]
+      },
+      {
+        "type": "heading",
+        "level": 3,
+        "children": [
+          {
+            "type": "text",
+            "text": "Five"
+          }
+        ]
+      },
+      {
+        "type": "heading",
+        "level": 3,
+        "children": [
+          {
+            "type": "text",
+            "text": "Six"
+          }
+        ]
+      }
+    ],
+    "mentions": [],
+    "hashtags": [],
+    "plainText": "Four\nFive\nSix"
+  },
+  {
+    "name": "setext headings",
+    "input": "Title\n=====\n\nSub\n---",
+    "ast": [
+      {
+        "type": "heading",
+        "level": 1,
+        "children": [
+          {
+            "type": "text",
+            "text": "Title"
+          }
+        ]
+      },
+      {
+        "type": "heading",
+        "level": 2,
+        "children": [
+          {
+            "type": "text",
+            "text": "Sub"
+          }
+        ]
+      }
+    ],
+    "mentions": [],
+    "hashtags": [],
+    "plainText": "Title\nSub"
+  },
+  {
+    "name": "seven hashes are not a heading",
+    "input": "####### Seven",
+    "ast": [
+      {
+        "type": "paragraph",
+        "children": [
+          {
+            "type": "text",
+            "text": "####### Seven"
+          }
+        ]
+      }
+    ],
+    "mentions": [],
+    "hashtags": [],
+    "plainText": "####### Seven"
+  },
+  {
+    "name": "strong, emphasis and strikethrough",
+    "input": "**bold** *italic* _also_ ~~gone~~",
+    "ast": [
+      {
+        "type": "paragraph",
+        "children": [
+          {
+            "type": "strong",
+            "children": [
+              {
+                "type": "text",
+                "text": "bold"
+              }
+            ]
+          },
+          {
+            "type": "text",
+            "text": " "
+          },
+          {
+            "type": "em",
+            "children": [
+              {
+                "type": "text",
+                "text": "italic"
+              }
+            ]
+          },
+          {
+            "type": "text",
+            "text": " "
+          },
+          {
+            "type": "em",
+            "children": [
+              {
+                "type": "text",
+                "text": "also"
+              }
+            ]
+          },
+          {
+            "type": "text",
+            "text": " "
+          },
+          {
+            "type": "del",
+            "children": [
+              {
+                "type": "text",
+                "text": "gone"
+              }
+            ]
+          }
+        ]
+      }
+    ],
+    "mentions": [],
+    "hashtags": [],
+    "plainText": "bold italic also gone"
+  },
+  {
+    "name": "nested emphasis",
+    "input": "***both*** and **bold *inner* text**",
+    "ast": [
+      {
+        "type": "paragraph",
+        "children": [
+          {
+            "type": "em",
+            "children": [
+              {
+                "type": "strong",
+                "children": [
+                  {
+                    "type": "text",
+                    "text": "both"
+                  }
+                ]
+              }
+            ]
+          },
+          {
+            "type": "text",
+            "text": " and "
+          },
+          {
+            "type": "strong",
+            "children": [
+              {
+                "type": "text",
+                "text": "bold "
+              },
+              {
+                "type": "em",
+                "children": [
+                  {
+                    "type": "text",
+                    "text": "inner"
+                  }
+                ]
+              },
+              {
+                "type": "text",
+                "text": " text"
+              }
+            ]
+          }
+        ]
+      }
+    ],
+    "mentions": [],
+    "hashtags": [],
+    "plainText": "both and bold inner text"
+  },
+  {
+    "name": "formatting nested more than 64 deep adds no structure, so text joins the level above",
+    "input": "********************************************************************************************************************************x._#tag_********************************************************************************************************************************",
+    "ast": [
+      {
+        "type": "paragraph",
+        "children": [
+          {
+            "type": "strong",
+            "children": [
+              {
+                "type": "strong",
+                "children": [
+                  {
+                    "type": "strong",
+                    "children": [
+                      {
+                        "type": "strong",
+                        "children": [
+                          {
+                            "type": "strong",
+                            "children": [
+                              {
+                                "type": "strong",
+                                "children": [
+                                  {
+                                    "type": "strong",
+                                    "children": [
+                                      {
+                                        "type": "strong",
+                                        "children": [
+                                          {
+                                            "type": "strong",
+                                            "children": [
+                                              {
+                                                "type": "strong",
+                                                "children": [
+                                                  {
+                                                    "type": "strong",
+                                                    "children": [
+                                                      {
+                                                        "type": "strong",
+                                                        "children": [
+                                                          {
+                                                            "type": "strong",
+                                                            "children": [
+                                                              {
+                                                                "type": "strong",
+                                                                "children": [
+                                                                  {
+                                                                    "type": "strong",
+                                                                    "children": [
+                                                                      {
+                                                                        "type": "strong",
+                                                                        "children": [
+                                                                          {
+                                                                            "type": "strong",
+                                                                            "children": [
+                                                                              {
+                                                                                "type": "strong",
+                                                                                "children": [
+                                                                                  {
+                                                                                    "type": "strong",
+                                                                                    "children": [
+                                                                                      {
+                                                                                        "type": "strong",
+                                                                                        "children": [
+                                                                                          {
+                                                                                            "type": "strong",
+                                                                                            "children": [
+                                                                                              {
+                                                                                                "type": "strong",
+                                                                                                "children": [
+                                                                                                  {
+                                                                                                    "type": "strong",
+                                                                                                    "children": [
+                                                                                                      {
+                                                                                                        "type": "strong",
+                                                                                                        "children": [
+                                                                                                          {
+                                                                                                            "type": "strong",
+                                                                                                            "children": [
+                                                                                                              {
+                                                                                                                "type": "strong",
+                                                                                                                "children": [
+                                                                                                                  {
+                                                                                                                    "type": "strong",
+                                                                                                                    "children": [
+                                                                                                                      {
+                                                                                                                        "type": "strong",
+                                                                                                                        "children": [
+                                                                                                                          {
+                                                                                                                            "type": "strong",
+                                                                                                                            "children": [
+                                                                                                                              {
+                                                                                                                                "type": "strong",
+                                                                                                                                "children": [
+                                                                                                                                  {
+                                                                                                                                    "type": "strong",
+                                                                                                                                    "children": [
+                                                                                                                                      {
+                                                                                                                                        "type": "strong",
+                                                                                                                                        "children": [
+                                                                                                                                          {
+                                                                                                                                            "type": "strong",
+                                                                                                                                            "children": [
+                                                                                                                                              {
+                                                                                                                                                "type": "strong",
+                                                                                                                                                "children": [
+                                                                                                                                                  {
+                                                                                                                                                    "type": "strong",
+                                                                                                                                                    "children": [
+                                                                                                                                                      {
+                                                                                                                                                        "type": "strong",
+                                                                                                                                                        "children": [
+                                                                                                                                                          {
+                                                                                                                                                            "type": "strong",
+                                                                                                                                                            "children": [
+                                                                                                                                                              {
+                                                                                                                                                                "type": "strong",
+                                                                                                                                                                "children": [
+                                                                                                                                                                  {
+                                                                                                                                                                    "type": "strong",
+                                                                                                                                                                    "children": [
+                                                                                                                                                                      {
+                                                                                                                                                                        "type": "strong",
+                                                                                                                                                                        "children": [
+                                                                                                                                                                          {
+                                                                                                                                                                            "type": "strong",
+                                                                                                                                                                            "children": [
+                                                                                                                                                                              {
+                                                                                                                                                                                "type": "strong",
+                                                                                                                                                                                "children": [
+                                                                                                                                                                                  {
+                                                                                                                                                                                    "type": "strong",
+                                                                                                                                                                                    "children": [
+                                                                                                                                                                                      {
+                                                                                                                                                                                        "type": "strong",
+                                                                                                                                                                                        "children": [
+                                                                                                                                                                                          {
+                                                                                                                                                                                            "type": "strong",
+                                                                                                                                                                                            "children": [
+                                                                                                                                                                                              {
+                                                                                                                                                                                                "type": "strong",
+                                                                                                                                                                                                "children": [
+                                                                                                                                                                                                  {
+                                                                                                                                                                                                    "type": "strong",
+                                                                                                                                                                                                    "children": [
+                                                                                                                                                                                                      {
+                                                                                                                                                                                                        "type": "strong",
+                                                                                                                                                                                                        "children": [
+                                                                                                                                                                                                          {
+                                                                                                                                                                                                            "type": "strong",
+                                                                                                                                                                                                            "children": [
+                                                                                                                                                                                                              {
+                                                                                                                                                                                                                "type": "strong",
+                                                                                                                                                                                                                "children": [
+                                                                                                                                                                                                                  {
+                                                                                                                                                                                                                    "type": "strong",
+                                                                                                                                                                                                                    "children": [
+                                                                                                                                                                                                                      {
+                                                                                                                                                                                                                        "type": "strong",
+                                                                                                                                                                                                                        "children": [
+                                                                                                                                                                                                                          {
+                                                                                                                                                                                                                            "type": "strong",
+                                                                                                                                                                                                                            "children": [
+                                                                                                                                                                                                                              {
+                                                                                                                                                                                                                                "type": "strong",
+                                                                                                                                                                                                                                "children": [
+                                                                                                                                                                                                                                  {
+                                                                                                                                                                                                                                    "type": "strong",
+                                                                                                                                                                                                                                    "children": [
+                                                                                                                                                                                                                                      {
+                                                                                                                                                                                                                                        "type": "strong",
+                                                                                                                                                                                                                                        "children": [
+                                                                                                                                                                                                                                          {
+                                                                                                                                                                                                                                            "type": "strong",
+                                                                                                                                                                                                                                            "children": [
+                                                                                                                                                                                                                                              {
+                                                                                                                                                                                                                                                "type": "strong",
+                                                                                                                                                                                                                                                "children": [
+                                                                                                                                                                                                                                                  {
+                                                                                                                                                                                                                                                    "type": "strong",
+                                                                                                                                                                                                                                                    "children": [
+                                                                                                                                                                                                                                                      {
+                                                                                                                                                                                                                                                        "type": "strong",
+                                                                                                                                                                                                                                                        "children": [
+                                                                                                                                                                                                                                                          {
+                                                                                                                                                                                                                                                            "type": "strong",
+                                                                                                                                                                                                                                                            "children": [
+                                                                                                                                                                                                                                                              {
+                                                                                                                                                                                                                                                                "type": "strong",
+                                                                                                                                                                                                                                                                "children": [
+                                                                                                                                                                                                                                                                  {
+                                                                                                                                                                                                                                                                    "type": "strong",
+                                                                                                                                                                                                                                                                    "children": [
+                                                                                                                                                                                                                                                                      {
+                                                                                                                                                                                                                                                                        "type": "strong",
+                                                                                                                                                                                                                                                                        "children": [
+                                                                                                                                                                                                                                                                          {
+                                                                                                                                                                                                                                                                            "type": "text",
+                                                                                                                                                                                                                                                                            "text": "x.#tag"
+                                                                                                                                                                                                                                                                          }
+                                                                                                                                                                                                                                                                        ]
+                                                                                                                                                                                                                                                                      }
+                                                                                                                                                                                                                                                                    ]
+                                                                                                                                                                                                                                                                  }
+                                                                                                                                                                                                                                                                ]
+                                                                                                                                                                                                                                                              }
+                                                                                                                                                                                                                                                            ]
+                                                                                                                                                                                                                                                          }
+                                                                                                                                                                                                                                                        ]
+                                                                                                                                                                                                                                                      }
+                                                                                                                                                                                                                                                    ]
+                                                                                                                                                                                                                                                  }
+                                                                                                                                                                                                                                                ]
+                                                                                                                                                                                                                                              }
+                                                                                                                                                                                                                                            ]
+                                                                                                                                                                                                                                          }
+                                                                                                                                                                                                                                        ]
+                                                                                                                                                                                                                                      }
+                                                                                                                                                                                                                                    ]
+                                                                                                                                                                                                                                  }
+                                                                                                                                                                                                                                ]
+                                                                                                                                                                                                                              }
+                                                                                                                                                                                                                            ]
+                                                                                                                                                                                                                          }
+                                                                                                                                                                                                                        ]
+                                                                                                                                                                                                                      }
+                                                                                                                                                                                                                    ]
+                                                                                                                                                                                                                  }
+                                                                                                                                                                                                                ]
+                                                                                                                                                                                                              }
+                                                                                                                                                                                                            ]
+                                                                                                                                                                                                          }
+                                                                                                                                                                                                        ]
+                                                                                                                                                                                                      }
+                                                                                                                                                                                                    ]
+                                                                                                                                                                                                  }
+                                                                                                                                                                                                ]
+                                                                                                                                                                                              }
+                                                                                                                                                                                            ]
+                                                                                                                                                                                          }
+                                                                                                                                                                                        ]
+                                                                                                                                                                                      }
+                                                                                                                                                                                    ]
+                                                                                                                                                                                  }
+                                                                                                                                                                                ]
+                                                                                                                                                                              }
+                                                                                                                                                                            ]
+                                                                                                                                                                          }
+                                                                                                                                                                        ]
+                                                                                                                                                                      }
+                                                                                                                                                                    ]
+                                                                                                                                                                  }
+                                                                                                                                                                ]
+                                                                                                                                                              }
+                                                                                                                                                            ]
+                                                                                                                                                          }
+                                                                                                                                                        ]
+                                                                                                                                                      }
+                                                                                                                                                    ]
+                                                                                                                                                  }
+                                                                                                                                                ]
+                                                                                                                                              }
+                                                                                                                                            ]
+                                                                                                                                          }
+                                                                                                                                        ]
+                                                                                                                                      }
+                                                                                                                                    ]
+                                                                                                                                  }
+                                                                                                                                ]
+                                                                                                                              }
+                                                                                                                            ]
+                                                                                                                          }
+                                                                                                                        ]
+                                                                                                                      }
+                                                                                                                    ]
+                                                                                                                  }
+                                                                                                                ]
+                                                                                                              }
+                                                                                                            ]
+                                                                                                          }
+                                                                                                        ]
+                                                                                                      }
+                                                                                                    ]
+                                                                                                  }
+                                                                                                ]
+                                                                                              }
+                                                                                            ]
+                                                                                          }
+                                                                                        ]
+                                                                                      }
+                                                                                    ]
+                                                                                  }
+                                                                                ]
+                                                                              }
+                                                                            ]
+                                                                          }
+                                                                        ]
+                                                                      }
+                                                                    ]
+                                                                  }
+                                                                ]
+                                                              }
+                                                            ]
+                                                          }
+                                                        ]
+                                                      }
+                                                    ]
+                                                  }
+                                                ]
+                                              }
+                                            ]
+                                          }
+                                        ]
+                                      }
+                                    ]
+                                  }
+                                ]
+                              }
+                            ]
+                          }
+                        ]
+                      }
+                    ]
+                  }
+                ]
+              }
+            ]
+          }
+        ]
+      }
+    ],
+    "mentions": [],
+    "hashtags": [],
+    "plainText": "x.#tag"
+  },
+  {
+    "name": "single tildes are literal",
+    "input": "~not struck~ and ~~struck~~",
+    "ast": [
+      {
+        "type": "paragraph",
+        "children": [
+          {
+            "type": "text",
+            "text": "~not struck~ and "
+          },
+          {
+            "type": "del",
+            "children": [
+              {
+                "type": "text",
+                "text": "struck"
+              }
+            ]
+          }
+        ]
+      }
+    ],
+    "mentions": [],
+    "hashtags": [],
+    "plainText": "~not struck~ and struck"
+  },
+  {
+    "name": "intraword underscores and unclosed delimiters",
+    "input": "snake_case_name and *open and __half",
+    "ast": [
+      {
+        "type": "paragraph",
+        "children": [
+          {
+            "type": "text",
+            "text": "snake_case_name and *open and __half"
+          }
+        ]
+      }
+    ],
+    "mentions": [],
+    "hashtags": [],
+    "plainText": "snake_case_name and *open and __half"
+  },
+  {
+    "name": "backslash escapes",
+    "input": "\\*not emphasis\\* \\[not a link\\](x) \\`not code\\` \\~~not struck\\~~",
+    "ast": [
+      {
+        "type": "paragraph",
+        "children": [
+          {
+            "type": "text",
+            "text": "*not emphasis* [not a link](x) `not code` ~~not struck~~"
+          }
+        ]
+      }
+    ],
+    "mentions": [],
+    "hashtags": [],
+    "plainText": "*not emphasis* [not a link](x) `not code` ~~not struck~~"
+  },
+  {
+    "name": "character references",
+    "input": "&amp; &lt;b&gt; &copy; &#65;&#x42; &bogus; &#0;",
+    "ast": [
+      {
+        "type": "paragraph",
+        "children": [
+          {
+            "type": "text",
+            "text": "& <b> © AB &bogus; �"
+          }
+        ]
+      }
+    ],
+    "mentions": [],
+    "hashtags": [],
+    "plainText": "& <b> © AB &bogus; �"
+  },
+  {
+    "name": "an escaped or encoded hash is not a hashtag",
+    "input": "\\#literal and &#35;also and &num;too and #real",
+    "ast": [
+      {
+        "type": "paragraph",
+        "children": [
+          {
+            "type": "text",
+            "text": "#literal and #also and #too and "
+          },
+          {
+            "type": "hashtag",
+            "tag": "real",
+            "text": "real"
+          }
+        ]
+      }
+    ],
+    "mentions": [],
+    "hashtags": [
+      "real"
+    ],
+    "plainText": "#literal and #also and #too and #real"
+  },
+  {
+    "name": "an escaped or encoded at sign is not part of a mention",
+    "input": "\\@[Ana](user:0190a1b2-c3d4-7e5f-8a9b-0c1d2e3f4a5b) &#64;[Ben](user:0190a1b2-c3d4-7e5f-8a9b-0c1d2e3f4a5c)",
+    "ast": [
+      {
+        "type": "paragraph",
+        "children": [
+          {
+            "type": "text",
+            "text": "@"
+          },
+          {
+            "type": "mention",
+            "userId": "0190a1b2-c3d4-7e5f-8a9b-0c1d2e3f4a5b",
+            "name": "Ana"
+          },
+          {
+            "type": "text",
+            "text": " @"
+          },
+          {
+            "type": "mention",
+            "userId": "0190a1b2-c3d4-7e5f-8a9b-0c1d2e3f4a5c",
+            "name": "Ben"
+          }
+        ]
+      }
+    ],
+    "mentions": [
+      "0190a1b2-c3d4-7e5f-8a9b-0c1d2e3f4a5b",
+      "0190a1b2-c3d4-7e5f-8a9b-0c1d2e3f4a5c"
+    ],
+    "hashtags": [],
+    "plainText": "@@Ana @@Ben"
+  },
+  {
+    "name": "inline code keeps hashtags and mention syntax literal",
+    "input": "Use `#notatag` and `@[Ana](user:0190a1b2-c3d4-7e5f-8a9b-0c1d2e3f4a5b)` here",
+    "ast": [
+      {
+        "type": "paragraph",
+        "children": [
+          {
+            "type": "text",
+            "text": "Use "
+          },
+          {
+            "type": "code",
+            "text": "#notatag"
+          },
+          {
+            "type": "text",
+            "text": " and "
+          },
+          {
+            "type": "code",
+            "text": "@[Ana](user:0190a1b2-c3d4-7e5f-8a9b-0c1d2e3f4a5b)"
+          },
+          {
+            "type": "text",
+            "text": " here"
+          }
+        ]
+      }
+    ],
+    "mentions": [],
+    "hashtags": [],
+    "plainText": "Use #notatag and @[Ana](user:0190a1b2-c3d4-7e5f-8a9b-0c1d2e3f4a5b) here"
+  },
+  {
+    "name": "fenced code block with a language",
+    "input": "```ts\nconst tag = '#x';\n@[Ana](user:0190a1b2-c3d4-7e5f-8a9b-0c1d2e3f4a5b)\n```",
+    "ast": [
+      {
+        "type": "code",
+        "lang": "ts",
+        "text": "const tag = '#x';\n@[Ana](user:0190a1b2-c3d4-7e5f-8a9b-0c1d2e3f4a5b)"
+      }
+    ],
+    "mentions": [],
+    "hashtags": [],
+    "plainText": "const tag = '#x';\n@[Ana](user:0190a1b2-c3d4-7e5f-8a9b-0c1d2e3f4a5b)"
+  },
+  {
+    "name": "fenced code blocks without a language and with extra info words",
+    "input": "~~~\nplain\n~~~\n\n```rust title=\"main\"\nfn main() {}\n```",
+    "ast": [
+      {
+        "type": "code",
+        "lang": null,
+        "text": "plain"
+      },
+      {
+        "type": "code",
+        "lang": "rust",
+        "text": "fn main() {}"
+      }
+    ],
+    "mentions": [],
+    "hashtags": [],
+    "plainText": "plain\nfn main() {}"
+  },
+  {
+    "name": "indented code block",
+    "input": "    #not a tag\n    line two\n\nafter",
+    "ast": [
+      {
+        "type": "code",
+        "lang": null,
+        "text": "#not a tag\nline two"
+      },
+      {
+        "type": "paragraph",
+        "children": [
+          {
+            "type": "text",
+            "text": "after"
+          }
+        ]
+      }
+    ],
+    "mentions": [],
+    "hashtags": [],
+    "plainText": "#not a tag\nline two\nafter"
+  },
+  {
+    "name": "code block keeps inner blank lines and indentation",
+    "input": "```\na\n\n  b\n\n```",
+    "ast": [
+      {
+        "type": "code",
+        "lang": null,
+        "text": "a\n\n  b\n"
+      }
+    ],
+    "mentions": [],
+    "hashtags": [],
+    "plainText": "a\n\n  b"
+  },
+  {
+    "name": "blocks nested 20 deep are dropped",
+    "input": "> > > > > > > > > > > > > > > > > > > #a\n\n> > > > > > > > > > > > > > > > > > > > #b @[Ana](user:0190a1b2-c3d4-7e5f-8a9b-0c1d2e3f4a5b)",
+    "ast": [
+      {
+        "type": "quote",
+        "children": [
+          {
+            "type": "quote",
+            "children": [
+              {
+                "type": "quote",
+                "children": [
+                  {
+                    "type": "quote",
+                    "children": [
+                      {
+                        "type": "quote",
+                        "children": [
+                          {
+                            "type": "quote",
+                            "children": [
+                              {
+                                "type": "quote",
+                                "children": [
+                                  {
+                                    "type": "quote",
+                                    "children": [
+                                      {
+                                        "type": "quote",
+                                        "children": [
+                                          {
+                                            "type": "quote",
+                                            "children": [
+                                              {
+                                                "type": "quote",
+                                                "children": [
+                                                  {
+                                                    "type": "quote",
+                                                    "children": [
+                                                      {
+                                                        "type": "quote",
+                                                        "children": [
+                                                          {
+                                                            "type": "quote",
+                                                            "children": [
+                                                              {
+                                                                "type": "quote",
+                                                                "children": [
+                                                                  {
+                                                                    "type": "quote",
+                                                                    "children": [
+                                                                      {
+                                                                        "type": "quote",
+                                                                        "children": [
+                                                                          {
+                                                                            "type": "quote",
+                                                                            "children": [
+                                                                              {
+                                                                                "type": "quote",
+                                                                                "children": [
+                                                                                  {
+                                                                                    "type": "paragraph",
+                                                                                    "children": [
+                                                                                      {
+                                                                                        "type": "hashtag",
+                                                                                        "tag": "a",
+                                                                                        "text": "a"
+                                                                                      }
+                                                                                    ]
+                                                                                  }
+                                                                                ]
+                                                                              }
+                                                                            ]
+                                                                          }
+                                                                        ]
+                                                                      }
+                                                                    ]
+                                                                  }
+                                                                ]
+                                                              }
+                                                            ]
+                                                          }
+                                                        ]
+                                                      }
+                                                    ]
+                                                  }
+                                                ]
+                                              }
+                                            ]
+                                          }
+                                        ]
+                                      }
+                                    ]
+                                  }
+                                ]
+                              }
+                            ]
+                          }
+                        ]
+                      }
+                    ]
+                  }
+                ]
+              }
+            ]
+          }
+        ]
+      },
+      {
+        "type": "quote",
+        "children": [
+          {
+            "type": "quote",
+            "children": [
+              {
+                "type": "quote",
+                "children": [
+                  {
+                    "type": "quote",
+                    "children": [
+                      {
+                        "type": "quote",
+                        "children": [
+                          {
+                            "type": "quote",
+                            "children": [
+                              {
+                                "type": "quote",
+                                "children": [
+                                  {
+                                    "type": "quote",
+                                    "children": [
+                                      {
+                                        "type": "quote",
+                                        "children": [
+                                          {
+                                            "type": "quote",
+                                            "children": [
+                                              {
+                                                "type": "quote",
+                                                "children": [
+                                                  {
+                                                    "type": "quote",
+                                                    "children": [
+                                                      {
+                                                        "type": "quote",
+                                                        "children": [
+                                                          {
+                                                            "type": "quote",
+                                                            "children": [
+                                                              {
+                                                                "type": "quote",
+                                                                "children": [
+                                                                  {
+                                                                    "type": "quote",
+                                                                    "children": [
+                                                                      {
+                                                                        "type": "quote",
+                                                                        "children": [
+                                                                          {
+                                                                            "type": "quote",
+                                                                            "children": [
+                                                                              {
+                                                                                "type": "quote",
+                                                                                "children": [
+                                                                                  {
+                                                                                    "type": "quote",
+                                                                                    "children": []
+                                                                                  }
+                                                                                ]
+                                                                              }
+                                                                            ]
+                                                                          }
+                                                                        ]
+                                                                      }
+                                                                    ]
+                                                                  }
+                                                                ]
+                                                              }
+                                                            ]
+                                                          }
+                                                        ]
+                                                      }
+                                                    ]
+                                                  }
+                                                ]
+                                              }
+                                            ]
+                                          }
+                                        ]
+                                      }
+                                    ]
+                                  }
+                                ]
+                              }
+                            ]
+                          }
+                        ]
+                      }
+                    ]
+                  }
+                ]
+              }
+            ]
+          }
+        ]
+      }
+    ],
+    "mentions": [],
+    "hashtags": [
+      "a"
+    ],
+    "plainText": "#a",
+    "tooDeep": true
+  },
+  {
+    "name": "lists and list items count towards the nesting limit",
+    "input": "> > > > > > > > > > > > > > > > > > - #c\n\n> > > > > > > > > > > > > > > > > - #d",
+    "ast": [
+      {
+        "type": "quote",
+        "children": [
+          {
+            "type": "quote",
+            "children": [
+              {
+                "type": "quote",
+                "children": [
+                  {
+                    "type": "quote",
+                    "children": [
+                      {
+                        "type": "quote",
+                        "children": [
+                          {
+                            "type": "quote",
+                            "children": [
+                              {
+                                "type": "quote",
+                                "children": [
+                                  {
+                                    "type": "quote",
+                                    "children": [
+                                      {
+                                        "type": "quote",
+                                        "children": [
+                                          {
+                                            "type": "quote",
+                                            "children": [
+                                              {
+                                                "type": "quote",
+                                                "children": [
+                                                  {
+                                                    "type": "quote",
+                                                    "children": [
+                                                      {
+                                                        "type": "quote",
+                                                        "children": [
+                                                          {
+                                                            "type": "quote",
+                                                            "children": [
+                                                              {
+                                                                "type": "quote",
+                                                                "children": [
+                                                                  {
+                                                                    "type": "quote",
+                                                                    "children": [
+                                                                      {
+                                                                        "type": "quote",
+                                                                        "children": [
+                                                                          {
+                                                                            "type": "quote",
+                                                                            "children": [
+                                                                              {
+                                                                                "type": "list",
+                                                                                "ordered": false,
+                                                                                "start": null,
+                                                                                "items": [
+                                                                                  []
+                                                                                ]
+                                                                              }
+                                                                            ]
+                                                                          }
+                                                                        ]
+                                                                      }
+                                                                    ]
+                                                                  }
+                                                                ]
+                                                              }
+                                                            ]
+                                                          }
+                                                        ]
+                                                      }
+                                                    ]
+                                                  }
+                                                ]
+                                              }
+                                            ]
+                                          }
+                                        ]
+                                      }
+                                    ]
+                                  }
+                                ]
+                              }
+                            ]
+                          }
+                        ]
+                      }
+                    ]
+                  }
+                ]
+              }
+            ]
+          }
+        ]
+      },
+      {
+        "type": "quote",
+        "children": [
+          {
+            "type": "quote",
+            "children": [
+              {
+                "type": "quote",
+                "children": [
+                  {
+                    "type": "quote",
+                    "children": [
+                      {
+                        "type": "quote",
+                        "children": [
+                          {
+                            "type": "quote",
+                            "children": [
+                              {
+                                "type": "quote",
+                                "children": [
+                                  {
+                                    "type": "quote",
+                                    "children": [
+                                      {
+                                        "type": "quote",
+                                        "children": [
+                                          {
+                                            "type": "quote",
+                                            "children": [
+                                              {
+                                                "type": "quote",
+                                                "children": [
+                                                  {
+                                                    "type": "quote",
+                                                    "children": [
+                                                      {
+                                                        "type": "quote",
+                                                        "children": [
+                                                          {
+                                                            "type": "quote",
+                                                            "children": [
+                                                              {
+                                                                "type": "quote",
+                                                                "children": [
+                                                                  {
+                                                                    "type": "quote",
+                                                                    "children": [
+                                                                      {
+                                                                        "type": "quote",
+                                                                        "children": [
+                                                                          {
+                                                                            "type": "list",
+                                                                            "ordered": false,
+                                                                            "start": null,
+                                                                            "items": [
+                                                                              [
+                                                                                {
+                                                                                  "type": "paragraph",
+                                                                                  "children": [
+                                                                                    {
+                                                                                      "type": "hashtag",
+                                                                                      "tag": "d",
+                                                                                      "text": "d"
+                                                                                    }
+                                                                                  ]
+                                                                                }
+                                                                              ]
+                                                                            ]
+                                                                          }
+                                                                        ]
+                                                                      }
+                                                                    ]
+                                                                  }
+                                                                ]
+                                                              }
+                                                            ]
+                                                          }
+                                                        ]
+                                                      }
+                                                    ]
+                                                  }
+                                                ]
+                                              }
+                                            ]
+                                          }
+                                        ]
+                                      }
+                                    ]
+                                  }
+                                ]
+                              }
+                            ]
+                          }
+                        ]
+                      }
+                    ]
+                  }
+                ]
+              }
+            ]
+          }
+        ]
+      }
+    ],
+    "mentions": [],
+    "hashtags": [
+      "d"
+    ],
+    "plainText": "#d",
+    "tooDeep": true
+  },
+  {
+    "name": "content after a list nested 10 deep is dropped, and the post is too deep",
+    "input": "Normal text\n\n- - - - - - - - - - x\n\nHi @[Victim](user:0190a1b2-c3d4-7e5f-8a9b-0c1d2e3f4a5b) #spam",
+    "ast": [
+      {
+        "type": "paragraph",
+        "children": [
+          {
+            "type": "text",
+            "text": "Normal text"
+          }
+        ]
+      },
+      {
+        "type": "list",
+        "ordered": false,
+        "start": null,
+        "items": [
+          [
+            {
+              "type": "list",
+              "ordered": false,
+              "start": null,
+              "items": [
+                [
+                  {
+                    "type": "list",
+                    "ordered": false,
+                    "start": null,
+                    "items": [
+                      [
+                        {
+                          "type": "list",
+                          "ordered": false,
+                          "start": null,
+                          "items": [
+                            [
+                              {
+                                "type": "list",
+                                "ordered": false,
+                                "start": null,
+                                "items": [
+                                  [
+                                    {
+                                      "type": "list",
+                                      "ordered": false,
+                                      "start": null,
+                                      "items": [
+                                        [
+                                          {
+                                            "type": "list",
+                                            "ordered": false,
+                                            "start": null,
+                                            "items": [
+                                              [
+                                                {
+                                                  "type": "list",
+                                                  "ordered": false,
+                                                  "start": null,
+                                                  "items": [
+                                                    [
+                                                      {
+                                                        "type": "list",
+                                                        "ordered": false,
+                                                        "start": null,
+                                                        "items": [
+                                                          [
+                                                            {
+                                                              "type": "list",
+                                                              "ordered": false,
+                                                              "start": null,
+                                                              "items": [
+                                                                []
+                                                              ]
+                                                            }
+                                                          ]
+                                                        ]
+                                                      }
+                                                    ]
+                                                  ]
+                                                }
+                                              ]
+                                            ]
+                                          }
+                                        ]
+                                      ]
+                                    }
+                                  ]
+                                ]
+                              }
+                            ]
+                          ]
+                        }
+                      ]
+                    ]
+                  }
+                ]
+              ]
+            }
+          ]
+        ]
+      }
+    ],
+    "mentions": [],
+    "hashtags": [],
+    "plainText": "Normal text",
+    "tooDeep": true
+  },
+  {
+    "name": "a list nested 9 deep is not too deep",
+    "input": "Normal text\n\n- - - - - - - - - x\n\nHi #ok",
+    "ast": [
+      {
+        "type": "paragraph",
+        "children": [
+          {
+            "type": "text",
+            "text": "Normal text"
+          }
+        ]
+      },
+      {
+        "type": "list",
+        "ordered": false,
+        "start": null,
+        "items": [
+          [
+            {
+              "type": "list",
+              "ordered": false,
+              "start": null,
+              "items": [
+                [
+                  {
+                    "type": "list",
+                    "ordered": false,
+                    "start": null,
+                    "items": [
+                      [
+                        {
+                          "type": "list",
+                          "ordered": false,
+                          "start": null,
+                          "items": [
+                            [
+                              {
+                                "type": "list",
+                                "ordered": false,
+                                "start": null,
+                                "items": [
+                                  [
+                                    {
+                                      "type": "list",
+                                      "ordered": false,
+                                      "start": null,
+                                      "items": [
+                                        [
+                                          {
+                                            "type": "list",
+                                            "ordered": false,
+                                            "start": null,
+                                            "items": [
+                                              [
+                                                {
+                                                  "type": "list",
+                                                  "ordered": false,
+                                                  "start": null,
+                                                  "items": [
+                                                    [
+                                                      {
+                                                        "type": "list",
+                                                        "ordered": false,
+                                                        "start": null,
+                                                        "items": [
+                                                          [
+                                                            {
+                                                              "type": "paragraph",
+                                                              "children": [
+                                                                {
+                                                                  "type": "text",
+                                                                  "text": "x"
+                                                                }
+                                                              ]
+                                                            }
+                                                          ]
+                                                        ]
+                                                      }
+                                                    ]
+                                                  ]
+                                                }
+                                              ]
+                                            ]
+                                          }
+                                        ]
+                                      ]
+                                    }
+                                  ]
+                                ]
+                              }
+                            ]
+                          ]
+                        }
+                      ]
+                    ]
+                  }
+                ]
+              ]
+            }
+          ]
+        ]
+      },
+      {
+        "type": "paragraph",
+        "children": [
+          {
+            "type": "text",
+            "text": "Hi "
+          },
+          {
+            "type": "hashtag",
+            "tag": "ok",
+            "text": "ok"
+          }
+        ]
+      }
+    ],
+    "mentions": [],
+    "hashtags": [
+      "ok"
+    ],
+    "plainText": "Normal text\nx\nHi #ok"
+  },
+  {
+    "name": "code span strips one space on each side",
+    "input": "`` a ` b `` and ` c `",
+    "ast": [
+      {
+        "type": "paragraph",
+        "children": [
+          {
+            "type": "code",
+            "text": "a ` b"
+          },
+          {
+            "type": "text",
+            "text": " and "
+          },
+          {
+            "type": "code",
+            "text": "c"
+          }
+        ]
+      }
+    ],
+    "mentions": [],
+    "hashtags": [],
+    "plainText": "a ` b and c"
+  },
+  {
+    "name": "unclosed fence runs to the end",
+    "input": "```\n#x",
+    "ast": [
+      {
+        "type": "code",
+        "lang": null,
+        "text": "#x"
+      }
+    ],
+    "mentions": [],
+    "hashtags": [],
+    "plainText": "#x"
+  },
+  {
+    "name": "a closing fence can be followed by a tab",
+    "input": "```\ncode\n```\t\n@[Ben](user:0190a1b2-c3d4-7e5f-8a9b-0c1d2e3f4a5c) #tag",
+    "ast": [
+      {
+        "type": "code",
+        "lang": null,
+        "text": "code"
+      },
+      {
+        "type": "paragraph",
+        "children": [
+          {
+            "type": "mention",
+            "userId": "0190a1b2-c3d4-7e5f-8a9b-0c1d2e3f4a5c",
+            "name": "Ben"
+          },
+          {
+            "type": "text",
+            "text": " "
+          },
+          {
+            "type": "hashtag",
+            "tag": "tag",
+            "text": "tag"
+          }
+        ]
+      }
+    ],
+    "mentions": [
+      "0190a1b2-c3d4-7e5f-8a9b-0c1d2e3f4a5c"
+    ],
+    "hashtags": [
+      "tag"
+    ],
+    "plainText": "code\n@Ben #tag"
+  },
+  {
+    "name": "a closing tilde fence can be followed by a tab",
+    "input": "~~~\ncode\n~~~\t\n#tag",
+    "ast": [
+      {
+        "type": "code",
+        "lang": null,
+        "text": "code"
+      },
+      {
+        "type": "paragraph",
+        "children": [
+          {
+            "type": "hashtag",
+            "tag": "tag",
+            "text": "tag"
+          }
+        ]
+      }
+    ],
+    "mentions": [],
+    "hashtags": [
+      "tag"
+    ],
+    "plainText": "code\n#tag"
+  },
+  {
+    "name": "a longer closing fence can be followed by a tab",
+    "input": "````\ncode\n`````\t\n#tag",
+    "ast": [
+      {
+        "type": "code",
+        "lang": null,
+        "text": "code"
+      },
+      {
+        "type": "paragraph",
+        "children": [
+          {
+            "type": "hashtag",
+            "tag": "tag",
+            "text": "tag"
+          }
+        ]
+      }
+    ],
+    "mentions": [],
+    "hashtags": [
+      "tag"
+    ],
+    "plainText": "code\n#tag"
+  },
+  {
+    "name": "an indented closing fence can be followed by a tab",
+    "input": "  ```\n  code\n   ```\t\n#tag",
+    "ast": [
+      {
+        "type": "code",
+        "lang": null,
+        "text": "code"
+      },
+      {
+        "type": "paragraph",
+        "children": [
+          {
+            "type": "hashtag",
+            "tag": "tag",
+            "text": "tag"
+          }
+        ]
+      }
+    ],
+    "mentions": [],
+    "hashtags": [
+      "tag"
+    ],
+    "plainText": "code\n#tag"
+  },
+  {
+    "name": "a closing fence can be followed by spaces and tabs",
+    "input": "```\ncode\n``` \t \t\n#tag",
+    "ast": [
+      {
+        "type": "code",
+        "lang": null,
+        "text": "code"
+      },
+      {
+        "type": "paragraph",
+        "children": [
+          {
+            "type": "hashtag",
+            "tag": "tag",
+            "text": "tag"
+          }
+        ]
+      }
+    ],
+    "mentions": [],
+    "hashtags": [
+      "tag"
+    ],
+    "plainText": "code\n#tag"
+  },
+  {
+    "name": "a closing fence can be followed by a tab and a lone CR",
+    "input": "```\rcode\r```\t\r#tag",
+    "ast": [
+      {
+        "type": "code",
+        "lang": null,
+        "text": "code"
+      },
+      {
+        "type": "paragraph",
+        "children": [
+          {
+            "type": "hashtag",
+            "tag": "tag",
+            "text": "tag"
+          }
+        ]
+      }
+    ],
+    "mentions": [],
+    "hashtags": [
+      "tag"
+    ],
+    "plainText": "code\n#tag"
+  },
+  {
+    "name": "closing fences followed by a tab in a quote and a list item",
+    "input": "> ```\n> code\n> ```\t\n> #a\n\n- ```\n  code\n  ```\t\n- #b",
+    "ast": [
+      {
+        "type": "quote",
+        "children": [
+          {
+            "type": "code",
+            "lang": null,
+            "text": "code"
+          },
+          {
+            "type": "paragraph",
+            "children": [
+              {
+                "type": "hashtag",
+                "tag": "a",
+                "text": "a"
+              }
+            ]
+          }
+        ]
+      },
+      {
+        "type": "list",
+        "ordered": false,
+        "start": null,
+        "items": [
+          [
+            {
+              "type": "code",
+              "lang": null,
+              "text": "code"
+            }
+          ],
+          [
+            {
+              "type": "paragraph",
+              "children": [
+                {
+                  "type": "hashtag",
+                  "tag": "b",
+                  "text": "b"
+                }
+              ]
+            }
+          ]
+        ]
+      }
+    ],
+    "mentions": [],
+    "hashtags": [
+      "a",
+      "b"
+    ],
+    "plainText": "code\n#a\ncode\n#b"
+  },
+  {
+    "name": "a tab before a fence makes indented code",
+    "input": "\t```\ncode\n```\t\n#tag",
+    "ast": [
+      {
+        "type": "code",
+        "lang": null,
+        "text": "```"
+      },
+      {
+        "type": "paragraph",
+        "children": [
+          {
+            "type": "text",
+            "text": "code"
+          }
+        ]
+      },
+      {
+        "type": "code",
+        "lang": null,
+        "text": "#tag"
+      }
+    ],
+    "mentions": [],
+    "hashtags": [],
+    "plainText": "```\ncode\n#tag"
+  },
+  {
+    "name": "bullet list",
+    "input": "- one\n- two\n* three",
+    "ast": [
+      {
+        "type": "list",
+        "ordered": false,
+        "start": null,
+        "items": [
+          [
+            {
+              "type": "paragraph",
+              "children": [
+                {
+                  "type": "text",
+                  "text": "one"
+                }
+              ]
+            }
+          ],
+          [
+            {
+              "type": "paragraph",
+              "children": [
+                {
+                  "type": "text",
+                  "text": "two"
+                }
+              ]
+            }
+          ]
+        ]
+      },
+      {
+        "type": "list",
+        "ordered": false,
+        "start": null,
+        "items": [
+          [
+            {
+              "type": "paragraph",
+              "children": [
+                {
+                  "type": "text",
+                  "text": "three"
+                }
+              ]
+            }
+          ]
+        ]
+      }
+    ],
+    "mentions": [],
+    "hashtags": [],
+    "plainText": "one\ntwo\nthree"
+  },
+  {
+    "name": "ordered list with a start number",
+    "input": "3. three\n4. four",
+    "ast": [
+      {
+        "type": "list",
+        "ordered": true,
+        "start": 3,
+        "items": [
+          [
+            {
+              "type": "paragraph",
+              "children": [
+                {
+                  "type": "text",
+                  "text": "three"
+                }
+              ]
+            }
+          ],
+          [
+            {
+              "type": "paragraph",
+              "children": [
+                {
+                  "type": "text",
+                  "text": "four"
+                }
+              ]
+            }
+          ]
+        ]
+      }
+    ],
+    "mentions": [],
+    "hashtags": [],
+    "plainText": "three\nfour"
+  },
+  {
+    "name": "ordered list starting at one",
+    "input": "1) a\n2) b",
+    "ast": [
+      {
+        "type": "list",
+        "ordered": true,
+        "start": 1,
+        "items": [
+          [
+            {
+              "type": "paragraph",
+              "children": [
+                {
+                  "type": "text",
+                  "text": "a"
+                }
+              ]
+            }
+          ],
+          [
+            {
+              "type": "paragraph",
+              "children": [
+                {
+                  "type": "text",
+                  "text": "b"
+                }
+              ]
+            }
+          ]
+        ]
+      }
+    ],
+    "mentions": [],
+    "hashtags": [],
+    "plainText": "a\nb"
+  },
+  {
+    "name": "nested lists and loose items",
+    "input": "- a\n\n  more a\n- b\n  1. b1\n  2. b2",
+    "ast": [
+      {
+        "type": "list",
+        "ordered": false,
+        "start": null,
+        "items": [
+          [
+            {
+              "type": "paragraph",
+              "children": [
+                {
+                  "type": "text",
+                  "text": "a"
+                }
+              ]
+            },
+            {
+              "type": "paragraph",
+              "children": [
+                {
+                  "type": "text",
+                  "text": "more a"
+                }
+              ]
+            }
+          ],
+          [
+            {
+              "type": "paragraph",
+              "children": [
+                {
+                  "type": "text",
+                  "text": "b"
+                }
+              ]
+            },
+            {
+              "type": "list",
+              "ordered": true,
+              "start": 1,
+              "items": [
+                [
+                  {
+                    "type": "paragraph",
+                    "children": [
+                      {
+                        "type": "text",
+                        "text": "b1"
+                      }
+                    ]
+                  }
+                ],
+                [
+                  {
+                    "type": "paragraph",
+                    "children": [
+                      {
+                        "type": "text",
+                        "text": "b2"
+                      }
+                    ]
+                  }
+                ]
+              ]
+            }
+          ]
+        ]
+      }
+    ],
+    "mentions": [],
+    "hashtags": [],
+    "plainText": "a\nmore a\nb\nb1\nb2"
+  },
+  {
+    "name": "empty list item",
+    "input": "-\n- x",
+    "ast": [
+      {
+        "type": "list",
+        "ordered": false,
+        "start": null,
+        "items": [
+          [],
+          [
+            {
+              "type": "paragraph",
+              "children": [
+                {
+                  "type": "text",
+                  "text": "x"
+                }
+              ]
+            }
+          ]
+        ]
+      }
+    ],
+    "mentions": [],
+    "hashtags": [],
+    "plainText": "x"
+  },
+  {
+    "name": "hashtags and mentions in list items",
+    "input": "- #alpha\n- with @[Ben](user:0190a1b2-c3d4-7e5f-8a9b-0c1d2e3f4a5c)",
+    "ast": [
+      {
+        "type": "list",
+        "ordered": false,
+        "start": null,
+        "items": [
+          [
+            {
+              "type": "paragraph",
+              "children": [
+                {
+                  "type": "hashtag",
+                  "tag": "alpha",
+                  "text": "alpha"
+                }
+              ]
+            }
+          ],
+          [
+            {
+              "type": "paragraph",
+              "children": [
+                {
+                  "type": "text",
+                  "text": "with "
+                },
+                {
+                  "type": "mention",
+                  "userId": "0190a1b2-c3d4-7e5f-8a9b-0c1d2e3f4a5c",
+                  "name": "Ben"
+                }
+              ]
+            }
+          ]
+        ]
+      }
+    ],
+    "mentions": [
+      "0190a1b2-c3d4-7e5f-8a9b-0c1d2e3f4a5c"
+    ],
+    "hashtags": [
+      "alpha"
+    ],
+    "plainText": "#alpha\nwith @Ben"
+  },
+  {
+    "name": "task list markers are text",
+    "input": "- [ ] todo\n- [x] done",
+    "ast": [
+      {
+        "type": "list",
+        "ordered": false,
+        "start": null,
+        "items": [
+          [
+            {
+              "type": "paragraph",
+              "children": [
+                {
+                  "type": "text",
+                  "text": "[ ] todo"
+                }
+              ]
+            }
+          ],
+          [
+            {
+              "type": "paragraph",
+              "children": [
+                {
+                  "type": "text",
+                  "text": "[x] done"
+                }
+              ]
+            }
+          ]
+        ]
+      }
+    ],
+    "mentions": [],
+    "hashtags": [],
+    "plainText": "[ ] todo\n[x] done"
+  },
+  {
+    "name": "block quote",
+    "input": "> quoted\n> still\n\nafter",
+    "ast": [
+      {
+        "type": "quote",
+        "children": [
+          {
+            "type": "paragraph",
+            "children": [
+              {
+                "type": "text",
+                "text": "quoted"
+              },
+              {
+                "type": "break"
+              },
+              {
+                "type": "text",
+                "text": "still"
+              }
+            ]
+          }
+        ]
+      },
+      {
+        "type": "paragraph",
+        "children": [
+          {
+            "type": "text",
+            "text": "after"
+          }
+        ]
+      }
+    ],
+    "mentions": [],
+    "hashtags": [],
+    "plainText": "quoted\nstill\nafter"
+  },
+  {
+    "name": "nested quotes with a list",
+    "input": "> outer\n>\n> > inner #deep\n>\n> - item",
+    "ast": [
+      {
+        "type": "quote",
+        "children": [
+          {
+            "type": "paragraph",
+            "children": [
+              {
+                "type": "text",
+                "text": "outer"
+              }
+            ]
+          },
+          {
+            "type": "quote",
+            "children": [
+              {
+                "type": "paragraph",
+                "children": [
+                  {
+                    "type": "text",
+                    "text": "inner "
+                  },
+                  {
+                    "type": "hashtag",
+                    "tag": "deep",
+                    "text": "deep"
+                  }
+                ]
+              }
+            ]
+          },
+          {
+            "type": "list",
+            "ordered": false,
+            "start": null,
+            "items": [
+              [
+                {
+                  "type": "paragraph",
+                  "children": [
+                    {
+                      "type": "text",
+                      "text": "item"
+                    }
+                  ]
+                }
+              ]
+            ]
+          }
+        ]
+      }
+    ],
+    "mentions": [],
+    "hashtags": [
+      "deep"
+    ],
+    "plainText": "outer\ninner #deep\nitem"
+  },
+  {
+    "name": "lazy continuation line",
+    "input": "> a\nb",
+    "ast": [
+      {
+        "type": "quote",
+        "children": [
+          {
+            "type": "paragraph",
+            "children": [
+              {
+                "type": "text",
+                "text": "a"
+              },
+              {
+                "type": "break"
+              },
+              {
+                "type": "text",
+                "text": "b"
+              }
+            ]
+          }
+        ]
+      }
+    ],
+    "mentions": [],
+    "hashtags": [],
+    "plainText": "a\nb"
+  },
+  {
+    "name": "thematic breaks",
+    "input": "above\n\n---\n\nbelow\n\n***\n___",
+    "ast": [
+      {
+        "type": "paragraph",
+        "children": [
+          {
+            "type": "text",
+            "text": "above"
+          }
+        ]
+      },
+      {
+        "type": "divider"
+      },
+      {
+        "type": "paragraph",
+        "children": [
+          {
+            "type": "text",
+            "text": "below"
+          }
+        ]
+      },
+      {
+        "type": "divider"
+      },
+      {
+        "type": "divider"
+      }
+    ],
+    "mentions": [],
+    "hashtags": [],
+    "plainText": "above\nbelow"
+  },
+  {
+    "name": "inline HTML is shown as text",
+    "input": "a <b>bold</b> <span title=\"#x\">c</span>",
+    "ast": [
+      {
+        "type": "paragraph",
+        "children": [
+          {
+            "type": "text",
+            "text": "a <b>bold</b> <span title=\""
+          },
+          {
+            "type": "hashtag",
+            "tag": "x",
+            "text": "x"
+          },
+          {
+            "type": "text",
+            "text": "\">c</span>"
+          }
+        ]
+      }
+    ],
+    "mentions": [],
+    "hashtags": [
+      "x"
+    ],
+    "plainText": "a <b>bold</b> <span title=\"#x\">c</span>"
+  },
+  {
+    "name": "an HTML block is text and the Markdown inside it is parsed",
+    "input": "<div>\n*hi* #there\n</div>",
+    "ast": [
+      {
+        "type": "paragraph",
+        "children": [
+          {
+            "type": "text",
+            "text": "<div>"
+          },
+          {
+            "type": "break"
+          },
+          {
+            "type": "em",
+            "children": [
+              {
+                "type": "text",
+                "text": "hi"
+              }
+            ]
+          },
+          {
+            "type": "text",
+            "text": " "
+          },
+          {
+            "type": "hashtag",
+            "tag": "there",
+            "text": "there"
+          },
+          {
+            "type": "break"
+          },
+          {
+            "type": "text",
+            "text": "</div>"
+          }
+        ]
+      }
+    ],
+    "mentions": [],
+    "hashtags": [
+      "there"
+    ],
+    "plainText": "<div>\nhi #there\n</div>"
+  },
+  {
+    "name": "a line after an HTML line that isn't a tag keeps its formatting",
+    "input": "<div>\n<**#urgent**",
+    "ast": [
+      {
+        "type": "paragraph",
+        "children": [
+          {
+            "type": "text",
+            "text": "<div>"
+          },
+          {
+            "type": "break"
+          },
+          {
+            "type": "text",
+            "text": "<"
+          },
+          {
+            "type": "strong",
+            "children": [
+              {
+                "type": "hashtag",
+                "tag": "urgent",
+                "text": "urgent"
+              }
+            ]
+          }
+        ]
+      }
+    ],
+    "mentions": [],
+    "hashtags": [
+      "urgent"
+    ],
+    "plainText": "<div>\n<#urgent"
+  },
+  {
+    "name": "HTML comments and scripts are text",
+    "input": "<!-- note -->\n<script>alert(1)</script>",
+    "ast": [
+      {
+        "type": "paragraph",
+        "children": [
+          {
+            "type": "text",
+            "text": "<!-- note -->"
+          },
+          {
+            "type": "break"
+          },
+          {
+            "type": "text",
+            "text": "<script>alert(1)</script>"
+          }
+        ]
+      }
+    ],
+    "mentions": [],
+    "hashtags": [],
+    "plainText": "<!-- note -->\n<script>alert(1)</script>"
+  },
+  {
+    "name": "an HTML tag after a paragraph line continues the paragraph",
+    "input": "Hello\n<div>#tag</div>\n\n<p>\n\n# Title",
+    "ast": [
+      {
+        "type": "paragraph",
+        "children": [
+          {
+            "type": "text",
+            "text": "Hello"
+          },
+          {
+            "type": "break"
+          },
+          {
+            "type": "text",
+            "text": "<div>#tag</div>"
+          }
+        ]
+      },
+      {
+        "type": "paragraph",
+        "children": [
+          {
+            "type": "text",
+            "text": "<p>"
+          }
+        ]
+      },
+      {
+        "type": "heading",
+        "level": 1,
+        "children": [
+          {
+            "type": "text",
+            "text": "Title"
+          }
+        ]
+      }
+    ],
+    "mentions": [],
+    "hashtags": [],
+    "plainText": "Hello\n<div>#tag</div>\n<p>\nTitle"
+  },
+  {
+    "name": "HTML attributes do not hide Markdown",
+    "input": "<a href=\"x\">[link](https://example.com/#a) `<b>`</a>",
+    "ast": [
+      {
+        "type": "paragraph",
+        "children": [
+          {
+            "type": "text",
+            "text": "<a href=\"x\">"
+          },
+          {
+            "type": "link",
+            "href": "https://example.com/#a",
+            "children": [
+              {
+                "type": "text",
+                "text": "link"
+              }
+            ]
+          },
+          {
+            "type": "text",
+            "text": " "
+          },
+          {
+            "type": "code",
+            "text": "<b>"
+          },
+          {
+            "type": "text",
+            "text": "</a>"
+          }
+        ]
+      }
+    ],
+    "mentions": [],
+    "hashtags": [],
+    "plainText": "<a href=\"x\">link <b></a>"
+  },
+  {
+    "name": "http, https and mailto links",
+    "input": "[site](https://example.com) [plain](http://example.com/a) [mail](mailto:ana@example.com)",
+    "ast": [
+      {
+        "type": "paragraph",
+        "children": [
+          {
+            "type": "link",
+            "href": "https://example.com",
+            "children": [
+              {
+                "type": "text",
+                "text": "site"
+              }
+            ]
+          },
+          {
+            "type": "text",
+            "text": " "
+          },
+          {
+            "type": "link",
+            "href": "http://example.com/a",
+            "children": [
+              {
+                "type": "text",
+                "text": "plain"
+              }
+            ]
+          },
+          {
+            "type": "text",
+            "text": " "
+          },
+          {
+            "type": "link",
+            "href": "mailto:ana@example.com",
+            "children": [
+              {
+                "type": "text",
+                "text": "mail"
+              }
+            ]
+          }
+        ]
+      }
+    ],
+    "mentions": [],
+    "hashtags": [],
+    "plainText": "site plain mail"
+  },
+  {
+    "name": "javascript links render as their text",
+    "input": "[click](javascript:alert(1)) and [x](JavaScript:alert(1)) and [y](<javascript:alert(1)>)",
+    "ast": [
+      {
+        "type": "paragraph",
+        "children": [
+          {
+            "type": "text",
+            "text": "click and x and y"
+          }
+        ]
+      }
+    ],
+    "mentions": [],
+    "hashtags": [],
+    "plainText": "click and x and y"
+  },
+  {
+    "name": "an encoded javascript scheme renders as text",
+    "input": "[x](javascript&colon;alert(1)) [y](&#106;avascript:alert(1)) [z](java\\script:alert(1))",
+    "ast": [
+      {
+        "type": "paragraph",
+        "children": [
+          {
+            "type": "text",
+            "text": "x y z"
+          }
+        ]
+      }
+    ],
+    "mentions": [],
+    "hashtags": [],
+    "plainText": "x y z"
+  },
+  {
+    "name": "data, vbscript and file links render as their text",
+    "input": "[a](data:text/html;base64,PHNjcmlwdD4=) [b](vbscript:msgbox) [c](file:///etc/passwd)",
+    "ast": [
+      {
+        "type": "paragraph",
+        "children": [
+          {
+            "type": "text",
+            "text": "a b c"
+          }
+        ]
+      }
+    ],
+    "mentions": [],
+    "hashtags": [],
+    "plainText": "a b c"
+  },
+  {
+    "name": "relative, fragment and schemeless links render as their text",
+    "input": "[home](/groups) [anchor](#top) [bare](example.com) [proto](//example.com)",
+    "ast": [
+      {
+        "type": "paragraph",
+        "children": [
+          {
+            "type": "text",
+            "text": "home anchor bare proto"
+          }
+        ]
+      }
+    ],
+    "mentions": [],
+    "hashtags": [],
+    "plainText": "home anchor bare proto"
+  },
+  {
+    "name": "formatting inside a disallowed link is kept",
+    "input": "[**bold** text](ftp://example.com)",
+    "ast": [
+      {
+        "type": "paragraph",
+        "children": [
+          {
+            "type": "strong",
+            "children": [
+              {
+                "type": "text",
+                "text": "bold"
+              }
+            ]
+          },
+          {
+            "type": "text",
+            "text": " text"
+          }
+        ]
+      }
+    ],
+    "mentions": [],
+    "hashtags": [],
+    "plainText": "bold text"
+  },
+  {
+    "name": "a disallowed link's text can hold hashtags",
+    "input": "[#general](/groups/general) and x[#no](/no)",
+    "ast": [
+      {
+        "type": "paragraph",
+        "children": [
+          {
+            "type": "hashtag",
+            "tag": "general",
+            "text": "general"
+          },
+          {
+            "type": "text",
+            "text": " and x#no"
+          }
+        ]
+      }
+    ],
+    "mentions": [],
+    "hashtags": [
+      "general"
+    ],
+    "plainText": "#general and x#no"
+  },
+  {
+    "name": "link formatting is kept and hashtags inside links are not hashtags",
+    "input": "[**bold** #tag](https://example.com/x)",
+    "ast": [
+      {
+        "type": "paragraph",
+        "children": [
+          {
+            "type": "link",
+            "href": "https://example.com/x",
+            "children": [
+              {
+                "type": "strong",
+                "children": [
+                  {
+                    "type": "text",
+                    "text": "bold"
+                  }
+                ]
+              },
+              {
+                "type": "text",
+                "text": " #tag"
+              }
+            ]
+          }
+        ]
+      }
+    ],
+    "mentions": [],
+    "hashtags": [],
+    "plainText": "bold #tag"
+  },
+  {
+    "name": "links with titles and angle brackets",
+    "input": "[t](<https://example.com/a b> \"Title\") [u](https://example.com/u 'u')",
+    "ast": [
+      {
+        "type": "paragraph",
+        "children": [
+          {
+            "type": "link",
+            "href": "https://example.com/a%20b",
+            "children": [
+              {
+                "type": "text",
+                "text": "t"
+              }
+            ]
+          },
+          {
+            "type": "text",
+            "text": " "
+          },
+          {
+            "type": "link",
+            "href": "https://example.com/u",
+            "children": [
+              {
+                "type": "text",
+                "text": "u"
+              }
+            ]
+          }
+        ]
+      }
+    ],
+    "mentions": [],
+    "hashtags": [],
+    "plainText": "t u"
+  },
+  {
+    "name": "hrefs are percent-encoded and hosts punycoded",
+    "input": "[x](https://bücher.example/ä?q=é)",
+    "ast": [
+      {
+        "type": "paragraph",
+        "children": [
+          {
+            "type": "link",
+            "href": "https://xn--bcher-kva.example/%C3%A4?q=%C3%A9",
+            "children": [
+              {
+                "type": "text",
+                "text": "x"
+              }
+            ]
+          }
+        ]
+      }
+    ],
+    "mentions": [],
+    "hashtags": [],
+    "plainText": "x"
+  },
+  {
+    "name": "reference links",
+    "input": "[docs][d] and [Ana][a]\n\n[d]: https://example.com/docs\n[a]: user:0190a1b2-c3d4-7e5f-8a9b-0c1d2e3f4a5b",
+    "ast": [
+      {
+        "type": "paragraph",
+        "children": [
+          {
+            "type": "link",
+            "href": "https://example.com/docs",
+            "children": [
+              {
+                "type": "text",
+                "text": "docs"
+              }
+            ]
+          },
+          {
+            "type": "text",
+            "text": " and "
+          },
+          {
+            "type": "mention",
+            "userId": "0190a1b2-c3d4-7e5f-8a9b-0c1d2e3f4a5b",
+            "name": "Ana"
+          }
+        ]
+      }
+    ],
+    "mentions": [
+      "0190a1b2-c3d4-7e5f-8a9b-0c1d2e3f4a5b"
+    ],
+    "hashtags": [],
+    "plainText": "docs and @Ana"
+  },
+  {
+    "name": "footnote syntax is a link reference",
+    "input": "Text[^1]\n\n[^1]: note",
+    "ast": [
+      {
+        "type": "paragraph",
+        "children": [
+          {
+            "type": "text",
+            "text": "Text^1"
+          }
+        ]
+      }
+    ],
+    "mentions": [],
+    "hashtags": [],
+    "plainText": "Text^1"
+  },
+  {
+    "name": "autolinks",
+    "input": "<https://example.com/x> <mailto:ana@example.com> <ana@example.com> <ftp://example.com/f>",
+    "ast": [
+      {
+        "type": "paragraph",
+        "children": [
+          {
+            "type": "link",
+            "href": "https://example.com/x",
+            "children": [
+              {
+                "type": "text",
+                "text": "https://example.com/x"
+              }
+            ]
+          },
+          {
+            "type": "text",
+            "text": " "
+          },
+          {
+            "type": "link",
+            "href": "mailto:ana@example.com",
+            "children": [
+              {
+                "type": "text",
+                "text": "mailto:ana@example.com"
+              }
+            ]
+          },
+          {
+            "type": "text",
+            "text": " "
+          },
+          {
+            "type": "link",
+            "href": "mailto:ana@example.com",
+            "children": [
+              {
+                "type": "text",
+                "text": "ana@example.com"
+              }
+            ]
+          },
+          {
+            "type": "text",
+            "text": " ftp://example.com/f"
+          }
+        ]
+      }
+    ],
+    "mentions": [],
+    "hashtags": [],
+    "plainText": "https://example.com/x mailto:ana@example.com ana@example.com ftp://example.com/f"
+  },
+  {
+    "name": "an empty link has no children",
+    "input": "[](https://example.com)",
+    "ast": [
+      {
+        "type": "paragraph",
+        "children": [
+          {
+            "type": "link",
+            "href": "https://example.com",
+            "children": []
+          }
+        ]
+      }
+    ],
+    "mentions": [],
+    "hashtags": [],
+    "plainText": ""
+  },
+  {
+    "name": "bare http and https URLs become links",
+    "input": "See https://example.com/path and http://example.org.",
+    "ast": [
+      {
+        "type": "paragraph",
+        "children": [
+          {
+            "type": "text",
+            "text": "See "
+          },
+          {
+            "type": "link",
+            "href": "https://example.com/path",
+            "children": [
+              {
+                "type": "text",
+                "text": "https://example.com/path"
+              }
+            ]
+          },
+          {
+            "type": "text",
+            "text": " and "
+          },
+          {
+            "type": "link",
+            "href": "http://example.org",
+            "children": [
+              {
+                "type": "text",
+                "text": "http://example.org"
+              }
+            ]
+          },
+          {
+            "type": "text",
+            "text": "."
+          }
+        ]
+      }
+    ],
+    "mentions": [],
+    "hashtags": [],
+    "plainText": "See https://example.com/path and http://example.org."
+  },
+  {
+    "name": "schemeless domains, emails and other schemes stay text",
+    "input": "example.com www.example.com ana@example.com ftp://example.com mailto:ana@example.com",
+    "ast": [
+      {
+        "type": "paragraph",
+        "children": [
+          {
+            "type": "text",
+            "text": "example.com www.example.com ana@example.com ftp://example.com mailto:ana@example.com"
+          }
+        ]
+      }
+    ],
+    "mentions": [],
+    "hashtags": [],
+    "plainText": "example.com www.example.com ana@example.com ftp://example.com mailto:ana@example.com"
+  },
+  {
+    "name": "a hash in a URL's path, query or fragment is not a hashtag",
+    "input": "https://example.com/#/route https://example.com/a?tag=#x https://example.com/page#top",
+    "ast": [
+      {
+        "type": "paragraph",
+        "children": [
+          {
+            "type": "link",
+            "href": "https://example.com/#/route",
+            "children": [
+              {
+                "type": "text",
+                "text": "https://example.com/#/route"
+              }
+            ]
+          },
+          {
+            "type": "text",
+            "text": " "
+          },
+          {
+            "type": "link",
+            "href": "https://example.com/a?tag=#x",
+            "children": [
+              {
+                "type": "text",
+                "text": "https://example.com/a?tag=#x"
+              }
+            ]
+          },
+          {
+            "type": "text",
+            "text": " "
+          },
+          {
+            "type": "link",
+            "href": "https://example.com/page#top",
+            "children": [
+              {
+                "type": "text",
+                "text": "https://example.com/page#top"
+              }
+            ]
+          }
+        ]
+      }
+    ],
+    "mentions": [],
+    "hashtags": [],
+    "plainText": "https://example.com/#/route https://example.com/a?tag=#x https://example.com/page#top"
+  },
+  {
+    "name": "URLs inside parentheses",
+    "input": "(see https://example.com/a#b) and (https://example.com/wiki/Foo_(bar)#x)",
+    "ast": [
+      {
+        "type": "paragraph",
+        "children": [
+          {
+            "type": "text",
+            "text": "(see "
+          },
+          {
+            "type": "link",
+            "href": "https://example.com/a#b",
+            "children": [
+              {
+                "type": "text",
+                "text": "https://example.com/a#b"
+              }
+            ]
+          },
+          {
+            "type": "text",
+            "text": ") and ("
+          },
+          {
+            "type": "link",
+            "href": "https://example.com/wiki/Foo_(bar)#x",
+            "children": [
+              {
+                "type": "text",
+                "text": "https://example.com/wiki/Foo_(bar)#x"
+              }
+            ]
+          },
+          {
+            "type": "text",
+            "text": ")"
+          }
+        ]
+      }
+    ],
+    "mentions": [],
+    "hashtags": [],
+    "plainText": "(see https://example.com/a#b) and (https://example.com/wiki/Foo_(bar)#x)"
+  },
+  {
+    "name": "a hashtag after an unbalanced parenthesis ends the URL",
+    "input": "https://example.com/a(#b",
+    "ast": [
+      {
+        "type": "paragraph",
+        "children": [
+          {
+            "type": "link",
+            "href": "https://example.com/a",
+            "children": [
+              {
+                "type": "text",
+                "text": "https://example.com/a"
+              }
+            ]
+          },
+          {
+            "type": "text",
+            "text": "("
+          },
+          {
+            "type": "hashtag",
+            "tag": "b",
+            "text": "b"
+          }
+        ]
+      }
+    ],
+    "mentions": [],
+    "hashtags": [
+      "b"
+    ],
+    "plainText": "https://example.com/a(#b"
+  },
+  {
+    "name": "emphasis characters inside a URL belong to the URL",
+    "input": "https://example.com/_a_#frag and https://example.com/q?x=_y_&z=*w*1",
+    "ast": [
+      {
+        "type": "paragraph",
+        "children": [
+          {
+            "type": "link",
+            "href": "https://example.com/_a_#frag",
+            "children": [
+              {
+                "type": "text",
+                "text": "https://example.com/_a_#frag"
+              }
+            ]
+          },
+          {
+            "type": "text",
+            "text": " and "
+          },
+          {
+            "type": "link",
+            "href": "https://example.com/q?x=_y_&z=*w*1",
+            "children": [
+              {
+                "type": "text",
+                "text": "https://example.com/q?x=_y_&z=*w*1"
+              }
+            ]
+          }
+        ]
+      }
+    ],
+    "mentions": [],
+    "hashtags": [],
+    "plainText": "https://example.com/_a_#frag and https://example.com/q?x=_y_&z=*w*1"
+  },
+  {
+    "name": "trailing punctuation is not part of a URL",
+    "input": "Go to https://example.com/a, https://example.com/b! https://example.com/c? \"https://example.com/d\"",
+    "ast": [
+      {
+        "type": "paragraph",
+        "children": [
+          {
+            "type": "text",
+            "text": "Go to "
+          },
+          {
+            "type": "link",
+            "href": "https://example.com/a",
+            "children": [
+              {
+                "type": "text",
+                "text": "https://example.com/a"
+              }
+            ]
+          },
+          {
+            "type": "text",
+            "text": ", "
+          },
+          {
+            "type": "link",
+            "href": "https://example.com/b",
+            "children": [
+              {
+                "type": "text",
+                "text": "https://example.com/b"
+              }
+            ]
+          },
+          {
+            "type": "text",
+            "text": "! "
+          },
+          {
+            "type": "link",
+            "href": "https://example.com/c",
+            "children": [
+              {
+                "type": "text",
+                "text": "https://example.com/c"
+              }
+            ]
+          },
+          {
+            "type": "text",
+            "text": "? \""
+          },
+          {
+            "type": "link",
+            "href": "https://example.com/d",
+            "children": [
+              {
+                "type": "text",
+                "text": "https://example.com/d"
+              }
+            ]
+          },
+          {
+            "type": "text",
+            "text": "\""
+          }
+        ]
+      }
+    ],
+    "mentions": [],
+    "hashtags": [],
+    "plainText": "Go to https://example.com/a, https://example.com/b! https://example.com/c? \"https://example.com/d\""
+  },
+  {
+    "name": "a URL in a code span is not a link",
+    "input": "`https://example.com/#x`",
+    "ast": [
+      {
+        "type": "paragraph",
+        "children": [
+          {
+            "type": "code",
+            "text": "https://example.com/#x"
+          }
+        ]
+      }
+    ],
+    "mentions": [],
+    "hashtags": [],
+    "plainText": "https://example.com/#x"
+  },
+  {
+    "name": "an uppercase scheme is lowercased in the href",
+    "input": "HTTPS://EXAMPLE.COM/#Tag",
+    "ast": [
+      {
+        "type": "paragraph",
+        "children": [
+          {
+            "type": "link",
+            "href": "https://EXAMPLE.COM/#Tag",
+            "children": [
+              {
+                "type": "text",
+                "text": "HTTPS://EXAMPLE.COM/#Tag"
+              }
+            ]
+          }
+        ]
+      }
+    ],
+    "mentions": [],
+    "hashtags": [],
+    "plainText": "HTTPS://EXAMPLE.COM/#Tag"
+  },
+  {
+    "name": "every link scheme is lowercased in the href",
+    "input": "[a](Mailto:ana@example.com) <HTTP://x.test/A> ![b](hTtPs://x.test/B)",
+    "ast": [
+      {
+        "type": "paragraph",
+        "children": [
+          {
+            "type": "link",
+            "href": "mailto:ana@example.com",
+            "children": [
+              {
+                "type": "text",
+                "text": "a"
+              }
+            ]
+          },
+          {
+            "type": "text",
+            "text": " "
+          },
+          {
+            "type": "link",
+            "href": "http://x.test/A",
+            "children": [
+              {
+                "type": "text",
+                "text": "HTTP://x.test/A"
+              }
+            ]
+          },
+          {
+            "type": "text",
+            "text": " "
+          },
+          {
+            "type": "link",
+            "href": "https://x.test/B",
+            "children": [
+              {
+                "type": "text",
+                "text": "b"
+              }
+            ]
+          }
+        ]
+      }
+    ],
+    "mentions": [],
+    "hashtags": [],
+    "plainText": "a HTTP://x.test/A b"
+  },
+  {
+    "name": "a URL needs a boundary before its scheme",
+    "input": "xhttps://example.com/#a and (https://example.com/#b)",
+    "ast": [
+      {
+        "type": "paragraph",
+        "children": [
+          {
+            "type": "text",
+            "text": "xhttps://example.com/#a and ("
+          },
+          {
+            "type": "link",
+            "href": "https://example.com/#b",
+            "children": [
+              {
+                "type": "text",
+                "text": "https://example.com/#b"
+              }
+            ]
+          },
+          {
+            "type": "text",
+            "text": ")"
+          }
+        ]
+      }
+    ],
+    "mentions": [],
+    "hashtags": [],
+    "plainText": "xhttps://example.com/#a and (https://example.com/#b)"
+  },
+  {
+    "name": "a URL in an image description is matched, so its underscores stay text",
+    "input": "![see https://x.test/_a_#f](https://y.test)",
+    "ast": [
+      {
+        "type": "paragraph",
+        "children": [
+          {
+            "type": "link",
+            "href": "https://y.test",
+            "children": [
+              {
+                "type": "text",
+                "text": "see https://x.test/_a_#f"
+              }
+            ]
+          }
+        ]
+      }
+    ],
+    "mentions": [],
+    "hashtags": [],
+    "plainText": "see https://x.test/_a_#f"
+  },
+  {
+    "name": "a bare URL takes backticks before a code span can",
+    "input": "https://x.test/`a` and `code`",
+    "ast": [
+      {
+        "type": "paragraph",
+        "children": [
+          {
+            "type": "link",
+            "href": "https://x.test/%60a%60",
+            "children": [
+              {
+                "type": "text",
+                "text": "https://x.test/`a`"
+              }
+            ]
+          },
+          {
+            "type": "text",
+            "text": " and "
+          },
+          {
+            "type": "code",
+            "text": "code"
+          }
+        ]
+      }
+    ],
+    "mentions": [],
+    "hashtags": [],
+    "plainText": "https://x.test/`a` and code"
+  },
+  {
+    "name": "a backtick in a URL doesn't start a code span that hides the next URL",
+    "input": "https://x.test/`a https://y.test/(#b) `",
+    "ast": [
+      {
+        "type": "paragraph",
+        "children": [
+          {
+            "type": "link",
+            "href": "https://x.test/%60a",
+            "children": [
+              {
+                "type": "text",
+                "text": "https://x.test/`a"
+              }
+            ]
+          },
+          {
+            "type": "text",
+            "text": " "
+          },
+          {
+            "type": "link",
+            "href": "https://y.test/(#b)",
+            "children": [
+              {
+                "type": "text",
+                "text": "https://y.test/(#b)"
+              }
+            ]
+          },
+          {
+            "type": "text",
+            "text": " `"
+          }
+        ]
+      }
+    ],
+    "mentions": [],
+    "hashtags": [],
+    "plainText": "https://x.test/`a https://y.test/(#b) `"
+  },
+  {
+    "name": "a bare URL can end in a backslash, which then escapes nothing",
+    "input": "see https://x.test/a\\<https://y.test>",
+    "ast": [
+      {
+        "type": "paragraph",
+        "children": [
+          {
+            "type": "text",
+            "text": "see "
+          },
+          {
+            "type": "link",
+            "href": "https://x.test/a%5C",
+            "children": [
+              {
+                "type": "text",
+                "text": "https://x.test/a\\"
+              }
+            ]
+          },
+          {
+            "type": "link",
+            "href": "https://y.test",
+            "children": [
+              {
+                "type": "text",
+                "text": "https://y.test"
+              }
+            ]
+          }
+        ]
+      }
+    ],
+    "mentions": [],
+    "hashtags": [],
+    "plainText": "see https://x.test/a\\https://y.test"
+  },
+  {
+    "name": "a URL after a dot ends where the next URL starts",
+    "input": "a.https://x.test/https://y.test/",
+    "ast": [
+      {
+        "type": "paragraph",
+        "children": [
+          {
+            "type": "text",
+            "text": "a."
+          },
+          {
+            "type": "link",
+            "href": "https://x.test/",
+            "children": [
+              {
+                "type": "text",
+                "text": "https://x.test/"
+              }
+            ]
+          },
+          {
+            "type": "link",
+            "href": "https://y.test/",
+            "children": [
+              {
+                "type": "text",
+                "text": "https://y.test/"
+              }
+            ]
+          }
+        ]
+      }
+    ],
+    "mentions": [],
+    "hashtags": [],
+    "plainText": "a.https://x.test/https://y.test/"
+  },
+  {
+    "name": "an HTML line doesn't end an image description, and a URL after it is matched",
+    "input": "![see\n<div>\nhttps://x.test/_a_](https://y.test) #tag",
+    "ast": [
+      {
+        "type": "paragraph",
+        "children": [
+          {
+            "type": "link",
+            "href": "https://y.test",
+            "children": [
+              {
+                "type": "text",
+                "text": "see <div> https://x.test/_a_"
+              }
+            ]
+          },
+          {
+            "type": "text",
+            "text": " "
+          },
+          {
+            "type": "hashtag",
+            "tag": "tag",
+            "text": "tag"
+          }
+        ]
+      }
+    ],
+    "mentions": [],
+    "hashtags": [
+      "tag"
+    ],
+    "plainText": "see <div> https://x.test/_a_ #tag"
+  },
+  {
+    "name": "a URL in an image description ends with the description",
+    "input": "![https://x.test/\"a](https://y.test)#tag\"",
+    "ast": [
+      {
+        "type": "paragraph",
+        "children": [
+          {
+            "type": "link",
+            "href": "https://y.test",
+            "children": [
+              {
+                "type": "text",
+                "text": "https://x.test/\"a"
+              }
+            ]
+          },
+          {
+            "type": "hashtag",
+            "tag": "tag",
+            "text": "tag"
+          },
+          {
+            "type": "text",
+            "text": "\""
+          }
+        ]
+      }
+    ],
+    "mentions": [],
+    "hashtags": [
+      "tag"
+    ],
+    "plainText": "https://x.test/\"a#tag\""
+  },
+  {
+    "name": "a URL's backtick keeps a line that starts with backticks from opening a code block",
+    "input": "``` https://x.test/`a\n#tag",
+    "ast": [
+      {
+        "type": "paragraph",
+        "children": [
+          {
+            "type": "text",
+            "text": "``` "
+          },
+          {
+            "type": "link",
+            "href": "https://x.test/%60a",
+            "children": [
+              {
+                "type": "text",
+                "text": "https://x.test/`a"
+              }
+            ]
+          },
+          {
+            "type": "break"
+          },
+          {
+            "type": "hashtag",
+            "tag": "tag",
+            "text": "tag"
+          }
+        ]
+      }
+    ],
+    "mentions": [],
+    "hashtags": [
+      "tag"
+    ],
+    "plainText": "``` https://x.test/`a\n#tag"
+  },
+  {
+    "name": "a URL's backtick on a line that starts with backticks doesn't pair with a later one",
+    "input": "```http://` #b`",
+    "ast": [
+      {
+        "type": "paragraph",
+        "children": [
+          {
+            "type": "text",
+            "text": "```"
+          },
+          {
+            "type": "link",
+            "href": "http://%60",
+            "children": [
+              {
+                "type": "text",
+                "text": "http://`"
+              }
+            ]
+          },
+          {
+            "type": "text",
+            "text": " "
+          },
+          {
+            "type": "hashtag",
+            "tag": "b",
+            "text": "b"
+          },
+          {
+            "type": "text",
+            "text": "`"
+          }
+        ]
+      }
+    ],
+    "mentions": [],
+    "hashtags": [
+      "b"
+    ],
+    "plainText": "```http://` #b`"
+  },
+  {
+    "name": "backticks inside one URL on a line that starts with backticks don't pair",
+    "input": "``` https://x.test/`a`b #c",
+    "ast": [
+      {
+        "type": "paragraph",
+        "children": [
+          {
+            "type": "text",
+            "text": "``` "
+          },
+          {
+            "type": "link",
+            "href": "https://x.test/%60a%60b",
+            "children": [
+              {
+                "type": "text",
+                "text": "https://x.test/`a`b"
+              }
+            ]
+          },
+          {
+            "type": "text",
+            "text": " "
+          },
+          {
+            "type": "hashtag",
+            "tag": "c",
+            "text": "c"
+          }
+        ]
+      }
+    ],
+    "mentions": [],
+    "hashtags": [
+      "c"
+    ],
+    "plainText": "``` https://x.test/`a`b #c"
+  },
+  {
+    "name": "mention",
+    "input": "Thanks @[Ana Lima](user:0190a1b2-c3d4-7e5f-8a9b-0c1d2e3f4a5b)!",
+    "ast": [
+      {
+        "type": "paragraph",
+        "children": [
+          {
+            "type": "text",
+            "text": "Thanks "
+          },
+          {
+            "type": "mention",
+            "userId": "0190a1b2-c3d4-7e5f-8a9b-0c1d2e3f4a5b",
+            "name": "Ana Lima"
+          },
+          {
+            "type": "text",
+            "text": "!"
+          }
+        ]
+      }
+    ],
+    "mentions": [
+      "0190a1b2-c3d4-7e5f-8a9b-0c1d2e3f4a5b"
+    ],
+    "hashtags": [],
+    "plainText": "Thanks @Ana Lima!"
+  },
+  {
+    "name": "a mention without its at sign, and only one at sign belongs to it",
+    "input": "[Ana](user:0190a1b2-c3d4-7e5f-8a9b-0c1d2e3f4a5b) and @@[Ben](user:0190a1b2-c3d4-7e5f-8a9b-0c1d2e3f4a5c)",
+    "ast": [
+      {
+        "type": "paragraph",
+        "children": [
+          {
+            "type": "mention",
+            "userId": "0190a1b2-c3d4-7e5f-8a9b-0c1d2e3f4a5b",
+            "name": "Ana"
+          },
+          {
+            "type": "text",
+            "text": " and @"
+          },
+          {
+            "type": "mention",
+            "userId": "0190a1b2-c3d4-7e5f-8a9b-0c1d2e3f4a5c",
+            "name": "Ben"
+          }
+        ]
+      }
+    ],
+    "mentions": [
+      "0190a1b2-c3d4-7e5f-8a9b-0c1d2e3f4a5b",
+      "0190a1b2-c3d4-7e5f-8a9b-0c1d2e3f4a5c"
+    ],
+    "hashtags": [],
+    "plainText": "@Ana and @@Ben"
+  },
+  {
+    "name": "UUIDs are reported in lowercase and mentions are unique",
+    "input": "@[Ana](user:0190A1B2-C3D4-7E5F-8A9B-0C1D2E3F4A5B) @[Ana again](USER:0190a1b2-c3d4-7e5f-8a9b-0c1d2e3f4a5b) @[Ben](user:0190a1b2-c3d4-7e5f-8a9b-0c1d2e3f4a5c)",
+    "ast": [
+      {
+        "type": "paragraph",
+        "children": [
+          {
+            "type": "mention",
+            "userId": "0190a1b2-c3d4-7e5f-8a9b-0c1d2e3f4a5b",
+            "name": "Ana"
+          },
+          {
+            "type": "text",
+            "text": " "
+          },
+          {
+            "type": "mention",
+            "userId": "0190a1b2-c3d4-7e5f-8a9b-0c1d2e3f4a5b",
+            "name": "Ana again"
+          },
+          {
+            "type": "text",
+            "text": " "
+          },
+          {
+            "type": "mention",
+            "userId": "0190a1b2-c3d4-7e5f-8a9b-0c1d2e3f4a5c",
+            "name": "Ben"
+          }
+        ]
+      }
+    ],
+    "mentions": [
+      "0190a1b2-c3d4-7e5f-8a9b-0c1d2e3f4a5b",
+      "0190a1b2-c3d4-7e5f-8a9b-0c1d2e3f4a5c"
+    ],
+    "hashtags": [],
+    "plainText": "@Ana @Ana again @Ben"
+  },
+  {
+    "name": "a mention's name is shown as plain text",
+    "input": "@[**Ana** `L.`](user:0190a1b2-c3d4-7e5f-8a9b-0c1d2e3f4a5b)",
+    "ast": [
+      {
+        "type": "paragraph",
+        "children": [
+          {
+            "type": "mention",
+            "userId": "0190a1b2-c3d4-7e5f-8a9b-0c1d2e3f4a5b",
+            "name": "Ana L."
+          }
+        ]
+      }
+    ],
+    "mentions": [
+      "0190a1b2-c3d4-7e5f-8a9b-0c1d2e3f4a5b"
+    ],
+    "hashtags": [],
+    "plainText": "@Ana L."
+  },
+  {
+    "name": "a mention's name can hold escaped brackets and backslashes",
+    "input": "@[Ana \\[admin\\] \\\\o/](user:0190a1b2-c3d4-7e5f-8a9b-0c1d2e3f4a5b)",
+    "ast": [
+      {
+        "type": "paragraph",
+        "children": [
+          {
+            "type": "mention",
+            "userId": "0190a1b2-c3d4-7e5f-8a9b-0c1d2e3f4a5b",
+            "name": "Ana [admin] \\o/"
+          }
+        ]
+      }
+    ],
+    "mentions": [
+      "0190a1b2-c3d4-7e5f-8a9b-0c1d2e3f4a5b"
+    ],
+    "hashtags": [],
+    "plainText": "@Ana [admin] \\o/"
+  },
+  {
+    "name": "a mention's name is trimmed and line breaks become spaces",
+    "input": "@[ Ana\nLima ](user:0190a1b2-c3d4-7e5f-8a9b-0c1d2e3f4a5b)",
+    "ast": [
+      {
+        "type": "paragraph",
+        "children": [
+          {
+            "type": "mention",
+            "userId": "0190a1b2-c3d4-7e5f-8a9b-0c1d2e3f4a5b",
+            "name": "Ana Lima"
+          }
+        ]
+      }
+    ],
+    "mentions": [
+      "0190a1b2-c3d4-7e5f-8a9b-0c1d2e3f4a5b"
+    ],
+    "hashtags": [],
+    "plainText": "@Ana Lima"
+  },
+  {
+    "name": "malformed UUIDs are not mentions",
+    "input": "@[Ana](user:0190a1b2-c3d4-7e5f-8a9b) @[Ben](user:0190a1b2c3d47e5f8a9b0c1d2e3f4a5c) @[Cy](user:{0190a1b2-c3d4-7e5f-8a9b-0c1d2e3f4a5b}) @[Di](user:0190a1b2-c3d4-7e5f-8a9b-0c1d2e3f4a5bx) @[Ed](user:gggggggg-c3d4-7e5f-8a9b-0c1d2e3f4a5b) @[Flo](user:0190a1b2-c3d4-7e5f-8a9b-0c1d2e3f4a5b/x)",
+    "ast": [
+      {
+        "type": "paragraph",
+        "children": [
+          {
+            "type": "text",
+            "text": "@Ana @Ben @Cy @Di @Ed @Flo"
+          }
+        ]
+      }
+    ],
+    "mentions": [],
+    "hashtags": [],
+    "plainText": "@Ana @Ben @Cy @Di @Ed @Flo"
+  },
+  {
+    "name": "empty mention names are not mentions",
+    "input": "@[](user:0190a1b2-c3d4-7e5f-8a9b-0c1d2e3f4a5b) and @[   ](user:0190a1b2-c3d4-7e5f-8a9b-0c1d2e3f4a5c)",
+    "ast": [
+      {
+        "type": "paragraph",
+        "children": [
+          {
+            "type": "text",
+            "text": "@ and @   "
+          }
+        ]
+      }
+    ],
+    "mentions": [],
+    "hashtags": [],
+    "plainText": "@ and @"
+  },
+  {
+    "name": "mentions in headings, quotes and emphasis",
+    "input": "# Hi @[Ana](user:0190a1b2-c3d4-7e5f-8a9b-0c1d2e3f4a5b)\n\n> *cc @[Ben](user:0190a1b2-c3d4-7e5f-8a9b-0c1d2e3f4a5c)*",
+    "ast": [
+      {
+        "type": "heading",
+        "level": 1,
+        "children": [
+          {
+            "type": "text",
+            "text": "Hi "
+          },
+          {
+            "type": "mention",
+            "userId": "0190a1b2-c3d4-7e5f-8a9b-0c1d2e3f4a5b",
+            "name": "Ana"
+          }
+        ]
+      },
+      {
+        "type": "quote",
+        "children": [
+          {
+            "type": "paragraph",
+            "children": [
+              {
+                "type": "em",
+                "children": [
+                  {
+                    "type": "text",
+                    "text": "cc "
+                  },
+                  {
+                    "type": "mention",
+                    "userId": "0190a1b2-c3d4-7e5f-8a9b-0c1d2e3f4a5c",
+                    "name": "Ben"
+                  }
+                ]
+              }
+            ]
+          }
+        ]
+      }
+    ],
+    "mentions": [
+      "0190a1b2-c3d4-7e5f-8a9b-0c1d2e3f4a5b",
+      "0190a1b2-c3d4-7e5f-8a9b-0c1d2e3f4a5c"
+    ],
+    "hashtags": [],
+    "plainText": "Hi @Ana\ncc @Ben"
+  },
+  {
+    "name": "a mention with a title and angle brackets",
+    "input": "@[Ana](<user:0190a1b2-c3d4-7e5f-8a9b-0c1d2e3f4a5b> \"Ana\")",
+    "ast": [
+      {
+        "type": "paragraph",
+        "children": [
+          {
+            "type": "mention",
+            "userId": "0190a1b2-c3d4-7e5f-8a9b-0c1d2e3f4a5b",
+            "name": "Ana"
+          }
+        ]
+      }
+    ],
+    "mentions": [
+      "0190a1b2-c3d4-7e5f-8a9b-0c1d2e3f4a5b"
+    ],
+    "hashtags": [],
+    "plainText": "@Ana"
+  },
+  {
+    "name": "an autolink to a user is a mention, also in the text of a link shown as text",
+    "input": "<user:0190a1b2-c3d4-7e5f-8a9b-0c1d2e3f4a5b> and [a <user:0190a1b2-c3d4-7e5f-8a9b-0c1d2e3f4a5c> b](javascript:x) and [c <user:0190a1b2-c3d4-7e5f-8a9b-0c1d2e3f4a5b> d](https://x.test)",
+    "ast": [
+      {
+        "type": "paragraph",
+        "children": [
+          {
+            "type": "mention",
+            "userId": "0190a1b2-c3d4-7e5f-8a9b-0c1d2e3f4a5b",
+            "name": "user:0190a1b2-c3d4-7e5f-8a9b-0c1d2e3f4a5b"
+          },
+          {
+            "type": "text",
+            "text": " and a "
+          },
+          {
+            "type": "mention",
+            "userId": "0190a1b2-c3d4-7e5f-8a9b-0c1d2e3f4a5c",
+            "name": "user:0190a1b2-c3d4-7e5f-8a9b-0c1d2e3f4a5c"
+          },
+          {
+            "type": "text",
+            "text": " b and "
+          },
+          {
+            "type": "link",
+            "href": "https://x.test",
+            "children": [
+              {
+                "type": "text",
+                "text": "c user:0190a1b2-c3d4-7e5f-8a9b-0c1d2e3f4a5b d"
+              }
+            ]
+          }
+        ]
+      }
+    ],
+    "mentions": [
+      "0190a1b2-c3d4-7e5f-8a9b-0c1d2e3f4a5b",
+      "0190a1b2-c3d4-7e5f-8a9b-0c1d2e3f4a5c"
+    ],
+    "hashtags": [],
+    "plainText": "@user:0190a1b2-c3d4-7e5f-8a9b-0c1d2e3f4a5b and a @user:0190a1b2-c3d4-7e5f-8a9b-0c1d2e3f4a5c b and c user:0190a1b2-c3d4-7e5f-8a9b-0c1d2e3f4a5b d"
+  },
+  {
+    "name": "an at sign before formatting is not part of a mention",
+    "input": "@**[Ana](user:0190a1b2-c3d4-7e5f-8a9b-0c1d2e3f4a5b)**",
+    "ast": [
+      {
+        "type": "paragraph",
+        "children": [
+          {
+            "type": "text",
+            "text": "@"
+          },
+          {
+            "type": "strong",
+            "children": [
+              {
+                "type": "mention",
+                "userId": "0190a1b2-c3d4-7e5f-8a9b-0c1d2e3f4a5b",
+                "name": "Ana"
+              }
+            ]
+          }
+        ]
+      }
+    ],
+    "mentions": [
+      "0190a1b2-c3d4-7e5f-8a9b-0c1d2e3f4a5b"
+    ],
+    "hashtags": [],
+    "plainText": "@@Ana"
+  },
+  {
+    "name": "an escaped mention name with brackets round-trips",
+    "input": "@[Ada \\[Lovelace\\]](user:0190a1b2-c3d4-7e5f-8a9b-0c1d2e3f4a5b)",
+    "ast": [
+      {
+        "type": "paragraph",
+        "children": [
+          {
+            "type": "mention",
+            "userId": "0190a1b2-c3d4-7e5f-8a9b-0c1d2e3f4a5b",
+            "name": "Ada [Lovelace]"
+          }
+        ]
+      }
+    ],
+    "mentions": [
+      "0190a1b2-c3d4-7e5f-8a9b-0c1d2e3f4a5b"
+    ],
+    "hashtags": [],
+    "plainText": "@Ada [Lovelace]"
+  },
+  {
+    "name": "an escaped mention name with emphasis delimiters round-trips",
+    "input": "@[A\\*B\\*C](user:0190a1b2-c3d4-7e5f-8a9b-0c1d2e3f4a5b)",
+    "ast": [
+      {
+        "type": "paragraph",
+        "children": [
+          {
+            "type": "mention",
+            "userId": "0190a1b2-c3d4-7e5f-8a9b-0c1d2e3f4a5b",
+            "name": "A*B*C"
+          }
+        ]
+      }
+    ],
+    "mentions": [
+      "0190a1b2-c3d4-7e5f-8a9b-0c1d2e3f4a5b"
+    ],
+    "hashtags": [],
+    "plainText": "@A*B*C"
+  },
+  {
+    "name": "an escaped mention name with an apostrophe, a character reference and angle brackets round-trips",
+    "input": "@[O\\'Brien \\& Co \\<x\\>](user:0190a1b2-c3d4-7e5f-8a9b-0c1d2e3f4a5b)",
+    "ast": [
+      {
+        "type": "paragraph",
+        "children": [
+          {
+            "type": "mention",
+            "userId": "0190a1b2-c3d4-7e5f-8a9b-0c1d2e3f4a5b",
+            "name": "O'Brien & Co <x>"
+          }
+        ]
+      }
+    ],
+    "mentions": [
+      "0190a1b2-c3d4-7e5f-8a9b-0c1d2e3f4a5b"
+    ],
+    "hashtags": [],
+    "plainText": "@O'Brien & Co <x>"
+  },
+  {
+    "name": "an escaped mention name with a backslash round-trips",
+    "input": "@[back\\\\slash](user:0190a1b2-c3d4-7e5f-8a9b-0c1d2e3f4a5b)",
+    "ast": [
+      {
+        "type": "paragraph",
+        "children": [
+          {
+            "type": "mention",
+            "userId": "0190a1b2-c3d4-7e5f-8a9b-0c1d2e3f4a5b",
+            "name": "back\\slash"
+          }
+        ]
+      }
+    ],
+    "mentions": [
+      "0190a1b2-c3d4-7e5f-8a9b-0c1d2e3f4a5b"
+    ],
+    "hashtags": [],
+    "plainText": "@back\\slash"
+  },
+  {
+    "name": "an escaped mention name with every ASCII punctuation character round-trips",
+    "input": "@[\\!\\\"\\#\\$\\%\\&\\'\\(\\)\\*\\+\\,\\-\\.\\/\\:\\;\\<\\=\\>\\?\\@\\[\\\\\\]\\^\\_\\`\\{\\|\\}\\~](user:0190a1b2-c3d4-7e5f-8a9b-0c1d2e3f4a5b)",
+    "ast": [
+      {
+        "type": "paragraph",
+        "children": [
+          {
+            "type": "mention",
+            "userId": "0190a1b2-c3d4-7e5f-8a9b-0c1d2e3f4a5b",
+            "name": "!\"#$%&'()*+,-./:;<=>?@[\\]^_`{|}~"
+          }
+        ]
+      }
+    ],
+    "mentions": [
+      "0190a1b2-c3d4-7e5f-8a9b-0c1d2e3f4a5b"
+    ],
+    "hashtags": [],
+    "plainText": "@!\"#$%&'()*+,-./:;<=>?@[\\]^_`{|}~"
+  },
+  {
+    "name": "an escaped mention name with emoji, joiners, right-to-left text and combining marks round-trips",
+    "input": "@[👩‍💻 Zoë דנה دانة‌ها ‏é \\(she\\/her\\)](user:0190a1b2-c3d4-7e5f-8a9b-0c1d2e3f4a5b)",
+    "ast": [
+      {
+        "type": "paragraph",
+        "children": [
+          {
+            "type": "mention",
+            "userId": "0190a1b2-c3d4-7e5f-8a9b-0c1d2e3f4a5b",
+            "name": "👩‍💻 Zoë דנה دانة‌ها ‏é (she/her)"
+          }
+        ]
+      }
+    ],
+    "mentions": [
+      "0190a1b2-c3d4-7e5f-8a9b-0c1d2e3f4a5b"
+    ],
+    "hashtags": [],
+    "plainText": "@👩‍💻 Zoë דנה دانة‌ها ‏é (she/her)"
+  },
+  {
+    "name": "unescaped punctuation in a mention name is parsed as Markdown",
+    "input": "@[A*B*C](user:0190a1b2-c3d4-7e5f-8a9b-0c1d2e3f4a5b) @[Tom &amp; Jerry](user:0190a1b2-c3d4-7e5f-8a9b-0c1d2e3f4a5c)",
+    "ast": [
+      {
+        "type": "paragraph",
+        "children": [
+          {
+            "type": "mention",
+            "userId": "0190a1b2-c3d4-7e5f-8a9b-0c1d2e3f4a5b",
+            "name": "ABC"
+          },
+          {
+            "type": "text",
+            "text": " "
+          },
+          {
+            "type": "mention",
+            "userId": "0190a1b2-c3d4-7e5f-8a9b-0c1d2e3f4a5c",
+            "name": "Tom & Jerry"
+          }
+        ]
+      }
+    ],
+    "mentions": [
+      "0190a1b2-c3d4-7e5f-8a9b-0c1d2e3f4a5b",
+      "0190a1b2-c3d4-7e5f-8a9b-0c1d2e3f4a5c"
+    ],
+    "hashtags": [],
+    "plainText": "@ABC @Tom & Jerry"
+  },
+  {
+    "name": "hashtags",
+    "input": "#launch day for #Beacon_2 and #2fast",
+    "ast": [
+      {
+        "type": "paragraph",
+        "children": [
+          {
+            "type": "hashtag",
+            "tag": "launch",
+            "text": "launch"
+          },
+          {
+            "type": "text",
+            "text": " day for "
+          },
+          {
+            "type": "hashtag",
+            "tag": "beacon_2",
+            "text": "Beacon_2"
+          },
+          {
+            "type": "text",
+            "text": " and #2fast"
+          }
+        ]
+      }
+    ],
+    "mentions": [],
+    "hashtags": [
+      "launch",
+      "beacon_2"
+    ],
+    "plainText": "#launch day for #Beacon_2 and #2fast"
+  },
+  {
+    "name": "a hashtag needs a boundary before it",
+    "input": "C# page#top a#b 1#c #ok",
+    "ast": [
+      {
+        "type": "paragraph",
+        "children": [
+          {
+            "type": "text",
+            "text": "C# page#top a#b 1#c "
+          },
+          {
+            "type": "hashtag",
+            "tag": "ok",
+            "text": "ok"
+          }
+        ]
+      }
+    ],
+    "mentions": [],
+    "hashtags": [
+      "ok"
+    ],
+    "plainText": "C# page#top a#b 1#c #ok"
+  },
+  {
+    "name": "hashtags after opening punctuation",
+    "input": "(#one) [#two] {#three} \"#four\" '#five' “#six” ‘#seven’ «#eight»",
+    "ast": [
+      {
+        "type": "paragraph",
+        "children": [
+          {
+            "type": "text",
+            "text": "("
+          },
+          {
+            "type": "hashtag",
+            "tag": "one",
+            "text": "one"
+          },
+          {
+            "type": "text",
+            "text": ") ["
+          },
+          {
+            "type": "hashtag",
+            "tag": "two",
+            "text": "two"
+          },
+          {
+            "type": "text",
+            "text": "] {"
+          },
+          {
+            "type": "hashtag",
+            "tag": "three",
+            "text": "three"
+          },
+          {
+            "type": "text",
+            "text": "} \""
+          },
+          {
+            "type": "hashtag",
+            "tag": "four",
+            "text": "four"
+          },
+          {
+            "type": "text",
+            "text": "\" '"
+          },
+          {
+            "type": "hashtag",
+            "tag": "five",
+            "text": "five"
+          },
+          {
+            "type": "text",
+            "text": "' “"
+          },
+          {
+            "type": "hashtag",
+            "tag": "six",
+            "text": "six"
+          },
+          {
+            "type": "text",
+            "text": "” ‘"
+          },
+          {
+            "type": "hashtag",
+            "tag": "seven",
+            "text": "seven"
+          },
+          {
+            "type": "text",
+            "text": "’ «"
+          },
+          {
+            "type": "hashtag",
+            "tag": "eight",
+            "text": "eight"
+          },
+          {
+            "type": "text",
+            "text": "»"
+          }
+        ]
+      }
+    ],
+    "mentions": [],
+    "hashtags": [
+      "one",
+      "two",
+      "three",
+      "four",
+      "five",
+      "six",
+      "seven",
+      "eight"
+    ],
+    "plainText": "(#one) [#two] {#three} \"#four\" '#five' “#six” ‘#seven’ «#eight»"
+  },
+  {
+    "name": "hashtags after other punctuation are not recognised",
+    "input": "x,#a .#b -#c /#d :#e @#f )#g >#h",
+    "ast": [
+      {
+        "type": "paragraph",
+        "children": [
+          {
+            "type": "text",
+            "text": "x,#a .#b -#c /#d :#e @#f )#g >#h"
+          }
+        ]
+      }
+    ],
+    "mentions": [],
+    "hashtags": [],
+    "plainText": "x,#a .#b -#c /#d :#e @#f )#g >#h"
+  },
+  {
+    "name": "a hashtag ends at punctuation",
+    "input": "#tag. #tag2, #tag-name #tag's #tag#more",
+    "ast": [
+      {
+        "type": "paragraph",
+        "children": [
+          {
+            "type": "hashtag",
+            "tag": "tag",
+            "text": "tag"
+          },
+          {
+            "type": "text",
+            "text": ". "
+          },
+          {
+            "type": "hashtag",
+            "tag": "tag2",
+            "text": "tag2"
+          },
+          {
+            "type": "text",
+            "text": ", "
+          },
+          {
+            "type": "hashtag",
+            "tag": "tag",
+            "text": "tag"
+          },
+          {
+            "type": "text",
+            "text": "-name "
+          },
+          {
+            "type": "hashtag",
+            "tag": "tag",
+            "text": "tag"
+          },
+          {
+            "type": "text",
+            "text": "'s "
+          },
+          {
+            "type": "hashtag",
+            "tag": "tag",
+            "text": "tag"
+          },
+          {
+            "type": "text",
+            "text": "#more"
+          }
+        ]
+      }
+    ],
+    "mentions": [],
+    "hashtags": [
+      "tag",
+      "tag2"
+    ],
+    "plainText": "#tag. #tag2, #tag-name #tag's #tag#more"
+  },
+  {
+    "name": "hashtags are unique by normalised form",
+    "input": "#Rust #rust #RUST",
+    "ast": [
+      {
+        "type": "paragraph",
+        "children": [
+          {
+            "type": "hashtag",
+            "tag": "rust",
+            "text": "Rust"
+          },
+          {
+            "type": "text",
+            "text": " "
+          },
+          {
+            "type": "hashtag",
+            "tag": "rust",
+            "text": "rust"
+          },
+          {
+            "type": "text",
+            "text": " "
+          },
+          {
+            "type": "hashtag",
+            "tag": "rust",
+            "text": "RUST"
+          }
+        ]
+      }
+    ],
+    "mentions": [],
+    "hashtags": [
+      "rust"
+    ],
+    "plainText": "#Rust #rust #RUST"
+  },
+  {
+    "name": "a hashtag is at most 50 characters long",
+    "input": "#aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa #bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+    "ast": [
+      {
+        "type": "paragraph",
+        "children": [
+          {
+            "type": "hashtag",
+            "tag": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+            "text": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+          },
+          {
+            "type": "text",
+            "text": " #bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"
+          }
+        ]
+      }
+    ],
+    "mentions": [],
+    "hashtags": [
+      "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+    ],
+    "plainText": "#aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa #bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"
+  },
+  {
+    "name": "the length limit counts characters, not bytes",
+    "input": "#漢漢漢漢漢漢漢漢漢漢漢漢漢漢漢漢漢漢漢漢漢漢漢漢漢漢漢漢漢漢漢漢漢漢漢漢漢漢漢漢漢漢漢漢漢漢漢漢漢漢",
+    "ast": [
+      {
+        "type": "paragraph",
+        "children": [
+          {
+            "type": "hashtag",
+            "tag": "漢漢漢漢漢漢漢漢漢漢漢漢漢漢漢漢漢漢漢漢漢漢漢漢漢漢漢漢漢漢漢漢漢漢漢漢漢漢漢漢漢漢漢漢漢漢漢漢漢漢",
+            "text": "漢漢漢漢漢漢漢漢漢漢漢漢漢漢漢漢漢漢漢漢漢漢漢漢漢漢漢漢漢漢漢漢漢漢漢漢漢漢漢漢漢漢漢漢漢漢漢漢漢漢"
+          }
+        ]
+      }
+    ],
+    "mentions": [],
+    "hashtags": [
+      "漢漢漢漢漢漢漢漢漢漢漢漢漢漢漢漢漢漢漢漢漢漢漢漢漢漢漢漢漢漢漢漢漢漢漢漢漢漢漢漢漢漢漢漢漢漢漢漢漢漢"
+    ],
+    "plainText": "#漢漢漢漢漢漢漢漢漢漢漢漢漢漢漢漢漢漢漢漢漢漢漢漢漢漢漢漢漢漢漢漢漢漢漢漢漢漢漢漢漢漢漢漢漢漢漢漢漢漢"
+  },
+  {
+    "name": "non-Latin hashtags",
+    "input": "#日本語 #Ελλάδα #Москва #हिन्दी #ไทย",
+    "ast": [
+      {
+        "type": "paragraph",
+        "children": [
+          {
+            "type": "hashtag",
+            "tag": "日本語",
+            "text": "日本語"
+          },
+          {
+            "type": "text",
+            "text": " "
+          },
+          {
+            "type": "hashtag",
+            "tag": "ελλάδα",
+            "text": "Ελλάδα"
+          },
+          {
+            "type": "text",
+            "text": " "
+          },
+          {
+            "type": "hashtag",
+            "tag": "москва",
+            "text": "Москва"
+          },
+          {
+            "type": "text",
+            "text": " "
+          },
+          {
+            "type": "hashtag",
+            "tag": "हिन्दी",
+            "text": "हिन्दी"
+          },
+          {
+            "type": "text",
+            "text": " "
+          },
+          {
+            "type": "hashtag",
+            "tag": "ไทย",
+            "text": "ไทย"
+          }
+        ]
+      }
+    ],
+    "mentions": [],
+    "hashtags": [
+      "日本語",
+      "ελλάδα",
+      "москва",
+      "हिन्दी",
+      "ไทย"
+    ],
+    "plainText": "#日本語 #Ελλάδα #Москва #हिन्दी #ไทย"
+  },
+  {
+    "name": "right-to-left text with hashtags and mentions",
+    "input": "שלום #עברית @[דנה](user:0190a1b2-c3d4-7e5f-8a9b-0c1d2e3f4a5b) مرحبا #عربي",
+    "ast": [
+      {
+        "type": "paragraph",
+        "children": [
+          {
+            "type": "text",
+            "text": "שלום "
+          },
+          {
+            "type": "hashtag",
+            "tag": "עברית",
+            "text": "עברית"
+          },
+          {
+            "type": "text",
+            "text": " "
+          },
+          {
+            "type": "mention",
+            "userId": "0190a1b2-c3d4-7e5f-8a9b-0c1d2e3f4a5b",
+            "name": "דנה"
+          },
+          {
+            "type": "text",
+            "text": " مرحبا "
+          },
+          {
+            "type": "hashtag",
+            "tag": "عربي",
+            "text": "عربي"
+          }
+        ]
+      }
+    ],
+    "mentions": [
+      "0190a1b2-c3d4-7e5f-8a9b-0c1d2e3f4a5b"
+    ],
+    "hashtags": [
+      "עברית",
+      "عربي"
+    ],
+    "plainText": "שלום #עברית @דנה مرحبا #عربي"
+  },
+  {
+    "name": "a zero-width non-joiner stays inside a hashtag",
+    "input": "#می‌خواهم",
+    "ast": [
+      {
+        "type": "paragraph",
+        "children": [
+          {
+            "type": "hashtag",
+            "tag": "می‌خواهم",
+            "text": "می‌خواهم"
+          }
+        ]
+      }
+    ],
+    "mentions": [],
+    "hashtags": [
+      "می‌خواهم"
+    ],
+    "plainText": "#می‌خواهم"
+  },
+  {
+    "name": "a zero-width joiner inside a word stays in the tag",
+    "input": "#ශ්‍රීලංකා x",
+    "ast": [
+      {
+        "type": "paragraph",
+        "children": [
+          {
+            "type": "hashtag",
+            "tag": "ශ්‍රීලංකා",
+            "text": "ශ්‍රීලංකා"
+          },
+          {
+            "type": "text",
+            "text": " x"
+          }
+        ]
+      }
+    ],
+    "mentions": [],
+    "hashtags": [
+      "ශ්‍රීලංකා"
+    ],
+    "plainText": "#ශ්‍රීලංකා x"
+  },
+  {
+    "name": "an emoji ZWJ sequence ends a hashtag, since emoji aren't tag characters",
+    "input": "#team👩‍💻 #ok",
+    "ast": [
+      {
+        "type": "paragraph",
+        "children": [
+          {
+            "type": "hashtag",
+            "tag": "team",
+            "text": "team"
+          },
+          {
+            "type": "text",
+            "text": "👩‍💻 "
+          },
+          {
+            "type": "hashtag",
+            "tag": "ok",
+            "text": "ok"
+          }
+        ]
+      }
+    ],
+    "mentions": [],
+    "hashtags": [
+      "team",
+      "ok"
+    ],
+    "plainText": "#team👩‍💻 #ok"
+  },
+  {
+    "name": "a hashtag can't start or end with a joiner",
+    "input": "#‌no #می‌ #ok‍‌.",
+    "ast": [
+      {
+        "type": "paragraph",
+        "children": [
+          {
+            "type": "text",
+            "text": "#‌no "
+          },
+          {
+            "type": "hashtag",
+            "tag": "می",
+            "text": "می"
+          },
+          {
+            "type": "text",
+            "text": "‌ "
+          },
+          {
+            "type": "hashtag",
+            "tag": "ok",
+            "text": "ok"
+          },
+          {
+            "type": "text",
+            "text": "‍‌."
+          }
+        ]
+      }
+    ],
+    "mentions": [],
+    "hashtags": [
+      "می",
+      "ok"
+    ],
+    "plainText": "#‌no #می‌ #ok‍‌."
+  },
+  {
+    "name": "the length limit counts joiners",
+    "input": "#a‌a‌a‌a‌a‌a‌a‌a‌a‌a‌a‌a‌a‌a‌a‌a‌a‌a‌a‌a‌a‌a‌a‌a‌ab #a‌a‌a‌a‌a‌a‌a‌a‌a‌a‌a‌a‌a‌a‌a‌a‌a‌a‌a‌a‌a‌a‌a‌a‌a‌a",
+    "ast": [
+      {
+        "type": "paragraph",
+        "children": [
+          {
+            "type": "hashtag",
+            "tag": "a‌a‌a‌a‌a‌a‌a‌a‌a‌a‌a‌a‌a‌a‌a‌a‌a‌a‌a‌a‌a‌a‌a‌a‌ab",
+            "text": "a‌a‌a‌a‌a‌a‌a‌a‌a‌a‌a‌a‌a‌a‌a‌a‌a‌a‌a‌a‌a‌a‌a‌a‌ab"
+          },
+          {
+            "type": "text",
+            "text": " #a‌a‌a‌a‌a‌a‌a‌a‌a‌a‌a‌a‌a‌a‌a‌a‌a‌a‌a‌a‌a‌a‌a‌a‌a‌a"
+          }
+        ]
+      }
+    ],
+    "mentions": [],
+    "hashtags": [
+      "a‌a‌a‌a‌a‌a‌a‌a‌a‌a‌a‌a‌a‌a‌a‌a‌a‌a‌a‌a‌a‌a‌a‌a‌ab"
+    ],
+    "plainText": "#a‌a‌a‌a‌a‌a‌a‌a‌a‌a‌a‌a‌a‌a‌a‌a‌a‌a‌a‌a‌a‌a‌a‌a‌ab #a‌a‌a‌a‌a‌a‌a‌a‌a‌a‌a‌a‌a‌a‌a‌a‌a‌a‌a‌a‌a‌a‌a‌a‌a‌a"
+  },
+  {
+    "name": "direction marks before # are boundaries",
+    "input": "‏#rtl ‎#ltr ؜#alm",
+    "ast": [
+      {
+        "type": "paragraph",
+        "children": [
+          {
+            "type": "text",
+            "text": "‏"
+          },
+          {
+            "type": "hashtag",
+            "tag": "rtl",
+            "text": "rtl"
+          },
+          {
+            "type": "text",
+            "text": " ‎"
+          },
+          {
+            "type": "hashtag",
+            "tag": "ltr",
+            "text": "ltr"
+          },
+          {
+            "type": "text",
+            "text": " ؜"
+          },
+          {
+            "type": "hashtag",
+            "tag": "alm",
+            "text": "alm"
+          }
+        ]
+      }
+    ],
+    "mentions": [],
+    "hashtags": [
+      "rtl",
+      "ltr",
+      "alm"
+    ],
+    "plainText": "‏#rtl ‎#ltr ؜#alm"
+  },
+  {
+    "name": "bidi marks are kept",
+    "input": "‏שלום‏ #עברית\n‎(‫x‬)",
+    "ast": [
+      {
+        "type": "paragraph",
+        "children": [
+          {
+            "type": "text",
+            "text": "‏שלום‏ "
+          },
+          {
+            "type": "hashtag",
+            "tag": "עברית",
+            "text": "עברית"
+          },
+          {
+            "type": "break"
+          },
+          {
+            "type": "text",
+            "text": "‎(‫x‬)"
+          }
+        ]
+      }
+    ],
+    "mentions": [],
+    "hashtags": [
+      "עברית"
+    ],
+    "plainText": "‏שלום‏ #עברית\n‎(‫x‬)"
+  },
+  {
+    "name": "hashtags are normalised to NFC, then lowercase",
+    "input": "#Café #café #Å",
+    "ast": [
+      {
+        "type": "paragraph",
+        "children": [
+          {
+            "type": "hashtag",
+            "tag": "café",
+            "text": "Café"
+          },
+          {
+            "type": "text",
+            "text": " "
+          },
+          {
+            "type": "hashtag",
+            "tag": "café",
+            "text": "café"
+          },
+          {
+            "type": "text",
+            "text": " "
+          },
+          {
+            "type": "hashtag",
+            "tag": "å",
+            "text": "Å"
+          }
+        ]
+      }
+    ],
+    "mentions": [],
+    "hashtags": [
+      "café",
+      "å"
+    ],
+    "plainText": "#Café #café #Å"
+  },
+  {
+    "name": "a hashtag starts with a letter",
+    "input": "#_x #1a #́a #é #𝒜",
+    "ast": [
+      {
+        "type": "paragraph",
+        "children": [
+          {
+            "type": "text",
+            "text": "#_x #1a #́a "
+          },
+          {
+            "type": "hashtag",
+            "tag": "é",
+            "text": "é"
+          },
+          {
+            "type": "text",
+            "text": " "
+          },
+          {
+            "type": "hashtag",
+            "tag": "𝒜",
+            "text": "𝒜"
+          }
+        ]
+      }
+    ],
+    "mentions": [],
+    "hashtags": [
+      "é",
+      "𝒜"
+    ],
+    "plainText": "#_x #1a #́a #é #𝒜"
+  },
+  {
+    "name": "hashtags in headings and after formatting",
+    "input": "## Release #v2\n\n**#bold** *x*#after",
+    "ast": [
+      {
+        "type": "heading",
+        "level": 2,
+        "children": [
+          {
+            "type": "text",
+            "text": "Release "
+          },
+          {
+            "type": "hashtag",
+            "tag": "v2",
+            "text": "v2"
+          }
+        ]
+      },
+      {
+        "type": "paragraph",
+        "children": [
+          {
+            "type": "strong",
+            "children": [
+              {
+                "type": "hashtag",
+                "tag": "bold",
+                "text": "bold"
+              }
+            ]
+          },
+          {
+            "type": "text",
+            "text": " "
+          },
+          {
+            "type": "em",
+            "children": [
+              {
+                "type": "text",
+                "text": "x"
+              }
+            ]
+          },
+          {
+            "type": "hashtag",
+            "tag": "after",
+            "text": "after"
+          }
+        ]
+      }
+    ],
+    "mentions": [],
+    "hashtags": [
+      "v2",
+      "bold",
+      "after"
+    ],
+    "plainText": "Release #v2\n#bold x#after"
+  },
+  {
+    "name": "a hashtag after a line break",
+    "input": "first\n#second",
+    "ast": [
+      {
+        "type": "paragraph",
+        "children": [
+          {
+            "type": "text",
+            "text": "first"
+          },
+          {
+            "type": "break"
+          },
+          {
+            "type": "hashtag",
+            "tag": "second",
+            "text": "second"
+          }
+        ]
+      }
+    ],
+    "mentions": [],
+    "hashtags": [
+      "second"
+    ],
+    "plainText": "first\n#second"
+  },
+  {
+    "name": "hashtag-like text in mentions is not a hashtag",
+    "input": "@[#team](user:0190a1b2-c3d4-7e5f-8a9b-0c1d2e3f4a5b)",
+    "ast": [
+      {
+        "type": "paragraph",
+        "children": [
+          {
+            "type": "mention",
+            "userId": "0190a1b2-c3d4-7e5f-8a9b-0c1d2e3f4a5b",
+            "name": "#team"
+          }
+        ]
+      }
+    ],
+    "mentions": [
+      "0190a1b2-c3d4-7e5f-8a9b-0c1d2e3f4a5b"
+    ],
+    "hashtags": [],
+    "plainText": "@#team"
+  },
+  {
+    "name": "an image becomes a link labelled with its alt text",
+    "input": "![A *nice* view](https://example.com/v.png \"t\")",
+    "ast": [
+      {
+        "type": "paragraph",
+        "children": [
+          {
+            "type": "link",
+            "href": "https://example.com/v.png",
+            "children": [
+              {
+                "type": "text",
+                "text": "A nice view"
+              }
+            ]
+          }
+        ]
+      }
+    ],
+    "mentions": [],
+    "hashtags": [],
+    "plainText": "A nice view"
+  },
+  {
+    "name": "an image with a disallowed source renders as its alt text",
+    "input": "![#chart](chart.png) ![x](data:image/png;base64,AAAA)",
+    "ast": [
+      {
+        "type": "paragraph",
+        "children": [
+          {
+            "type": "hashtag",
+            "tag": "chart",
+            "text": "chart"
+          },
+          {
+            "type": "text",
+            "text": " x"
+          }
+        ]
+      }
+    ],
+    "mentions": [],
+    "hashtags": [
+      "chart"
+    ],
+    "plainText": "#chart x"
+  },
+  {
+    "name": "an image inside a link is its alt text",
+    "input": "[![logo](https://example.com/l.png) home](https://example.com)",
+    "ast": [
+      {
+        "type": "paragraph",
+        "children": [
+          {
+            "type": "link",
+            "href": "https://example.com",
+            "children": [
+              {
+                "type": "text",
+                "text": "logo home"
+              }
+            ]
+          }
+        ]
+      }
+    ],
+    "mentions": [],
+    "hashtags": [],
+    "plainText": "logo home"
+  },
+  {
+    "name": "an image with an empty alt text",
+    "input": "![](https://example.com/a.png)",
+    "ast": [
+      {
+        "type": "paragraph",
+        "children": [
+          {
+            "type": "link",
+            "href": "https://example.com/a.png",
+            "children": []
+          }
+        ]
+      }
+    ],
+    "mentions": [],
+    "hashtags": [],
+    "plainText": ""
+  },
+  {
+    "name": "an image description keeps single tildes",
+    "input": "![a ~b~ c](https://x.test) and ![~](https://x.test) #tag",
+    "ast": [
+      {
+        "type": "paragraph",
+        "children": [
+          {
+            "type": "link",
+            "href": "https://x.test",
+            "children": [
+              {
+                "type": "text",
+                "text": "a ~b~ c"
+              }
+            ]
+          },
+          {
+            "type": "text",
+            "text": " and "
+          },
+          {
+            "type": "link",
+            "href": "https://x.test",
+            "children": [
+              {
+                "type": "text",
+                "text": "~"
+              }
+            ]
+          },
+          {
+            "type": "text",
+            "text": " "
+          },
+          {
+            "type": "hashtag",
+            "tag": "tag",
+            "text": "tag"
+          }
+        ]
+      }
+    ],
+    "mentions": [],
+    "hashtags": [
+      "tag"
+    ],
+    "plainText": "a ~b~ c and ~ #tag"
+  },
+  {
+    "name": "tables are plain text",
+    "input": "| a | b |\n|---|---|\n| 1 | 2 |",
+    "ast": [
+      {
+        "type": "paragraph",
+        "children": [
+          {
+            "type": "text",
+            "text": "| a | b |"
+          },
+          {
+            "type": "break"
+          },
+          {
+            "type": "text",
+            "text": "|---|---|"
+          },
+          {
+            "type": "break"
+          },
+          {
+            "type": "text",
+            "text": "| 1 | 2 |"
+          }
+        ]
+      }
+    ],
+    "mentions": [],
+    "hashtags": [],
+    "plainText": "| a | b |\n|---|---|\n| 1 | 2 |"
+  },
+  {
+    "name": "plain text of a mixed post",
+    "input": "# Plan\n\nShip **v0.0.3** with @[Ana](user:0190a1b2-c3d4-7e5f-8a9b-0c1d2e3f4a5b) #release\n\n- [notes](https://example.com/n)\n- `code`\n\n> quote\n\n```\nblock\n```\n\n---\n\nEnd",
+    "ast": [
+      {
+        "type": "heading",
+        "level": 1,
+        "children": [
+          {
+            "type": "text",
+            "text": "Plan"
+          }
+        ]
+      },
+      {
+        "type": "paragraph",
+        "children": [
+          {
+            "type": "text",
+            "text": "Ship "
+          },
+          {
+            "type": "strong",
+            "children": [
+              {
+                "type": "text",
+                "text": "v0.0.3"
+              }
+            ]
+          },
+          {
+            "type": "text",
+            "text": " with "
+          },
+          {
+            "type": "mention",
+            "userId": "0190a1b2-c3d4-7e5f-8a9b-0c1d2e3f4a5b",
+            "name": "Ana"
+          },
+          {
+            "type": "text",
+            "text": " "
+          },
+          {
+            "type": "hashtag",
+            "tag": "release",
+            "text": "release"
+          }
+        ]
+      },
+      {
+        "type": "list",
+        "ordered": false,
+        "start": null,
+        "items": [
+          [
+            {
+              "type": "paragraph",
+              "children": [
+                {
+                  "type": "link",
+                  "href": "https://example.com/n",
+                  "children": [
+                    {
+                      "type": "text",
+                      "text": "notes"
+                    }
+                  ]
+                }
+              ]
+            }
+          ],
+          [
+            {
+              "type": "paragraph",
+              "children": [
+                {
+                  "type": "code",
+                  "text": "code"
+                }
+              ]
+            }
+          ]
+        ]
+      },
+      {
+        "type": "quote",
+        "children": [
+          {
+            "type": "paragraph",
+            "children": [
+              {
+                "type": "text",
+                "text": "quote"
+              }
+            ]
+          }
+        ]
+      },
+      {
+        "type": "code",
+        "lang": null,
+        "text": "block"
+      },
+      {
+        "type": "divider"
+      },
+      {
+        "type": "paragraph",
+        "children": [
+          {
+            "type": "text",
+            "text": "End"
+          }
+        ]
+      }
+    ],
+    "mentions": [
+      "0190a1b2-c3d4-7e5f-8a9b-0c1d2e3f4a5b"
+    ],
+    "hashtags": [
+      "release"
+    ],
+    "plainText": "Plan\nShip v0.0.3 with @Ana #release\nnotes\ncode\nquote\nblock\nEnd"
+  },
+  {
+    "name": "NUL is replaced",
+    "input": "a\u0000b",
+    "ast": [
+      {
+        "type": "paragraph",
+        "children": [
+          {
+            "type": "text",
+            "text": "a�b"
+          }
+        ]
+      }
+    ],
+    "mentions": [],
+    "hashtags": [],
+    "plainText": "a�b"
+  },
+  {
+    "name": "a URL ending in asterisks leaves them out",
+    "input": "*see https://example.com/a*",
+    "ast": [
+      {
+        "type": "paragraph",
+        "children": [
+          {
+            "type": "em",
+            "children": [
+              {
+                "type": "text",
+                "text": "see "
+              },
+              {
+                "type": "link",
+                "href": "https://example.com/a",
+                "children": [
+                  {
+                    "type": "text",
+                    "text": "https://example.com/a"
+                  }
+                ]
+              }
+            ]
+          }
+        ]
+      }
+    ],
+    "mentions": [],
+    "hashtags": [],
+    "plainText": "see https://example.com/a"
+  },
+  {
+    "name": "a hashtag right after a mention, link or code starts a new text node",
+    "input": "@[Ana](user:0190a1b2-c3d4-7e5f-8a9b-0c1d2e3f4a5b)#one [x](https://example.com)#two `c`#three",
+    "ast": [
+      {
+        "type": "paragraph",
+        "children": [
+          {
+            "type": "mention",
+            "userId": "0190a1b2-c3d4-7e5f-8a9b-0c1d2e3f4a5b",
+            "name": "Ana"
+          },
+          {
+            "type": "hashtag",
+            "tag": "one",
+            "text": "one"
+          },
+          {
+            "type": "text",
+            "text": " "
+          },
+          {
+            "type": "link",
+            "href": "https://example.com",
+            "children": [
+              {
+                "type": "text",
+                "text": "x"
+              }
+            ]
+          },
+          {
+            "type": "hashtag",
+            "tag": "two",
+            "text": "two"
+          },
+          {
+            "type": "text",
+            "text": " "
+          },
+          {
+            "type": "code",
+            "text": "c"
+          },
+          {
+            "type": "hashtag",
+            "tag": "three",
+            "text": "three"
+          }
+        ]
+      }
+    ],
+    "mentions": [
+      "0190a1b2-c3d4-7e5f-8a9b-0c1d2e3f4a5b"
+    ],
+    "hashtags": [
+      "one",
+      "two",
+      "three"
+    ],
+    "plainText": "@Ana#one x#two c#three"
+  },
+  {
+    "name": "adjacent mentions each take one at sign",
+    "input": "@[Ana](user:0190a1b2-c3d4-7e5f-8a9b-0c1d2e3f4a5b)@[Ben](user:0190a1b2-c3d4-7e5f-8a9b-0c1d2e3f4a5c) ana@[Ana](user:0190a1b2-c3d4-7e5f-8a9b-0c1d2e3f4a5b)",
+    "ast": [
+      {
+        "type": "paragraph",
+        "children": [
+          {
+            "type": "mention",
+            "userId": "0190a1b2-c3d4-7e5f-8a9b-0c1d2e3f4a5b",
+            "name": "Ana"
+          },
+          {
+            "type": "mention",
+            "userId": "0190a1b2-c3d4-7e5f-8a9b-0c1d2e3f4a5c",
+            "name": "Ben"
+          },
+          {
+            "type": "text",
+            "text": " ana"
+          },
+          {
+            "type": "mention",
+            "userId": "0190a1b2-c3d4-7e5f-8a9b-0c1d2e3f4a5b",
+            "name": "Ana"
+          }
+        ]
+      }
+    ],
+    "mentions": [
+      "0190a1b2-c3d4-7e5f-8a9b-0c1d2e3f4a5b",
+      "0190a1b2-c3d4-7e5f-8a9b-0c1d2e3f4a5c"
+    ],
+    "hashtags": [],
+    "plainText": "@Ana@Ben ana@Ana"
+  },
+  {
+    "name": "any Unicode whitespace is a hashtag boundary",
+    "input": "a #nbsp b　#ideographic c\t#tab",
+    "ast": [
+      {
+        "type": "paragraph",
+        "children": [
+          {
+            "type": "text",
+            "text": "a "
+          },
+          {
+            "type": "hashtag",
+            "tag": "nbsp",
+            "text": "nbsp"
+          },
+          {
+            "type": "text",
+            "text": " b　"
+          },
+          {
+            "type": "hashtag",
+            "tag": "ideographic",
+            "text": "ideographic"
+          },
+          {
+            "type": "text",
+            "text": " c\t"
+          },
+          {
+            "type": "hashtag",
+            "tag": "tab",
+            "text": "tab"
+          }
+        ]
+      }
+    ],
+    "mentions": [],
+    "hashtags": [
+      "nbsp",
+      "ideographic",
+      "tab"
+    ],
+    "plainText": "a #nbsp b　#ideographic c\t#tab"
+  },
+  {
+    "name": "a heading's closing hashes are not hashtags",
+    "input": "## #news ##\n# C# #",
+    "ast": [
+      {
+        "type": "heading",
+        "level": 2,
+        "children": [
+          {
+            "type": "hashtag",
+            "tag": "news",
+            "text": "news"
+          }
+        ]
+      },
+      {
+        "type": "heading",
+        "level": 1,
+        "children": [
+          {
+            "type": "text",
+            "text": "C#"
+          }
+        ]
+      }
+    ],
+    "mentions": [],
+    "hashtags": [
+      "news"
+    ],
+    "plainText": "#news\nC#"
+  },
+  {
+    "name": "hashtags inside strikethrough",
+    "input": "~~#old~~ #new",
+    "ast": [
+      {
+        "type": "paragraph",
+        "children": [
+          {
+            "type": "del",
+            "children": [
+              {
+                "type": "hashtag",
+                "tag": "old",
+                "text": "old"
+              }
+            ]
+          },
+          {
+            "type": "text",
+            "text": " "
+          },
+          {
+            "type": "hashtag",
+            "tag": "new",
+            "text": "new"
+          }
+        ]
+      }
+    ],
+    "mentions": [],
+    "hashtags": [
+      "old",
+      "new"
+    ],
+    "plainText": "#old #new"
+  },
+  {
+    "name": "a run of three tildes closes strikethrough and keeps one tilde",
+    "input": "~~#tag~~~ x",
+    "ast": [
+      {
+        "type": "paragraph",
+        "children": [
+          {
+            "type": "del",
+            "children": [
+              {
+                "type": "hashtag",
+                "tag": "tag",
+                "text": "tag"
+              }
+            ]
+          },
+          {
+            "type": "text",
+            "text": "~ x"
+          }
+        ]
+      }
+    ],
+    "mentions": [],
+    "hashtags": [
+      "tag"
+    ],
+    "plainText": "#tag~ x"
+  },
+  {
+    "name": "a run of three tildes opens strikethrough and keeps one tilde",
+    "input": "x ~~~#tag~~ y",
+    "ast": [
+      {
+        "type": "paragraph",
+        "children": [
+          {
+            "type": "text",
+            "text": "x ~"
+          },
+          {
+            "type": "del",
+            "children": [
+              {
+                "type": "hashtag",
+                "tag": "tag",
+                "text": "tag"
+              }
+            ]
+          },
+          {
+            "type": "text",
+            "text": " y"
+          }
+        ]
+      }
+    ],
+    "mentions": [],
+    "hashtags": [
+      "tag"
+    ],
+    "plainText": "x ~#tag y"
+  },
+  {
+    "name": "two runs of three tildes that can only open stay text",
+    "input": ". ~~~#t ~~~*",
+    "ast": [
+      {
+        "type": "paragraph",
+        "children": [
+          {
+            "type": "text",
+            "text": ". ~~~#t ~~~*"
+          }
+        ]
+      }
+    ],
+    "mentions": [],
+    "hashtags": [],
+    "plainText": ". ~~~#t ~~~*"
+  },
+  {
+    "name": "a run of three tildes that can only open doesn't pair with an escaped run",
+    "input": "_\" ~~~**!\\~~~x y",
+    "ast": [
+      {
+        "type": "paragraph",
+        "children": [
+          {
+            "type": "text",
+            "text": "_\" ~~~**!~~~x y"
+          }
+        ]
+      }
+    ],
+    "mentions": [],
+    "hashtags": [],
+    "plainText": "_\" ~~~**!~~~x y"
+  },
+  {
+    "name": "line breaks inside a link",
+    "input": "[one\ntwo](https://example.com)",
+    "ast": [
+      {
+        "type": "paragraph",
+        "children": [
+          {
+            "type": "link",
+            "href": "https://example.com",
+            "children": [
+              {
+                "type": "text",
+                "text": "one"
+              },
+              {
+                "type": "break"
+              },
+              {
+                "type": "text",
+                "text": "two"
+              }
+            ]
+          }
+        ]
+      }
+    ],
+    "mentions": [],
+    "hashtags": [],
+    "plainText": "one\ntwo"
+  },
+  {
+    "name": "an ordered list can start at zero",
+    "input": "0. zero\n1. one",
+    "ast": [
+      {
+        "type": "list",
+        "ordered": true,
+        "start": 0,
+        "items": [
+          [
+            {
+              "type": "paragraph",
+              "children": [
+                {
+                  "type": "text",
+                  "text": "zero"
+                }
+              ]
+            }
+          ],
+          [
+            {
+              "type": "paragraph",
+              "children": [
+                {
+                  "type": "text",
+                  "text": "one"
+                }
+              ]
+            }
+          ]
+        ]
+      }
+    ],
+    "mentions": [],
+    "hashtags": [],
+    "plainText": "zero\none"
+  },
+  {
+    "name": "a code block's language is unescaped and an empty block has no text",
+    "input": "```c\\+\\+\nint x;\n```\n\n```\n```",
+    "ast": [
+      {
+        "type": "code",
+        "lang": "c++",
+        "text": "int x;"
+      },
+      {
+        "type": "code",
+        "lang": null,
+        "text": ""
+      }
+    ],
+    "mentions": [],
+    "hashtags": [],
+    "plainText": "int x;"
+  },
+  {
+    "name": "a non-breaking space alone is trimmed",
+    "input": "&nbsp;",
+    "ast": [
+      {
+        "type": "paragraph",
+        "children": [
+          {
+            "type": "text",
+            "text": " "
+          }
+        ]
+      }
+    ],
+    "mentions": [],
+    "hashtags": [],
+    "plainText": ""
+  }
+]
