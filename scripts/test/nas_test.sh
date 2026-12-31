@@ -89,6 +89,8 @@ assert_eq "sha256:$R1" "$(tag_id previous)" ":previous points at the old version
 assert_eq "data+$R1+$R2" "$(db)" "the upgrade migrated the database"
 assert_eq 2 "$(dumps)" "the upgrade dumped the database first"
 
+assert_fails "deploys never prune images outside beacon-staging (no docker image prune)" grep -q '^image prune' "$FAKE/calls"
+
 assert_eq 0 "$(rc deploy beacon-staging:0.0.2-2222222)" "deploying the running version succeeds"
 assert_ok "...and only records that it's already running" logged "0.0.2-2222222: ok (already running)"
 assert_eq 2 "$(dumps)" "...without a dump"

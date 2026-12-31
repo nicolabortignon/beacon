@@ -390,7 +390,9 @@ already_running() {  # <tag> <revision>
 }
 
 # Remove old deploy images (beacon-staging:0.0.1-abc1234 and so on), newest KEEP_IMAGES kept.
-# Other tags (current, previous...) and other repositories are never touched.
+# Other tags (current, previous...) and other repositories are never touched. Removing an image's
+# last tag deletes it, so nothing is left dangling: there is no `docker image prune`, which would
+# reach other stacks' images too.
 prune_images() {
   local cur prev n=0 tag
   cur="$(env_get BEACON_IMAGE_TAG)"
@@ -401,7 +403,6 @@ prune_images() {
     if [ "$n" -le "$KEEP_IMAGES" ] || [ "$tag" = "$cur" ] || [ "$tag" = "$prev" ]; then continue; fi
     if docker_ image rm "$IMAGE_REPO:$tag" > /dev/null 2>&1; then log "Removed old image $IMAGE_REPO:$tag"; fi
   done
-  docker_ image prune --force --filter "label=org.opencontainers.image.title=beacon-server" > /dev/null 2>&1 || true
 }
 
 # The deploy in progress, for the recovery that runs if beaconctl stops unexpectedly (set -e, a
