@@ -184,13 +184,14 @@ pub(crate) async fn load<'e>(
         .await
 }
 
-/// The post at path `id` if `auth`'s user may read it, locking it (and with `lock_group`, its
-/// group) until the transaction ends.
-async fn lock_readable(
+/// The post at path `id` if `allowed` lets `auth`'s user act on it, locking it (and with
+/// `lock_group`, its group) until the transaction ends.
+async fn lock_post(
     conn: &mut PgConnection,
     auth: &AuthSession,
     id: &str,
     lock_group: bool,
+    allowed: impl Fn(&PostRow) -> Result<(), ApiError>,
 ) -> Result<PostRow, ApiError> {
     let id: Uuid = id.parse().map_err(|_| ApiError::NotFound)?;
     let query = if lock_group {
@@ -203,8 +204,9 @@ async fn lock_readable(
         .bind(id)
         .fetch_optional(conn)
         .await?
+        .filter(|post| !post.deleted)
         .ok_or(ApiError::NotFound)?;
-    post.readable_by(&auth.user)?;
+    allowed(&post)?;
     Ok(post)
 }
 
@@ -453,7 +455,10 @@ pub(crate) async fn update(
     ApiJson(request): ApiJson<PostBodyRequest>,
 ) -> Result<Json<Post>, ApiError> {
     let mut tx = auth.db.begin().await?;
-    let current = lock_readable(&mut tx, &auth, &id, false).await?;
+    let current = lock_post(&mut tx, &auth, &id, false, |post| {
+        post.readable_by(&auth.user)
+    })
+    .await?;
     policy::edit_post(
         &current.facts(),
         &current.actor(&auth.user)?,
@@ -487,8 +492,9 @@ pub(crate) async fn update(
 
 /// Delete a post
 ///
-/// Deletes a post for everyone. For its author, and the group's admins and moderators;
-/// deleting someone else's post is audited.
+/// Deletes a post for everyone. For its author while they can see the group (even after
+/// leaving a closed group), and the group's admins and moderators; deleting someone else's post
+/// is audited.
 #[utoipa::path(
     delete,
     path = "/v1/posts/{id}",
@@ -508,9 +514,16 @@ pub(crate) async fn delete(
     Path(id): Path<String>,
 ) -> Result<StatusCode, ApiError> {
     let mut tx = auth.db.begin().await?;
-    let post = lock_readable(&mut tx, &auth, &id, false).await?;
+    let post = lock_post(&mut tx, &auth, &id, false, |post| {
+        let is_author = post.author_id == auth.user.id;
+        Ok(policy::delete_post(
+            &post.facts(),
+            &post.actor(&auth.user)?,
+            is_author,
+        )?)
+    })
+    .await?;
     let is_author = post.author_id == auth.user.id;
-    policy::delete_post(&post.facts(), &post.actor(&auth.user)?, is_author)?;
     sqlx::query("update posts set deleted_at = now(), deleted_by = $2 where id = $1")
         .bind(post.id)
         .bind(auth.user.id)
@@ -584,7 +597,10 @@ pub(crate) async fn unpin(
 async fn set_pinned(auth: AuthSession, id: &str, pin: bool) -> Result<Json<Post>, ApiError> {
     let mut tx = auth.db.begin().await?;
     // Locking the group too makes pins in one group happen one at a time, for the limit.
-    let post = lock_readable(&mut tx, &auth, id, true).await?;
+    let post = lock_post(&mut tx, &auth, id, true, |post| {
+        post.readable_by(&auth.user)
+    })
+    .await?;
     policy::pin_post(&post.facts(), &post.actor(&auth.user)?)?;
     if post.pinned_at.is_some() != pin {
         if pin {

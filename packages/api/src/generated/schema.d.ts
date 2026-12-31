@@ -645,8 +645,9 @@ export interface paths {
         post?: never;
         /**
          * Delete a post
-         * @description Deletes a post for everyone. For its author, and the group's admins and moderators;
-         *     deleting someone else's post is audited.
+         * @description Deletes a post for everyone. For its author while they can see the group (even after
+         *     leaving a closed group), and the group's admins and moderators; deleting someone else's post
+         *     is audited.
          */
         delete: operations["deletePost"];
         options?: never;

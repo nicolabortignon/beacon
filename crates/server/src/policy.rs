@@ -308,11 +308,16 @@ pub fn edit_post(group: &GroupFacts, actor: &Actor, is_author: bool) -> Decision
     unless_archived(group)
 }
 
-/// Deleting a post: its author, and the group's admins and moderators.
+/// Deleting a post: its author while they can see the group, even after leaving a closed group
+/// whose posts they can no longer read; anyone else's, the group's admins and moderators.
 pub fn delete_post(group: &GroupFacts, actor: &Actor, is_author: bool) -> Decision {
+    see_group(group, actor)?;
+    if is_author {
+        return Ok(());
+    }
     read_posts(group, actor)?;
     allow_if(
-        is_author || actor.moderates(),
+        actor.moderates(),
         "Only its author and the group's admins and moderators can delete a post.",
     )
 }
@@ -865,7 +870,8 @@ mod group_tests {
     }
 
     #[test]
-    fn authors_admins_and_moderators_delete_posts() {
+    fn authors_delete_their_posts_while_they_can_see_the_group() {
+        // Even after leaving a closed group, whose posts they can no longer read.
         check(
             |g, a| delete_post(g, a, true),
             &ANY_POSTING,
@@ -873,14 +879,18 @@ mod group_tests {
             [
                 ("open", "Y Y Y Y"),
                 ("open archived", "Y Y Y Y"),
-                ("closed", "Y Y Y F"),
-                ("closed archived", "Y Y Y F"),
+                ("closed", "Y Y Y Y"),
+                ("closed archived", "Y Y Y Y"),
                 ("secret", "Y Y Y N"),
                 ("secret archived", "Y Y Y N"),
                 ("company", "Y Y Y Y"),
                 ("company archived", "Y Y Y Y"),
             ],
         );
+    }
+
+    #[test]
+    fn admins_and_moderators_delete_others_posts() {
         check(
             |g, a| delete_post(g, a, false),
             &ANY_POSTING,

@@ -395,6 +395,48 @@ async fn authors_admins_and_moderators_delete_posts_for_everyone(db: PgPool) {
 
 #[sqlx::test(migrator = "beacon_server::db::MIGRATOR")]
 #[cfg_attr(not(db_tests), ignore = "needs Postgres: set DATABASE_URL")]
+async fn authors_delete_their_posts_even_after_leaving_a_closed_group(db: PgPool) {
+    let app = TestApp::new(db);
+    let _owner = app.organisation().await;
+    let ada = app.person("Ada", "member").await;
+    let grace = app.person("Grace", "member").await;
+    let closed = app.group(&ada, "Closed", "closed").await;
+    let secret = app.group(&ada, "Secret", "secret").await;
+    let mut posts = Vec::new();
+    for group in [&closed, &secret] {
+        app.make_member(group, &grace, "member").await;
+        posts.push(app.write(&grace, group, "Before I left").await);
+        let leave = grace.delete(&group_uri(group, &format!("/members/{}", grace.id)));
+        assert_eq!(app.send(leave).await.status(), StatusCode::NO_CONTENT);
+    }
+
+    assert_eq!(
+        code(app.send(grace.get(&post_uri(&posts[0], ""))).await).await,
+        (StatusCode::FORBIDDEN, json!("forbidden")),
+        "no longer readable"
+    );
+    let edit = grace.patch(&post_uri(&posts[0], ""), json!({"body": "Edited"}));
+    assert_eq!(code(app.send(edit).await).await.0, StatusCode::FORBIDDEN);
+    assert_eq!(
+        app.send(grace.delete(&post_uri(&posts[0], "")))
+            .await
+            .status(),
+        StatusCode::NO_CONTENT
+    );
+    assert_eq!(
+        code(app.send(grace.delete(&post_uri(&posts[1], ""))).await).await,
+        (StatusCode::NOT_FOUND, json!("not_found")),
+        "a secret group they left"
+    );
+    assert!(
+        app.audited("post.removed", id_of(&posts[0]))
+            .await
+            .is_empty()
+    );
+}
+
+#[sqlx::test(migrator = "beacon_server::db::MIGRATOR")]
+#[cfg_attr(not(db_tests), ignore = "needs Postgres: set DATABASE_URL")]
 async fn admins_and_moderators_pin_up_to_three_posts(db: PgPool) {
     let app = TestApp::new(db);
     let _owner = app.organisation().await;

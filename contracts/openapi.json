@@ -2530,7 +2530,7 @@
           "posts"
         ],
         "summary": "Delete a post",
-        "description": "Deletes a post for everyone. For its author, and the group's admins and moderators;\ndeleting someone else's post is audited.",
+        "description": "Deletes a post for everyone. For its author while they can see the group (even after\nleaving a closed group), and the group's admins and moderators; deleting someone else's post\nis audited.",
         "operationId": "deletePost",
         "parameters": [
           {
