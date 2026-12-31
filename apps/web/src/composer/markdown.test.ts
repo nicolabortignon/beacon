@@ -213,6 +213,8 @@ describe('composer Markdown', () => {
 
   it('trims, and drops control characters the server would refuse', () => {
     expect(exported(paragraphs(() => [text('  hello\u0007 world  ')]))).toBe('hello world');
+    // C1 controls and DEL too: next line (U+0085) at the end, and others inside.
+    expect(exported(paragraphs(() => [text('a\u0080b\u009fc\u007fd\u0085')]))).toBe('abcd');
   });
 
   it('counts distinct people mentioned and distinct hashtags, outside code', () => {

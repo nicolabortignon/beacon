@@ -65,9 +65,22 @@ function isReusedKey(error: unknown): boolean {
   return problem?.status === 422 && IDEMPOTENCY_KEY_HEADER in problem.fieldErrors;
 }
 
-/** The body as the server stores it: trimmed, with `\n` line endings. */
+/**
+ * Unicode White_Space, which the server's trim (Rust's) takes from both ends: next line (U+0085)
+ * included, unlike JavaScript's `trim()`, and the byte order mark (U+FEFF) left, also unlike it.
+ */
+const WHITE_SPACE = /[\t\n\v\f\r \u0085\u00a0\u1680\u2000-\u200a\u2028\u2029\u202f\u205f\u3000]/;
+
+/** The body as the server stores it: with `\n` line endings, trimmed as the server trims. */
 function stored(body: string): string {
-  return body.replace(/\r\n?/g, '\n').trim();
+  const text = body.replace(/\r\n?/g, '\n');
+  // A loop rather than a regular expression, which would take quadratic time over long runs of
+  // spaces inside the text.
+  let start = 0;
+  let end = text.length;
+  while (start < end && WHITE_SPACE.test(text.charAt(start))) start++;
+  while (end > start && WHITE_SPACE.test(text.charAt(end - 1))) end--;
+  return text.slice(start, end);
 }
 
 /** The start of `body`, for a message. */

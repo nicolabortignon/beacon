@@ -379,8 +379,11 @@ export const BEACON_TRANSFORMERS: Transformer[] = [
   PLAIN_TEXT
 ];
 
-/** Line endings and control characters the server would refuse (tab and newline are fine). */
-const CONTROL_CHARACTERS = /[\u0000-\u0008\u000B\u000C\u000E-\u001F]/g;
+/**
+ * Control characters the server would refuse: C0 (tab and newline are fine; line endings are
+ * normalised first), DEL and C1, next line (U+0085) among them.
+ */
+const CONTROL_CHARACTERS = /[\u0000-\u0008\u000B\u000C\u000E-\u001F\u007F-\u009F]/g;
 
 /** The editor's content as Beacon Markdown, ready to send: trimmed, without control characters. */
 export function $exportBody(): string {
