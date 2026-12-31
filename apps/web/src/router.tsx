@@ -14,7 +14,13 @@ import {
 import {AppRoot, AppShell} from './app/AppShell';
 import {groupQuery} from './lib/groups';
 import {profileQuery} from './lib/people';
-import {loadSession, safeReturnPath, setupStatusQuery, watchForSignOut} from './lib/session';
+import {
+  loadSession,
+  safeReturnPath,
+  setupStatusQuery,
+  watchForSignIn,
+  watchForSignOut
+} from './lib/session';
 import {ComingSoon} from './routes/coming-soon';
 import {RouteError} from './routes/error';
 import {NotFoundPage} from './routes/not-found';
@@ -307,8 +313,10 @@ export function createAppRouter({
     defaultPendingComponent: PagePending,
     Wrap: ({children}) => <QueryClientProvider client={queryClient}>{children}</QueryClientProvider>
   });
-  // A session that expires or is revoked while the app is open: back to sign-in, then back here.
-  // Pages outside the app frame (sign-in, setup, invites) handle their own 401s.
+  // A session that expires or is revoked while the app is open: back to sign-in, then back here,
+  // with any posts that weren't published. Pages outside the app frame (sign-in, setup, invites)
+  // handle their own 401s.
+  watchForSignIn(queryClient);
   watchForSignOut(queryClient, () => {
     if (!router.state.matches.some(match => match.routeId === shellRoute.id)) return;
     void router.navigate({

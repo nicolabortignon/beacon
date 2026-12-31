@@ -190,3 +190,89 @@ export function retryUnsentPost(
 export function discardUnsentPost(queryClient: QueryClient, id: string): void {
   updateUnsent(queryClient, posts => posts.filter(post => post.id !== id));
 }
+
+// When a session ends without the reader signing out (it expired, or was revoked elsewhere), the
+// query cache is cleared, and unsent posts with it. They're kept for this tab in session storage,
+// with whose they are, until someone signs in: the same person gets them back, anyone else drops
+// them. Signing out on purpose keeps nothing.
+
+const KEPT_KEY = 'beacon.unsentPosts';
+
+const UNSENT_ID = /^unsent:[0-9a-f]{32}$/;
+const IDEMPOTENCY_KEY = /^[0-9a-f]{32}$/;
+
+function isRecord(value: unknown): value is Record<string, unknown> {
+  return typeof value === 'object' && value !== null;
+}
+
+/** Whether `value`, read back from storage, is an unsent post as this module writes them. */
+function isUnsentPost(value: unknown): value is UnsentPost {
+  if (!isRecord(value) || !isRecord(value.group) || !isRecord(value.author)) return false;
+  return (
+    typeof value.id === 'string' &&
+    UNSENT_ID.test(value.id) &&
+    typeof value.group.id === 'string' &&
+    typeof value.group.name === 'string' &&
+    typeof value.group.privacy === 'string' &&
+    typeof value.author.id === 'string' &&
+    typeof value.author.displayName === 'string' &&
+    typeof value.body === 'string' &&
+    typeof value.createdAt === 'string' &&
+    typeof value.idempotencyKey === 'string' &&
+    IDEMPOTENCY_KEY.test(value.idempotencyKey) &&
+    value.status === 'failed' &&
+    typeof value.error === 'string'
+  );
+}
+
+/**
+ * Keeps `userId`'s unsent posts for this tab, as their session ends without them signing out. One
+ * still being sent can't be followed any more: it's kept as not posted, with its key, so sending
+ * it again can't publish it twice.
+ */
+export function keepUnsentPosts(queryClient: QueryClient, userId: string): void {
+  const posts = readUnsent(queryClient).map(
+    (post): UnsentPost =>
+      post.status === 'sending'
+        ? {...post, status: 'failed', error: 'Your session ended before it was posted.'}
+        : post
+  );
+  if (posts.length === 0) return;
+  try {
+    sessionStorage.setItem(KEPT_KEY, JSON.stringify({userId, posts}));
+  } catch {
+    // Storage is full or turned off: there's nowhere to keep them.
+  }
+}
+
+/**
+ * As a session begins: gives `userId` back the unsent posts kept when their last session ended.
+ * Posts kept for anyone else are dropped.
+ */
+export function restoreKeptUnsentPosts(queryClient: QueryClient, userId: string): void {
+  let kept: unknown;
+  try {
+    const stored = sessionStorage.getItem(KEPT_KEY);
+    if (stored === null) return;
+    sessionStorage.removeItem(KEPT_KEY);
+    kept = JSON.parse(stored);
+  } catch {
+    return;
+  }
+  if (!isRecord(kept) || kept.userId !== userId || !Array.isArray(kept.posts)) return;
+  if (!kept.posts.every(isUnsentPost)) return;
+  const restored = kept.posts;
+  updateUnsent(queryClient, posts => [
+    ...restored.filter(post => !posts.some(current => current.id === post.id)),
+    ...posts
+  ]);
+}
+
+/** Forgets any unsent posts kept for this tab: the reader signed out on purpose. */
+export function dropKeptUnsentPosts(): void {
+  try {
+    sessionStorage.removeItem(KEPT_KEY);
+  } catch {
+    // Storage is turned off: nothing was kept.
+  }
+}

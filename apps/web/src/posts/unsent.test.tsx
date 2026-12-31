@@ -130,6 +130,39 @@ describe('a post the server refused', () => {
     expect(within(card!).getByText('Launch day!')).toBeDefined();
   });
 
+  it('waits when the session ends, and is back once the same person signs in again', async () => {
+    sessionStorage.clear();
+    const {api, user} = renderHome(() => new Response(null, {status: 503}));
+    await homeFeed();
+    await user.click(await composer());
+    await user.keyboard(`Launch day!${sendShortcut}`);
+    expect(await screen.findByText('Not posted')).toBeDefined();
+
+    // Revoked from another device: the next request is refused, and it's back to signing in.
+    api.setUser(null);
+    api.on('GET /api/v1/users', () => problem(401, 'unauthorized'));
+    const nav = screen.getByRole('navigation', {name: 'Main'});
+    await user.click(within(nav).getByRole('link', {name: 'People'}));
+    expect(await screen.findByRole('heading', {level: 1, name: 'Sign in'})).toBeDefined();
+
+    api.on('GET /api/v1/users', () => json({items: [], nextCursor: null}));
+    api.on('POST /api/v1/auth/login', () => {
+      api.setUser(owner);
+      return json({user: owner});
+    });
+    await user.type(await screen.findByRole('textbox', {name: 'Email'}), owner.email);
+    await user.type(screen.getByLabelText('Password'), 'correct horse battery staple');
+    await user.click(screen.getByRole('button', {name: 'Sign in'}));
+    await screen.findByRole('heading', {level: 1, name: 'People'});
+    await user.click(
+      within(screen.getByRole('navigation', {name: 'Main'})).getByRole('link', {name: 'Home'})
+    );
+
+    const [card] = within(await homeFeed()).getAllByRole('article');
+    expect(within(card!).getByText('Not posted')).toBeDefined();
+    expect(within(card!).getByText('Launch day!')).toBeDefined();
+  });
+
   it('can be edited and sent again, with a new key for the new text', async () => {
     let attempts = 0;
     const {api, user} = renderHome(request =>
