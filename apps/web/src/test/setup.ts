@@ -25,6 +25,11 @@ beforeEach(() => {
     }
   );
   vi.stubGlobal('scrollTo', () => {});
+  // React Aria animates shared elements, such as the selected tab's underline, and asks running
+  // animations first: jsdom has none.
+  if (typeof Element !== 'undefined' && !Element.prototype.getAnimations) {
+    Element.prototype.getAnimations = () => [];
+  }
 });
 
 // Testing Library only auto-cleans when the test runner exposes globals; Beacon's tests import

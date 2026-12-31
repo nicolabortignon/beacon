@@ -63,7 +63,7 @@ describe('sign-in page', () => {
     await fillIn(user, '  maya@northwind.example ', 'correct horse battery staple');
     await user.click(screen.getByRole('button', {name: 'Sign in'}));
 
-    expect(await screen.findByRole('heading', {name: 'Groups are on their way'})).toBeDefined();
+    expect(await screen.findByRole('heading', {level: 1, name: 'Groups'})).toBeDefined();
     expect(router.state.location.pathname).toBe('/groups');
     const [login] = api.calls('POST /api/v1/auth/login');
     expect(login?.body).toEqual({

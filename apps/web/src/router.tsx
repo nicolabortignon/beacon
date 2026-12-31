@@ -10,6 +10,7 @@ import {
   type RouterHistory
 } from '@tanstack/react-router';
 import {AppRoot, AppShell} from './app/AppShell';
+import {groupQuery} from './lib/groups';
 import {profileQuery} from './lib/people';
 import {loadSession, safeReturnPath, setupStatusQuery, watchForSignOut} from './lib/session';
 import {ComingSoon} from './routes/coming-soon';
@@ -24,6 +25,8 @@ const pages = {
   home: lazyRouteComponent(() => import('./routes/home'), 'HomePage'),
   post: lazyRouteComponent(() => import('./routes/post'), 'PostPage'),
   hashtag: lazyRouteComponent(() => import('./routes/hashtag'), 'HashtagPage'),
+  groups: lazyRouteComponent(() => import('./routes/groups'), 'GroupsPage'),
+  group: lazyRouteComponent(() => import('./routes/group'), 'GroupPage'),
   people: lazyRouteComponent(() => import('./routes/people'), 'PeoplePage'),
   person: lazyRouteComponent(() => import('./routes/person'), 'PersonPage'),
   settings: lazyRouteComponent(() => import('./routes/settings'), 'SettingsLayout'),
@@ -105,16 +108,33 @@ const hashtagRoute = createRoute({
   component: pages.hashtag
 });
 
+/** Search text from the address, trimmed; empty means none. (Numbers arrive parsed as JSON.) */
+function searchText(value: unknown): string | undefined {
+  const text = value == null ? '' : String(value).trim();
+  return text === '' ? undefined : text;
+}
+
 const groupsRoute = createRoute({
   getParentRoute: () => shellRoute,
   path: 'groups',
-  component: () => (
-    <ComingSoon
-      title="Groups"
-      heading="Groups are on their way"
-      description="Teams, projects and communities will each have a space here."
-    />
-  )
+  // Every key is set explicitly: the router merges this over the raw parameters.
+  validateSearch: (search: Record<string, unknown>): {tab?: 'discover'; q?: string} => ({
+    tab: search.tab === 'discover' ? 'discover' : undefined,
+    q: searchText(search.q)
+  }),
+  component: pages.groups
+});
+
+const groupRoute = createRoute({
+  getParentRoute: () => shellRoute,
+  path: 'groups/$id',
+  validateSearch: (search: Record<string, unknown>): {tab?: 'about' | 'members'} => ({
+    tab: search.tab === 'about' || search.tab === 'members' ? search.tab : undefined
+  }),
+  // Loaded before the page shows, so its heading (the focus target) is there on arrival. Errors
+  // are left to the page, which explains them.
+  loader: ({context: {queryClient}, params: {id}}) => queryClient.prefetchQuery(groupQuery(id)),
+  component: pages.group
 });
 
 const chatRoute = createRoute({
@@ -134,10 +154,7 @@ const peopleRoute = createRoute({
   path: 'people',
   // The router merges what this returns over the raw parameters, so every key is set explicitly.
   // (A search for "123" arrives as a number, since parameters are parsed as JSON.)
-  validateSearch: (search: Record<string, unknown>): {q?: string} => {
-    const q = search.q == null ? '' : String(search.q).trim();
-    return {q: q === '' ? undefined : q};
-  },
+  validateSearch: (search: Record<string, unknown>): {q?: string} => ({q: searchText(search.q)}),
   component: pages.people
 });
 
@@ -250,6 +267,7 @@ const routeTree = rootRoute.addChildren([
     postRoute,
     hashtagRoute,
     groupsRoute,
+    groupRoute,
     chatRoute,
     peopleRoute,
     personRoute,
