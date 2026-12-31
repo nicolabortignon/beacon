@@ -280,6 +280,42 @@ assert_eq "data+$R1+$R2+$R3" "$(db)" "...on the restored database"
 assert_ok "...and deploy.log says .env needs fixing" logged "rolled back to 0.0.3-3333333, but .env still names 0.0.4-4444444"
 assert_ok "...and so does the output" grep -q "set BEACON_IMAGE_TAG=0.0.3-3333333" "$OUT"
 
+# ---------------------------------------------------------------- deploy-nas.sh
+
+# The "NAS" is a directory here: the fake ssh runs the remote commands locally, and the fake
+# Docker plays both the Mac's and the NAS's.
+section "scripts/deploy-nas.sh end to end"
+FAKE="$TMP/fake-push"
+export FAKE
+mkdir -p "$FAKE"
+echo data > "$FAKE/db"
+NAS_STACK="$TMP/nas/docker/beacon-staging"
+mkdir -p "$TMP/nas/docker"
+: > "$TMP/nas-key"
+printf '%s\n' NAS_HOST=127.0.0.1 NAS_USER=tester "NAS_KEY=$TMP/nas-key" "NAS_DOCKER=$FAKEBIN/docker" \
+  "NAS_STACK_DIR=$NAS_STACK" > "$TMP/nas.env"
+push() {
+  PATH="$FAKEBIN:$PATH" BEACON_NAS_ENV="$TMP/nas.env" HEALTH_TIMEOUT=0 \
+    "$ROOT/scripts/deploy-nas.sh" --allow-dirty "$@" > "$OUT" 2>&1
+}
+if push; then pass; else fail "the first push deploy succeeds"; show_output; fi
+STACK="$NAS_STACK"
+for f in compose.yaml beaconctl updater/Dockerfile updater/updater.sh updater/.dockerignore; do
+  assert_ok "it installs $f" cmp -s "$ROOT/deploy/nas/$f" "$STACK/$f"
+done
+assert_eq "-rw-------" "$(ls -l "$STACK/.env" | cut -c1-10)" ".env is private"
+assert_ok ".env has a random hex password" grep -Eq '^POSTGRES_PASSWORD=[0-9a-f]{48}$' "$STACK/.env"
+assert_ok ".env has a port from 8100" grep -Eq '^BEACON_HOST_PORT=81[0-9][0-9]$' "$STACK/.env"
+assert_eq "$STACK" "$(env_of BEACON_STACK_DIR)" ".env knows the stack directory"
+pushed="$(env_of BEACON_IMAGE_TAG)"
+assert_ok "the pushed image is deployed" test -n "$pushed"
+assert_eq "$(cat "$FAKE/tags/beacon-staging=$pushed")" "$(running)" "...and runs"
+assert_ok "the output says it's live" grep -q "Live: Beacon" "$OUT"
+password="$(env_of POSTGRES_PASSWORD)"
+if push; then pass; else fail "a second push deploy succeeds"; show_output; fi
+assert_eq "$password" "$(env_of POSTGRES_PASSWORD)" "...and keeps the existing .env"
+assert_eq 2 "$(ls -1 "$STACK/logs" | grep -c '^deploy-.*\.log$')" "each push deploy leaves its log on the NAS"
+
 # ---------------------------------------------------------------- summary
 
 echo
