@@ -101,7 +101,7 @@ if [ "$DRY_RUN" = 1 ]; then
   cat <<EOF
 ==> Plan (dry run: nothing is built, nothing on the NAS changes)
     NAS      $NAS_USER@$NAS_HOST:$NAS_PORT, stack $STACK, Docker via '$NAS_DOCKER'
-    0. Check    stop if $STACK/NEEDS_ATTENTION exists (a failure that needs a person)
+    0. Check    stop if $STACK/NEEDS_ATTENTION or RESTORING exists (a failure that needs a person)
     1. Build    ${BUILD[*]}
     2. Upload   docker save $IMAGE | gzip | ssh $NAS_USER@$NAS_HOST '$NAS_DOCKER load'
     3. Stack    create $STACK/{backups,fonts,src,updater,logs}
@@ -152,12 +152,17 @@ NAS_ARCH="$(printf '%s\n' "$CHECK" | sed -n 's/^arch://p')"
 [ "linux/$NAS_ARCH" = "$PLATFORM" ] || die "The NAS runs $NAS_ARCH but the build targets $PLATFORM (set NAS_PLATFORM)"
 ok "SSH, Docker ($NAS_ARCH) and the tools beaconctl needs are there"
 # beaconctl would refuse to deploy anyway: say so before spending minutes on a build.
-if nas "test -e '$STACK/NEEDS_ATTENTION'"; then
-  err "The NAS stack needs a person first, so nothing is deployed. $STACK/NEEDS_ATTENTION says:"
-  nas "cat '$STACK/NEEDS_ATTENTION'" 2> /dev/null | sed 's/^/    /' >&2 || true
-  err "Fix that, then run beaconctl resolve on the NAS (docs/ops/nas.md: When Beacon needs a person)."
+for marker in RESTORING NEEDS_ATTENTION; do
+  nas "test -e '$STACK/$marker'" || continue
+  err "The NAS stack needs a person first, so nothing is deployed. $STACK/$marker says:"
+  nas "cat '$STACK/$marker'" 2> /dev/null | sed 's/^/    /' >&2 || true
+  if [ "$marker" = RESTORING ]; then
+    err "A restore didn't finish: load the dump again on the NAS as it says (docs/ops/nas.md: When Beacon needs a person)."
+  else
+    err "Fix that, then run beaconctl resolve on the NAS (docs/ops/nas.md: When Beacon needs a person)."
+  fi
   exit 1
-fi
+done
 
 # ---------------------------------------------------------------- build and upload
 

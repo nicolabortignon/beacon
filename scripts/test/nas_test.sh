@@ -24,6 +24,7 @@ section() { printf '%s\n' "-- $*"; }
 
 TMP="$(mktemp -d)"
 trap 'chmod -R u+w "$TMP" 2> /dev/null; rm -rf "$TMP"' EXIT
+exec 3>&1  # for diagnostics from inside assertions
 
 # ---------------------------------------------------------------- helpers
 
@@ -61,7 +62,14 @@ tag_id() { cat "$FAKE/tags/beacon-staging=$1" 2> /dev/null; }
 db() { cat "$FAKE/db"; }
 dumps() { ls -1 "$STACK/backups" 2> /dev/null | grep -c '\.sql\.gz$'; }
 show_output() { sed 's/^/      | /' "$OUT"; }
-logged() { grep -qF -- "$1" "$STACK/deploy.log"; }
+# logged <text>: deploy.log has it. When it doesn't, show deploy.log's tail and the last output
+# (on fd 3, the test's own output, which assert_ok doesn't silence).
+logged() {
+  grep -qF -- "$1" "$STACK/deploy.log" && return 0
+  { echo "      deploy.log ends with:"; tail -n 3 "$STACK/deploy.log" 2> /dev/null | sed 's/^/      | /'
+    echo "      last output:"; tail -n 8 "$OUT" | sed 's/^/      | /'; } >&3
+  return 1
+}
 
 R1="$(rev 1111111)"
 R2="$(rev 2222222)"
@@ -306,13 +314,15 @@ assert_ok "...with a warning" grep -q "Warning: couldn't tag" "$OUT"
 assert_ok "...and deploy.log records it" logged "0.0.2-2222222 -> 0.0.3-3333333: ok"
 
 image 0.0.4-4444444 "$(rev 4444444)" never-ready
-echo "$STACK" > "$FAKE/readonly-after-start"  # the disk fills up while the new version starts
+echo "$STACK" > "$FAKE/readonly-after-restore"  # the disk fills up once the dump is back in
 assert_eq 1 "$(rc deploy beacon-staging:0.0.4-4444444)" "a failed deploy rolls back even when .env can't be written"
 chmod u+w "$STACK"
 assert_eq "sha256:$R3" "$(running)" "...and the old version runs again"
 assert_eq "data+$R1+$R2+$R3" "$(db)" "...on the restored database"
 assert_ok "...and deploy.log says .env needs fixing" logged "rolled back to 0.0.3-3333333, but .env still names 0.0.4-4444444"
 assert_ok "...and so does the output" grep -q "set BEACON_IMAGE_TAG=0.0.3-3333333" "$OUT"
+assert_ok "...and that RESTORING couldn't be removed" grep -q "RESTORING couldn't be removed" "$OUT"
+rm -f "$STACK/RESTORING"
 
 section "beaconctl: .env with a key written twice"
 new_stack
@@ -383,6 +393,10 @@ if [ "$(uname -s)" = Darwin ]; then
   : > "$STACK/NEEDS_ATTENTION"
   assert_eq 1 "$(push; echo $?)" "...even when the file is empty"
   rm -f "$STACK/NEEDS_ATTENTION"
+  echo "A restore of backups/x.sql.gz started and hasn't finished." > "$STACK/RESTORING"
+  assert_eq 1 "$(push; echo $?)" "a push deploy stops when a restore didn't finish (RESTORING)"
+  assert_eq "$builds" "$(grep -c 'buildx build' "$FAKE/calls")" "...before building anything"
+  rm -f "$STACK/RESTORING"
 else
   section "scripts/deploy-nas.sh: skipped (it runs on macOS only)"
 fi
@@ -406,6 +420,37 @@ echo "$STACK/backups/$oldest" > "$FAKE/truncate-after-dump"  # the dump changes 
 assert_eq 1 "$(rc restore "backups/$oldest" --yes)" "a dump that breaks after the first check is caught before Beacon is removed"
 assert_eq "sha256:$R1" "$(running)" "...so Beacon keeps running"
 assert_eq "old1+$R1" "$(db)" "...on its database"
+
+section "RESTORING: an interrupted restore stops deploys"
+new_stack
+image 0.0.1-1111111 "$R1"
+image 0.0.2-2222222 "$R2"
+ctl deploy beacon-staging:0.0.1-1111111 || fail "set-up deploy"
+dump="$(ls -1 "$STACK/backups" | grep '\.sql\.gz$' | tail -n 1)"
+touch "$FAKE/kill-during-load"
+ctl restore "backups/$dump" --yes  # beaconctl is killed halfway through the load
+assert_ok "a restore killed halfway leaves RESTORING behind" test -f "$STACK/RESTORING"
+assert_ok "...saying how to finish it" grep -qF "beaconctl restore backups/$dump --yes" "$STACK/RESTORING"
+assert_eq "" "$(db)" "...over an empty database"
+assert_eq 3 "$(rc deploy beacon-staging:0.0.2-2222222)" "deploy refuses while RESTORING exists"
+assert_ok "...and says why" grep -q "RESTORING" "$OUT"
+assert_eq 3 "$(rc rollback)" "rollback refuses too"
+assert_ok "status shows it" sh -c "cd '$STACK' && PATH='$FAKEBIN:$PATH' DOCKER='$FAKEBIN/docker' ./beaconctl status 2>&1 | grep -q RESTORING"
+if ctl restore "backups/$dump" --yes; then pass; else fail "loading the dump again works"; show_output; fi
+assert_ok "...and removes RESTORING" test ! -e "$STACK/RESTORING"
+assert_eq "data+$R1" "$(db)" "...with the data back"
+assert_eq "sha256:$R1" "$(running)" "...and Beacon running"
+
+section "RESTORING: no restore starts if the marker can't be written"
+image 0.0.3-3333333 "$R3" never-ready
+: > "$FAKE/events"
+echo "$STACK" > "$FAKE/readonly-after-start"  # the disk fills up while the new version starts
+rc_full="$(rc deploy beacon-staging:0.0.3-3333333)"
+chmod u+w "$STACK"
+assert_fails "a rollback that can't write RESTORING doesn't drop the database" grep -q dropped "$FAKE/events"
+assert_ok "...and says so" grep -q "not touching the database" "$OUT"
+assert_ok "...and exits 1 or 2" test "$rc_full" = 1 -o "$rc_full" = 2
+rm -f "$STACK/NEEDS_ATTENTION"
 
 # ---------------------------------------------------------------- summary
 

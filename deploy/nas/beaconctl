@@ -34,13 +34,17 @@
 #   KEEP_IMAGES     beacon images to keep, plus the running and previous ones (default: 5)
 #
 # Exit codes: 0 done, 1 failed (the previous version runs again), 2 needs a person to look
-# (written to NEEDS_ATTENTION, see below), 3 refused because NEEDS_ATTENTION exists, 64 usage
-# error, 75 another deploy held the lock for too long.
+# (written to NEEDS_ATTENTION, see below), 3 refused because NEEDS_ATTENTION or RESTORING exists,
+# 64 usage error, 75 another deploy held the lock for too long.
 #
 # NEEDS_ATTENTION: whenever beaconctl exits 2 (say the database couldn't be restored), it writes
 # what happened and what to do into NEEDS_ATTENTION in the stack directory. Until a person runs
 # `beaconctl resolve`, deploy and rollback refuse to run (exit 3) and the updater waits; backup,
 # restore, status and logs still work.
+#
+# RESTORING: written before a restore drops the database, removed once the dump is loaded. If
+# it's still there, a restore was interrupted (a kill, a reboot) and the database is empty:
+# deploys refuse to run, as with NEEDS_ATTENTION, until `beaconctl restore` loads a dump.
 set -euo pipefail
 umask 077
 
@@ -51,6 +55,7 @@ LOCK_FILE="$STACK_DIR/deploy.lock"
 BACKUP_DIR="$STACK_DIR/backups"
 DEPLOY_LOG="$STACK_DIR/deploy.log"
 ATTENTION_FILE="$STACK_DIR/NEEDS_ATTENTION"
+RESTORING_FILE="$STACK_DIR/RESTORING"
 HEALTH_TIMEOUT="${HEALTH_TIMEOUT:-120}"
 LOCK_TIMEOUT="${LOCK_TIMEOUT:-900}"
 KEEP_BACKUPS="${KEEP_BACKUPS:-14}"
@@ -228,28 +233,45 @@ ensure_volume() {
 
 # needs_attention <what happened> [what to do, one line each...]: beaconctl is about to exit 2.
 # Write NEEDS_ATTENTION, so deploys stop until a person has looked and run `beaconctl resolve`.
-needs_attention() {
-  local tmp="$ATTENTION_FILE.tmp" line
+# write_marker <file> <first line> [more lines...]: write a marker file atomically, with the time.
+write_marker() {
+  local file="$1" tmp="$1.tmp" line
+  shift
   if {
     printf '%s %s\n' "$(utc_now)" "$1"
     shift
     for line in "$@"; do printf '  %s\n' "$line"; done
-  } > "$tmp" 2> /dev/null && mv -f "$tmp" "$ATTENTION_FILE" 2> /dev/null; then
-    fix_owner "$ATTENTION_FILE"
+  } > "$tmp" 2> /dev/null && mv -f "$tmp" "$file" 2> /dev/null; then
+    fix_owner "$file"
+    return 0
+  fi
+  rm -f "$tmp" 2> /dev/null || true
+  return 1
+}
+
+needs_attention() {
+  if write_marker "$ATTENTION_FILE" "$@"; then
     err "Deploys are stopped until a person has fixed this and run: beaconctl resolve"
   else
-    rm -f "$tmp" 2> /dev/null || true
     err "Couldn't write $ATTENTION_FILE (is the disk full?): don't deploy until this is fixed"
   fi
 }
 
-# Deploy and rollback refuse to run while NEEDS_ATTENTION exists.
+# Deploy and rollback refuse to run while RESTORING or NEEDS_ATTENTION exists.
 refuse_if_attention() {
-  [ -e "$ATTENTION_FILE" ] || return 0
-  err "Not going ahead: an earlier failure needs a person first. From $ATTENTION_FILE:"
-  sed 's/^/  /' "$ATTENTION_FILE" >&2
-  err "Once it's fixed, run: beaconctl resolve"
-  exit 3
+  local file refused=0
+  for file in "$RESTORING_FILE" "$ATTENTION_FILE"; do
+    [ -e "$file" ] || continue
+    refused=1
+    err "Not going ahead: $(basename "$file") is there, so an earlier failure needs a person first. It says:"
+    sed 's/^/  /' "$file" >&2
+    if [ "$file" = "$RESTORING_FILE" ]; then
+      err "A restore that finishes removes it."
+    else
+      err "Once it's fixed, run: beaconctl resolve"
+    fi
+  done
+  [ "$refused" = 0 ] || exit 3
 }
 
 start_postgres() {
@@ -320,8 +342,18 @@ prune_backups() {
 # restore_db <file>: replace the database with a dump, in a fresh database (so tables created
 # by newer migrations don't linger). Beacon must be stopped.
 restore_db() {
-  local file="$1"
+  local file="$1" dump="${1#"$STACK_DIR"/}" tag
   check_dump "$file" || return 1
+  tag="$(env_get BEACON_IMAGE_TAG)"
+  # Before anything is dropped. If beaconctl is killed or the NAS restarts before the load ends,
+  # the database is empty, and this keeps deploys and the updater from going on top of it.
+  if ! write_marker "$RESTORING_FILE" "A restore of $dump started and hasn't finished." \
+    "If beaconctl isn't running any more, it was interrupted and the database is empty. Load the dump again:" \
+    "  beaconctl restore $dump --yes" \
+    "(afterwards it starts the version .env names: ${tag:+$IMAGE_REPO:}${tag:-none})"; then
+    err "Couldn't write $RESTORING_FILE (is the disk full?): not touching the database"
+    return 1
+  fi
   compose exec -T postgres psql --username=beacon --dbname=postgres --quiet --set ON_ERROR_STOP=1 \
     --command 'DROP DATABASE IF EXISTS beacon WITH (FORCE)' \
     --command 'CREATE DATABASE beacon OWNER beacon' > /dev/null || return 1
@@ -332,6 +364,8 @@ restore_db() {
   { printf 'BEGIN;\n' && gzip -dc "$file" && printf 'COMMIT;\n'; } |
     compose exec -T postgres psql --username=beacon --dbname=beacon --quiet --set ON_ERROR_STOP=1 \
       > /dev/null || return 1
+  rm -f "$RESTORING_FILE" 2> /dev/null ||
+    err "The restore finished, but $RESTORING_FILE couldn't be removed (is the disk full?): remove it by hand once that's fixed"
 }
 
 # ---------------------------------------------------------------- deploy
@@ -659,9 +693,15 @@ cmd_restore() {
   ensure_dirs
   start_postgres
   tag="$(env_get BEACON_IMAGE_TAG)"
-  log "Taking a safety backup of the current database first"
-  safety="$(backup_db "${tag:-none}-pre-restore")" || die "The safety backup failed; nothing was changed"
-  log "Safety backup: ${safety#"$STACK_DIR"/}"
+  if [ -e "$RESTORING_FILE" ]; then
+    # The database may not even exist: an interrupted restore had dropped it.
+    log "An earlier restore didn't finish (RESTORING), so the database is empty: no safety backup"
+    safety=""
+  else
+    log "Taking a safety backup of the current database first"
+    safety="$(backup_db "${tag:-none}-pre-restore")" || die "The safety backup failed; nothing was changed"
+    log "Safety backup: ${safety#"$STACK_DIR"/}"
+  fi
   # Once more, now: if the dump changed or vanished meanwhile, stop while Beacon still runs.
   check_dump "$file" || die "Nothing was changed: Beacon keeps running (the safety dump stays in backups/)."
   log "Stopping Beacon"
@@ -672,10 +712,16 @@ cmd_restore() {
   if ! restore_db "$file"; then
     record restore "$tag" "$(basename "$file")" "failed"
     err "The restore failed and Beacon is stopped."
-    needs_attention "Restore of $(basename "$file") failed, so Beacon is stopped (the database may be empty)." \
-      "To put the database back as it was before the restore:" \
-      "  beaconctl restore ${safety#"$STACK_DIR"/} --yes" \
-      "Then: beaconctl resolve"
+    if [ -n "$safety" ]; then
+      needs_attention "Restore of $(basename "$file") failed, so Beacon is stopped (the database may be empty)." \
+        "To put the database back as it was before the restore:" \
+        "  beaconctl restore ${safety#"$STACK_DIR"/} --yes" \
+        "Then: beaconctl resolve"
+    else
+      needs_attention "Restore of $(basename "$file") failed, so Beacon is stopped (the database is empty)." \
+        "Fix the cause (see: beaconctl logs postgres), then load a dump: beaconctl restore backups/<dump> --yes" \
+        "Then: beaconctl resolve"
+    fi
     return 2
   fi
   log "Database restored"
@@ -730,6 +776,11 @@ cmd_status() {
   prev="$(env_get BEACON_PREVIOUS_TAG)"
   port="$(host_port)"
   body="$(health_json)"
+  if [ -e "$RESTORING_FILE" ]; then
+    echo "RESTORING (a restore didn't finish: deploys are stopped until one does)"
+    sed 's/^/  /' "$RESTORING_FILE"
+    echo
+  fi
   if [ -e "$ATTENTION_FILE" ]; then
     echo "NEEDS ATTENTION (deploys are stopped until a person runs: beaconctl resolve)"
     sed 's/^/  /' "$ATTENTION_FILE"
@@ -774,6 +825,9 @@ cmd_resolve() {
   sed 's/^/  /' "$ATTENTION_FILE" >&2
   rm -f "$ATTENTION_FILE"
   record resolve "$tag" "$tag" "NEEDS_ATTENTION cleared (it said: ${first#* })"
+  if [ -e "$RESTORING_FILE" ]; then
+    log "RESTORING is still there: deploys stay stopped until a restore finishes (beaconctl status shows which)"
+  fi
   if ! beacon_running; then
     log "Beacon isn't running: restore a dump (beaconctl restore) or deploy a version (beaconctl deploy)"
   fi

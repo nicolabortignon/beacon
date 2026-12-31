@@ -12,9 +12,10 @@
 #   builder             the updater's BuildKit container: "<memory bytes> <cpu shares>"
 #   behaviour-<rev>     how that version runs: ok (default), never-ready, down
 #   fail-<operation>    makes that operation fail (see fail_if calls below)
-#   readonly-after-dump, readonly-after-start
+#   readonly-after-dump, readonly-after-start, readonly-after-restore
 #                       hold a directory to make read-only at that moment (a full disk)
 #   truncate-after-dump holds a file to empty right after the next pg_dump
+#   kill-during-load    the next restore kills beaconctl (kill -9) halfway through the load
 #   dump-trailer        extra blank lines pg_dump writes after its end marker
 #   build-drains-memory the next build drops MemAvailable in $MEMINFO to this many kB
 #   calls               every invocation, one per line
@@ -201,6 +202,23 @@ fake_psql() {
   # psql reaches end of input after the first lines. --single-transaction then commits what it
   # got (a partial restore); an explicit BEGIN without its COMMIT is rolled back.
   stream="$(cat)"
+  if [ -e "$F/kill-during-load" ]; then
+    # beaconctl dies halfway through the load, as on a reboot or kill -9: kill every beaconctl
+    # process among this one's ancestors. Nothing of the load is committed.
+    rm -f "$F/kill-during-load"
+    local pid="$PPID" hops=0 cmd parent victims=""
+    while [ "$hops" -lt 8 ] && [ -n "$pid" ] && [ "$pid" -gt 1 ]; do
+      cmd="$(ps -o command= -p "$pid" 2> /dev/null)"
+      parent="$(ps -o ppid= -p "$pid" 2> /dev/null | tr -d ' ')"
+      case "$cmd" in *beaconctl*) victims="$victims $pid" ;; esac
+      pid="$parent"
+      hops=$((hops + 1))
+    done
+    # shellcheck disable=SC2086
+    [ -z "$victims" ] || kill -KILL $victims 2> /dev/null
+    echo "killed" >> "$F/events"
+    return 1
+  fi
   if [ -e "$F/cut-restore" ]; then
     stream="$(printf '%s\n' "$stream" | sed -n '1,/^DB:/p' | sed '$d')"
     if [ "$single" = 1 ]; then echo "PARTIAL" > "$F/db"; fi
@@ -216,6 +234,7 @@ fake_psql() {
   content="$(printf '%s\n' "$stream" | sed -n 's/^DB://p')"
   echo "$content" > "$F/db"
   echo "restored $content" >> "$F/events"
+  make_readonly readonly-after-restore
 }
 
 compose_exec() {

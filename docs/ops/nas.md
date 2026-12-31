@@ -23,6 +23,7 @@ Only `/volume1/docker/beacon-staging` belongs to Beacon. Leave `/volume1/docker/
 | `deploy.log` | Deploy history, one line per deploy, rollback or restore |
 | `deploy.lock` | Makes sure only one deploy runs at a time |
 | `NEEDS_ATTENTION` | Only when something needs a person: what happened and what to do. Deploys wait until `beaconctl resolve` (see [When Beacon needs a person](#when-beacon-needs-a-person)). |
+| `RESTORING` | Only while a restore runs, or after one was interrupted (the database is then empty). Deploys wait until a restore finishes. |
 | `fonts/` | The Switzer web fonts (local-only, not in git), copied by the push deploy for NAS builds |
 | `src/` | The updater's checkout of `main` |
 | `updater/` | The updater's build files, deploy key, `known_hosts`, state (`last-main`, `failed`) and build logs |
@@ -131,8 +132,9 @@ Some failures can't be fixed by an automatic rollback. `beaconctl` then exits wi
 | A deploy failed, the dump was restored, but the previous version isn't healthy either | The previous version is left running, in case it recovers by itself | `beaconctl status`, `beaconctl logs beacon` |
 | `beaconctl restore` couldn't load the dump | Beacon's container is removed | `beaconctl restore <the safety dump it names> --yes` |
 | `beaconctl restore` loaded the dump, but the running version isn't healthy with it | The version is left running | Deploy the version the dump came from, or restore the safety dump |
+| A restore was interrupted (`beaconctl` killed, the NAS restarted) | `RESTORING` is left behind, the database is empty, and there may be no `NEEDS_ATTENTION` | `beaconctl restore <the dump RESTORING names> --yes` (no safety dump is taken: there's nothing to save) |
 
-While `NEEDS_ATTENTION` exists, `beaconctl deploy` and `beaconctl rollback` refuse to run (status 3), so nothing deploys on top of a broken database: `scripts/deploy-nas.sh` stops before it builds anything, and the updater waits (its log says why). `backup`, `restore`, `status` and `logs` still work. `beaconctl status` shows the file's content at the top. Once Beacon is fine again, clear it:
+Every restore writes `RESTORING` before it drops the database, and removes it once the dump is loaded; if it can't write it (a full disk), it doesn't touch the database at all. While `NEEDS_ATTENTION` or `RESTORING` exists, `beaconctl deploy` and `beaconctl rollback` refuse to run (status 3), so nothing deploys on top of a broken database: `scripts/deploy-nas.sh` stops before it builds anything, and the updater waits (its log says why). `backup`, `restore`, `status` and `logs` still work. `beaconctl status` shows their content at the top. A restore that finishes removes `RESTORING`. Once Beacon is fine again, clear `NEEDS_ATTENTION`:
 
 ```sh
 beaconctl resolve

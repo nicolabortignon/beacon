@@ -14,7 +14,8 @@
 # - A commit whose build or deploy failed goes into /stack/updater/failed and isn't retried
 #   until the branch moves again, or until someone deletes that file.
 # - While /stack/NEEDS_ATTENTION exists (beaconctl writes it when a failure needs a person), it
-#   neither builds nor deploys, until a person runs `beaconctl resolve`.
+#   neither builds nor deploys, until a person runs `beaconctl resolve`. The same goes for
+#   /stack/RESTORING (a restore that didn't finish), until a restore finishes.
 # - If the commit is already running (pushed from the Mac), or its image already exists, the
 #   build is skipped.
 # - Builds must not starve the NAS's other services. No build starts while MemAvailable is
@@ -40,6 +41,7 @@ KEY="$STATE/deploy_key"
 LAST_MAIN="$STATE/last-main"
 FAILED="$STATE/failed"
 ATTENTION="$STACK/NEEDS_ATTENTION"
+RESTORING="$STACK/RESTORING"
 REPO="${REPO_SSH_URL:-}"
 BRANCH="${BRANCH:-main}"
 INTERVAL="${INTERVAL:-60}"
@@ -301,6 +303,10 @@ prune_build_cache() {
 cycle() {
   local remote sha last failed version tag image rc avail gate free
   setup_ok || return 0
+  if [ -e "$RESTORING" ]; then
+    note "Deploys are stopped: a database restore didn't finish ($RESTORING), so the database may be empty. It says: $(head -n 1 "$RESTORING" | cut -d' ' -f2-)"
+    return 0
+  fi
   if [ -e "$ATTENTION" ]; then
     note "Deploys are stopped until a person deals with $ATTENTION and runs beaconctl resolve. It says: $(head -n 1 "$ATTENTION" | cut -d' ' -f2-)"
     return 0

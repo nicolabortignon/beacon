@@ -166,6 +166,15 @@ rm -f "$FAKE/beaconctl-rc"
 cycles 1
 assert_eq "$sha" "$(state last-main)" "...and is tried again on the next poll"
 
+section "updater: RESTORING stops it"
+new_nas
+echo "2026-12-31T00:00:00Z A restore of backups/x.sql.gz started and hasn't finished." > "$STACK/RESTORING"
+cycles 2
+assert_eq 0 "$(builds)" "while a restore hasn't finished it doesn't build"
+assert_eq 0 "$(deploys)" "...or deploy"
+assert_eq 1 "$(grep -c "RESTORING" "$OUT")" "...and says why, once"
+rm -f "$STACK/RESTORING"
+
 section "updater: builds wait for the build container's memory cap plus 512 MiB"
 new_nas
 memory 1800
