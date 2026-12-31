@@ -1,5 +1,5 @@
 import { describe, expect, it, vi } from 'vitest';
-import { apiUrl, createApiClient, endsSession, parseRetryAfter, type ApiError, type ApiFetch, type ApiRequestInit } from './api';
+import { apiUrl, createApiClient, endsSession, isProblem, parseRetryAfter, type ApiError, type ApiFetch, type ApiRequestInit } from './api';
 
 interface FakeAnswer {
   status: number;
@@ -102,12 +102,35 @@ describe('createApiClient', () => {
     });
   });
 
+  it('knows the codes groups and posts answer with', async () => {
+    for (const code of ['group_archived', 'last_admin', 'company_group', 'privacy_widening', 'pin_limit']) {
+      const api = createApiClient({ baseUrl: BASE, fetch: fakeFetch({ status: 409, body: { code, title: 'Conflict' } }) });
+      expect(await api.request('POST', '/groups')).toMatchObject({ ok: false, error: { kind: 'http', status: 409, code } });
+    }
+  });
+
   it('keeps the status but no code for unknown codes and non-JSON error pages', async () => {
     const unknown = createApiClient({ baseUrl: BASE, fetch: fakeFetch({ status: 400, body: { code: 'something_new', title: 'New' } }) });
     expect(await unknown.request('GET', '/users')).toMatchObject({ ok: false, error: { kind: 'http', status: 400, code: null, title: 'New' } });
 
     const proxy = createApiClient({ baseUrl: BASE, fetch: fakeFetch({ status: 502, body: '<h1>Bad gateway</h1>' }) });
     expect(await proxy.request('GET', '/users')).toMatchObject({ ok: false, error: { kind: 'http', status: 502, code: null, fieldErrors: [] } });
+  });
+
+  it('sends extra headers such as Idempotency-Key, but never lets them replace its own', async () => {
+    const fetch = fakeFetch({ status: 201, body: {} });
+    const api = createApiClient({ baseUrl: BASE, token: 'tok', fetch });
+    await api.request('POST', '/groups/g/posts', {
+      body: { body: 'Hello' },
+      headers: { 'Idempotency-Key': 'key-1', authorization: 'Bearer other', Accept: 'text/html' },
+    });
+    const { headers } = fetch.mock.calls[0]![1];
+    expect(headers).toEqual({
+      'Idempotency-Key': 'key-1',
+      Accept: 'application/json',
+      'Content-Type': 'application/json',
+      Authorization: 'Bearer tok',
+    });
   });
 
   it('reads Retry-After from rate-limited answers', async () => {
@@ -248,5 +271,24 @@ describe('endsSession', () => {
     expect(endsSession(http(401, 'invalid_credentials'))).toBe(false);
     expect(endsSession(http(403, 'forbidden'))).toBe(false);
     expect(endsSession({ kind: 'network' })).toBe(false);
+  });
+});
+
+describe('isProblem', () => {
+  const http = (status: number, code: Extract<ApiError, { kind: 'http' }>['code']): ApiError => ({
+    kind: 'http',
+    status,
+    code,
+    title: null,
+    detail: null,
+    fieldErrors: [],
+    retryAfterSeconds: null,
+  });
+
+  it('tells Beacon’s own answers from the same status sent by a proxy', () => {
+    expect(isProblem(http(404, 'not_found'), 'not_found')).toBe(true);
+    expect(isProblem(http(404, null), 'not_found')).toBe(false);
+    expect(isProblem(http(403, 'forbidden'), 'not_found')).toBe(false);
+    expect(isProblem({ kind: 'network' }, 'not_found')).toBe(false);
   });
 });

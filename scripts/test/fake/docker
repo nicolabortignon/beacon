@@ -6,13 +6,19 @@
 #   tags/<repo>=<tag>   an image tag; holds the image ID
 #   ids/sha256=<rev>    an image: "<revision label> <architecture>"
 #   beacon              the beacon container: "<running|exited> <image ID>"
-#   postgres            exists while PostgreSQL runs
+#   postgres            exists while PostgreSQL runs; holds the volume it has mounted
+#   volume-data/<name>  the data of a volume PostgreSQL left (db is the data of the one it has)
+#   compose-checks-volumes
+#                       Compose 2.32 or later: `up` recreates a container whose mounted volume
+#                       differs from the compose file's. Otherwise, as before 2.32, renaming an
+#                       external volume doesn't change the configuration hash, so no recreate.
 #   db                  the database's content, one line; each version that starts adds "+<rev>".
 #                       Empty means no tables; "<missing>" means the database doesn't exist.
 #   volumes/<name>      Docker volumes; each holds its labels (Compose labels the ones it makes)
 #   builder             the updater's BuildKit container: "<memory bytes> <cpu shares>"
 #   behaviour-<rev>     how that version runs: ok (default), never-ready, down
-#   fail-<operation>    makes that operation fail (see fail_if calls below)
+#   fail-<operation>    makes that operation fail (see fail_if calls below); fail-query makes
+#                       psql queries fail as when PostgreSQL can't be reached
 #   readonly-after-dump, readonly-after-start, readonly-after-restore
 #                       hold a directory to make read-only at that moment (a full disk)
 #   truncate-after-dump holds a file to empty right after the next pg_dump
@@ -88,10 +94,12 @@ db_volume() {
 db_volume_external() { sed -n '/^volumes:/,$p' "$FILE" 2> /dev/null | grep -q '^    external: true'; }
 
 compose_up() {
-  local service=""
+  local service="" recreate=""
   while [ $# -gt 0 ]; do
     case "$1" in
-      --detach | -d | --no-deps | --wait | --build | --force-recreate) ;;
+      --force-recreate) recreate=force ;;
+      --no-recreate) recreate=never ;;
+      --detach | -d | --no-deps | --wait | --build) ;;
       --wait-timeout) shift ;;
       -*) unsupported "compose up $1" ;;
       *) service="$1" ;;
@@ -113,7 +121,21 @@ compose_up() {
         echo "com.docker.compose.project=$(project_name) com.docker.compose.volume=pgdata" > "$F/volumes/$volume"
       fi
       fail_if postgres
-      : > "$F/postgres"
+      local mounted
+      if [ ! -e "$F/postgres" ]; then
+        echo "$volume" > "$F/postgres"
+      else
+        mounted="$(cat "$F/postgres")"
+        if [ "$mounted" != "$volume" ] && { [ "$recreate" = force ] ||
+          { [ "$recreate" != never ] && [ -e "$F/compose-checks-volumes" ]; }; }; then
+          # Recreated on the other volume, whose data it then has.
+          mkdir -p "$F/volume-data"
+          cat "$F/db" > "$F/volume-data/$mounted"
+          if [ -f "$F/volume-data/$volume" ]; then cat "$F/volume-data/$volume" > "$F/db"; else echo "" > "$F/db"; fi
+          echo "$volume" > "$F/postgres"
+          echo "postgres recreated on $volume, beacon $(beacon_state)" >> "$F/events"
+        fi
+      fi
       ;;
     beacon)
       fail_if up-beacon
@@ -160,6 +182,7 @@ compose_ps() {
       fi
       ;;
     updater) if [ -e "$F/updater-running" ]; then echo cid-updater; fi ;;
+    postgres) if [ -e "$F/postgres" ]; then echo cid-postgres; fi ;;
     *) unsupported "compose ps $service" ;;
   esac
 }
@@ -228,6 +251,13 @@ fake_pg_dump() {
   if [ -f "$F/truncate-after-dump" ]; then : > "$(cat "$F/truncate-after-dump")"; rm -f "$F/truncate-after-dump"; fi
 }
 
+fail_query() {
+  if [ -e "$F/fail-query" ]; then
+    echo 'psql: error: connection to server on socket "/var/run/postgresql/.s.PGSQL.5432" failed: FATAL:  the database system is starting up' >&2
+    exit 2
+  fi
+}
+
 fake_psql() {
   local commands="" dbname="" single=0 stream content
   while [ $# -gt 0 ]; do
@@ -244,13 +274,29 @@ fake_psql() {
   fi
   case "$commands" in
     *"SELECT count(*) FROM pg_catalog.pg_tables"*)  # how many tables Beacon's database has
+      fail_query
       if [ -z "$(cat "$F/db")" ]; then echo 0; else echo 7; fi
       return 0
       ;;
-    *DROP\ DATABASE*)  # DROP DATABASE ... ; CREATE DATABASE ...
-      fail_if drop
-      echo "" > "$F/db"
-      echo "dropped" >> "$F/events"
+    *"FROM pg_database WHERE datname = 'beacon'"*)  # whether Beacon's database exists
+      fail_query
+      if [ "$(cat "$F/db")" = "<missing>" ]; then echo 0; else echo 1; fi
+      return 0
+      ;;
+    *DROP\ DATABASE* | *CREATE\ DATABASE*)  # in one call or two: DROP leaves no database, CREATE an empty one
+      case "$commands" in
+        *DROP\ DATABASE*)
+          fail_if drop
+          echo "<missing>" > "$F/db"
+          echo "dropped" >> "$F/events"
+          ;;
+      esac
+      case "$commands" in
+        *CREATE\ DATABASE*)
+          fail_if create
+          echo "" > "$F/db"
+          ;;
+      esac
       return 0
       ;;
     ?*) unsupported "psql --command$commands" ;;
@@ -260,16 +306,17 @@ fake_psql() {
   # got (a partial restore); an explicit BEGIN without its COMMIT is rolled back.
   stream="$(cat)"
   if [ -e "$F/kill-during-load" ]; then
-    # beaconctl dies halfway through the load, as on a reboot or kill -9: kill every beaconctl
-    # process among this one's ancestors. Nothing of the load is committed.
+    # beaconctl dies halfway through the load, as on a reboot or kill -9: kill the beaconctl
+    # processes this one runs under, up to the first ancestor that isn't beaconctl (the test),
+    # so nothing further up is touched, even if its command line mentions beaconctl. Nothing of
+    # the load is committed.
     rm -f "$F/kill-during-load"
-    local pid="$PPID" hops=0 cmd parent victims=""
-    while [ "$hops" -lt 8 ] && [ -n "$pid" ] && [ "$pid" -gt 1 ]; do
+    local pid="$PPID" cmd victims=""
+    while [ -n "$pid" ] && [ "$pid" -gt 1 ]; do
       cmd="$(ps -o command= -p "$pid" 2> /dev/null)"
-      parent="$(ps -o ppid= -p "$pid" 2> /dev/null | tr -d ' ')"
-      case "$cmd" in *beaconctl*) victims="$victims $pid" ;; esac
-      pid="$parent"
-      hops=$((hops + 1))
+      case "$cmd" in *beaconctl*) ;; *) break ;; esac
+      victims="$victims $pid"
+      pid="$(ps -o ppid= -p "$pid" 2> /dev/null | tr -d ' ')"
     done
     # shellcheck disable=SC2086
     [ -z "$victims" ] || kill -KILL $victims 2> /dev/null
@@ -428,6 +475,13 @@ inspect_cmd() {
       case "$format" in
         *RestartCount*) echo 0 ;;
         *.Image*) awk '{ print $2 }' "$F/beacon" ;;
+        *) unsupported "inspect --format $format" ;;
+      esac
+      ;;
+    cid-postgres)
+      [ -f "$F/postgres" ] || { echo "Error: No such object: $target" >&2; exit 1; }
+      case "$format" in
+        *'.Destination "/var/lib/postgresql"'*'.Name'*) cat "$F/postgres" ;;
         *) unsupported "inspect --format $format" ;;
       esac
       ;;

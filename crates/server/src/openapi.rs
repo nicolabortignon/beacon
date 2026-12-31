@@ -26,6 +26,10 @@ use crate::http::{API_PREFIX, documented_api_routes};
         (name = "sessions", description = "The caller's signed-in devices."),
         (name = "people", description = "Profiles and the people directory."),
         (name = "invites", description = "Inviting people by link."),
+        (name = "groups", description = "Groups, their members and requests to join."),
+        (name = "posts", description = "Writing, editing, deleting and pinning posts."),
+        (name = "feeds", description = "The home feed, group feeds and hashtag feeds."),
+        (name = "hashtags", description = "Hashtags in use."),
     ),
     modifiers(&SecuritySchemes),
 )]

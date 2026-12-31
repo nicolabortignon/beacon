@@ -1,10 +1,8 @@
-import { Text, useTheme } from '@beacon/ui-native';
+import { MAX_CONTENT_WIDTH, Text, useTheme } from '@beacon/ui-native';
 import type { ComponentRef, ReactNode, Ref } from 'react';
 import { KeyboardAvoidingView, Platform, RefreshControl, ScrollView, View } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
-/** Readable column width on tablets. */
-const MAX_CONTENT_WIDTH = 520;
 
 interface TitleProps {
   title: string;

@@ -1,5 +1,5 @@
-import {describe, expect, it, vi} from 'vitest';
-import {owner, sessionFor} from '../test/fixtures';
+import {beforeEach, describe, expect, it, vi} from 'vitest';
+import {design, groupRefOf, member, owner, sessionFor, summaryOf} from '../test/fixtures';
 import {ApiProblemError} from './http';
 import {createQueryClient} from './queryClient';
 import {
@@ -8,8 +8,10 @@ import {
   loadSession,
   safeReturnPath,
   sessionQueryKey,
+  watchForSignIn,
   watchForSignOut
 } from './session';
+import {type UnsentPost, unsentPostsKey} from './unsent';
 
 const unauthorized = () => new ApiProblemError(401, {type: '', title: '', status: 401});
 
@@ -73,6 +75,104 @@ describe('watchForSignOut', () => {
 
     expect(onSignedOut).not.toHaveBeenCalled();
     expect(queryClient.getQueryData(sessionQueryKey)).toBeDefined();
+  });
+});
+
+describe('unsent posts when a session ends', () => {
+  const unsent = (id: string, patch: Partial<UnsentPost>): UnsentPost => ({
+    id: `unsent:${id.repeat(32)}`,
+    group: groupRefOf(design),
+    author: summaryOf(owner),
+    body: `Post ${id}`,
+    createdAt: '2026-12-31T09:00:00.000Z',
+    idempotencyKey: id.repeat(32),
+    status: 'failed',
+    error: 'Beacon couldn’t be reached.',
+    maybePosted: true,
+    ...patch
+  });
+  const failed = unsent('a', {});
+  const sending = unsent('b', {status: 'sending', error: null, maybePosted: false});
+
+  beforeEach(() => {
+    sessionStorage.clear();
+  });
+
+  /** Signed in as `owner`, with two posts not yet published, and the session watched. */
+  function signedInWithUnsentPosts() {
+    const queryClient = createQueryClient({maxRetries: 0});
+    queryClient.setQueryData(sessionQueryKey, sessionFor(owner));
+    queryClient.setQueryData(unsentPostsKey, [sending, failed]);
+    watchForSignOut(queryClient, () => {});
+    watchForSignIn(queryClient);
+    return queryClient;
+  }
+
+  async function expireSession(queryClient: ReturnType<typeof createQueryClient>) {
+    await queryClient
+      .fetchQuery({queryKey: ['feed'], queryFn: () => Promise.reject(unauthorized())})
+      .catch(() => {});
+  }
+
+  it('keeps them in this tab, for the same person signing in again', async () => {
+    const queryClient = signedInWithUnsentPosts();
+
+    await expireSession(queryClient);
+    expect(queryClient.getQueryData(unsentPostsKey)).toBeUndefined();
+
+    queryClient.setQueryData(sessionQueryKey, sessionFor(owner));
+    expect(queryClient.getQueryData(unsentPostsKey)).toEqual([
+      {
+        ...sending,
+        status: 'failed',
+        error: 'Your session ended before it was posted.',
+        maybePosted: true
+      },
+      failed
+    ]);
+    // Only once.
+    expect(sessionStorage.length).toBe(0);
+  });
+
+  it('drops them when someone else signs in', async () => {
+    const queryClient = signedInWithUnsentPosts();
+
+    await expireSession(queryClient);
+    queryClient.setQueryData(sessionQueryKey, sessionFor(member));
+
+    expect(queryClient.getQueryData(unsentPostsKey) ?? []).toEqual([]);
+    expect(sessionStorage.length).toBe(0);
+  });
+
+  it('keeps nothing when the reader signs out, even after their session ended', async () => {
+    const queryClient = signedInWithUnsentPosts();
+
+    await queryClient
+      .getMutationCache()
+      .build(queryClient, {
+        mutationFn: () => Promise.reject(unauthorized()),
+        meta: {signsOut: true}
+      })
+      .execute(undefined)
+      .catch(() => {});
+    queryClient.setQueryData(sessionQueryKey, sessionFor(owner));
+
+    expect(queryClient.getQueryData(unsentPostsKey) ?? []).toEqual([]);
+    expect(sessionStorage.length).toBe(0);
+  });
+
+  it('ignores anything in session storage that isn’t posts kept by Beacon', () => {
+    const queryClient = createQueryClient({maxRetries: 0});
+    watchForSignIn(queryClient);
+    sessionStorage.setItem(
+      'beacon.unsentPosts',
+      JSON.stringify({userId: owner.id, posts: [{id: 'unsent:x', body: 42}]})
+    );
+
+    queryClient.setQueryData(sessionQueryKey, sessionFor(owner));
+
+    expect(queryClient.getQueryData(unsentPostsKey) ?? []).toEqual([]);
+    expect(sessionStorage.length).toBe(0);
   });
 });
 

@@ -36,7 +36,7 @@ The first screen asks for the server address, normalises it (`@beacon/core`), ch
 
 The rules live in pure modules under `src/lib/` with Vitest tests; screens and `session.tsx` only wire them to React, the Keychain and the network.
 
-- **API calls** go through one helper (`api.ts`). It sends `Authorization: Bearer <token>` and never cookies, applies a 15-second limit, and turns problem+json errors (`code`, `errors[]`, `Retry-After`) into typed results. A 401 `unauthorized` ends the session, but only for the token that was sent. Typed calls for the accounts endpoints are in `accountsApi.ts`. Requests identify the device as `Beacon/<version> (<OS> <version>; <model>)`, which names it under "Signed-in devices".
+- **API calls** go through one helper (`api.ts`). It sends `Authorization: Bearer <token>` and never cookies, applies a 15-second limit, and turns problem+json errors (`code`, `errors[]`, `Retry-After`) into typed results. A 401 `unauthorized` ends the session, but only for the token that was sent. Typed calls for the accounts endpoints are in `accountsApi.ts`, compiled against the server's OpenAPI contract as generated into `@beacon/api` (`contract.ts`: paths that must exist, and request and response bodies). Requests identify the device as `Beacon/<version> (<OS> <version>; <model>)`, which names it under "Signed-in devices".
 - **Sign-in** posts to `/api/v1/auth/login` with `client: "mobile"` and receives the session token.
 - **The token** is stored with `expo-secure-store` (`AFTER_FIRST_UNLOCK_THIS_DEVICE_ONLY`), together with the server it belongs to, and is never sent to another server (`storedSession.ts`).
 - **After a reinstall:** iOS keeps Keychain items when an app is deleted, so a marker file in the documents folder, which is deleted with the app, identifies the first launch of an installation. That launch clears stored secrets before anything reads them. The server address isn't secret and is kept. The `expo-secure-store` config plugin keeps SecureStore data out of Android Auto Backup.
@@ -44,3 +44,29 @@ The rules live in pure modules under `src/lib/` with Vitest tests; screens and `
 - **Screens:**
   - Me: profile, edit profile, signed-in devices, sign out.
   - People: directory search with an endless `FlatList` (FlashList isn't a dependency), and profiles with manager and reports. Reached from Me and from the Home header.
+
+## Groups, posts and feeds
+
+Built to the v0.0.3 contract (`docs/plans/2026-12-31-v0.0.3-groups-posts.md`). As with accounts, the rules are pure modules under `src/lib/` with Vitest tests.
+
+- **API calls** for groups, posts, feeds and hashtags are in `groupsApi.ts`, parsed before screens see them. Like the accounts calls, they compile against the server's contract as generated into `@beacon/api` (`contract.ts`): paths, bodies, queries and answers. A `viewer` flag the server leaves out reads as false, and a role, privacy or posting mode from a newer server reads as the most restrictive one.
+- **What people may do** comes from the server's `viewer` flags (`groups.ts`). The one exception is "Remove from group", which follows the plan's rules table: group admins can remove anyone, moderators only members, nobody leaves the company group that way. On their own row people get "Leave group" and, as admins, "Step down"; the server refuses the last admin (`last_admin`). Until the session has confirmed who the person is, member rows offer only the profile and Leave group waits.
+- **Feeds** (`feed.ts`, run by `useFeed.ts`) page with cursors and ignore stale answers.
+  - Group feeds show pinned posts first.
+  - The home feed draws "New since you last looked" above the first post at or below the marker that came with the first page, and keeps it there while paging. Once the newest post the server has listed has been on screen, `POST /feed/seen` moves the marker forward; the person's own new post on top never does, so it can't pass posts that haven't loaded.
+  - Until realtime (0.0.5), a feed on screen checks for new posts when it comes back into view and every minute. Newer posts wait behind a "New posts" button, so the list never moves under the person's thumb. Checks also take out posts that have been deleted, and a feed that can no longer be read (Beacon's own `forbidden` or `not_found`, not a proxy's 403 or 404) empties and says why. A group screen reloads its posts once when the person's role there changes.
+  - The person's own new, edited, pinned and deleted posts, and groups they leave, reach every feed and post screen through an app-wide event bus (`events.ts`). A check still running when one arrives is cancelled, so it can't undo the change.
+- **Post bodies** are parsed with `parseBeaconMarkdown` from `@beacon/core` and drawn by `components/BeaconMarkdown.tsx`: the AST becomes native `Text`, with no HTML or WebView. `lib/markdown/fixtures.test.ts` checks the renderer against `contracts/beacon-markdown/fixtures.json`. Links open in the system browser, after a second check that they are `http`, `https` or `mailto`. Mentions open the profile and hashtags their feed.
+- **The composer** (`app/compose.tsx`, logic in `lib/composer/`):
+  - The TextInput's content is nested `Text` built from text and mention segments, so a mention reads as a styled `@Name`, never as Markdown.
+  - Each change the input reports becomes one edit at the caret, whichever order the platform reports text and selection in. Deleting into a mention removes all of it, and typing inside one turns it back into text.
+  - On send, segments serialise to Beacon Markdown with `serializeMention` from `@beacon/core`; `lib/composer/roundTrip.test.ts` parses the result back to the same mentions and text. Editing a post turns the mentions the parser finds back into segments, only where that gives back exactly the same text. Suggestions use `activeTokenAt` and offer only people whose ID is a UUID, as `serializeMention` requires. The limit check counts with `extractBeaconMarkdown`, as the server does.
+  - Above the keyboard: people and hashtag suggestions for the `@` or `#` word at the caret, and a toolbar for bold, italic, lists, quotes, code and links.
+  - Opened from Home, its group picker lists the groups the person can post in (`viewerCanPost`) and picks one without another request.
+  - It also states who can see the post and mirrors the server's limits, nesting included: when `extractBeaconMarkdown` reports `tooDeep`, it shows the server's own message, "Lists and quotes can nest at most 19 levels deep." When it reports `ambiguousIndentLine`, it shows the server's message for that too: "Line {n} has extra spaces before a list or quote marker, so it can't be shown reliably. Remove them." When the server refuses a body (`validation_failed` on `body`), its message shows in the same place and blocks sending until the body changes. Its `Idempotency-Key` is reused only to retry the same post to the same group after a failure that leaves it unclear whether it was posted (`submission.ts`).
+- **Trays, not popovers:** post, member and group actions open one app-wide `ActionSheet` (`components/ActionSheetHost.tsx`). An action that asks for confirmation runs only once the sheet has closed.
+- **Screens:**
+  - Home: the feed and a compose button.
+  - Groups: Yours and Discover with search, and a create-group screen.
+  - A group: Posts, About and Members, join, ask to join or leave, editing and archiving for admins, join requests and adding people for admins and moderators. All three tabs are one `FlatList` under one header, so switching tabs keeps the tabs (and screen reader focus) in place.
+  - Also a hashtag's posts, a single post, and the composer.

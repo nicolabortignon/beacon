@@ -20,7 +20,8 @@ use utoipa_axum::router::OpenApiRouter;
 use utoipa_axum::routes;
 
 use crate::auth::{csrf, handlers as auth, session};
-use crate::{AppState, invites, openapi, setup, users};
+use crate::groups::{self, members, requests};
+use crate::{AppState, feed, hashtags, invites, openapi, posts, setup, users};
 
 /// Where the JSON API is mounted.
 pub(crate) const API_PREFIX: &str = "/api";
@@ -64,6 +65,24 @@ pub(crate) fn documented_api_routes() -> OpenApiRouter<AppState> {
         .routes(routes!(invites::revoke))
         .routes(routes!(invites::preview))
         .routes(routes!(invites::accept))
+        .routes(routes!(groups::list, groups::create))
+        .routes(routes!(groups::get, groups::update))
+        .routes(routes!(groups::archive))
+        .routes(routes!(groups::unarchive))
+        .routes(routes!(members::join))
+        .routes(routes!(requests::cancel))
+        .routes(routes!(requests::list))
+        .routes(routes!(requests::approve))
+        .routes(routes!(requests::decline))
+        .routes(routes!(members::list, members::add))
+        .routes(routes!(members::change_role, members::remove))
+        .routes(routes!(feed::group, posts::create))
+        .routes(routes!(posts::get, posts::update, posts::delete))
+        .routes(routes!(posts::pin, posts::unpin))
+        .routes(routes!(feed::home))
+        .routes(routes!(feed::seen))
+        .routes(routes!(hashtags::list))
+        .routes(routes!(feed::hashtag))
 }
 
 async fn openapi_json() -> impl IntoResponse {
