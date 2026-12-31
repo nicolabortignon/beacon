@@ -26,7 +26,7 @@ Only `/volume1/docker/beacon-staging` belongs to Beacon. Leave `/volume1/docker/
 | `src/` | The updater's checkout of `main` |
 | `updater/` | The updater's build files, deploy key, `known_hosts`, state (`last-main`, `failed`) and build logs |
 
-PostgreSQL's data lives in the Docker volume `beacon-staging_pgdata`, not in this folder: UGOS's shared-folder permissions stop the database's own user (uid 999) from using a bind-mounted folder. The dumps in `backups/` are plain SQL you can copy anywhere.
+PostgreSQL's data lives in the Docker volume `beacon-staging_pgdata`, not in this folder: UGOS's shared-folder permissions stop the database's own user (uid 999) from using a bind-mounted folder. The dumps in `backups/` are plain SQL you can copy anywhere. The volume is declared `external` in `compose.yaml`, so `beaconctl compose down -v` can't delete it; `beaconctl` and `scripts/deploy-nas.sh` create it when it's missing (on the first deploy), and an existing one is used as it is. Deleting the data takes an explicit `docker volume rm beacon-staging_pgdata`.
 
 Containers: `beacon-staging-postgres-1` (no host port), `beacon-staging-beacon-1` (port 8100 → 8080) and, when enabled, `beacon-staging-updater-1`. Images are called `beacon-staging:<version>-<sha7>` (for example `beacon-staging:0.0.1-abc1234`), plus the moving tags `beacon-staging:current` and `beacon-staging:previous`.
 
@@ -34,7 +34,7 @@ Containers: `beacon-staging-postgres-1` (no host port), `beacon-staging-beacon-1
 
 `beaconctl deploy beacon-staging:<tag>` runs these steps, under `deploy.lock`:
 
-1. Check the image: it exists, it's built for the NAS's architecture, and it carries its commit in the `org.opencontainers.image.revision` label. Start PostgreSQL if it isn't running.
+1. Check the image: it exists, it's built for the NAS's architecture, and it carries its commit in the `org.opencontainers.image.revision` label. Create the database volume if it's missing, and start PostgreSQL if it isn't running.
 2. Stop the running version. From here on, nothing writes to the database.
 3. Dump the database into `backups/`. If the dump fails, start the old version again and stop.
 4. Start the new version. It applies its database migrations on startup.

@@ -47,6 +47,7 @@ KEEP_BACKUPS="${KEEP_BACKUPS:-14}"
 KEEP_IMAGES="${KEEP_IMAGES:-5}"
 REVISION_LABEL="org.opencontainers.image.revision"
 IMAGE_REPO="beacon-staging"
+PGDATA_VOLUME="beacon-staging_pgdata"
 read -r -a DOCKER_CMD <<< "${DOCKER:-docker}"
 
 # ---------------------------------------------------------------- output
@@ -197,7 +198,16 @@ record() {  # <kind> <from> <to> <result>
     log "Warning: couldn't write to $DEPLOY_LOG"
 }
 
+# compose.yaml declares the database volume external, so `compose down -v` can't delete it.
+# Compose doesn't create external volumes: this does, on the first deploy.
+ensure_volume() {
+  docker_ volume inspect "$PGDATA_VOLUME" > /dev/null 2>&1 && return 0
+  log "Creating the database volume $PGDATA_VOLUME"
+  docker_ volume create "$PGDATA_VOLUME" > /dev/null
+}
+
 start_postgres() {
+  ensure_volume || return 1
   log "Starting PostgreSQL (if needed) and waiting until it's healthy"
   compose up --detach --wait --wait-timeout 180 postgres
 }

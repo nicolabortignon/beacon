@@ -172,6 +172,22 @@ assert_eq 1 "$(rc deploy beacon-staging:0.0.3-3333333)" "without a container eit
 assert_eq "sha256:$R2" "$(running)" "...and starts the previous version from :current"
 assert_eq "sha256:$R2" "$(tag_id 0.0.2-2222222)" "...whose tag is back"
 
+section "the database volume"
+# `compose down -v` deletes a project's volumes, but never an external one.
+volumes_block="$(sed -n '/^volumes:/,$p' "$ROOT/deploy/nas/compose.yaml")"
+assert_ok "compose.yaml declares pgdata external" grep -q '^    external: true$' <<< "$volumes_block"
+assert_ok "...under its fixed name beacon-staging_pgdata" grep -q '^    name: beacon-staging_pgdata$' <<< "$volumes_block"
+new_stack
+image 0.0.1-1111111 "$R1"
+if ctl deploy beacon-staging:0.0.1-1111111; then pass; else fail "the first deploy on a fresh NAS succeeds"; show_output; fi
+assert_ok "...after creating the volume" grep -qx "volume create beacon-staging_pgdata" "$FAKE/calls"
+new_stack
+image 0.0.1-1111111 "$R1"
+mkdir -p "$FAKE/volumes" && : > "$FAKE/volumes/beacon-staging_pgdata"
+if ctl deploy beacon-staging:0.0.1-1111111; then pass; else fail "a deploy uses the volume that's already there"; show_output; fi
+assert_fails "...without creating it again" grep -q "volume create" "$FAKE/calls"
+assert_eq 0 "$(rc backup)" "backup works with the volume"
+
 # ---------------------------------------------------------------- summary
 
 echo

@@ -113,5 +113,9 @@ services:
     logging: *logging
 
 volumes:
-  # beacon-staging_pgdata. Back it up with `beaconctl backup` (SQL dumps in backups/).
+  # The database. External, so `compose down -v` can't delete it; beaconctl and
+  # scripts/deploy-nas.sh create it when it's missing. Back it up with `beaconctl backup` (SQL
+  # dumps in backups/). To really delete the data: docker volume rm beacon-staging_pgdata.
   pgdata:
+    external: true
+    name: beacon-staging_pgdata
