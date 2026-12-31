@@ -207,7 +207,11 @@ function updateLatest(
 
 /** `page` with `change` applied to its posts, pinned or not. */
 function mapPosts(page: FeedPageData, change: (posts: Post[]) => Post[]): FeedPageData {
-  return {...page, items: change(page.items), ...(page.pinned ? {pinned: change(page.pinned)} : {})};
+  return {
+    ...page,
+    items: change(page.items),
+    ...(page.pinned ? {pinned: change(page.pinned)} : {})
+  };
 }
 
 function mapPages(data: FeedData, map: (page: FeedPageData, index: number) => FeedPageData) {
@@ -299,60 +303,28 @@ export function forgetGroupPosts(
   }
 }
 
-const PENDING_PREFIX = 'pending:';
-
-/** Whether `post` is one being sent, shown before the server has confirmed it. */
-export function isPendingPost(post: Pick<Post, 'id'>): boolean {
-  return post.id.startsWith(PENDING_PREFIX);
-}
-
-/** IDs of posts this tab added to feeds itself (its own new posts), as opposed to fetched ones. */
+/** IDs of posts this tab added to feeds itself (the reader's new posts), not fetched ones. */
 const addedHere = new Set<string>();
 
 /** Whether this tab put `post` in the feed itself, rather than fetching it. */
 export function wasAddedHere(post: Pick<Post, 'id'>): boolean {
-  return isPendingPost(post) || addedHere.has(post.id);
+  return addedHere.has(post.id);
 }
 
 /**
- * Puts a post that's being sent at the top of the home feed and its group's feed, then, when
- * `sent` settles, swaps in the server's copy or takes it out again. Resolves with the server's
- * copy; rejects with the error.
+ * Shows a post the reader just published at the top of the home feed and its group's feed
+ * (whichever are cached), unless a refetch already brought it in.
  */
-export async function insertOptimistically(
-  queryClient: QueryClient,
-  draft: Omit<Post, 'id'>,
-  sent: Promise<Post>
-): Promise<Post> {
-  const pendingId = `${PENDING_PREFIX}${newIdempotencyKey()}`;
-  const pending: Post = {...draft, id: pendingId};
-  updateFeeds(queryClient, (data, key) =>
-    key[1] === 'home' || isGroupFeedOf(key, draft.group.id)
-      ? mapPages(data, (page, index) =>
-          index === 0 ? {...page, items: [pending, ...page.items]} : page
-        )
-      : data
-  );
-  try {
-    const post = await sent;
-    addedHere.add(post.id);
-    queryClient.setQueryData(postKeys.detail(post.id), post);
-    updateFeeds(queryClient, data =>
-      mapPages(data, page => ({
-        ...page,
-        // A refetch may already have brought the post in: never show it twice.
-        items: page.items.some(item => item.id === post.id)
-          ? page.items.filter(item => item.id !== pendingId)
-          : page.items.map(item => (item.id === pendingId ? post : item))
-      }))
+export function showNewPost(queryClient: QueryClient, post: Post): void {
+  addedHere.add(post.id);
+  queryClient.setQueryData(postKeys.detail(post.id), post);
+  updateFeeds(queryClient, (data, key) => {
+    const isListed = data.pages.some(page => page.items.some(item => item.id === post.id));
+    if (isListed || !(key[1] === 'home' || isGroupFeedOf(key, post.group.id))) return data;
+    return mapPages(data, (page, index) =>
+      index === 0 ? {...page, items: [post, ...page.items]} : page
     );
-    return post;
-  } catch (error) {
-    updateFeeds(queryClient, data =>
-      mapPages(data, page => ({...page, items: page.items.filter(item => item.id !== pendingId)}))
-    );
-    throw error;
-  }
+  });
 }
 
 /**

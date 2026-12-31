@@ -1,7 +1,6 @@
-import {IDEMPOTENCY_KEY_HEADER, type Post} from '@beacon/core';
+import {IDEMPOTENCY_KEY_HEADER} from '@beacon/core';
 import {screen, waitFor, within} from '@testing-library/react';
 import {describe, expect, it, vi} from 'vitest';
-import {type FeedData, feedKey} from '../lib/posts';
 import {
   colleagues,
   design,
@@ -75,68 +74,6 @@ describe('PostComposer', () => {
     expect(await screen.findByText('Posted in Design.')).toBeDefined();
   });
 
-  it('shows the post in the feeds before the server answers', async () => {
-    let answer: (response: Response) => void = () => {};
-    let request: MockRequest | undefined;
-    const {queryClient, user, editor} = renderComposer({
-      [CREATE]: sent => {
-        request = sent;
-        return new Promise<Response>(resolve => {
-          answer = resolve;
-        });
-      }
-    });
-    queryClient.setQueryData<FeedData>(feedKey({kind: 'home'}), {
-      pages: [{items: [postFixture(1)], nextCursor: null, seenPostId: null}],
-      pageParams: [null]
-    });
-    const homeFeed = () => queryClient.getQueryData<FeedData>(feedKey({kind: 'home'}))!;
-    const newest = (): Post | undefined => homeFeed().pages[0]?.items[0];
-
-    await user.click(await editor());
-    await user.keyboard(`Launch day!${sendShortcut}`);
-
-    await waitFor(() => expect(newest()?.body).toBe('Launch day!'));
-    expect(newest()?.id).toMatch(/^pending:/);
-    expect(newest()?.author.id).toBe(owner.id);
-
-    await waitFor(() => expect(request).toBeDefined());
-    answer(created(request!));
-    await waitFor(() => expect(newest()?.id).toBe(postFixture(50).id));
-    expect(homeFeed().pages[0]?.items).toHaveLength(2);
-  });
-
-  it('restores the text and says why when posting fails; a retry keeps the key', async () => {
-    let attempts = 0;
-    const {api, user, editor} = renderComposer({
-      [CREATE]: request => (++attempts === 1 ? new Response(null, {status: 503}) : created(request))
-    });
-    const box = await editor();
-
-    await user.click(box);
-    await user.keyboard('Launch day!');
-    await user.click(postButton());
-
-    expect(
-      await screen.findByText(
-        'Your post wasn’t published. Beacon ran into a problem. Try again in a moment.'
-      )
-    ).toBeDefined();
-    await waitFor(() => expect(box.textContent).toBe('Launch day!'));
-
-    await user.click(postButton());
-    expect(await screen.findByText('Posted in Design.')).toBeDefined();
-    expect(screen.queryByText(/Your post wasn’t published/)).toBeNull();
-
-    await user.click(box);
-    await user.keyboard(`Doors open at 9.${sendShortcut}`);
-    await waitFor(() => expect(api.calls(CREATE)).toHaveLength(3));
-    const keys = api.calls(CREATE).map(request => request.headers.get(IDEMPOTENCY_KEY_HEADER));
-    // A retry is the same post; the next one is new.
-    expect(keys[1]).toBe(keys[0]);
-    expect(keys[2]).not.toBe(keys[0]);
-  });
-
   it('explains when the server asks to slow down', async () => {
     const {user, editor} = renderComposer({
       [CREATE]: () => problem(429, 'rate_limited', {}, {'Retry-After': '30'})
@@ -147,7 +84,7 @@ describe('PostComposer', () => {
 
     expect(
       await screen.findByText(
-        'Your post wasn’t published. You’re posting quickly. Try again in 30 seconds.'
+        'Your post in Design wasn’t published. You’re posting quickly. Try again in 30 seconds.'
       )
     ).toBeDefined();
   });

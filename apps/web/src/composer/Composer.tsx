@@ -34,9 +34,10 @@ import {errorMessage} from '../lib/errors';
 import {formatWait} from '../lib/format';
 import {problemOf} from '../lib/http';
 import {userSummaryOf} from '../lib/people';
-import {insertOptimistically, newIdempotencyKey, postsApi, storePost} from '../lib/posts';
+import {postsApi, storePost} from '../lib/posts';
 import {setupStatusQuery, useCurrentUser} from '../lib/session';
 import {toast} from '../lib/toast';
+import {sendNewPost} from '../lib/unsent';
 import {$countMentionsAndHashtags, $exportBody, $importBody, BEACON_TRANSFORMERS} from './markdown';
 import {MentionNode} from './MentionNode';
 import {composerTheme} from './theme';
@@ -155,18 +156,18 @@ export function bodyProblem(
   return null;
 }
 
-/** The message for a post the server refused. */
-function postError(error: unknown, editing: boolean): string {
+/** The message for an edit the server refused. */
+function editError(error: unknown): string {
   const problem = problemOf(error);
   if (problem?.code === 'rate_limited') {
-    return `You’re posting quickly. Try again ${formatWait(problem.retryAfterSeconds)}.`;
+    return `You’re editing quickly. Try again ${formatWait(problem.retryAfterSeconds)}.`;
   }
   const body = problem?.fieldErrors.body;
   if (problem?.code === 'validation_failed' && body) return body;
   return errorMessage(error, {
-    group_archived: 'The group has been archived, so nobody can post in it.',
-    forbidden: editing ? 'You can’t edit this post.' : 'You can’t post in this group.',
-    not_found: editing ? 'This post has been deleted.' : 'This group isn’t available any more.'
+    group_archived: 'The group has been archived, so its posts can’t change.',
+    forbidden: 'You can’t edit this post.',
+    not_found: 'This post has been deleted.'
   });
 }
 
@@ -191,16 +192,15 @@ export interface PostComposerProps {
 
 /**
  * Writing a new post: a WYSIWYG editor with Markdown shortcuts, mentions and hashtags, saying who
- * will see the post. Control+Enter (⌘Enter on a Mac) posts. The post shows in the feeds at once;
- * if the server refuses it, the text comes back with the reason. Each post is sent with its own
- * `Idempotency-Key`, so retrying after a lost answer can't post it twice.
+ * will see the post. Control+Enter (⌘Enter on a Mac) posts. The post shows in the feeds at once,
+ * and the editor is free for the next one; if the server refuses it, it stays in the feeds as
+ * "Not posted", with the reason, to send again, edit or discard (see lib/unsent.ts).
  */
 export function PostComposer({groups, showPicker = false}: PostComposerProps) {
   const queryClient = useQueryClient();
   const me = useCurrentUser();
   const orgName = useQuery(setupStatusQuery).data?.orgName;
   const editorRef = useRef<LexicalEditor | null>(null);
-  const idempotencyKey = useRef(newIdempotencyKey());
   const [groupId, setGroupId] = useState<string | null>(
     groups.length === 1 ? (groups[0]?.id ?? null) : null
   );
@@ -224,32 +224,8 @@ export function PostComposer({groups, showPicker = false}: PostComposerProps) {
       return;
     }
     setError(null);
-    const draft = editor.getEditorState();
     editor.update(() => $getRoot().clear().append($createParagraphNode()));
-    const sent = postsApi.create(group.id, {body}, idempotencyKey.current);
-    insertOptimistically(
-      queryClient,
-      {
-        group,
-        author: userSummaryOf(me),
-        body,
-        createdAt: new Date().toISOString(),
-        editedAt: null,
-        pinned: false,
-        viewer: {canEdit: false, canDelete: false, canPin: false}
-      },
-      sent
-    ).then(
-      () => {
-        idempotencyKey.current = newIdempotencyKey();
-        toast('positive', `Posted in ${group.name}.`);
-      },
-      (reason: unknown) => {
-        // The text comes back, unless something new has been started in the meantime.
-        if (isEmpty(editor.getEditorState())) editor.setEditorState(draft);
-        setError(`Your post wasn’t published. ${postError(reason, false)}`);
-      }
-    );
+    void sendNewPost(queryClient, {group, author: userSummaryOf(me), body});
   }
 
   return (
@@ -328,7 +304,7 @@ export function PostEditor({post, onDone}: PostEditorProps) {
       toast('positive', 'Post updated.');
       onDone();
     },
-    onError: reason => setError(`Your changes weren’t saved. ${postError(reason, true)}`)
+    onError: reason => setError(`Your changes weren’t saved. ${editError(reason)}`)
   });
 
   function submit() {
@@ -363,6 +339,64 @@ export function PostEditor({post, onDone}: PostEditorProps) {
             </Button>
             <Button variant="accent" isDisabled={empty} isPending={save.isPending} onPress={submit}>
               Save
+            </Button>
+          </div>
+        </div>
+      </EditorFrame>
+      {error && (
+        <InlineAlert variant="negative">
+          <Content>{error}</Content>
+        </InlineAlert>
+      )}
+    </div>
+  );
+}
+
+export interface DraftEditorProps {
+  /** The text of a post that wasn't published. */
+  body: string;
+  /** Called with the edited text, to send it. */
+  onSubmit: (body: string) => void;
+  onCancel: () => void;
+}
+
+/** Editing a post that wasn't published, in place, before sending it again. */
+export function DraftEditor({body: initialBody, onSubmit, onCancel}: DraftEditorProps) {
+  const editorRef = useRef<LexicalEditor | null>(null);
+  const [empty, setEmpty] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  const hintId = useId();
+
+  function submit() {
+    const editor = editorRef.current;
+    if (!editor) return;
+    const {body, counts} = readBody(editor);
+    const problem = bodyProblem(body, counts);
+    if (problem) {
+      setError(problem);
+      return;
+    }
+    onSubmit(body);
+  }
+
+  return (
+    <div className={style({display: 'flex', flexDirection: 'column', gap: 8})}>
+      <EditorFrame
+        label="Edit post"
+        describedBy={hintId}
+        editorRef={editorRef}
+        initialBody={initialBody}
+        autoFocus
+        onSubmit={submit}
+        onEmptyChange={setEmpty}>
+        <div className={footer}>
+          <span id={hintId} className={hint}>{`${shortcut('Enter')} to post`}</span>
+          <div className={style({display: 'flex', gap: 8})}>
+            <Button variant="secondary" onPress={onCancel}>
+              Cancel
+            </Button>
+            <Button variant="accent" isDisabled={empty} onPress={submit}>
+              Post
             </Button>
           </div>
         </div>

@@ -231,7 +231,10 @@ describe('group page', () => {
         pages: [page([boardPosts[0]!, elsewhere])],
         pageParams: [null]
       });
-      queryClient.setQueryData<FeedPageData>(['feed-latest', 'home'], page([...boardPosts, elsewhere]));
+      queryClient.setQueryData<FeedPageData>(
+        ['feed-latest', 'home'],
+        page([...boardPosts, elsewhere])
+      );
     }
 
     function cachedIds(queryClient: ReturnType<typeof renderApp>['queryClient']) {

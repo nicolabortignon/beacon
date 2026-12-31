@@ -32,7 +32,9 @@ import {
   postsApi,
   wasAddedHere
 } from '../lib/posts';
+import {useUnsentPosts} from '../lib/unsent';
 import {PostCard} from './PostCard';
+import {UnsentPostCard} from './UnsentPostCard';
 import {metadata} from './RelativeTime';
 import {useInView} from './useInView';
 
@@ -127,7 +129,10 @@ export function Feed({source, label, emptyState, showGroup = true, renderError}:
   const firstPage = feed.data?.pages[0];
   const pinned = firstPage?.pinned ?? [];
   const items = feed.data?.pages.flatMap(page => page.items) ?? [];
+  // The reader's posts that aren't published yet (or were refused) come above the others.
+  const unsent = useUnsentPosts(source);
   const posts = [...pinned, ...items];
+  const total = posts.length + unsent.length;
 
   const [focusTopAfterRefresh, setFocusTopAfterRefresh] = useState(false);
   async function showNewPosts() {
@@ -178,6 +183,20 @@ export function Feed({source, label, emptyState, showGroup = true, renderError}:
   };
   const watchEnd = useInView(loadMore, {enabled: feed.hasNextPage, rootMargin: '600px'});
 
+  // When a post that wasn't published goes out after all, focus moves to it, unless the reader
+  // has moved on.
+  const [postToFocus, setPostToFocus] = useState<string | null>(null);
+  useEffect(() => {
+    if (postToFocus === null) return;
+    const article = feedRef.current?.querySelector<HTMLElement>(
+      `[data-post-id="${postToFocus}"]`
+    );
+    if (!article) return;
+    setPostToFocus(null);
+    const active = document.activeElement;
+    if (!active || active === document.body || feedRef.current?.contains(active)) article.focus();
+  });
+
   // After a deletion, focus goes to the post that took its place.
   const [focusIndexAfterDelete, setFocusIndexAfterDelete] = useState<number | null>(null);
   useEffect(() => {
@@ -205,25 +224,48 @@ export function Feed({source, label, emptyState, showGroup = true, renderError}:
     }
   }
 
-  if (feed.isPending) return <FeedSkeleton label={label} />;
-  if (feed.isError && (!feed.data || isRefused)) {
+  // Without posts to show them among, unsent posts still show, above whatever is.
+  const unsentAlone = unsent.length > 0 && (
+    <div className={feedList}>
+      {unsent.map(post => (
+        <UnsentPostCard
+          key={post.id}
+          unsent={post}
+          showGroup={showGroup}
+          onPosted={setPostToFocus}
+        />
+      ))}
+    </div>
+  );
+  if (feed.isPending) {
     return (
-      renderError?.(feed.error) ?? (
-        <IllustratedMessage styles={style({marginY: 32})}>
-          <Heading>Posts couldn’t be loaded</Heading>
-          <Content>{errorMessage(feed.error)}</Content>
-          <ButtonGroup>
-            <Button variant="secondary" onPress={() => void feed.refetch()}>
-              Try again
-            </Button>
-          </ButtonGroup>
-        </IllustratedMessage>
-      )
+      <div className={feedList}>
+        {unsentAlone}
+        <FeedSkeleton label={label} />
+      </div>
     );
   }
-  if (posts.length === 0) return <>{emptyState}</>;
+  if (feed.isError && (!feed.data || isRefused)) {
+    return (
+      <div className={feedList}>
+        {unsentAlone}
+        {renderError?.(feed.error) ?? (
+          <IllustratedMessage styles={style({marginY: 32})}>
+            <Heading>Posts couldn’t be loaded</Heading>
+            <Content>{errorMessage(feed.error)}</Content>
+            <ButtonGroup>
+              <Button variant="secondary" onPress={() => void feed.refetch()}>
+                Try again
+              </Button>
+            </ButtonGroup>
+          </IllustratedMessage>
+        )}
+      </div>
+    );
+  }
+  if (total === 0) return <>{emptyState}</>;
 
-  const setSize = feed.hasNextPage ? -1 : posts.length;
+  const setSize = feed.hasNextPage ? -1 : total;
   return (
     <div className={style({display: 'flex', flexDirection: 'column', gap: 16})}>
       {firstPage && (
@@ -249,17 +291,40 @@ export function Feed({source, label, emptyState, showGroup = true, renderError}:
           if (index >= posts.length - LOAD_AHEAD) loadMore();
         }}
         className={feedList}>
-        {posts.map((post, index) => (
+        {pinned.map((post, index) => (
           <PostCard
             key={post.id}
             post={post}
             showGroup={showGroup}
             feedPosition={{posInSet: index + 1, setSize}}
-            articleRef={post.id === newestFetched?.id ? watchNewest : undefined}
-            before={index - pinned.length === dividerIndex ? <UnreadDivider /> : undefined}
             onDeleted={() => setFocusIndexAfterDelete(index)}
           />
         ))}
+        {unsent.map((post, index) => (
+          <UnsentPostCard
+            key={post.id}
+            unsent={post}
+            showGroup={showGroup}
+            posInSet={pinned.length + index + 1}
+            setSize={setSize}
+            onPosted={setPostToFocus}
+            onDiscarded={() => setFocusIndexAfterDelete(pinned.length + index)}
+          />
+        ))}
+        {items.map((post, index) => {
+          const position = pinned.length + unsent.length + index;
+          return (
+            <PostCard
+              key={post.id}
+              post={post}
+              showGroup={showGroup}
+              feedPosition={{posInSet: position + 1, setSize}}
+              articleRef={post.id === newestFetched?.id ? watchNewest : undefined}
+              before={index === dividerIndex ? <UnreadDivider /> : undefined}
+              onDeleted={() => setFocusIndexAfterDelete(position)}
+            />
+          );
+        })}
       </div>
       <div ref={watchEnd} />
       {feed.isFetchingNextPage && (

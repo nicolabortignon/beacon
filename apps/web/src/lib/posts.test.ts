@@ -8,10 +8,9 @@ import {
   forgetGroupPosts,
   forgetPost,
   hasUnseenPosts,
-  insertOptimistically,
-  isPendingPost,
   newIdempotencyKey,
   postKeys,
+  showNewPost,
   storePost,
   wasAddedHere
 } from './posts';
@@ -165,7 +164,7 @@ describe('cached feeds', () => {
   });
 });
 
-describe('insertOptimistically', () => {
+describe('showNewPost', () => {
   function setUp() {
     const queryClient = createQueryClient();
     queryClient.setQueryData(
@@ -180,47 +179,35 @@ describe('insertOptimistically', () => {
       feedKey({kind: 'group', groupId: everyone.id}),
       feed({pinned: [], items: [], nextCursor: null})
     );
-    const {id: _id, ...draft} = postFixture(2, {group: groupRefOf(design), body: 'Hello'});
-    return {queryClient, draft};
+    return queryClient;
   }
   const firstItems = (
     queryClient: ReturnType<typeof createQueryClient>,
     key: readonly unknown[]
-  ) => queryClient.getQueryData<FeedData>(key)?.pages[0]?.items ?? [];
+  ) => ids(queryClient.getQueryData<FeedData>(key)?.pages[0]?.items);
 
-  it('shows the post at once in the home and group feeds, then the server’s copy', async () => {
-    const {queryClient, draft} = setUp();
-    let resolve: (post: Post) => void = () => {};
-    const sent = new Promise<Post>(done => (resolve = done));
+  it('puts the reader’s new post at the top of the home feed and its group’s feed', () => {
+    const queryClient = setUp();
+    const post = postFixture(2, {group: groupRefOf(design), body: 'Hello'});
 
-    const result = insertOptimistically(queryClient, draft, sent);
+    showNewPost(queryClient, post);
 
     for (const key of [feedKey({kind: 'home'}), feedKey({kind: 'group', groupId: design.id})]) {
-      const [first] = firstItems(queryClient, key);
-      expect(first && isPendingPost(first)).toBe(true);
-      expect(first?.body).toBe('Hello');
+      expect(firstItems(queryClient, key)).toEqual([post.id, postFixture(1).id]);
     }
     expect(firstItems(queryClient, feedKey({kind: 'group', groupId: everyone.id}))).toEqual([]);
-
-    const saved = postFixture(2, {body: 'Hello'});
-    resolve(saved);
-    expect(await result).toEqual(saved);
-    expect(ids(firstItems(queryClient, feedKey({kind: 'home'})))).toEqual([
-      saved.id,
-      postFixture(1).id
-    ]);
-    expect(wasAddedHere(saved)).toBe(true);
+    expect(queryClient.getQueryData(postKeys.detail(post.id))).toEqual(post);
+    expect(wasAddedHere(post)).toBe(true);
     expect(wasAddedHere(postFixture(1))).toBe(false);
   });
 
-  it('takes the post out again when sending fails', async () => {
-    const {queryClient, draft} = setUp();
+  it('never lists it twice when a refetch already brought it in', () => {
+    const queryClient = setUp();
+    const post = postFixture(1);
 
-    await expect(
-      insertOptimistically(queryClient, draft, Promise.reject(new Error('offline')))
-    ).rejects.toThrow('offline');
+    showNewPost(queryClient, post);
 
-    expect(ids(firstItems(queryClient, feedKey({kind: 'home'})))).toEqual([postFixture(1).id]);
+    expect(firstItems(queryClient, feedKey({kind: 'home'}))).toEqual([post.id]);
   });
 });
 

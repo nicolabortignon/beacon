@@ -1,4 +1,4 @@
-import type {Post} from '@beacon/core';
+import type {GroupRef, Post, UserSummary} from '@beacon/core';
 import {
   ActionMenu,
   AlertDialog,
@@ -19,12 +19,12 @@ import {PostEditor} from '../composer';
 import {errorMessage} from '../lib/errors';
 import {groupHref, personHref, postHref} from '../lib/links';
 import {parseBeaconMarkdown} from '../lib/markdown';
-import {forgetPost, isPendingPost, postsApi, storePost} from '../lib/posts';
+import {forgetPost, postsApi, storePost} from '../lib/posts';
 import {toast} from '../lib/toast';
 import {BeaconMarkdown} from './BeaconMarkdown';
 import {metadata, RelativeTime} from './RelativeTime';
 
-const card = style({
+export const card = style({
   display: 'flex',
   flexDirection: 'column',
   gap: 12,
@@ -40,11 +40,9 @@ const card = style({
   outlineColor: 'focus-ring'
 });
 
-const pendingCard = style({opacity: 0.6});
+export const header = style({display: 'flex', alignItems: 'start', gap: 12});
 
-const header = style({display: 'flex', alignItems: 'start', gap: 12});
-
-const byline = style({
+export const byline = style({
   display: 'flex',
   flexDirection: 'column',
   gap: 4,
@@ -54,7 +52,7 @@ const byline = style({
 
 const names = style({font: 'ui', color: 'gray-700', margin: 0});
 
-const metaRow = style({display: 'flex', flexWrap: 'wrap', alignItems: 'center', gap: 4});
+export const metaRow = style({display: 'flex', flexWrap: 'wrap', alignItems: 'center', gap: 4});
 
 const pinnedLabel = style({display: 'inline-flex', alignItems: 'center', gap: 4});
 
@@ -88,7 +86,6 @@ export function PostCard({
   const titleId = useId();
   const bodyId = useId();
   const blocks = useMemo(() => parseBeaconMarkdown(post.body), [post.body]);
-  const pending = isPendingPost(post);
   const [isEditing, setEditing] = useState(false);
   const menuButton = useRef<{focus(): void} | null>(null);
   return (
@@ -96,36 +93,19 @@ export function PostCard({
       ref={articleRef}
       aria-labelledby={titleId}
       aria-describedby={isEditing ? undefined : bodyId}
-      aria-busy={pending || undefined}
       tabIndex={feedPosition ? 0 : undefined}
       aria-posinset={feedPosition?.posInSet}
       aria-setsize={feedPosition?.setSize}
       data-post-id={post.id}
       className={style({display: 'flex', flexDirection: 'column', gap: 8})}>
       {before}
-      <div className={`${card}${pending ? ` ${pendingCard}` : ''}`}>
+      <div className={card}>
         <div className={header}>
           <Initials name={post.author.displayName} />
           <div className={byline}>
-            <p id={titleId} className={names}>
-              <Link href={personHref(post.author.id)} isStandalone isQuiet>
-                {post.author.displayName}
-              </Link>
-              {showGroup && (
-                <>
-                  {' in '}
-                  <Link href={groupHref(post.group.id)} isStandalone isQuiet>
-                    {post.group.name}
-                  </Link>
-                </>
-              )}
-            </p>
+            <Byline id={titleId} author={post.author} group={post.group} showGroup={showGroup} />
             <div className={metaRow}>
-              {pending ? (
-                <span className={metadata}>Posting…</span>
-              ) : (
-                <RelativeTime iso={post.createdAt} href={postHref(post.id)} />
-              )}
+              <RelativeTime iso={post.createdAt} href={postHref(post.id)} />
               {post.editedAt && (
                 <>
                   <span aria-hidden="true" className={metadata}>
@@ -150,7 +130,7 @@ export function PostCard({
               )}
             </div>
           </div>
-          {!pending && !isEditing && (
+          {!isEditing && (
             <PostActions
               post={post}
               onDeleted={onDeleted}
@@ -179,6 +159,36 @@ export function PostCard({
 }
 
 /** The post's overflow menu, with only what `post.viewer` allows. Deleting asks first. */
+
+/** Who wrote a post, linked, and the group it's in (left out inside the group itself). */
+export function Byline({
+  id,
+  author,
+  group,
+  showGroup
+}: {
+  id: string;
+  author: UserSummary;
+  group: GroupRef;
+  showGroup: boolean;
+}) {
+  return (
+    <p id={id} className={names}>
+      <Link href={personHref(author.id)} isStandalone isQuiet>
+        {author.displayName}
+      </Link>
+      {showGroup && (
+        <>
+          {' in '}
+          <Link href={groupHref(group.id)} isStandalone isQuiet>
+            {group.name}
+          </Link>
+        </>
+      )}
+    </p>
+  );
+}
+
 function PostActions({
   post,
   onDeleted,
