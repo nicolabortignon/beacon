@@ -20,17 +20,14 @@ type Same<A, B> =
 type Expect<T extends true> = T;
 
 /**
- * Error codes the v0.0.3 groups and posts work added to ./accounts.ts ahead of the server: the
- * v0.0.2 contract in @beacon/api doesn't have them yet. The checks below allow exactly these
- * additions, and no others, until the v0.0.3 server contract lands; then this type and its uses
- * go, and ApiErrorCode and ApiProblem compare as they are.
+ * The v0.0.3 error codes (groups and posts, docs/plans/2026-12-31-v0.0.3-groups-posts.md) are in the
+ * shared types ahead of the server's v0.0.3 contract, which the integration branch doesn't have yet.
+ * Until that contract lands and @beacon/api is regenerated from it, the check allows exactly these
+ * extra codes and nothing else. Remove PendingV003ErrorCodes then: the plain checks apply again.
  */
-type PendingV003Codes =
-  | 'group_archived'
-  | 'last_admin'
-  | 'company_group'
-  | 'privacy_widening'
-  | 'pin_limit';
+type PendingV003ErrorCodes = 'group_archived' | 'last_admin' | 'company_group' | 'privacy_widening' | 'pin_limit';
+type ContractErrorCode = Schemas['ApiErrorCode'] | PendingV003ErrorCodes;
+type ContractProblem = Omit<Schemas['ApiProblem'], 'code'> & { code?: ContractErrorCode };
 
 export type AccountsMatchTheContract = [
   Expect<Same<Accounts.ClientKind, Schemas['ClientKind']>>,
@@ -56,14 +53,6 @@ export type AccountsMatchTheContract = [
   Expect<Same<Accounts.InviteList, Schemas['InviteList']>>,
   Expect<Same<Accounts.InvitePreview, Schemas['InvitePreview']>>,
   Expect<Same<Accounts.AcceptInviteRequest, Schemas['AcceptInviteRequest']>>,
-  // Until the v0.0.3 contract lands (see PendingV003Codes): every pending code is in ./accounts.ts,
-  // and apart from them the codes are the contract's.
-  Expect<Same<Extract<Accounts.ApiErrorCode, PendingV003Codes>, PendingV003Codes>>,
-  Expect<Same<Exclude<Accounts.ApiErrorCode, PendingV003Codes>, Schemas['ApiErrorCode']>>,
-  Expect<
-    Same<
-      Accounts.ApiProblem,
-      Omit<Schemas['ApiProblem'], 'code'> & { code?: Schemas['ApiErrorCode'] | PendingV003Codes }
-    >
-  >,
+  Expect<Same<Accounts.ApiErrorCode, ContractErrorCode>>,
+  Expect<Same<Accounts.ApiProblem, ContractProblem>>,
 ];

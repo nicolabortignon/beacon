@@ -102,6 +102,11 @@ export interface RequestOptions<T> {
   readonly body?: unknown;
   /** Added to the URL; `null`, `undefined` and empty strings are left out. */
   readonly query?: Readonly<Record<string, string | number | null | undefined>>;
+  /**
+   * Extra request headers, such as `Idempotency-Key`. They can't replace the ones this module
+   * sets (`Accept`, `Content-Type`, `Authorization`, `User-Agent`).
+   */
+  readonly headers?: Readonly<Record<string, string>>;
   readonly signal?: AbortSignal;
   /** Checks a success body; returning `undefined` turns the result into `invalid-response`. */
   readonly parse?: (data: unknown) => T | undefined;
@@ -124,7 +129,7 @@ export function createApiClient(options: ApiClientOptions): ApiClient {
     const { body, query, signal, parse } = requestOptions;
     if (isAborted(signal)) return failure({ kind: 'aborted' });
 
-    const headers: Record<string, string> = { Accept: 'application/json' };
+    const headers: Record<string, string> = { ...extraHeaders(requestOptions.headers), Accept: 'application/json' };
     if (body !== undefined) headers['Content-Type'] = 'application/json';
     if (token !== null) headers.Authorization = `Bearer ${token}`;
     if (userAgent !== undefined) headers['User-Agent'] = userAgent;
@@ -191,6 +196,14 @@ export function endsSession(error: ApiError): boolean {
   return error.kind === 'http' && error.status === 401 && (error.code === 'unauthorized' || error.code === null);
 }
 
+/**
+ * True when Beacon itself gave this answer: its problem body carries the code. A proxy, firewall or
+ * maintenance page can send the same status without it, and that says nothing about the request.
+ */
+export function isProblem(error: ApiError, code: ApiErrorCode): boolean {
+  return error.kind === 'http' && error.code === code;
+}
+
 /** `https://host` + `/api/v1` + path + query string. */
 export function apiUrl(baseUrl: string, path: string, query?: RequestOptions<unknown>['query']): string {
   const params = Object.entries(query ?? {}).flatMap(([key, value]) =>
@@ -237,6 +250,13 @@ export function parseRetryAfter(value: string | null, nowMs: number): number | n
 
 export function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === 'object' && value !== null && !Array.isArray(value);
+}
+
+/** Names this module sets itself, compared case-insensitively. */
+const RESERVED_HEADERS: ReadonlySet<string> = new Set(['accept', 'content-type', 'authorization', 'user-agent']);
+
+function extraHeaders(headers: Readonly<Record<string, string>> | undefined): Record<string, string> {
+  return Object.fromEntries(Object.entries(headers ?? {}).filter(([name]) => !RESERVED_HEADERS.has(name.toLowerCase())));
 }
 
 /** Read through a function, because the signal can change across awaits. */
