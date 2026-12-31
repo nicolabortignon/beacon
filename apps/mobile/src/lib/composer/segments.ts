@@ -262,8 +262,12 @@ export function activeToken(segments: readonly Segment[], selection: Selection):
   return null;
 }
 
-/** Replaces the typed `@query` with a mention and a space, unless a space already follows. */
+/**
+ * Replaces the typed `@query` with a mention and a space, unless a space already follows. Someone who
+ * can't be mentioned (see canMention) leaves the text as typed.
+ */
 export function insertMention(segments: readonly Segment[], token: Range, person: { readonly id: string; readonly displayName: string }): EditResult {
+  if (!canMention(person)) return { segments: [...segments], selection: { start: token.end, end: token.end }, adjusted: false, remnant: null };
   const spaceFollows = /^\s/.test(displayText(segments).slice(token.end, token.end + 1));
   const mention: Segment = { kind: 'mention', userId: person.id, name: person.displayName };
   const result = replaceRange(segments, token, spaceFollows ? [mention] : [mention, { kind: 'text', text: ' ' }]);
@@ -296,6 +300,16 @@ export function prepareBody(source: string): string {
 
 const UUID = '[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}';
 const MENTION_SOURCE = new RegExp(`@\\[((?:\\\\[\\s\\S]|[^\\\\\\]\\n])+)\\]\\(user:(${UUID})\\)`, 'g');
+const USER_ID = new RegExp(`^${UUID}$`);
+
+/**
+ * Whether a mention of this person can be written: Beacon Markdown needs a UUID as the user ID
+ * (serializeMention throws otherwise). The directory's IDs always are; this keeps a malformed one
+ * from reaching the composer's text.
+ */
+export function canMention(person: { readonly id: string }): boolean {
+  return USER_ID.test(person.id);
+}
 
 /** The mentions a reader of the post sees, in order. */
 function parsedMentions(blocks: readonly Block[]): { readonly userId: string; readonly name: string }[] {

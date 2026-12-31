@@ -16,7 +16,7 @@ import { HeaderButton } from '@/components/HeaderButton';
 import { Icon, type IconName } from '@/components/Icon';
 import { listUsers } from '@/lib/accountsApi';
 import type { ApiResult } from '@/lib/api';
-import { activeToken, mentionLabel, segmentsFromSource, serializeSegments } from '@/lib/composer/segments';
+import { activeToken, canMention, mentionLabel, segmentsFromSource, serializeSegments } from '@/lib/composer/segments';
 import { composerReducer, initialComposerState } from '@/lib/composer/state';
 import { changedSinceUnclear, composerStatus, earlierTryWarning, postedDifferently, sendPost, type Attempt, type Draft } from '@/lib/composer/submission';
 import { useComposerTarget } from '@/lib/composer/useComposerTarget';
@@ -209,7 +209,7 @@ export default function ComposeScreen() {
     const timer = setTimeout(async () => {
       if (tokenKind === 'mention') {
         const result = await listUsers(api, { q: tokenQuery, limit: MAX_SUGGESTIONS }, controller.signal);
-        if (result.ok) setSuggestions({ kind: 'people', key: tokenKey, items: result.data.items.slice(0, MAX_SUGGESTIONS) });
+        if (result.ok) setSuggestions({ kind: 'people', key: tokenKey, items: result.data.items.filter(canMention).slice(0, MAX_SUGGESTIONS) });
       } else {
         const result = await searchHashtags(api, tokenQuery, controller.signal);
         if (result.ok) setSuggestions({ kind: 'tags', key: tokenKey, items: result.data.items.slice(0, MAX_SUGGESTIONS) });

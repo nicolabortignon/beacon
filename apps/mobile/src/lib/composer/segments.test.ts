@@ -188,6 +188,13 @@ describe('activeToken', () => {
 });
 
 describe('suggestions', () => {
+  it('never mentions someone whose ID isn’t a UUID, so sending can’t fail on it', () => {
+    const segments = [text('Thanks @ad')];
+    const result = insertMention(segments, { start: 7, end: 10 }, { id: 'not-a-uuid', displayName: 'Ada Lovelace' });
+    expect(result.segments).toEqual(segments);
+    expect(serializeSegments(result.segments)).toBe('Thanks @ad');
+  });
+
   it('replaces the typed @word with the mention and a space, with the caret after it', () => {
     const result = insertMention([text('Thanks @ad')], { start: 7, end: 10 }, { id: ADA, displayName: 'Ada Lovelace' });
     expect(result.segments).toEqual([text('Thanks '), ada, text(' ')]);
