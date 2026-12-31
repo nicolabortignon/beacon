@@ -237,9 +237,10 @@ async fn decide(
     let (group, facts, actor) = super::lock_visible(&mut tx, &auth, id).await?;
     policy::manage_members(&facts, &actor)?;
     let request_id = parse_id(request_id)?;
+    // Locked, so a cancel at the same moment waits and then finds nothing to cancel.
     let user: Uuid = sqlx::query_scalar(
         "select user_id from group_join_requests \
-         where id = $1 and group_id = $2 and status = 'pending'",
+         where id = $1 and group_id = $2 and status = 'pending' for update",
     )
     .bind(request_id)
     .bind(group.id)
