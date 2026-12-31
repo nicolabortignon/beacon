@@ -23,6 +23,20 @@ describe('serializeMention', () => {
     expect(serializeMention('Ana Lima', ANA.toUpperCase())).toBe(`@[Ana Lima](user:${ANA})`);
   });
 
+  it.each([
+    ['a name', 'ana'],
+    ['an empty string', ''],
+    ['a UUID in braces', `{${ANA}}`],
+    ['a UUID without hyphens', ANA.replaceAll('-', '')],
+    ['a UUID with a final newline', `${ANA}\n`],
+    ['a UUID with surrounding spaces', ` ${ANA} `],
+    ['a mention destination', `user:${ANA}`],
+    ['a UUID with a non-hexadecimal digit', `${ANA.slice(0, -1)}g`],
+  ])('rejects %s as the user ID', (_name, userId) => {
+    // Written anyway, it would show as plain text rather than as a mention.
+    expect(() => serializeMention('Ana', userId)).toThrow(TypeError);
+  });
+
   it('escapes every ASCII punctuation character in the name', () => {
     expect(serializeMention('Ada [Lovelace]', ANA)).toBe(`@[Ada \\[Lovelace\\]](user:${ANA})`);
     expect(serializeMention('A*B*C', ANA)).toBe(`@[A\\*B\\*C](user:${ANA})`);

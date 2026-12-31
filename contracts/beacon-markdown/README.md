@@ -125,6 +125,7 @@ The plan doesn't spell these out. The fixtures pin each one.
 - The `@` that belongs to the mention is the last character of the text node right before the link, when that character is an unescaped `@`. `@@[Ana](…)` shows `@@Ana`, and `@**[Ana](…)**` keeps its `@`.
 - `serializeMention` escapes all ASCII punctuation, not just the characters that matter today. CommonMark allows a backslash before any of them, and escaped they're plain text, so nothing in a name can become brackets, formatting, code, an autolink or a character reference. It also lowercases the UUID.
 - It drops control characters because none belong in a name and parsers don't keep them all: NUL becomes U+FFFD.
+- It throws a `TypeError` when the user ID isn't a UUID in the 8-4-4-4-12 form. User IDs come from the directory, so that's a bug in the caller, and the link would show as plain text rather than as a mention.
 - The round trip is tested over random names (ASCII punctuation, emoji and ZWJ sequences, Hebrew, Arabic and Persian, ZWJ and ZWNJ, combining marks, bidi marks, inner whitespace) in both languages, and the fixtures pin a few by hand. A fixture also shows why escaping matters: unescaped, `@[A*B*C](…)` is named `ABC`.
 
 **Hashtags**
