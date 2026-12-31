@@ -104,6 +104,10 @@ const ADVERSARIAL: [string, Build][] = [
   ['URLs after dots', (size) => fill('.http://x', size)],
   ['URLs with unclosed brackets', (size) => fill('https://x.test/[', size)],
   ['schemes in image descriptions', (size) => `![${fill('http://.', size)}](https://y.test)`],
+  ['nested images, then URLs with backticks', (size) => {
+    const images = Math.floor((size - 559) / 8);
+    return `${'![a '.repeat(images)}${'](b)'.repeat(images)} ${'https://x.test/`a '.repeat(31)}`;
+  }],
   ['backslashes', (size) => fill('\\', size)],
   ['backslash line breaks', (size) => fill('a\\\n', size)],
   ['newlines', (size) => fill('\n', size)],

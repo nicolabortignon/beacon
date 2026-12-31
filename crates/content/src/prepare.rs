@@ -361,8 +361,12 @@ fn scan(source: &str, inserted: &[(usize, char)]) -> Scan {
     let doubles = double_tilde_runs(source);
     // The links and images the parser is inside: `true` for an image.
     let mut containers: Vec<bool> = Vec::new();
-    // For each image the parser is inside: its first run, and where its description ends so far.
-    let mut images: Vec<(usize, usize)> = Vec::new();
+    // Where each image's description ends, as far as the parser has read; the images the parser
+    // is inside, as indices into it; and for each run, the image whose description holds it.
+    // Filling in each run's description end at the end keeps nested images linear.
+    let mut descriptions: Vec<usize> = Vec::new();
+    let mut open_images: Vec<usize> = Vec::new();
+    let mut run_images: Vec<Option<usize>> = Vec::new();
     let mut in_code_block = false;
     let mut in_html_block = false;
     // Where the paragraph, heading or tight list item whose text is being read starts.
@@ -374,7 +378,9 @@ fn scan(source: &str, inserted: &[(usize, char)]) -> Scan {
         // A description ends where the last event inside it does. An image's end event spans the
         // whole image, destination included.
         if !matches!(event, Event::End(TagEnd::Image))
-            && let Some((_, end)) = images.last_mut()
+            && let Some(end) = open_images
+                .last()
+                .and_then(|&image| descriptions.get_mut(image))
         {
             *end = (*end).max(range.end);
         }
@@ -382,19 +388,15 @@ fn scan(source: &str, inserted: &[(usize, char)]) -> Scan {
             Event::Start(Tag::Link { .. }) => containers.push(false),
             Event::Start(Tag::Image { .. }) => {
                 containers.push(true);
-                images.push((text.len(), range.start));
+                open_images.push(descriptions.len());
+                descriptions.push(range.start);
             }
             Event::End(TagEnd::Link) => {
                 containers.pop();
             }
             Event::End(TagEnd::Image) => {
                 containers.pop();
-                if let Some((first, end)) = images.pop() {
-                    // Runs of images nested in this one already have their own end.
-                    for run in text.iter_mut().skip(first) {
-                        run.description_end.get_or_insert(end);
-                    }
-                }
+                open_images.pop();
             }
             Event::Start(Tag::Paragraph | Tag::Heading { .. } | Tag::Item) => block = range.start,
             Event::Start(Tag::CodeBlock(_)) => in_code_block = true,
@@ -448,17 +450,24 @@ fn scan(source: &str, inserted: &[(usize, char)]) -> Scan {
                         || backslash.is_some_and(|at| is_added(at) && run.range.end == at)
                 };
                 let in_image = containers.last() == Some(&true);
+                let image = open_images.last().copied().filter(|_| in_image);
                 match text.last_mut() {
                     Some(run)
-                        if verbatim && !escaped && follows(run) && run.in_image == in_image =>
+                        if verbatim
+                            && !escaped
+                            && follows(run)
+                            && run_images.last() == Some(&image) =>
                     {
                         run.range.end = range.end;
                     }
-                    _ if verbatim => text.push(Run {
-                        range,
-                        in_image,
-                        description_end: None,
-                    }),
+                    _ if verbatim => {
+                        text.push(Run {
+                            range,
+                            in_image,
+                            description_end: None,
+                        });
+                        run_images.push(image);
+                    }
                     // A character reference is a token of its own for markdown-it.
                     _ => {}
                 }
@@ -469,10 +478,13 @@ fn scan(source: &str, inserted: &[(usize, char)]) -> Scan {
     let html = html.into_iter().map(to_original).collect();
     let text = text
         .into_iter()
-        .map(|run| Run {
+        .zip(run_images)
+        .map(|(run, image)| Run {
             range: to_original(run.range.start)..to_original(run.range.end),
             in_image: run.in_image,
-            description_end: run.description_end.map(to_original),
+            description_end: image
+                .and_then(|image| descriptions.get(image))
+                .map(|&end| to_original(end)),
         })
         .collect();
     let tildes = tildes.into_iter().map(to_original).collect();

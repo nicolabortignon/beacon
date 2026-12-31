@@ -219,6 +219,16 @@ fn adversarial() -> Vec<(&'static str, Build)> {
             "schemes in image descriptions",
             Box::new(|size| format!("![{}](https://y.test)", fill("http://.", size))),
         ),
+        (
+            "nested images, then URLs with backticks",
+            Box::new(|size| {
+                let images = size.saturating_sub(559) / 8;
+                "![a ".repeat(images)
+                    + &"](b)".repeat(images)
+                    + " "
+                    + &"https://x.test/`a ".repeat(31)
+            }),
+        ),
         ("backslashes", build("\\")),
         ("backslash line breaks", build("a\\\n")),
         ("newlines", build("\n")),
