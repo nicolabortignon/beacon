@@ -5,6 +5,8 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 ## [Unreleased]
 
+## [0.0.2] - 2026-12-31
+
 ### Added
 - First-run setup: whoever opens a fresh Beacon with the one-time setup token (printed in the server log, or by `beacon-server setup-token`) creates the organisation and becomes its owner.
 - Sign-in with email and password on web (HttpOnly session cookie) and mobile (bearer token kept in the device's secure storage), sign-out, and a list of signed-in devices where you can sign out of any of them.
