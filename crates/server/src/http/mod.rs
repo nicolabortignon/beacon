@@ -1,5 +1,6 @@
 //! HTTP routing: the JSON API under `/api`, the web app for every other path.
 
+mod extract;
 mod health;
 mod middleware;
 mod problem;
@@ -8,13 +9,18 @@ mod static_files;
 use std::sync::LazyLock;
 
 use axum::Router;
-use axum::http::header;
-use axum::response::IntoResponse;
+use axum::extract::{OriginalUri, Request};
+use axum::http::{HeaderValue, header};
+use axum::middleware::{Next, from_fn, from_fn_with_state};
+use axum::response::{IntoResponse, Response};
 use axum::routing::{any, get};
+pub use extract::{ApiJson, ApiQuery, Db, RequestMeta};
+pub use problem::{ApiError, ErrorCode, FieldError, Problem};
 use utoipa_axum::router::OpenApiRouter;
 use utoipa_axum::routes;
 
-use crate::{AppState, openapi};
+use crate::auth::{csrf, handlers as auth, session};
+use crate::{AppState, invites, openapi, setup, users};
 
 /// Where the JSON API is mounted.
 pub(crate) const API_PREFIX: &str = "/api";
@@ -25,7 +31,10 @@ pub fn app(state: AppState) -> Router {
         .route("/v1/openapi.json", get(openapi_json))
         // Errors under /api are problem+json; the 405 fallback must follow the routes.
         .fallback(problem::not_found)
-        .method_not_allowed_fallback(problem::method_not_allowed);
+        .method_not_allowed_fallback(problem::method_not_allowed)
+        .layer(from_fn(session::refresh_cookie))
+        .layer(from_fn_with_state(state.clone(), csrf::check_origin))
+        .layer(from_fn(no_store_for_v1));
 
     let router = Router::new()
         .nest(API_PREFIX, api)
@@ -41,9 +50,42 @@ pub(crate) fn documented_api_routes() -> OpenApiRouter<AppState> {
     OpenApiRouter::new()
         .routes(routes!(health::health))
         .routes(routes!(health::ready))
+        .routes(routes!(setup::status, setup::complete))
+        .routes(routes!(auth::login))
+        .routes(routes!(auth::logout))
+        .routes(routes!(auth::current))
+        .routes(routes!(auth::list_sessions))
+        .routes(routes!(auth::revoke_session))
+        .routes(routes!(auth::revoke_other_sessions))
+        .routes(routes!(users::update_me))
+        .routes(routes!(users::list))
+        .routes(routes!(users::get))
+        .routes(routes!(invites::create, invites::list))
+        .routes(routes!(invites::revoke))
+        .routes(routes!(invites::preview))
+        .routes(routes!(invites::accept))
 }
 
 async fn openapi_json() -> impl IntoResponse {
     static JSON: LazyLock<String> = LazyLock::new(openapi::to_json);
     ([(header::CONTENT_TYPE, "application/json")], JSON.as_str())
+}
+
+/// Version 1 responses carry personal data and secrets: no cache may keep them. The
+/// operational endpoints keep their own headers.
+async fn no_store_for_v1(request: Request, next: Next) -> Response {
+    // Inside the nested API router the path has lost its `/api` prefix.
+    let path = request
+        .extensions()
+        .get::<OriginalUri>()
+        .map_or(request.uri().path(), |original| original.path());
+    let v1 = path.starts_with("/api/v1/");
+    let mut response = next.run(request).await;
+    if v1 {
+        response
+            .headers_mut()
+            .entry(header::CACHE_CONTROL)
+            .or_insert(HeaderValue::from_static("no-store"));
+    }
+    response
 }
