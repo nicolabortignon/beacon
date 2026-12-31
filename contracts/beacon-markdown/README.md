@@ -1,0 +1,141 @@
+# Beacon Markdown conformance fixtures
+
+`fixtures.json` is the shared contract for the two Beacon Markdown implementations:
+
+- **TypeScript:** `parseBeaconMarkdown` and `extractBeaconMarkdown` in `@beacon/core` (`packages/core/src/markdown/`), used by the web and mobile apps to render posts.
+- **Rust:** `beacon_content::extract` (`crates/content`), used by the server to store mentions and hashtags.
+
+The rules below are copied from the v0.0.3 plan (`docs/plans/2026-12-31-v0.0.3-groups-posts.md`), followed by the details the plan leaves open and how they were settled. The fixtures were written by hand from these rules, never by recording what an implementation produced. When a parser disagrees with a fixture, check the rules first.
+
+## Fixture format
+
+An array of `{name, input, ast, mentions, hashtags, plainText}`:
+
+| Field | Meaning |
+|---|---|
+| `name` | Unique, readable description |
+| `input` | Beacon Markdown source |
+| `ast` | What `parseBeaconMarkdown(input)` returns |
+| `mentions` | Unique user IDs, lowercase, in order of first appearance |
+| `hashtags` | Unique normalised tags, in order of first appearance |
+| `plainText` | What a reader sees |
+
+**Who must match what**
+- **TypeScript** matches all four outputs exactly.
+- **Rust** matches `mentions` and `hashtags` exactly. It compares `plainText` after collapsing every run of whitespace to one space (on both sides), so the two CommonMark engines don't fight over where newlines fall around HTML blocks and similar constructs.
+
+## Rules
+
+CommonMark 0.31, with these changes.
+
+**Turned off**
+- Raw HTML: shown as literal text.
+- Images: `![alt](url)` becomes a link labelled with its alt text. Nothing loads remote images.
+- Tables and footnotes.
+- Heading levels 4–6: they render as level 3.
+
+**Turned on**
+- Strikethrough: `~~text~~`.
+- Bare URLs that start with `http://` or `https://` become links. Schemeless domains and emails don't.
+- A single newline inside a paragraph is a line break, as in chat.
+
+**Links.** Only `http:`, `https:` and `mailto:` destinations become links. Any other link, `javascript:` included, renders as its text.
+
+**Mentions**
+- The syntax is `@[Display Name](user:<uuid>)`.
+- Any link whose destination is `user:` followed by a UUID is a mention, as long as its name is not empty.
+- One `@` immediately before the link belongs to the mention.
+- The UUID is matched case-insensitively and reported in lowercase.
+- What's shown is the name inside the brackets, as plain text.
+
+**Hashtags**
+- A hashtag is `#` followed by a letter (`\p{L}`), then letters, combining marks (`\p{M}`), digits (`\p{Nd}`) or `_`. It's 1–50 characters long after the `#`; anything longer is not a hashtag.
+- It's recognised only at the start of a text node, or after whitespace or one of `( [ { " ' “ ‘ «`.
+  - So `C#`, `page#top` and `https://x.test/#a` aren't hashtags.
+  - Hashtags never occur inside code, links or mentions.
+- The normalised form is Unicode NFC, then lowercase.
+
+**AST.** `parseBeaconMarkdown(source)` returns `Block[]`. Adjacent text nodes are merged.
+
+```ts
+type Block =
+  | { type: 'paragraph'; children: Inline[] }
+  | { type: 'heading'; level: 1 | 2 | 3; children: Inline[] }
+  | { type: 'quote'; children: Block[] }
+  | { type: 'list'; ordered: boolean; start: number | null; items: Block[][] }
+  | { type: 'code'; lang: string | null; text: string }
+  | { type: 'divider' };
+type Inline =
+  | { type: 'text'; text: string }
+  | { type: 'strong' | 'em' | 'del'; children: Inline[] }
+  | { type: 'code'; text: string }
+  | { type: 'link'; href: string; children: Inline[] }
+  | { type: 'mention'; userId: string; name: string }
+  | { type: 'hashtag'; tag: string; text: string } // tag: normalised; text: as written, without '#'
+  | { type: 'break' };
+```
+
+**Extraction.** Both languages produce the same three results:
+- `mentions`: unique user IDs, in order of first appearance.
+- `hashtags`: unique normalised tags, in order of first appearance.
+- `plainText`: what a reader sees.
+  - Mentions appear as `@Name`, hashtags as `#text`, links as their text, and code as it is.
+  - Blocks, list items and line breaks are separated by `\n`.
+  - The result is trimmed.
+  - TypeScript matches the fixtures exactly; Rust matches them once runs of whitespace are collapsed to one space.
+
+## Details settled here
+
+The plan doesn't spell these out. The fixtures pin each one.
+
+**Text and whitespace**
+- "Whitespace" means characters with the Unicode `White_Space` property, in both languages. This applies to hashtag boundaries, trimming `plainText` and trimming mention names. (JavaScript's `trim()` and `\s` differ slightly: they include U+FEFF and leave out U+0085.)
+- Line endings are normalised first: `\r\n` and a lone `\r` become `\n`. NUL becomes U+FFFD, as CommonMark requires.
+
+**Escapes and character references**
+- A `#` or `@` written as a backslash escape (`\#`, `\@`) or a character reference (`&#35;`, `&num;`, `&#64;`) is literal. It never starts a hashtag and is never taken into a mention. This is how a writer keeps `#word` from becoming a hashtag; wrapping it in a code span also works.
+
+**Links**
+- A link's `href` is its destination as CommonMark renderers write it: percent-encoded, with an internationalised host in punycode (markdown-it's `normalizeLink`).
+- The text of an autolink or a bare URL is the URL exactly as written.
+- The scheme check is on the destination after backslash escapes and character references are decoded, so `javascript&colon;` is still `javascript:`. The scheme must match `^(https?|mailto):`, case-insensitively. Relative links, fragments (`#top`), protocol-relative links (`//host`) and every other scheme render as their text.
+- "Renders as its text" means the link markup disappears and its content stays in place, formatting included. That content is ordinary text again: it merges with the text around it and can hold hashtags.
+- Email autolinks (`<ana@example.com>`) are CommonMark syntax and link to `mailto:`. Bare emails stay text.
+- A link with no text stays a link with no children. It adds nothing to `plainText`.
+
+**Bare URLs** follow markdown-it's linkify rule (linkify-it, `http:` and `https:` only, no fuzzy links, emails or IP addresses):
+- The scheme needs a boundary before it: `xhttps://…` is not a URL.
+- The URL ends at whitespace, at `<` or `>`, at unbalanced brackets, and before trailing punctuation such as `.`, `,`, `!` or `?`. Balanced `()`, `[]` and `{}` stay inside it.
+- Trailing `*` characters are left out.
+- A URL is matched before emphasis, so `_` and `*` inside it are part of it.
+
+**Images**
+- An image with an allowed source becomes a link whose only child is its alt text, as plain text (formatting removed). An empty alt text gives a link with no children.
+- An image inside a link or a mention name is just its alt text, so links never nest.
+- An image with a disallowed source renders as its alt text, which is ordinary text again.
+
+**Mentions**
+- The destination must be exactly `user:` followed by a UUID in the 8-4-4-4-12 hexadecimal form. Nothing may follow it, and braces or a missing hyphen are not allowed. The scheme `user:` is case-insensitive too, like every URL scheme.
+- The name is the link text as plain text: formatting is removed, code spans keep their text, line breaks become spaces, and the result is trimmed. If it's empty, the link isn't a mention, and since `user:` isn't an allowed scheme it renders as its text.
+- The `@` that belongs to the mention is the last character of the text node right before the link, when that character is an unescaped `@`. `@@[Ana](…)` shows `@@Ana`, and `@**[Ana](…)**` keeps its `@`.
+- `serializeMention(name, userId)` escapes `\`, `[`, `]` and every other character that could change how the name parses (`*`, `_`, `~`, `` ` ``, `&`, `<`). It replaces line breaks with spaces, trims the name and lowercases the UUID, so `parseBeaconMarkdown(serializeMention(name, id))` gives back exactly that mention.
+
+**Hashtags**
+- The length limit counts Unicode code points as written, before normalisation.
+- A hashtag's boundary is checked in the merged text node. `x[#tag](/page)` renders as `x#tag`, which isn't a hashtag. A `#` right after a mention, link, code span or formatting starts a new text node, so `*x*#tag` contains a hashtag.
+- Normalisation is NFC, then lowercase, using Unicode's default (locale-independent) case mapping.
+- In TypeScript, `String.prototype.normalize` is used only when it exists and works. Where it doesn't (some Hermes builds), the tag is only lowercased. The server's normalisation is the one that counts.
+
+**Blocks**
+- `code.text` is the block's content without its final newline. `lang` is the first word of a fence's info string, after backslash escapes and character references are decoded, or `null` when there isn't one.
+- `list.start` is the first item's number for ordered lists, including `1` and `0`. It's `null` for bullet lists.
+- An empty list item is an empty array of blocks.
+- In `plainText`, parts are joined with `\n` and empty parts are skipped. List markers, quote markers and dividers add nothing.
+- markdown-it's `commonmark` preset stops nesting blocks at 20 levels and drops what's deeper. No real post nests that deep. The Rust extractor has no such limit.
+
+## Known differences in the Rust extractor
+
+Both engines follow CommonMark, but pulldown-cmark and markdown-it differ on a few constructs that no fixture uses. Rust can disagree with TypeScript on these:
+- Runs of three or more tildes, or tilde runs of different lengths (`~~~a~~~`, `~~a~ b~~`).
+- Nesting deeper than markdown-it's limit, described above.
+- Input that needs more rounds of HTML neutralisation than the Rust crate allows. pulldown-cmark has no switch to turn HTML off, so the crate escapes every `<` that it would read as HTML and parses again, for a bounded number of rounds. Each round handles one more line of a stack of HTML-block lines.
