@@ -21,7 +21,13 @@ const ALLOWED_URLS = [
   // The page React's production error messages point to; shown as text, not fetched.
   /^https:\/\/react\.dev\/errors\//,
   // TanStack Router's fallback origin for parsing URLs when the page has none.
-  /^http:\/\/localhost$/
+  /^http:\/\/localhost$/,
+  // The page Lexical's production error messages point to; shown as text, not fetched.
+  /^https:\/\/lexical\.dev\/docs\/error$/,
+  // A scheme followed by nothing but one template placeholder names no host: code that adds a
+  // scheme to an address it was given (Lexical, and markdown-it and linkify-it from the content
+  // branch). A placeholder with a host or path around it is still reported.
+  /^https?:\/\/\$\{[\w$.]+\}$/
 ];
 
 /**

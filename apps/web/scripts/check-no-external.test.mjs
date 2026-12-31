@@ -65,6 +65,31 @@ describe('findExternalUrls', () => {
     expect(findExternalUrls(dir)).toEqual([]);
   });
 
+  it("allows Lexical's error page and a scheme followed only by a placeholder", () => {
+    writeFileSync(
+      path.join(dir, 'assets', 'vendor.js'),
+      'a=new URL("https://lexical.dev/docs/error");' +
+        'b=`http://${i}`;c=`http://${e.url}`;d=`https://${t}`'
+    );
+
+    expect(findExternalUrls(dir)).toEqual([]);
+  });
+
+  it('still reports a placeholder with a host or path around it, and other Lexical pages', () => {
+    writeFileSync(
+      path.join(dir, 'assets', 'app.js'),
+      'a=`https://${x}.evil.test`;b=`https://${x}/collect`;c=`https://cdn.example.com/${x}`;' +
+        'd="https://lexical.dev/other"'
+    );
+
+    expect(findExternalUrls(dir).map(({url}) => url)).toEqual([
+      'https://${x}.evil.test',
+      'https://${x}/collect',
+      'https://cdn.example.com/${x}',
+      'https://lexical.dev/other'
+    ]);
+  });
+
   it('skips binary files such as fonts, whose metadata can hold licence URLs', () => {
     writeFileSync(path.join(dir, 'fonts', 'Font.woff2'), 'wOF2 https://scripts.sil.org/OFL');
 

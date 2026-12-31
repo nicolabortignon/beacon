@@ -2,7 +2,6 @@ import optimizeLocales from '@react-aria/optimize-locales-plugin';
 import react from '@vitejs/plugin-react';
 import macros from 'unplugin-parcel-macros';
 import {defineConfig} from 'vitest/config';
-import {lexicalWithoutUrls} from './plugins/lexical-without-urls.ts';
 import {stubS2Fonts} from './plugins/stub-s2-fonts.ts';
 
 export default defineConfig({
@@ -13,8 +12,6 @@ export default defineConfig({
     react(),
     // Replaces S2's Adobe font loader; see plugins/stub-s2-fonts.ts.
     {...stubS2Fonts(), enforce: 'pre'},
-    // Removes the absolute URLs in Lexical's production files; see plugins/lexical-without-urls.ts.
-    lexicalWithoutUrls(),
     // Beacon is in British English (the S2 Provider's locale), so the other languages S2 and
     // React Aria ship are dropped. Their English strings exist only as en-US, which they also use
     // for en-GB, so en-US is kept too.
