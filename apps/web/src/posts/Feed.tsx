@@ -375,7 +375,8 @@ function NewPostsButton({
       </div>
       {hasNewPosts && (
         <div className={newPostsBar}>
-          <Button variant="accent" isPending={isRefreshing} onPress={onPress}>
+          {/* Not accent: that's the composer's Post, when there is one. */}
+          <Button variant="primary" isPending={isRefreshing} onPress={onPress}>
             New posts
           </Button>
         </div>

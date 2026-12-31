@@ -168,13 +168,15 @@ function RequestRow({
       <ButtonGroup>
         <Button
           variant="secondary"
+          fillStyle="outline"
           aria-label={`Decline ${name}`}
           isPending={decide.isPending && decide.variables === false}
           onPress={() => decide.mutate(false)}>
           Decline
         </Button>
+        {/* Not accent: there's a pair of these for every request. */}
         <Button
-          variant="accent"
+          variant="secondary"
           aria-label={`Approve ${name}`}
           isPending={decide.isPending && decide.variables === true}
           onPress={() => decide.mutate(true)}>

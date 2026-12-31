@@ -334,7 +334,12 @@ export function PostEditor({post, onDone}: PostEditorProps) {
             <Button variant="secondary" onPress={onDone}>
               Cancel
             </Button>
-            <Button variant="accent" isDisabled={empty} isPending={save.isPending} onPress={submit}>
+            {/* Not accent: the composer above has the page's accent button. */}
+            <Button
+              variant="primary"
+              isDisabled={empty}
+              isPending={save.isPending}
+              onPress={submit}>
               Save
             </Button>
           </div>
@@ -392,7 +397,7 @@ export function DraftEditor({body: initialBody, onSubmit, onCancel}: DraftEditor
             <Button variant="secondary" onPress={onCancel}>
               Cancel
             </Button>
-            <Button variant="accent" isDisabled={empty} onPress={submit}>
+            <Button variant="primary" isDisabled={empty} onPress={submit}>
               Post
             </Button>
           </div>
