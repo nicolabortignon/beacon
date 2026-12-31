@@ -101,11 +101,13 @@ if [ "$DRY_RUN" = 1 ]; then
   cat <<EOF
 ==> Plan (dry run: nothing is built, nothing on the NAS changes)
     NAS      $NAS_USER@$NAS_HOST:$NAS_PORT, stack $STACK, Docker via '$NAS_DOCKER'
+    0. Check    stop if $STACK/NEEDS_ATTENTION exists (a failure that needs a person)
     1. Build    ${BUILD[*]}
     2. Upload   docker save $IMAGE | gzip | ssh $NAS_USER@$NAS_HOST '$NAS_DOCKER load'
     3. Stack    create $STACK/{backups,fonts,src,updater,logs}
                 install compose.yaml, beaconctl, updater/{Dockerfile,updater.sh,.dockerignore}
-                and ${#FONTS[@]} Switzer font file(s) into fonts/
+                and ${#FONTS[@]} Switzer font file(s) into fonts/; create the database volume
+                beacon-staging_pgdata if it's missing
     4. Config   only if $STACK/.env doesn't exist yet: create it with a random hex
                 POSTGRES_PASSWORD and the first free port from 8100
     5. Deploy   beaconctl deploy $IMAGE (backup, start, health and readiness check,
@@ -149,6 +151,14 @@ case "$CHECK" in *compose:missing*) die "Docker Compose isn't available on the N
 NAS_ARCH="$(printf '%s\n' "$CHECK" | sed -n 's/^arch://p')"
 [ "linux/$NAS_ARCH" = "$PLATFORM" ] || die "The NAS runs $NAS_ARCH but the build targets $PLATFORM (set NAS_PLATFORM)"
 ok "SSH, Docker ($NAS_ARCH) and the tools beaconctl needs are there"
+# beaconctl would refuse to deploy anyway: say so before spending minutes on a build.
+ATTENTION="$(nas "cat '$STACK/NEEDS_ATTENTION' 2> /dev/null" || true)"
+if [ -n "$ATTENTION" ]; then
+  err "The NAS stack needs a person first, so nothing is deployed. $STACK/NEEDS_ATTENTION says:"
+  printf '%s\n' "$ATTENTION" | sed 's/^/    /' >&2
+  err "Fix that, then run beaconctl resolve on the NAS (docs/ops/nas.md: When Beacon needs a person)."
+  exit 1
+fi
 
 # ---------------------------------------------------------------- build and upload
 
@@ -188,6 +198,17 @@ done
 (cd "$STAGE" && COPYFILE_DISABLE=1 tar --no-xattrs --no-mac-metadata -czf - "${MEMBERS[@]}") |
   nas "flock -w 900 '$STACK/deploy.lock' tar -xzf - -C '$STACK' --no-same-owner"
 ok "compose.yaml, beaconctl, updater files and ${#FONTS[@]} Switzer font file(s)"
+
+# compose.yaml declares the database volume external (so `compose down -v` can't delete it), and
+# Compose doesn't create external volumes. beaconctl does too, but the updater and manual compose
+# commands need it as well.
+if nas "$NAS_DOCKER volume inspect beacon-staging_pgdata > /dev/null 2>&1"; then
+  ok "Database volume beacon-staging_pgdata is there"
+else
+  nas "$NAS_DOCKER volume create beacon-staging_pgdata > /dev/null" ||
+    die "Couldn't create the database volume beacon-staging_pgdata on the NAS"
+  ok "Created the database volume beacon-staging_pgdata"
+fi
 
 random_hex() {
   if command -v openssl > /dev/null 2>&1; then openssl rand -hex "$1"
@@ -243,9 +264,13 @@ set +e
 nas "bash -s -- '$STACK' '$NAS_DOCKER' '$IMAGE' '$RUN_ID'" <<'REMOTE'
 stack="$1" docker="$2" image="$3" run="$4"
 cd "$stack" || exit 1
+# Private logs. UGOS's shared-folder ACLs ignore umask, hence the chmods.
+umask 077
+mkdir -p logs && chmod 700 logs
 log="logs/deploy-$run.log"
+: > "$log" && chmod 600 "$log"
 # nohup and a log file: the deploy finishes even if the SSH session goes away.
-( DOCKER="$docker" nohup ./beaconctl deploy "$image" > "$log" 2>&1 < /dev/null; echo "$?" > "$log.rc" ) > /dev/null 2>&1 &
+( DOCKER="$docker" nohup ./beaconctl deploy "$image" > "$log" 2>&1 < /dev/null; echo "$?" > "$log.rc"; chmod 600 "$log.rc" ) > /dev/null 2>&1 &
 pid=$!
 if tail --pid="$$" -n 0 /dev/null > /dev/null 2>&1; then
   tail -n +1 -F --pid="$pid" "$log" 2> /dev/null
@@ -273,6 +298,9 @@ fi
 
 if [ "$rc" != 0 ]; then
   err "The deploy of $IMAGE failed (exit $rc): see the output above."
+  case "$rc" in
+    2 | 3) err "The NAS stack needs a person now: see $STACK/NEEDS_ATTENTION (beaconctl status shows it)." ;;
+  esac
   exit "$rc"
 fi
 health="$(curl -fsS --max-time 5 "http://$NAS_HOST:$PORT/api/health" 2>/dev/null || true)"

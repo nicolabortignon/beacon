@@ -14,6 +14,9 @@
 #   BEACON_IMAGE_TAG     running image tag, BEACON_PREVIOUS_TAG the one before (set by beaconctl)
 #   REPO_SSH_URL         repository the updater watches (git@github.com:<owner>/<repo>.git)
 #   BEACON_PUBLIC_URL    optional: the address people use when it isn't http://<nas>:<port>
+#   BEACON_TRUSTED_PROXIES
+#                        optional: reverse proxies whose X-Forwarded-For/-Proto headers count
+#                        (both read by Beacon 0.0.2 and later; see docs/ops/nas.md)
 #
 # Images: beacon-staging:<version>-<sha7>, plus beacon-staging:current and :previous.
 
@@ -64,6 +67,7 @@ services:
       BEACON_DATABASE_URL: postgres://beacon:${POSTGRES_PASSWORD:?missing in .env}@postgres:5432/beacon
       BEACON_LOG: ${BEACON_LOG:-info}
       BEACON_PUBLIC_URL: ${BEACON_PUBLIC_URL:-}
+      BEACON_TRUSTED_PROXIES: ${BEACON_TRUSTED_PROXIES:-}
     ports:
       - "${BEACON_HOST_PORT:?missing in .env}:8080"
     read_only: true
@@ -80,7 +84,8 @@ services:
   # needs a GitHub deploy key in updater/deploy_key, so it only starts with --profile updater.
   # Builds are frugal, because the NAS's other services need its memory: two cargo jobs, no
   # LTO, one build step at a time in a builder capped at BUILD_MEMORY, and no build starts
-  # while the NAS has less than MIN_AVAILABLE_MB of memory available.
+  # while the NAS has less than MIN_AVAILABLE_MB of memory available (by default the cap plus
+  # 512 MiB). A watchdog stops a running build if that drops below WATCHDOG_MB; it's retried later.
   updater:
     profiles: ["updater"]
     build:
@@ -98,7 +103,9 @@ services:
       CARGO_BUILD_JOBS: ${UPDATER_CARGO_JOBS:-2}
       CARGO_LTO: ${UPDATER_CARGO_LTO:-off}
       BUILD_MEMORY: ${UPDATER_BUILD_MEMORY:-1536m}
-      MIN_AVAILABLE_MB: ${UPDATER_MIN_AVAILABLE_MB:-1536}
+      MIN_AVAILABLE_MB: ${UPDATER_MIN_AVAILABLE_MB:-}
+      WATCHDOG_MB: ${UPDATER_WATCHDOG_MB:-512}
+      MIN_FREE_GB: ${UPDATER_MIN_FREE_GB:-5}
       # Where buildx remembers the dedicated builder (survives updater restarts).
       BUILDX_CONFIG: /stack/updater/buildx
       DOCKER: docker
@@ -108,10 +115,15 @@ services:
       - ${BEACON_STACK_DIR:?missing in .env}:/stack
     security_opt:
       - no-new-privileges:true
-    # Lets a deploy in progress finish when the updater is stopped.
-    stop_grace_period: 5m
+    # Lets a deploy in progress finish when the updater is stopped (a deploy that rolls back,
+    # with health checks for both versions and a database restore, can take several minutes).
+    stop_grace_period: 10m
     logging: *logging
 
 volumes:
-  # beacon-staging_pgdata. Back it up with `beaconctl backup` (SQL dumps in backups/).
+  # The database. External, so `compose down -v` can't delete it; beaconctl and
+  # scripts/deploy-nas.sh create it when it's missing. Back it up with `beaconctl backup` (SQL
+  # dumps in backups/). To really delete the data: docker volume rm beacon-staging_pgdata.
   pgdata:
+    external: true
+    name: beacon-staging_pgdata

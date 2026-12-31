@@ -54,6 +54,7 @@ services:
       BEACON_DATABASE_URL: postgres://beacon:${POSTGRES_PASSWORD:?set POSTGRES_PASSWORD in deploy/.env}@postgres:5432/beacon
       BEACON_LOG: ${BEACON_LOG:-info}
       BEACON_PUBLIC_URL: ${BEACON_PUBLIC_URL:-}
+      BEACON_TRUSTED_PROXIES: ${BEACON_TRUSTED_PROXIES:-}
     ports:
       - "${BEACON_HOST_PORT:-8080}:8080"
     read_only: true
