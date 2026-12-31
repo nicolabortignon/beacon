@@ -99,6 +99,11 @@ const ADVERSARIAL: [string, Build][] = [
   ['URL with quotes', (size) => `https://x.test/${fill('"a', size)}`],
   // Many schemes that aren't URLs, then URLs whose backticks start code spans.
   ['schemes on lines, then URLs with backticks', (size) => `${fill('http://\n', size - 558)}${'https://x.test/`a '.repeat(31)}`],
+  ['schemes on one line, then URLs with backticks', (size) => `${fill('http://.', size - 558)}${' https://x.test/`a'.repeat(31)}`],
+  ['schemes after dots, then URLs with brackets', (size) => `${fill('.http://.', size - 620)}${'.https://x.test/[a] '.repeat(31)}`],
+  ['URLs after dots', (size) => fill('.http://x', size)],
+  ['URLs with unclosed brackets', (size) => fill('https://x.test/[', size)],
+  ['schemes in image descriptions', (size) => `![${fill('http://.', size)}](https://y.test)`],
   ['backslashes', (size) => fill('\\', size)],
   ['backslash line breaks', (size) => fill('a\\\n', size)],
   ['newlines', (size) => fill('\n', size)],
@@ -161,16 +166,26 @@ function inlineDepth(blocks: Block[]): number {
   return deepest;
 }
 
-/** Parses and extracts `source`, and returns the fastest of `runs` times, in milliseconds. */
-function bestTime(source: string, runs: number): number {
-  let best = Infinity;
-  for (let run = 0; run < runs; run++) {
-    const started = performance.now();
-    parseWithoutFallback(source);
-    extractBeaconMarkdown(source);
-    best = Math.min(best, performance.now() - started);
+/** Parses and extracts `source`, and returns the time it took, in milliseconds. */
+function time(source: string): number {
+  const started = performance.now();
+  parseWithoutFallback(source);
+  extractBeaconMarkdown(source);
+  return performance.now() - started;
+}
+
+/**
+ * The fastest of three runs on each source. Runs alternate between the two, so a burst of load on
+ * the machine slows both.
+ */
+function bestTimes(small: string, large: string): [number, number] {
+  let smallBest = Infinity;
+  let largeBest = Infinity;
+  for (let run = 0; run < 3; run++) {
+    smallBest = Math.min(smallBest, time(small));
+    largeBest = Math.min(largeBest, time(large));
   }
-  return best;
+  return [smallBest, largeBest];
 }
 
 describe('adversarial input', () => {
@@ -189,8 +204,7 @@ describe('adversarial input', () => {
   });
 
   it.each(ADVERSARIAL)('%s: time grows about linearly with size', (_name, build) => {
-    const small = bestTime(build(SIZE / 4), 3);
-    const large = bestTime(build(SIZE), 3);
+    const [small, large] = bestTimes(build(SIZE / 4), build(SIZE));
     expect(large).toBeLessThan(GROWTH_LIMIT * small + GROWTH_SLACK_MS);
   });
 });
