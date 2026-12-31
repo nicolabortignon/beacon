@@ -291,6 +291,14 @@ describe('editing a post’s Markdown', () => {
     );
   });
 
+  it('keeps a code block in a quote or list item as code, so nothing in it comes alive', () => {
+    const mention = `@[Theo](user:${THEO})`;
+    const fence = '```';
+    expect(
+      edited(`> ${fence}\n> #tag and *stars*\n> ${fence}\n\n- ${fence}\n  ${mention}\n  ${fence}`)
+    ).toBe(`> \`#tag and *stars*\`\n\n- \`${mention}\``);
+  });
+
   it('keeps an escaped or encoded # as text, not a hashtag', () => {
     const editor = newEditor();
     editor.update(() => $importBody('\\#literal, &#35;also and #tag'), {discrete: true});

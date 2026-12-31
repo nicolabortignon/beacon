@@ -85,7 +85,14 @@ function $inlineContentOf(block: Block): LexicalNode[] {
     case 'heading':
       return $inlineNodes(block.children, []);
     case 'code':
-      return $generateNodesFromRawText(block.text);
+      // Line by line as inline code, so it stays code: nothing in it becomes a hashtag, a
+      // mention, a link or formatting.
+      return block.text
+        .split('\n')
+        .flatMap((line, index) => [
+          ...(index > 0 ? [$createLineBreakNode()] : []),
+          ...(line === '' ? [] : [$text(line, ['code'])])
+        ]);
     case 'quote':
       return block.children.flatMap((child, index) => [
         ...(index > 0 ? [$createLineBreakNode(), $createLineBreakNode()] : []),
