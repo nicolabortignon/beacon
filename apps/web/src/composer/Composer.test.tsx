@@ -352,6 +352,21 @@ describe('PostEditor', () => {
     expect(api.calls(EDIT)).toHaveLength(0);
   });
 
+  it('saves nothing when the reader changed nothing, however the post was written', async () => {
+    const onDone = vi.fn();
+    const written = postFixture(3, {body: '__Launch__ day\n\n* one', viewer: {canEdit: true}});
+    const {api, user} = renderComponent(<PostEditor post={written} onDone={onDone} />, {
+      routes: {[EDIT]: () => json(written)}
+    });
+    const box = await screen.findByRole('textbox', {name: 'Edit post'});
+    await waitFor(() => expect(document.activeElement).toBe(box));
+
+    await user.keyboard(sendShortcut);
+
+    expect(onDone).toHaveBeenCalledOnce();
+    expect(api.calls(EDIT)).toHaveLength(0);
+  });
+
   it('keeps the changes and says why when saving fails', async () => {
     const {user, onDone, editor} = renderEditor({[EDIT]: () => problem(403, 'forbidden')});
     const box = await editor();

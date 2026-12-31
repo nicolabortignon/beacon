@@ -279,6 +279,9 @@ export interface PostEditorProps {
 export function PostEditor({post, onDone}: PostEditorProps) {
   const queryClient = useQueryClient();
   const editorRef = useRef<LexicalEditor | null>(null);
+  // What the editor writes for the post as loaded, which can differ from how it was written (`*`
+  // or `_`, say): saving that back would change nothing but mark the post as edited.
+  const unchanged = useRef<string | null>(null);
   const [empty, setEmpty] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const hintId = useId();
@@ -302,7 +305,7 @@ export function PostEditor({post, onDone}: PostEditorProps) {
       return;
     }
     setError(null);
-    if (body === post.body) onDone();
+    if (body === unchanged.current || body === post.body) onDone();
     else save.mutate(body);
   }
 
@@ -314,6 +317,9 @@ export function PostEditor({post, onDone}: PostEditorProps) {
         editorRef={editorRef}
         initialBody={post.body}
         autoFocus
+        onReady={editor => {
+          unchanged.current = readBody(editor).body;
+        }}
         onSubmit={submit}
         onEmptyChange={setEmpty}>
         <div className={footer}>
@@ -401,6 +407,7 @@ function EditorFrame({
   editorRef,
   initialBody,
   autoFocus,
+  onReady,
   onSubmit,
   onEmptyChange,
   children
@@ -410,6 +417,8 @@ function EditorFrame({
   editorRef: React.RefObject<LexicalEditor | null>;
   initialBody?: string;
   autoFocus?: boolean;
+  /** Called once, with the editor, when it has its initial content. */
+  onReady?: (editor: LexicalEditor) => void;
   onSubmit: () => void;
   onEmptyChange: (isEmpty: boolean) => void;
   children: ReactNode;
@@ -465,6 +474,7 @@ function EditorFrame({
         onChange={state => onEmptyChange(isEmpty(state))}
       />
       {autoFocus && <AutoFocus />}
+      {onReady && <ReadyPlugin onReady={onReady} />}
     </LexicalComposer>
   );
 }
@@ -508,6 +518,15 @@ function SubmitShortcutPlugin({onSubmit}: {onSubmit: () => void}) {
       ),
     [editor]
   );
+  return null;
+}
+
+function ReadyPlugin({onReady}: {onReady: (editor: LexicalEditor) => void}) {
+  const [editor] = useLexicalComposerContext();
+  const ready = useRef(onReady);
+  useEffect(() => {
+    ready.current(editor);
+  }, [editor]);
   return null;
 }
 
