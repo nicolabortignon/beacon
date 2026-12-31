@@ -130,10 +130,39 @@ describe('typing around mentions', () => {
     expect(result.segments).toEqual([ann]);
   });
 
-  it('replaces a selection that covers a mention with the typed text', () => {
+  it('keeps exactly what the input shows when text replaces part of a mention', () => {
     const result = applyEdit(body, { start: 2, end: 10, text: '—' });
-    expect(result.segments).toEqual([text('Hi— there')]);
-    expect(result.selection).toEqual(caret(3));
+    expect(result.segments).toEqual([text('Hi—velace there')]);
+    expect(result).toMatchObject({ selection: caret(3), adjusted: false, remnant: null });
+  });
+
+  it.each(ORDERS)('keeps what is typed or pasted over a selected mention, even when it matches the mention (%s)', (order) => {
+    const segments = [text('Hi '), ann, text(' there')]; // "Hi @Ann there", the mention at [3, 7)
+    for (const typed of ['@', 'Ann', '@Bob']) {
+      const next = `Hi ${typed} there`;
+      const result =
+        order === 'text-first'
+          ? applyTextChange(segments, next, { start: 3, end: 7 })
+          : applyTextChange(segments, next, caret(3 + typed.length), { start: 3, end: 7 });
+      expect(result.segments).toEqual([text(next)]);
+    }
+  });
+
+  it('keeps what autocorrect wrote over the end of a mention', () => {
+    const nicola: Segment = { kind: 'mention', userId: ADA, name: 'Nicola Bortignon' };
+    const result = applyTextChange([text('Thanks '), nicola], 'Thanks @Nicola Bourguignon,', caret(24));
+    expect(result.segments).toEqual([text('Thanks @Nicola Bourguignon,')]);
+  });
+
+  it('ignores an earlier selection when the change happened somewhere else', () => {
+    // "@Ann" was selected, then the person tapped the end and typed "!".
+    const result = applyTextChange([text('Hi '), ann, text(' there')], 'Hi @Ann there!', caret(14), { start: 3, end: 7 });
+    expect(result.segments).toEqual([text('Hi '), ann, text(' there!')]);
+  });
+
+  it('says where the removed mention’s characters still sit in the input', () => {
+    // Backspace at the end of "@Ada Lovelace": the input shows "Hi @Ada Lovelac there".
+    expect(applyEdit(body, { start: 15, end: 16, text: '' }).remnant).toEqual({ start: 3, end: 15 });
   });
 });
 

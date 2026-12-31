@@ -142,5 +142,5 @@ export function applyFormat(segments: readonly Segment[], selection: Selection, 
   let next: readonly Segment[] = segments;
   // From the end, so earlier offsets stay valid.
   for (const edit of [...plan.edits].reverse()) next = replaceRange(next, edit, [{ kind: 'text', text: edit.text }]).segments;
-  return { segments: [...next], selection: plan.selection, adjusted: true };
+  return { segments: [...next], selection: plan.selection, adjusted: true, remnant: null };
 }

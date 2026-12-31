@@ -63,6 +63,28 @@ describe('composerReducer', () => {
     expect(state.forced?.selection).toEqual({ start: 5, end: 5 });
   });
 
+  it('keeps a removed mention removed when Backspace repeats before the input shows the new text', () => {
+    const lovelace = { kind: 'mention' as const, userId: ADA.id, name: ADA.displayName };
+    let state = composerReducer(initialComposerState, { type: 'load', segments: [{ kind: 'text', text: 'Hi ' }, lovelace, { kind: 'text', text: ' there' }] });
+    state = composerReducer(state, { type: 'selection', selection: { start: 16, end: 16 } });
+    state = composerReducer(state, { type: 'text', text: 'Hi @Ada Lovelac there' });
+    expect(displayText(state.segments)).toBe('Hi  there');
+
+    // The input dropped that text: the next Backspace reached it first.
+    state = composerReducer(state, { type: 'text', text: 'Hi @Ada Lovela there' });
+    expect(displayText(state.segments)).toBe('Hi  there');
+    expect(state.forced?.selection).toEqual({ start: 3, end: 3 });
+
+    // Typing at the end meanwhile lands at the end of the composer's text.
+    state = composerReducer(state, { type: 'text', text: 'Hi @Ada Lovela there!' });
+    expect(displayText(state.segments)).toBe('Hi  there!');
+
+    // Once the input shows the composer's text, changes are read against it again.
+    state = composerReducer(state, { type: 'text', text: 'Hi  there!?' });
+    expect(displayText(state.segments)).toBe('Hi  there!?');
+    expect(state.pending).toBeNull();
+  });
+
   it('replaces a typed #word with the chosen hashtag', () => {
     let state = typeText(initialComposerState, 'Ship it #rel');
     const token = activeToken(state.segments, state.selection)!;

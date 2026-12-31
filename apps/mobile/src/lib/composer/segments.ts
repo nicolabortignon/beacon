@@ -159,16 +159,23 @@ export interface EditResult {
    * into a mention and the whole mention went. The input must then be given the caret.
    */
   readonly adjusted: boolean;
+  /**
+   * When a mention went whole: where its remaining characters sit in the text the input shows (the
+   * edit applied as typed), until the composer's text reaches the input.
+   */
+  readonly remnant: Range | null;
 }
 
 /**
- * Replaces `[start, end)` of the shown text with `replacement`. A range that reaches into a mention
- * grows to cover all of it; an insertion strictly inside a mention turns that mention into text.
+ * Replaces `[start, end)` of the shown text with `replacement`. A deletion that reaches into a
+ * mention grows to cover all of it. Anything that puts text into a mention (typing inside it, typing
+ * or pasting over part of it, autocorrect) turns that mention back into the text it shows, edited,
+ * so the result is exactly what the input shows.
  */
 export function replaceRange(segments: readonly Segment[], range: Range, replacement: readonly Segment[]): EditResult {
   const spans = segmentSpans(segments);
   let { start, end } = range;
-  if (end > start) {
+  if (end > start && displayText(replacement) === '') {
     for (const span of spans) {
       if (span.segment.kind === 'mention' && start < span.end && end > span.start) {
         start = Math.min(start, span.start);
@@ -191,10 +198,13 @@ export function replaceRange(segments: readonly Segment[], range: Range, replace
   }
   const inserted = displayText(replacement).length;
   const caret = start + inserted;
+  const adjusted = start !== range.start || end !== range.end;
   return {
     segments: normalizeSegments([...before, ...replacement, ...after]),
     selection: { start: caret, end: caret },
-    adjusted: start !== range.start || end !== range.end,
+    adjusted,
+    // Only deletions grow, so the input shows the mention's characters outside the deleted range.
+    remnant: adjusted ? { start, end: start + (range.start - start) + (end - range.end) } : null,
   };
 }
 
@@ -202,9 +212,39 @@ export function applyEdit(segments: readonly Segment[], edit: TextEdit): EditRes
   return replaceRange(segments, edit, [{ kind: 'text', text: edit.text }]);
 }
 
-/** Applies a change the input reported: its new text, given the selection reported before it. */
-export function applyTextChange(segments: readonly Segment[], next: string, selection: Selection): EditResult {
-  const edit = inferEdit(displayText(segments), next, selection.start, mentionRanges(segments));
+/**
+ * The edit when `range` was replaced by whatever now stands in its place, or null when the texts
+ * outside the range don't match (so the change happened somewhere else).
+ */
+export function selectionReplacement(previous: string, next: string, range: Selection): TextEdit | null {
+  const { start, end } = range;
+  if (end <= start || end > previous.length) return null;
+  const insertedEnd = next.length - (previous.length - end);
+  if (insertedEnd < start) return null;
+  if (previous.slice(0, start) !== next.slice(0, start) || previous.slice(end) !== next.slice(insertedEnd)) return null;
+  return { start, end, text: next.slice(start, insertedEnd) };
+}
+
+/**
+ * Applies a change the input reported: its new text, given the last selection reported and the one
+ * before it. When text was selected, typing or pasting replaces exactly that selection: plain diffing
+ * can't tell typing "@" over a selected "@Ann" from deleting "Ann". Platforms that report the new
+ * caret before the new text leave the selection in `previousSelection`, with the caret just after
+ * what was typed.
+ */
+export function applyTextChange(
+  segments: readonly Segment[],
+  next: string,
+  selection: Selection,
+  previousSelection: Selection | null = null,
+): EditResult {
+  const shown = displayText(segments);
+  const fromSelection = selectionReplacement(shown, next, selection);
+  const fromPrevious = fromSelection === null && previousSelection !== null && selection.start === selection.end ? selectionReplacement(shown, next, previousSelection) : null;
+  const edit =
+    fromSelection ??
+    (fromPrevious !== null && fromPrevious.start + fromPrevious.text.length === selection.start ? fromPrevious : null) ??
+    inferEdit(shown, next, selection.start, mentionRanges(segments));
   return applyEdit(segments, edit);
 }
 
