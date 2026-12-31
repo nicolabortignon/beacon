@@ -95,6 +95,8 @@ async fn posts_are_validated(db: PgPool) {
 
     for body in [
         " \n ".to_owned(),
+        "\u{3164}\u{2800}".to_owned(),
+        "\u{0301}\u{0302}".to_owned(),
         "x".repeat(20_001),
         "nul\0byte".to_owned(),
         mentions,

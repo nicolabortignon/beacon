@@ -10,6 +10,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::json;
 use sqlx::{PgConnection, PgExecutor};
 use time::OffsetDateTime;
+use unicode_normalization::char::is_combining_mark;
 use utoipa::ToSchema;
 use uuid::Uuid;
 
@@ -241,7 +242,7 @@ pub(crate) fn check_body(raw: &str) -> Result<(String, Extracted), ApiError> {
     {
         return Err(invalid("Remove control characters."));
     }
-    if body.chars().all(draws_nothing) {
+    if !body.chars().any(is_visible_base) {
         return Err(invalid("Write something first."));
     }
     if body.chars().count() > MAX_BODY {
@@ -260,24 +261,39 @@ pub(crate) fn check_body(raw: &str) -> Result<(String, Extracted), ApiError> {
     Ok((body.to_owned(), extracted))
 }
 
-/// Whitespace, and the characters that show nothing by themselves: zero-width spaces and
-/// joiners, bidi marks, embeddings and isolates, the byte order mark, the soft hyphen, the
-/// combining grapheme joiner and variation selectors. A body made only of these is empty.
-fn draws_nothing(c: char) -> bool {
-    c.is_whitespace()
-        || matches!(
-            c,
-            '\u{00AD}'
-                | '\u{034F}'
-                | '\u{061C}'
-                | '\u{180E}'
-                | '\u{200B}'..='\u{200F}'
-                | '\u{202A}'..='\u{202E}'
-                | '\u{2060}'..='\u{2064}'
-                | '\u{2066}'..='\u{2069}'
-                | '\u{FE00}'..='\u{FE0F}'
-                | '\u{FEFF}'
-        )
+/// Unicode's Default_Ignorable_Code_Point set (16.0): characters that show nothing by
+/// themselves, such as the soft hyphen, zero-width spaces and joiners, bidi controls, Hangul
+/// fillers, variation selectors and tag characters.
+const DEFAULT_IGNORABLE: [(char, char); 17] = [
+    ('\u{00AD}', '\u{00AD}'),
+    ('\u{034F}', '\u{034F}'),
+    ('\u{061C}', '\u{061C}'),
+    ('\u{115F}', '\u{1160}'),
+    ('\u{17B4}', '\u{17B5}'),
+    ('\u{180B}', '\u{180F}'),
+    ('\u{200B}', '\u{200F}'),
+    ('\u{202A}', '\u{202E}'),
+    ('\u{2060}', '\u{206F}'),
+    ('\u{3164}', '\u{3164}'),
+    ('\u{FE00}', '\u{FE0F}'),
+    ('\u{FEFF}', '\u{FEFF}'),
+    ('\u{FFA0}', '\u{FFA0}'),
+    ('\u{FFF0}', '\u{FFF8}'),
+    ('\u{1BCA0}', '\u{1BCA3}'),
+    ('\u{1D173}', '\u{1D17A}'),
+    ('\u{E0000}', '\u{E0FFF}'),
+];
+
+/// Whether `c` is drawn as a character of its own: not whitespace, a default ignorable code
+/// point or the blank Braille pattern, which show nothing, nor a combining mark, which only
+/// changes the character before it. A body without one is empty.
+fn is_visible_base(c: char) -> bool {
+    !(c.is_whitespace()
+        || c == '\u{2800}'
+        || DEFAULT_IGNORABLE
+            .iter()
+            .any(|&(first, last)| (first..=last).contains(&c))
+        || is_combining_mark(c))
 }
 
 /// A body as stored: Windows line endings normalised, surrounding whitespace trimmed.
@@ -838,6 +854,28 @@ mod tests {
             "\u{200B}\u{200C}\u{200D}",
             "\u{200E} \u{200F}\n\u{2066}\u{2069}",
             "\u{FEFF}\u{2060}\t\u{00AD}",
+            // Hangul fillers.
+            "\u{3164}",
+            "\u{FFA0}",
+            "\u{115F}\u{1160}",
+            // The blank Braille pattern.
+            "\u{2800}",
+            // Tag characters.
+            "\u{E0020}",
+            "\u{E0062}\u{E0065}\u{E0061}\u{E0063}\u{E006F}\u{E006E}\u{E007F}",
+            // The rest of Unicode's default ignorable code points.
+            "\u{034F}\u{061C}",
+            "\u{17B4}\u{17B5}",
+            "\u{180B}\u{180E}\u{180F}",
+            "\u{2065}\u{206A}\u{206F}",
+            "\u{FFF0}\u{FFF8}",
+            "\u{1BCA0}\u{1BCA3}",
+            "\u{1D173}\u{1D17A}",
+            "\u{E0000}\u{E0001}\u{E0100}\u{E01EF}\u{E0FFF}",
+            // Combining marks with nothing to combine with.
+            "\u{0301}",
+            "\u{0301}\u{0302}\u{0303}",
+            " \u{20DD}\n\u{093E}\u{0E31}",
         ] {
             assert_eq!(
                 message(check_body(body)),
@@ -845,7 +883,18 @@ mod tests {
                 "{body:?}"
             );
         }
-        assert!(check_body("\u{200F}שלום").is_ok());
+        for body in [
+            "\u{200F}שלום",
+            "e\u{0301}",
+            "\u{0915}\u{093F}",
+            "\u{2801}",
+            "\u{2764}\u{FE0F}",
+            "한",
+            "\u{3164}a",
+            "\u{1F3F4}\u{E0067}\u{E0062}\u{E0073}\u{E0063}\u{E0074}\u{E007F}",
+        ] {
+            assert!(check_body(body).is_ok(), "{body:?}");
+        }
     }
 
     #[test]
