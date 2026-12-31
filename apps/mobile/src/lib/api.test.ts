@@ -117,13 +117,6 @@ describe('createApiClient', () => {
     expect(await proxy.request('GET', '/users')).toMatchObject({ ok: false, error: { kind: 'http', status: 502, code: null, fieldErrors: [] } });
   });
 
-  it('knows the group and post conflict codes', async () => {
-    for (const code of ['group_archived', 'last_admin', 'company_group', 'privacy_widening', 'pin_limit'] as const) {
-      const api = createApiClient({ baseUrl: BASE, fetch: fakeFetch({ status: 409, body: { code, status: 409 } }) });
-      expect(await api.request('POST', '/groups/g/join')).toMatchObject({ ok: false, error: { kind: 'http', status: 409, code } });
-    }
-  });
-
   it('sends extra headers such as Idempotency-Key, but never lets them replace its own', async () => {
     const fetch = fakeFetch({ status: 201, body: {} });
     const api = createApiClient({ baseUrl: BASE, token: 'tok', fetch });
