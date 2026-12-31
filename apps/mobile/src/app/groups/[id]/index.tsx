@@ -172,6 +172,24 @@ export default function GroupScreen() {
     return () => clearTimeout(timer);
   }, [tab, group, memberQuery, members.query, membersLoaded, runMembers]);
 
+  // Members change elsewhere (people added, requests approved) and here (joining, leaving, roles):
+  // a list already loaded is fetched again on each return to the screen and after those changes.
+  const loadedMembers = useRef<{ readonly query: string } | null>(null);
+  useEffect(() => {
+    loadedMembers.current = membersLoaded ? { query: members.query } : null;
+  }, [membersLoaded, members.query]);
+  const refreshMembers = useCallback(() => {
+    const loaded = loadedMembers.current;
+    if (loaded !== null) runMembers('refresh', loaded.query, null);
+  }, [runMembers]);
+  const membersFocusedBefore = useRef(false);
+  useFocusEffect(
+    useCallback(() => {
+      if (membersFocusedBefore.current) refreshMembers();
+      membersFocusedBefore.current = true;
+    }, [refreshMembers]),
+  );
+
   // Leaving, and telling the person's own row apart, need to know who they are. After a cold start
   // offline the session may not have been confirmed yet: ask again on each visit until it is.
   const viewerKnown = me !== null;
@@ -232,6 +250,7 @@ export default function GroupScreen() {
     }
     // The posts load again once the new role shows (postsAccess).
     changed(result.data.group);
+    refreshMembers();
     announce(result.data.group.viewerRole !== null ? `You’ve joined ${group.name}.` : 'Request sent. A group admin or moderator will answer it.');
   };
 
@@ -265,6 +284,7 @@ export default function GroupScreen() {
     // The group's feed starts again from this event: its posts may now be for members only.
     appEvents.emit({ type: 'group-left', groupId: group.id });
     announce(`You left ${group.name}.`);
+    refreshMembers();
     const fresh = await loadGroup();
     // A secret group disappears for people who leave it. Any other failure keeps the screen.
     if (!fresh.ok && isNotFound(fresh.error) && navigation.isFocused()) router.back();
