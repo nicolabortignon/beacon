@@ -1,0 +1,214 @@
+import type {FeedPage, Post} from '@beacon/core';
+import {focusManager} from '@tanstack/react-query';
+import {act, screen, waitFor, within} from '@testing-library/react';
+import {afterEach, describe, expect, it} from 'vitest';
+import {postFixture, postId, postsFixture} from '../test/fixtures';
+import {watchIntersections} from '../test/intersection';
+import {json, type MockRoutes, noContent} from '../test/mockApi';
+import {renderApp} from '../test/renderApp';
+
+function feedPage(
+  items: Post[],
+  {
+    nextCursor = null,
+    seenPostId = null
+  }: {nextCursor?: string | null; seenPostId?: string | null} = {}
+): Response {
+  return json({items, nextCursor, seenPostId} satisfies FeedPage);
+}
+
+function renderHome(routes: MockRoutes) {
+  return renderApp('/', {routes: {'POST /api/v1/feed/seen': () => noContent(), ...routes}});
+}
+
+const homeFeed = () => screen.findByRole('feed', {name: 'Home feed'});
+
+afterEach(() => {
+  focusManager.setFocused(undefined);
+});
+
+describe('home feed', () => {
+  it('lists posts from the reader’s groups as articles, newest first', async () => {
+    const {api} = renderHome({'GET /api/v1/feed': () => feedPage(postsFixture(3, 3))});
+
+    const feed = await homeFeed();
+    const articles = within(feed).getAllByRole('article');
+    expect(articles.map(article => article.getAttribute('data-post-id'))).toEqual([
+      postId(3),
+      postId(2),
+      postId(1)
+    ]);
+    expect(articles[0]?.getAttribute('aria-posinset')).toBe('1');
+    expect(articles[0]?.getAttribute('aria-setsize')).toBe('3');
+    expect(articles[0]?.tabIndex).toBe(0);
+    expect(api.calls('GET /api/v1/feed')[0]?.url.search).toBe('?limit=20');
+    expect(screen.getByText('You’re all caught up.')).toBeDefined();
+    await waitFor(() => expect(document.title).toBe('Home · Beacon'));
+  });
+
+  it('says so when the feed is empty, and points to groups', async () => {
+    renderHome({'GET /api/v1/feed': () => feedPage([])});
+
+    expect(await screen.findByRole('heading', {name: 'Your feed is empty'})).toBeDefined();
+    expect(screen.getByRole('link', {name: 'Find groups'}).getAttribute('href')).toBe('/groups');
+  });
+
+  it('explains a failure and tries again', async () => {
+    let fail = true;
+    renderHome({
+      'GET /api/v1/feed': () =>
+        fail ? new Response(null, {status: 503}) : feedPage(postsFixture(1, 1))
+    });
+
+    expect(await screen.findByRole('heading', {name: 'Posts couldn’t be loaded'})).toBeDefined();
+    fail = false;
+    await act(async () => screen.getByRole('button', {name: 'Try again'}).click());
+
+    expect(await homeFeed()).toBeDefined();
+  });
+
+  it('loads older posts as the end comes into view, with an unknown total', async () => {
+    const scrolling = watchIntersections();
+    const {api} = renderHome({
+      'GET /api/v1/feed': ({url}) =>
+        url.searchParams.get('cursor') === 'page-2'
+          ? feedPage(postsFixture(2, 20))
+          : feedPage(postsFixture(20, 40), {nextCursor: 'page-2'})
+    });
+    const feed = await homeFeed();
+    expect(within(feed).getAllByRole('article')[0]?.getAttribute('aria-setsize')).toBe('-1');
+
+    act(() => scrolling.scrollEverywhere());
+
+    await waitFor(() => expect(within(feed).getAllByRole('article')).toHaveLength(22));
+    expect(api.calls('GET /api/v1/feed')[1]?.url.searchParams.get('cursor')).toBe('page-2');
+  });
+
+  it('moves between posts with Page Down and Page Up, and leaves with Control+Home', async () => {
+    const {user} = renderHome({'GET /api/v1/feed': () => feedPage(postsFixture(3, 3))});
+    const articles = within(await homeFeed()).getAllByRole('article');
+
+    act(() => articles[0]!.focus());
+    await user.keyboard('{PageDown}');
+    expect(document.activeElement).toBe(articles[1]);
+    await user.keyboard('{PageDown}');
+    expect(document.activeElement).toBe(articles[2]);
+    await user.keyboard('{PageUp}');
+    expect(document.activeElement).toBe(articles[1]);
+
+    await user.keyboard('{Control>}{Home}{/Control}');
+    expect(document.activeElement).not.toBe(document.body);
+    expect(articles.some(article => article.contains(document.activeElement))).toBe(false);
+  });
+
+  it('marks where the reader last looked', async () => {
+    renderHome({
+      'GET /api/v1/feed': () => feedPage(postsFixture(4, 4), {seenPostId: postId(2)})
+    });
+    const articles = within(await homeFeed()).getAllByRole('article');
+
+    // Above the first post at or below the marker: posts 4 and 3 are new.
+    expect(within(articles[2]!).getByText('New since you last looked')).toBeDefined();
+    expect(screen.getAllByText('New since you last looked')).toHaveLength(1);
+  });
+
+  it('draws no divider when nothing is new', async () => {
+    renderHome({
+      'GET /api/v1/feed': () => feedPage(postsFixture(3, 3), {seenPostId: postId(3)})
+    });
+    await homeFeed();
+
+    expect(screen.queryByText('New since you last looked')).toBeNull();
+  });
+
+  it('moves the marker to the newest post once it has been shown', async () => {
+    const scrolling = watchIntersections();
+    const {api} = renderHome({
+      'GET /api/v1/feed': () => feedPage(postsFixture(3, 3), {seenPostId: postId(1)})
+    });
+    const [newest] = within(await homeFeed()).getAllByRole('article');
+    expect(api.calls('POST /api/v1/feed/seen')).toHaveLength(0);
+
+    act(() => scrolling.scrollIntoView(newest!));
+
+    await waitFor(() => expect(api.calls('POST /api/v1/feed/seen')).toHaveLength(1));
+    expect(api.calls('POST /api/v1/feed/seen')[0]?.body).toEqual({postId: postId(3)});
+    act(() => scrolling.scrollIntoView(newest!));
+    expect(api.calls('POST /api/v1/feed/seen')).toHaveLength(1);
+  });
+
+  it('leaves the marker alone when the newest post was already seen', async () => {
+    const scrolling = watchIntersections();
+    const {api} = renderHome({
+      'GET /api/v1/feed': () => feedPage(postsFixture(3, 3), {seenPostId: postId(3)})
+    });
+    const [newest] = within(await homeFeed()).getAllByRole('article');
+
+    act(() => scrolling.scrollIntoView(newest!));
+
+    expect(api.calls('POST /api/v1/feed/seen')).toHaveLength(0);
+  });
+
+  it('offers new posts when the window regains focus, without moving the feed', async () => {
+    let newest = 3;
+    const {user} = renderHome({
+      'GET /api/v1/feed': () => feedPage(postsFixture(3, newest), {seenPostId: postId(3)})
+    });
+    const feed = await homeFeed();
+    newest = 5;
+
+    act(() => {
+      focusManager.setFocused(false);
+      focusManager.setFocused(true);
+    });
+
+    const button = await screen.findByRole('button', {name: 'New posts'});
+    expect(screen.getByRole('status', {hidden: false}).textContent).toBe(
+      'New posts are available.'
+    );
+    expect(within(feed).getAllByRole('article')[0]?.getAttribute('data-post-id')).toBe(postId(3));
+
+    await user.click(button);
+
+    await waitFor(() =>
+      expect(within(feed).getAllByRole('article')[0]?.getAttribute('data-post-id')).toBe(
+        postId(5)
+      )
+    );
+    await waitFor(() =>
+      expect(document.activeElement).toBe(within(feed).getAllByRole('article')[0])
+    );
+    expect(screen.queryByRole('button', {name: 'New posts'})).toBeNull();
+    expect(within(feed).getAllByRole('article')[2]?.textContent).toContain(
+      'New since you last looked'
+    );
+  });
+
+  it('moves focus to the next post after deleting one', async () => {
+    const posts = postsFixture(3, 3, {viewer: {canDelete: true}});
+    const {user} = renderHome({
+      'GET /api/v1/feed': () => feedPage(posts),
+      'DELETE /api/v1/posts/:id': () => noContent()
+    });
+    const feed = await homeFeed();
+    const second = within(feed).getAllByRole('article')[1]!;
+
+    await user.click(within(second).getByRole('button', {name: /Actions/}));
+    await user.click(await screen.findByRole('menuitem', {name: 'Delete…'}));
+    await user.click(
+      within(await screen.findByRole('alertdialog')).getByRole('button', {name: 'Delete'})
+    );
+
+    await waitFor(() => expect(within(feed).getAllByRole('article')).toHaveLength(2));
+    await waitFor(() =>
+      expect(document.activeElement?.getAttribute('data-post-id')).toBe(postId(1))
+    );
+  });
+
+  it('shows a post’s group and links to it', async () => {
+    renderHome({'GET /api/v1/feed': () => feedPage([postFixture(1)])});
+
+    const [article] = within(await homeFeed()).getAllByRole('article');
+    expect(within(article!).getByRole('link', {name: 'Design'})).toBeDefined();
+  });
+});

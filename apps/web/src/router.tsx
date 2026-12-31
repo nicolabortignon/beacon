@@ -22,6 +22,8 @@ import {NotFoundPage} from './routes/not-found';
  */
 const pages = {
   home: lazyRouteComponent(() => import('./routes/home'), 'HomePage'),
+  post: lazyRouteComponent(() => import('./routes/post'), 'PostPage'),
+  hashtag: lazyRouteComponent(() => import('./routes/hashtag'), 'HashtagPage'),
   people: lazyRouteComponent(() => import('./routes/people'), 'PeoplePage'),
   person: lazyRouteComponent(() => import('./routes/person'), 'PersonPage'),
   settings: lazyRouteComponent(() => import('./routes/settings'), 'SettingsLayout'),
@@ -89,6 +91,18 @@ const homeRoute = createRoute({
   getParentRoute: () => shellRoute,
   path: '/',
   component: pages.home
+});
+
+const postRoute = createRoute({
+  getParentRoute: () => shellRoute,
+  path: 'posts/$id',
+  component: pages.post
+});
+
+const hashtagRoute = createRoute({
+  getParentRoute: () => shellRoute,
+  path: 'hashtags/$tag',
+  component: pages.hashtag
 });
 
 const groupsRoute = createRoute({
@@ -233,6 +247,8 @@ const inviteRoute = createRoute({
 const routeTree = rootRoute.addChildren([
   shellRoute.addChildren([
     homeRoute,
+    postRoute,
+    hashtagRoute,
     groupsRoute,
     chatRoute,
     peopleRoute,

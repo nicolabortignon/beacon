@@ -12,7 +12,7 @@ import PinOffIcon from '@react-spectrum/s2/icons/PinOff';
 import PinOnIcon from '@react-spectrum/s2/icons/PinOn';
 import {iconStyle, style} from '@react-spectrum/s2/style' with {type: 'macro'};
 import {useMutation, useQueryClient} from '@tanstack/react-query';
-import {type ReactNode, useId, useMemo, useState} from 'react';
+import {type ReactNode, type Ref, useId, useMemo, useState} from 'react';
 import {Initials} from '../app/Initials';
 import {errorMessage} from '../lib/errors';
 import {groupHref, personHref, postHref} from '../lib/links';
@@ -67,19 +67,29 @@ export interface PostCardProps {
   before?: ReactNode;
   /** Called with the post's ID once the reader has deleted it. */
   onDeleted?: (postId: string) => void;
+  /** The post's article element. */
+  articleRef?: Ref<HTMLElement>;
 }
 
 /**
  * A post: who wrote it, where and when, its body, and the actions the server says the reader
  * may take (`post.viewer`).
  */
-export function PostCard({post, showGroup = true, feedPosition, before, onDeleted}: PostCardProps) {
+export function PostCard({
+  post,
+  showGroup = true,
+  feedPosition,
+  before,
+  onDeleted,
+  articleRef
+}: PostCardProps) {
   const titleId = useId();
   const bodyId = useId();
   const blocks = useMemo(() => parseBeaconMarkdown(post.body), [post.body]);
   const pending = isPendingPost(post);
   return (
     <article
+      ref={articleRef}
       aria-labelledby={titleId}
       aria-describedby={bodyId}
       aria-busy={pending || undefined}

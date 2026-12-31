@@ -36,12 +36,12 @@ describe('AppShell', () => {
     renderApp('/');
 
     const main = await screen.findByRole('main');
-    expect(within(main).getByRole('heading', {name: 'Your feed is on its way'})).toBeDefined();
+    expect(within(main).getByRole('heading', {level: 1, name: 'Home'})).toBeDefined();
   });
 
   it("starts the tab order with a link that skips to the page's heading", async () => {
     const {user} = renderApp('/');
-    const heading = await screen.findByRole('heading', {level: 1, name: 'Your feed is on its way'});
+    const heading = await screen.findByRole('heading', {level: 1, name: 'Home'});
 
     await user.tab();
 
@@ -53,7 +53,7 @@ describe('AppShell', () => {
 
   it("moves focus to the new page's heading after navigating, but not on the first load", async () => {
     const {user} = renderApp('/');
-    const home = await screen.findByRole('heading', {level: 1, name: 'Your feed is on its way'});
+    const home = await screen.findByRole('heading', {level: 1, name: 'Home'});
     expect(document.activeElement).not.toBe(home);
 
     const nav = screen.getByRole('navigation', {name: 'Main'});
@@ -207,7 +207,7 @@ describe('navigation overlay', () => {
 
     await act(async () => router.history.back());
 
-    await screen.findByRole('heading', {name: 'Your feed is on its way'});
+    await screen.findByRole('heading', {level: 1, name: 'Home'});
     expect(overlay()).toBeNull();
   });
 });

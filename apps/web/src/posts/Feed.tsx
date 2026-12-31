@@ -1,0 +1,382 @@
+import type {Post} from '@beacon/core';
+import {
+  Button,
+  ButtonGroup,
+  Content,
+  Heading,
+  IllustratedMessage,
+  InlineAlert,
+  ProgressCircle,
+  Skeleton,
+  Text
+} from '@react-spectrum/s2';
+import {style} from '@react-spectrum/s2/style' with {type: 'macro'};
+import {
+  type InfiniteData,
+  useInfiniteQuery,
+  useMutation,
+  useQuery,
+  useQueryClient
+} from '@tanstack/react-query';
+import {type KeyboardEvent, type ReactNode, useEffect, useRef, useState} from 'react';
+import {errorMessage} from '../lib/errors';
+import {
+  type FeedPageData,
+  type FeedSource,
+  feedQuery,
+  hasUnseenPosts,
+  isNewer,
+  latestPostsQuery,
+  postsApi,
+  wasAddedHere
+} from '../lib/posts';
+import {PostCard} from './PostCard';
+import {metadata} from './RelativeTime';
+import {useInView} from './useInView';
+
+const feedList = style({display: 'flex', flexDirection: 'column', gap: 16});
+
+const newPostsBar = style({
+  position: 'sticky',
+  top: 64,
+  zIndex: 1,
+  display: 'flex',
+  justifyContent: 'center',
+  height: 0,
+  overflow: 'visible'
+});
+
+const unreadDivider = style({
+  display: 'flex',
+  alignItems: 'center',
+  gap: 8,
+  marginTop: 8,
+  color: 'accent',
+  fontFamily: '--beacon-font-mono',
+  fontSize: '[12px]',
+  lineHeight: '[16px]',
+  '--line': {type: 'backgroundColor', value: 'accent'}
+});
+
+const dividerLine = style({flexGrow: 1, height: 1, backgroundColor: '--line'});
+
+const skeletonCard = style({
+  display: 'flex',
+  flexDirection: 'column',
+  gap: 12,
+  padding: 16,
+  borderRadius: 'lg',
+  borderWidth: 1,
+  borderStyle: 'solid',
+  borderColor: 'gray-200'
+});
+
+const visuallyHidden = style({
+  position: 'absolute',
+  width: 1,
+  height: 1,
+  overflow: 'hidden',
+  clipPath: 'inset(50%)',
+  whiteSpace: 'nowrap'
+});
+
+/** How close to the end of the feed (in posts) the next page starts loading. */
+const LOAD_AHEAD = 3;
+
+export interface FeedProps {
+  source: FeedSource;
+  /** The feed's accessible name, e.g. "Home feed". */
+  label: string;
+  /** Shown when the feed has no posts at all. */
+  emptyState: ReactNode;
+  /** Whether posts show which group they're in (not inside a group). */
+  showGroup?: boolean;
+  /** Shown instead of the generic error when the first page fails, if it returns something. */
+  renderError?: (error: Error) => ReactNode;
+}
+
+/**
+ * A feed of posts, newest first, following the WAI-ARIA feed pattern: each post is an article
+ * that takes focus, Page Down and Page Up move between them, and Control+End and Control+Home
+ * leave the feed. More posts load as the reader nears the end.
+ *
+ * While it's open, the feed checks for new posts every minute and when the window regains focus,
+ * and offers a "New posts" button rather than moving what the reader is looking at. The home
+ * feed also marks where the reader last looked, and moves that mark once they've seen the
+ * newest post.
+ */
+export function Feed({source, label, emptyState, showGroup = true, renderError}: FeedProps) {
+  const queryClient = useQueryClient();
+  const feed = useInfiniteQuery(feedQuery(source));
+  const feedRef = useRef<HTMLDivElement>(null);
+
+  const firstPage = feed.data?.pages[0];
+  const pinned = firstPage?.pinned ?? [];
+  const items = feed.data?.pages.flatMap(page => page.items) ?? [];
+  const posts = [...pinned, ...items];
+
+  const [focusTopAfterRefresh, setFocusTopAfterRefresh] = useState(false);
+  async function showNewPosts() {
+    // Back to the first page only, refreshed, with the reader taken to the top.
+    queryClient.setQueryData<InfiniteData<FeedPageData, string | null>>(
+      feedQuery(source).queryKey,
+      data => data && {pages: data.pages.slice(0, 1), pageParams: data.pageParams.slice(0, 1)}
+    );
+    const {data} = await feed.refetch();
+    if (data?.pages[0]) {
+      queryClient.setQueryData(latestPostsQuery(source).queryKey, data.pages[0]);
+    }
+    setFocusTopAfterRefresh(true);
+  }
+  useEffect(() => {
+    if (!focusTopAfterRefresh) return;
+    setFocusTopAfterRefresh(false);
+    const first = feedRef.current?.querySelector<HTMLElement>('article');
+    first?.scrollIntoView?.({block: 'center'});
+    first?.focus();
+  }, [focusTopAfterRefresh]);
+
+  // The "seen" marker (home feed only): where the reader last looked, from before this visit.
+  const seenPostId = source.kind === 'home' ? (firstPage?.seenPostId ?? null) : null;
+  const dividerIndex = unreadDividerIndex(items, seenPostId);
+  const newestFetched = items.find(post => !wasAddedHere(post));
+  const markSeen = useMutation({mutationFn: postsApi.markSeen});
+  const marked = useRef<string | null>(null);
+  const shouldMarkSeen =
+    source.kind === 'home' &&
+    newestFetched !== undefined &&
+    marked.current !== newestFetched.id &&
+    (seenPostId === null || isNewer(newestFetched.id, seenPostId));
+  const watchNewest = useInView(
+    () => {
+      if (!newestFetched || marked.current === newestFetched.id) return;
+      marked.current = newestFetched.id;
+      markSeen.mutate(newestFetched.id);
+    },
+    {enabled: shouldMarkSeen}
+  );
+
+  // Loading more as the end comes into view, or as focus nears it.
+  const loadMore = () => {
+    if (feed.hasNextPage && !feed.isFetchingNextPage && !feed.isFetchNextPageError) {
+      void feed.fetchNextPage({cancelRefetch: false});
+    }
+  };
+  const watchEnd = useInView(loadMore, {enabled: feed.hasNextPage, rootMargin: '600px'});
+
+  // After a deletion, focus goes to the post that took its place.
+  const [focusIndexAfterDelete, setFocusIndexAfterDelete] = useState<number | null>(null);
+  useEffect(() => {
+    if (focusIndexAfterDelete === null) return;
+    setFocusIndexAfterDelete(null);
+    const articles = feedRef.current?.querySelectorAll<HTMLElement>('article') ?? [];
+    const next = articles[Math.min(focusIndexAfterDelete, articles.length - 1)];
+    (next ?? feedRef.current)?.focus();
+  }, [focusIndexAfterDelete]);
+
+  function onKeyDown(event: KeyboardEvent<HTMLDivElement>) {
+    const articles = [...(feedRef.current?.querySelectorAll<HTMLElement>('article') ?? [])];
+    const current = articles.findIndex(article => article.contains(event.target as Node));
+    if (event.key === 'PageDown' || event.key === 'PageUp') {
+      if (current < 0) return;
+      event.preventDefault();
+      const next = articles[current + (event.key === 'PageDown' ? 1 : -1)];
+      next?.focus();
+      next?.scrollIntoView?.({block: 'nearest'});
+    } else if ((event.ctrlKey || event.metaKey) && (event.key === 'End' || event.key === 'Home')) {
+      event.preventDefault();
+      focusOutside(feedRef.current, event.key === 'End' ? 'after' : 'before');
+    }
+  }
+
+  if (feed.isPending) return <FeedSkeleton label={label} />;
+  if (feed.isError && !feed.data) {
+    return (
+      renderError?.(feed.error) ?? (
+        <IllustratedMessage styles={style({marginY: 32})}>
+          <Heading>Posts couldn’t be loaded</Heading>
+          <Content>{errorMessage(feed.error)}</Content>
+          <ButtonGroup>
+            <Button variant="secondary" onPress={() => void feed.refetch()}>
+              Try again
+            </Button>
+          </ButtonGroup>
+        </IllustratedMessage>
+      )
+    );
+  }
+  if (posts.length === 0) return <>{emptyState}</>;
+
+  const setSize = feed.hasNextPage ? -1 : posts.length;
+  return (
+    <div className={style({display: 'flex', flexDirection: 'column', gap: 16})}>
+      {firstPage && (
+        <NewPostsButton
+          source={source}
+          firstPage={firstPage}
+          updatedAt={feed.dataUpdatedAt}
+          isRefreshing={feed.isRefetching}
+          onPress={() => void showNewPosts()}
+        />
+      )}
+      <div
+        ref={feedRef}
+        role="feed"
+        aria-label={label}
+        aria-busy={feed.isFetchingNextPage || feed.isRefetching}
+        tabIndex={-1}
+        onKeyDown={onKeyDown}
+        onFocus={event => {
+          const index = posts.findIndex(post =>
+            (event.target as HTMLElement).closest(`[data-post-id="${post.id}"]`)
+          );
+          if (index >= posts.length - LOAD_AHEAD) loadMore();
+        }}
+        className={feedList}>
+        {posts.map((post, index) => (
+          <PostCard
+            key={post.id}
+            post={post}
+            showGroup={showGroup}
+            feedPosition={{posInSet: index + 1, setSize}}
+            articleRef={post.id === newestFetched?.id ? watchNewest : undefined}
+            before={index - pinned.length === dividerIndex ? <UnreadDivider /> : undefined}
+            onDeleted={() => setFocusIndexAfterDelete(index)}
+          />
+        ))}
+      </div>
+      <div ref={watchEnd} />
+      {feed.isFetchingNextPage && (
+        <div className={style({display: 'flex', justifyContent: 'center'})}>
+          <ProgressCircle isIndeterminate aria-label="Loading more posts" />
+        </div>
+      )}
+      {feed.isFetchNextPageError && (
+        <InlineAlert variant="negative">
+          <Heading>More posts couldn’t be loaded</Heading>
+          <Content>
+            {errorMessage(feed.error)}{' '}
+            <Button variant="secondary" onPress={() => void feed.fetchNextPage()}>
+              Try again
+            </Button>
+          </Content>
+        </InlineAlert>
+      )}
+      {!feed.hasNextPage && (
+        <p className={style({margin: 0, textAlign: 'center'})}>
+          <span className={metadata}>You’re all caught up.</span>
+        </p>
+      )}
+    </div>
+  );
+}
+
+/**
+ * Checks the feed's newest page in the background (every minute, and when the window regains
+ * focus) and, when it has posts the feed doesn't show, offers a button to show them. Mounted only
+ * once the feed has loaded, so the check starts from the feed's own first page instead of asking
+ * for it again.
+ */
+function NewPostsButton({
+  source,
+  firstPage,
+  updatedAt,
+  isRefreshing,
+  onPress
+}: {
+  source: FeedSource;
+  firstPage: FeedPageData;
+  updatedAt: number;
+  isRefreshing: boolean;
+  onPress: () => void;
+}) {
+  const latest = useQuery({
+    ...latestPostsQuery(source),
+    initialData: firstPage,
+    initialDataUpdatedAt: updatedAt
+  });
+  const hasNewPosts = hasUnseenPosts(firstPage.items, latest.data.items);
+  return (
+    <>
+      <div role="status" className={visuallyHidden}>
+        {hasNewPosts ? 'New posts are available.' : ''}
+      </div>
+      {hasNewPosts && (
+        <div className={newPostsBar}>
+          <Button variant="accent" isPending={isRefreshing} onPress={onPress}>
+            New posts
+          </Button>
+        </div>
+      )}
+    </>
+  );
+}
+
+/**
+ * Where the "New since you last looked" divider goes: above the first post at or below the
+ * marker, among `items` (newest first). Null when there's nothing new above it, or no marker.
+ */
+export function unreadDividerIndex(
+  items: readonly Post[],
+  seenPostId: string | null
+): number | null {
+  if (seenPostId === null) return null;
+  const index = items.findIndex(post => !isNewer(post.id, seenPostId));
+  if (index <= 0) return null;
+  // The reader's own new posts aren't news to them.
+  return items.slice(0, index).some(post => !wasAddedHere(post)) ? index : null;
+}
+
+function UnreadDivider() {
+  return (
+    <div className={unreadDivider}>
+      <span className={dividerLine} />
+      <span>New since you last looked</span>
+      <span className={dividerLine} />
+    </div>
+  );
+}
+
+/** Placeholder posts while the first page loads. Screen readers hear "Loading posts" instead. */
+function FeedSkeleton({label}: {label: string}) {
+  return (
+    <div className={feedList}>
+      <div role="status" className={visuallyHidden}>
+        {`Loading ${label.toLowerCase()}…`}
+      </div>
+      <div aria-hidden="true" className={feedList}>
+        <Skeleton isLoading>
+          {[0, 1, 2].map(index => (
+            <div key={index} className={skeletonCard}>
+              <Text>Author name · Group name</Text>
+              <Text>A few lines of a post that is on its way. A few lines of a post.</Text>
+              <Text>Another line of the post that is on its way.</Text>
+            </div>
+          ))}
+        </Skeleton>
+      </div>
+    </div>
+  );
+}
+
+/** Focuses the first focusable element after (or before) `container`, for Control+End/Home. */
+function focusOutside(container: HTMLElement | null, where: 'before' | 'after') {
+  if (!container) return;
+  const focusable = [
+    ...document.querySelectorAll<HTMLElement>(
+      'a[href], button:not([disabled]), input:not([disabled]), textarea, select, ' +
+        '[tabindex]:not([tabindex="-1"]), [contenteditable="true"]'
+    )
+  ].filter(element => !container.contains(element));
+  const target =
+    where === 'after'
+      ? focusable.find(
+          element =>
+            container.compareDocumentPosition(element) & Node.DOCUMENT_POSITION_FOLLOWING
+        )
+      : focusable.findLast(
+          element =>
+            container.compareDocumentPosition(element) & Node.DOCUMENT_POSITION_PRECEDING
+        );
+  target?.focus();
+}
