@@ -16,6 +16,7 @@ import type {
   UserSummary,
 } from '@beacon/core';
 import { isRecord, type ApiClient, type ApiResult } from './api';
+import { nullableText, parseEvery, parseList } from './parsing';
 
 /** The server's default page size for `GET /users`. */
 export const DIRECTORY_PAGE_SIZE = 25;
@@ -118,27 +119,6 @@ export function getUser(api: ApiClient, id: string, signal?: AbortSignal): Promi
 // Parsing. Optional fields a server leaves out read as null; text fields of the wrong type make the
 // answer malformed. People lists (directory, reports) drop malformed entries, so one bad record
 // doesn't hide the rest; the sessions list is all or nothing (see listSessions).
-
-/** Missing or null is null; text is text; anything else is malformed (undefined). */
-function nullableText(value: unknown): string | null | undefined {
-  if (value === null || value === undefined) return null;
-  return typeof value === 'string' ? value : undefined;
-}
-
-/** The entries that parse, or undefined when `value` isn't a list. */
-function parseList<T>(value: unknown, parseItem: (item: unknown) => T | undefined): T[] | undefined {
-  if (!Array.isArray(value)) return undefined;
-  return value.flatMap((item: unknown) => {
-    const parsed = parseItem(item);
-    return parsed === undefined ? [] : [parsed];
-  });
-}
-
-/** Every entry parsed, or undefined when `value` isn't a list or any entry fails. */
-function parseEvery<T>(value: unknown, parseItem: (item: unknown) => T | undefined): T[] | undefined {
-  const parsed = parseList(value, parseItem);
-  return parsed !== undefined && Array.isArray(value) && parsed.length === value.length ? parsed : undefined;
-}
 
 const ORG_ROLES: readonly string[] = ['owner', 'admin', 'member'] satisfies OrgRole[];
 
