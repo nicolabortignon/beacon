@@ -2522,6 +2522,43 @@
     "plainText": "<div>\nhi #there\n</div>"
   },
   {
+    "name": "a line after an HTML line that isn't a tag keeps its formatting",
+    "input": "<div>\n<**#urgent**",
+    "ast": [
+      {
+        "type": "paragraph",
+        "children": [
+          {
+            "type": "text",
+            "text": "<div>"
+          },
+          {
+            "type": "break"
+          },
+          {
+            "type": "text",
+            "text": "<"
+          },
+          {
+            "type": "strong",
+            "children": [
+              {
+                "type": "hashtag",
+                "tag": "urgent",
+                "text": "urgent"
+              }
+            ]
+          }
+        ]
+      }
+    ],
+    "mentions": [],
+    "hashtags": [
+      "urgent"
+    ],
+    "plainText": "<div>\n<#urgent"
+  },
+  {
     "name": "HTML comments and scripts are text",
     "input": "<!-- note -->\n<script>alert(1)</script>",
     "ast": [

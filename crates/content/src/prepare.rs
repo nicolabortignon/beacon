@@ -410,11 +410,13 @@ fn scan(source: &str, inserted: &[(usize, char)]) -> Scan {
             Event::Html(_) if in_html_block && neutralising => {
                 // Neutralise the block's first line, then each following line that also starts
                 // with `<`: once neutralised they're all paragraph text. Stop at any other line,
-                // which may start a fence or heading that changes what follows.
+                // which may start a fence or heading that changes what follows. A following line
+                // only needs a marker where its `<` could start a tag; elsewhere a marker would
+                // change how the delimiters after it pair.
                 let line = &source[range.clone()];
                 let indent = line.len() - line.trim_start_matches([' ', '\t']).len();
                 let rest = &line[indent..];
-                if rest.starts_with('<') && (first_line || !is_autolink(rest)) {
+                if first_line || (could_start_a_tag(rest) && !is_autolink(rest)) {
                     html.push(range.start + indent);
                 } else if !rest.starts_with('<') {
                     neutralising = false;
@@ -595,6 +597,14 @@ fn extend_run(runs: &mut [Run], range: Range<usize>) {
     {
         run.range.end = range.end;
     }
+}
+
+/// Whether `text` starts with `<` and a letter, `/`, `!` or `?`, as every HTML tag, comment,
+/// declaration and processing instruction does.
+fn could_start_a_tag(text: &str) -> bool {
+    text.strip_prefix('<')
+        .and_then(|rest| rest.chars().next())
+        .is_some_and(|c| c.is_ascii_alphabetic() || matches!(c, '/' | '!' | '?'))
 }
 
 /// Whether `text` starts with a CommonMark autolink, which stays a link inside a paragraph.
