@@ -19,5 +19,8 @@
     "typescript": "~6.0.3",
     "vitest": "~5.1.2",
     "whatwg-url-minimum": "~0.2.0"
+  },
+  "dependencies": {
+    "markdown-it": "~15.3.0"
   }
 }
