@@ -27,6 +27,8 @@ export interface GroupSummary {
   lastPostAt: string | null;
   /** The caller's role, or null when they aren't a member. */
   viewerRole: GroupRole | null;
+  /** Whether the caller may post in the group now; the same answer as `Group.viewer.canPost`. */
+  viewerCanPost: boolean;
 }
 
 /** What the caller may do in the group. The server decides; clients use it to show actions. */
