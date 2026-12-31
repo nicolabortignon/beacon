@@ -46,12 +46,17 @@ function getParser(): Parser {
 export function parseBeaconMarkdown(source: string): Block[] {
   if (typeof source !== 'string') return [];
   try {
-    const { md, encodeHref } = getParser();
-    return convertBlocks(md.parse(source, {}), md, encodeHref);
+    return parseWithoutFallback(source);
   } catch {
     const text = trimWhiteSpace(source);
     return text === '' ? [] : [{ type: 'paragraph', children: [{ type: 'text', text }] }];
   }
+}
+
+/** The parser without the safety net, so tests can see any exception. Not exported publicly. */
+export function parseWithoutFallback(source: string): Block[] {
+  const { md, encodeHref } = getParser();
+  return convertBlocks(md.parse(source, {}), md, encodeHref);
 }
 
 type BlockFrame =
