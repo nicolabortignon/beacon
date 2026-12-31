@@ -1,6 +1,6 @@
 import {type GroupRef, POST_LIMITS, type Post} from '@beacon/core';
 import {CodeNode} from '@lexical/code-core';
-import {AutoLinkNode, LinkNode} from '@lexical/link';
+import {$isAutoLinkNode, AutoLinkNode, LinkNode} from '@lexical/link';
 import {ListItemNode, ListNode} from '@lexical/list';
 import {AutoLinkPlugin} from '@lexical/react/LexicalAutoLinkPlugin';
 import {type InitialConfigType, LexicalComposer} from '@lexical/react/LexicalComposer';
@@ -472,6 +472,7 @@ function EditorFrame({
       <HorizontalRulePlugin />
       <MarkdownShortcutPlugin transformers={BEACON_TRANSFORMERS} />
       <TypeaheadPlugin />
+      <SafeLinksPlugin />
       <SubmitShortcutPlugin onSubmit={onSubmit} />
       <EditorRefPlugin editorRef={editorRef} />
       <OnChangePlugin
@@ -481,6 +482,24 @@ function EditorFrame({
       {autoFocus && <AutoFocus />}
     </LexicalComposer>
   );
+}
+
+/**
+ * Keeps only links Beacon renders (http, https and mailto), however they arrive: typed as
+ * Markdown, pasted, or in a post being edited. Any other link gives way to its text.
+ */
+function SafeLinksPlugin() {
+  const [editor] = useLexicalComposerContext();
+  useEffect(
+    () =>
+      editor.registerNodeTransform(LinkNode, link => {
+        if ($isAutoLinkNode(link) || isAllowedUrl(link.getURL())) return;
+        for (const child of link.getChildren()) link.insertBefore(child);
+        link.remove();
+      }),
+    [editor]
+  );
+  return null;
 }
 
 /** Control+Enter, or ⌘Enter on a Mac, submits, even while suggestions are open. */

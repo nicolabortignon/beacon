@@ -1,5 +1,5 @@
 import {IDEMPOTENCY_KEY_HEADER} from '@beacon/core';
-import {screen, waitFor, within} from '@testing-library/react';
+import {fireEvent, screen, waitFor, within} from '@testing-library/react';
 import {describe, expect, it, vi} from 'vitest';
 import {
   colleagues,
@@ -238,6 +238,41 @@ describe('PostComposer', () => {
       })
     );
   });
+  it('keeps only http, https and mailto links, whether typed or pasted', async () => {
+    // Lexical tells pastes and drops apart by their classes, which jsdom lacks.
+    vi.stubGlobal('ClipboardEvent', class ClipboardEvent extends Event {});
+    vi.stubGlobal('DragEvent', class DragEvent extends Event {});
+    const {api, user, editor} = renderComposer();
+    const box = await editor();
+
+    await user.click(box);
+    await user.keyboard('[[typed](javascript:alert) and ');
+    fireEvent.paste(box, {
+      clipboardData: {
+        types: ['text/html', 'text/plain'],
+        files: [],
+        getData: (type: string) =>
+          type === 'text/html'
+            ? '<a href="data:text/html,x">data</a>, <a href="/admin">relative</a>, ' +
+              '<a href="https://handbook.example/">handbook</a>'
+            : type === 'text/plain'
+              ? 'data, relative, handbook'
+              : ''
+      }
+    });
+
+    await waitFor(() => expect(box.textContent).toContain('handbook'));
+    expect([...box.querySelectorAll('a')].map(link => link.getAttribute('href'))).toEqual([
+      'https://handbook.example/'
+    ]);
+    await user.keyboard(sendShortcut);
+    await waitFor(() =>
+      expect(api.calls(CREATE)[0]?.body).toEqual({
+        body: 'typed and data, relative, [handbook](https://handbook.example/)'
+      })
+    );
+  });
+
   it('closes the link form with Escape, back on its button', async () => {
     const {user, editor} = renderComposer();
 
@@ -285,6 +320,24 @@ describe('PostEditor', () => {
     await waitFor(() => expect(onDone).toHaveBeenCalledOnce());
     expect(api.calls(EDIT)[0]?.body).toEqual({body: 'Launch day! Doors open at 9.'});
     expect(await screen.findByText('Post updated.')).toBeDefined();
+  });
+
+  it('drops links it can’t keep from the post it starts from', async () => {
+    renderComponent(
+      <PostEditor
+        post={postFixture(2, {
+          body: '[evil](javascript:alert) and [docs](https://docs.example/)',
+          viewer: {canEdit: true}
+        })}
+        onDone={() => {}}
+      />
+    );
+    const box = await screen.findByRole('textbox', {name: 'Edit post'});
+
+    expect(box.textContent).toBe('evil and docs');
+    expect([...box.querySelectorAll('a')].map(link => link.getAttribute('href'))).toEqual([
+      'https://docs.example/'
+    ]);
   });
 
   it('closes without saving when nothing changed, or on Cancel', async () => {
