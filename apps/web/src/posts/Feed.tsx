@@ -175,6 +175,8 @@ export function Feed({source, label, emptyState, showGroup = true, renderError}:
   }, [focusIndexAfterDelete]);
 
   function onKeyDown(event: KeyboardEvent<HTMLDivElement>) {
+    // Inside a text field, such as a post being edited, these keys move through the text.
+    if (isTextEntry(event.target)) return;
     const articles = [...(feedRef.current?.querySelectorAll<HTMLElement>('article') ?? [])];
     const current = articles.findIndex(article => article.contains(event.target as Node));
     if (event.key === 'PageDown' || event.key === 'PageUp') {
@@ -356,6 +358,15 @@ function FeedSkeleton({label}: {label: string}) {
         </Skeleton>
       </div>
     </div>
+  );
+}
+
+/** Whether `target` takes typing: an input, a text area or editable content. */
+function isTextEntry(target: EventTarget): boolean {
+  return (
+    target instanceof Element &&
+    target.closest('input, textarea, select, [contenteditable]:not([contenteditable="false"])') !==
+      null
   );
 }
 

@@ -1,6 +1,6 @@
 import type {FeedPage, Post} from '@beacon/core';
 import {focusManager} from '@tanstack/react-query';
-import {act, screen, waitFor, within} from '@testing-library/react';
+import {act, fireEvent, screen, waitFor, within} from '@testing-library/react';
 import {afterEach, describe, expect, it} from 'vitest';
 import {
   design,
@@ -109,6 +109,24 @@ describe('home feed', () => {
     await user.keyboard('{Control>}{Home}{/Control}');
     expect(document.activeElement).not.toBe(document.body);
     expect(articles.some(article => article.contains(document.activeElement))).toBe(false);
+  });
+
+  it('leaves those keys to a post being edited', async () => {
+    const {user} = renderHome({
+      'GET /api/v1/feed': () => feedPage(postsFixture(2, 2, {viewer: {canEdit: true}}))
+    });
+    const [first] = within(await homeFeed()).getAllByRole('article');
+
+    await user.click(within(first!).getByRole('button', {name: /Actions/}));
+    await user.click(await screen.findByRole('menuitem', {name: 'Edit'}));
+    const editor = await within(first!).findByRole('textbox', {name: 'Edit post'});
+    await waitFor(() => expect(document.activeElement).toBe(editor));
+
+    await user.keyboard('{PageDown}');
+    expect(document.activeElement).toBe(editor);
+    // user-event can't move a caret through editable content, so the key is sent directly.
+    fireEvent.keyDown(editor, {key: 'Home', ctrlKey: true});
+    expect(document.activeElement).toBe(editor);
   });
 
   it('marks where the reader last looked', async () => {
