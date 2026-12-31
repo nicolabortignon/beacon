@@ -157,6 +157,21 @@ if ctl backup; then pass; else fail "a dump with a few lines after the end marke
 assert_eq $((before + 1)) "$(dumps)" "...and is kept"
 rm -f "$FAKE/dump-trailer"
 
+section "beaconctl deploy: the previous version's image is kept deployable"
+new_stack
+image 0.0.1-1111111 "$R1"
+image 0.0.2-2222222 "$R2"
+image 0.0.3-3333333 "$R3" never-ready
+ctl deploy beacon-staging:0.0.1-1111111 && ctl deploy beacon-staging:0.0.2-2222222 || fail "set-up deploys"
+rm -f "$FAKE/tags/beacon-staging=0.0.2-2222222"
+assert_eq 1 "$(rc deploy beacon-staging:0.0.3-3333333)" "a failed deploy whose previous tag was removed exits 1"
+assert_eq "sha256:$R2" "$(running)" "...and starts the previous version from the running container's image"
+assert_eq "sha256:$R2" "$(tag_id 0.0.2-2222222)" "...whose tag is back"
+rm -f "$FAKE/tags/beacon-staging=0.0.2-2222222" "$FAKE/beacon"
+assert_eq 1 "$(rc deploy beacon-staging:0.0.3-3333333)" "without a container either, a failed deploy still exits 1"
+assert_eq "sha256:$R2" "$(running)" "...and starts the previous version from :current"
+assert_eq "sha256:$R2" "$(tag_id 0.0.2-2222222)" "...whose tag is back"
+
 # ---------------------------------------------------------------- summary
 
 echo

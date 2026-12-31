@@ -301,6 +301,25 @@ wait_healthy() {
   done
 }
 
+# keep_previous_image <tag>: a rollback starts the running version by its tag, so make sure the
+# tag still exists before that version is stopped. If someone removed it, it's put back from the
+# beacon container's image (what really runs), or else from :current.
+keep_previous_image() {
+  local tag="$1" cid id
+  [ -n "$tag" ] || return 0
+  docker_ image inspect "$IMAGE_REPO:$tag" > /dev/null 2>&1 && return 0
+  cid="$(compose ps --all --quiet beacon 2> /dev/null | head -n 1)"
+  id="$( [ -n "$cid" ] && docker_ inspect --format '{{.Image}}' "$cid" 2> /dev/null || true)"
+  if [ -n "$id" ] && docker_ tag "$id" "$IMAGE_REPO:$tag" > /dev/null 2>&1; then
+    log "$IMAGE_REPO:$tag was missing: tagged the beacon container's image again, so a rollback can start it"
+  elif docker_ image inspect "$IMAGE_REPO:current" > /dev/null 2>&1 &&
+    docker_ tag "$IMAGE_REPO:current" "$IMAGE_REPO:$tag" > /dev/null 2>&1; then
+    log "$IMAGE_REPO:$tag was missing: tagged $IMAGE_REPO:current again, so a rollback can start it"
+  else
+    log "Warning: $IMAGE_REPO:$tag is gone, so if this deploy fails nothing can be started again"
+  fi
+}
+
 already_running() {  # <tag> <revision>
   local cid
   [ "$(env_get BEACON_IMAGE_TAG)" = "$1" ] || return 1
@@ -353,6 +372,7 @@ deploy_tag() {
     return 0
   fi
 
+  keep_previous_image "$from_tag"
   if beacon_running; then
     old_running=1
     log "Stopping the running version"
