@@ -134,7 +134,7 @@ export const PostCard = memo(function PostCard({ post, showGroup, now, onPressMo
   return (
     <View style={{ backgroundColor: colors.backgroundLayer1, borderRadius: cornerRadius.large, borderCurve: 'continuous', padding: spacing[300], gap: spacing[200] }}>
       {showGroup || post.pinned ? (
-        <View style={{ flexDirection: 'row', alignItems: 'center', gap: spacing[200], marginTop: -spacing[100], marginBottom: -spacing[100] }}>
+        <View style={{ flexDirection: 'row', flexWrap: 'wrap', alignItems: 'center', columnGap: spacing[200], marginTop: -spacing[100], marginBottom: -spacing[100] }}>
           {showGroup ? (
             <Pressable
               accessibilityRole="link"
@@ -154,7 +154,7 @@ export const PostCard = memo(function PostCard({ post, showGroup, now, onPressMo
               })}
             >
               <Icon name="groups" color={colors.neutralSubduedContent} size={16} />
-              <Text variant="metaStrong" numberOfLines={1} style={{ flexShrink: 1, color: colors.neutralContent }}>
+              <Text variant="metaStrong" style={{ flexShrink: 1, color: colors.neutralContent }}>
                 {post.group.name}
               </Text>
             </Pressable>
@@ -189,9 +189,7 @@ export const PostCard = memo(function PostCard({ post, showGroup, now, onPressMo
         >
           <Avatar name={post.author.displayName} size={40} />
           <View style={{ flex: 1, gap: spacing[25] }}>
-            <Text variant="titleSm" numberOfLines={2}>
-              {post.author.displayName}
-            </Text>
+            <Text variant="titleSm">{post.author.displayName}</Text>
             {timeText !== '' ? <Text variant="meta">{timeText}</Text> : null}
           </View>
         </Pressable>

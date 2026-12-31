@@ -241,7 +241,7 @@ export default function ComposeScreen() {
                 })}
               >
                 <Icon name="groups" color={colors.neutralContent} size={20} />
-                <Text variant="ui" style={{ flex: 1, color: colors.neutralContent }} numberOfLines={1}>
+                <Text variant="ui" style={{ flex: 1, color: colors.neutralContent }}>
                   {target.kind === 'ready' ? `Post in ${target.group.name}` : 'Choose a group'}
                 </Text>
                 {myGroups === null ? (
