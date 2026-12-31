@@ -1,86 +1,87 @@
-import type {
-  AddMembersRequest,
-  AddMembersResponse,
-  ChangeRoleRequest,
-  CreateGroupRequest,
-  Group,
-  GroupMember,
-  GroupRef,
-  GroupRole,
-  GroupSummary,
-  GroupUpdate,
-  JoinGroupResponse,
-  JoinRequestList,
-  Page
-} from '@beacon/core';
+import type {components} from '@beacon/api';
+import type {Group, GroupMember, GroupRef, GroupRole, GroupSummary} from '@beacon/core';
 import {infiniteQueryOptions, type QueryClient, queryOptions} from '@tanstack/react-query';
-import {apiFetch} from './http';
+import {api, contractData} from './api';
+
+type Schemas = components['schemas'];
 
 /** Groups and members asked for at a time. */
 export const GROUPS_PAGE_SIZE = 25;
 
-const segment = (value: string) => encodeURIComponent(value);
-
 /**
- * Beacon's groups API (v0.0.3): groups, membership and join requests, typed from the shared
- * contract in @beacon/core.
+ * Beacon's groups API (v0.0.3): groups, membership and join requests. Every call is typed from the
+ * server's OpenAPI contract (@beacon/api): its path, method, parameters, body and answer. Writes
+ * carry the CSRF header (see lib/api.ts).
  */
 export const groupsApi = {
   /** Every group the caller is in (up to 500): the company group first, then by latest post. */
   mine: (signal?: AbortSignal) =>
-    apiFetch<Page<GroupSummary>>('/groups', {query: {scope: 'mine'}, signal}),
+    contractData(api.GET('/api/v1/groups', {params: {query: {scope: 'mine'}}, signal})),
   /** Open and closed groups the caller isn't in, by name. */
   discover: (
     {q, cursor, limit = GROUPS_PAGE_SIZE}: {q?: string; cursor?: string | null; limit?: number},
     signal?: AbortSignal
   ) =>
-    apiFetch<Page<GroupSummary>>('/groups', {
-      query: {scope: 'discover', q, cursor, limit},
-      signal
-    }),
-  create: (body: CreateGroupRequest) => apiFetch<Group>('/groups', {method: 'POST', body}),
-  get: (id: string, signal?: AbortSignal) => apiFetch<Group>(`/groups/${segment(id)}`, {signal}),
-  update: (id: string, body: GroupUpdate) =>
-    apiFetch<Group>(`/groups/${segment(id)}`, {method: 'PATCH', body}),
-  archive: (id: string) => apiFetch<Group>(`/groups/${segment(id)}/archive`, {method: 'POST'}),
+    contractData(
+      api.GET('/api/v1/groups', {
+        params: {
+          query: {scope: 'discover', q: q || undefined, cursor: cursor || undefined, limit}
+        },
+        signal
+      })
+    ),
+  create: (body: Schemas['CreateGroupRequest']) =>
+    contractData(api.POST('/api/v1/groups', {body})),
+  get: (id: string, signal?: AbortSignal) =>
+    contractData(api.GET('/api/v1/groups/{id}', {params: {path: {id}}, signal})),
+  update: (id: string, body: Schemas['GroupUpdate']) =>
+    contractData(api.PATCH('/api/v1/groups/{id}', {params: {path: {id}}, body})),
+  archive: (id: string) =>
+    contractData(api.POST('/api/v1/groups/{id}/archive', {params: {path: {id}}})),
   unarchive: (id: string) =>
-    apiFetch<Group>(`/groups/${segment(id)}/unarchive`, {method: 'POST'}),
+    contractData(api.POST('/api/v1/groups/{id}/unarchive', {params: {path: {id}}})),
 
   /** Joins an open group, or asks to join a closed one. */
-  join: (id: string) =>
-    apiFetch<JoinGroupResponse>(`/groups/${segment(id)}/join`, {method: 'POST'}),
+  join: (id: string) => contractData(api.POST('/api/v1/groups/{id}/join', {params: {path: {id}}})),
   cancelJoinRequest: (id: string) =>
-    apiFetch<void>(`/groups/${segment(id)}/join-request`, {method: 'DELETE'}),
+    contractData(api.DELETE('/api/v1/groups/{id}/join-request', {params: {path: {id}}})),
   joinRequests: (id: string, signal?: AbortSignal) =>
-    apiFetch<JoinRequestList>(`/groups/${segment(id)}/join-requests`, {signal}),
+    contractData(api.GET('/api/v1/groups/{id}/join-requests', {params: {path: {id}}, signal})),
   approveRequest: (id: string, requestId: string) =>
-    apiFetch<void>(`/groups/${segment(id)}/join-requests/${segment(requestId)}/approve`, {
-      method: 'POST'
-    }),
+    contractData(
+      api.POST('/api/v1/groups/{id}/join-requests/{requestId}/approve', {
+        params: {path: {id, requestId}}
+      })
+    ),
   declineRequest: (id: string, requestId: string) =>
-    apiFetch<void>(`/groups/${segment(id)}/join-requests/${segment(requestId)}/decline`, {
-      method: 'POST'
-    }),
+    contractData(
+      api.POST('/api/v1/groups/{id}/join-requests/{requestId}/decline', {
+        params: {path: {id, requestId}}
+      })
+    ),
 
   members: (
     id: string,
     {q, cursor, limit = GROUPS_PAGE_SIZE}: {q?: string; cursor?: string | null; limit?: number},
     signal?: AbortSignal
   ) =>
-    apiFetch<Page<GroupMember>>(`/groups/${segment(id)}/members`, {
-      query: {q, cursor, limit},
-      signal
-    }),
-  addMembers: (id: string, body: AddMembersRequest) =>
-    apiFetch<AddMembersResponse>(`/groups/${segment(id)}/members`, {method: 'POST', body}),
-  changeRole: (id: string, userId: string, body: ChangeRoleRequest) =>
-    apiFetch<GroupMember>(`/groups/${segment(id)}/members/${segment(userId)}`, {
-      method: 'PATCH',
-      body
-    }),
+    contractData(
+      api.GET('/api/v1/groups/{id}/members', {
+        params: {path: {id}, query: {q: q || undefined, cursor: cursor || undefined, limit}},
+        signal
+      })
+    ),
+  addMembers: (id: string, body: Schemas['AddMembersRequest']) =>
+    contractData(api.POST('/api/v1/groups/{id}/members', {params: {path: {id}}, body})),
+  changeRole: (id: string, userId: string, body: Schemas['ChangeRoleRequest']) =>
+    contractData(
+      api.PATCH('/api/v1/groups/{id}/members/{userId}', {params: {path: {id, userId}}, body})
+    ),
   /** Removes a member, or, with the caller's own ID, leaves the group. */
   removeMember: (id: string, userId: string) =>
-    apiFetch<void>(`/groups/${segment(id)}/members/${segment(userId)}`, {method: 'DELETE'})
+    contractData(
+      api.DELETE('/api/v1/groups/{id}/members/{userId}', {params: {path: {id, userId}}})
+    )
 };
 
 export const groupKeys = {

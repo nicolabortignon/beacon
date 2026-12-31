@@ -8,8 +8,9 @@ import {ApiProblemError, parseRetryAfter, UNSAFE_METHODS} from './http';
  */
 export const api = createApiClient({baseUrl: window.location.origin});
 
-// As apiFetch does: the session cookie goes with every request (same origin), and writes name the
-// client, which the server requires of cookie-authenticated POST, PUT, PATCH and DELETE.
+// Every request from the web app goes through here: the session cookie goes with it (same origin),
+// and writes name the client, which the server requires of cookie-authenticated POST, PUT, PATCH
+// and DELETE (its CSRF guard).
 api.use({
   onRequest({request}) {
     request.headers.set('Accept', 'application/json');
@@ -19,8 +20,8 @@ api.use({
 });
 
 /**
- * The data of an answer from `api`, or, for an error status, an `ApiProblemError` with the
- * problem the server sent: the same outcomes as apiFetch. Failures to reach the server reject as
+ * The data of an answer from `api` (`undefined` for 204 No Content), or, for an error status, an
+ * `ApiProblemError` with the problem the server sent. Failures to reach the server reject as
  * fetch's do.
  */
 export async function contractData<T>(

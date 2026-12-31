@@ -115,7 +115,7 @@ export function mockApi(options: MockApiOptions = {}) {
         body: await readBody(request)
       };
       requests.push(recorded);
-      // Like the server's CSRF guard, so a page test fails if anything bypasses apiFetch.
+      // Like the server's CSRF guard, so a page test fails if anything bypasses lib/api.ts.
       if (UNSAFE_METHODS.has(request.method) && request.headers.get(CLIENT_HEADER) !== 'web') {
         return problem(403, 'forbidden', {detail: `${CLIENT_HEADER}: web is required.`});
       }

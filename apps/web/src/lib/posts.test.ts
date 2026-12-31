@@ -1,6 +1,7 @@
-import type {Post} from '@beacon/core';
-import {describe, expect, it} from 'vitest';
+import {CLIENT_HEADER, IDEMPOTENCY_KEY_HEADER, type Post} from '@beacon/core';
+import {describe, expect, it, vi} from 'vitest';
 import {design, everyone, groupRefOf, postFixture, postsFixture} from '../test/fixtures';
+import {json, noContent} from '../test/mockApi';
 import {
   type FeedData,
   type FeedPageData,
@@ -10,11 +11,66 @@ import {
   hasUnseenPosts,
   newIdempotencyKey,
   postKeys,
+  postsApi,
   showNewPost,
   storePost,
   wasAddedHere
 } from './posts';
 import {createQueryClient} from './queryClient';
+
+/** Answers every request with `response`, and keeps the requests. */
+function answerWith(response: () => Response) {
+  const requests: Request[] = [];
+  vi.stubGlobal(
+    'fetch',
+    vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+      requests.push(input instanceof Request ? input : new Request(input, init));
+      return response();
+    })
+  );
+  return requests;
+}
+
+describe('postsApi', () => {
+  it('posts with the Idempotency-Key and the client header, to the group in the path', async () => {
+    const key = 'a'.repeat(32);
+    const requests = answerWith(() => json(postFixture(1), {status: 201}));
+
+    await postsApi.create('g/1', {body: 'Hi #team'}, key);
+
+    const [request] = requests;
+    expect(request?.method).toBe('POST');
+    expect(new URL(request?.url ?? '').pathname).toBe('/api/v1/groups/g%2F1/posts');
+    expect(request?.headers.get(IDEMPOTENCY_KEY_HEADER)).toBe(key);
+    expect(request?.headers.get(CLIENT_HEADER)).toBe('web');
+    expect(await request?.json()).toEqual({body: 'Hi #team'});
+  });
+
+  it('encodes a hashtag in the path, and leaves empty query values out', async () => {
+    const requests = answerWith(() => json({tag: 'café', items: [], nextCursor: null}));
+
+    await postsApi.hashtagPosts('café', {cursor: null});
+    await postsApi.feed({cursor: 'next'});
+    await postsApi.hashtags({q: ''});
+
+    const [tagged, feed, hashtags] = requests.map(request => new URL(request.url));
+    expect(tagged?.pathname).toBe('/api/v1/hashtags/caf%C3%A9/posts');
+    expect([...(tagged?.searchParams ?? [])]).toEqual([['limit', '20']]);
+    expect([...(feed?.searchParams ?? [])]).toEqual([
+      ['cursor', 'next'],
+      ['limit', '20']
+    ]);
+    expect(hashtags?.pathname).toBe('/api/v1/hashtags');
+    expect([...(hashtags?.searchParams ?? [])]).toEqual([]);
+  });
+
+  it('resolves with nothing for 204 No Content', async () => {
+    answerWith(() => noContent());
+
+    await expect(postsApi.remove('p1')).resolves.toBeUndefined();
+    await expect(postsApi.markSeen('p1')).resolves.toBeUndefined();
+  });
+});
 
 function feed(...pages: FeedPageData[]): FeedData {
   return {pages, pageParams: pages.map((_, index) => (index === 0 ? null : `cursor-${index}`))};

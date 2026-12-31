@@ -1,12 +1,5 @@
-import {
-  type FeedPage,
-  type GroupPostsPage,
-  type HashtagList,
-  type HashtagPostsPage,
-  IDEMPOTENCY_KEY_HEADER,
-  type Post,
-  type PostBodyRequest
-} from '@beacon/core';
+import type {components} from '@beacon/api';
+import {IDEMPOTENCY_KEY_HEADER, type Post} from '@beacon/core';
 import {
   type InfiniteData,
   infiniteQueryOptions,
@@ -14,7 +7,9 @@ import {
   type QueryKey,
   queryOptions
 } from '@tanstack/react-query';
-import {apiFetch} from './http';
+import {api, contractData} from './api';
+
+type Schemas = components['schemas'];
 
 /** Posts asked for at a time: the server's default page size. */
 export const FEED_PAGE_SIZE = 20;
@@ -22,56 +17,67 @@ export const FEED_PAGE_SIZE = 20;
 /** Background checks for new posts happen this often (realtime comes in 0.0.5). */
 export const FEED_POLL_MS = 60_000;
 
-const segment = (value: string) => encodeURIComponent(value);
-
-/** Beacon's posts, feeds and hashtags API (v0.0.3), typed from the shared contract. */
+/**
+ * Beacon's posts, feeds and hashtags API (v0.0.3). Every call is typed from the server's OpenAPI
+ * contract (@beacon/api): its path, method, parameters, body and answer. Writes carry the CSRF
+ * header (see lib/api.ts).
+ */
 export const postsApi = {
   groupPosts: (
     groupId: string,
     {cursor, limit = FEED_PAGE_SIZE}: {cursor?: string | null; limit?: number},
     signal?: AbortSignal
   ) =>
-    apiFetch<GroupPostsPage>(`/groups/${segment(groupId)}/posts`, {
-      query: {cursor, limit},
-      signal
-    }),
+    contractData(
+      api.GET('/api/v1/groups/{id}/posts', {
+        params: {path: {id: groupId}, query: {cursor: cursor || undefined, limit}},
+        signal
+      })
+    ),
   /**
    * Creates a post. Sending the same `idempotencyKey` again returns the original post instead of
    * a second one, so a retry after a lost response is safe.
    */
-  create: (groupId: string, body: PostBodyRequest, idempotencyKey: string) =>
-    apiFetch<Post>(`/groups/${segment(groupId)}/posts`, {
-      method: 'POST',
-      body,
-      headers: {[IDEMPOTENCY_KEY_HEADER]: idempotencyKey}
-    }),
-  get: (id: string, signal?: AbortSignal) => apiFetch<Post>(`/posts/${segment(id)}`, {signal}),
-  edit: (id: string, body: PostBodyRequest) =>
-    apiFetch<Post>(`/posts/${segment(id)}`, {method: 'PATCH', body}),
-  remove: (id: string) => apiFetch<void>(`/posts/${segment(id)}`, {method: 'DELETE'}),
-  pin: (id: string) => apiFetch<Post>(`/posts/${segment(id)}/pin`, {method: 'POST'}),
-  unpin: (id: string) => apiFetch<Post>(`/posts/${segment(id)}/pin`, {method: 'DELETE'}),
+  create: (groupId: string, body: Schemas['PostBodyRequest'], idempotencyKey: string) =>
+    contractData(
+      api.POST('/api/v1/groups/{id}/posts', {
+        params: {path: {id: groupId}, header: {[IDEMPOTENCY_KEY_HEADER]: idempotencyKey}},
+        body
+      })
+    ),
+  get: (id: string, signal?: AbortSignal) =>
+    contractData(api.GET('/api/v1/posts/{id}', {params: {path: {id}}, signal})),
+  edit: (id: string, body: Schemas['PostBodyRequest']) =>
+    contractData(api.PATCH('/api/v1/posts/{id}', {params: {path: {id}}, body})),
+  remove: (id: string) => contractData(api.DELETE('/api/v1/posts/{id}', {params: {path: {id}}})),
+  pin: (id: string) => contractData(api.POST('/api/v1/posts/{id}/pin', {params: {path: {id}}})),
+  unpin: (id: string) =>
+    contractData(api.DELETE('/api/v1/posts/{id}/pin', {params: {path: {id}}})),
 
   feed: (
     {cursor, limit = FEED_PAGE_SIZE}: {cursor?: string | null; limit?: number},
     signal?: AbortSignal
-  ) => apiFetch<FeedPage>('/feed', {query: {cursor, limit}, signal}),
+  ) =>
+    contractData(
+      api.GET('/api/v1/feed', {params: {query: {cursor: cursor || undefined, limit}}, signal})
+    ),
   /** Moves the caller's "seen" marker forward to `postId` (never back). */
-  markSeen: (postId: string) =>
-    apiFetch<void>('/feed/seen', {method: 'POST', body: {postId}}),
+  markSeen: (postId: string) => contractData(api.POST('/api/v1/feed/seen', {body: {postId}})),
 
   /** Hashtags starting with `q`, most used first. */
   hashtags: ({q, limit}: {q: string; limit?: number}, signal?: AbortSignal) =>
-    apiFetch<HashtagList>('/hashtags', {query: {q, limit}, signal}),
+    contractData(api.GET('/api/v1/hashtags', {params: {query: {q: q || undefined, limit}}, signal})),
   hashtagPosts: (
     tag: string,
     {cursor, limit = FEED_PAGE_SIZE}: {cursor?: string | null; limit?: number},
     signal?: AbortSignal
   ) =>
-    apiFetch<HashtagPostsPage>(`/hashtags/${segment(tag)}/posts`, {
-      query: {cursor, limit},
-      signal
-    })
+    contractData(
+      api.GET('/api/v1/hashtags/{tag}/posts', {
+        params: {path: {tag}, query: {cursor: cursor || undefined, limit}},
+        signal
+      })
+    )
 };
 
 /** Which feed: the home feed, a group's posts or a hashtag's. */
