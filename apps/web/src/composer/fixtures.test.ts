@@ -22,7 +22,13 @@ const HELD_LOOSELY: Readonly<Record<string, string>> = {
   'empty mention names are not mentions': 'Spaces at the end of a post are trimmed.',
   'a URL ending in asterisks leaves them out':
     'Formatting that runs on into a link is written on each side of it.',
-  'a non-breaking space alone is trimmed': 'A post of spaces alone is empty.'
+  'a non-breaking space alone is trimmed': 'A post of spaces alone is empty.',
+  // Too deep to send: what's past the limit is hidden from readers, and the editor flattens the
+  // quotes, so the rest reads the same.
+  'blocks nested 20 deep are dropped': 'A quote holds lines, not quotes.',
+  'lists and list items count towards the nesting limit': 'A quote holds lines, not quotes.',
+  'closing fences followed by a tab in a quote and a list item':
+    'A quote or list item holds lines, not code blocks.'
 };
 
 /** Opens a post's tree in the editor, as editing does, and writes it out again untouched. */
