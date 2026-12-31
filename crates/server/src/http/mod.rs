@@ -21,7 +21,7 @@ use utoipa_axum::routes;
 
 use crate::auth::{csrf, handlers as auth, session};
 use crate::groups::{self, members, requests};
-use crate::{AppState, invites, openapi, setup, users};
+use crate::{AppState, invites, openapi, posts, setup, users};
 
 /// Where the JSON API is mounted.
 pub(crate) const API_PREFIX: &str = "/api";
@@ -76,6 +76,9 @@ pub(crate) fn documented_api_routes() -> OpenApiRouter<AppState> {
         .routes(routes!(requests::decline))
         .routes(routes!(members::list, members::add))
         .routes(routes!(members::change_role, members::remove))
+        .routes(routes!(posts::create))
+        .routes(routes!(posts::get, posts::update, posts::delete))
+        .routes(routes!(posts::pin, posts::unpin))
 }
 
 async fn openapi_json() -> impl IntoResponse {

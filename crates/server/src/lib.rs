@@ -13,6 +13,7 @@ pub mod invites;
 pub mod openapi;
 mod page;
 pub mod policy;
+pub mod posts;
 mod server;
 pub mod setup;
 mod state;

@@ -27,6 +27,7 @@ use crate::http::{API_PREFIX, documented_api_routes};
         (name = "people", description = "Profiles and the people directory."),
         (name = "invites", description = "Inviting people by link."),
         (name = "groups", description = "Groups, their members and requests to join."),
+        (name = "posts", description = "Writing, editing, deleting and pinning posts."),
     ),
     modifiers(&SecuritySchemes),
 )]

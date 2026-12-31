@@ -278,6 +278,112 @@ async fn group_admins_change_settings_and_changes_are_audited(db: PgPool) {
 
 #[sqlx::test(migrator = "beacon_server::db::MIGRATOR")]
 #[cfg_attr(not(db_tests), ignore = "needs Postgres: set DATABASE_URL")]
+async fn groups_become_less_private_only_while_they_have_no_posts(db: PgPool) {
+    let app = TestApp::new(db);
+    let _owner = app.organisation().await;
+    let ada = app.person("Ada", "member").await;
+    let group = app.group(&ada, "Engines", "secret").await;
+    let privacy = |to: &str| ada.patch(&group_uri(&group, ""), json!({"privacy": to}));
+
+    let (status, widened) = answer(app.send(privacy("closed")).await).await;
+    assert_eq!(
+        (status, widened["privacy"].clone()),
+        (StatusCode::OK, json!("closed"))
+    );
+    let post = app.write(&ada, &group, "For members only").await;
+
+    assert_eq!(
+        code(app.send(privacy("open")).await).await,
+        (StatusCode::CONFLICT, json!("privacy_widening"))
+    );
+    let (status, narrowed) = answer(app.send(privacy("secret")).await).await;
+    assert_eq!(
+        (status, narrowed["privacy"].clone()),
+        (StatusCode::OK, json!("secret"))
+    );
+    assert_eq!(
+        code(app.send(privacy("closed")).await).await,
+        (StatusCode::CONFLICT, json!("privacy_widening"))
+    );
+    // Deleted posts are gone for everyone, so they don't hold the group back.
+    app.send(ada.delete(&format!("/api/v1/posts/{}", id_of(&post))))
+        .await;
+    assert_eq!(
+        code(app.send(privacy("open")).await).await.0,
+        StatusCode::OK
+    );
+}
+
+#[sqlx::test(migrator = "beacon_server::db::MIGRATOR")]
+#[cfg_attr(not(db_tests), ignore = "needs Postgres: set DATABASE_URL")]
+async fn archiving_freezes_posting_and_joining_until_unarchived(db: PgPool) {
+    let app = TestApp::new(db);
+    let _owner = app.organisation().await;
+    let ada = app.person("Ada", "member").await;
+    let grace = app.person("Grace", "member").await;
+    let alan = app.person("Alan", "member").await;
+    let group = app.group(&ada, "Engines", "open").await;
+    app.make_member(&group, &grace, "member").await;
+    let post = app.write(&grace, &group, "Before the archive").await;
+
+    assert_eq!(
+        code(app.send(grace.post(&group_uri(&group, "/archive"))).await).await,
+        (StatusCode::FORBIDDEN, json!("forbidden"))
+    );
+    let (status, archived) = answer(app.send(ada.post(&group_uri(&group, "/archive"))).await).await;
+    assert_eq!(status, StatusCode::OK);
+    assert!(archived["archivedAt"].is_string());
+    assert_eq!(archived["viewer"]["canPost"], false);
+    assert_eq!(archived["viewer"]["canArchive"], true, "they can unarchive");
+    let (status, again) = answer(app.send(ada.post(&group_uri(&group, "/archive"))).await).await;
+    assert_eq!(
+        (status, &again["archivedAt"]),
+        (StatusCode::OK, &archived["archivedAt"])
+    );
+
+    let archived_conflict = (StatusCode::CONFLICT, json!("group_archived"));
+    let posting = grace
+        .post(&group_uri(&group, "/posts"))
+        .json(json!({"body": "Hello?"}));
+    assert_eq!(code(app.send(posting).await).await, archived_conflict);
+    let editing = grace.patch(
+        &format!("/api/v1/posts/{}", id_of(&post)),
+        json!({"body": "Edited"}),
+    );
+    assert_eq!(code(app.send(editing).await).await, archived_conflict);
+    assert_eq!(
+        code(app.send(alan.post(&group_uri(&group, "/join"))).await).await,
+        archived_conflict
+    );
+    let (status, read) = answer(
+        app.send(alan.get(&format!("/api/v1/posts/{}", id_of(&post))))
+            .await,
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "archived groups can still be read");
+    assert_eq!(read["body"], "Before the archive");
+
+    let (status, unarchived) =
+        answer(app.send(ada.post(&group_uri(&group, "/unarchive"))).await).await;
+    assert_eq!(
+        (status, &unarchived["archivedAt"]),
+        (StatusCode::OK, &Value::Null)
+    );
+    assert_eq!(
+        app.send(alan.post(&group_uri(&group, "/join")))
+            .await
+            .status(),
+        StatusCode::OK
+    );
+    assert_eq!(app.audited("group.archived", id_of(&group)).await.len(), 1);
+    assert_eq!(
+        app.audited("group.unarchived", id_of(&group)).await.len(),
+        1
+    );
+}
+
+#[sqlx::test(migrator = "beacon_server::db::MIGRATOR")]
+#[cfg_attr(not(db_tests), ignore = "needs Postgres: set DATABASE_URL")]
 async fn org_owners_and_admins_archive_groups_they_can_see(db: PgPool) {
     let app = TestApp::new(db);
     let owner = app.organisation().await;
