@@ -38,6 +38,8 @@ const ADVERSARIAL: [string, string][] = [
   ['asterisks', fill('*')],
   ['underscores', fill('_')],
   ['tildes', fill('~')],
+  ['runs of three tildes', fill('x~~~ ')],
+  ['runs of two and three tildes', fill('~~x ~~~y ')],
   ['backticks', fill('`')],
   ['alternating emphasis', fill('*a')],
   ['mixed delimiters', fill('*_~`')],

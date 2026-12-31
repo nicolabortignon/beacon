@@ -4172,6 +4172,70 @@
     "plainText": "#old #new"
   },
   {
+    "name": "a run of three tildes closes strikethrough and keeps one tilde",
+    "input": "~~#tag~~~ x",
+    "ast": [
+      {
+        "type": "paragraph",
+        "children": [
+          {
+            "type": "del",
+            "children": [
+              {
+                "type": "hashtag",
+                "tag": "tag",
+                "text": "tag"
+              }
+            ]
+          },
+          {
+            "type": "text",
+            "text": "~ x"
+          }
+        ]
+      }
+    ],
+    "mentions": [],
+    "hashtags": [
+      "tag"
+    ],
+    "plainText": "#tag~ x"
+  },
+  {
+    "name": "a run of three tildes opens strikethrough and keeps one tilde",
+    "input": "x ~~~#tag~~ y",
+    "ast": [
+      {
+        "type": "paragraph",
+        "children": [
+          {
+            "type": "text",
+            "text": "x ~"
+          },
+          {
+            "type": "del",
+            "children": [
+              {
+                "type": "hashtag",
+                "tag": "tag",
+                "text": "tag"
+              }
+            ]
+          },
+          {
+            "type": "text",
+            "text": " y"
+          }
+        ]
+      }
+    ],
+    "mentions": [],
+    "hashtags": [
+      "tag"
+    ],
+    "plainText": "x ~#tag y"
+  },
+  {
     "name": "line breaks inside a link",
     "input": "[one\ntwo](https://example.com)",
     "ast": [

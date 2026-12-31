@@ -26,7 +26,7 @@ fn starts_with_ignore_case(text: &str, prefix: &str) -> bool {
 }
 
 /// Whether the character at `index` is backslash-escaped: an odd number of backslashes before it.
-fn is_escaped(text: &str, index: usize) -> bool {
+pub(crate) fn is_escaped(text: &str, index: usize) -> bool {
     text.as_bytes()[..index]
         .iter()
         .rev()

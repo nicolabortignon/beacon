@@ -144,17 +144,18 @@ The plan doesn't spell these out. The fixtures pin each one.
 
 ## How the Rust extractor follows markdown-it
 
-pulldown-cmark can't turn raw HTML off and doesn't linkify, so `beacon-content` rewrites a post before its final parse:
+pulldown-cmark can't turn raw HTML off, doesn't linkify and pairs tildes its own way, so `beacon-content` rewrites a post before its final parse:
 - **HTML.** Every `<` that pulldown-cmark reads as HTML gets a U+0001 marker after it, so it's text. The extractor drops every U+0001 afterwards.
 - **Bare URLs.** They're matched with a port of linkify-it's validator and markdown-it's two linkify rules. Every ASCII punctuation character inside a URL becomes `%`, so emphasis, code spans and brackets can't claim it, as with markdown-it, which takes a URL before those rules run. The extractor puts the URL as written back in its place.
-- **Rounds.** Both rewrites change how the rest of a post parses, so it's parsed again until a round finds nothing new, for at most 32 rounds. HTML goes first, then URLs in text, then URLs in image descriptions, where markdown-it's inline rule also looks.
+- **Tildes.** markdown-it only strikes through with `~~`. Single tildes are text: pulldown-cmark reads them as subscript, which the extractor shows as tildes again. A run of three inside a paragraph is a literal `~` and a `~~` for markdown-it, while pulldown-cmark only pairs runs of equal length. So when the run has whitespace on one side only, it gets a backslash before its first tilde. That doesn't happen when pulldown-cmark's laxer rules could then pair the `~~` with a partner markdown-it wouldn't take.
+- **Rounds.** These rewrites change how the rest of a post parses, so it's parsed again until a round finds nothing new, for at most 32 rounds. HTML goes first, then URLs in text, then URLs in image descriptions, where markdown-it's inline rule also looks, and runs of three tildes last.
 
 ## Known differences in the Rust extractor
 
 Both engines follow CommonMark, but pulldown-cmark and markdown-it differ on a few constructs that no fixture uses. Rust can disagree with TypeScript on these:
 - **Tildes.** Rust can differ on these tilde forms:
-  - runs of three or more tildes (`~~~a~~~`);
-  - tilde runs of different lengths (`~~a~~~`);
+  - runs of four or more tildes, and runs of three with no whitespace beside them (`a~~~b`);
+  - `~~` that pulldown-cmark's laxer rules let open or close where markdown-it's flanking rules don't (`a~~.`);
   - single tildes, which pulldown-cmark pairs as subscript. The extractor shows them as tildes again, but emphasis can't pair across them.
 - **Brackets around a bare URL that contains link syntax or an escaped bracket**, such as `[a https://x.test/[b](c) d](e)`. markdown-it decides which brackets are link text before it looks for URLs, so the two can disagree on which brackets form a link.
 - **Nesting** deeper than markdown-it's limit, described above.

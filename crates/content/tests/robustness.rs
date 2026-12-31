@@ -51,6 +51,8 @@ fn adversarial() -> Vec<(&'static str, String)> {
         ("asterisks", fill("*", SIZE)),
         ("underscores", fill("_", SIZE)),
         ("tildes", fill("~", SIZE)),
+        ("runs of three tildes", fill("x~~~ ", SIZE)),
+        ("runs of two and three tildes", fill("~~x ~~~y ", SIZE)),
         ("backticks", fill("`", SIZE)),
         ("alternating emphasis", fill("*a", SIZE)),
         ("mixed delimiters", fill("*_~`", SIZE)),

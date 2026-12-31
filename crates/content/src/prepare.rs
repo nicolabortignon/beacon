@@ -8,8 +8,11 @@
 //!   and links can claim its characters. Every ASCII punctuation character inside a URL becomes
 //!   `%`, which means nothing to CommonMark, so pulldown-cmark reads the URL as plain text. The
 //!   extractor puts the URL as written in its place.
+//! - **Runs of three tildes.** markdown-it reads `~~~` inside a paragraph as a literal `~` and a
+//!   `~~` that can open or close strikethrough; pulldown-cmark only pairs runs of equal length. A
+//!   backslash before the first tilde gives pulldown-cmark the same `~~`.
 //!
-//! Both rewrites change how the rest of the post parses: a neutralised HTML block becomes a
+//! The rewrites change how the rest of the post parses: a neutralised HTML block becomes a
 //! paragraph whose lines may hold tags or start new blocks, and a URL whose backtick or bracket no
 //! longer counts can uncover text holding more URLs or HTML. So the post is parsed again after
 //! each round, until a round finds nothing new. Rounds only add rewrites, so they end, and a bound
@@ -19,7 +22,8 @@ use std::ops::Range;
 
 use pulldown_cmark::{Event, Parser, Tag, TagEnd};
 
-use crate::linkify::{UrlRule, url_end, url_rule_at};
+use crate::chars::is_markdown_punctuation;
+use crate::linkify::{UrlRule, is_escaped, url_end, url_rule_at};
 
 /// Placed right after a `<` that pulldown-cmark would read as HTML. As a control character
 /// between `<` and a tag name it changes nothing else about the parse. The extractor drops every
@@ -53,13 +57,15 @@ pub(crate) fn normalise(source: &str) -> String {
 }
 
 pub(crate) fn prepare(original: &str) -> Prepared {
-    // Offsets in `original` of the `<` characters that get a marker, and the bare URLs found so
-    // far. Both stay sorted, and URLs never overlap.
+    // Offsets in `original` of the `<` characters that get a marker and of the tildes that get a
+    // backslash, and the bare URLs found so far. All stay sorted, and URLs never overlap.
     let mut html: Vec<usize> = Vec::new();
+    let mut tildes: Vec<usize> = Vec::new();
     let mut urls: Vec<Range<usize>> = Vec::new();
     for _ in 0..MAX_ROUNDS {
-        let source = rewrite(original, &html, &urls);
-        let scan = scan(&source, &html);
+        let inserted = insertions(&html, &tildes);
+        let source = rewrite(original, &inserted, &urls);
+        let scan = scan(&source, &inserted);
         let known = html.len();
         html.extend(scan.html);
         html.sort_unstable();
@@ -75,22 +81,51 @@ pub(crate) fn prepare(original: &str) -> Prepared {
         if found.is_empty() {
             found = find_urls(original, &scan.text, &urls, true);
         }
-        if found.is_empty() {
-            return finish(original, source, &html, urls);
+        if !found.is_empty() {
+            urls.extend(found);
+            urls.sort_unstable_by_key(|url| url.start);
+            // A tilde inside a URL is plain text, with no backslash.
+            tildes.retain(|&at| !inside(&urls, at));
+            continue;
         }
-        urls.extend(found);
-        urls.sort_unstable_by_key(|url| url.start);
+        // Last, runs of three tildes, which only change how strikethrough pairs.
+        let known = tildes.len();
+        tildes.extend(scan.tildes);
+        tildes.sort_unstable();
+        tildes.dedup();
+        if tildes.len() == known {
+            return finish(original, source, &inserted, urls);
+        }
     }
-    let source = rewrite(original, &html, &urls);
-    finish(original, source, &html, urls)
+    let inserted = insertions(&html, &tildes);
+    let source = rewrite(original, &inserted, &urls);
+    finish(original, source, &inserted, urls)
 }
 
-/// `original` with ASCII punctuation inside `urls` replaced by `%`, which keeps every offset, and
-/// a marker after each `<` at the offsets in `html`.
-fn rewrite(original: &str, html: &[usize], urls: &[Range<usize>]) -> String {
-    let mut output = String::with_capacity(original.len() + html.len());
-    let (mut next_html, mut next_url) = (0, 0);
+/// The characters to insert, sorted by the original offset each goes before: a marker after each
+/// `<` in `html`, and a backslash before each tilde in `tildes`.
+fn insertions(html: &[usize], tildes: &[usize]) -> Vec<(usize, char)> {
+    let mut inserted: Vec<(usize, char)> = html
+        .iter()
+        .map(|&at| (at + 1, MARKER))
+        .chain(tildes.iter().map(|&at| (at, '\\')))
+        .collect();
+    inserted.sort_unstable();
+    inserted
+}
+
+/// `original` with the `inserted` characters added, and ASCII punctuation inside `urls` replaced
+/// by `%`, which keeps every offset.
+fn rewrite(original: &str, inserted: &[(usize, char)], urls: &[Range<usize>]) -> String {
+    let mut output = String::with_capacity(original.len() + inserted.len());
+    let (mut next_insert, mut next_url) = (0, 0);
     for (offset, c) in original.char_indices() {
+        while let Some(&(at, character)) = inserted.get(next_insert)
+            && at <= offset
+        {
+            output.push(character);
+            next_insert += 1;
+        }
         while urls.get(next_url).is_some_and(|url| url.end <= offset) {
             next_url += 1;
         }
@@ -100,22 +135,28 @@ fn rewrite(original: &str, html: &[usize], urls: &[Range<usize>]) -> String {
         } else {
             c
         });
-        if html.get(next_html) == Some(&offset) {
-            output.push(MARKER);
-            next_html += 1;
-        }
+    }
+    for &(_, character) in inserted.get(next_insert..).unwrap_or_default() {
+        output.push(character);
     }
     output
 }
 
-/// Moves the URLs to their place in the rewritten source: each marker before a URL shifts it.
-fn finish(original: &str, source: String, html: &[usize], urls: Vec<Range<usize>>) -> Prepared {
-    let to_source = |offset: usize| offset + html.partition_point(|&at| at < offset);
+/// Moves the URLs to their place in the rewritten source: each character inserted before a URL
+/// shifts it.
+fn finish(
+    original: &str,
+    source: String,
+    inserted: &[(usize, char)],
+    urls: Vec<Range<usize>>,
+) -> Prepared {
+    let start = |offset: usize| offset + inserted.partition_point(|&(at, _)| at <= offset);
+    let end = |offset: usize| offset + inserted.partition_point(|&(at, _)| at < offset);
     let urls = urls
         .into_iter()
         .map(|url| {
             let text = original.get(url.clone()).unwrap_or_default().to_owned();
-            (to_source(url.start)..to_source(url.end), text)
+            (start(url.start)..end(url.end), text)
         })
         .collect();
     Prepared { source, urls }
@@ -219,6 +260,8 @@ struct Scan {
     html: Vec<usize>,
     /// Runs of text where a bare URL may start.
     text: Vec<Run>,
+    /// The first tilde of each run of three that needs a backslash (see [`three_tilde_runs`]).
+    tildes: Vec<usize>,
 }
 
 /// Text outside links and code. A run ends where markdown-it's text token would at the latest: at
@@ -232,23 +275,26 @@ struct Run {
     in_image: bool,
 }
 
-/// Parses the rewritten source. `marked` holds the original offsets of the `<` characters that
-/// already have a marker.
-fn scan(source: &str, marked: &[usize]) -> Scan {
-    // The marker after the `<` at original offset `at` sits at `at + 1`, moved right by the
-    // markers before it.
-    let markers: Vec<usize> = marked
+/// Parses the rewritten source, which has the `inserted` characters in it.
+fn scan(source: &str, inserted: &[(usize, char)]) -> Scan {
+    // Where the inserted characters sit in the source: each moves right by the ones before it.
+    let added: Vec<usize> = inserted
         .iter()
         .enumerate()
-        .map(|(index, &at)| at + 1 + index)
+        .map(|(index, &(at, _))| at + index)
         .collect();
-    let to_original = |offset: usize| offset - markers.partition_point(|&at| at < offset);
+    let to_original = |offset: usize| offset - added.partition_point(|&at| at < offset);
+    let is_added = |offset: usize| added.binary_search(&offset).is_ok();
     let mut html = Vec::new();
     let mut text: Vec<Run> = Vec::new();
+    let mut tildes = Vec::new();
+    let doubles = double_tilde_runs(source);
     // The links and images the parser is inside: `true` for an image.
     let mut containers: Vec<bool> = Vec::new();
     let mut in_code_block = false;
     let mut in_html_block = false;
+    // Where the paragraph, heading or tight list item whose text is being read starts.
+    let mut block = 0;
     // Within an HTML block: whether its lines are still being neutralised, and whether one has been.
     let mut neutralising = false;
     let mut first_line = false;
@@ -259,6 +305,7 @@ fn scan(source: &str, marked: &[usize]) -> Scan {
             Event::End(TagEnd::Link | TagEnd::Image) => {
                 containers.pop();
             }
+            Event::Start(Tag::Paragraph | Tag::Heading { .. } | Tag::Item) => block = range.start,
             Event::Start(Tag::CodeBlock(_)) => in_code_block = true,
             Event::End(TagEnd::CodeBlock) => in_code_block = false,
             Event::Start(Tag::HtmlBlock) => {
@@ -292,19 +339,27 @@ fn scan(source: &str, marked: &[usize]) -> Scan {
             Event::End(TagEnd::Subscript) => {
                 extend_run(&mut text, range.end.saturating_sub(1)..range.end);
             }
-            Event::Text(content)
-                if containers.last() != Some(&false) && !in_code_block && !in_html_block =>
-            {
+            Event::Text(content) if !in_code_block && !in_html_block => {
+                three_tilde_runs(source, block, &doubles, &range, &mut tildes);
+                if containers.last() == Some(&false) {
+                    continue;
+                }
                 let verbatim = source.get(range.clone()) == Some(&*content);
-                // A backslash written in the post ends markdown-it's text token.
-                let escaped = range.start > 0 && source.as_bytes()[range.start - 1] == b'\\';
+                // A backslash written in the post ends markdown-it's text token; one added here
+                // doesn't.
+                let backslash = range
+                    .start
+                    .checked_sub(1)
+                    .filter(|&at| source.as_bytes()[at] == b'\\');
+                let escaped = backslash.is_some_and(|at| !is_added(at));
+                let follows = |run: &Run| {
+                    run.range.end == range.start
+                        || backslash.is_some_and(|at| is_added(at) && run.range.end == at)
+                };
                 let in_image = containers.last() == Some(&true);
                 match text.last_mut() {
                     Some(run)
-                        if verbatim
-                            && !escaped
-                            && run.range.end == range.start
-                            && run.in_image == in_image =>
+                        if verbatim && !escaped && follows(run) && run.in_image == in_image =>
                     {
                         run.range.end = range.end;
                     }
@@ -324,7 +379,105 @@ fn scan(source: &str, marked: &[usize]) -> Scan {
             in_image: run.in_image,
         })
         .collect();
-    Scan { html, text }
+    let tildes = tildes.into_iter().map(to_original).collect();
+    Scan { html, text, tildes }
+}
+
+/// Adds the start of each run of exactly three tildes in a piece of text that has whitespace on one
+/// side only. markdown-it reads such a run as a literal `~` and a `~~` that only opens (whitespace
+/// before) or only closes (whitespace after). pulldown-cmark leaves a run of three alone, but once
+/// its first tilde is escaped it reads the `~~` much the same way. Runs with no whitespace beside
+/// them would need markdown-it's punctuation rules to place the literal tilde, so they're left as
+/// they are, like longer runs.
+///
+/// pulldown-cmark is more lenient about `~~`, though: it lets a run open before punctuation, and
+/// close right after a tilde. So a run is only escaped when that can't give its `~~` a partner
+/// markdown-it wouldn't: a closing run needs the nearest `~~` before it in its block (which starts
+/// at `block`; `doubles` holds every `~~`) to be one markdown-it can open with, and an opening run
+/// needs no `~~` before it.
+fn three_tilde_runs(
+    source: &str,
+    block: usize,
+    doubles: &[Range<usize>],
+    range: &Range<usize>,
+    runs: &mut Vec<usize>,
+) {
+    let bytes = source.as_bytes();
+    let mut at = range.start;
+    while at < range.end {
+        if bytes[at] != b'~' {
+            at += 1;
+            continue;
+        }
+        let start = at;
+        while bytes.get(at) == Some(&b'~') {
+            at += 1;
+        }
+        // A run that began before this text, or whose first tilde is escaped, is something else.
+        if at - start != 3 || (start > 0 && bytes[start - 1] == b'~') || is_escaped(source, start) {
+            continue;
+        }
+        let space_before = source[..start]
+            .chars()
+            .next_back()
+            .is_none_or(is_delimiter_space);
+        let space_after = source[at..].chars().next().is_none_or(is_delimiter_space);
+        if space_before == space_after {
+            continue;
+        }
+        let earlier = doubles[..doubles.partition_point(|run| run.end <= start)]
+            .last()
+            .filter(|run| run.start >= block);
+        let safe = if space_after {
+            earlier.is_none_or(|run| markdown_can_open(source, run))
+        } else {
+            earlier.is_none()
+        };
+        if safe {
+            runs.push(start);
+        }
+    }
+}
+
+/// Every run of exactly two unescaped tildes, in order.
+fn double_tilde_runs(source: &str) -> Vec<Range<usize>> {
+    let bytes = source.as_bytes();
+    let mut runs = Vec::new();
+    let mut at = 0;
+    while at < bytes.len() {
+        if bytes[at] != b'~' {
+            at += 1;
+            continue;
+        }
+        let start = at;
+        while bytes.get(at) == Some(&b'~') {
+            at += 1;
+        }
+        if at - start == 2 && !is_escaped(source, start) {
+            runs.push(start..at);
+        }
+    }
+    runs
+}
+
+/// Whether markdown-it lets the `~~` at `run` open strikethrough: CommonMark's left-flanking rule.
+fn markdown_can_open(source: &str, run: &Range<usize>) -> bool {
+    let before = source[..run.start].chars().next_back().unwrap_or(' ');
+    let Some(after) = source[run.end..].chars().next() else {
+        return false;
+    };
+    !is_delimiter_space(after)
+        && (!is_markdown_punctuation(after)
+            || is_delimiter_space(before)
+            || is_markdown_punctuation(before))
+}
+
+/// Whitespace as markdown-it's delimiter rules see it (its `isWhiteSpace`).
+fn is_delimiter_space(c: char) -> bool {
+    matches!(
+        c,
+        '\t'..='\r' | ' ' | '\u{a0}' | '\u{1680}' | '\u{2000}'..='\u{200a}' | '\u{202f}' | '\u{205f}' | '\u{3000}'
+    )
 }
 
 /// Adds `range` to the last run of text when it follows right after it.
@@ -381,9 +534,50 @@ mod tests {
         let text = "<b>x https://x.test/a_(b)";
         let url = text.find("https").unwrap_or_default()..text.len();
         assert_eq!(
-            rewrite(text, &[0], &[url]),
+            rewrite(text, &insertions(&[0], &[]), &[url]),
             "<\u{1}b>x https%%%x%test%a%%b%"
         );
+    }
+
+    #[test]
+    fn escapes_runs_of_three_tildes_with_whitespace_on_one_side() {
+        assert_eq!(prepare("~~#a~~~ x").source, "~~#a\\~~~ x");
+        assert_eq!(prepare("x ~~~#a~~ y").source, "x \\~~~#a~~ y");
+        // Whitespace on both sides or neither, longer runs, escaped runs, fences and code are
+        // left alone.
+        for text in [
+            "x ~~~ y",
+            "a~~~b",
+            "a ~~~~ b~",
+            "a \\~~~b",
+            "~~~\ncode ~~~x\n~~~",
+            "`~~~ a` x",
+        ] {
+            assert_eq!(prepare(text).source, text, "{text:?}");
+        }
+    }
+
+    #[test]
+    fn leaves_runs_alone_when_pulldown_cmark_could_pair_them_differently() {
+        // The nearest `~~` before a closing run can open for markdown-it: escape.
+        assert_eq!(prepare("~~a b~~~ c").source, "~~a b\\~~~ c");
+        // It can't (a letter before, punctuation after), though pulldown-cmark would let it.
+        assert_eq!(prepare("a~~. b~~~ c").source, "a~~. b~~~ c");
+        // An opening run with a `~~` before it could close it for pulldown-cmark.
+        assert_eq!(prepare("~~a ~~~b").source, "~~a ~~~b");
+        // A `~~` in an earlier paragraph doesn't count.
+        assert_eq!(prepare("a~~.\n\nb~~~ c").source, "a~~.\n\nb\\~~~ c");
+    }
+
+    #[test]
+    fn a_backslash_before_a_tilde_moves_the_urls_after_it() {
+        let prepared = prepare("~~a~~~ https://x.test/b");
+        assert_eq!(prepared.source, "~~a\\~~~ https%%%x%test%b");
+        let [(range, text)] = prepared.urls.as_slice() else {
+            panic!("one URL expected, got {:?}", prepared.urls);
+        };
+        assert_eq!(text, "https://x.test/b");
+        assert_eq!(&prepared.source[range.clone()], "https%%%x%test%b");
     }
 
     #[test]

@@ -27,6 +27,18 @@ pub(crate) fn is_token_boundary(c: char) -> bool {
     is_white_space(c) || HASHTAG_OPENERS.contains(&c)
 }
 
+static PUNCTUATION_OR_SYMBOL: LazyLock<Regex> =
+    LazyLock::new(|| Regex::new(r"^[\p{P}\p{S}]$").expect("valid character class"));
+
+/// Punctuation for CommonMark's delimiter rules: Unicode punctuation and symbols, as markdown-it's
+/// `isPunctChar` counts them.
+pub(crate) fn is_markdown_punctuation(c: char) -> bool {
+    if c.is_ascii() {
+        return c.is_ascii_punctuation();
+    }
+    matches_class(&PUNCTUATION_OR_SYMBOL, c)
+}
+
 static ZPCC: LazyLock<Regex> =
     LazyLock::new(|| Regex::new(r"^[\p{Z}\p{P}\p{Cc}]$").expect("valid character class"));
 static ZCC: LazyLock<Regex> =
@@ -102,6 +114,25 @@ mod tests {
         for c in (0u8..128).map(char::from) {
             assert_eq!(is_zpcc(c), matches_class(&ZPCC, c), "{c:?}");
             assert_eq!(is_zcc(c), matches_class(&ZCC, c), "{c:?}");
+        }
+    }
+
+    #[test]
+    fn markdown_punctuation_includes_symbols() {
+        for c in [
+            '!',
+            '~',
+            '$',
+            '+',
+            '\u{ab}',
+            '\u{2014}',
+            '\u{20ac}',
+            '\u{1f600}',
+        ] {
+            assert!(is_markdown_punctuation(c), "{c:?}");
+        }
+        for c in ['a', '1', ' ', '\u{e9}', '\u{5d0}', '\u{200f}'] {
+            assert!(!is_markdown_punctuation(c), "{c:?}");
         }
     }
 
