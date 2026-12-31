@@ -188,6 +188,62 @@ if ctl deploy beacon-staging:0.0.1-1111111; then pass; else fail "a deploy uses 
 assert_fails "...without creating it again" grep -q "volume create" "$FAKE/calls"
 assert_eq 0 "$(rc backup)" "backup works with the volume"
 
+section "NEEDS_ATTENTION: a failed restore stops deploys until a person resolves it"
+new_stack
+image 0.0.1-1111111 "$R1"
+image 0.0.2-2222222 "$R2"
+image 0.0.3-3333333 "$R3" never-ready
+ctl deploy beacon-staging:0.0.1-1111111 && ctl deploy beacon-staging:0.0.2-2222222 || fail "set-up deploys"
+touch "$FAKE/fail-restore"
+assert_eq 2 "$(rc deploy beacon-staging:0.0.3-3333333)" "a deploy whose rollback can't restore the database exits 2"
+rm -f "$FAKE/fail-restore"
+ATTENTION="$STACK/NEEDS_ATTENTION"
+assert_ok "it writes NEEDS_ATTENTION" test -f "$ATTENTION"
+assert_ok "...saying why" grep -q "couldn't be restored" "$ATTENTION"
+dump="$(ls -1 "$STACK/backups" | grep -- '-0.0.2-2222222\.sql\.gz$' | tail -n 1)"
+assert_ok "...and how to restore the dump" grep -qF "beaconctl restore backups/$dump --yes" "$ATTENTION"
+assert_ok "beacon's container is removed, so restart: always can't revive it on the empty database" test ! -e "$FAKE/beacon"
+assert_eq 0.0.2-2222222 "$(env_of BEACON_IMAGE_TAG)" ".env names the version that matches the dump"
+assert_ok "deploy.log records it" logged "DATABASE RESTORE FAILED"
+calls_before="$(wc -l < "$FAKE/calls")"
+assert_eq 3 "$(rc deploy beacon-staging:0.0.2-2222222)" "deploy refuses with exit 3 while NEEDS_ATTENTION exists"
+assert_ok "...and says how to clear it" grep -q "beaconctl resolve" "$OUT"
+assert_eq 3 "$(rc rollback)" "rollback refuses too"
+assert_fails "...touching nothing" grep -q "compose.*up" <<< "$(tail -n +"$((calls_before + 1))" "$FAKE/calls")"
+assert_ok "status shows it" sh -c "cd '$STACK' && PATH='$FAKEBIN:$PATH' DOCKER='$FAKEBIN/docker' ./beaconctl status 2>&1 | grep -q 'NEEDS ATTENTION'"
+assert_eq 0 "$(rc backup)" "backup still works"
+if ctl restore "backups/$dump" --yes; then pass; else fail "restore still works, to repair the database"; show_output; fi
+assert_eq "data+$R1+$R2" "$(db)" "...and brings the data back"
+assert_eq "sha256:$R2" "$(running)" "...and starts the matching version"
+assert_ok "...but leaves NEEDS_ATTENTION for a person to clear" test -f "$ATTENTION"
+assert_eq 0 "$(rc resolve)" "resolve clears it"
+assert_ok "...removing the file" test ! -e "$ATTENTION"
+assert_ok "...and recording that" logged "NEEDS_ATTENTION cleared"
+assert_eq 0 "$(rc resolve)" "resolve with nothing to clear is fine"
+image 0.0.4-4444444 "$(rev 4444444)"
+assert_eq 0 "$(rc deploy beacon-staging:0.0.4-4444444)" "deploys work again"
+
+section "NEEDS_ATTENTION: the other paths that need a person"
+echo down > "$FAKE/behaviour-$(rev 4444444)"
+image 0.0.5-5555555 "$(rev 5555555)" never-ready
+assert_eq 2 "$(rc deploy beacon-staging:0.0.5-5555555)" "a deploy whose previous version fails too exits 2"
+assert_ok "...with NEEDS_ATTENTION" grep -q "isn't healthy either" "$ATTENTION"
+assert_eq "data+$R1+$R2+$(rev 4444444)" "$(db)" "...after restoring the database"
+assert_eq "sha256:$(rev 4444444)" "$(running)" "...and the previous version is left running, to recover by itself"
+rm -f "$ATTENTION" "$FAKE/behaviour-$(rev 4444444)"
+dump="$(ls -1 "$STACK/backups" | grep -v pre-restore | tail -n 1)"
+touch "$FAKE/fail-restore"
+assert_eq 2 "$(rc restore "backups/$dump" --yes)" "a restore that fails exits 2"
+rm -f "$FAKE/fail-restore"
+assert_ok "...with NEEDS_ATTENTION naming the safety dump" grep -q "pre-restore" "$ATTENTION"
+assert_ok "...and beacon's container removed" test ! -e "$FAKE/beacon"
+rm -f "$ATTENTION"
+new_stack
+image 0.0.3-3333333 "$R3" never-ready
+assert_eq 1 "$(rc deploy beacon-staging:0.0.3-3333333)" "a failed first deploy exits 1 (nothing to roll back to)"
+assert_ok "...removing the broken version's container" test ! -e "$FAKE/beacon"
+assert_ok "...without NEEDS_ATTENTION" test ! -e "$STACK/NEEDS_ATTENTION"
+
 # ---------------------------------------------------------------- summary
 
 echo

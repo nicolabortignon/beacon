@@ -22,6 +22,7 @@ Only `/volume1/docker/beacon-staging` belongs to Beacon. Leave `/volume1/docker/
 | `logs/` | Output of each push deploy (`deploy-<UTC time>.log`) |
 | `deploy.log` | Deploy history, one line per deploy, rollback or restore |
 | `deploy.lock` | Makes sure only one deploy runs at a time |
+| `NEEDS_ATTENTION` | Only when something needs a person: what happened and what to do. Deploys wait until `beaconctl resolve` (see [When Beacon needs a person](#when-beacon-needs-a-person)). |
 | `fonts/` | The Switzer web fonts (local-only, not in git), copied by the push deploy for NAS builds |
 | `src/` | The updater's checkout of `main` |
 | `updater/` | The updater's build files, deploy key, `known_hosts`, state (`last-main`, `failed`) and build logs |
@@ -46,6 +47,8 @@ If step 5 fails, Beacon rolls back automatically:
 - restore the dump into a fresh database (drop it, recreate it, load the dump), which also removes whatever the new version's migrations created;
 - start the previous version and check it the same way;
 - exit with status 1 and say so.
+
+If the database can't be restored, or the previous version isn't healthy either, `beaconctl` exits with status 2 and writes `NEEDS_ATTENTION`: see [When Beacon needs a person](#when-beacon-needs-a-person).
 
 The old version was stopped before the dump, so nothing was written between dump and restore, and **the rollback loses no data**. On success, the images are retagged `current` and `previous`, and old images are pruned (the newest 5 version tags are kept, plus the running and previous ones).
 
@@ -99,6 +102,7 @@ beaconctl() { (. ~/.config/beacon/nas.env && ssh -i "$NAS_KEY" -o LogLevel=ERROR
 | `beaconctl backup` | Dump the database into `backups/` now |
 | `beaconctl restore <file> --yes` | Replace the database with a dump (see [Restoring a backup](#restoring-a-backup)) |
 | `beaconctl deploy beacon-staging:<tag>` | Deploy an image that's already on the NAS |
+| `beaconctl resolve` | Clear `NEEDS_ATTENTION` once you've fixed what it describes, so deploys run again |
 | `beaconctl compose <args>` | Docker Compose for this stack, e.g. `compose ps` or `compose --profile updater restart updater` |
 
 `rollback` doesn't touch the database. If the newer version changed it in a way the older one can't handle, the rollback fails safely and the newer version starts again. To return to the data as it was before an upgrade, restore that upgrade's dump: it's named after the version that was running when it was taken.
@@ -112,6 +116,23 @@ beaconctl() { (. ~/.config/beacon/nas.env && ssh -i "$NAS_KEY" -o LogLevel=ERROR
 - Each build's log goes to `updater/build-<sha7>.log` (the newest 5 are kept).
 - The updater only builds and deploys images. Changes to `compose.yaml`, `beaconctl` or the updater itself arrive with the next `scripts/deploy-nas.sh`; until then the updater logs a note that they differ.
 - To pause it: `beaconctl compose --profile updater stop updater` (it comes back after a NAS reboot). To turn it off until you start it again: `beaconctl compose --profile updater rm --stop --force updater`.
+
+### When Beacon needs a person
+
+Some failures can't be fixed by an automatic rollback. `beaconctl` then exits with status 2 and writes `NEEDS_ATTENTION` in the stack directory, with what happened and what to do:
+
+| What happened | State it leaves | What to do |
+|---|---|---|
+| A deploy failed and its dump couldn't be restored | Beacon's container is removed, not just stopped, so a reboot (`restart: always`) can't start it on an empty database. `.env` names the version that matches the dump. | Fix the cause (`beaconctl logs postgres`), then `beaconctl restore <the dump it names> --yes` |
+| A deploy failed, the dump was restored, but the previous version isn't healthy either | The previous version is left running, in case it recovers by itself | `beaconctl status`, `beaconctl logs beacon` |
+| `beaconctl restore` couldn't load the dump | Beacon's container is removed | `beaconctl restore <the safety dump it names> --yes` |
+| `beaconctl restore` loaded the dump, but the running version isn't healthy with it | The version is left running | Deploy the version the dump came from, or restore the safety dump |
+
+While `NEEDS_ATTENTION` exists, `beaconctl deploy` and `beaconctl rollback` refuse to run (status 3), so nothing deploys on top of a broken database. `backup`, `restore`, `status` and `logs` still work. `beaconctl status` shows the file's content at the top. Once Beacon is fine again, clear it:
+
+```sh
+beaconctl resolve
+```
 
 ## Restoring a backup
 
@@ -170,6 +191,7 @@ Record real numbers here after the first full build of the server. The research 
 ## Troubleshooting
 
 - **A deploy failed.** Its output says which step failed. The push deploy's full output is in `logs/deploy-<time>.log`, the history in `deploy.log`, and the failed version's last log lines are printed before the rollback. `beaconctl status` shows what's running now.
+- **A deploy is refused with status 3.** `NEEDS_ATTENTION` exists: `beaconctl status` shows why. See [When Beacon needs a person](#when-beacon-needs-a-person).
 - **"Another deploy is running".** `beaconctl` waits up to 15 minutes for the lock, then exits with status 75. The updater retries on its next poll.
 - **Beacon isn't answering after a NAS reboot.** All containers use `restart: always`. Check with `beaconctl status`, then `beaconctl compose up -d`.
 - **The updater does nothing.** `beaconctl logs updater` says why: no deploy key yet, `REPO_SSH_URL` unset, a failed commit waiting for a new one, or a build waiting for memory.
