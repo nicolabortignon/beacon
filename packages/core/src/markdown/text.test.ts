@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { isWhiteSpace, normaliseBlockTabs, trimWhiteSpace } from './text';
+import { isBlankAfterMarkers, isWhiteSpace, normaliseBlockTabs, trimWhiteSpace } from './text';
 
 // Unicode's White_Space property, which Rust's char::is_whitespace follows.
 const WHITE_SPACE = [
@@ -66,6 +66,23 @@ const BLOCK_TABS: [string, string][] = [
   ["\t\tx\n\t1.\tx", "\t\tx\n\t1.\tx"],
   ["x\t>", "x\t>"],
 ];
+
+describe('isBlankAfterMarkers', () => {
+  it.each([
+    ['', true],
+    ['>', true],
+    ['> > ', true],
+    ['\t>', true],
+    ['- ', true],
+    ['1.', true],
+    ['>> - 1. ', true],
+    ['>x', false],
+    ['-x', false],
+    ['  [r]: /u', false],
+  ])('%j holds only markers: %s', (line, expected) => {
+    expect(isBlankAfterMarkers(line)).toBe(expected);
+  });
+});
 
 describe('normaliseBlockTabs', () => {
   it.each(BLOCK_TABS)('expands only the tabs before or after a > in the block prefix of %j', (input, expected) => {

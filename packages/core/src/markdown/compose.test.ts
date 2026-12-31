@@ -67,6 +67,7 @@ describe('serializeMention', () => {
       hashtags: [],
       plainText: `@${expected}`,
       tooDeep: false,
+      ambiguousIndentLine: null,
     });
   };
 

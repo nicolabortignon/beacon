@@ -150,7 +150,7 @@ pub fn normalise_block_tabs(source: &str) -> String {
 
 /// The length of a list marker at the start of `line` (`-`, `*`, `+`, or 1–9 digits and `.` or `)`)
 /// followed by a space, a tab or the end of the line, or 0.
-fn list_marker_length(line: &[u8]) -> usize {
+pub(crate) fn list_marker_length(line: &[u8]) -> usize {
     let length = match line.first() {
         Some(b'-' | b'*' | b'+') => 1,
         _ => {

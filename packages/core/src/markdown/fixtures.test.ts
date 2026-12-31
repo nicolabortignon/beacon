@@ -14,6 +14,8 @@ interface Fixture {
   plainText: string;
   /** Present, and true, only for posts whose blocks nest too deep. */
   tooDeep?: boolean;
+  /** Present only for posts with an ambiguous indent: the 1-based line. */
+  ambiguousIndentLine?: number;
 }
 
 const cases = fixtures as unknown as Fixture[];
@@ -35,12 +37,13 @@ describe('Beacon Markdown conformance fixtures', () => {
       expect(parseBeaconMarkdown(fixture.input)).toStrictEqual(fixture.ast);
     });
 
-    it('extracts the expected mentions, hashtags, plain text and depth flag', () => {
+    it('extracts the expected mentions, hashtags, plain text and flags', () => {
       expect(extractBeaconMarkdown(fixture.input)).toStrictEqual({
         mentions: fixture.mentions,
         hashtags: fixture.hashtags,
         plainText: fixture.plainText,
         tooDeep: fixture.tooDeep ?? false,
+        ambiguousIndentLine: fixture.ambiguousIndentLine ?? null,
       });
     });
   });

@@ -80,6 +80,22 @@ function listMarkerLength(text: string, index: number, end: number): number {
   return next >= end || text.charCodeAt(next) === 0x20 || text.charCodeAt(next) === 0x09 ? length : 0;
 }
 
+/** Whether `line` holds nothing but spaces, tabs, `>` and list markers. */
+export function isBlankAfterMarkers(line: string): boolean {
+  let index = 0;
+  while (index < line.length) {
+    const unit = line.charCodeAt(index);
+    if (unit === 0x20 || unit === 0x09 || unit === 0x3e) {
+      index++;
+      continue;
+    }
+    const marker = listMarkerLength(line, index, line.length);
+    if (marker === 0) return false;
+    index += marker;
+  }
+  return true;
+}
+
 function isAsciiDigit(unit: number): boolean {
   return unit >= 0x30 && unit <= 0x39;
 }

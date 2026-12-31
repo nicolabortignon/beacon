@@ -2691,6 +2691,345 @@
     "plainText": "<b> https://x.test/a_b_ #t\nsee https://y.test/(c) #u"
   },
   {
+    "name": "an indented list marker after a paragraph in nested quotes, before a link definition",
+    "input": ">> Hello\n    - there\n[r]: https://a.test \"@[V](user:0190a1b2-c3d4-7e5f-8a9b-0c1d2e3f4a5b) #spam\"",
+    "ast": [
+      {
+        "type": "quote",
+        "children": [
+          {
+            "type": "quote",
+            "children": [
+              {
+                "type": "paragraph",
+                "children": [
+                  {
+                    "type": "text",
+                    "text": "Hello"
+                  }
+                ]
+              }
+            ]
+          }
+        ]
+      },
+      {
+        "type": "code",
+        "lang": null,
+        "text": "- there"
+      }
+    ],
+    "mentions": [],
+    "hashtags": [],
+    "plainText": "Hello\n- there",
+    "ambiguousIndentLine": 2
+  },
+  {
+    "name": "an indented list marker after a paragraph in nested quotes, before lists that nest too deep",
+    "input": ">> Hello\n    - there\n>> 3. 3. 3. 3. 3. 3. 3. 3. 3. 3. y\nHi @[V](user:0190a1b2-c3d4-7e5f-8a9b-0c1d2e3f4a5b) #spam",
+    "ast": [
+      {
+        "type": "quote",
+        "children": [
+          {
+            "type": "quote",
+            "children": [
+              {
+                "type": "paragraph",
+                "children": [
+                  {
+                    "type": "text",
+                    "text": "Hello"
+                  }
+                ]
+              }
+            ]
+          }
+        ]
+      },
+      {
+        "type": "code",
+        "lang": null,
+        "text": "- there"
+      },
+      {
+        "type": "quote",
+        "children": [
+          {
+            "type": "quote",
+            "children": [
+              {
+                "type": "list",
+                "ordered": true,
+                "start": 3,
+                "items": [
+                  [
+                    {
+                      "type": "list",
+                      "ordered": true,
+                      "start": 3,
+                      "items": [
+                        [
+                          {
+                            "type": "list",
+                            "ordered": true,
+                            "start": 3,
+                            "items": [
+                              [
+                                {
+                                  "type": "list",
+                                  "ordered": true,
+                                  "start": 3,
+                                  "items": [
+                                    [
+                                      {
+                                        "type": "list",
+                                        "ordered": true,
+                                        "start": 3,
+                                        "items": [
+                                          [
+                                            {
+                                              "type": "list",
+                                              "ordered": true,
+                                              "start": 3,
+                                              "items": [
+                                                [
+                                                  {
+                                                    "type": "list",
+                                                    "ordered": true,
+                                                    "start": 3,
+                                                    "items": [
+                                                      [
+                                                        {
+                                                          "type": "list",
+                                                          "ordered": true,
+                                                          "start": 3,
+                                                          "items": [
+                                                            [
+                                                              {
+                                                                "type": "list",
+                                                                "ordered": true,
+                                                                "start": 3,
+                                                                "items": [
+                                                                  []
+                                                                ]
+                                                              }
+                                                            ]
+                                                          ]
+                                                        }
+                                                      ]
+                                                    ]
+                                                  }
+                                                ]
+                                              ]
+                                            }
+                                          ]
+                                        ]
+                                      }
+                                    ]
+                                  ]
+                                }
+                              ]
+                            ]
+                          }
+                        ]
+                      ]
+                    }
+                  ]
+                ]
+              }
+            ]
+          }
+        ]
+      }
+    ],
+    "mentions": [],
+    "hashtags": [],
+    "plainText": "Hello\n- there",
+    "tooDeep": true,
+    "ambiguousIndentLine": 2
+  },
+  {
+    "name": "an indented ordered list marker after a paragraph in nested quotes, before a link definition",
+    "input": ">>x\n    2) #m\n[r]: https://a.test \"#spam\"",
+    "ast": [
+      {
+        "type": "quote",
+        "children": [
+          {
+            "type": "quote",
+            "children": [
+              {
+                "type": "paragraph",
+                "children": [
+                  {
+                    "type": "text",
+                    "text": "x"
+                  }
+                ]
+              }
+            ]
+          }
+        ]
+      },
+      {
+        "type": "code",
+        "lang": null,
+        "text": "2) #m"
+      }
+    ],
+    "mentions": [],
+    "hashtags": [],
+    "plainText": "x\n2) #m",
+    "ambiguousIndentLine": 2
+  },
+  {
+    "name": "an indented quote marker after a paragraph in a list item, before a link definition",
+    "input": "  1. x\n    > #m\n[r]: https://a.test \"#spam\"",
+    "ast": [
+      {
+        "type": "list",
+        "ordered": true,
+        "start": 1,
+        "items": [
+          [
+            {
+              "type": "paragraph",
+              "children": [
+                {
+                  "type": "text",
+                  "text": "x"
+                }
+              ]
+            }
+          ]
+        ]
+      },
+      {
+        "type": "code",
+        "lang": null,
+        "text": "> #m"
+      }
+    ],
+    "mentions": [],
+    "hashtags": [],
+    "plainText": "x\n> #m",
+    "ambiguousIndentLine": 2
+  },
+  {
+    "name": "an indented heading after a paragraph in nested quotes",
+    "input": ">> a\n    # b",
+    "ast": [
+      {
+        "type": "quote",
+        "children": [
+          {
+            "type": "quote",
+            "children": [
+              {
+                "type": "paragraph",
+                "children": [
+                  {
+                    "type": "text",
+                    "text": "a"
+                  }
+                ]
+              }
+            ]
+          }
+        ]
+      },
+      {
+        "type": "code",
+        "lang": null,
+        "text": "# b"
+      }
+    ],
+    "mentions": [],
+    "hashtags": [],
+    "plainText": "a\n# b",
+    "ambiguousIndentLine": 2
+  },
+  {
+    "name": "a list nested four columns in is not an ambiguous indent",
+    "input": "- a\n    - b",
+    "ast": [
+      {
+        "type": "list",
+        "ordered": false,
+        "start": null,
+        "items": [
+          [
+            {
+              "type": "paragraph",
+              "children": [
+                {
+                  "type": "text",
+                  "text": "a"
+                }
+              ]
+            },
+            {
+              "type": "list",
+              "ordered": false,
+              "start": null,
+              "items": [
+                [
+                  {
+                    "type": "paragraph",
+                    "children": [
+                      {
+                        "type": "text",
+                        "text": "b"
+                      }
+                    ]
+                  }
+                ]
+              ]
+            }
+          ]
+        ]
+      }
+    ],
+    "mentions": [],
+    "hashtags": [],
+    "plainText": "a\nb"
+  },
+  {
+    "name": "indented code in a new list item right after a paragraph is not an ambiguous indent",
+    "input": "- a\n-     code",
+    "ast": [
+      {
+        "type": "list",
+        "ordered": false,
+        "start": null,
+        "items": [
+          [
+            {
+              "type": "paragraph",
+              "children": [
+                {
+                  "type": "text",
+                  "text": "a"
+                }
+              ]
+            }
+          ],
+          [
+            {
+              "type": "code",
+              "lang": null,
+              "text": "code"
+            }
+          ]
+        ]
+      }
+    ],
+    "mentions": [],
+    "hashtags": [],
+    "plainText": "a\ncode"
+  },
+  {
     "name": "lazy continuation line",
     "input": "> a\nb",
     "ast": [

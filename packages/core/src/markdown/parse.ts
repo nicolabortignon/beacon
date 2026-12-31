@@ -3,7 +3,7 @@ import type { MarkdownIt as MarkdownItInstance, Token } from 'markdown-it';
 import type { Block, Inline } from './ast';
 import { splitHashtags } from './hashtags';
 import { classifyDestination } from './links';
-import { normaliseBlockTabs, trimWhiteSpace } from './text';
+import { isBlankAfterMarkers, normaliseBlockTabs, trimWhiteSpace } from './text';
 
 interface Parser {
   md: MarkdownItInstance;
@@ -39,30 +39,87 @@ function getParser(): Parser {
   return parser;
 }
 
+/** A parsed post: its blocks, and the first line markdown-it may read differently from the server. */
+export interface ParsedPost {
+  blocks: Block[];
+  /** See BeaconMarkdownExtract.ambiguousIndentLine. */
+  ambiguousIndentLine: number | null;
+}
+
 /**
  * Parses Beacon Markdown into its syntax tree. Never throws: input that the parser can't handle
  * comes back as one paragraph of plain text. Tabs next to `>` in block prefixes are expanded first
  * (see normaliseBlockTabs).
  */
 export function parseBeaconMarkdown(source: string): Block[] {
-  if (typeof source !== 'string') return [];
+  return parsePost(source).blocks;
+}
+
+/** parseBeaconMarkdown, with the line extractBeaconMarkdown reports as ambiguousIndentLine. */
+export function parsePost(source: string): ParsedPost {
+  if (typeof source !== 'string') return { blocks: [], ambiguousIndentLine: null };
   const normalised = normaliseBlockTabs(source);
   try {
     return parseNormalised(normalised);
   } catch {
     const text = trimWhiteSpace(normalised);
-    return text === '' ? [] : [{ type: 'paragraph', children: [{ type: 'text', text }] }];
+    const blocks: Block[] = text === '' ? [] : [{ type: 'paragraph', children: [{ type: 'text', text }] }];
+    return { blocks, ambiguousIndentLine: null };
   }
 }
 
 /** The parser without the safety net, so tests can see any exception. Not exported publicly. */
 export function parseWithoutFallback(source: string): Block[] {
-  return parseNormalised(normaliseBlockTabs(source));
+  return parseNormalised(normaliseBlockTabs(source)).blocks;
 }
 
-function parseNormalised(source: string): Block[] {
+function parseNormalised(source: string): ParsedPost {
   const { md, encodeHref } = getParser();
-  return convertBlocks(md.parse(source, {}), md, encodeHref);
+  const tokens = md.parse(source, {});
+  return { blocks: convertBlocks(tokens, md, encodeHref), ambiguousIndentLine: codeAfterParagraph(tokens, source) };
+}
+
+/**
+ * The 1-based line of the first indented code block that starts on the line right after a
+ * paragraph or a link reference definition, with no blank line and no new quote or list item
+ * between them, or null. CommonMark never allows that: a definition belongs to a paragraph there,
+ * and indented code can't interrupt a paragraph. So it marks exactly where markdown-it ended a
+ * paragraph that CommonMark continues (see BeaconMarkdownExtract.ambiguousIndentLine).
+ */
+function codeAfterParagraph(tokens: Token[], source: string): number | null {
+  let lines: string[] | undefined;
+  // Where the last paragraph, heading, code block or break ended, and whether it was a paragraph.
+  let leafEnd = -1;
+  let afterParagraph = false;
+  let containerStart = -1;
+  for (const token of tokens) {
+    if (token.map === null) continue;
+    const [start, end] = token.map;
+    switch (token.type) {
+      case 'code_block':
+        if (start > 0 && start !== containerStart && (start === leafEnd ? afterParagraph : start > leafEnd)) {
+          // A definition leaves no token: a line no block holds, other than markers, is one.
+          lines ??= source.split(/\r\n|\r|\n/);
+          if (start === leafEnd || !isBlankAfterMarkers(lines[start - 1] ?? '')) return start + 1;
+        }
+        leafEnd = end;
+        afterParagraph = false;
+        break;
+      case 'paragraph_open':
+        leafEnd = end;
+        afterParagraph = true;
+        break;
+      case 'heading_open':
+      case 'fence':
+      case 'hr':
+        leafEnd = end;
+        afterParagraph = false;
+        break;
+      default:
+        if (token.nesting === 1) containerStart = start;
+    }
+  }
+  return null;
 }
 
 type BlockFrame =

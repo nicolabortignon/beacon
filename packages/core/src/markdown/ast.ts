@@ -38,4 +38,14 @@ export interface BeaconMarkdownExtract {
    * before sending.
    */
   tooDeep: boolean;
+  /**
+   * The 1-based line where markdown-it ended a paragraph at a line indented 4 or more columns and
+   * showed that line as code, or null. CommonMark never lets indented code interrupt a paragraph:
+   * the line continues it, as on the server. markdown-it 15.3 measures the indentation wrongly
+   * when the line starts like a list item, quote, fence, heading or break and the paragraph sits in
+   * nested quotes or a list item. What follows can then nest differently or disappear, such as a
+   * link definition. The server rejects such a post, so composers should warn: "Line {n} has extra
+   * spaces before a list or quote marker, so it can't be shown reliably. Remove them."
+   */
+  ambiguousIndentLine: number | null;
 }

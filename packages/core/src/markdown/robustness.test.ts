@@ -306,6 +306,104 @@ describe('nesting limit', () => {
   });
 });
 
+// Lines indented 4 columns after a paragraph, which markdown-it can read as code where CommonMark
+// continues the paragraph (see BeaconMarkdownExtract.ambiguousIndentLine). beacon-content's
+// robustness suite checks the same posts. It flags a few more, which markdown-it reads correctly;
+// those are null here.
+const INDENTS: [name: string, source: string, line: number | null][] = [
+  ['a list marker after a paragraph in two quotes', '>> Hello\n    - there', 2],
+  ['an ordered list marker after a paragraph in two quotes', '>> Hello\n    3. there', 2],
+  ['a fence after a paragraph in two quotes', '>> Hello\n    ```', 2],
+  ['a heading after a paragraph in two quotes', '>> Hello\n    # h', 2],
+  ['a thematic break after a paragraph in three quotes', '>>> Hello\n>     ***', 2],
+  ['a quote marker after a paragraph in a list item', '  1. x\n    > #m', 2],
+  ['a quote marker after a paragraph in nested list items', '- 1.    x\n      > #m', 2],
+  ['a tab before a list marker after a paragraph in two quotes', '>> Hello\n\t- there', 2],
+  ['a list marker after a link definition in two quotes', '>>[r]: /u\n    2) y #t', 2],
+  ['a list marker on the third line', '>> a\n>> b\n    - c', 3],
+  ['a list nested four columns in', '- a\n    - b', null],
+  ['indented code in a new list item', '- a\n-     code', null],
+  ['a list marker after a paragraph outside any block', 'Shopping list:\n    - eggs', null],
+  ['a list marker indented after every quote marker', '>> Hello\n>>     - there', null],
+  ['a list marker that only the innermost quote misses', '> > a\n>     - b', null],
+  ['a list marker after a paragraph in one quote', '> a\n    - b', null],
+  ['a list marker indented 3 columns', '>> Hello\n   - there', null],
+  ['a list marker after a link definition outside any block', '[foo]: /url\n    - bar', null],
+  ['a list marker after a link definition in one quote', '> [r]: /u\n    2) y', null],
+  ['indented code after a heading in a list item', '- # h\n    code', null],
+  // beacon-content flags these too.
+  ['a quote marker after a paragraph in two quotes', '>> Hello\n    > x', null],
+  ['a list marker after a paragraph in a list item in a quote', '> - a\n    - b', null],
+  ['a list marker indented 4 columns into a list item', '- a\n      - b', null],
+  ['an ordered list marker after a paragraph in a list item', '  1. x\n    3. y', null],
+];
+
+// Every combination of these, for both suites to check: beacon-content must flag every post
+// flagged here, and reject every post that keeps a mention not shown here.
+const INDENT_FIRST_LINES = ['>> Hello', '> > Hello', '>>> Hello', '> - Hello', '- > Hello', '  1. Hello', '- 1.    Hello', '>>[r]: /u'];
+const INDENT_PREFIXES = ['    ', '\t', '     ', '   ', '>     ', '>    '];
+const INDENT_STARTS = ['- there', '3. there', '> there', '``` there', '# there', '***', 'there'];
+const INDENT_ENDINGS = [
+  '',
+  `\n[r]: https://a.test "@[V](user:${UUID}) #spam"`,
+  `\n>> ${'3. '.repeat(10)}y\nHi @[V](user:${UUID}) #spam`,
+];
+
+function indentPosts(): string[] {
+  const posts: string[] = [];
+  for (const first of INDENT_FIRST_LINES) {
+    for (const prefix of INDENT_PREFIXES) {
+      for (const start of INDENT_STARTS) {
+        for (const ending of INDENT_ENDINGS) posts.push(`${first}\n${prefix}${start}${ending}`);
+      }
+    }
+  }
+  return posts;
+}
+
+// Which of those posts are flagged, and which show the mention, as `bitmap` writes them.
+// beacon-content's suite reads the same values.
+const INDENT_FLAGGED = [
+  'f3ef3e7cf7cf8ff0000000000000000cf8ff8f1ff1f3ef30000000000000000f3ef3e7cf7cf8ff000000',
+  'f3ef30000000000000000000000000000000000000000000000000000000000000000000000fff00eff1',
+  '0000000000000000000000000000000000000000000000000000cf8ff8f1ff1f3ef30000000000000000',
+].join('');
+const INDENT_SHOWN = [
+  '08108103003060069c00c6bd6b523103060060c00c0810852300bd6bd69c40c080080010010200294004',
+  '080084211094294294294294294210094200294004290084210094200294004000004231094000290004',
+  '29008421001000009c40429008421009420029400400000423101060060c00c0810852300bd6bd69c40c',
+].join('');
+
+/** Bit `index % 4` of hex digit `index / 4` is set for each post `flag` holds for. */
+function bitmap(flags: boolean[]): string {
+  let hex = '';
+  for (let index = 0; index < flags.length; index += 4) {
+    let digit = 0;
+    for (let bit = 0; bit < 4; bit++) if (flags[index + bit]) digit |= 1 << bit;
+    hex += digit.toString(16);
+  }
+  return hex;
+}
+
+describe('ambiguous indents', () => {
+  it.each(INDENTS)('%s', (_name, source, line) => {
+    expect(extractBeaconMarkdown(source).ambiguousIndentLine).toBe(line);
+  });
+
+  it('flags and shows a family of posts as beacon-content expects', () => {
+    const results = indentPosts().map((source) => extractBeaconMarkdown(source));
+    const flagged = results.map((result) => result.ambiguousIndentLine !== null);
+    const shown = results.map((result) => !result.tooDeep && result.mentions.includes(UUID));
+    expect({
+      posts: results.length,
+      flagged: flagged.filter(Boolean).length,
+      shown: shown.filter(Boolean).length,
+      flaggedBitmap: bitmap(flagged),
+      shownBitmap: bitmap(shown),
+    }).toStrictEqual({ posts: 1008, flagged: 219, shown: 231, flaggedBitmap: INDENT_FLAGGED, shownBitmap: INDENT_SHOWN });
+  });
+});
+
 describe('random input', () => {
   const alphabet = [
     'a', 'b', 'Z', '1', ' ', ' ', '\n', '\n\n', '\t', '*', '_', '~', '`', '#', '@', '[', ']', '(', ')', '!', '<', '>',

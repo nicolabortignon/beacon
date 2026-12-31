@@ -12,6 +12,7 @@ use uuid::Uuid;
 
 use crate::chars::trim_white_space;
 use crate::hashtag::scan_hashtags;
+use crate::indent::read_continuation_line;
 use crate::prepare::{MARKER, Prepared, normalise, options, prepare};
 
 /// Formatting nested deeper than this adds no structure: its content joins the level above. It
@@ -35,8 +36,18 @@ pub struct Extracted {
     pub plain_text: String,
     /// Whether block quotes, lists and list items nest 20 levels deep, counting each of them.
     /// The clients' markdown-it hides content in such a post, so the server rejects it. The other
-    /// fields then describe the post as written, without what markdown-it would hide.
+    /// fields then describe the post as written, including what markdown-it would hide.
     pub too_deep: bool,
+    /// The 1-based number of the first line that continues a paragraph or heading inside a block
+    /// quote or list item, or starts one there right after a link definition, with 4 or more
+    /// columns of whitespace after its quote markers before what starts a list item, block quote,
+    /// fence, ATX heading or thematic break. In a paragraph inside quotes only, the line must miss
+    /// at least two of them. CommonMark, and this crate, read it as text of the paragraph;
+    /// markdown-it, in the clients, can end the paragraph there and show the line as code, then
+    /// hide what follows or nest it differently. The server rejects such a post. This finds every
+    /// line `extractBeaconMarkdown` reports as `ambiguousIndentLine`, and some in list items, or
+    /// starting with `>`, that markdown-it reads correctly.
+    pub ambiguous_indent_line: Option<u32>,
 }
 
 /// Extracts the mentions, hashtags and plain text of a Beacon Markdown post body, and whether its
@@ -53,8 +64,15 @@ pub struct Extracted {
 /// assert_eq!(extracted.plain_text, "Thanks @Ana for #Beacon!");
 /// ```
 pub fn extract(source: &str) -> Extracted {
-    let prepared = prepare(&normalise(source));
-    let mut extractor = Extractor::new(&prepared);
+    let normalised = normalise(source);
+    let prepared = prepare(&normalised);
+    // The ambiguous-indent check reads lines of `normalised` by their number in `prepared`.
+    debug_assert_eq!(
+        prepared.source.matches('\n').count(),
+        normalised.matches('\n').count(),
+        "preparing keeps every line"
+    );
+    let mut extractor = Extractor::new(&prepared, &normalised);
     for (event, range) in Parser::new_ext(&prepared.source, options()).into_offset_iter() {
         extractor.event(event, range);
     }
@@ -311,6 +329,16 @@ struct Extractor<'a> {
     /// Block quotes, lists and list items open around the current event.
     depth: usize,
     too_deep: bool,
+    /// Block quotes and list items open around the current event.
+    quotes: usize,
+    items: usize,
+    /// The normalised post's lines, which the prepared source has too.
+    lines: Vec<&'a str>,
+    /// A byte offset of the prepared source and how many newlines come before it.
+    newlines_before: (usize, usize),
+    /// The bytes of the prepared source spanned by inline events since the last block event.
+    inline_span: Option<Range<usize>>,
+    ambiguous_indent_line: Option<u32>,
     parts: Vec<String>,
     mentions: Vec<Uuid>,
     seen_mentions: HashSet<Uuid>,
@@ -319,7 +347,7 @@ struct Extractor<'a> {
 }
 
 impl<'a> Extractor<'a> {
-    fn new(prepared: &'a Prepared) -> Self {
+    fn new(prepared: &'a Prepared, normalised: &'a str) -> Self {
         Extractor {
             source: &prepared.source,
             urls: &prepared.urls,
@@ -331,6 +359,12 @@ impl<'a> Extractor<'a> {
             in_html_block: false,
             depth: 0,
             too_deep: false,
+            quotes: 0,
+            items: 0,
+            lines: normalised.split('\n').collect(),
+            newlines_before: (0, 0),
+            inline_span: None,
+            ambiguous_indent_line: None,
             parts: Vec::new(),
             mentions: Vec::new(),
             seen_mentions: HashSet::new(),
@@ -344,6 +378,14 @@ impl<'a> Extractor<'a> {
     }
 
     fn event(&mut self, event: Event<'_>, range: Range<usize>) {
+        if self.is_inline(&event) {
+            self.inline_span = Some(match self.inline_span.take() {
+                Some(span) => span.start.min(range.start)..span.end.max(range.end),
+                None => range.clone(),
+            });
+        } else {
+            self.check_inline_span();
+        }
         match event {
             Event::Start(Tag::BlockQuote(_) | Tag::List(_) | Tag::Item) => {
                 self.depth += 1;
@@ -352,6 +394,13 @@ impl<'a> Extractor<'a> {
             Event::End(TagEnd::BlockQuote(_) | TagEnd::List(_) | TagEnd::Item) => {
                 self.depth = self.depth.saturating_sub(1);
             }
+            _ => {}
+        }
+        match event {
+            Event::Start(Tag::BlockQuote(_)) => self.quotes += 1,
+            Event::End(TagEnd::BlockQuote(_)) => self.quotes = self.quotes.saturating_sub(1),
+            Event::Start(Tag::Item) => self.items += 1,
+            Event::End(TagEnd::Item) => self.items = self.items.saturating_sub(1),
             _ => {}
         }
         if self.image.is_some() {
@@ -372,6 +421,102 @@ impl<'a> Extractor<'a> {
             Event::Rule => self.flush(),
             Event::FootnoteReference(_) | Event::TaskListMarker(_) => {}
         }
+    }
+
+    /// Whether `event` belongs to the inline content of a paragraph or heading.
+    fn is_inline(&self, event: &Event<'_>) -> bool {
+        match event {
+            Event::Text(_) => self.code.is_none() && !self.in_html_block,
+            Event::Code(_)
+            | Event::InlineHtml(_)
+            | Event::InlineMath(_)
+            | Event::SoftBreak
+            | Event::HardBreak
+            | Event::FootnoteReference(_) => true,
+            Event::Start(tag) => matches!(
+                tag,
+                Tag::Emphasis
+                    | Tag::Strong
+                    | Tag::Strikethrough
+                    | Tag::Superscript
+                    | Tag::Subscript
+                    | Tag::Link { .. }
+                    | Tag::Image { .. }
+            ),
+            Event::End(tag) => matches!(
+                tag,
+                TagEnd::Emphasis
+                    | TagEnd::Strong
+                    | TagEnd::Strikethrough
+                    | TagEnd::Superscript
+                    | TagEnd::Subscript
+                    | TagEnd::Link
+                    | TagEnd::Image
+            ),
+            _ => false,
+        }
+    }
+
+    /// Checks the lines of the paragraph or heading whose inline content just ended: every line
+    /// that starts inside its span (see [`Extracted::ambiguous_indent_line`]), and its first line
+    /// when its text, not a marker, is what starts like a block. That happens after a link
+    /// definition, which CommonMark reads as part of the paragraph. Without a list item around,
+    /// markdown-it reads a line correctly when it matches every quote around the paragraph or
+    /// misses only the innermost: only a quote inside the one that takes the line as lazy goes
+    /// wrong.
+    fn check_inline_span(&mut self) {
+        let Some(span) = self.inline_span.take() else {
+            return;
+        };
+        if self.ambiguous_indent_line.is_some() || self.quotes + self.items == 0 {
+            return;
+        }
+        let bytes = self.source.as_bytes();
+        let end = span.end.min(bytes.len());
+        let first_start = bytes[..span.start]
+            .iter()
+            .rposition(|&byte| byte == b'\n')
+            .map_or(0, |newline| newline + 1);
+        let mut line_start = first_start;
+        let mut line = if first_start == 0 {
+            0
+        } else {
+            self.line_after(first_start - 1)
+        };
+        loop {
+            let Some(text) = self.lines.get(line) else {
+                return;
+            };
+            let read = read_continuation_line(text.as_bytes());
+            let counts = line_start > first_start || line_start + read.text_start == span.start;
+            if counts
+                && read.indented_block_start
+                && (self.items > 0 || read.quote_markers + 2 <= self.quotes)
+            {
+                self.ambiguous_indent_line = Some(u32::try_from(line + 1).unwrap_or(u32::MAX));
+                return;
+            }
+            let Some(newline) = (line_start..end.saturating_sub(1)).find(|&at| bytes[at] == b'\n')
+            else {
+                return;
+            };
+            line = self.line_after(newline);
+            line_start = newline + 1;
+        }
+    }
+
+    /// The 0-based number of the line after the newline at `offset` of the prepared source.
+    fn line_after(&mut self, offset: usize) -> usize {
+        let (mut from, mut newlines) = self.newlines_before;
+        if offset < from {
+            (from, newlines) = (0, 0);
+        }
+        newlines += self.source.as_bytes()[from..offset]
+            .iter()
+            .filter(|&&byte| byte == b'\n')
+            .count();
+        self.newlines_before = (offset + 1, newlines + 1);
+        newlines + 1
     }
 
     fn start(&mut self, tag: Tag<'_>) {
@@ -709,6 +854,7 @@ impl<'a> Extractor<'a> {
     }
 
     fn finish(mut self) -> Extracted {
+        self.check_inline_span();
         self.flush();
         if let Some(code) = self.code.take() {
             self.parts.push(code);
@@ -725,6 +871,7 @@ impl<'a> Extractor<'a> {
             hashtags: self.hashtags,
             plain_text: trim_white_space(&joined).to_owned(),
             too_deep: self.too_deep,
+            ambiguous_indent_line: self.ambiguous_indent_line,
         }
     }
 }

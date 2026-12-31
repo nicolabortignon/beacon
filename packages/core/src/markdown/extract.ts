@@ -1,5 +1,5 @@
 import type { BeaconMarkdownExtract, Block, Inline } from './ast';
-import { parseBeaconMarkdown } from './parse';
+import { parsePost } from './parse';
 import { trimWhiteSpace } from './text';
 
 /**
@@ -92,12 +92,12 @@ export function beaconMarkdownPlainText(blocks: Block[]): string {
 }
 
 /**
- * Mentions, hashtags and plain text of a post, and whether its blocks nest too deep to send. The
- * server computes the same with the Rust crate `beacon-content`; both follow
- * contracts/beacon-markdown/fixtures.json. Never throws.
+ * Mentions, hashtags and plain text of a post, and whether it can't be sent: its blocks nest too
+ * deep, or a line's indentation is ambiguous. The server computes the same with the Rust crate
+ * `beacon-content`; both follow contracts/beacon-markdown/fixtures.json. Never throws.
  */
 export function extractBeaconMarkdown(source: string): BeaconMarkdownExtract {
-  const blocks = parseBeaconMarkdown(source);
+  const { blocks, ambiguousIndentLine } = parsePost(source);
   const mentions = new Set<string>();
   const hashtags = new Set<string>();
   collectBlocks(blocks, mentions, hashtags);
@@ -106,5 +106,6 @@ export function extractBeaconMarkdown(source: string): BeaconMarkdownExtract {
     hashtags: [...hashtags],
     plainText: beaconMarkdownPlainText(blocks),
     tooDeep: blockDepth(blocks) >= MAX_BLOCK_DEPTH,
+    ambiguousIndentLine,
   };
 }

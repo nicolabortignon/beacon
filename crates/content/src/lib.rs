@@ -18,6 +18,7 @@
 mod chars;
 mod extract;
 mod hashtag;
+mod indent;
 mod linkify;
 mod prepare;
 

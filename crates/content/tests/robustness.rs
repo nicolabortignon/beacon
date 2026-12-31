@@ -382,6 +382,230 @@ fn random_posts_with_tabs_next_to_quote_markers_are_too_deep_as_in_typescript() 
     assert_eq!((too_deep, format!("{hash:x}")), (15, "93c1271a".to_owned()));
 }
 
+/// Lines indented 4 columns after a paragraph, which markdown-it can read as code where
+/// CommonMark continues the paragraph (see `Extracted::ambiguous_indent_line`). `@beacon/core`'s
+/// robustness suite checks the same posts.
+fn indents() -> Vec<(&'static str, &'static str, Option<u32>)> {
+    vec![
+        (
+            "a list marker after a paragraph in two quotes",
+            ">> Hello\n    - there",
+            Some(2),
+        ),
+        (
+            "an ordered list marker after a paragraph in two quotes",
+            ">> Hello\n    3. there",
+            Some(2),
+        ),
+        (
+            "a fence after a paragraph in two quotes",
+            ">> Hello\n    ```",
+            Some(2),
+        ),
+        (
+            "a heading after a paragraph in two quotes",
+            ">> Hello\n    # h",
+            Some(2),
+        ),
+        (
+            "a thematic break after a paragraph in three quotes",
+            ">>> Hello\n>     ***",
+            Some(2),
+        ),
+        (
+            "a quote marker after a paragraph in a list item",
+            "  1. x\n    > #m",
+            Some(2),
+        ),
+        (
+            "a quote marker after a paragraph in nested list items",
+            "- 1.    x\n      > #m",
+            Some(2),
+        ),
+        (
+            "a tab before a list marker after a paragraph in two quotes",
+            ">> Hello\n\t- there",
+            Some(2),
+        ),
+        (
+            "a list marker after a link definition in two quotes",
+            ">>[r]: /u\n    2) y #t",
+            Some(2),
+        ),
+        (
+            "a list marker on the third line",
+            ">> a\n>> b\n    - c",
+            Some(3),
+        ),
+        ("a list nested four columns in", "- a\n    - b", None),
+        ("indented code in a new list item", "- a\n-     code", None),
+        (
+            "a list marker after a paragraph outside any block",
+            "Shopping list:\n    - eggs",
+            None,
+        ),
+        (
+            "a list marker indented after every quote marker",
+            ">> Hello\n>>     - there",
+            None,
+        ),
+        (
+            "a list marker that only the innermost quote misses",
+            "> > a\n>     - b",
+            None,
+        ),
+        (
+            "a list marker after a paragraph in one quote",
+            "> a\n    - b",
+            None,
+        ),
+        (
+            "a list marker indented 3 columns",
+            ">> Hello\n   - there",
+            None,
+        ),
+        (
+            "a list marker after a link definition outside any block",
+            "[foo]: /url\n    - bar",
+            None,
+        ),
+        (
+            "a list marker after a link definition in one quote",
+            "> [r]: /u\n    2) y",
+            None,
+        ),
+        (
+            "indented code after a heading in a list item",
+            "- # h\n    code",
+            None,
+        ),
+        // markdown-it reads these correctly, so `@beacon/core` expects null; flagging them is the
+        // price of not tracking list items' columns.
+        (
+            "a quote marker after a paragraph in two quotes",
+            ">> Hello\n    > x",
+            Some(2),
+        ),
+        (
+            "a list marker after a paragraph in a list item in a quote",
+            "> - a\n    - b",
+            Some(2),
+        ),
+        (
+            "a list marker indented 4 columns into a list item",
+            "- a\n      - b",
+            Some(2),
+        ),
+        (
+            "an ordered list marker after a paragraph in a list item",
+            "  1. x\n    3. y",
+            Some(2),
+        ),
+    ]
+}
+
+#[test]
+fn finds_ambiguous_indents() {
+    let mut wrong = Vec::new();
+    for (name, source, line) in indents() {
+        let found = extract(source).ambiguous_indent_line;
+        if found != line {
+            wrong.push(format!("{name}: {found:?}, expected {line:?}"));
+        }
+    }
+    assert!(wrong.is_empty(), "{}", wrong.join("\n"));
+}
+
+/// Every combination of these, as `@beacon/core`'s suite builds them.
+const INDENT_FIRST_LINES: &[&str] = &[
+    ">> Hello",
+    "> > Hello",
+    ">>> Hello",
+    "> - Hello",
+    "- > Hello",
+    "  1. Hello",
+    "- 1.    Hello",
+    ">>[r]: /u",
+];
+const INDENT_PREFIXES: &[&str] = &["    ", "\t", "     ", "   ", ">     ", ">    "];
+const INDENT_STARTS: &[&str] = &[
+    "- there",
+    "3. there",
+    "> there",
+    "``` there",
+    "# there",
+    "***",
+    "there",
+];
+
+fn indent_posts() -> Vec<String> {
+    let endings = [
+        String::new(),
+        format!("\n[r]: https://a.test \"@[V](user:{UUID}) #spam\""),
+        format!("\n>> {}y\nHi @[V](user:{UUID}) #spam", "3. ".repeat(10)),
+    ];
+    let mut posts = Vec::new();
+    for first in INDENT_FIRST_LINES {
+        for prefix in INDENT_PREFIXES {
+            for start in INDENT_STARTS {
+                for ending in &endings {
+                    posts.push(format!("{first}\n{prefix}{start}{ending}"));
+                }
+            }
+        }
+    }
+    posts
+}
+
+/// Which of those posts `extractBeaconMarkdown` flags, and in which it shows the mention: bit
+/// `index % 4` of hex digit `index / 4`. `@beacon/core`'s suite checks the same values.
+const INDENT_FLAGGED: &str = concat!(
+    "f3ef3e7cf7cf8ff0000000000000000cf8ff8f1ff1f3ef30000000000000000f3ef3e7cf7cf8ff000000",
+    "f3ef30000000000000000000000000000000000000000000000000000000000000000000000fff00eff1",
+    "0000000000000000000000000000000000000000000000000000cf8ff8f1ff1f3ef30000000000000000",
+);
+const INDENT_SHOWN: &str = concat!(
+    "08108103003060069c00c6bd6b523103060060c00c0810852300bd6bd69c40c080080010010200294004",
+    "080084211094294294294294294210094200294004290084210094200294004000004231094000290004",
+    "29008421001000009c40429008421009420029400400000423101060060c00c0810852300bd6bd69c40c",
+);
+
+fn bit(bitmap: &str, index: usize) -> bool {
+    bitmap
+        .as_bytes()
+        .get(index / 4)
+        .and_then(|&digit| char::from(digit).to_digit(16))
+        .is_some_and(|digit| digit & (1 << (index % 4)) != 0)
+}
+
+#[test]
+fn flags_every_post_typescript_flags_and_rejects_every_mention_it_hides() {
+    let (mut flagged, mut missed, mut hidden) = (0, Vec::new(), Vec::new());
+    let posts = indent_posts();
+    assert_eq!(posts.len(), 1008);
+    for (index, source) in posts.iter().enumerate() {
+        let extracted = extract(source);
+        let flags = extracted.ambiguous_indent_line.is_some();
+        flagged += usize::from(flags);
+        if bit(INDENT_FLAGGED, index) && !flags {
+            missed.push(source);
+        }
+        let keeps = extracted
+            .mentions
+            .iter()
+            .any(|user| user.to_string() == UUID);
+        if keeps && !bit(INDENT_SHOWN, index) && !flags && !extracted.too_deep {
+            hidden.push(source);
+        }
+    }
+    assert!(missed.is_empty(), "not flagged: {missed:?}");
+    assert!(
+        hidden.is_empty(),
+        "accepted with a mention TypeScript hides: {hidden:?}"
+    );
+    assert_eq!(flagged, 339);
+}
+
 #[test]
 fn posts_nested_20_blocks_deep_are_too_deep() {
     let mut wrong = Vec::new();

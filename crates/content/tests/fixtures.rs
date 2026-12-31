@@ -3,8 +3,9 @@
 //!
 //! Mentions and hashtags must match exactly. Plain text is compared after collapsing every run of
 //! whitespace to one space, so the two CommonMark engines may differ on where newlines fall.
-//! `too_deep` must match too. For a post that's too deep only that is compared: the server
-//! rejects it, and markdown-it hides content there that this crate doesn't try to hide.
+//! `too_deep` and `ambiguous_indent_line` must match too. For a post with an ambiguous indent only
+//! that line is compared, and for one that's too deep only the flag: the server rejects both, and
+//! markdown-it shows content there differently, which this crate doesn't try to copy.
 
 use std::path::Path;
 
@@ -20,6 +21,8 @@ struct Fixture {
     plain_text: String,
     #[serde(default)]
     too_deep: bool,
+    #[serde(default)]
+    ambiguous_indent_line: Option<u32>,
 }
 
 fn fixtures() -> Vec<Fixture> {
@@ -52,6 +55,15 @@ fn extract_matches_every_fixture() {
     let mut failures = Vec::new();
     for fixture in fixtures() {
         let extracted = beacon_content::extract(&fixture.input);
+        if extracted.ambiguous_indent_line != fixture.ambiguous_indent_line {
+            failures.push(format!(
+                "{}: ambiguous_indent_line {:?}, expected {:?}",
+                fixture.name, extracted.ambiguous_indent_line, fixture.ambiguous_indent_line
+            ));
+        }
+        if fixture.ambiguous_indent_line.is_some() {
+            continue;
+        }
         if extracted.too_deep != fixture.too_deep {
             failures.push(format!(
                 "{}: too_deep {}, expected {}",
