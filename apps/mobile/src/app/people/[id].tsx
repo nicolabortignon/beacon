@@ -1,0 +1,119 @@
+import type { UserProfile } from '@beacon/core';
+import { Button, InlineAlert, ListGroup, ProgressCircle, Text, useTheme } from '@beacon/ui-native';
+import { Stack, useLocalSearchParams, useRouter } from 'expo-router';
+import { useCallback, useEffect, useState } from 'react';
+import { View } from 'react-native';
+import { PersonRow } from '@/components/PersonRow';
+import { ProfileFacts, ProfileHeader } from '@/components/Profile';
+import { StackScroll } from '@/components/Screen';
+import { getUser } from '@/lib/accountsApi';
+import type { ApiError } from '@/lib/api';
+import { apiErrorMessage } from '@/lib/messages';
+import { useApi, useSession } from '@/lib/session';
+
+type ProfileState =
+  | { readonly status: 'loading' }
+  | { readonly status: 'loaded'; readonly profile: UserProfile }
+  | { readonly status: 'error'; readonly error: ApiError };
+
+/** A colleague's profile (GET /users/{id}), with their manager and direct reports. */
+export default function PersonScreen() {
+  const { id } = useLocalSearchParams<{ id: string }>();
+  const api = useApi();
+  const { user: me } = useSession();
+  const router = useRouter();
+  const { spacing } = useTheme();
+  const [state, setState] = useState<ProfileState>({ status: 'loading' });
+  const [refreshing, setRefreshing] = useState(false);
+
+  const load = useCallback(
+    async (signal?: AbortSignal) => {
+      const result = await getUser(api, id, signal);
+      if (result.ok) setState({ status: 'loaded', profile: result.data });
+      else if (result.error.kind !== 'aborted') setState({ status: 'error', error: result.error });
+    },
+    [api, id],
+  );
+
+  useEffect(() => {
+    const controller = new AbortController();
+    load(controller.signal);
+    return () => controller.abort();
+  }, [load]);
+
+  const refresh = async () => {
+    setRefreshing(true);
+    await load();
+    setRefreshing(false);
+  };
+
+  if (state.status === 'loading') {
+    return (
+      <StackScroll>
+        <View style={{ alignItems: 'center', paddingVertical: spacing[600] }}>
+          <ProgressCircle label="Loading profile" />
+        </View>
+      </StackScroll>
+    );
+  }
+
+  if (state.status === 'error') {
+    const missing = state.error.kind === 'http' && state.error.status === 404;
+    const message = apiErrorMessage(state.error);
+    return (
+      <StackScroll refreshing={refreshing} onRefresh={refresh}>
+        {missing ? (
+          <View style={{ gap: spacing[100], paddingVertical: spacing[600] }}>
+            <Text variant="headingXs" style={{ textAlign: 'center' }}>
+              This person isn't in the directory
+            </Text>
+            <Text tone="subdued" style={{ textAlign: 'center' }}>
+              They may have left the organisation, or the link may be out of date.
+            </Text>
+          </View>
+        ) : (
+          <InlineAlert
+            variant="notice"
+            title={message.title}
+            action={
+              <Button variant="secondary" onPress={refresh}>
+                Try again
+              </Button>
+            }
+          >
+            {message.detail}
+          </InlineAlert>
+        )}
+      </StackScroll>
+    );
+  }
+
+  const { profile } = state;
+  const isMe = me !== null && me.id === profile.id;
+  // Your own profile follows your edits straight away.
+  const shown = isMe ? { ...profile, ...me } : profile;
+  return (
+    <StackScroll refreshing={refreshing} onRefresh={refresh}>
+      <Stack.Screen options={{ title: shown.displayName }} />
+      <ProfileHeader user={shown} />
+      {isMe ? (
+        <Button variant="secondary" fillStyle="outline" onPress={() => router.push('/settings/profile')}>
+          Edit profile
+        </Button>
+      ) : null}
+      <ProfileFacts user={shown} linkEmail={!isMe} />
+      {profile.manager !== null ? (
+        <ListGroup title="Manager">
+          <PersonRow person={profile.manager} />
+        </ListGroup>
+      ) : null}
+      {profile.reports.length > 0 ? (
+        <ListGroup title={`Direct reports (${profile.reports.length})`}>
+          {profile.reports.map((report) => (
+            <PersonRow key={report.id} person={report} />
+          ))}
+        </ListGroup>
+      ) : null}
+    </StackScroll>
+  );
+}

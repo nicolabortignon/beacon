@@ -1,0 +1,149 @@
+import {type ApiErrorCode, type ApiProblem, CLIENT_HEADER, type User} from '@beacon/core';
+import {vi} from 'vitest';
+import {health, ORG_NAME, owner, sessionFor} from './fixtures';
+
+/** A request the app made, as seen by the mock server. */
+export interface MockRequest {
+  method: string;
+  /** Path without the query, e.g. `/api/v1/users`. */
+  path: string;
+  url: URL;
+  headers: Headers;
+  /** Values of the `:name` segments in the matched route. */
+  params: Record<string, string>;
+  /** The JSON body, if any. */
+  body: unknown;
+}
+
+export type MockHandler = (request: MockRequest) => Response | Promise<Response>;
+
+/** Handlers keyed by `METHOD /path`, where the path may contain `:name` segments. */
+export type MockRoutes = Record<string, MockHandler>;
+
+export interface MockApiOptions {
+  /** The signed-in person, or null when nobody is. Defaults to the organisation's owner. */
+  user?: User | null;
+  /** Whether the instance still needs first-run setup. */
+  needsSetup?: boolean;
+  /** Extra or replacement handlers. */
+  routes?: MockRoutes;
+}
+
+export function json(body: unknown, init?: ResponseInit): Response {
+  return Response.json(body, init);
+}
+
+export function noContent(): Response {
+  return new Response(null, {status: 204});
+}
+
+/** A problem+json error response with Beacon's `code`. */
+export function problem(
+  status: number,
+  code: ApiErrorCode,
+  extra: Partial<ApiProblem> = {},
+  headers: Record<string, string> = {}
+): Response {
+  return new Response(JSON.stringify({type: 'about:blank', title: code, status, code, ...extra}), {
+    status,
+    headers: {'Content-Type': 'application/problem+json', ...headers}
+  });
+}
+
+const UNSAFE_METHODS: ReadonlySet<string> = new Set(['POST', 'PUT', 'PATCH', 'DELETE']);
+
+/** What the mock server remembers between requests. */
+interface MockState {
+  user: User | null;
+}
+
+function defaultRoutes(state: MockState, {needsSetup = false}: MockApiOptions): MockRoutes {
+  return {
+    'GET /api/health': () => json(health),
+    'GET /api/v1/setup': () => json({needsSetup, orgName: needsSetup ? null : ORG_NAME}),
+    'GET /api/v1/auth/session': () =>
+      state.user ? json(sessionFor(state.user)) : problem(401, 'unauthorized'),
+    'POST /api/v1/auth/logout': () => {
+      state.user = null;
+      return noContent();
+    }
+  };
+}
+
+function matchPath(pattern: string, path: string): Record<string, string> | undefined {
+  const expected = pattern.split('/');
+  const actual = path.split('/');
+  if (expected.length !== actual.length) return undefined;
+  const params: Record<string, string> = {};
+  for (const [index, segment] of expected.entries()) {
+    const value = actual[index] ?? '';
+    if (segment.startsWith(':')) params[segment.slice(1)] = decodeURIComponent(value);
+    else if (segment !== value) return undefined;
+  }
+  return params;
+}
+
+async function readBody(request: Request): Promise<unknown> {
+  const text = await request.text();
+  return text === '' ? undefined : JSON.parse(text);
+}
+
+/**
+ * Replaces fetch with an in-memory Beacon server for one test. By default setup is complete, the
+ * owner is signed in, and unknown routes answer 404. Unsafe requests without
+ * `X-Beacon-Client: web` answer 403, as the server does. Every request is recorded.
+ */
+export function mockApi(options: MockApiOptions = {}) {
+  const state: MockState = {user: options.user === undefined ? owner : options.user};
+  const routes = new Map(Object.entries({...defaultRoutes(state, options), ...options.routes}));
+  const requests: MockRequest[] = [];
+
+  vi.stubGlobal(
+    'fetch',
+    vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+      const request = input instanceof Request ? input : new Request(input, init);
+      const url = new URL(request.url);
+      const recorded: MockRequest = {
+        method: request.method,
+        path: url.pathname,
+        url,
+        headers: request.headers,
+        params: {},
+        body: await readBody(request)
+      };
+      requests.push(recorded);
+      // Like the server's CSRF guard, so a page test fails if anything bypasses apiFetch.
+      if (UNSAFE_METHODS.has(request.method) && request.headers.get(CLIENT_HEADER) !== 'web') {
+        return problem(403, 'forbidden', {detail: `${CLIENT_HEADER}: web is required.`});
+      }
+      for (const [key, handler] of routes) {
+        const [method, pattern = ''] = key.split(' ');
+        if (method !== request.method) continue;
+        const params = matchPath(pattern, url.pathname);
+        if (!params) continue;
+        recorded.params = params;
+        return handler(recorded);
+      }
+      return problem(404, 'not_found');
+    })
+  );
+
+  return {
+    requests,
+    /** Requests that matched `METHOD /path` (with `:name` segments), in order. */
+    calls(key: string): MockRequest[] {
+      const [method, pattern = ''] = key.split(' ');
+      return requests.filter(r => r.method === method && matchPath(pattern, r.path) !== undefined);
+    },
+    /** Adds or replaces a handler from now on. */
+    on(key: string, handler: MockHandler): void {
+      routes.set(key, handler);
+    },
+    /** Who `GET /auth/session` answers for from now on (null: the session is gone). */
+    setUser(user: User | null): void {
+      state.user = user;
+    }
+  };
+}
+
+export type MockApi = ReturnType<typeof mockApi>;

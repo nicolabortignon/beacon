@@ -70,12 +70,28 @@ assert_fails "minor 1000 can't be encoded" version_code 1.1000.0
 
 # ---------------------------------------------------------------- manifests
 
+# A changelog shaped like the project's, but fixed: copying the real CHANGELOG.md made these
+# tests depend on which releases it already lists.
+sample_changelog() {
+  cat <<'EOF'
+# Changelog
+
+All notable changes to Beacon are documented here.
+The format follows Keep a Changelog, and the project uses Semantic Versioning.
+
+## [Unreleased]
+
+### Added
+- Something new, waiting for the next release.
+EOF
+}
+
 section "sync_all on representative manifests"
 W="$TMP/manifests"
 mkdir -p "$W/apps/web" "$W/apps/mobile" "$W/packages/api" "$W/packages/core"
 echo 0.0.0 > "$W/VERSION"
 cp "$ROOT/package.json" "$W/package.json"
-cp "$ROOT/CHANGELOG.md" "$W/CHANGELOG.md"
+sample_changelog > "$W/CHANGELOG.md"
 printf '\n## [0.0.0] - 2026-12-01\n\n### Added\n- An older entry that must stay where it is.\n' >> "$W/CHANGELOG.md"
 cat > "$W/Cargo.toml" <<'EOF'
 [workspace]
@@ -217,7 +233,7 @@ git init --quiet -b main "$REPO"
 mkdir -p "$REPO/scripts/lib" "$REPO/apps/web" "$REPO/apps/mobile" "$REPO/packages/api"
 cp "$ROOT/scripts/release.sh" "$REPO/scripts/release.sh"
 cp "$ROOT/scripts/lib/version.sh" "$REPO/scripts/lib/version.sh"
-cp "$ROOT/CHANGELOG.md" "$REPO/CHANGELOG.md"
+sample_changelog > "$REPO/CHANGELOG.md"
 echo 0.0.0 > "$REPO/VERSION"
 cat > "$REPO/package.json" <<'EOF'
 {

@@ -1,0 +1,71 @@
+import { describe, expect, it } from 'vitest';
+import type { ApiError } from './api';
+import { apiErrorMessage, failureDialog, retryAfterText, signInErrorMessage } from './messages';
+
+const http = (status: number, code: Extract<ApiError, { kind: 'http' }>['code'] = null, retryAfterSeconds: number | null = null): ApiError => ({
+  kind: 'http',
+  status,
+  code,
+  title: null,
+  detail: null,
+  fieldErrors: [],
+  retryAfterSeconds,
+});
+
+describe('retryAfterText', () => {
+  it('uses seconds under a minute and whole minutes above', () => {
+    expect(retryAfterText(1)).toBe('Try again in 1 second.');
+    expect(retryAfterText(42)).toBe('Try again in 42 seconds.');
+    expect(retryAfterText(60)).toBe('Try again in 1 minute.');
+    expect(retryAfterText(61)).toBe('Try again in 2 minutes.');
+  });
+
+  it('falls back when the server gave no time', () => {
+    expect(retryAfterText(null)).toBe('Wait a moment, then try again.');
+    expect(retryAfterText(0)).toBe('Wait a moment, then try again.');
+  });
+});
+
+describe('apiErrorMessage', () => {
+  it('explains failures without an answer', () => {
+    expect(apiErrorMessage({ kind: 'network' }).title).toBe("Can't reach the server");
+    expect(apiErrorMessage({ kind: 'timeout' }).title).toBe('The server is taking too long to answer');
+  });
+
+  it('uses the problem code when there is one', () => {
+    expect(apiErrorMessage(http(403, 'forbidden')).title).toBe("You don't have permission to do that");
+    expect(apiErrorMessage(http(429, 'rate_limited', 120)).detail).toBe('Try again in 2 minutes.');
+  });
+
+  it('falls back to the status', () => {
+    expect(apiErrorMessage(http(502)).title).toBe("The server isn't available right now");
+    expect(apiErrorMessage(http(418)).detail).toBe('The server answered with an error (HTTP 418). Try again.');
+  });
+});
+
+describe('signInErrorMessage', () => {
+  it('gives one message for wrong details', () => {
+    expect(signInErrorMessage(http(401, 'invalid_credentials')).title).toBe('Email or password is incorrect');
+  });
+
+  it('treats a 429 without a code as rate limiting', () => {
+    expect(signInErrorMessage(http(429, null, 30))).toEqual({ title: 'Too many sign-in attempts', detail: 'Try again in 30 seconds.' });
+  });
+
+  it('explains an instance that has not been set up', () => {
+    expect(signInErrorMessage(http(409, 'setup_required')).title).toBe("This server isn't set up yet");
+  });
+});
+
+describe('failureDialog', () => {
+  it('has nothing to say when the session ended, because sign-in is already showing', () => {
+    expect(failureDialog("Couldn't sign out of iPhone", http(401, 'unauthorized'))).toBeNull();
+  });
+
+  it('names the action that failed and explains why', () => {
+    expect(failureDialog("Couldn't sign out of iPhone", { kind: 'network' })).toEqual({
+      title: "Couldn't sign out of iPhone",
+      message: "Can't reach the server. Check your connection, then try again.",
+    });
+  });
+});

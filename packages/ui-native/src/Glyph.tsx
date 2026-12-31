@@ -1,0 +1,59 @@
+// Small outline glyphs used inside the kit's components, drawn on a 20px grid with a 1.5px stroke
+// and round caps, matching the app's icons. Decorative: hidden from screen readers.
+
+import type { ColorValue } from 'react-native';
+import Svg, { Circle, Path } from 'react-native-svg';
+
+export type GlyphName = 'chevronRight' | 'search' | 'clear' | 'alert' | 'info' | 'checkCircle';
+
+export interface GlyphProps {
+  name: GlyphName;
+  color: ColorValue;
+  size?: number;
+}
+
+export function Glyph({ name, color, size = 20 }: GlyphProps) {
+  return (
+    <Svg
+      width={size}
+      height={size}
+      viewBox="0 0 20 20"
+      fill="none"
+      stroke={color}
+      strokeWidth={1.5}
+      strokeLinecap="round"
+      strokeLinejoin="round"
+      accessibilityElementsHidden
+      importantForAccessibility="no-hide-descendants"
+    >
+      {name === 'chevronRight' && <Path d="m7.75 4.75 5.25 5.25-5.25 5.25" />}
+      {name === 'search' && (
+        <>
+          <Circle cx={8.75} cy={8.75} r={5.25} />
+          <Path d="m12.75 12.75 3.75 3.75" />
+        </>
+      )}
+      {name === 'clear' && <Path d="m6 6 8 8M14 6l-8 8" />}
+      {name === 'alert' && (
+        <>
+          <Path d="M8.7 3.95a1.5 1.5 0 0 1 2.6 0l5.9 10.3a1.5 1.5 0 0 1-1.3 2.25H4.1a1.5 1.5 0 0 1-1.3-2.25Z" />
+          <Path d="M10 8v3.5" />
+          <Circle cx={10} cy={13.9} r={0.6} fill={color} />
+        </>
+      )}
+      {name === 'info' && (
+        <>
+          <Circle cx={10} cy={10} r={7.25} />
+          <Path d="M10 9.25v4.5" />
+          <Circle cx={10} cy={6.6} r={0.6} fill={color} />
+        </>
+      )}
+      {name === 'checkCircle' && (
+        <>
+          <Circle cx={10} cy={10} r={7.25} />
+          <Path d="m6.75 10.25 2.25 2.25 4.25-4.75" />
+        </>
+      )}
+    </Svg>
+  );
+}

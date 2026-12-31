@@ -1,8 +1,8 @@
 /**
  * Beacon accounts API (v0.0.2): request and response shapes shared by the web and mobile apps.
  *
- * Mirrors the contract in docs/plans/2026-12-30-v0.0.2-accounts.md. When the server's OpenAPI
- * contract lands, these are checked against (or replaced by) the generated types in @beacon/api.
+ * Mirrors the contract in docs/plans/2026-12-30-v0.0.2-accounts.md. accounts.contract.ts checks
+ * that these are exactly the types generated from the server's OpenAPI contract (@beacon/api).
  * All timestamps are RFC 3339 strings; all IDs are UUIDv7 strings.
  */
 

@@ -1,6 +1,7 @@
 //! The OpenAPI 3.1 description of Beacon's HTTP API, generated from the handlers.
 
-use utoipa::OpenApi;
+use utoipa::openapi::security::{ApiKey, ApiKeyValue, Http, HttpAuthScheme, SecurityScheme};
+use utoipa::{Modify, OpenApi};
 use utoipa_axum::router::OpenApiRouter;
 
 use crate::AppState;
@@ -18,9 +19,44 @@ use crate::http::{API_PREFIX, documented_api_routes};
                        and `/api/ready` are unversioned. Errors use RFC 9457 problem details \
                        (`application/problem+json`).",
     ),
-    tags((name = "system", description = "Liveness, readiness and build identity.")),
+    tags(
+        (name = "system", description = "Liveness, readiness and build identity."),
+        (name = "setup", description = "First-run setup: the organisation and its owner."),
+        (name = "auth", description = "Signing in and out."),
+        (name = "sessions", description = "The caller's signed-in devices."),
+        (name = "people", description = "Profiles and the people directory."),
+        (name = "invites", description = "Inviting people by link."),
+    ),
+    modifiers(&SecuritySchemes),
 )]
 struct ApiDoc;
+
+/// How clients authenticate: the web app with the `beacon_session` cookie (and
+/// `X-Beacon-Client: web` on unsafe requests), the mobile apps with a bearer token.
+struct SecuritySchemes;
+
+impl Modify for SecuritySchemes {
+    fn modify(&self, openapi: &mut utoipa::openapi::OpenApi) {
+        let components = openapi.components.get_or_insert_with(Default::default);
+        components.add_security_scheme(
+            "session",
+            SecurityScheme::ApiKey(ApiKey::Cookie(ApiKeyValue::with_description(
+                "beacon_session",
+                "The web app's HttpOnly session cookie. Unsafe requests (POST, PUT, PATCH, \
+                 DELETE) must also send `X-Beacon-Client: web`.",
+            ))),
+        );
+        components.add_security_scheme(
+            "bearer",
+            SecurityScheme::Http(
+                Http::builder()
+                    .scheme(HttpAuthScheme::Bearer)
+                    .description(Some("The mobile apps' session token."))
+                    .build(),
+            ),
+        );
+    }
+}
 
 /// The OpenAPI document.
 pub fn document() -> utoipa::openapi::OpenApi {
