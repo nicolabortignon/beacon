@@ -11,6 +11,7 @@ import {
   View,
   useWindowDimensions,
 } from 'react-native';
+import { MAX_CONTENT_WIDTH } from './layout';
 import { useTheme } from './theme';
 import { scrimColor } from './trayModel';
 
@@ -34,8 +35,6 @@ export interface TrayProps {
   children: ReactNode;
 }
 
-/** A readable width on tablets, matching the app's content column. */
-const MAX_WIDTH = 520;
 // Spectrum 2 motion: enter with ease-out, leave sooner with ease-in; the sheet and scrim share one curve.
 const ENTER = { duration: 250, easing: Easing.bezier(0, 0, 0.4, 1) };
 const EXIT = { duration: 190, easing: Easing.bezier(0.5, 0, 1, 1) };
@@ -204,7 +203,7 @@ const styles = StyleSheet.create({
   fill: { flex: 1 },
   sheet: {
     width: '100%',
-    maxWidth: MAX_WIDTH,
+    maxWidth: MAX_CONTENT_WIDTH,
     maxHeight: '90%',
     alignSelf: 'center',
     borderCurve: 'continuous',

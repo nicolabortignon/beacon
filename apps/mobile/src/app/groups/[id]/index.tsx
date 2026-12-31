@@ -1,5 +1,5 @@
 import type { Group, GroupMember } from '@beacon/core';
-import { ActionButton, Avatar, Badge, Button, ListGroup, ListItem, ProgressCircle, SearchField, SegmentedControl, Text, useTheme } from '@beacon/ui-native';
+import { ActionButton, Avatar, Badge, Button, ListGroup, ListItem, MAX_CONTENT_WIDTH, ProgressCircle, SearchField, SegmentedControl, Text, useTheme } from '@beacon/ui-native';
 import { Stack, useFocusEffect, useLocalSearchParams, useNavigation, useRouter } from 'expo-router';
 import { useCallback, useEffect, useReducer, useRef, useState, type ReactElement } from 'react';
 import { AccessibilityInfo, Alert, FlatList, ScrollView, View } from 'react-native';
@@ -52,8 +52,6 @@ import { formatDate, parseTime } from '@/lib/time';
 import { useFeed } from '@/lib/useFeed';
 import { useNow } from '@/lib/useNow';
 
-/** Readable column width on tablets, as in the other screens. */
-const MAX_CONTENT_WIDTH = 520;
 
 type Tab = 'posts' | 'about' | 'members';
 

@@ -4,9 +4,9 @@
 // feed among other content (a group's tabs).
 
 import type { Post } from '@beacon/core';
-import { ProgressCircle, Text, useTheme } from '@beacon/ui-native';
+import { Button, MAX_CONTENT_WIDTH, ProgressCircle, Text, boxShadow, useTheme } from '@beacon/ui-native';
 import { useCallback, useEffect, useMemo, useRef, type ReactElement, type ReactNode } from 'react';
-import { AccessibilityInfo, FlatList, Pressable, StyleSheet, View, type ListViewToken } from 'react-native';
+import { AccessibilityInfo, FlatList, StyleSheet, View, type ListViewToken } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { EmptyState } from '@/components/EmptyState';
 import { ErrorNotice } from '@/components/ErrorNotice';
@@ -17,8 +17,6 @@ import type { FeedRow } from '@/lib/feed';
 import type { Feed } from '@/lib/useFeed';
 import { useNow } from '@/lib/useNow';
 
-/** Readable column width on tablets, as in the other screens. */
-const MAX_CONTENT_WIDTH = 520;
 
 export interface FeedEmptyCopy {
   readonly icon: IconName;
@@ -160,22 +158,30 @@ export function feedRefreshing(feed: Feed): boolean {
   return feed.state.request === 'refresh' && feed.state.status === 'loading';
 }
 
-/** The floating "New posts" button, over the top of the list, while a check has found some. */
+/**
+ * The floating "New posts" button, over the top of the list, while a check has found some. Neutral,
+ * not accent: the screen's one accent action stays the one in its header.
+ */
 export function NewPostsOverlay({ feed, onShow }: { feed: Feed; onShow: () => void }) {
-  const { spacing } = useTheme();
+  const theme = useTheme();
   const hasPending = feed.state.pending !== null;
   useEffect(() => {
     if (hasPending) AccessibilityInfo.announceForAccessibilityWithOptions('New posts are available.', { queue: true });
   }, [hasPending]);
   if (!hasPending) return null;
   return (
-    <View pointerEvents="box-none" style={[StyleSheet.absoluteFill, { alignItems: 'center', paddingTop: spacing[200] }]}>
-      <NewPostsButton
+    <View style={[StyleSheet.absoluteFill, { pointerEvents: 'box-none', alignItems: 'center', paddingTop: theme.spacing[200] }]}>
+      <Button
+        variant="primary"
+        accessibilityHint="Shows the newest posts at the top of the feed"
         onPress={() => {
           feed.showPending();
           onShow();
         }}
-      />
+        style={{ alignSelf: 'center', boxShadow: boxShadow(theme.shadows.elevated) }}
+      >
+        New posts
+      </Button>
     </View>
   );
 }
@@ -195,34 +201,5 @@ function UnreadDivider() {
       <Text variant="metaStrong">New since you last looked</Text>
       {rule}
     </View>
-  );
-}
-
-/** Floats over the top of the feed; the one accent element while it's shown. */
-function NewPostsButton({ onPress }: { onPress: () => void }) {
-  const theme = useTheme();
-  return (
-    <Pressable
-      accessibilityRole="button"
-      accessibilityLabel="New posts"
-      accessibilityHint="Shows the newest posts at the top of the feed"
-      onPress={onPress}
-      style={({ pressed }) => ({
-        minHeight: theme.minTouchTarget,
-        paddingHorizontal: theme.spacing[400],
-        borderRadius: 9999,
-        justifyContent: 'center',
-        backgroundColor: pressed ? theme.colors.accentBackgroundDown : theme.colors.accentBackground,
-        shadowColor: '#000',
-        shadowOpacity: 0.2,
-        shadowRadius: 6,
-        shadowOffset: { width: 0, height: 2 },
-        elevation: 4,
-      })}
-    >
-      <Text variant="ui" style={[theme.textStyle('ui', 700), { color: theme.colors.staticWhite }]}>
-        New posts
-      </Text>
-    </Pressable>
   );
 }

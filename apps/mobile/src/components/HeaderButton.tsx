@@ -17,7 +17,8 @@ export interface HeaderButtonProps {
 export function HeaderButton({ label, onPress, primary = false, disabled = false, busy = false, accessibilityHint }: HeaderButtonProps) {
   const theme = useTheme();
   const { colors } = theme;
-  const color = disabled ? colors.disabledContent : primary ? colors.accentContent : colors.neutralContent;
+  const color = (pressed: boolean) =>
+    disabled ? colors.disabledContent : primary ? (pressed ? colors.accentContentDown : colors.accentContent) : pressed ? colors.neutralContentDown : colors.neutralContent;
   return (
     <Pressable
       accessibilityRole="button"
@@ -26,21 +27,22 @@ export function HeaderButton({ label, onPress, primary = false, disabled = false
       accessibilityState={{ disabled, busy }}
       disabled={disabled || busy}
       onPress={onPress}
-      hitSlop={8}
-      style={({ pressed }) => ({
+      hitSlop={theme.spacing[100]}
+      style={{
         minHeight: theme.minTouchTarget,
         minWidth: theme.minTouchTarget,
         paddingHorizontal: theme.spacing[100],
         alignItems: 'center',
         justifyContent: 'center',
-        opacity: pressed ? 0.6 : 1,
-      })}
+      }}
     >
-      {busy ? (
-        <ActivityIndicator color={colors.neutralSubduedContent} />
-      ) : (
-        <NativeText style={[theme.textStyle('ui', primary ? 700 : 500), { color }]}>{label}</NativeText>
-      )}
+      {({ pressed }) =>
+        busy ? (
+          <ActivityIndicator color={colors.neutralSubduedContent} />
+        ) : (
+          <NativeText style={[theme.textStyle('ui', primary ? 700 : 500), { color: color(pressed) }]}>{label}</NativeText>
+        )
+      }
     </Pressable>
   );
 }

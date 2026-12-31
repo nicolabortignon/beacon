@@ -4,7 +4,7 @@
 // above the keyboard, and "who can see this" is stated before posting.
 
 import type { GroupRef, HashtagCount, Post, UserSummary } from '@beacon/core';
-import { ActionButton, Avatar, Button, InlineAlert, ListItem, ProgressCircle, Text, Tray, useTheme } from '@beacon/ui-native';
+import { ActionButton, Avatar, Button, InlineAlert, ListItem, MAX_CONTENT_WIDTH, ProgressCircle, Text, Tray, useTheme } from '@beacon/ui-native';
 import { Stack, useLocalSearchParams, usePreventRemove, useRouter } from 'expo-router';
 import { useHeaderHeight } from 'expo-router/react-navigation';
 import { useCallback, useEffect, useMemo, useReducer, useRef, useState, type ComponentRef } from 'react';
@@ -29,8 +29,6 @@ import { newIdempotencyKey } from '@/lib/idempotency';
 import type { ErrorMessage } from '@/lib/messages';
 import { useApi, useSession } from '@/lib/session';
 
-/** Readable column width on tablets, as in the other screens. */
-const MAX_CONTENT_WIDTH = 520;
 /** Suggestions wait for a short pause in typing. */
 const SUGGESTION_DELAY_MS = 200;
 const MAX_SUGGESTIONS = 4;
@@ -305,7 +303,7 @@ export default function ComposeScreen() {
         ) : null}
       </View>
       {shownSuggestions !== null ? (
-        <View accessibilityLabel="Suggestions" style={[column, { borderTopWidth: 1, borderTopColor: colors.gray[200], backgroundColor: colors.backgroundLayer1 }]}>
+        <View accessibilityLabel="Suggestions" style={[column, { borderTopWidth: theme.borderWidth[100], borderTopColor: colors.gray[200], backgroundColor: colors.backgroundLayer1 }]}>
           {shownSuggestions.kind === 'people'
             ? shownSuggestions.items.map((person) => (
                 <ListItem
@@ -331,7 +329,7 @@ export default function ComposeScreen() {
       <View
         accessibilityRole="toolbar"
         accessibilityLabel="Formatting"
-        style={{ borderTopWidth: 1, borderTopColor: colors.gray[200], backgroundColor: colors.backgroundLayer1, paddingBottom: insets.bottom > 0 ? 0 : spacing[50] }}
+        style={{ borderTopWidth: theme.borderWidth[100], borderTopColor: colors.gray[200], backgroundColor: colors.backgroundLayer1, paddingBottom: insets.bottom > 0 ? 0 : spacing[50] }}
       >
         <ScrollView horizontal keyboardShouldPersistTaps="always" contentContainerStyle={[column, { paddingHorizontal: spacing[200], gap: spacing[50] }]}>
           {TOOLBAR.map(({ format, icon, label }) => (

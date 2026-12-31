@@ -55,12 +55,13 @@ export function ChoiceList<T extends string>({ label, choices, value, onChange }
                   backgroundColor: pressed ? colors.gray[200] : 'transparent',
                 })}
               >
+                {/* Spectrum 2's radio: selected, the ring fills in around a small dot. */}
                 <View
                   style={{
-                    width: 22,
-                    height: 22,
-                    borderRadius: 11,
-                    borderWidth: selected ? 7 : theme.borderWidth[200],
+                    width: theme.controlSize.large,
+                    height: theme.controlSize.large,
+                    borderRadius: theme.controlSize.large / 2,
+                    borderWidth: selected ? (theme.controlSize.large - theme.radioSelectionIndicator) / 2 : theme.borderWidth[200],
                     borderColor: disabled ? colors.disabledContent : selected ? colors.neutralContent : colors.borderStrong,
                   }}
                 />

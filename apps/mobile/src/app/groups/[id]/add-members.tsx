@@ -1,5 +1,5 @@
 import { GROUP_LIMITS, type UserSummary } from '@beacon/core';
-import { Avatar, InlineAlert, ProgressCircle, SearchField, Text, useTheme } from '@beacon/ui-native';
+import { Avatar, InlineAlert, MAX_CONTENT_WIDTH, ProgressCircle, SearchField, Text, useTheme } from '@beacon/ui-native';
 import { Stack, useLocalSearchParams, useNavigation, useRouter } from 'expo-router';
 import { useCallback, useEffect, useReducer, useRef, useState } from 'react';
 import { AccessibilityInfo, FlatList, Pressable, View } from 'react-native';
@@ -14,8 +14,6 @@ import { apiErrorMessage, type ErrorMessage } from '@/lib/messages';
 import { jobLine } from '@/lib/profile';
 import { useApi } from '@/lib/session';
 
-/** Readable column width on tablets, as in the other screens. */
-const MAX_CONTENT_WIDTH = 520;
 
 /** Choose people from the directory and add them to a group (up to 50 at a time). */
 export default function AddMembersScreen() {
@@ -174,27 +172,31 @@ function ChoosablePerson({ person, chosen, disabled, onPress }: { person: UserSu
         paddingHorizontal: spacing[300],
         borderRadius: theme.cornerRadius.large,
         backgroundColor: pressed ? colors.gray[200] : 'transparent',
-        opacity: disabled ? 0.5 : 1,
       })}
     >
-      <Avatar name={person.displayName} size={44} />
+      {/* Disabled (the limit is reached): Spectrum's disabled colours, and its disabled opacity for the avatar. */}
+      <View style={{ opacity: disabled ? theme.opacity.disabled : 1 }}>
+        <Avatar name={person.displayName} size={44} />
+      </View>
       <View style={{ flex: 1, gap: spacing[50] }}>
-        <Text variant="titleSm">{person.displayName}</Text>
-        {job !== null ? <Text tone="subdued">{job}</Text> : null}
+        <Text variant="titleSm" tone={disabled ? 'disabled' : 'default'}>
+          {person.displayName}
+        </Text>
+        {job !== null ? <Text tone={disabled ? 'disabled' : 'subdued'}>{job}</Text> : null}
       </View>
       <View
         style={{
-          width: 24,
-          height: 24,
+          width: theme.controlSize.large,
+          height: theme.controlSize.large,
           borderRadius: theme.cornerRadius.small,
           borderWidth: theme.borderWidth[200],
-          borderColor: chosen ? colors.neutralContent : colors.borderStrong,
+          borderColor: disabled ? colors.disabledContent : chosen ? colors.neutralContent : colors.borderStrong,
           backgroundColor: chosen ? colors.neutralContent : 'transparent',
           alignItems: 'center',
           justifyContent: 'center',
         }}
       >
-        {chosen ? <Icon name="checkmark" color={colors.gray[25]} size={18} /> : null}
+        {chosen ? <Icon name="checkmark" color={colors.gray[25]} size={theme.controlSize.large - 2 * theme.borderWidth[200]} /> : null}
       </View>
     </Pressable>
   );
