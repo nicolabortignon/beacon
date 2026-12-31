@@ -13,7 +13,7 @@ import PinOffIcon from '@react-spectrum/s2/icons/PinOff';
 import PinOnIcon from '@react-spectrum/s2/icons/PinOn';
 import {iconStyle, style} from '@react-spectrum/s2/style' with {type: 'macro'};
 import {useMutation, useQueryClient} from '@tanstack/react-query';
-import {type ReactNode, type Ref, useId, useMemo, useRef, useState} from 'react';
+import {type Ref, useId, useMemo, useRef, useState} from 'react';
 import {Initials} from '../app/Initials';
 import {PostEditor} from '../composer';
 import {errorMessage} from '../lib/errors';
@@ -56,6 +56,20 @@ export const metaRow = style({display: 'flex', flexWrap: 'wrap', alignItems: 'ce
 
 const pinnedLabel = style({display: 'inline-flex', alignItems: 'center', gap: 4});
 
+const unreadDivider = style({
+  display: 'flex',
+  alignItems: 'center',
+  gap: 8,
+  marginTop: 8,
+  color: 'accent',
+  fontFamily: '--beacon-font-mono',
+  fontSize: '[12px]',
+  lineHeight: '[16px]',
+  '--line': {type: 'backgroundColor', value: 'accent'}
+});
+
+const dividerLine = style({flexGrow: 1, height: 1, backgroundColor: '--line'});
+
 
 export interface PostCardProps {
   post: Post;
@@ -63,8 +77,11 @@ export interface PostCardProps {
   showGroup?: boolean;
   /** In a feed (the WAI-ARIA feed pattern): its position, and the number of posts (-1: unknown). */
   feedPosition?: {posInSet: number; setSize: number};
-  /** Shown at the top of the post's article, e.g. the "new since you last looked" divider. */
-  before?: ReactNode;
+  /**
+   * The first post at or below the reader's "seen" marker: the "New since you last looked"
+   * divider goes above it, and screen readers hear it with the post.
+   */
+  isFirstNew?: boolean;
   /** Called with the post's ID once the reader has deleted it. */
   onDeleted?: (postId: string) => void;
   /** The post's article element. */
@@ -79,12 +96,13 @@ export function PostCard({
   post,
   showGroup = true,
   feedPosition,
-  before,
+  isFirstNew = false,
   onDeleted,
   articleRef
 }: PostCardProps) {
   const titleId = useId();
   const bodyId = useId();
+  const dividerId = useId();
   const blocks = useMemo(() => parseBeaconMarkdown(post.body), [post.body]);
   const [isEditing, setEditing] = useState(false);
   const menuButton = useRef<{focus(): void} | null>(null);
@@ -92,13 +110,21 @@ export function PostCard({
     <article
       ref={articleRef}
       aria-labelledby={titleId}
-      aria-describedby={isEditing ? undefined : bodyId}
+      aria-describedby={
+        [isFirstNew && dividerId, !isEditing && bodyId].filter(Boolean).join(' ') || undefined
+      }
       tabIndex={feedPosition ? 0 : undefined}
       aria-posinset={feedPosition?.posInSet}
       aria-setsize={feedPosition?.setSize}
       data-post-id={post.id}
       className={style({display: 'flex', flexDirection: 'column', gap: 8})}>
-      {before}
+      {isFirstNew && (
+        <div id={dividerId} className={unreadDivider}>
+          <span className={dividerLine} />
+          <span>New since you last looked</span>
+          <span className={dividerLine} />
+        </div>
+      )}
       <div className={card}>
         <div className={header}>
           <Initials name={post.author.displayName} />

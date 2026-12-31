@@ -138,6 +138,12 @@ describe('home feed', () => {
     // Above the first post at or below the marker: posts 4 and 3 are new.
     expect(within(articles[2]!).getByText('New since you last looked')).toBeDefined();
     expect(screen.getAllByText('New since you last looked')).toHaveLength(1);
+    // Screen readers moving from post to post hear it with the post.
+    const description = (articles[2]!.getAttribute('aria-describedby') ?? '')
+      .split(' ')
+      .map(id => document.getElementById(id)?.textContent)
+      .join(' ');
+    expect(description).toBe('New since you last looked Post number 2');
   });
 
   it('draws no divider when nothing is new', async () => {

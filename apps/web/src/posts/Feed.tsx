@@ -51,20 +51,6 @@ const newPostsBar = style({
   overflow: 'visible'
 });
 
-const unreadDivider = style({
-  display: 'flex',
-  alignItems: 'center',
-  gap: 8,
-  marginTop: 8,
-  color: 'accent',
-  fontFamily: '--beacon-font-mono',
-  fontSize: '[12px]',
-  lineHeight: '[16px]',
-  '--line': {type: 'backgroundColor', value: 'accent'}
-});
-
-const dividerLine = style({flexGrow: 1, height: 1, backgroundColor: '--line'});
-
 const skeletonCard = style({
   display: 'flex',
   flexDirection: 'column',
@@ -323,7 +309,7 @@ export function Feed({source, label, emptyState, showGroup = true, renderError}:
               showGroup={showGroup}
               feedPosition={{posInSet: position + 1, setSize}}
               articleRef={post.id === newestFetched?.id ? watchNewest : undefined}
-              before={index === dividerIndex ? <UnreadDivider /> : undefined}
+              isFirstNew={index === dividerIndex}
               onDeleted={() => setFocusIndexAfterDelete(position)}
             />
           );
@@ -413,16 +399,6 @@ export function unreadDividerIndex(
   if (index <= 0) return null;
   const isNews = (post: Post) => !wasAddedHere(post) && post.author.id !== readerId;
   return items.slice(0, index).some(isNews) ? index : null;
-}
-
-function UnreadDivider() {
-  return (
-    <div className={unreadDivider}>
-      <span className={dividerLine} />
-      <span>New since you last looked</span>
-      <span className={dividerLine} />
-    </div>
-  );
 }
 
 /** Placeholder posts while the first page loads. Screen readers hear "Loading posts" instead. */
