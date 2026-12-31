@@ -2379,6 +2379,318 @@
     "plainText": "outer\ninner #deep\nitem"
   },
   {
+    "name": "tabs after a quote marker expand to tab stops of 4, so these list markers are code",
+    "input": "> - > - \t- \t- \t- \t- \t- \t- \t- \t- \tx\nHi @[Victim](user:0190a1b2-c3d4-7e5f-8a9b-0c1d2e3f4a5b) #spam",
+    "ast": [
+      {
+        "type": "quote",
+        "children": [
+          {
+            "type": "list",
+            "ordered": false,
+            "start": null,
+            "items": [
+              [
+                {
+                  "type": "quote",
+                  "children": [
+                    {
+                      "type": "list",
+                      "ordered": false,
+                      "start": null,
+                      "items": [
+                        [
+                          {
+                            "type": "code",
+                            "lang": null,
+                            "text": "-   -   -   -   -   -   -   -   x"
+                          }
+                        ]
+                      ]
+                    }
+                  ]
+                }
+              ]
+            ]
+          }
+        ]
+      },
+      {
+        "type": "paragraph",
+        "children": [
+          {
+            "type": "text",
+            "text": "Hi "
+          },
+          {
+            "type": "mention",
+            "userId": "0190a1b2-c3d4-7e5f-8a9b-0c1d2e3f4a5b",
+            "name": "Victim"
+          },
+          {
+            "type": "text",
+            "text": " "
+          },
+          {
+            "type": "hashtag",
+            "tag": "spam",
+            "text": "spam"
+          }
+        ]
+      }
+    ],
+    "mentions": [
+      "0190a1b2-c3d4-7e5f-8a9b-0c1d2e3f4a5b"
+    ],
+    "hashtags": [
+      "spam"
+    ],
+    "plainText": "-   -   -   -   -   -   -   -   x\nHi @Victim #spam"
+  },
+  {
+    "name": "tabs after quote markers at several columns",
+    "input": ">\t#a\n\n> >\t#b\n\n>  >\t\t#c",
+    "ast": [
+      {
+        "type": "quote",
+        "children": [
+          {
+            "type": "paragraph",
+            "children": [
+              {
+                "type": "hashtag",
+                "tag": "a",
+                "text": "a"
+              }
+            ]
+          }
+        ]
+      },
+      {
+        "type": "quote",
+        "children": [
+          {
+            "type": "quote",
+            "children": [
+              {
+                "type": "paragraph",
+                "children": [
+                  {
+                    "type": "hashtag",
+                    "tag": "b",
+                    "text": "b"
+                  }
+                ]
+              }
+            ]
+          }
+        ]
+      },
+      {
+        "type": "quote",
+        "children": [
+          {
+            "type": "quote",
+            "children": [
+              {
+                "type": "code",
+                "lang": null,
+                "text": "   #c"
+              }
+            ]
+          }
+        ]
+      }
+    ],
+    "mentions": [],
+    "hashtags": [
+      "a",
+      "b"
+    ],
+    "plainText": "#a\n#b\n   #c"
+  },
+  {
+    "name": "tabs indent code in a nested quote",
+    "input": "> >\t\tcode #x",
+    "ast": [
+      {
+        "type": "quote",
+        "children": [
+          {
+            "type": "quote",
+            "children": [
+              {
+                "type": "code",
+                "lang": null,
+                "text": "code #x"
+              }
+            ]
+          }
+        ]
+      }
+    ],
+    "mentions": [],
+    "hashtags": [],
+    "plainText": "code #x"
+  },
+  {
+    "name": "tabs in a list prefix without a quote marker stay tabs",
+    "input": "-\tx #a\n\n1.\t\ty #b",
+    "ast": [
+      {
+        "type": "list",
+        "ordered": false,
+        "start": null,
+        "items": [
+          [
+            {
+              "type": "paragraph",
+              "children": [
+                {
+                  "type": "text",
+                  "text": "x "
+                },
+                {
+                  "type": "hashtag",
+                  "tag": "a",
+                  "text": "a"
+                }
+              ]
+            }
+          ]
+        ]
+      },
+      {
+        "type": "list",
+        "ordered": true,
+        "start": 1,
+        "items": [
+          [
+            {
+              "type": "code",
+              "lang": null,
+              "text": " y #b"
+            }
+          ]
+        ]
+      }
+    ],
+    "mentions": [],
+    "hashtags": [
+      "a"
+    ],
+    "plainText": "x #a\n y #b"
+  },
+  {
+    "name": "a tab right before a quote marker counts as indentation, so this quote ends",
+    "input": "> #a\n>\n\t> #b",
+    "ast": [
+      {
+        "type": "quote",
+        "children": [
+          {
+            "type": "paragraph",
+            "children": [
+              {
+                "type": "hashtag",
+                "tag": "a",
+                "text": "a"
+              }
+            ]
+          }
+        ]
+      },
+      {
+        "type": "code",
+        "lang": null,
+        "text": "> #b"
+      }
+    ],
+    "mentions": [],
+    "hashtags": [
+      "a"
+    ],
+    "plainText": "#a\n> #b"
+  },
+  {
+    "name": "URLs and HTML after tabs that expand keep their places",
+    "input": ">\t<b> https://x.test/a_b_ #t\n>\t>\tsee https://y.test/(c) #u",
+    "ast": [
+      {
+        "type": "quote",
+        "children": [
+          {
+            "type": "paragraph",
+            "children": [
+              {
+                "type": "text",
+                "text": "<b> "
+              },
+              {
+                "type": "link",
+                "href": "https://x.test/a_b_",
+                "children": [
+                  {
+                    "type": "text",
+                    "text": "https://x.test/a_b_"
+                  }
+                ]
+              },
+              {
+                "type": "text",
+                "text": " "
+              },
+              {
+                "type": "hashtag",
+                "tag": "t",
+                "text": "t"
+              }
+            ]
+          },
+          {
+            "type": "quote",
+            "children": [
+              {
+                "type": "paragraph",
+                "children": [
+                  {
+                    "type": "text",
+                    "text": "see "
+                  },
+                  {
+                    "type": "link",
+                    "href": "https://y.test/(c)",
+                    "children": [
+                      {
+                        "type": "text",
+                        "text": "https://y.test/(c)"
+                      }
+                    ]
+                  },
+                  {
+                    "type": "text",
+                    "text": " "
+                  },
+                  {
+                    "type": "hashtag",
+                    "tag": "u",
+                    "text": "u"
+                  }
+                ]
+              }
+            ]
+          }
+        ]
+      }
+    ],
+    "mentions": [],
+    "hashtags": [
+      "t",
+      "u"
+    ],
+    "plainText": "<b> https://x.test/a_b_ #t\nsee https://y.test/(c) #u"
+  },
+  {
     "name": "lazy continuation line",
     "input": "> a\nb",
     "ast": [
