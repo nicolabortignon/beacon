@@ -51,6 +51,7 @@ new_nas() {
   git -C "$WORK" push --quiet origin main
   printf '%s\n' "BEACON_STACK_DIR=$STACK" BEACON_HOST_PORT=8100 > "$STACK/.env"
   printf '%s\n' '#!/usr/bin/env bash' 'echo "$*" >> "$FAKE/beaconctl-calls"' \
+    'echo "${BEACONCTL_FOREGROUND:-}" > "$FAKE/beaconctl-foreground"' \
     'exit "$(cat "$FAKE/beaconctl-rc" 2> /dev/null || echo 0)"' > "$STACK/beaconctl"
   chmod 755 "$STACK/beaconctl"
   memory 3000
@@ -92,6 +93,7 @@ sha="$(head_sha)"
 cycles 1
 assert_eq 1 "$(builds)" "it builds the commit"
 assert_ok "...as beacon-staging:<version>-<sha7>" grep -qx "deploy beacon-staging:0.1.0-${sha:0:7}" "$FAKE/beaconctl-calls"
+assert_eq 1 "$(cat "$FAKE/beaconctl-foreground")" "...in the foreground (the updater waits for it and logs its output)"
 assert_eq "$sha" "$(state last-main)" "...and remembers it handled the commit"
 cycles 1
 assert_eq 1 "$(deploys)" "the next poll does nothing"
@@ -158,6 +160,7 @@ echo 2 > "$FAKE/beaconctl-rc"
 cycles 1
 assert_eq "$failed_sha" "$(state failed)" "a deploy that needs a person (exit 2) marks the commit failed"
 assert_ok "...and points at NEEDS_ATTENTION" grep -q "NEEDS_ATTENTION" "$OUT"
+rm -f "$STACK/NEEDS_ATTENTION"  # a person resolved it (the updater wrote it: the fake beaconctl doesn't)
 sha="$(commit three)"
 echo 3 > "$FAKE/beaconctl-rc"
 cycles 1
@@ -165,6 +168,31 @@ assert_eq "$failed_sha" "$(state failed)" "a deploy refused because of NEEDS_ATT
 rm -f "$FAKE/beaconctl-rc"
 cycles 1
 assert_eq "$sha" "$(state last-main)" "...and is tried again on the next poll"
+
+section "updater: an exit 2 that left no NEEDS_ATTENTION"
+new_nas
+echo 2 > "$FAKE/beaconctl-rc"  # say the disk was full when beaconctl tried to write the marker
+cycles 2
+assert_ok "it writes NEEDS_ATTENTION itself" test -f "$STACK/NEEDS_ATTENTION"
+assert_ok "...saying what happened" grep -q "exited 2" "$STACK/NEEDS_ATTENTION"
+assert_eq 1 "$(deploys)" "...and deploys nothing more"
+rm -f "$STACK/NEEDS_ATTENTION"
+commit two > /dev/null
+chmod a-w "$STACK"  # and the updater can't write it either
+cycles 2
+chmod u+w "$STACK"
+rm -f "$FAKE/beaconctl-rc"
+assert_ok "if it can't write it, it holds every deploy" grep -q "Holding all deploys" "$OUT"
+assert_eq 2 "$(deploys)" "...deploying nothing more"
+
+section "updater: RESTORING stops it"
+new_nas
+echo "2026-12-31T00:00:00Z A restore of backups/x.sql.gz started and hasn't finished." > "$STACK/RESTORING"
+cycles 2
+assert_eq 0 "$(builds)" "while a restore hasn't finished it doesn't build"
+assert_eq 0 "$(deploys)" "...or deploy"
+assert_eq 1 "$(grep -c "RESTORING" "$OUT")" "...and says why, once"
+rm -f "$STACK/RESTORING"
 
 section "updater: builds wait for the build container's memory cap plus 512 MiB"
 new_nas
@@ -232,6 +260,28 @@ assert_ok "a failed build trims the build cache too" grep -q '^buildx prune --bu
 section "updater: its compose service"
 updater_service="$(sed -n '/^  updater:/,/^[^ ]/p' "$ROOT/deploy/nas/compose.yaml")"
 assert_ok "a stop waits up to 10 minutes for a deploy in progress" grep -q '^    stop_grace_period: 10m$' <<< "$updater_service"
+
+section "updater: stopping it during a build"
+new_nas
+touch "$FAKE/build-waits"  # the build runs until the builder is stopped
+(
+  cd "$TMP" || exit 1
+  export PATH="$FAKEBIN:$PATH" DOCKER="$FAKEBIN/docker" INTERVAL=1 WATCHDOG_INTERVAL=0.1
+  sh -c 'echo "$PPID"' > "$TMP/updater.pid"  # this subshell, which runs cycle()
+  . "$UPDATER"
+  cycle
+) > "$OUT" 2>&1 &
+cycle_job=$!
+tries=0
+until grep -q '^buildx build' "$FAKE/calls" 2> /dev/null || [ "$tries" -ge 100 ]; do sleep 0.1; tries=$((tries + 1)); done
+stop_sent="$(date +%s)"
+kill -TERM "$(cat "$TMP/updater.pid")"
+wait "$cycle_job"
+assert_ok "a stop during a build ends it within seconds" test $(($(date +%s) - stop_sent)) -le 3
+assert_ok "...by stopping the build container" grep -q '^buildx stop beacon-staging-builder' "$FAKE/calls"
+assert_eq 0 "$(deploys)" "...deploying nothing"
+assert_eq "" "$(state failed)" "...and without marking the commit failed"
+rm -f "$FAKE/build-waits"
 
 section "updater: what it says when it starts"
 new_nas
