@@ -1,6 +1,9 @@
 //! Rewrites a post so that pulldown-cmark parses it the way markdown-it parses it in `@beacon/core`:
 //!
 //! - **Line endings and NUL**, as markdown-it normalises them.
+//! - **Tabs after a closing code fence.** pulldown-cmark 0.13 only skips spaces there, so a tab
+//!   would leave the fence open and turn the rest of the post into code. CommonMark and
+//!   markdown-it allow tabs too, so they become spaces.
 //! - **Raw HTML is text.** pulldown-cmark can't turn HTML off. Every `<` it reads as HTML (an HTML
 //!   block's first lines, or an inline tag) gets [`MARKER`] right after it, which no tag can
 //!   contain. The extractor removes the markers from everything it reads, code included.
@@ -48,12 +51,43 @@ pub(crate) struct Prepared {
     pub(crate) urls: Vec<(Range<usize>, String)>,
 }
 
-/// `\r\n` and lone `\r` become `\n`; NUL becomes U+FFFD.
+/// `\r\n` and lone `\r` become `\n`; NUL becomes U+FFFD; tabs after a closing code fence become
+/// spaces.
 pub(crate) fn normalise(source: &str) -> String {
-    source
+    let text = source
         .replace("\r\n", "\n")
         .replace('\r', "\n")
-        .replace('\0', "\u{fffd}")
+        .replace('\0', "\u{fffd}");
+    if text.contains('\t') {
+        untab_fences(&text)
+    } else {
+        text
+    }
+}
+
+/// `text` with spaces for the tabs after a code fence: on each line that is, after indentation
+/// and quote markers, a run of at least three backticks or tildes followed only by spaces and
+/// tabs. Such a line opens or closes a fence, or it is a line of code, whose trailing whitespace
+/// changes nothing that is extracted. Every offset stays the same.
+fn untab_fences(text: &str) -> String {
+    let mut output = String::with_capacity(text.len());
+    for line in text.split_inclusive('\n') {
+        let content = line.strip_suffix('\n').unwrap_or(line);
+        let prefix = content.len() - content.trim_start_matches([' ', '\t', '>']).len();
+        let body = &content[prefix..];
+        let run = match body.as_bytes().first() {
+            Some(&fence @ (b'`' | b'~')) => body.bytes().take_while(|&b| b == fence).count(),
+            _ => 0,
+        };
+        let rest = &body[run..];
+        if run >= 3 && rest.contains('\t') && rest.trim_start_matches([' ', '\t']).is_empty() {
+            output.push_str(&line[..prefix + run]);
+            output.push_str(&line[prefix + run..].replace('\t', " "));
+        } else {
+            output.push_str(line);
+        }
+    }
+    output
 }
 
 pub(crate) fn prepare(original: &str) -> Prepared {
@@ -605,6 +639,14 @@ mod tests {
         };
         assert_eq!(text, "https://x.test/a_b_");
         assert_eq!(&prepared.source[range.clone()], "https%%%x%test%a%b%");
+    }
+
+    #[test]
+    fn tabs_after_a_fence_become_spaces() {
+        assert_eq!(normalise("```\ta\n```\t \t\n"), "```\ta\n```   \n");
+        assert_eq!(normalise("> ~~~~\t\r\n\t```\t"), "> ~~~~ \n\t``` ");
+        // Tabs elsewhere stay: before the fence, in an info string, and after two backticks.
+        assert_eq!(normalise("\t```\n```\tx\t\n``\t"), "\t```\n```\tx\t\n``\t");
     }
 
     #[test]

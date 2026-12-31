@@ -1041,6 +1041,259 @@
     "plainText": "#x"
   },
   {
+    "name": "a closing fence can be followed by a tab",
+    "input": "```\ncode\n```\t\n@[Ben](user:0190a1b2-c3d4-7e5f-8a9b-0c1d2e3f4a5c) #tag",
+    "ast": [
+      {
+        "type": "code",
+        "lang": null,
+        "text": "code"
+      },
+      {
+        "type": "paragraph",
+        "children": [
+          {
+            "type": "mention",
+            "userId": "0190a1b2-c3d4-7e5f-8a9b-0c1d2e3f4a5c",
+            "name": "Ben"
+          },
+          {
+            "type": "text",
+            "text": " "
+          },
+          {
+            "type": "hashtag",
+            "tag": "tag",
+            "text": "tag"
+          }
+        ]
+      }
+    ],
+    "mentions": [
+      "0190a1b2-c3d4-7e5f-8a9b-0c1d2e3f4a5c"
+    ],
+    "hashtags": [
+      "tag"
+    ],
+    "plainText": "code\n@Ben #tag"
+  },
+  {
+    "name": "a closing tilde fence can be followed by a tab",
+    "input": "~~~\ncode\n~~~\t\n#tag",
+    "ast": [
+      {
+        "type": "code",
+        "lang": null,
+        "text": "code"
+      },
+      {
+        "type": "paragraph",
+        "children": [
+          {
+            "type": "hashtag",
+            "tag": "tag",
+            "text": "tag"
+          }
+        ]
+      }
+    ],
+    "mentions": [],
+    "hashtags": [
+      "tag"
+    ],
+    "plainText": "code\n#tag"
+  },
+  {
+    "name": "a longer closing fence can be followed by a tab",
+    "input": "````\ncode\n`````\t\n#tag",
+    "ast": [
+      {
+        "type": "code",
+        "lang": null,
+        "text": "code"
+      },
+      {
+        "type": "paragraph",
+        "children": [
+          {
+            "type": "hashtag",
+            "tag": "tag",
+            "text": "tag"
+          }
+        ]
+      }
+    ],
+    "mentions": [],
+    "hashtags": [
+      "tag"
+    ],
+    "plainText": "code\n#tag"
+  },
+  {
+    "name": "an indented closing fence can be followed by a tab",
+    "input": "  ```\n  code\n   ```\t\n#tag",
+    "ast": [
+      {
+        "type": "code",
+        "lang": null,
+        "text": "code"
+      },
+      {
+        "type": "paragraph",
+        "children": [
+          {
+            "type": "hashtag",
+            "tag": "tag",
+            "text": "tag"
+          }
+        ]
+      }
+    ],
+    "mentions": [],
+    "hashtags": [
+      "tag"
+    ],
+    "plainText": "code\n#tag"
+  },
+  {
+    "name": "a closing fence can be followed by spaces and tabs",
+    "input": "```\ncode\n``` \t \t\n#tag",
+    "ast": [
+      {
+        "type": "code",
+        "lang": null,
+        "text": "code"
+      },
+      {
+        "type": "paragraph",
+        "children": [
+          {
+            "type": "hashtag",
+            "tag": "tag",
+            "text": "tag"
+          }
+        ]
+      }
+    ],
+    "mentions": [],
+    "hashtags": [
+      "tag"
+    ],
+    "plainText": "code\n#tag"
+  },
+  {
+    "name": "a closing fence can be followed by a tab and a lone CR",
+    "input": "```\rcode\r```\t\r#tag",
+    "ast": [
+      {
+        "type": "code",
+        "lang": null,
+        "text": "code"
+      },
+      {
+        "type": "paragraph",
+        "children": [
+          {
+            "type": "hashtag",
+            "tag": "tag",
+            "text": "tag"
+          }
+        ]
+      }
+    ],
+    "mentions": [],
+    "hashtags": [
+      "tag"
+    ],
+    "plainText": "code\n#tag"
+  },
+  {
+    "name": "closing fences followed by a tab in a quote and a list item",
+    "input": "> ```\n> code\n> ```\t\n> #a\n\n- ```\n  code\n  ```\t\n- #b",
+    "ast": [
+      {
+        "type": "quote",
+        "children": [
+          {
+            "type": "code",
+            "lang": null,
+            "text": "code"
+          },
+          {
+            "type": "paragraph",
+            "children": [
+              {
+                "type": "hashtag",
+                "tag": "a",
+                "text": "a"
+              }
+            ]
+          }
+        ]
+      },
+      {
+        "type": "list",
+        "ordered": false,
+        "start": null,
+        "items": [
+          [
+            {
+              "type": "code",
+              "lang": null,
+              "text": "code"
+            }
+          ],
+          [
+            {
+              "type": "paragraph",
+              "children": [
+                {
+                  "type": "hashtag",
+                  "tag": "b",
+                  "text": "b"
+                }
+              ]
+            }
+          ]
+        ]
+      }
+    ],
+    "mentions": [],
+    "hashtags": [
+      "a",
+      "b"
+    ],
+    "plainText": "code\n#a\ncode\n#b"
+  },
+  {
+    "name": "a tab before a fence makes indented code",
+    "input": "\t```\ncode\n```\t\n#tag",
+    "ast": [
+      {
+        "type": "code",
+        "lang": null,
+        "text": "```"
+      },
+      {
+        "type": "paragraph",
+        "children": [
+          {
+            "type": "text",
+            "text": "code"
+          }
+        ]
+      },
+      {
+        "type": "code",
+        "lang": null,
+        "text": "#tag"
+      }
+    ],
+    "mentions": [],
+    "hashtags": [],
+    "plainText": "```\ncode\n#tag"
+  },
+  {
     "name": "bullet list",
     "input": "- one\n- two\n* three",
     "ast": [
