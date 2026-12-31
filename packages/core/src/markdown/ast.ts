@@ -32,4 +32,10 @@ export interface BeaconMarkdownExtract {
   hashtags: string[];
   /** What a reader sees: blocks, list items and line breaks separated by `\n`, trimmed. */
   plainText: string;
+  /**
+   * Whether block quotes, lists and list items nest 20 levels deep, counting each of them.
+   * markdown-it hides content in such a post, so the server rejects it and composers should warn
+   * before sending.
+   */
+  tooDeep: boolean;
 }

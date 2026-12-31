@@ -1,3 +1,4 @@
+import linkifyPackage from 'linkify-it/package.json';
 import { describe, expect, it } from 'vitest';
 import fixtures from '../../../../contracts/beacon-markdown/fixtures.json';
 import type { Block } from './ast';
@@ -11,6 +12,8 @@ interface Fixture {
   mentions: string[];
   hashtags: string[];
   plainText: string;
+  /** Present, and true, only for posts whose blocks nest too deep. */
+  tooDeep?: boolean;
 }
 
 const cases = fixtures as unknown as Fixture[];
@@ -21,16 +24,23 @@ describe('Beacon Markdown conformance fixtures', () => {
     expect(new Set(cases.map((fixture) => fixture.name)).size).toBe(cases.length);
   });
 
+  it('finds bare URLs with linkify-it 6.1, which the Rust extractor ports', () => {
+    // The root package.json pins it with an override. Before moving to another version, compare
+    // its rules with crates/content/src/linkify.rs.
+    expect(linkifyPackage.version).toMatch(/^6\.1\.\d+$/);
+  });
+
   describe.each(cases)('$name', (fixture) => {
     it('parses to the expected tree', () => {
       expect(parseBeaconMarkdown(fixture.input)).toStrictEqual(fixture.ast);
     });
 
-    it('extracts the expected mentions, hashtags and plain text', () => {
+    it('extracts the expected mentions, hashtags, plain text and depth flag', () => {
       expect(extractBeaconMarkdown(fixture.input)).toStrictEqual({
         mentions: fixture.mentions,
         hashtags: fixture.hashtags,
         plainText: fixture.plainText,
+        tooDeep: fixture.tooDeep ?? false,
       });
     });
   });

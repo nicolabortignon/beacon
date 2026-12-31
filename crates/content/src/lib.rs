@@ -6,7 +6,14 @@
 //!
 //! The TypeScript side builds on markdown-it; this crate builds on pulldown-cmark and rewrites the
 //! input first so the two engines see the same document (see `prepare`): raw HTML becomes text,
-//! and bare `http(s)` URLs are matched with a port of markdown-it's linkify rules.
+//! and bare `http(s)` URLs are matched with a port of markdown-it's linkify rules. The README lists
+//! the constructs where the two can still differ.
+//!
+//! The input is a post body as the server stores it. The v0.0.3 plan's post limits make the server
+//! reject bodies holding C0 control characters other than tab and newline before it calls
+//! [`extract`]. `extract` still takes any string and never panics, but form feed and vertical tab,
+//! which the two engines read differently in block syntax, can then give results the clients
+//! don't show.
 
 mod chars;
 mod extract;

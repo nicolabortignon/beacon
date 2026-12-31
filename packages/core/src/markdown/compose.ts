@@ -12,6 +12,8 @@ const LINE_BREAK = /\r\n?|\n/g;
 // Control characters other than tab. None belong in a name, and parsers don't keep them all: NUL
 // becomes U+FFFD.
 const CONTROL = /[\0-\x08\x0b-\x1f\x7f-\x9f]/g;
+// A UUID in the 8-4-4-4-12 hexadecimal form, as a mention's destination needs it.
+const USER_ID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
 /**
  * Writes a mention as Beacon Markdown: `@[Name](user:<uuid>)`, with every ASCII punctuation
@@ -21,8 +23,15 @@ const CONTROL = /[\0-\x08\x0b-\x1f\x7f-\x9f]/g;
  * Names are single-line text without surrounding whitespace, which the parser would trim: line
  * breaks become spaces, other control characters except tab are dropped and the name is trimmed.
  * A name that is empty after that can't form a mention.
+ *
+ * @throws TypeError when `userId` isn't a UUID in the 8-4-4-4-12 hexadecimal form (in any case).
+ * User IDs come from the directory, so that's a bug in the caller; written anyway, the link would
+ * show as plain text rather than as a mention.
  */
 export function serializeMention(name: string, userId: string): string {
+  if (typeof userId !== 'string' || !USER_ID.test(userId)) {
+    throw new TypeError('serializeMention needs a UUID as the user ID');
+  }
   const clean = trimWhiteSpace(name.replace(LINE_BREAK, ' ').replace(CONTROL, ''));
   return `@[${clean.replace(ASCII_PUNCTUATION, '\\$&')}](user:${userId.toLowerCase()})`;
 }
@@ -47,7 +56,7 @@ const HASHTAG_QUERY = /^(?:\p{L}[\p{L}\p{M}\p{Nd}_\u200c\u200d]*)?$/u;
 /** Longest mention query, in code points. */
 const MAX_MENTION_QUERY = 64;
 
-/** The code point that ends at `index` (exclusive), and its length in UTF-16 units. */
+/** The code point that ends at `index` (exclusive): one UTF-16 unit, or two for a surrogate pair. */
 function codePointBefore(text: string, index: number): string {
   const low = text.charCodeAt(index - 1);
   if (index >= 2 && low >= 0xdc00 && low <= 0xdfff) {
