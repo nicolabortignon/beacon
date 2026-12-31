@@ -353,6 +353,27 @@ assert_eq "sha256:$R3" "$(running)" "...which runs"
 assert_ok "...and deploy.log says .env needs fixing" logged "rolled back to 0.0.3-3333333, but .env still names 0.0.5-5555555"
 assert_ok "...and so does the output" grep -q "set BEACON_IMAGE_TAG=0.0.3-3333333" "$OUT"
 
+section "beaconctl deploy: recovery when beaconctl stops after the new version started"
+new_stack
+image 0.0.1-1111111 "$R1"
+image 0.0.2-2222222 "$R2"
+image 0.0.3-3333333 "$R3" never-ready
+ctl deploy beacon-staging:0.0.1-1111111 && ctl deploy beacon-staging:0.0.2-2222222 || { fail "set-up deploys"; show_output; }
+# A signal beaconctl doesn't ignore (here SIGUSR1) ends it while it waits for the new version,
+# which may have migrated the database already: the EXIT trap restores the dump.
+(cd "$STACK" && export PATH="$FAKEBIN:$PATH" DOCKER="$FAKEBIN/docker" HEALTH_TIMEOUT=60 LOCK_TIMEOUT=0 \
+  BEACONCTL_FOREGROUND=1 && exec ./beaconctl deploy beacon-staging:0.0.3-3333333) > "$OUT" 2>&1 &
+deploy_pid=$!
+tries=0
+until [ "$(running)" = "sha256:$R3" ] || [ "$tries" -ge 100 ]; do sleep 0.1; tries=$((tries + 1)); done
+kill -USR1 "$deploy_pid"
+wait "$deploy_pid" 2> /dev/null  # (it dies of the signal once the trap has run)
+assert_eq "sha256:$R2" "$(running)" "beaconctl stopped while the new version starts: the old version runs again"
+assert_eq "data+$R1+$R2" "$(db)" "...on the database as it was before"
+assert_eq 0.0.2-2222222 "$(env_of BEACON_IMAGE_TAG)" "...which .env names"
+assert_ok "...and deploy.log says so" logged "0.0.3-3333333: failed (beaconctl stopped unexpectedly; rolled back to 0.0.2-2222222)"
+assert_ok "...leaving no RESTORING behind" test ! -e "$STACK/RESTORING"
+
 section "beaconctl: .env with a key written twice"
 new_stack
 image 0.0.1-1111111 "$R1"
