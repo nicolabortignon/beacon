@@ -204,6 +204,12 @@ start_postgres() {
 
 # ---------------------------------------------------------------- database
 
+# dump_complete <file>: pg_dump writes "PostgreSQL database dump complete" at the very end, so
+# its presence proves the dump is whole. Only a few lines (\unrestrict, blank lines) follow it.
+dump_complete() {
+  gzip -dc "$1" 2> /dev/null | tail -n 20 | grep -q 'PostgreSQL database dump complete'
+}
+
 # backup_db <label>: dump into backups/ and print the file's path.
 backup_db() {
   local label="$1" file tmp
@@ -219,8 +225,7 @@ backup_db() {
     err "pg_dump failed"
     return 1
   fi
-  # pg_dump writes this line last, so its presence proves the dump is complete.
-  if ! gzip -dc "$tmp" | tail -n 5 | grep -q 'PostgreSQL database dump complete'; then
+  if ! dump_complete "$tmp"; then
     rm -f "$tmp"
     err "The dump is incomplete"
     return 1

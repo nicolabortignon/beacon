@@ -133,6 +133,15 @@ assert_eq "sha256:$R1" "$(running)" "the running version is started again"
 assert_eq 1 "$(ls -1 "$STACK/backups" | grep -c -- '-pre-restore\.sql\.gz$')" "a safety dump was taken first"
 assert_eq 1 "$(rc restore backups/nothing-here.sql.gz --yes)" "restoring a missing file fails"
 
+section "beaconctl backup: the end marker check"
+# pg_dump ends with "-- PostgreSQL database dump complete" and, since 17.6, a few lines more
+# (\unrestrict). The check must not depend on exactly how many.
+echo 3 > "$FAKE/dump-trailer"
+before="$(dumps)"
+if ctl backup; then pass; else fail "a dump with a few lines after the end marker is complete"; show_output; fi
+assert_eq $((before + 1)) "$(dumps)" "...and is kept"
+rm -f "$FAKE/dump-trailer"
+
 # ---------------------------------------------------------------- summary
 
 echo
