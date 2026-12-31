@@ -221,6 +221,13 @@ export function isUnreadable(error: ApiError): boolean {
   return error.kind === 'http' && (error.status === 403 || error.status === 404);
 }
 
+/** How many posts "New posts" would add: those in the held page that aren't listed yet. */
+export function pendingCount(state: FeedState): number {
+  if (state.pending === null) return 0;
+  const listed = new Set([...state.pinned, ...state.items].map((post) => post.id));
+  return [...(state.pending.pinned ?? []), ...state.pending.items].filter((post) => !listed.has(post.id)).length;
+}
+
 /** True when the list can ask for its next page. */
 export function canLoadMore(state: FeedState): boolean {
   return state.status === 'done' && state.nextCursor !== null;

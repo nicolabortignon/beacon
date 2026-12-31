@@ -553,6 +553,7 @@ export default function GroupScreen() {
   return (
     <View style={{ flex: 1, backgroundColor: colors.backgroundBase }}>
       <Stack.Screen options={{ title: group.name }} />
+      {tab === 'posts' ? <NewPostsOverlay feed={feed} onShow={() => list.current?.scrollToOffset({ offset: 0, animated: true })} /> : null}
       <FlatList<TabRow>
         ref={list}
         data={rows}
@@ -588,7 +589,6 @@ export default function GroupScreen() {
           alignSelf: 'center',
         }}
       />
-      {tab === 'posts' ? <NewPostsOverlay feed={feed} onShow={() => list.current?.scrollToOffset({ offset: 0, animated: true })} /> : null}
     </View>
   );
 }

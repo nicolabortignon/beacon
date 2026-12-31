@@ -13,7 +13,7 @@ import { ErrorNotice } from '@/components/ErrorNotice';
 import type { IconName } from '@/components/Icon';
 import { PostCard, usePostMenu } from '@/components/PostCard';
 import type { ApiError } from '@/lib/api';
-import type { FeedRow } from '@/lib/feed';
+import { pendingCount, type FeedRow } from '@/lib/feed';
 import type { Feed } from '@/lib/useFeed';
 import { useNow } from '@/lib/useNow';
 
@@ -68,6 +68,7 @@ export function FeedList({ feed, showGroup, empty, loadingLabel, bottomInset = f
 
   return (
     <View style={{ flex: 1 }}>
+      <NewPostsOverlay feed={feed} onShow={() => list.current?.scrollToOffset({ offset: 0, animated: true })} />
       <FlatList<FeedRow>
         ref={list}
         data={rows}
@@ -90,7 +91,6 @@ export function FeedList({ feed, showGroup, empty, loadingLabel, bottomInset = f
           alignSelf: 'center',
         }}
       />
-      <NewPostsOverlay feed={feed} onShow={() => list.current?.scrollToOffset({ offset: 0, animated: true })} />
     </View>
   );
 }
@@ -165,18 +165,22 @@ export function feedRefreshing(feed: Feed): boolean {
 export function NewPostsOverlay({ feed, onShow }: { feed: Feed; onShow: () => void }) {
   const theme = useTheme();
   const hasPending = feed.state.pending !== null;
+  const count = pendingCount(feed.state);
+  const posts = count === 1 ? '1 new post' : `${count} new posts`;
   useEffect(() => {
     if (hasPending) AccessibilityInfo.announceForAccessibilityWithOptions('New posts are available.', { queue: true });
   }, [hasPending]);
   if (!hasPending) return null;
+  // Render it before the list, so screen readers reach it first; zIndex keeps it drawn on top.
   return (
-    <View style={[StyleSheet.absoluteFill, { pointerEvents: 'box-none', alignItems: 'center', paddingTop: theme.spacing[200] }]}>
+    <View style={[StyleSheet.absoluteFill, { pointerEvents: 'box-none', zIndex: 1, alignItems: 'center', paddingTop: theme.spacing[200] }]}>
       <Button
         variant="primary"
-        accessibilityHint="Shows the newest posts at the top of the feed"
+        accessibilityHint={count > 0 ? `Shows ${posts} at the top of the feed` : 'Shows the newest posts at the top of the feed'}
         onPress={() => {
           feed.showPending();
           onShow();
+          AccessibilityInfo.announceForAccessibilityWithOptions(count > 0 ? `Showing ${posts}, at the top of the feed.` : 'Showing the newest posts.', { queue: true });
         }}
         style={{ alignSelf: 'center', boxShadow: boxShadow(theme.shadows.elevated) }}
       >
@@ -198,7 +202,9 @@ function UnreadDivider() {
       style={{ flexDirection: 'row', alignItems: 'center', gap: spacing[200], paddingVertical: spacing[100] }}
     >
       {rule}
-      <Text variant="metaStrong">New since you last looked</Text>
+      <Text variant="metaStrong" style={{ flexShrink: 1, textAlign: 'center' }}>
+        New since you last looked
+      </Text>
       {rule}
     </View>
   );

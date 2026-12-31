@@ -8,6 +8,7 @@ import {
   hasUnseenPosts,
   initialFeedState,
   isNewer,
+  pendingCount,
   refreshInPlace,
   seenMarkerToSend,
   unreadDividerIndex,
@@ -318,6 +319,14 @@ describe('background checks', () => {
   it('keeps the same list when nothing changed', () => {
     const list = [post(2), post(1)];
     expect(refreshInPlace(list, [post(3)])).toBe(list);
+  });
+});
+
+describe('pendingCount', () => {
+  it('counts the posts "New posts" would add, not the ones already listed', () => {
+    const checked = feedReducer(homeLoaded(), { type: 'checked', page: { items: [post(12), post(11), post(10), post(9)], nextCursor: 'c2' } });
+    expect(pendingCount(checked)).toBe(2);
+    expect(pendingCount(homeLoaded())).toBe(0);
   });
 });
 
