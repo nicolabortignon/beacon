@@ -14,17 +14,18 @@ use std::time::Duration;
 
 use axum::body::Body;
 use axum::http::{StatusCode, header};
-use beacon_server::media::Media;
 use beacon_server::media::store::{BoxFuture, ByteReader, LocalStore, MediaStore};
+use beacon_server::media::{MIN_FREE_SPACE, Media};
 use beacon_server::{AppState, cleanup};
 use common::accounts::{Call, TestApp, UPLOAD_MAX_BYTES, test_media};
-use common::groups::{answer, code};
+use common::groups::{Person, answer, code, send_in_background};
 use common::media::{
     BOUNDARY, HTML, PDF, Part, SVG, multipart_body, multipart_content_type, phone_photo,
 };
 use serde_json::{Value, json};
 use sqlx::PgPool;
 use tempfile::NamedTempFile;
+use tokio::io::DuplexStream;
 use tokio::sync::Notify;
 use uuid::Uuid;
 
@@ -141,6 +142,35 @@ fn tripping_media(root: &Path, stall: Option<Arc<Notify>>) -> Media {
         stall,
     };
     Media::new(store, UPLOAD_MAX_BYTES)
+}
+
+/// An upload whose body doesn't arrive for as long as the returned writer is kept, declaring
+/// `length` bytes if given.
+fn stalled_upload(by: &Person, length: Option<u64>) -> (Call, DuplexStream) {
+    let (writer, reader) = tokio::io::duplex(64);
+    let call = by
+        .post("/api/v1/uploads")
+        .header(header::CONTENT_TYPE, &multipart_content_type())
+        .body(Body::from_stream(tokio_util::io::ReaderStream::new(reader)));
+    let call = match length {
+        Some(length) => call.header(header::CONTENT_LENGTH, &length.to_string()),
+        None => call,
+    };
+    (call, writer)
+}
+
+/// Waits until uploads in progress hold `bytes` of the media volume.
+async fn until_in_flight(media: &Media, bytes: u64) {
+    for _ in 0..500 {
+        if media.uploads_in_flight() == bytes {
+            return;
+        }
+        tokio::time::sleep(Duration::from_millis(10)).await;
+    }
+    panic!(
+        "uploads in progress hold {} bytes, never {bytes}",
+        media.uploads_in_flight()
+    );
 }
 
 #[sqlx::test(migrator = "beacon_server::db::MIGRATOR")]
@@ -499,6 +529,68 @@ async fn a_nearly_full_disk_takes_no_uploads(db: PgPool) {
         .await
         .unwrap();
     assert_eq!(stored, 0);
+}
+
+#[sqlx::test(migrator = "beacon_server::db::MIGRATOR")]
+#[cfg_attr(not(db_tests), ignore = "needs Postgres: set DATABASE_URL")]
+async fn uploads_in_progress_count_against_the_free_space_margin(db: PgPool) {
+    const KIB: u64 = 1024;
+    let root = tempfile::tempdir().unwrap();
+    // Room for 1 MiB of uploads past the margin.
+    let media = test_media(root.path()).with_free_space(|| Ok(MIN_FREE_SPACE + 1024 * KIB));
+    let app = TestApp::with_state(AppState::for_tests().with_media(media.clone()), db);
+    let _owner = app.organisation().await;
+    let ada = app.person("Ada", "member").await;
+    let file = vec![b'a'; usize::try_from(512 * KIB).unwrap()];
+    let (call, _writer) = stalled_upload(&ada, Some(768 * KIB));
+
+    // An upload of 768 KiB waits for its body, holding its room.
+    let stalled = send_in_background(&app, call);
+    until_in_flight(&media, 768 * KIB).await;
+
+    let (status, problem) = answer(app.send(ada.upload("big.txt", &file)).await).await;
+    assert_eq!(
+        (status, &problem["code"]),
+        (StatusCode::INSUFFICIENT_STORAGE, &json!("storage_full")),
+        "512 KiB more would go past the margin"
+    );
+    assert_eq!(
+        media.uploads_in_flight(),
+        768 * KIB,
+        "the refused upload holds nothing"
+    );
+
+    // Its client goes away, and its room is free again.
+    stalled.abort();
+    assert!(stalled.await.unwrap_err().is_cancelled());
+    assert_eq!(media.uploads_in_flight(), 0);
+    let fits = app.send(ada.upload("big.txt", &file)).await;
+    assert_eq!(fits.status(), StatusCode::CREATED);
+    assert_eq!(
+        media.uploads_in_flight(),
+        0,
+        "a stored upload holds nothing"
+    );
+}
+
+#[sqlx::test(migrator = "beacon_server::db::MIGRATOR")]
+#[cfg_attr(not(db_tests), ignore = "needs Postgres: set DATABASE_URL")]
+async fn an_upload_of_unknown_length_holds_room_for_the_largest_one(db: PgPool) {
+    let root = tempfile::tempdir().unwrap();
+    let media = test_media(root.path()).with_free_space(|| Ok(u64::MAX));
+    let app = TestApp::with_state(AppState::for_tests().with_media(media.clone()), db);
+    let _owner = app.organisation().await;
+    let ada = app.person("Ada", "member").await;
+    // Without a Content-Length, as with chunked encoding.
+    let (call, _writer) = stalled_upload(&ada, None);
+
+    let stalled = send_in_background(&app, call);
+
+    // The largest file, with the most form data allowed around it.
+    until_in_flight(&media, UPLOAD_MAX_BYTES + 64 * 1024).await;
+    stalled.abort();
+    assert!(stalled.await.unwrap_err().is_cancelled());
+    assert_eq!(media.uploads_in_flight(), 0);
 }
 
 #[sqlx::test(migrator = "beacon_server::db::MIGRATOR")]
