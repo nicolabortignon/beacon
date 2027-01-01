@@ -1,0 +1,220 @@
+# Canopus: people and profiles (manager chain, directory filters, profile photos)
+
+> **For Claude:** four branches, each from `origin/develop` and each its own release, built test-first (superpowers:test-driven-development), in this order: `feature/canopus-manager-chain` (web and mobile), `feature/canopus-directory-filters` (server, web, mobile), `feature/canopus-photos-server` (dark), then `feature/canopus-photos` (web and mobile, stacked on the server branch until that is on `develop`). Aston leads Canopus; the web `Initials` and native `Avatar` it extends are Aston's building blocks.
+
+**Goal** (queue item 23, F05 and F06 in `docs/research/workplace-features.md`):
+1. A profile shows the person's **whole reporting line**, from the top of the organisation down to their manager, not just their manager.
+2. The People directory **filters by department and by location**, alone or together, with or without a search.
+3. People **upload, change and remove their own profile photo**, and it shows everywhere their initials show today, on web and mobile. Owners and admins can remove someone's photo (never set one), and that's audited.
+
+**Not in scope:** a crop or position editor on the web (the server crops to a square from the centre; the mobile pickers' own square crop editor comes free), photos for groups, photos from Entra (Dubhe will decide whose photo wins), realtime updates of someone's new photo (clients see it on their next fetch), filters on more fields (job title, manager) or several values of one field, and admin editing of other people's profiles (Enif).
+
+**Why four releases and not three.** Photos decode untrusted images and touch privacy, so they follow the rule for risky work: a dark server release (storage, API, the `photo` field on every person) that Martin can review on its own, security first, then the web and mobile release that shows them. The first two slices are small and stand alone.
+
+---
+
+## Slice 1: the full manager chain (`feature/canopus-manager-chain`, web and mobile)
+
+Client only: Markab's `GET /org-chart/{id}/chain` already answers "from the top down to the person" (active managers only, stopping at someone without an active manager, before meeting anyone twice, or after 64 people). No API change, no migration, no new error codes.
+
+**Behaviour**
+- The profile's **Reporting line** section replaces its single "Manager" entry with **Reports to**: the chain without the person, top first, the direct manager last, each with their initials (their photo after slice 4), name, job and department, linking to their profile. Direct reports stay as they are.
+- **At once, then the rest.** The profile already carries the direct manager, so that row shows straight away; the rest of the chain fills in above it when it arrives. The chain is fetched only when the profile has a manager.
+- **Long chains.** Up to 4 managers show in full. Longer chains show the top, a "Show 3 more managers" button (the number is the hidden ones), then the two nearest managers; the button shows the rest and moves focus to the first of them.
+- **Errors.** If the chain can't be loaded, the direct manager still shows, with "The rest of the reporting line couldn't be loaded" and "Try again". A 404 (the person was deactivated meanwhile) shows the direct manager only, silently.
+- Deactivated people's profiles keep today's behaviour: their manager if active, no chain (the chain answers 404 for them).
+- No manager: "No manager set.", as today.
+
+**Web** (`routes/person.tsx`, a new `people/ReportingLine.tsx`)
+- An ordered list (`<ol>`) labelled "Reports to, from the top"; each row is the existing `PersonLink`. A thin line joins the rows (decorative, `aria-hidden`).
+- Reuses `orgChartChainQuery(id)` from `people/orgChartApi.ts`, so opening "Show in org chart" afterwards finds the chain already cached.
+
+**Mobile** (`app/people/[id].tsx`, `lib/orgChart.ts`)
+- The "Manager" list group becomes "Reports to", with a `PersonRow` per manager, top first. Rows keep their label and hint ("Opens their profile"). Long chains collapse the same way, with a "Show 3 more managers" row. Pull to refresh reloads the chain too.
+- Reuses `lib/orgChartApi.ts` (`getChain`).
+
+**Accessibility.** Each row reads as today ("Ada Lovelace, Analyst, Engines"). The list's name says its order. "Show more managers" is a button that says how many; after it's pressed focus moves to the first manager it revealed.
+
+**Performance.** One extra request per profile with a manager: the chain is a recursive walk up `users_pkey` of at most 64 steps, 0.07 ms for the deepest of 3,000 sample people (Markab's measurement).
+
+**Tests.** Web (Vitest and Testing Library, mocked API): the direct manager shows before the chain arrives; the chain fills in top first; no chain request without a manager; a long chain collapses and expands, moving focus; an error keeps the manager and offers "Try again"; a 404 is silent. Mobile (Vitest): the pure collapsing model (`reportingLine(chain, expanded)`: which rows, and the "Show N more" row) and the screen's rows.
+
+**Changelog** (Added): "Profiles show the whole reporting line, from the top of the organisation down to the person's manager, on the web and in the mobile app."
+
+---
+
+## Slice 2: directory filters (`feature/canopus-directory-filters`, server, web, mobile)
+
+### API (`/api/v1`, tag `people`, any signed-in person)
+
+| Method and path | Request | Response |
+|---|---|---|
+| `GET /users` (changed) | adds `?department=&location=` to `q`, `cursor`, `limit` | `200 UserPage`, as today |
+| `GET /users/facets` (new) | `?department=&location=` | `200 DirectoryFacets` |
+
+- **Matching.** Each filter is one value, trimmed, matched case-insensitively against the person's trimmed field (`lower(u.department) = lower($1)`). Both filters and `q` combine with AND. Empty or absent means no filter.
+- **Validation.** At most 100 characters (the profile fields' own limit, `validate::MAX_LINE`) and no control characters, else `422 validation_failed` on that parameter.
+- **Cursors** carry a fingerprint of the filters (a 64-bit FNV-1a of the lower-cased values) as well as whether it's a search, so a cursor from one list is refused by another with `422 validation_failed` on `cursor`, as Markab's are.
+- **Facets.** `departments` lists the departments of active people *who match the location filter*, and `locations` those of active people *who match the department filter*, so choosing one never offers a dead end in the other. Each entry is `{value, count}`: spellings that differ only in case count as one value, shown in its most common spelling (`mode() within group`). People without a value aren't counted. Each list holds the 500 largest values, in name order (lower-cased value). No paging: an organisation of 3,000 people has tens.
+- **Permission.** `policy::can_see_directory(org_role)`: true for every role, like `can_see_org_chart` (guests may be narrowed here later). No audit: reading isn't audited.
+- No new error codes. No migration (see Performance).
+
+```ts
+// packages/core/src/accounts.ts, checked by accounts.contract.ts
+export interface DirectoryFacet { value: string; count: number }
+export interface DirectoryFacets { departments: DirectoryFacet[]; locations: DirectoryFacet[] }
+export interface DirectoryFilters { department?: string; location?: string }
+```
+
+### Web (`routes/people.tsx`, `lib/people.ts`, `router.tsx`)
+- Under the search field, two S2 `Picker`s, **Department** and **Location**, each starting with "All departments" / "All locations", then the facet values with their counts as descriptions ("42 people"). A **Clear filters** button appears when either is set.
+- The address holds the filters: `/people?department=Engines&location=London` (`validateSearch` grows two trimmed strings of up to 100 characters), so filtered lists can be shared, and Back and Forward work. Changing a filter replaces the history entry, as the search does.
+- The list's name says what it shows ("People in Engines, London, matching “ada”"). Empty state: "No one matches these filters", with **Clear filters**.
+- On a profile, the **department** (in the role line) and **location** link to the directory filtered by them.
+- The facets load once per filter combination (`['users', 'facets', department, location]`), cached for 5 minutes.
+
+### Mobile (`app/people/index.tsx`, `lib/directory.ts`, `lib/accountsApi.ts`)
+- Two buttons under the search field, "Department: All" and "Location: All" (the chosen value replaces "All"), each opening a tray with a radio list (`ChoiceList`): "All departments" first, then the values with counts. A "Clear filters" button shows when either is set.
+- The directory reducer's query becomes `{q, department, location}`; a changed filter starts again from the first page, like a new search, and the screen reader announcement names the filters ("12 people in Engines, London.").
+- Tapping the department or location on a profile opens the directory filtered by it.
+
+### Accessibility
+Pickers and trays are labelled ("Department", "Location"); the chosen value is read as part of the control. Result changes are announced as searches are today (web: the shared announcer, Acrux; mobile: `announceForAccessibility`). Clear filters moves focus back to the search field.
+
+### Performance (3,000 sample people, Acamar)
+- The filtered directory walks `users_directory_idx` (`lower(display_name), id`, active only) and checks the filters on each row. Worst case, a rare value scans all 3,000 active rows through the index: about a millisecond. No new index: one on `(lower(department), lower(display_name), id)` would save under a millisecond at this size, and cost a write on every profile edit.
+- Facets: one scan of active people with a hash aggregate per list, about 1 ms each.
+- Measured with `EXPLAIN (ANALYZE, BUFFERS)` by an ignored test in `crates/server/tests/users.rs` (`directory_filter_query_plans`, run with `--ignored --nocapture`), like Markab's; the numbers go in this plan when measured. If either exceeds 5 ms, an index migration takes the next free number.
+
+### Tests
+**Server** (`crates/server/tests/users.rs`, `#[sqlx::test]` over HTTP): each filter alone, both, with `q`; case-insensitive matching; deactivated people never listed or counted; pages without repeats or gaps under filters; a cursor from another filter refused; 101 characters and control characters refused; facets cross-filtered, case variants merged under the most common spelling, empty values left out, name order, the 500 cap; 401 without a session; `policy::can_see_directory` unit test; OpenAPI drift.
+**Web:** the pickers from facets, the address round trip, Clear filters, the empty state, the list's name, profile links. **Mobile:** the reducer with filters (new first page, stale answers ignored), the announcement, the API's query string and parsing (malformed facets dropped).
+
+**Changelog** (Added): "Filter the People directory by department and by location, alone or together and with a search, on the web and in the mobile app; a profile's department and location open the directory filtered by them."
+
+---
+
+## Slices 3 and 4: profile photos
+
+### Storage (slice 3, migration `0016_profile_photos.sql`)
+
+`0014` (Arcturus) and `0015` (Alpheratz) are taken by branches in flight, and Bellatrix and Betelgeuse hold `0017` and `0018` provisionally, so photos take **0016**. Martin renumbers at merge if needed.
+
+```sql
+alter table users add column photo_media_id uuid references media (id) on delete set null;
+create unique index users_photo_idx on users (photo_media_id) where photo_media_id is not null;
+```
+
+A photo is a `media` row (kind `image`, owned by the person, `attached_at` set) with two square variants, `large` and `thumb`, stored and served like attachments. `users.photo_media_id` points at the current one.
+
+### API (`/api/v1`, tag `people`)
+
+| Method and path | Who | Request | Response |
+|---|---|---|---|
+| `PUT /users/me/photo` | any active person, for themselves | `multipart/form-data`, one part named `file`, with a file name | `200 User` (with `photo`) |
+| `DELETE /users/me/photo` | the same | — | `200 User` (with `photo: null`); also when there was no photo |
+| `DELETE /users/{id}/photo` | owners and admins | — | `204`; `404 not_found` for an unknown person or one without a photo; `403 forbidden` for members |
+| `GET /media/{id}/{variant}` (changed) | anyone signed in, for someone's current photo | `large` or `thumb` | the bytes, as for attachments |
+
+**Every person in the API gains `photo`.** `UserSummary` (directory, profiles, post and comment authors, reactors, voters, seen-by, members, notifications, invites, announcements, the audit log, search and typeahead), `User` (profiles, the session, `PATCH /users/me`) and `OrgChartPerson` get:
+
+```ts
+/** A person's profile photo, square, cropped from the centre: paths under the server's origin. */
+export interface PersonPhoto {
+  /** 128 × 128 px, for lists and small avatars. */
+  thumb: string;
+  /** Up to 512 × 512 px, for the profile. */
+  large: string;
+}
+// UserSummary, User, OrgChartPerson: photo: PersonPhoto | null
+```
+
+The paths are `/api/v1/media/{mediaId}/thumb` and `.../large`. `photo_media_id` is a column of `users`, which every one of those queries already reads, so no query gains a join. Chat (Arcturus) picks it up wherever it uses `UserSummary`.
+
+**Errors** (no new codes):
+- `422 validation_failed` on `file`: not one `file` part; an empty file; not a JPEG, PNG, GIF or WebP ("Choose a JPEG, PNG, GIF or WebP image."); smaller than 128 × 128 px ("Choose a photo at least 128 pixels wide and tall."); and the pipeline's own refusals (over 64 megapixels or 16,384 px a side, unreadable, over 15 seconds, over the memory budget).
+- `413 upload_too_large`: over 20 MiB (`PHOTO_MAX_BYTES`), or over `BEACON_UPLOAD_MAX_MB` if that's lower. Checked from `Content-Length` before the body is read, and again as it arrives.
+- `429 rate_limited`, `503 busy`, `507 storage_full`: as for uploads.
+
+### Policy (`policy.rs`, unit-tested)
+- `can_change_own_photo(org_role)`: every active person sets, replaces and removes their own photo. Nobody sets anyone else's.
+- `can_remove_photo_of(actor_role)`: owners and admins remove anyone's photo, for moderation (an offensive photo shouldn't wait for its owner). It's the only way one person changes another's photo.
+- **Audit.** Changing or removing one's own photo records `user.updated` with `{"fields": ["photo"]}`, as profile edits do (names of fields, never values). An owner or admin removing someone's photo records a new action, **`user.photo_removed`** (target the person, details `{}`), which the audit log's filters and the web's labels learn. An admin removing their own photo goes through `DELETE /users/me/photo`.
+- Deactivated people keep their photo, as they keep their posts; owners and admins can still remove it.
+
+### Limits and rate limits
+- **File:** 20 MiB at most (phone photos are 2 to 12 MB); JPEG, PNG, GIF and WebP, by their bytes, never the client's type. HEIC isn't decoded: the mobile pickers hand over JPEGs, and browsers convert HEIC when the file input accepts only those four types.
+- **Pixels:** at least 128 × 128; at most 64 megapixels and 16,384 px a side (the pipeline's limits). The rest of the pipeline's limits apply unchanged: 768 MiB processing budget, 2 images at once, 2 per person, 10 per person waiting, 15-second deadline, 2-minute wait before `503 busy`.
+- **Rate:** `Limit::ProfilePhoto`, 10 new photos an hour per person (a 60-minute window, as announcements have). Removing isn't limited. Each upload also counts against the person's 10 uploads in progress.
+
+### Privacy: decoding and re-encoding
+A new `beacon_media::process_photo(bytes, format, &limits)` reuses everything `process_image` does: the same header checks before decoding, the same decoders with their allocation limits, the same deadline. Then:
+1. The EXIF orientation is applied.
+2. The image is cropped to its centre square, in place (no second copy of the pixels).
+3. Transparency is flattened onto white, so every photo is an opaque JPEG and no initials show through it.
+4. It's scaled down (never up) to `large`, at most 512 × 512, JPEG quality 85, and `thumb`, 128 × 128, quality 80, both 4:2:0 with optimised Huffman tables. An animated GIF gives its first frame.
+5. Nothing of the file survives but the pixels and the ICC profile rebuilt with only its colour tags: no EXIF (so no GPS, camera or dates), XMP, IPTC, comments or trailing data. The uploaded bytes are never stored, not even the `full` size: a photo has only `large` and `thumb`.
+
+It runs on the server's existing processing path (`media::processing::run_budgeted`), so **Gienah** (Martin's item: image decoding in a separate process with memory and time limits) covers photos with no change here. Until Gienah, photos carry the same decoder risk as post images, and no more.
+
+**When a photo is replaced or removed,** the old row is marked detached in the same transaction, so it answers 404 at once; straight after the commit its files and then its row are deleted. If deleting the files fails, the row stays detached and the hourly clean-up's existing rule (detached media, after 30 days) retries, and the failure is logged.
+
+**Serving.** `GET /media/{id}/{variant}` gains one rule: the current photo of any person is readable by anyone signed in (as link-preview images are); a replaced or removed one is `404`. Everything else about serving is unchanged: `Content-Type: image/jpeg`, `nosniff`, the sandbox CSP, `Cross-Origin-Resource-Policy: same-origin`.
+
+### Caching
+- Media answers `Cache-Control: private, max-age=31536000, immutable` with an ETag. A new photo is a new media ID and so a new path: nothing is ever stale, and a photo is fetched once per device.
+- API responses stay `no-store`. After a change, the web updates its session and profile queries from the `User` answer; other people see it on their next fetch.
+- Mobile loads photos through `expo-image` with the bearer token as a header (like attachments, `lib/media/urls.ts`) and `cachePolicy="memory-disk"`; its caches are already emptied at sign-out (`useMediaCaches`).
+
+### Performance (3,000 people)
+- **Bytes:** a `thumb` is about 5 KB and a `large` about 40 KB (the tests bound them: under 16 KB and 96 KB for a noisy 12-megapixel photo). A directory page of 25 fetches about 125 KB of photos the first time, then nothing. 3,000 photos take about 135 MB of disk.
+- **Serving:** one request per photo per device, each a lookup by `media_pkey` plus `users_photo_idx`, about 0.1 ms of database time.
+- **API:** `photo` comes from `users.photo_media_id`, a column already read: no extra joins, no extra queries.
+- **Processing:** a 12-megapixel JPEG decodes, crops and encodes in well under a second on the NAS's N100, within the 15-second deadline; at most 2 images are processed at once across the server, so a burst of new photos queues rather than exhausting memory.
+
+### Web (slice 4)
+- **`Initials`** (`app/Initials.tsx`, Aston's block) takes `photo?: PersonPhoto | null`. With a photo it draws an `<img alt="">` (`loading="lazy"`, `decoding="async"`, `object-fit: cover`) over the initials in the same circle: `thumb` at size M (32 px), `large` at L (80 px). The initials show while it loads, and stay if it fails (`onError` removes it). Same sizes, same `aria-hidden`: the name is always next to it. Every caller passes the person's `photo`: posts, comments, people lists, members, notifications, typeahead, the org chart, search, profiles, the Me page and the account menu.
+- **Edit profile** (`routes/settings-profile.tsx`): a **Profile photo** section above the fields, with the photo (or initials) at size L, **Upload photo** or **Change photo** (a React Aria `FileTrigger` on an S2 `Button`, accepting `image/jpeg,image/png,image/gif,image/webp`), and **Remove photo** behind a confirmation ("Remove your photo? Your initials show instead."). Its description says "JPEG, PNG, GIF or WebP, at least 128 pixels square, up to 20 MB. Photos are cropped to a square from the centre." The button shows progress while uploading; success is announced ("Photo updated", "Photo removed") and errors show in an inline alert in the server's words. Big files are refused before upload, with the same message.
+- **Removing someone's photo** (owners and admins): on a profile with a photo that isn't theirs, **Remove photo** behind a confirmation ("Remove Ada Lovelace's photo? They can add a new one. This is recorded in the audit log.").
+- The audit log (`routes/admin-audit.tsx`) labels `user.photo_removed` "Photo removed".
+
+### Mobile (slice 4)
+- **`Avatar`** (`packages/ui-native`, Aston's block) takes `photo?: ReactNode`, drawn over the initials, clipped to the circle: the kit stays free of Expo. The app's new `PersonAvatar` (`components/PersonAvatar.tsx`) passes an `expo-image` `Image` built from the person's `photo` (`thumb` up to 128 device pixels, else `large`), with a 150 ms fade unless Reduce Motion is on. Initials show while it loads and if it fails. Every `Avatar` of a person becomes a `PersonAvatar`; `NotificationListItem` gains the same slot.
+- **Edit profile** (`app/settings/profile.tsx`): the photo at 88 pt, **Choose photo** (`expo-image-picker`, images only, `allowsEditing` with a square aspect, so iOS and Android offer their own crop editor), **Remove photo** behind a confirmation alert. Progress while uploading, announced results, errors in an inline alert. The picked copy is staged and deleted like attachments' (`lib/attachments/native.ts`, `caches.ts`).
+- No admin removal on mobile: moderation is on the web.
+
+### Accessibility
+Photos are decorative everywhere (`alt=""` and `aria-hidden` on the web; hidden from accessibility on mobile), because the name is always next to them. The photo controls are labelled buttons; the file dialog opens from a keyboard-reachable button; confirmations are S2 `AlertDialog`s and native alerts; results are announced. The 32 and 80 px (44 and 88 pt) sizes don't change, so layouts and touch targets stay as they are.
+
+### Tests
+**`crates/media`** (unit): `process_photo` crops a landscape and a portrait image to their centre squares (checked by colour bands), applies EXIF orientation before cropping, flattens transparency onto white, keeps no EXIF, GPS, XMP or comments, gives the first frame of an animated GIF, never scales up, and keeps `large` and `thumb` within their byte bounds.
+**Server** (`crates/server/tests/photos.rs`, `#[sqlx::test]` over HTTP): set, replace, remove; the old photo 404s at once and its files go; every person-shaped answer carries `photo` (directory, profile, post author, comment author, reactors, notifications, members, org chart, search); files that aren't images, tiny images, oversized files (by `Content-Length` and by body) refused with the plan's words; the rate limit; only the person sets their own; owners and admins remove others' (audited `user.photo_removed`), members get 403; self changes audited as `user.updated` with `photo`; a deactivated person's photo still served; 401 without a session; `policy` unit tests; OpenAPI drift.
+**Web:** `Initials` with and without a photo, while loading and after an error, at both sizes; the Edit profile photo section (upload, progress, errors, remove with confirmation, announcements); admin removal; the audit label.
+**Mobile:** `PersonAvatar`'s source (size to variant, server paths only, the token header); the photo section's model (picking, upload answers, errors); `KNOWN_CODES` unchanged.
+
+### Changelog
+- Slice 3 (Added): "Profile photos on the server: people set, replace and remove their own photo, cleaned of metadata and cropped to a square, and owners and admins can remove one, which is recorded in the audit log. Nothing shows them yet."
+- Slice 4 (Added): "Profile photos: add, change or remove yours from Edit profile on the web or in the mobile app, and it shows wherever your initials did. Owners and admins can remove someone's photo on the web."
+
+---
+
+## Contracts summary
+
+| What | Slice | Notes |
+|---|---|---|
+| `GET /org-chart/{id}/chain` | 1 | Exists (Markab); now also used by profiles |
+| `GET /users?department=&location=` | 2 | New query parameters |
+| `GET /users/facets` → `DirectoryFacets` | 2 | New |
+| `PUT /users/me/photo`, `DELETE /users/me/photo` → `User` | 3 | New |
+| `DELETE /users/{id}/photo` → `204` | 3 | New, owners and admins, audited `user.photo_removed` |
+| `photo: PersonPhoto \| null` on `UserSummary`, `User`, `OrgChartPerson` | 3 | New field everywhere a person appears |
+| `GET /media/{id}/{variant}` | 3 | Reads current profile photos for anyone signed in |
+| Migration | 3 | `0016_profile_photos.sql` |
+| Error codes | — | None new |
+| Audit actions | 3 | `user.photo_removed` |
+| Rate limits | 3 | `ProfilePhoto`: 10 an hour per person |
+
+## Questions
+- **Owner:** is admin removal of photos wanted now (this plan says yes, audited), or should it wait for the moderation queue (Eltanin)?
+- **Martin:** Dubhe (Entra sync) will bring photos from Graph. This plan stores no "source" for a photo; Dubhe can add one and decide whether a person's own upload wins.
+- **Martin:** Atria and Avior get photos for free if chat's people are `UserSummary`; if Arcturus has its own person type, it needs `photo` too.
