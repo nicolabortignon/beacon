@@ -557,8 +557,10 @@ impl GifScan {
 }
 
 /// Walks a GIF's blocks, counting frames and growing the canvas to cover them, without decoding
-/// anything. It stops once it has counted more than `stop_after` frames, at the trailer, at a
-/// block decoders don't know, or at the end of the data, noting whether that cut a block short.
+/// anything. Extensions are skipped by their sub-blocks whatever their label, as browsers skip
+/// them. It stops once it has counted more than `stop_after` frames, at the trailer, at a block of
+/// an unknown kind (which ends the GIF for browsers too), or at the end of the data, noting
+/// whether that cut a block short.
 pub(crate) fn scan_gif(bytes: &[u8], stop_after: u32) -> Result<GifScan, MediaError> {
     if !(bytes.starts_with(b"GIF87a") || bytes.starts_with(b"GIF89a")) {
         return Err(MediaError::unreadable("no GIF signature"));
@@ -608,7 +610,7 @@ pub(crate) fn scan_gif(bytes: &[u8], stop_after: u32) -> Result<GifScan, MediaEr
                     }
                 }
             }
-            // The trailer, or a block decoders don't know and stop at.
+            // The trailer, or a block of an unknown kind.
             _ => break,
         }
     }

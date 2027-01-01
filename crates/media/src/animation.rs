@@ -129,6 +129,10 @@ fn decoder<'a>(
     let mut options = gif::DecodeOptions::new();
     options.set_color_output(gif::ColorOutput::Indexed);
     options.set_memory_limit(gif::MemoryLimit::Bytes(limit));
+    // Extensions with labels it doesn't know are skipped by their sub-blocks, as browsers and the
+    // scan skip them. It would read a block of an unknown kind that way too, but never meets one:
+    // the scan stops there, and only the frames it counted are read.
+    options.allow_unknown_blocks(true);
     options
         .read_info(deadline.reader(bytes))
         .map_err(|e| decoding_error(e, deadline))

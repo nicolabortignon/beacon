@@ -814,6 +814,32 @@ fn a_gif_without_its_trailer_is_still_read() {
 }
 
 #[test]
+fn gif_extensions_of_unknown_kinds_are_skipped_as_browsers_skip_them() {
+    let bytes = gif(40, 30, &animation(), None, false);
+    let frames = |bytes: &[u8]| {
+        let image = process(bytes, ImageFormat::Gif);
+        decode_gif(&image.variant(VariantName::Full).bytes).2.len()
+    };
+    // An extension with a label no decoder knows, between the first two frames.
+    let after_first = gif_block_ends(&bytes)
+        .into_iter()
+        .find(|&(_, frames)| frames == 1)
+        .expect("a first frame")
+        .0;
+    let mut unknown = bytes.clone();
+    unknown.splice(
+        after_first..after_first,
+        [0x21, 0x99, 3, b'a', b'b', b'c', 0],
+    );
+    assert_eq!(frames(&unknown), 3);
+    // A block of an unknown kind ends the GIF, for browsers and here alike.
+    let mut junk = bytes.clone();
+    assert_eq!(junk.pop(), Some(0x3B));
+    junk.extend_from_slice(&[0x99, 0x21, 0xFE, 1, b'x', 0, 0x3B]);
+    assert_eq!(frames(&junk), 3);
+}
+
+#[test]
 fn corrupt_bytes_never_panic_and_random_bytes_are_refused() {
     let mut state = 0x853C_49E6_748F_EA9B_u64;
     for (format, bytes) in fixtures() {
