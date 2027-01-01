@@ -94,6 +94,24 @@ describe('findExternalUrls', () => {
     ]);
   });
 
+  it("allows the changelog introduction's two links, but nothing else on those hosts", () => {
+    writeFileSync(
+      path.join(dir, 'assets', 'changelog.js'),
+      'a="The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and the ' +
+        'project uses [Semantic Versioning](https://semver.org/)."'
+    );
+    expect(findExternalUrls(dir)).toEqual([]);
+
+    writeFileSync(
+      path.join(dir, 'assets', 'app.js'),
+      'fetch("https://semver.org/collect");b="https://keepachangelog.com/en/1.1.0/x"'
+    );
+    expect(findExternalUrls(dir).map(({url}) => url)).toEqual([
+      'https://semver.org/collect',
+      'https://keepachangelog.com/en/1.1.0/x'
+    ]);
+  });
+
   it('skips binary files such as fonts, whose metadata can hold licence URLs', () => {
     writeFileSync(path.join(dir, 'fonts', 'Font.woff2'), 'wOF2 https://scripts.sil.org/OFL');
 

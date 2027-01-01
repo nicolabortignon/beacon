@@ -27,6 +27,10 @@ const ALLOWED_URLS = [
   /^http:\/\/localhost$/,
   // The page Lexical's production error messages point to; shown as text, not fetched.
   /^https:\/\/lexical\.dev\/docs\/error$/,
+  // The links in CHANGELOG.md's introduction. The What's new page builds the whole file in as text
+  // but shows only its releases, so these are never shown, let alone fetched.
+  /^https:\/\/keepachangelog\.com\/en\/1\.1\.0\/$/,
+  /^https:\/\/semver\.org\/$/,
   // A scheme followed by nothing but one template placeholder names no host: code that adds a
   // scheme to an address it was given (Lexical's link helpers; markdown-it's and linkify-it's
   // normalisers, in @beacon/core's parser). A placeholder with a host or path around it is still
