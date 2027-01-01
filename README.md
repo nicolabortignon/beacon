@@ -66,6 +66,7 @@ The server won't start without `BEACON_MEDIA_DIR`, where it keeps uploads. The c
 | `BEACON_LOG` | `info` | Log filter, such as `info,beacon_server=debug` |
 | `BEACON_LOG_FORMAT` | `json` | `json`, or `pretty` for development |
 | `BEACON_GIT_SHA` | `dev` | The commit `/api/health` reports (set when the image is built) |
+| `BEACON_SAMPLE_DATA` | `off` | `on` lets owners add sample data (see below). For staging and demos only; the NAS staging stack turns it on. |
 
 Blank values count as unset. The server refuses to start with a value it can't use, and says which.
 
@@ -75,6 +76,15 @@ Behind a reverse proxy, set `BEACON_TRUSTED_PROXIES` to the proxy's address, and
 - Requests from the web app that change something are accepted when their `Origin` header exactly matches it (scheme, host and port), even if the proxy rewrites the `Host` header. Without it, the `Origin` must match the `Host` the request was sent to.
 - Invite links start with it. Without it, they use the address of the request that created the invite.
 - Session cookies are `Secure` when it's an `https` URL. Without it, they're `Secure` only when a trusted proxy sends `X-Forwarded-Proto: https`.
+
+### Sample data
+
+With `BEACON_SAMPLE_DATA=on`, owners can fill Beacon with a made-up organisation from **Admin > Sample data**, to try it out or show it to others: 50, 300 or 3,000 people with job titles, departments, cities and one reporting tree; department, interest and secret groups; and posts from the last 30 days with comments, reactions, polls and views. It's the same every time (a fixed seed), and 3,000 people take a few seconds.
+- Sample people can't sign in: they have no password or identity, and their email addresses end in `@sample.invalid`.
+- Removing it deletes every sample person and group and everything they posted, with whatever real people added to sample posts or inside sample groups. Nothing else changes.
+- Adding and removing are audited (`sample_data.added`, `sample_data.removed`), one at a time.
+
+Off (the default), its endpoints answer 404. See `docs/plans/2027-01-01-sample-data.md`.
 
 ### First-run setup
 
