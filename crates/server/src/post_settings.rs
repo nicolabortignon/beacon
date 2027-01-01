@@ -523,15 +523,17 @@ pub(crate) async fn list_saved(
     .await?;
     let (saves, next_cursor) = page::split(saves, limit, |&(saved, _)| SavedCursor { saved });
     let ids: Vec<Uuid> = saves.iter().map(|&(_, post)| post).collect();
+    // Checked again: the post may have been deleted, or the caller lost access, in between.
     let mut rows: Vec<PostRow> = sqlx::query_as(concat!(
         select_posts!(),
-        "where p.id = any($2) and p.deleted_at is null"
+        "where p.id = any($2) and p.deleted_at is null and ",
+        sql_can_read_posts!()
     ))
     .bind(auth.user.id)
     .bind(&ids)
     .fetch_all(&auth.db)
     .await?;
-    // In the order they were saved. A post deleted in between is left out.
+    // In the order they were saved, less any left out just now.
     rows.sort_by_key(|row| ids.iter().position(|id| *id == row.id()));
     let mut conn = auth.db.acquire().await?;
     Ok(Json(SavedPostsPage {
