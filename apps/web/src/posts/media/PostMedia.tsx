@@ -1,12 +1,11 @@
 import type {Attachment, LinkPreview} from '@beacon/core';
+import {Content, InlineAlert} from '@react-spectrum/s2';
 import {style} from '@react-spectrum/s2/style' with {type: 'macro'};
-import {lazy, memo, Suspense, useMemo, useState} from 'react';
+import {memo, useMemo, useState} from 'react';
 import {FileList} from './FileList';
 import {ImageGrid} from './ImageGrid';
 import {LinkPreviewCard} from './LinkPreviewCard';
-
-// The lightbox loads in its own chunk when someone first opens an image, so feeds don't carry it.
-const Lightbox = lazy(() => import('./Lightbox').then(module => ({default: module.Lightbox})));
+import {loadedLightbox, loadLightbox} from './loadLightbox';
 
 const section = style({display: 'flex', flexDirection: 'column', gap: 8, minWidth: 0});
 
@@ -27,23 +26,51 @@ export const PostMedia = memo(function PostMedia({
 }: PostMediaProps) {
   const images = useMemo(() => attachments.filter(item => item.kind === 'image'), [attachments]);
   const files = useMemo(() => attachments.filter(item => item.kind === 'file'), [attachments]);
+  const [viewer, setViewer] = useState(loadedLightbox);
   const [open, setOpen] = useState<number | null>(null);
+  const [viewerFailed, setViewerFailed] = useState(false);
   const preview = attachments.length === 0 ? linkPreview : null;
+
+  // The lightbox's chunk loads when the reader reaches for an image, or at the latest when they
+  // open one. If it can't, the page stays as it is and says why; opening an image tries again.
+  const openImage = (index: number) => {
+    if (viewer) {
+      setOpen(index);
+      return;
+    }
+    loadLightbox().then(
+      module => {
+        setViewer(module);
+        setViewerFailed(false);
+        setOpen(index);
+      },
+      () => setViewerFailed(true)
+    );
+  };
+  const preloadViewer = () => {
+    if (!viewer) loadLightbox().catch(() => {});
+  };
+
   if (images.length === 0 && files.length === 0 && !preview) return null;
   return (
     <div className={section}>
       {images.length > 0 && (
         <>
-          <ImageGrid images={images} onOpen={setOpen} />
-          {open !== null && (
-            <Suspense fallback={null}>
-              <Lightbox
-                images={images}
-                index={open}
-                onIndexChange={setOpen}
-                onClose={() => setOpen(null)}
-              />
-            </Suspense>
+          <ImageGrid images={images} onOpen={openImage} onReach={preloadViewer} />
+          {viewerFailed && (
+            <InlineAlert variant="negative">
+              <Content>
+                The image viewer couldn’t load. Check your connection, then try again.
+              </Content>
+            </InlineAlert>
+          )}
+          {open !== null && viewer && (
+            <viewer.Lightbox
+              images={images}
+              index={open}
+              onIndexChange={setOpen}
+              onClose={() => setOpen(null)}
+            />
           )}
         </>
       )}

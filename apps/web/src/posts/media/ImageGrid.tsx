@@ -104,6 +104,8 @@ export interface ImageGridProps {
   images: Attachment[];
   /** Opens the image at `index` (in the lightbox). */
   onOpen: (index: number) => void;
+  /** The pointer or focus has reached an image: a chance to get the lightbox ready. */
+  onReach?: () => void;
 }
 
 /**
@@ -112,7 +114,7 @@ export interface ImageGridProps {
  * Each is a button that opens it in the lightbox. Animated GIFs show as stills, marked "GIF";
  * they play in the lightbox.
  */
-export function ImageGrid({images, onOpen}: ImageGridProps) {
+export function ImageGrid({images, onOpen, onReach}: ImageGridProps) {
   const {kind, cells} = gridLayout(images.length);
   if (kind === 'none') return null;
   const label = images.length === 1 ? '1 image' : `${images.length} images`;
@@ -126,7 +128,12 @@ export function ImageGrid({images, onOpen}: ImageGridProps) {
       width: `min(100%, ${Math.round((SINGLE_MAX_HEIGHT * width) / height)}px)`
     };
     return (
-      <div role="group" aria-label={label} data-layout={kind}>
+      <div
+        role="group"
+        aria-label={label}
+        data-layout={kind}
+        onPointerEnter={onReach}
+        onFocus={onReach}>
         <Button
           aria-label={cellName(image, cells[0]!, 1)}
           className={renderProps => singleButton(renderProps)}
@@ -139,7 +146,13 @@ export function ImageGrid({images, onOpen}: ImageGridProps) {
   }
 
   return (
-    <div role="group" aria-label={label} data-layout={kind} className={grid({kind})}>
+    <div
+      role="group"
+      aria-label={label}
+      data-layout={kind}
+      className={grid({kind})}
+      onPointerEnter={onReach}
+      onFocus={onReach}>
       {cells.map(cell => {
         const image = images[cell.index]!;
         return (
