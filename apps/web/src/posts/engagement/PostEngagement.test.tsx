@@ -222,6 +222,38 @@ describe('post engagement', () => {
     expect(screen.queryByRole('button', {name: 'Actions for the post by Theo Mensah'})).toBeNull();
   });
 
+  it('keeps a poll closed when a refresh of the post that began before it lands', async () => {
+    const poll = pollFixture({options: pollOptionsFixture([1, 0]), viewer: {canClose: true}});
+    const post = postFixture(1, {poll});
+    let gets = 0;
+    let release: () => void = () => {};
+    const {user, queryClient} = renderCard(post, {
+      'GET /api/v1/posts/:id': () => {
+        gets += 1;
+        if (gets === 1) return json(post);
+        // The poll as it was: still open.
+        return new Promise<Response>(resolve => {
+          release = () => resolve(json(post));
+        });
+      },
+      'POST /api/v1/posts/:id/poll/close': () =>
+        json({...poll, closedAt: new Date().toISOString()})
+    });
+    await user.click(await screen.findByRole('button', {name: 'Actions for the post by Theo Mensah'}));
+    void queryClient.refetchQueries({queryKey: postKeys.detail(post.id)});
+    await waitFor(() => expect(gets).toBe(2));
+
+    await user.click(await screen.findByRole('menuitem', {name: 'Close poll…'}));
+    const dialog = await screen.findByRole('alertdialog', {name: 'Close this poll?'});
+    await user.click(within(dialog).getByRole('button', {name: 'Close poll'}));
+    expect(await screen.findByText('1 vote · closed')).toBeDefined();
+    release();
+    await new Promise(resolve => setTimeout(resolve, 20));
+
+    expect(screen.getByText('1 vote · closed')).toBeDefined();
+    expect(queryClient.getQueryData<Post>(postKeys.detail(post.id))?.poll?.closedAt).not.toBeNull();
+  });
+
   it('keeps Close poll from those who may not close it', async () => {
     const {user} = renderCard(postFixture(1, {poll: pollFixture(), viewer: {canDelete: true}}));
 

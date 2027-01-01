@@ -1,4 +1,9 @@
-import {type InfiniteData, InfiniteQueryObserver, QueryObserver} from '@tanstack/react-query';
+import {
+  type InfiniteData,
+  InfiniteQueryObserver,
+  onlineManager,
+  QueryObserver
+} from '@tanstack/react-query';
 import {describe, expect, it} from 'vitest';
 import {createQueryClient} from '../../lib/queryClient';
 import {writeOverFetches} from './cacheWrites';
@@ -75,6 +80,48 @@ describe('writeOverFetches', () => {
 
     expect(queryClient.getQueryData<Pages>(['pages'])?.pages).toEqual([['a', 'b', 'mine'], ['c']]);
     unsubscribe();
+  });
+
+  it('starts a further page again once back online, when it was waiting for the network', async () => {
+    const queryClient = createQueryClient();
+    // Mounted, as the app's is, so it hears when the browser is back online.
+    queryClient.mount();
+    const pages: Record<number, string[]> = {0: ['a', 'b'], 1: ['c']};
+    const observer = new InfiniteQueryObserver<string[], Error, Pages, string[], number>(
+      queryClient,
+      {
+        queryKey: ['offline'],
+        queryFn: ({pageParam}) => Promise.resolve(pages[pageParam]!),
+        initialPageParam: 0,
+        getNextPageParam: (_last, all) => (all.length < 2 ? all.length : undefined),
+        staleTime: Infinity
+      }
+    );
+    const unsubscribe = observer.subscribe(() => {});
+    await observer.refetch();
+    onlineManager.setOnline(false);
+    try {
+      void observer.fetchNextPage();
+      expect(queryClient.getQueryState(['offline'])?.fetchStatus).toBe('paused');
+
+      await writeOverFetches(queryClient, [{queryKey: ['offline']}], () =>
+        queryClient.setQueryData<Pages>(['offline'], data => ({
+          ...data!,
+          pages: [['a', 'b', 'mine']]
+        }))
+      );
+      onlineManager.setOnline(true);
+      await settle();
+
+      expect(queryClient.getQueryData<Pages>(['offline'])?.pages).toEqual([
+        ['a', 'b', 'mine'],
+        ['c']
+      ]);
+    } finally {
+      onlineManager.setOnline(true);
+      unsubscribe();
+      queryClient.unmount();
+    }
   });
 
   it('starts a first load again, since there was nothing to write over', async () => {

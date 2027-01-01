@@ -100,6 +100,30 @@ describe('ViewReporter', () => {
     expect(send).toHaveBeenCalledTimes(2);
   });
 
+  it('never sends again a report that fails after its session has ended', async () => {
+    let fail: (error: unknown) => void = () => {};
+    const send = vi
+      .fn<Send>()
+      .mockImplementationOnce(
+        () =>
+          new Promise((_resolve, reject) => {
+            fail = reject;
+          })
+      )
+      .mockResolvedValue(undefined);
+    const {views} = reporter(send);
+    views.report(id(1));
+    await vi.advanceTimersByTimeAsync(5000);
+    expect(send).toHaveBeenCalledTimes(1);
+
+    // Signed out while the report was on its way, which then doesn't arrive.
+    views.stop();
+    fail(new TypeError('Failed to fetch'));
+    await vi.advanceTimersByTimeAsync(120_000);
+
+    expect(send).toHaveBeenCalledTimes(1);
+  });
+
   it('waits longer once for each failed send, however many reports it took', async () => {
     const offline = new TypeError('Failed to fetch');
     const send = vi.fn<Send>();

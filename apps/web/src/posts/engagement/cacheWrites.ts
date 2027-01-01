@@ -13,10 +13,12 @@ function isToRestart(query: Query): boolean {
 /**
  * Writes to the query cache where a fetch already on its way would overwrite the write when it
  * lands, e.g. the comments' regular refresh landing just after a comment is shown. Fetches of
- * `filters` are cancelled first, and that's awaited, since a cancelled fetch puts its old data
- * back asynchronously; then `write` runs. A cancelled first load or further page starts again
- * after it, from the data as written, so a feed that was loading more carries on; a cancelled
- * refetch doesn't, since the write is newer. Writes land in the order they were asked for.
+ * `filters` are cancelled first: each puts back the data it started from straight away, and the
+ * write waits for their promises to settle, so nothing of theirs comes after it. Then `write`
+ * runs. A cancelled first load or further page, whether fetching or waiting for the network,
+ * starts again after it, from the data as written, so a feed that was loading more carries on; a
+ * cancelled refetch doesn't, since the write is newer. Writes land in the order they were asked
+ * for.
  */
 export function writeOverFetches(
   queryClient: QueryClient,
@@ -26,8 +28,11 @@ export function writeOverFetches(
   const run = async () => {
     const restarts = new Map<Query, FetchMeta>();
     for (const filter of filters) {
-      for (const query of queryClient.getQueryCache().findAll({...filter, fetchStatus: 'fetching'})) {
-        if (isToRestart(query)) restarts.set(query, query.state.fetchMeta);
+      for (const query of queryClient.getQueryCache().findAll(filter)) {
+        // Fetching, or paused until the browser is back online.
+        if (query.state.fetchStatus !== 'idle' && isToRestart(query)) {
+          restarts.set(query, query.state.fetchMeta);
+        }
       }
     }
     await Promise.all(filters.map(filter => queryClient.cancelQueries(filter)));
