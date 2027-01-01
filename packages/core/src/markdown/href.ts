@@ -30,14 +30,24 @@ function toNfkc(text: string): string {
   }
 }
 
+/** The full stops that separate labels, as punycode.js splits them. */
+const LABEL_SEPARATOR = /[.\u3002\uFF0E\uFF61]/g;
+
+/** How many full stops that separate labels `text` holds. */
+function separators(text: string): number {
+  return text.match(LABEL_SEPARATOR)?.length ?? 0;
+}
+
 /**
  * A host as URL parsers map it before punycode, near enough: NFKC, then each code point
  * lowercased. When NFKC would make a character a host can't hold, such as `／` or `＠` (which
- * would read as a path or a user name), the host is only lowercased: URL parsers refuse it then.
+ * would read as a path or a user name), or add a full stop, as `․` (U+2024) or `⒈` (U+2488) would,
+ * making another host of `good.test․evil.test`, the host is only lowercased: URL parsers refuse
+ * it then.
  */
 export function mapHost(hostname: string): string {
   const mapped = lowercaseEach(toNfkc(hostname));
-  return MAPPED_HOST.test(mapped) ? mapped : lowercaseEach(hostname);
+  return MAPPED_HOST.test(mapped) && separators(mapped) <= separators(hostname) ? mapped : lowercaseEach(hostname);
 }
 
 const MAX_INT = 0x7fffffff;

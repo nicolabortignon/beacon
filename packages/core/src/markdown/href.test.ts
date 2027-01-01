@@ -49,6 +49,16 @@ describe('mapHost', () => {
     expect(mapHost('Evil.test／x')).toBe('evil.test／x');
     expect(mapHost('2001:DB8::1')).toBe('2001:db8::1');
   });
+
+  it('only lowercases a host that NFKC would give another full stop', () => {
+    expect(mapHost('Good.test\u2024Evil.test')).toBe('good.test\u2024evil.test');
+    expect(mapHost('good.test\u2488evil.test')).toBe('good.test\u2488evil.test');
+    expect(mapHost('a\u2025b')).toBe('a\u2025b');
+    expect(mapHost('a\uFE52b')).toBe('a\uFE52b');
+    // Full stops punycode.js splits labels at already count, so these map.
+    expect(mapHost('ＥＸＡＭＰＬＥ．com')).toBe('example.com');
+    expect(mapHost('例え\uFF61テスト')).toBe('例え\u3002テスト');
+  });
 });
 
 describe('createHrefEncoder', () => {

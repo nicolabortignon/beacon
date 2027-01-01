@@ -219,15 +219,20 @@ fn host_part_start(part: &str) -> Option<(&str, &str)> {
     (!rest.contains(['\n', '\r', '\u{2028}', '\u{2029}'])).then_some((&part[..start], rest))
 }
 
+/// The full stops that separate labels, as punycode.js splits them.
+const LABEL_SEPARATORS: [char; 4] = ['.', '\u{3002}', '\u{ff0e}', '\u{ff61}'];
+
 /// A host as URL parsers map it before punycode, near enough: NFKC, then each character
 /// lowercased on its own (so `Σ` is always `σ`). When NFKC would make a character a host can't
-/// hold, such as `／` or `＠`, the host is only lowercased: URL parsers refuse it then.
+/// hold, such as `／` or `＠`, or add a full stop, as `․` (U+2024) or `⒈` (U+2488) would, making
+/// another host of `good.test․evil.test`, the host is only lowercased: URL parsers refuse it then.
 fn map_host(hostname: &str) -> String {
     let mapped: String = hostname.nfkc().flat_map(char::to_lowercase).collect();
     let holds_host_characters = mapped.chars().all(|c| {
         !c.is_ascii() || c.is_ascii_lowercase() || c.is_ascii_digit() || ".+_-".contains(c)
     });
-    if holds_host_characters {
+    let separators = |text: &str| text.matches(LABEL_SEPARATORS).count();
+    if holds_host_characters && separators(&mapped) <= separators(hostname) {
         mapped
     } else {
         hostname.chars().flat_map(char::to_lowercase).collect()
@@ -445,6 +450,19 @@ mod tests {
             ("https://ＥＸＡＭＰＬＥ．com/a", "https://example.com/a"),
             ("https://例え。テスト/", "https://xn--r8jz45g.xn--zckzah/"),
             ("https://a.test＠b.test/", "https://a.xn--testb-sj33a.test/"),
+            // NFKC would add a full stop, and another host.
+            (
+                "https://good.com\u{2024}evil.com/",
+                "https://good.xn--comevil-s56c.com/",
+            ),
+            (
+                "https://good.com\u{2488}evil.com/p",
+                "https://good.xn--comevil-pi4d.com/p",
+            ),
+            (
+                "https://例え\u{ff61}テスト/",
+                "https://xn--r8jz45g.xn--zckzah/",
+            ),
         ]);
     }
 
