@@ -37,6 +37,9 @@ const HEAD_END_OVERLAP: usize = b"</head>".len();
 /// [`parse_head`]), so parsing stops here and keeps what it found.
 const PARSE_BUDGET: Duration = Duration::from_millis(250);
 
+/// Image URLs tried, at most, when the first ones fail.
+const MAX_IMAGE_ATTEMPTS: usize = 3;
+
 /// Long enough to reuse the page's connection for its image; previews are rare enough that
 /// keeping connections longer would only hold sockets open.
 const POOL_IDLE_TIMEOUT: Duration = Duration::from_secs(10);
@@ -258,13 +261,7 @@ impl Fetcher {
             }
             Page::Html { final_url, head } => (final_url, head),
         };
-        let image = match self.image_url(&head.images, &final_url) {
-            Some(image_url) => timeout_at(deadline, self.image(&image_url))
-                .await
-                .ok()
-                .and_then(Result::ok),
-            None => None,
-        };
+        let image = self.first_image(&head.images, &final_url, deadline).await;
         if head.title.is_none() && head.description.is_none() && image.is_none() {
             return Err(PreviewError::Empty);
         }
@@ -301,13 +298,39 @@ impl Fetcher {
         }
     }
 
-    /// The first of the page's image URLs that could be fetched: it resolves against the final URL
-    /// into a canonical `http(s)` URL that passes the checks made before connecting.
-    fn image_url(&self, candidates: &[String], base: &Url) -> Option<Url> {
-        candidates.iter().find_map(|candidate| {
-            let url = canonicalise(base.join(candidate).ok()?.as_str())?;
-            self.policy.check(&url).ok().map(|()| url)
-        })
+    /// The first of the page's images that can be fetched before `deadline`. Candidates that
+    /// can't be fetched at all are skipped without a request, and each URL is tried once, for at
+    /// most three requests.
+    async fn first_image(
+        &self,
+        candidates: &[String],
+        base: &Url,
+        deadline: Instant,
+    ) -> Option<FetchedImage> {
+        let mut tried: Vec<Url> = Vec::new();
+        for candidate in candidates {
+            if tried.len() == MAX_IMAGE_ATTEMPTS || Instant::now() >= deadline {
+                break;
+            }
+            let Some(url) = self.image_url(candidate, base) else {
+                continue;
+            };
+            if tried.contains(&url) {
+                continue;
+            }
+            if let Ok(Ok(image)) = timeout_at(deadline, self.image(&url)).await {
+                return Some(image);
+            }
+            tried.push(url);
+        }
+        None
+    }
+
+    /// An image URL from the page, resolved against the final URL into a canonical `http(s)` URL
+    /// that passes the checks made before connecting.
+    fn image_url(&self, candidate: &str, base: &Url) -> Option<Url> {
+        let url = canonicalise(base.join(candidate).ok()?.as_str())?;
+        self.policy.check(&url).ok().map(|()| url)
     }
 
     /// A preview image. Its `Content-Type` is ignored: only its bytes count.

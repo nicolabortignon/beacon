@@ -665,6 +665,56 @@ async fn an_unusable_image_url_gives_way_to_the_next() {
 }
 
 #[tokio::test]
+async fn a_failed_image_gives_way_to_the_next_candidate() {
+    let server = Server::start(|request| match request.path.as_str() {
+        "/" => Reply::html(
+            r#"<meta property="og:title" content="T">
+            <meta property="og:image" content="/missing.png">
+            <meta property="og:image:secure_url" content="/missing.png">
+            <meta name="twitter:image" content="/page.png">
+            <meta name="twitter:image:src" content="/card.png">"#,
+        ),
+        "/page.png" => Reply::html("<title>Not an image</title>"),
+        "/card.png" => Reply::ok("image/png", png(100)),
+        _ => Reply::status(404),
+    })
+    .await;
+
+    let preview = fetcher_for(&server)
+        .preview(&server.url("/"))
+        .await
+        .unwrap();
+
+    assert_eq!(preview.image.unwrap().url, server.url("/card.png"));
+    assert_eq!(
+        server.paths(),
+        ["/", "/missing.png", "/page.png", "/card.png"]
+    );
+}
+
+#[tokio::test]
+async fn at_most_three_images_are_tried() {
+    let server = Server::start(|request| match request.path.as_str() {
+        "/" => Reply::html(
+            r#"<meta property="og:title" content="T">
+            <meta property="og:image" content="/1.png"><meta property="og:image" content="/2.png">
+            <meta property="og:image" content="/3.png"><meta property="og:image" content="/4.png">"#,
+        ),
+        "/4.png" => Reply::ok("image/png", png(100)),
+        _ => Reply::status(404),
+    })
+    .await;
+
+    let preview = fetcher_for(&server)
+        .preview(&server.url("/"))
+        .await
+        .unwrap();
+
+    assert!(preview.image.is_none());
+    assert_eq!(server.paths(), ["/", "/1.png", "/2.png", "/3.png"]);
+}
+
+#[tokio::test]
 async fn a_page_built_to_burn_cpu_is_cut_short() {
     // A 1 MiB tag of distinct attribute names, which html5ever reads in quadratic time, with
     // strings that look like the end of the head to make the fetcher parse it again and again.
