@@ -1,6 +1,6 @@
-// A chat message's body inside its bubble: Beacon Markdown through the app's renderer, as posts and
-// comments draw theirs. Never HTML. Links open the system browser, mentions a profile, hashtags their
-// feed.
+// Spectrum gap: S2 has no rich-text renderer, so a chat message's body (the ChatThread block's
+// `renderBody` slot) is drawn by the app's Beacon Markdown renderer, as posts and comments draw theirs.
+// Never HTML. Links open the system browser, mentions a profile, hashtags their feed.
 
 import { parseBeaconMarkdown } from '@beacon/core';
 import { useRouter } from 'expo-router';
