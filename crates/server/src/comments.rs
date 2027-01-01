@@ -467,9 +467,10 @@ pub(crate) async fn list(
 /// group who can read it, never in an archived group (`group_archived`). Replies are one level
 /// deep: replying to a reply adds to its thread. With an `Idempotency-Key`, repeating the
 /// request (same post, same thread, and the body the comment was first written with, even after
-/// edits) returns that comment with `200` instead of commenting again; reusing the key for a
-/// different comment is `validation_failed` on `Idempotency-Key`. Creating posts, comments and
-/// groups shares one limit: 20 a minute per person.
+/// edits) returns that comment with `200` instead of commenting again, or `not_found` once it's
+/// deleted; reusing the key for a different comment is `validation_failed` on
+/// `Idempotency-Key`. Creating posts, comments and groups shares one limit: 20 a minute per
+/// person.
 #[utoipa::path(
     post,
     path = "/v1/posts/{id}/comments",
@@ -486,7 +487,7 @@ pub(crate) async fn list(
         (status = 200, description = "Already commented with this `Idempotency-Key` (same post and thread, same first body): that comment as it is now.", body = Comment),
         (status = 401, description = "`unauthorized`.", body = Problem, content_type = "application/problem+json"),
         (status = 403, description = "`forbidden`: not a member of the post's group.", body = Problem, content_type = "application/problem+json"),
-        (status = 404, description = "`not_found`: no such post the caller can read.", body = Problem, content_type = "application/problem+json"),
+        (status = 404, description = "`not_found`: no such post the caller can read, or the comment this `Idempotency-Key` created has since been deleted.", body = Problem, content_type = "application/problem+json"),
         (status = 409, description = "`group_archived`.", body = Problem, content_type = "application/problem+json"),
         (status = 422, description = "`validation_failed`: the body, `parentId`, or an `Idempotency-Key` that's malformed or was used for a different comment.", body = Problem, content_type = "application/problem+json"),
         (status = 429, description = "`rate_limited`.", body = Problem, content_type = "application/problem+json"),

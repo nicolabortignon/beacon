@@ -807,9 +807,10 @@ export interface paths {
          *     group who can read it, never in an archived group (`group_archived`). Replies are one level
          *     deep: replying to a reply adds to its thread. With an `Idempotency-Key`, repeating the
          *     request (same post, same thread, and the body the comment was first written with, even after
-         *     edits) returns that comment with `200` instead of commenting again; reusing the key for a
-         *     different comment is `validation_failed` on `Idempotency-Key`. Creating posts, comments and
-         *     groups shares one limit: 20 a minute per person.
+         *     edits) returns that comment with `200` instead of commenting again, or `not_found` once it's
+         *     deleted; reusing the key for a different comment is `validation_failed` on
+         *     `Idempotency-Key`. Creating posts, comments and groups shares one limit: 20 a minute per
+         *     person.
          */
         post: operations["createComment"];
         delete?: never;
@@ -4456,7 +4457,7 @@ export interface operations {
                     "application/problem+json": components["schemas"]["ApiProblem"];
                 };
             };
-            /** @description `not_found`: no such post the caller can read. */
+            /** @description `not_found`: no such post the caller can read, or the comment this `Idempotency-Key` created has since been deleted. */
             404: {
                 headers: {
                     [name: string]: unknown;
