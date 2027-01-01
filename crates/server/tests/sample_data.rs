@@ -1075,3 +1075,45 @@ async fn timings(db: PgPool) {
         );
     }
 }
+
+#[sqlx::test(migrator = "beacon_server::db::MIGRATOR")]
+async fn a_failed_run_keeps_nothing_and_says_so(db: PgPool) {
+    let app = app(db);
+    let owner = app.organisation().await;
+    // Someone real already has an address the generator will use (it's deterministic), so
+    // writing the sample people fails part-way through.
+    let taken = beacon_server::sample_data::generate(
+        50,
+        beacon_server::sample_data::SEED,
+        time::OffsetDateTime::now_utc(),
+    )
+    .unwrap()
+    .people[7]
+        .email
+        .clone();
+    let real = app.create_user(&taken, "Real Person", "member").await;
+    let before = snapshot(&app.db).await;
+
+    let (status, _) = answer(app.send(owner.post(URI).json(json!({"people": 50}))).await).await;
+    assert_eq!(status, StatusCode::ACCEPTED);
+    let status = settled(&app, &owner).await;
+
+    assert_eq!(status["state"], "failed", "{status}");
+    assert!(
+        status["message"]
+            .as_str()
+            .is_some_and(|message| message.contains("nothing was kept")),
+        "{status}"
+    );
+    assert_eq!(status["people"], 50);
+    assert_eq!(status["canAdd"], true);
+    assert_eq!(status["canRemove"], true);
+    assert_eq!(snapshot(&app.db).await, before, "nothing changed");
+    assert!(app.audit("sample_data.added").await.is_empty());
+    let email: String = sqlx::query_scalar("select email::text from users where id = $1")
+        .bind(real)
+        .fetch_one(&app.db)
+        .await
+        .unwrap();
+    assert_eq!(email, taken);
+}

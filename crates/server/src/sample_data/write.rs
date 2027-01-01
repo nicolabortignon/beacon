@@ -31,7 +31,7 @@ pub(super) async fn add(
     let org = tokio::task::spawn_blocking(move || generate::generate(people, SEED, now))
         .await
         .context("generating sample data")??;
-    progress.set(Some(SampleDataStep::People), 2).await?;
+    progress.set(Some(SampleDataStep::People), 2).await;
 
     let mut tx = conn.begin().await?;
     let company: Uuid = sqlx::query_scalar("select id from groups where is_company")
@@ -79,19 +79,19 @@ impl<'a> Stage<'a> {
         step: SampleDataStep,
         (from, to): (u8, u8),
         total: usize,
-    ) -> Result<Stage<'a>, sqlx::Error> {
-        progress.set(Some(step), from).await?;
-        Ok(Self {
+    ) -> Stage<'a> {
+        progress.set(Some(step), from).await;
+        Self {
             progress,
             step,
             from,
             to,
             total: total.max(1),
             done: 0,
-        })
+        }
     }
 
-    async fn wrote(&mut self, rows: usize) -> Result<(), sqlx::Error> {
+    async fn wrote(&mut self, rows: usize) {
         self.done = (self.done + rows).min(self.total);
         let span = usize::from(self.to - self.from);
         let percent = self.from + u8::try_from(span * self.done / self.total).unwrap_or(0);
@@ -113,8 +113,7 @@ async fn write(
     };
 
     // People (managers before their reports, so each batch's managers already exist).
-    let mut stage =
-        Stage::start(progress, SampleDataStep::People, (2, 12), org.people.len()).await?;
+    let mut stage = Stage::start(progress, SampleDataStep::People, (2, 12), org.people.len()).await;
     for batch in org.people.chunks(BATCH) {
         let ids: Vec<Uuid> = batch.iter().map(|p| p.id).collect();
         let emails: Vec<&str> = batch.iter().map(|p| p.email.as_str()).collect();
@@ -151,7 +150,7 @@ async fn write(
         .bind(&created)
         .execute(&mut **tx)
         .await?;
-        stage.wrote(batch.len()).await?;
+        stage.wrote(batch.len()).await;
     }
 
     // Groups, and everyone's memberships: sample groups, and the company group as invited
@@ -172,7 +171,7 @@ async fn write(
         (12, 18),
         org.groups.len() + memberships.len(),
     )
-    .await?;
+    .await;
     let ids: Vec<Uuid> = org.groups.iter().map(|g| g.id).collect();
     let names: Vec<&str> = org.groups.iter().map(|g| g.name.as_str()).collect();
     let descriptions: Vec<&str> = org.groups.iter().map(|g| g.description.as_str()).collect();
@@ -199,7 +198,7 @@ async fn write(
     .bind(&last_posts)
     .execute(&mut **tx)
     .await?;
-    stage.wrote(org.groups.len()).await?;
+    stage.wrote(org.groups.len()).await;
     for batch in memberships.chunks(BATCH) {
         let groups: Vec<Uuid> = batch.iter().map(|m| m.0).collect();
         let users: Vec<Uuid> = batch.iter().map(|m| m.1).collect();
@@ -215,7 +214,7 @@ async fn write(
         .bind(&joined)
         .execute(&mut **tx)
         .await?;
-        stage.wrote(batch.len()).await?;
+        stage.wrote(batch.len()).await;
     }
 
     // Posts, with their mentions, hashtags and polls.
@@ -235,7 +234,7 @@ async fn write(
         (18, 28),
         org.posts.len() + mentions.len() + hashtags.len(),
     )
-    .await?;
+    .await;
     for batch in org.posts.chunks(BATCH) {
         let ids: Vec<Uuid> = batch.iter().map(|p| p.id).collect();
         let groups: Vec<Uuid> = batch.iter().map(|p| group_of(p.place)).collect();
@@ -254,7 +253,7 @@ async fn write(
         .bind(&created)
         .execute(&mut **tx)
         .await?;
-        stage.wrote(batch.len()).await?;
+        stage.wrote(batch.len()).await;
     }
     for batch in mentions.chunks(BATCH) {
         let posts: Vec<Uuid> = batch.iter().map(|m| m.0).collect();
@@ -267,7 +266,7 @@ async fn write(
         .bind(&users)
         .execute(&mut **tx)
         .await?;
-        stage.wrote(batch.len()).await?;
+        stage.wrote(batch.len()).await;
     }
     for batch in hashtags.chunks(BATCH) {
         let posts: Vec<Uuid> = batch.iter().map(|h| h.0).collect();
@@ -279,7 +278,7 @@ async fn write(
         .bind(&tags)
         .execute(&mut **tx)
         .await?;
-        stage.wrote(batch.len()).await?;
+        stage.wrote(batch.len()).await;
     }
 
     // Engagement: polls and votes, comments and their mentions, reactions.
@@ -299,9 +298,9 @@ async fn write(
             + org.post_reactions.len()
             + org.comment_reactions.len(),
     )
-    .await?;
+    .await;
     write_polls(tx, org).await?;
-    stage.wrote(org.polls.len()).await?;
+    stage.wrote(org.polls.len()).await;
     for batch in org.votes.chunks(BATCH) {
         let options: Vec<Uuid> = batch
             .iter()
@@ -323,7 +322,7 @@ async fn write(
         .bind(&at)
         .execute(&mut **tx)
         .await?;
-        stage.wrote(batch.len()).await?;
+        stage.wrote(batch.len()).await;
     }
     // Top-level comments before replies, whose parents must exist.
     let (top, replies): (Vec<_>, Vec<_>) = org
@@ -353,7 +352,7 @@ async fn write(
         .bind(&created)
         .execute(&mut **tx)
         .await?;
-        stage.wrote(batch.len()).await?;
+        stage.wrote(batch.len()).await;
     }
     for batch in comment_mentions.chunks(BATCH) {
         let comments: Vec<Uuid> = batch.iter().map(|m| m.0).collect();
@@ -366,7 +365,7 @@ async fn write(
         .bind(&users)
         .execute(&mut **tx)
         .await?;
-        stage.wrote(batch.len()).await?;
+        stage.wrote(batch.len()).await;
     }
     for batch in org.post_reactions.chunks(BATCH) {
         let posts: Vec<Uuid> = batch.iter().map(|r| org.posts[r.target].id).collect();
@@ -383,7 +382,7 @@ async fn write(
         .bind(&at)
         .execute(&mut **tx)
         .await?;
-        stage.wrote(batch.len()).await?;
+        stage.wrote(batch.len()).await;
     }
     for batch in org.comment_reactions.chunks(BATCH) {
         let comments: Vec<Uuid> = batch.iter().map(|r| org.comments[r.target].id).collect();
@@ -400,12 +399,11 @@ async fn write(
         .bind(&at)
         .execute(&mut **tx)
         .await?;
-        stage.wrote(batch.len()).await?;
+        stage.wrote(batch.len()).await;
     }
 
     // Who has seen what.
-    let mut stage =
-        Stage::start(progress, SampleDataStep::Views, (55, 95), org.views.len()).await?;
+    let mut stage = Stage::start(progress, SampleDataStep::Views, (55, 95), org.views.len()).await;
     for batch in org.views.chunks(BATCH) {
         let posts: Vec<Uuid> = batch.iter().map(|v| org.posts[v.post].id).collect();
         let users: Vec<Uuid> = batch.iter().map(|v| person(v.person)).collect();
@@ -419,12 +417,12 @@ async fn write(
         .bind(&at)
         .execute(&mut **tx)
         .await?;
-        stage.wrote(batch.len()).await?;
+        stage.wrote(batch.len()).await;
     }
 
     // Hashtag counts last, as posting keeps them: they're shared with real posts in the company
     // group, so their rows are held for as short a time as possible.
-    progress.set(Some(SampleDataStep::Finishing), 96).await?;
+    progress.set(Some(SampleDataStep::Finishing), 96).await;
     count_hashtags(tx, org, company).await?;
     Ok(())
 }

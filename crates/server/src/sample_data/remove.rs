@@ -30,7 +30,7 @@ pub(super) async fn remove(
 ) -> anyhow::Result<()> {
     let mut tx = conn.begin().await?;
     let doomed = lock_what_goes(&mut tx).await?;
-    progress.set(None, 10).await?;
+    progress.set(None, 10).await;
     let counts = delete_everything(&mut tx, &doomed, progress).await?;
     audit::record(
         &mut tx,
@@ -137,7 +137,7 @@ async fn delete_everything(
     .await?;
     // Replies and their parents in one statement: the foreign key is checked at its end.
     counts.comments = delete(tx, doomed, "delete from comments where id = any($1)").await?;
-    progress.set(None, 35).await?;
+    progress.set(None, 35).await;
 
     // What's attached to the posts going, and what sample people did to other posts.
     counts.reactions += delete(
@@ -152,7 +152,7 @@ async fn delete_everything(
         "delete from post_views where post_id = any($2) or user_id = any($3)",
     )
     .await?;
-    progress.set(None, 60).await?;
+    progress.set(None, 60).await;
     counts.votes = delete(
         tx,
         doomed,
@@ -187,7 +187,7 @@ async fn delete_everything(
     )
     .await?;
     counts.posts = delete(tx, doomed, "delete from posts where id = any($2)").await?;
-    progress.set(None, 80).await?;
+    progress.set(None, 80).await;
 
     // Sample people's requests to join real groups, and their memberships of them (the company
     // group among them); requests and memberships of sample groups, real people's included, go
@@ -216,7 +216,7 @@ async fn delete_everything(
         .await?;
     counts.groups = i64::try_from(groups.rows_affected()).unwrap_or(i64::MAX);
     counts.people = delete(tx, doomed, "delete from users where id = any($3)").await?;
-    progress.set(None, 95).await?;
+    progress.set(None, 95).await;
     Ok(counts)
 }
 

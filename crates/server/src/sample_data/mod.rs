@@ -367,26 +367,25 @@ impl Progress {
         Self { db, last: None }
     }
 
-    /// Records `step` (adding only) and `percent` done.
-    pub async fn set(
-        &mut self,
-        step: Option<SampleDataStep>,
-        percent: u8,
-    ) -> Result<(), sqlx::Error> {
+    /// Records `step` (adding only) and `percent` done. Progress is only for show: if it can't
+    /// be written, the run carries on.
+    pub async fn set(&mut self, step: Option<SampleDataStep>, percent: u8) {
         let percent = i16::from(percent.min(100));
         if self.last == Some((step, percent)) {
-            return Ok(());
+            return;
         }
         self.last = Some((step, percent));
-        sqlx::query(
+        let result = sqlx::query(
             "update sample_data set progress = $1, step = coalesce($2, step), updated_at = now() \
              where state in ('adding', 'removing')",
         )
         .bind(percent)
         .bind(step.map(SampleDataStep::as_str))
         .execute(&self.db)
-        .await?;
-        Ok(())
+        .await;
+        if let Err(error) = result {
+            tracing::warn!(error = %error, "recording sample data progress");
+        }
     }
 }
 
