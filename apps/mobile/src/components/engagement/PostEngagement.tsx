@@ -14,6 +14,7 @@ import { usePostScreen } from '@/components/engagement/PostScreenContext';
 import { ReactionPicker, hapticTap } from '@/components/engagement/ReactionPicker';
 import { ReactionSummaryButton } from '@/components/engagement/ReactionSummaryButton';
 import type { ApiError } from '@/lib/api';
+import { postFooter } from '@/lib/engagement/footer';
 import { REACTION_LABELS, reactionButton, reactionCountsParam } from '@/lib/engagement/reactions';
 import { useReaction } from '@/lib/engagement/useReaction';
 import { appEvents } from '@/lib/events';
@@ -54,7 +55,7 @@ export function PostEngagement({ post }: { post: Post }) {
   });
   const summary = reaction.shown;
   const button = reactionButton(summary);
-  const { canReact, canComment, canSeeSeenBy } = post.viewer;
+  const parts = postFooter(post, summary, { onPostScreen: screen !== null });
   const subject = `Post by ${post.author.displayName}`;
 
   const openPicker = (byTouch: boolean) => {
@@ -77,7 +78,6 @@ export function PostEngagement({ post }: { post: Post }) {
 
   const commentCount = count(post.commentCount, 'comment', 'comments');
   const seen = `Seen by ${post.seenCount.toLocaleString('en-GB')}`;
-  const hasSummary = summary.total > 0 || post.commentCount > 0 || post.seenCount > 0;
   const linkStyle = ({ pressed }: { pressed: boolean }) => ({
     minHeight: theme.minTouchTarget,
     justifyContent: 'center' as const,
@@ -99,7 +99,7 @@ export function PostEngagement({ post }: { post: Post }) {
 
   return (
     <View>
-      {hasSummary ? (
+      {parts.summary ? (
         <View style={{ flexDirection: 'row', alignItems: 'center', flexWrap: 'wrap', columnGap: spacing[300] }}>
           {summary.total > 0 ? (
             <ReactionSummaryButton
@@ -108,40 +108,34 @@ export function PostEngagement({ post }: { post: Post }) {
             />
           ) : null}
           <View style={{ flexDirection: 'row', alignItems: 'center', columnGap: spacing[300], marginLeft: 'auto' }}>
-            {post.commentCount > 0 ? (
-              screen !== null ? (
+            {parts.comments === 'text' ? <Text variant="meta">{commentCount}</Text> : null}
+            {parts.comments === 'link' ? (
+              <Pressable
+                accessibilityRole="button"
+                accessibilityLabel={commentCount}
+                accessibilityHint="Opens the post and its comments"
+                onPress={() => router.push({ pathname: '/posts/[id]', params: { id: post.id } })}
+                style={linkStyle}
+              >
                 <Text variant="meta">{commentCount}</Text>
-              ) : (
-                <Pressable
-                  accessibilityRole="button"
-                  accessibilityLabel={commentCount}
-                  accessibilityHint="Opens the post and its comments"
-                  onPress={() => router.push({ pathname: '/posts/[id]', params: { id: post.id } })}
-                  style={linkStyle}
-                >
-                  <Text variant="meta">{commentCount}</Text>
-                </Pressable>
-              )
+              </Pressable>
             ) : null}
-            {post.seenCount > 0 ? (
-              canSeeSeenBy ? (
-                <Pressable
-                  accessibilityRole="button"
-                  accessibilityLabel={seen}
-                  accessibilityHint="Shows who has seen the post"
-                  onPress={() => router.push({ pathname: '/posts/[id]/seen-by', params: { id: post.id } })}
-                  style={linkStyle}
-                >
-                  <Text variant="meta">{seen}</Text>
-                </Pressable>
-              ) : (
+            {parts.seenBy === 'text' ? <Text variant="meta">{seen}</Text> : null}
+            {parts.seenBy === 'link' ? (
+              <Pressable
+                accessibilityRole="button"
+                accessibilityLabel={seen}
+                accessibilityHint="Shows who has seen the post"
+                onPress={() => router.push({ pathname: '/posts/[id]/seen-by', params: { id: post.id } })}
+                style={linkStyle}
+              >
                 <Text variant="meta">{seen}</Text>
-              )
+              </Pressable>
             ) : null}
           </View>
         </View>
       ) : null}
-      {canReact || canComment ? (
+      {parts.react || parts.comment ? (
         <View
           style={{
             flexDirection: 'row',
@@ -149,10 +143,10 @@ export function PostEngagement({ post }: { post: Post }) {
             borderTopWidth: StyleSheet.hairlineWidth,
             borderTopColor: colors.gray[300],
             paddingTop: spacing[75],
-            marginTop: hasSummary ? 0 : spacing[100],
+            marginTop: parts.summary ? 0 : spacing[100],
           }}
         >
-          {canReact ? (
+          {parts.react ? (
             <Pressable
               accessibilityRole="button"
               accessibilityLabel={button.label}
@@ -174,7 +168,7 @@ export function PostEngagement({ post }: { post: Post }) {
               <NativeText style={[theme.textStyle('ui', button.selected ? 700 : 500), { color: colors.neutralContent }]}>{button.label}</NativeText>
             </Pressable>
           ) : null}
-          {canComment ? (
+          {parts.comment ? (
             <Pressable
               accessibilityRole="button"
               accessibilityLabel="Comment"
@@ -188,7 +182,7 @@ export function PostEngagement({ post }: { post: Post }) {
           ) : null}
         </View>
       ) : null}
-      {canReact && pickerMounted ? <ReactionPicker visible={picking} current={summary.viewerReaction} onChoose={choose} onClose={() => setPicking(false)} subject={subject} /> : null}
+      {parts.react && pickerMounted ? <ReactionPicker visible={picking} current={summary.viewerReaction} onChoose={choose} onClose={() => setPicking(false)} subject={subject} /> : null}
     </View>
   );
 }
