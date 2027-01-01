@@ -21,6 +21,7 @@ import {
   watchForSignIn,
   watchForSignOut
 } from './lib/session';
+import {LiveUnreadCounts} from './notifications/LiveUnreadCounts';
 import {ComingSoon} from './routes/coming-soon';
 import {RouteError} from './routes/error';
 import {NotFoundPage} from './routes/not-found';
@@ -88,6 +89,15 @@ const rootRoute = createRootRouteWithContext<RouterContext>()({
   notFoundComponent: NotFoundPage
 });
 
+/** The app frame, with the signed-in person's unread counts for its badges. */
+function SignedInShell() {
+  return (
+    <LiveUnreadCounts>
+      <AppShell />
+    </LiveUnreadCounts>
+  );
+}
+
 /**
  * Pages inside the app frame (navigation, search, account menu). They need a signed-in person:
  * anyone else goes to the sign-in page, which brings them back here afterwards.
@@ -101,7 +111,7 @@ const shellRoute = createRoute({
       throw redirect({to: '/sign-in', search: {redirect: location.href}, replace: true});
     }
   },
-  component: AppShell
+  component: SignedInShell
 });
 
 const homeRoute = createRoute({
