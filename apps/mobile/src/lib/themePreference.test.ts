@@ -6,6 +6,7 @@ import { describe, expect, it } from 'vitest';
 import type { KeyValueStore } from './storedSession';
 import {
   DEFAULT_THEME_PREFERENCE,
+  SYSTEM_THEME_HINT,
   THEME_CHOICES,
   THEME_PREFERENCE_KEY,
   appearanceFor,
@@ -287,5 +288,9 @@ describe('what the theme maps to', () => {
 
   it('offers System, Light and Dark, in that order', () => {
     expect(THEME_CHOICES.map((choice) => choice.label)).toEqual(['System', 'Light', 'Dark']);
+  });
+
+  it('tells screen readers what System means on its radio, and nothing extra on Light or Dark', () => {
+    expect(THEME_CHOICES.map((choice) => choice.hint)).toEqual([SYSTEM_THEME_HINT, undefined, undefined]);
   });
 });

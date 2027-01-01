@@ -1,7 +1,7 @@
 import { Radio, Text, useTheme } from '@beacon/ui-native';
 import { View } from 'react-native';
 import { StackScroll } from '@/components/Screen';
-import { THEME_CHOICES } from '@/lib/themePreference';
+import { SYSTEM_THEME_HINT, THEME_CHOICES } from '@/lib/themePreference';
 import { useThemePreference } from '@/lib/useThemePreference';
 
 /**
@@ -14,16 +14,25 @@ export default function OptionsScreen() {
   return (
     <StackScroll>
       <View style={{ gap: spacing[100] }}>
-        {/* The group's label: read just before the options, and named on the group for platforms that read it. */}
+        {/* The group's one name, read on both platforms just before the options (iOS doesn't read a label on the group). */}
         <Text variant="titleSm" accessibilityRole="header">
           Theme
         </Text>
-        <View accessibilityRole="radiogroup" accessibilityLabel="Theme">
+        <View accessibilityRole="radiogroup">
           {THEME_CHOICES.map((choice) => (
-            <Radio key={choice.value} label={choice.label} checked={choice.value === preference} onPress={() => setPreference(choice.value)} />
+            <Radio
+              key={choice.value}
+              label={choice.label}
+              accessibilityHint={choice.hint}
+              checked={choice.value === preference}
+              onPress={() => setPreference(choice.value)}
+            />
           ))}
         </View>
-        <Text variant="meta">System follows your device's setting.</Text>
+        {/* For sighted people; screen readers hear it as the System radio's hint instead. */}
+        <View accessibilityElementsHidden importantForAccessibility="no-hide-descendants">
+          <Text variant="meta">{SYSTEM_THEME_HINT}</Text>
+        </View>
       </View>
     </StackScroll>
   );

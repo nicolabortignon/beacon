@@ -25,8 +25,11 @@ export const DEFAULT_THEME_PREFERENCE: ThemePreference = 'system';
 /** Where the choice is cached on the device (it isn't a secret: see secureStore.ts). */
 export const THEME_PREFERENCE_KEY = 'beacon.theme';
 
-export const THEME_CHOICES: readonly { readonly value: ThemePreference; readonly label: string }[] = [
-  { value: 'system', label: 'System' },
+/** What System means: shown under the choices, and the System radio's hint for screen readers. */
+export const SYSTEM_THEME_HINT = "System follows your device's setting.";
+
+export const THEME_CHOICES: readonly { readonly value: ThemePreference; readonly label: string; readonly hint?: string }[] = [
+  { value: 'system', label: 'System', hint: SYSTEM_THEME_HINT },
   { value: 'light', label: 'Light' },
   { value: 'dark', label: 'Dark' },
 ];
