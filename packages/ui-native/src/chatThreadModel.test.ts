@@ -2,13 +2,15 @@ import { colors } from '@beacon/tokens';
 import { describe, expect, it } from 'vitest';
 import {
   ANNOUNCEMENT_MAX_LENGTH,
+  appendsOwnMessage,
   bubbleColors,
+  cutText,
   dayLabel,
   formatMessageTime,
   groupMessages,
   isNearEnd,
   messageLabel,
-  newMessageAnnouncements,
+  newMessageAnnouncement,
   receiptText,
   shouldLoadOlder,
   threadColors,
@@ -91,6 +93,11 @@ describe('groupMessages', () => {
     expect(groups.map((group) => group.key)).toEqual(['1', '2']);
   });
 
+  it('starts a new group when a message is timed earlier than the one before it', () => {
+    const groups = groupMessages([msg('1', at(2027, 1, 5, 14, 2)), msg('2', at(2027, 1, 5, 14, 1))]);
+    expect(groups.map((group) => group.key)).toEqual(['1', '2']);
+  });
+
   it('never groups messages whose time is unreadable', () => {
     const groups = groupMessages([msg('1', at(2027, 1, 5, 14, 0)), msg('2', 'not a date'), msg('3', 'not a date')]);
     expect(groups).toHaveLength(3);
@@ -119,10 +126,14 @@ describe('dayLabel', () => {
     expect(dayLabel(at(2027, 1, 7, 9, 0), now)).toBe('Thursday');
   });
 
-  it('gives the date in en-GB from 7 days ago, and for days ahead of a skewed clock', () => {
+  it('says "Today" for a day ahead of a fast clock', () => {
+    expect(dayLabel(at(2027, 1, 14, 9, 0), now)).toBe('Today');
+    expect(dayLabel(at(2027, 2, 1, 9, 0), now)).toBe('Today');
+  });
+
+  it('gives the date in en-GB from 7 days ago', () => {
     expect(dayLabel(at(2027, 1, 6, 9, 0), now)).toBe('6 Jan 2027');
     expect(dayLabel(at(2027, 1, 5, 9, 0), now)).toBe('5 Jan 2027');
-    expect(dayLabel(at(2027, 1, 14, 9, 0), now)).toBe('14 Jan 2027');
     const september = new Date(2026, 8, 15, 9, 0);
     const expected = new Intl.DateTimeFormat('en-GB', { day: 'numeric', month: 'short', year: 'numeric' }).format(september);
     expect(dayLabel(september, now)).toBe(expected);
@@ -254,69 +265,105 @@ describe('threadRows', () => {
   });
 });
 
-describe('newMessageAnnouncements', () => {
+describe('newMessageAnnouncement', () => {
   const base = [msg('1', at(2027, 1, 13, 9, 0)), msg('2', at(2027, 1, 13, 9, 1), own)];
 
   it('announces nothing on the first render', () => {
-    expect(newMessageAnnouncements(null, base)).toEqual([]);
+    expect(newMessageAnnouncement(null, base)).toBeNull();
   });
 
-  it('announces messages from others appended at the end, with the author first', () => {
+  it('announces a message from someone else appended at the end, with the author first', () => {
+    expect(newMessageAnnouncement(base, [...base, msg('3', at(2027, 1, 13, 9, 2), { ...ben, text: 'On my way' })])).toBe(
+      'Ben Carter: On my way',
+    );
+  });
+
+  it('announces only the newest message from someone else when several arrive at once', () => {
     const next = [...base, msg('3', at(2027, 1, 13, 9, 2), { ...ben, text: 'On my way' }), msg('4', at(2027, 1, 13, 9, 3), { text: 'Great' })];
-    expect(newMessageAnnouncements(base, next)).toEqual(['Ben Carter: On my way', 'Ada Lovelace: Great']);
+    expect(newMessageAnnouncement(base, next)).toBe('Ada Lovelace: Great');
+    const endingWithOwn = [...base, msg('3', at(2027, 1, 13, 9, 2), { ...ben, text: 'On my way' }), msg('4', at(2027, 1, 13, 9, 3), own)];
+    expect(newMessageAnnouncement(base, endingWithOwn)).toBe('Ben Carter: On my way');
   });
 
   it('never announces own messages', () => {
-    expect(newMessageAnnouncements(base, [...base, msg('3', at(2027, 1, 13, 9, 2), own)])).toEqual([]);
+    expect(newMessageAnnouncement(base, [...base, msg('3', at(2027, 1, 13, 9, 2), own)])).toBeNull();
   });
 
   it('ignores older messages loaded at the top, but not a new one at the end in the same update', () => {
     const older = [msg('0a', at(2027, 1, 12, 9, 0)), msg('0b', at(2027, 1, 12, 9, 1), ben)];
-    expect(newMessageAnnouncements(base, [...older, ...base])).toEqual([]);
+    expect(newMessageAnnouncement(base, [...older, ...base])).toBeNull();
     const both = [...older, ...base, msg('3', at(2027, 1, 13, 9, 2), { ...ben, text: 'Hi' })];
-    expect(newMessageAnnouncements(base, both)).toEqual(['Ben Carter: Hi']);
+    expect(newMessageAnnouncement(base, both)).toBe('Ben Carter: Hi');
   });
 
   it('ignores changes to messages already shown, such as a receipt', () => {
     const next = [base[0] as ChatMessage, { ...(base[1] as ChatMessage), status: 'seen' as const }];
-    expect(newMessageAnnouncements(base, next)).toEqual([]);
+    expect(newMessageAnnouncement(base, next)).toBeNull();
   });
 
-  it("finds the new messages when the server replaces an own message's temporary id", () => {
+  it("finds the new message when the server replaces an own message's temporary id", () => {
     const previous = [...base, msg('tmp-1', at(2027, 1, 13, 9, 2), { ...own, status: 'sending' })];
     const next = [...base, msg('server-9', at(2027, 1, 13, 9, 2), { ...own, status: 'sent' }), msg('10', at(2027, 1, 13, 9, 3), { text: 'Thanks' })];
-    expect(newMessageAnnouncements(previous, next)).toEqual(['Ada Lovelace: Thanks']);
+    expect(newMessageAnnouncement(previous, next)).toBe('Ada Lovelace: Thanks');
   });
 
   it('announces nothing when the list is replaced by another conversation', () => {
     const other = [msg('x', at(2027, 1, 13, 9, 0), ben), msg('y', at(2027, 1, 13, 9, 1), ben)];
-    expect(newMessageAnnouncements(base, other)).toEqual([]);
+    expect(newMessageAnnouncement(base, other)).toBeNull();
   });
 
   it('treats one message in an empty thread as new, and a whole page as a load', () => {
-    expect(newMessageAnnouncements([], [msg('1', at(2027, 1, 13, 9, 0), { text: 'Hello' })])).toEqual(['Ada Lovelace: Hello']);
-    expect(newMessageAnnouncements([], base)).toEqual([]);
+    expect(newMessageAnnouncement([], [msg('1', at(2027, 1, 13, 9, 0), { text: 'Hello' })])).toBe('Ada Lovelace: Hello');
+    expect(newMessageAnnouncement([], base)).toBeNull();
   });
 
-  it('cuts long text to about 100 characters, and reads line breaks as spaces', () => {
+  it('puts the text on one line and cuts it at 100 characters, then "…"', () => {
+    const announce = (text: string) => newMessageAnnouncement(base, [...base, msg('3', at(2027, 1, 13, 9, 2), { text })]);
     const long = 'word '.repeat(40).trim();
-    const [announcement] = newMessageAnnouncements(base, [...base, msg('3', at(2027, 1, 13, 9, 2), { text: long })]);
-    const text = announcement?.slice('Ada Lovelace: '.length) ?? '';
-    expect(text.endsWith('…')).toBe(true);
-    expect(Array.from(text).length).toBeLessThanOrEqual(ANNOUNCEMENT_MAX_LENGTH + 1);
-    expect(long.startsWith(text.slice(0, -1))).toBe(true);
-
+    expect(announce(long)).toBe(`Ada Lovelace: ${long.slice(0, ANNOUNCEMENT_MAX_LENGTH).trimEnd()}…`);
     const exact = 'a'.repeat(ANNOUNCEMENT_MAX_LENGTH);
-    expect(newMessageAnnouncements(base, [...base, msg('3', at(2027, 1, 13, 9, 2), { text: `${exact}\n` })])).toEqual([`Ada Lovelace: ${exact}`]);
-    expect(newMessageAnnouncements(base, [...base, msg('3', at(2027, 1, 13, 9, 2), { text: 'Line one\n\nLine two' })])).toEqual([
-      'Ada Lovelace: Line one Line two',
-    ]);
+    expect(announce(`${exact}\n`)).toBe(`Ada Lovelace: ${exact}`);
+    expect(announce('Line one\n\nLine two')).toBe('Ada Lovelace: Line one Line two');
   });
 
-  it('keeps emoji whole when it cuts', () => {
-    const emoji = '😀'.repeat(ANNOUNCEMENT_MAX_LENGTH + 5);
-    const [announcement] = newMessageAnnouncements(base, [...base, msg('3', at(2027, 1, 13, 9, 2), { text: emoji })]);
-    expect(announcement).toBe(`Ada Lovelace: ${'😀'.repeat(ANNOUNCEMENT_MAX_LENGTH)}…`);
+  it('never cuts through an emoji', () => {
+    const announce = (text: string) => newMessageAnnouncement(base, [...base, msg('3', at(2027, 1, 13, 9, 2), { text })]);
+    expect(announce('😀'.repeat(ANNOUNCEMENT_MAX_LENGTH + 5))).toBe(`Ada Lovelace: ${'😀'.repeat(ANNOUNCEMENT_MAX_LENGTH)}…`);
+    const family = '👨‍👩‍👧';
+    expect(announce(`${'a'.repeat(99)}${family}b`)).toBe(`Ada Lovelace: ${'a'.repeat(99)}${family}…`);
+  });
+});
+
+describe('cutText', () => {
+  const family = '👨‍👩‍👧';
+  const flag = '🇬🇧';
+
+  it('counts user-perceived characters where the platform can tell them apart', () => {
+    expect(cutText(`${'a'.repeat(99)}${family}b`, 100)).toBe(`${'a'.repeat(99)}${family}…`);
+    expect(cutText('short', 100)).toBe('short');
+  });
+
+  it('without Intl.Segmenter (Hermes), still never cuts through a joined emoji, a skin tone or a flag', () => {
+    expect(cutText(`${'a'.repeat(99)}${family}b`, 100, null)).toBe(`${'a'.repeat(99)}…`);
+    expect(cutText(`${'a'.repeat(99)}👍🏽b`, 100, null)).toBe(`${'a'.repeat(99)}…`);
+    expect(cutText(`${'a'.repeat(99)}${flag}b`, 100, null)).toBe(`${'a'.repeat(99)}…`);
+    expect(cutText(`${'a'.repeat(98)}${flag}b`, 100, null)).toBe(`${'a'.repeat(98)}${flag}…`);
+    expect(cutText('😀'.repeat(105), 100, null)).toBe(`${'😀'.repeat(100)}…`);
+  });
+});
+
+describe('appendsOwnMessage', () => {
+  const base = [msg('1', at(2027, 1, 13, 9, 0)), msg('2', at(2027, 1, 13, 9, 1), own)];
+
+  it('is true when the person’s own message is added at the end, so the thread shows it', () => {
+    expect(appendsOwnMessage(base, [...base, msg('3', at(2027, 1, 13, 9, 2), { ...own, status: 'sending' })])).toBe(true);
+  });
+
+  it('is false for other people’s messages, older messages, changes in place and the first render', () => {
+    expect(appendsOwnMessage(base, [...base, msg('3', at(2027, 1, 13, 9, 2))])).toBe(false);
+    expect(appendsOwnMessage(base, [msg('0', at(2027, 1, 12, 9, 0), own), ...base])).toBe(false);
+    expect(appendsOwnMessage(base, [base[0] as ChatMessage, { ...(base[1] as ChatMessage), status: 'seen' }])).toBe(false);
+    expect(appendsOwnMessage(null, base)).toBe(false);
   });
 });
 

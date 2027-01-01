@@ -55,16 +55,16 @@ let weekdayFormat: Intl.DateTimeFormat | undefined;
 let timeFormat: Intl.DateTimeFormat | undefined;
 
 /**
- * The day separator's label for the local day `date` falls on, seen from `now`: "Today",
- * "Yesterday", the weekday ("Monday") for 2 to 6 days ago, otherwise the date in en-GB
- * ("5 Jan 2027"), which days ahead of a skewed clock also get. Empty for an unreadable time.
+ * The day separator's label for the local day `date` falls on, seen from `now`: "Today" (also for
+ * days ahead of a fast clock), "Yesterday", the weekday ("Monday") for 2 to 6 days ago, otherwise the
+ * date in en-GB ("5 Jan 2027"). Empty for an unreadable time.
  */
 export function dayLabel(date: Date | string | number, now: Date | number): string {
   const day = toDate(date);
   const today = toDate(now);
   if (!isValid(day) || !isValid(today)) return '';
   const daysAgo = calendarDaysBetween(day, today);
-  if (daysAgo === 0) return 'Today';
+  if (daysAgo <= 0) return 'Today';
   if (daysAgo === 1) return 'Yesterday';
   if (daysAgo >= 2 && daysAgo <= 6) {
     weekdayFormat ??= new Intl.DateTimeFormat('en-GB', { weekday: 'long' });
@@ -91,18 +91,23 @@ export interface ChatMessageGroup {
   readonly messages: readonly ChatMessage[];
 }
 
-/** Whether `next` continues the group `previous` is in: same author, same local day, at most 5 minutes later. */
+/**
+ * Whether `next` continues the group `previous` is in: same author, same local day, and no earlier
+ * than `previous` but at most 5 minutes after it.
+ */
 function continuesGroup(previous: ChatMessage, next: ChatMessage): boolean {
   if (previous.authorId !== next.authorId) return false;
   const a = new Date(previous.sentAt);
   const b = new Date(next.sentAt);
-  return isSameLocalDay(a, b) && b.getTime() - a.getTime() <= GROUP_WINDOW_MS;
+  const gap = b.getTime() - a.getTime();
+  return isSameLocalDay(a, b) && gap >= 0 && gap <= GROUP_WINDOW_MS;
 }
 
 /**
  * Consecutive messages (oldest first) grouped by author: a message joins the group before it when it
  * has the same `authorId`, falls on the same local day and is at most 5 minutes (inclusive) after the
- * message before it. A message whose time can't be read starts a group of its own.
+ * message before it. A message timed earlier than the one before it, or whose time can't be read,
+ * starts a new group.
  */
 export function groupMessages(messages: readonly ChatMessage[]): ChatMessageGroup[] {
   const groups: { key: string; authorId: string; authorName: string; isOwn: boolean; messages: ChatMessage[] }[] = [];
@@ -251,24 +256,65 @@ function appendedMessages(previous: readonly ChatMessage[], next: readonly ChatM
   return [];
 }
 
-/** Whitespace read as single spaces, cut to about 100 characters (whole code points) plus "…". */
-function announcementBody(text: string): string {
-  const flat = text.replace(/\s+/g, ' ').trim();
-  const characters = Array.from(flat);
-  if (characters.length <= ANNOUNCEMENT_MAX_LENGTH) return flat;
-  return `${characters.slice(0, ANNOUNCEMENT_MAX_LENGTH).join('').trimEnd()}…`;
+// Code points that belong to the character before them (combining marks, variation selectors, skin
+// tones, emoji tag characters) or join it to the next (the zero-width joiner).
+const EXTENDS = /^[\p{M}\u{FE00}-\u{FE0F}\u{1F3FB}-\u{1F3FF}\u{E0020}-\u{E007F}\u200D]$/u;
+const ZWJ = '\u200D';
+const REGIONAL_INDICATOR = /^[\u{1F1E6}-\u{1F1FF}]$/u;
+
+let graphemeSegmenter: Intl.Segmenter | null | undefined;
+
+/** The platform's grapheme segmenter, made once; null where there isn't one (Hermes). */
+function platformSegmenter(): Intl.Segmenter | null {
+  graphemeSegmenter ??= typeof Intl.Segmenter === 'function' ? new Intl.Segmenter('en-GB', { granularity: 'grapheme' }) : null;
+  return graphemeSegmenter;
+}
+
+/** The text split into characters as people see them, or into code points kept whole where they must be. */
+function characters(text: string, segmenter: Intl.Segmenter | null): string[] {
+  if (segmenter !== null) return Array.from(segmenter.segment(text), (part) => part.segment);
+  return Array.from(text);
 }
 
 /**
- * What to announce, in order, when the thread's messages change while it's mounted: each message from
- * someone else appended at the end, as "Ada Lovelace: text". Nothing on the first render (`previous`
- * is null), for own messages, or for older messages loaded at the top. Announce each one queued.
+ * `text` cut to at most `max` characters, then "…"; as it is when it's short enough. Never cuts
+ * through an emoji: with `Intl.Segmenter` it counts characters as people see them; without it (as on
+ * Hermes) it counts code points and steps back to the start of a joined emoji, a skin tone or a flag.
  */
-export function newMessageAnnouncements(previous: readonly ChatMessage[] | null, next: readonly ChatMessage[]): string[] {
-  if (previous === null) return [];
-  return appendedMessages(previous, next)
-    .filter((message) => !message.isOwn)
-    .map((message) => `${message.authorName}: ${announcementBody(message.text)}`);
+export function cutText(text: string, max: number, segmenter: Intl.Segmenter | null = platformSegmenter()): string {
+  const parts = characters(text, segmenter);
+  if (parts.length <= max) return text;
+  let cut = max;
+  if (segmenter === null) {
+    while (cut > 0 && (EXTENDS.test(parts[cut] ?? '') || parts[cut - 1] === ZWJ)) cut -= 1;
+    // Flags are pairs of regional indicators: don't keep half of one.
+    let indicators = 0;
+    while (indicators < cut && REGIONAL_INDICATOR.test(parts[cut - 1 - indicators] ?? '')) indicators += 1;
+    if (indicators % 2 === 1 && REGIONAL_INDICATOR.test(parts[cut] ?? '')) cut -= 1;
+  }
+  return `${parts.slice(0, cut).join('').trimEnd()}…`;
+}
+
+/**
+ * What to announce when the thread's messages change while it's mounted: the newest message from
+ * someone else appended at the end, as "Ada Lovelace: text", with its text on one line and cut at
+ * 100 characters. When several arrive at once, only the newest is read. Nothing on the first render
+ * (`previous` is null), for own messages, or for older messages loaded at the top. Announce it queued.
+ */
+export function newMessageAnnouncement(previous: readonly ChatMessage[] | null, next: readonly ChatMessage[]): string | null {
+  if (previous === null) return null;
+  const fromOthers = appendedMessages(previous, next).filter((message) => !message.isOwn);
+  const newest = fromOthers[fromOthers.length - 1];
+  if (newest === undefined) return null;
+  return `${newest.authorName}: ${cutText(newest.text.replace(/\s+/g, ' ').trim(), ANNOUNCEMENT_MAX_LENGTH)}`;
+}
+
+/**
+ * Whether the person's own message was added at the end between two renders, so the thread should
+ * show it even if they'd scrolled up. False on the first render (`previous` is null).
+ */
+export function appendsOwnMessage(previous: readonly ChatMessage[] | null, next: readonly ChatMessage[]): boolean {
+  return previous !== null && appendedMessages(previous, next).some((message) => message.isOwn);
 }
 
 export interface ChatBubbleColors {
