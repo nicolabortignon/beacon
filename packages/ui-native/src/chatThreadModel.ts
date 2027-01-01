@@ -524,3 +524,22 @@ export function openingStep({ hasRows, hasLine, lineY, contentHeight, viewportHe
   const offset = unreadLineScrollOffset({ lineOffset: lineY, contentHeight, viewportHeight }, inset);
   return offset === null ? { kind: 'latest' } : { kind: 'offset', offset };
 }
+
+/** Rows drawn at first: a page of messages, so the opening jump to the latest message lands exactly. */
+export const INITIAL_ROWS = 50;
+
+/** FlatList's own default for `initialNumToRender`. */
+const MIN_INITIAL_ROWS = 10;
+
+/**
+ * The thread's FlatList `initialNumToRender`. Until it opens: a page of rows (`INITIAL_ROWS`), or as
+ * far as the unread line if that's further, since the jump to the line needs its position; never
+ * more rows than there are, nor fewer than 10. FlatList keeps these first rows mounted for good, and
+ * older pages load above them, moving the line down, so once the thread has opened the count stays
+ * what it was then (`openedWith`): growing with the line would keep every row from the oldest loaded
+ * down to the line mounted.
+ */
+export function initialRowsToRender(rowCount: number, lineIndex: number, openedWith: number | null = null): number {
+  if (openedWith !== null) return openedWith;
+  return Math.min(Math.max(rowCount, MIN_INITIAL_ROWS), Math.max(INITIAL_ROWS, lineIndex + 1));
+}

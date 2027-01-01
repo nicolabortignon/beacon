@@ -11,6 +11,8 @@ import {
   firstUnreadMessageId,
   formatMessageTime,
   groupMessages,
+  INITIAL_ROWS,
+  initialRowsToRender,
   isNearEnd,
   messageLabel,
   newMessageAnnouncement,
@@ -363,6 +365,27 @@ describe('unreadLineScrollOffset', () => {
 
   it('takes another inset', () => {
     expect(unreadLineScrollOffset({ lineOffset: 800, contentHeight: 3000, viewportHeight: 600 }, 24)).toBe(776);
+  });
+});
+
+describe('initialRowsToRender', () => {
+  it('draws a page of rows at first, so the jump to the latest message lands exactly', () => {
+    expect(INITIAL_ROWS).toBe(50);
+    expect(initialRowsToRender(200, -1)).toBe(50);
+    expect(initialRowsToRender(30, -1)).toBe(30);
+    expect(initialRowsToRender(3, -1)).toBe(10);
+    expect(initialRowsToRender(200, 20)).toBe(50);
+  });
+
+  it('draws as far as the unread line when that is further, since the opening jump needs its position', () => {
+    expect(initialRowsToRender(200, 120)).toBe(121);
+  });
+
+  it("stays at the count it opened with as older pages load above, so rows above the line don't pile up", () => {
+    const opened = initialRowsToRender(200, 120);
+    // Two older pages loaded: the line is now 240 rows further down.
+    expect(initialRowsToRender(440, 360, opened)).toBe(121);
+    expect(initialRowsToRender(300, -1, 50)).toBe(50);
   });
 });
 

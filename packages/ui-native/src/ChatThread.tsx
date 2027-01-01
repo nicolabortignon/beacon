@@ -34,6 +34,7 @@ import {
   appendsOwnMessage,
   bubbleColors,
   firstUnreadMessageId,
+  initialRowsToRender,
   isNearEnd,
   messageAvatar,
   newMessageAnnouncement,
@@ -82,9 +83,6 @@ export interface ChatThreadProps {
 }
 
 const AVATAR_SIZE = 32;
-
-/** Rows drawn at first: a page of messages, so the opening jump to the latest message lands exactly. */
-const INITIAL_ROWS = 50;
 
 type CellProps = ComponentProps<NonNullable<FlatListProps<ChatThreadRow>['CellRendererComponent']>>;
 
@@ -146,6 +144,9 @@ export function ChatThread({
   const shown = useRef<readonly ChatMessage[] | null>(null);
   // Someone else's message arrived while the reader had scrolled up (the web thread has the same).
   const [newMessages, setNewMessages] = useState(false);
+  // The rows drawn at first, kept from the opening on so they don't grow as older pages load above.
+  const [openedWithRows, setOpenedWithRows] = useState<number | null>(null);
+  const initialRows = initialRowsToRender(rows.length, unreadIndex, openedWithRows);
 
   // Before the new rows are laid out, so the size change that follows already knows to follow.
   useLayoutEffect(() => {
@@ -184,11 +185,13 @@ export function ChatThread({
         return;
       case 'offset':
         opened.current = true;
+        setOpenedWithRows(initialRows);
         following.current = false;
         list.current?.scrollToOffset({ offset: step.offset, animated: false });
         return;
       case 'latest':
         opened.current = true;
+        setOpenedWithRows(initialRows);
         following.current = true;
         showLatest();
     }
@@ -268,8 +271,8 @@ export function ChatThread({
           keyExtractor={keyOf}
           renderItem={renderItem}
           CellRendererComponent={ThreadCell}
-          // Always as far as the unread line, whose position the opening jump needs.
-          initialNumToRender={Math.min(Math.max(rows.length, 10), Math.max(INITIAL_ROWS, unreadIndex + 1))}
+          // As far as the unread line, whose position the opening jump needs; capped once open.
+          initialNumToRender={initialRows}
           // A short conversation sits at the bottom, next to the composer.
           contentContainerStyle={{ flexGrow: 1, justifyContent: 'flex-end', paddingBottom: spacing[200] }}
           ListFooterComponent={
