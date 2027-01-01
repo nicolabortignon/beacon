@@ -39,7 +39,8 @@ export function repliesQuery(commentId: string) {
       engagementApi.replies(commentId, {cursor: pageParam}, signal),
     initialPageParam: null as string | null,
     getNextPageParam: page => page.nextCursor,
-    staleTime: COMMENTS_POLL_MS
+    staleTime: COMMENTS_POLL_MS,
+    refetchInterval: COMMENTS_POLL_MS
   });
 }
 

@@ -5,7 +5,7 @@ import {
   type Post,
   serializeMention
 } from '@beacon/core';
-import {fireEvent, screen, waitFor, within} from '@testing-library/react';
+import {act, fireEvent, screen, waitFor, within} from '@testing-library/react';
 import {useState} from 'react';
 import {describe, expect, it, vi} from 'vitest';
 import {postKeys} from '../../../lib/posts';
@@ -607,6 +607,26 @@ describe('Comments', () => {
     await waitFor(() =>
       expect(bodies(replies)).toEqual(['Comment number 2', 'Comment number 3', 'Agreed'])
     );
+  });
+
+  it('refreshes an open thread’s replies every minute, as it does the comments', async () => {
+    vi.useFakeTimers({shouldAdvanceTime: true});
+    try {
+      const top = commentFixture(1, {replyCount: 1});
+      const {api, user} = renderComments({
+        [LIST]: () => json(commentsPageFixture([top])),
+        [REPLIES]: () => json({items: [commentFixture(2, {parentId: top.id})], nextCursor: null})
+      });
+      await user.click(await screen.findByRole('button', {name: 'View 1 reply'}));
+      await screen.findByRole('list', {name: 'Replies to Theo Mensah'});
+      expect(api.calls(REPLIES)).toHaveLength(1);
+
+      await act(() => vi.advanceTimersByTimeAsync(60_000));
+
+      await waitFor(() => expect(api.calls(REPLIES)).toHaveLength(2));
+    } finally {
+      vi.useRealTimers();
+    }
   });
 
   it('answers a reply in its thread, mentioning the person answered', async () => {
