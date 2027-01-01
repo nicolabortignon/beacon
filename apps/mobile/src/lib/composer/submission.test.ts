@@ -2,6 +2,7 @@ import type { Post } from '@beacon/core';
 import { describe, expect, it, vi } from 'vitest';
 import type { ApiError, ApiResult } from '../api';
 import { apiErrorMessage } from '../messages';
+import { postPlaceholders, postViewer } from '../../test/fixtures';
 import { NESTING_PROBLEM, ambiguousIndentProblem } from './limits';
 import { changedSinceUnclear, composerStatus, earlierTryWarning, postedDifferently, sendFailure, sendPost, type Attempt } from './submission';
 
@@ -26,7 +27,8 @@ const created = (groupId: string, body: string): Post => ({
   createdAt: '2026-12-31T09:00:00Z',
   editedAt: null,
   pinned: false,
-  viewer: { canEdit: true, canDelete: true, canPin: false },
+  ...postPlaceholders(),
+  viewer: postViewer({ canEdit: true, canDelete: true }),
 });
 
 /** Answers each create call in turn, recording the key it was sent with. */

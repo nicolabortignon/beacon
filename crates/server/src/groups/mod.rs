@@ -841,7 +841,7 @@ pub struct GroupUpdate {
 }
 
 /// A field that may be left out but not sent as `null`.
-fn not_null<'de, D, T>(deserializer: D) -> Result<Option<T>, D::Error>
+pub(crate) fn not_null<'de, D, T>(deserializer: D) -> Result<Option<T>, D::Error>
 where
     D: serde::Deserializer<'de>,
     T: Deserialize<'de>,
