@@ -1,6 +1,6 @@
 {
   "name": "@beacon/core",
-  "version": "0.0.22",
+  "version": "0.0.25",
   "private": true,
   "description": "Beacon domain logic shared by the web and mobile apps.",
   "type": "module",

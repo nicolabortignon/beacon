@@ -1273,7 +1273,8 @@ pub(crate) async fn acknowledgements(
             }
         }
         AcknowledgementStatus::Pending => {
-            let cursor = PendingCursor::decode(query.cursor.as_deref())?;
+            let cursor =
+                PendingCursor::decode_named(query.cursor.as_deref(), |cursor| &cursor.name)?;
             let rows: Vec<PendingRow> = sqlx::query_as(concat!(
                 "select u.id, u.display_name, u.job_title, u.department, \
                         lower(u.display_name) as sort_name \

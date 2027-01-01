@@ -7,6 +7,40 @@ Each release opens with a one-line summary: a sentence under its heading, before
 
 ## [Unreleased]
 
+## [0.0.25] - 2027-01-01
+
+Company announcements in the mobile app: pinned at the top of Home until you acknowledge them, with a report of who has.
+
+### Added
+- Announcements pinned on the mobile app's Home: your pending company announcements sit above the feed, newest first, each with its title, who published it and when, and the start of what it says; tapping one opens the post. "Acknowledge" (or "Dismiss", when it doesn't ask to be acknowledged) shows progress and removes it once Beacon has recorded it, and only then do screen readers hear "Announcement acknowledged" (or "dismissed"); if it couldn't be recorded, it stays and an alert says why. They're checked every minute while Home is open, whenever you come back to Home or to the app, and when you pull to refresh, even if the feed below couldn't load.
+- Making an announcement in the mobile app: organisation owners and admins get "Make an announcement…" in the action sheet of their own posts in the company group. It asks for a title (up to 120 characters) and whether to ask everyone to acknowledge it (on by default), says why when it can't be published, in the same words as the web, and opens the announcement's report once published.
+- An announcement's report in the mobile app, for its author and owners and admins: Live or Ended, who published it and when, a meter of how many of its audience have acknowledged it ("12 of 40", read out in words), who has (with when) and who hasn't, a page at a time, and ending it or unpublishing it, each after asking. Owners and admins find every announcement, live and ended, under Me › Announcements, each opening its report.
+- The mobile app's building blocks for this: a meter and a status light, as in Spectrum 2.
+- `@beacon/core` checks announcement titles (`announcementTitleError`) and words acknowledgements (`acknowledgementWords`) for the web and mobile apps alike.
+
+## [0.0.24] - 2027-01-01
+
+Live updates on the web: new posts, comments, reactions and seen-by counts show up as they happen.
+
+### Added
+- Live updates on the web, over the realtime stream: comments, reactions, poll votes and seen-by counts change in place on the posts you're looking at, new comments appear at the end of an open thread, and edited or deleted posts and comments change or go, with focus moving to the next one if it was on them. Nothing new is slipped in under you: new posts wait behind a button at the top of the feed that says how many ("3 new posts"), which shows them and takes you to the first. Screen readers hear about new posts once, when the button appears.
+- New notifications reach the bell and badges at once, and company announcements are pinned on Home as soon as they're published (and go when they end, or when you acknowledge them on another device). While live updates are on, the checks for new posts, comments, notifications and announcements slow from every minute to every five minutes, and pick up again if the connection drops. Each tab keeps one connection, to Beacon's own server only, picks up where it left off after a dropped connection, and lets it go after five minutes in the background, taking it up again when you come back.
+
+### Fixed
+- Screen readers no longer hear "Announcement acknowledged" when a pinned announcement you tried to acknowledge, without success, later ends on its own. If focus was on it, it moves to the next announcement.
+
+## [0.0.23] - 2027-01-01
+
+Company announcements on the web: pinned at the top of Home until you acknowledge them, with a report of who has.
+
+### Added
+- Announcements pinned on Home: your pending company announcements sit above the feed, newest first, each with its title (which opens the post), who published it and when, and the start of what it says. "Acknowledge" (or "Dismiss", when it doesn't ask to be acknowledged) shows progress and removes it once Beacon has recorded it; if it couldn't be, it stays, with a message saying why. New and ended announcements show up within a minute, and whenever you come back to Beacon.
+- Making an announcement: organisation owners and admins get "Make an announcement…" in the menu of their own posts in the company group. It asks for a title (up to 120 characters) and whether to ask everyone to acknowledge it (on by default), and says why when it can't be published: the post is already an announcement, 3 are already live, or the hourly limit of 10 was reached.
+- An announcement's report, for its author and owners and admins: how many of its audience have acknowledged it, who has (with when) and who hasn't, a page at a time, and ending it (unpinned for everyone, report kept) or unpublishing it (gone, the post stays), each after asking. Owners and admins find every announcement, live and ended, under Admin, each linking to its report.
+
+### Fixed
+- Searching for groups to join, or a group's members, with control characters in the search (such as a NUL) no longer fails with a server error: they count as spaces, as in search. A tampered page cursor for those lists, the org chart or the list of who hasn't acknowledged an announcement gets a validation error on `cursor` instead of a server error.
+
 ## [0.0.22] - 2027-01-01
 
 Notifications arrive in the mobile app, with a badge on the tab.
