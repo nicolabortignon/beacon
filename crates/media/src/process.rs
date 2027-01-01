@@ -82,6 +82,7 @@ pub(crate) fn still_variants(
 ) -> Result<(Vec<Variant>, String), MediaError> {
     deadline.check()?;
     pixels.drop_opaque_alpha();
+    pixels.clear_transparent();
     let transparent = pixels.has_alpha();
 
     // The first variant, scaled from the decoded image before it's turned upright, so the turn
