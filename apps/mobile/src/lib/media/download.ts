@@ -1,7 +1,9 @@
 // Opening a file attachment: download it with the session token into the cache, under its own
 // name, then hand it to the system share sheet (Save to Files, AirDrop, open in an app). Files are
-// never shown inline. Media never changes, so a file already downloaded whole is shared again
-// without another download.
+// never shown inline. One file at a time, across every row: Android refuses a second share sheet
+// while one is open. Once the sheet closes, iOS is done with the file and it's deleted; on Android
+// the app it went to may still be reading it, so it stays until it ages out (caches.ts) and is
+// shared again without another download meanwhile. Signing out deletes every download.
 
 import type { Attachment } from '@beacon/core';
 import { File } from 'expo-file-system';
@@ -9,7 +11,7 @@ import * as Sharing from 'expo-sharing';
 import { Platform } from 'react-native';
 import type { ApiClient, ApiError } from '../api';
 import { uploadFileName } from '../attachments/files';
-import { downloadFolder } from './caches';
+import { deleteQuietly, downloadFolder, sweepDownloads } from './caches';
 import { downloadRequest } from './urls';
 
 export type ShareResult =
@@ -17,6 +19,8 @@ export type ShareResult =
   | { readonly ok: false; readonly reason: 'download'; readonly error: ApiError }
   /** The device can't share files (no share sheet). */
   | { readonly ok: false; readonly reason: 'unavailable' }
+  /** The share sheet didn't open, such as while another app's share is still in progress. */
+  | { readonly ok: false; readonly reason: 'share' }
   /** The attachment's address isn't on the server. Parsing refuses those, so this shouldn't happen. */
   | { readonly ok: false; readonly reason: 'unsafe' };
 
@@ -33,11 +37,28 @@ export interface ShareOptions {
   readonly signal?: AbortSignal;
 }
 
-/** Downloads the file (unless it's already here whole) and opens the share sheet for it. */
-export async function shareAttachment(api: ApiClient, attachment: Attachment, options: ShareOptions = {}): Promise<ShareResult> {
+/** Read through a call, so a check before an `await` doesn't narrow the one after it. */
+const isAborted = (signal: AbortSignal | undefined): boolean => signal?.aborted === true;
+
+/** The share in progress, if any: the next one starts once it has finished. */
+let queue: Promise<unknown> = Promise.resolve();
+
+/**
+ * Downloads the file (unless it's already here whole) and opens the share sheet for it, after any
+ * share already under way. Never rejects: every failure is a ShareResult.
+ */
+export function shareAttachment(api: ApiClient, attachment: Attachment, options: ShareOptions = {}): Promise<ShareResult> {
+  const share = queue.then(() => shareNow(api, attachment, options)).catch((): ShareResult => ({ ok: false, reason: 'share' }));
+  queue = share;
+  return share;
+}
+
+async function shareNow(api: ApiClient, attachment: Attachment, options: ShareOptions): Promise<ShareResult> {
+  if (isAborted(options.signal)) return { ok: false, reason: 'download', error: { kind: 'aborted' } };
   const request = downloadRequest(api, attachment.urls.full);
   if (request === null) return { ok: false, reason: 'unsafe' };
   const directory = downloadFolder(attachment.id);
+  sweepDownloads(Date.now(), directory.name);
   const target = new File(directory, uploadFileName(attachment.name, 'file'));
 
   if (!(target.exists && target.size === attachment.size)) {
@@ -53,7 +74,9 @@ export async function shareAttachment(api: ApiClient, attachment: Attachment, op
         },
       });
     } catch (error) {
-      if (options.signal?.aborted === true) return { ok: false, reason: 'download', error: { kind: 'aborted' } };
+      // Nothing was handed over: what had arrived goes.
+      deleteQuietly(directory);
+      if (isAborted(options.signal)) return { ok: false, reason: 'download', error: { kind: 'aborted' } };
       const status = statusFromDownloadError(error);
       if (status === null) return { ok: false, reason: 'download', error: { kind: 'network' } };
       // Read like any other answer, so a rejected token ends the session here too.
@@ -62,8 +85,14 @@ export async function shareAttachment(api: ApiClient, attachment: Attachment, op
     }
   }
 
-  if (!(await Sharing.isAvailableAsync())) return { ok: false, reason: 'unavailable' };
-  // On iOS the file's own extension says what it is; a MIME type would add a second extension.
-  await Sharing.shareAsync(target.uri, { dialogTitle: attachment.name, ...(Platform.OS === 'android' ? { mimeType: attachment.contentType } : {}) });
-  return { ok: true };
+  try {
+    if (!(await Sharing.isAvailableAsync())) return { ok: false, reason: 'unavailable' };
+    // On iOS the file's own extension says what it is; a MIME type would add a second extension.
+    await Sharing.shareAsync(target.uri, { dialogTitle: attachment.name, ...(Platform.OS === 'android' ? { mimeType: attachment.contentType } : {}) });
+    return { ok: true };
+  } catch {
+    return { ok: false, reason: 'share' };
+  } finally {
+    if (Platform.OS === 'ios') deleteQuietly(directory);
+  }
 }

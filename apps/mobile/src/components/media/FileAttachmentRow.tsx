@@ -6,7 +6,7 @@ import { ProgressCircle, Text, useTheme } from '@beacon/ui-native';
 import { useEffect, useRef, useState } from 'react';
 import { Alert, Pressable, View } from 'react-native';
 import { fileTypeFor, formatFileSize, spokenFileSize } from '@/lib/attachments/files';
-import { shareAttachment } from '@/lib/media/download';
+import { shareAttachment, type ShareResult } from '@/lib/media/download';
 import { failureDialog } from '@/lib/messages';
 import { useApi } from '@/lib/session';
 import { MediaIcon } from './MediaIcon';
@@ -27,13 +27,23 @@ export function FileAttachmentRow({ file }: { file: Attachment }) {
     const controller = new AbortController();
     running.current = controller;
     setProgress(0);
-    const result = await shareAttachment(api, file, { signal: controller.signal, onProgress: setProgress });
-    running.current = null;
-    if (controller.signal.aborted) return;
-    setProgress(null);
-    if (result.ok) return;
+    let result: ShareResult = { ok: false, reason: 'share' };
+    try {
+      result = await shareAttachment(api, file, { signal: controller.signal, onProgress: setProgress });
+    } catch {
+      // Reported below, like a share sheet that didn't open.
+    } finally {
+      // Whatever happened, the row takes taps again.
+      running.current = null;
+      setProgress(null);
+    }
+    if (controller.signal.aborted || result.ok) return;
     if (result.reason === 'unavailable') {
       Alert.alert('Sharing isn’t available', 'This device can’t open the share sheet.', undefined, { cancelable: true });
+      return;
+    }
+    if (result.reason === 'share') {
+      Alert.alert('Couldn’t open the share sheet', 'Try again in a moment.', undefined, { cancelable: true });
       return;
     }
     const dialog = result.reason === 'download' ? failureDialog('Couldn’t download the file', result.error) : { title: 'Couldn’t download the file', message: 'Its address isn’t on your Beacon server.' };

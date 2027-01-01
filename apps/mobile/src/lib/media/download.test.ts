@@ -1,6 +1,7 @@
 // Sharing a file attachment, against stand-ins for expo-file-system and expo-sharing: the download
 // carries the token, lands under the file's own name, isn't repeated for a file already here, and a
-// refusal is read like any other answer.
+// refusal is read like any other answer. Once shared, the file is deleted (iOS) or left to age out
+// (Android); a share sheet that won't open is reported; and files are shared one at a time.
 
 import type { Attachment } from '@beacon/core';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
@@ -11,15 +12,20 @@ const fakes = vi.hoisted(() => ({
   downloads: [] as { url: string; target: string; options: Record<string, unknown> }[],
   downloadError: null as Error | null,
   shared: [] as { uri: string; options: unknown }[],
-  canShare: true,
+  /** What the share sheet does once it has been recorded; resolves when it closes. */
+  sheet: (): Promise<void> => Promise.resolve(),
+  canShare: (): Promise<boolean> => Promise.resolve(true),
+  platform: { OS: 'ios' },
+  sweeps: [] as { now: number; keep: string | null }[],
 }));
 
-vi.mock('react-native', () => ({ Platform: { OS: 'ios' } }));
+vi.mock('react-native', () => ({ Platform: fakes.platform }));
 
 vi.mock('expo-sharing', () => ({
-  isAvailableAsync: async () => fakes.canShare,
+  isAvailableAsync: () => fakes.canShare(),
   shareAsync: async (uri: string, options: unknown) => {
     fakes.shared.push({ uri, options });
+    await fakes.sheet();
   },
 }));
 
@@ -33,7 +39,16 @@ vi.mock('expo-file-system', () => {
     constructor(...parts: unknown[]) {
       this.uri = join(parts);
     }
+    get name() {
+      return this.uri.split('/').pop() ?? '';
+    }
+    get exists() {
+      return [...fakes.disk.keys()].some((uri) => uri.startsWith(`${this.uri}/`));
+    }
     create() {}
+    delete() {
+      for (const uri of [...fakes.disk.keys()]) if (uri.startsWith(`${this.uri}/`)) fakes.disk.delete(uri);
+    }
   }
   class File {
     uri: string;
@@ -48,7 +63,11 @@ vi.mock('expo-file-system', () => {
     }
     static async downloadFileAsync(url: string, target: File, options: Record<string, unknown>) {
       fakes.downloads.push({ url, target: target.uri, options });
-      if (fakes.downloadError !== null) throw fakes.downloadError;
+      if (fakes.downloadError !== null) {
+        // What had arrived when it failed.
+        fakes.disk.set(target.uri, 1_000);
+        throw fakes.downloadError;
+      }
       (options.onProgress as (data: { bytesWritten: number; totalBytes: number }) => void)({ bytesWritten: 44_000, totalBytes: 88_000 });
       fakes.disk.set(target.uri, 88_000);
       return target;
@@ -56,6 +75,13 @@ vi.mock('expo-file-system', () => {
   }
   return { Directory, File, Paths: { cache: new Directory('file:///cache') } };
 });
+
+vi.mock('./caches', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('./caches')>()),
+  sweepDownloads: (now: number, keep: string | null = null) => {
+    fakes.sweeps.push({ now, keep });
+  },
+}));
 
 const { shareAttachment, statusFromDownloadError } = await import('./download');
 
@@ -75,13 +101,30 @@ const pdf: Attachment = {
 
 const api = createApiClient({ baseUrl: 'https://beacon.example.com', token: 'tok_123', userAgent: 'Beacon/0.0.4 (iOS 18.2; iPhone)' });
 
+const DOWNLOADED = 'file:///cache/beacon-downloads/m-2/Quarterly report.pdf';
+
 beforeEach(() => {
   fakes.disk.clear();
   fakes.downloads.length = 0;
   fakes.shared.length = 0;
+  fakes.sweeps.length = 0;
   fakes.downloadError = null;
-  fakes.canShare = true;
+  fakes.sheet = () => Promise.resolve();
+  fakes.canShare = () => Promise.resolve(true);
+  fakes.platform.OS = 'ios';
 });
+
+/** A promise the test settles. */
+function deferred() {
+  let resolve!: () => void;
+  const promise = new Promise<void>((settle) => {
+    resolve = settle;
+  });
+  return { promise, resolve };
+}
+
+/** Lets pending promises run. */
+const flush = () => new Promise((resolve) => setTimeout(resolve, 0));
 
 describe('statusFromDownloadError', () => {
   it('finds the status in either platform’s message', () => {
@@ -99,16 +142,41 @@ describe('shareAttachment', () => {
     expect(fakes.downloads).toEqual([
       {
         url: 'https://beacon.example.com/api/v1/media/m-2/full?download=1',
-        target: 'file:///cache/beacon-downloads/m-2/Quarterly report.pdf',
+        target: DOWNLOADED,
         options: expect.objectContaining({ headers: { Authorization: 'Bearer tok_123', 'User-Agent': 'Beacon/0.0.4 (iOS 18.2; iPhone)' }, idempotent: true }),
       },
     ]);
     expect(onProgress).toHaveBeenCalledWith(0.5);
-    expect(fakes.shared).toEqual([{ uri: 'file:///cache/beacon-downloads/m-2/Quarterly report.pdf', options: { dialogTitle: 'Quarterly report.pdf' } }]);
+    expect(fakes.shared).toEqual([{ uri: DOWNLOADED, options: { dialogTitle: 'Quarterly report.pdf' } }]);
+  });
+
+  it('first sweeps downloads that have aged out, keeping this one', async () => {
+    await shareAttachment(api, pdf);
+    expect(fakes.sweeps).toEqual([{ now: expect.any(Number), keep: 'm-2' }]);
+  });
+
+  it('on iOS, deletes the file once the share sheet has closed', async () => {
+    const sheet = deferred();
+    fakes.sheet = () => sheet.promise;
+    const sharing = shareAttachment(api, pdf);
+    await flush();
+    expect(fakes.disk.has(DOWNLOADED)).toBe(true);
+
+    sheet.resolve();
+    await sharing;
+    expect(fakes.disk.has(DOWNLOADED)).toBe(false);
+  });
+
+  it('on Android, keeps the file for the app it went to, which may read it later, and gives its type', async () => {
+    fakes.platform.OS = 'android';
+    await shareAttachment(api, pdf);
+    expect(fakes.disk.has(DOWNLOADED)).toBe(true);
+    expect(fakes.shared[0]!.options).toEqual({ dialogTitle: 'Quarterly report.pdf', mimeType: 'application/pdf' });
   });
 
   it('shares a file it already has whole without downloading it again', async () => {
-    fakes.disk.set('file:///cache/beacon-downloads/m-2/Quarterly report.pdf', 88_000);
+    fakes.platform.OS = 'android';
+    fakes.disk.set(DOWNLOADED, 88_000);
     await shareAttachment(api, pdf);
     expect(fakes.downloads).toEqual([]);
     expect(fakes.shared).toHaveLength(1);
@@ -128,9 +196,58 @@ describe('shareAttachment', () => {
     expect(fakes.shared).toEqual([]);
   });
 
+  it('leaves nothing of a download that failed part way', async () => {
+    fakes.platform.OS = 'android';
+    fakes.downloadError = new Error('The network connection was lost.');
+    await shareAttachment(api, pdf);
+    expect(fakes.disk.has(DOWNLOADED)).toBe(false);
+  });
+
   it('says when the device can’t share, and never fetches an address off the server', async () => {
-    fakes.canShare = false;
+    fakes.canShare = () => Promise.resolve(false);
     expect(await shareAttachment(api, pdf)).toEqual({ ok: false, reason: 'unavailable' });
     expect(await shareAttachment(api, { ...pdf, urls: { ...pdf.urls, full: 'https://elsewhere.example/x.pdf' } })).toEqual({ ok: false, reason: 'unsafe' });
+  });
+
+  it('reports a share sheet that won’t open, and the next share still works', async () => {
+    fakes.sheet = () => Promise.reject(new Error('SharingInProgressException: Another share request is being processed now.'));
+    expect(await shareAttachment(api, pdf)).toEqual({ ok: false, reason: 'share' });
+
+    fakes.canShare = () => Promise.reject(new Error('No activity'));
+    expect(await shareAttachment(api, pdf)).toEqual({ ok: false, reason: 'share' });
+
+    fakes.sheet = () => Promise.resolve();
+    fakes.canShare = () => Promise.resolve(true);
+    expect(await shareAttachment(api, pdf)).toEqual({ ok: true });
+  });
+
+  it('shares one file at a time: another waits until the first share sheet has closed', async () => {
+    const first = deferred();
+    fakes.sheet = () => first.promise;
+    const sheet = { ...pdf, id: 'm-3', name: 'Rota.xlsx' };
+    const sharingFirst = shareAttachment(api, pdf);
+    const sharingSecond = shareAttachment(api, sheet);
+    await flush();
+    expect(fakes.downloads.map((download) => download.target)).toEqual([DOWNLOADED]);
+
+    fakes.sheet = () => Promise.resolve();
+    first.resolve();
+    expect(await sharingFirst).toEqual({ ok: true });
+    expect(await sharingSecond).toEqual({ ok: true });
+    expect(fakes.shared.map((share) => share.uri)).toEqual([DOWNLOADED, 'file:///cache/beacon-downloads/m-3/Rota.xlsx']);
+  });
+
+  it('drops a share cancelled while it waited for its turn', async () => {
+    const first = deferred();
+    fakes.sheet = () => first.promise;
+    const sharingFirst = shareAttachment(api, pdf);
+    const controller = new AbortController();
+    const sharingSecond = shareAttachment(api, { ...pdf, id: 'm-3' }, { signal: controller.signal });
+    controller.abort();
+
+    first.resolve();
+    await sharingFirst;
+    expect(await sharingSecond).toEqual({ ok: false, reason: 'download', error: { kind: 'aborted' } });
+    expect(fakes.downloads).toHaveLength(1);
   });
 });
