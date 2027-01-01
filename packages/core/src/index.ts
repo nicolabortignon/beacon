@@ -10,5 +10,6 @@ export {
   type ServerHealth,
 } from './serverHealth';
 export * from './accounts';
+export * from './changelog';
 export * from './groups';
 export * from './markdown';
