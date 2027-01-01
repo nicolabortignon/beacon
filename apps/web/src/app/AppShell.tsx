@@ -34,6 +34,7 @@ import {
 } from '@tanstack/react-router';
 import {useEffect, useState} from 'react';
 import {RouterProvider} from 'react-aria-components';
+import {signOutWhenReady} from '../lib/beforeSignOut';
 import {
   type ExternalHref,
   type GroupHref,
@@ -292,7 +293,8 @@ function AccountMenu() {
       </ActionButton>
       <Menu
         onAction={key => {
-          if (key === 'sign-out') signOut.mutate();
+          // A post waiting for its files asks first.
+          if (key === 'sign-out') signOutWhenReady(() => signOut.mutate());
         }}>
         <MenuSection>
           {user && (

@@ -1,5 +1,5 @@
 import {IDEMPOTENCY_KEY_HEADER, type Poll, type Post} from '@beacon/core';
-import {fireEvent, screen, waitFor, within} from '@testing-library/react';
+import {act, fireEvent, screen, waitFor, within} from '@testing-library/react';
 import {beforeEach, describe, expect, it, vi} from 'vitest';
 import {
   design,
@@ -17,6 +17,7 @@ import {
   stubObjectUrls,
   uploadOf
 } from '../../test/mediaFixtures';
+import {sessionQueryKey} from '../../lib/session';
 import {json, type MockRequest, noContent, problem} from '../../test/mockApi';
 import {type MockXhr, mockXhr} from '../../test/mockXhr';
 import {renderApp} from '../../test/renderApp';
@@ -30,6 +31,10 @@ await preloadComposer();
 const CREATE = 'POST /api/v1/groups/:id/posts';
 const EDIT = 'PATCH /api/v1/posts/:id';
 const DELETE = 'DELETE /api/v1/uploads/:id';
+const LOGOUT = 'POST /api/v1/auth/logout';
+/** The question before leaving or signing out, if it's open (toasts are alert dialogs too). */
+const openQuestion = () =>
+  screen.queryByRole('alertdialog', {name: /^(Leave|Sign out) without (posting|saving)\?$/});
 const PREVIEW = 'POST /api/v1/link-previews';
 const sendShortcut = '{Control>}{Enter}{/Control}';
 
@@ -614,15 +619,126 @@ describe('leaving while files are on their way', () => {
         'GET /api/v1/feed': () => json({items: feed, nextCursor: null, seenPostId: null}),
         'POST /api/v1/feed/seen': () => noContent(),
         [CREATE]: created,
+        [EDIT]: () => json({...feed[0], editedAt: '2026-12-31T10:00:00Z'}),
         [DELETE]: () => noContent()
       }
     });
   }
 
-  const goToGroups = (user: ReturnType<typeof renderHome>['user']) =>
+  type User = ReturnType<typeof renderHome>['user'];
+
+  const goToGroups = (user: User) =>
     user.click(
       within(screen.getByRole('navigation', {name: 'Main'})).getByRole('link', {name: 'Groups'})
     );
+
+  /** Writes "Beach day" and posts it, with `files` attached: it waits for them. */
+  async function postWaitingFor(user: User, files: File[]) {
+    const box = await screen.findByRole('textbox', {name: 'Write a post'});
+    await user.upload(filePicker(), files);
+    await user.click(box);
+    await user.keyboard(`Beach day${sendShortcut}`);
+    return box;
+  }
+
+  async function signOut(user: User) {
+    await user.click(screen.getByRole('button', {name: 'Account'}));
+    await user.click(await screen.findByRole('menuitem', {name: 'Sign out'}));
+  }
+
+  it('goes on to the page asked for once the waiting post has gone, and stays if a file fails', async () => {
+    const {api, user, router} = renderHome();
+    const photo = localFile('beach.jpg', 'image/jpeg');
+    await postWaitingFor(user, [photo]);
+    await goToGroups(user);
+    await screen.findByRole('alertdialog', {name: 'Leave without posting?'});
+
+    xhr.latest().respond(503, {type: 'about:blank', title: 'x', status: 503});
+
+    await waitFor(() => expect(openQuestion()).toBeNull());
+    expect(router.state.location.pathname).toBe('/');
+    expect(
+      await screen.findByText('Some files weren’t uploaded. Try them again or remove them.')
+    ).toBeDefined();
+
+    await user.click(screen.getByRole('button', {name: 'Try again to upload beach.jpg'}));
+    await user.click(postButton());
+    await goToGroups(user);
+    await screen.findByRole('alertdialog', {name: 'Leave without posting?'});
+    answerUploads([photo]);
+
+    expect(await screen.findByRole('heading', {level: 1, name: 'Groups'})).toBeDefined();
+    expect(router.state.location.pathname).toBe('/groups');
+    expect(openQuestion()).toBeNull();
+    await waitFor(() => expect(api.calls(CREATE)).toHaveLength(1));
+  });
+
+  it('asks before signing out while a post waits: cancel, or sign out without it', async () => {
+    const {api, user, router} = renderHome();
+    const deleted: string[] = [];
+    api.on(DELETE, ({params}) => {
+      deleted.push(`${params.id}${api.calls(LOGOUT).length > 0 ? ' after signing out' : ''}`);
+      return noContent();
+    });
+    const photo = localFile('beach.jpg', 'image/jpeg');
+    const film = localFile('film.mov', 'video/quicktime');
+    await postWaitingFor(user, [photo, film]);
+    answerUploads([photo]);
+    await screen.findByRole('button', {name: 'Add description to beach.jpg, 1 of 2'});
+
+    await signOut(user);
+    const question = await screen.findByRole('alertdialog', {name: 'Sign out without posting?'});
+    await user.click(within(question).getByRole('button', {name: 'Cancel'}));
+
+    await waitFor(() => expect(openQuestion()).toBeNull());
+    expect(api.calls(LOGOUT)).toHaveLength(0);
+    expect(postButton().getAttribute('aria-disabled')).toBe('true');
+
+    await signOut(user);
+    await user.click(
+      within(
+        await screen.findByRole('alertdialog', {name: 'Sign out without posting?'})
+      ).getByRole('button', {name: 'Sign out'})
+    );
+
+    expect(await screen.findByRole('heading', {level: 1, name: 'Sign in'})).toBeDefined();
+    expect(router.state.location.pathname).toBe('/sign-in');
+    expect(api.calls(LOGOUT)).toHaveLength(1);
+    expect(xhr.requests.find(request => request.file?.name === 'film.mov')?.aborted).toBe(true);
+    // Deleted while the session could still do it.
+    expect(deleted).toEqual([uploadOf(photo, 1).id]);
+    expect(api.calls(CREATE)).toHaveLength(0);
+  });
+
+  it('signs out only when told to: the question closes if the post goes meanwhile', async () => {
+    const {api, user, router} = renderHome();
+    const photo = localFile('beach.jpg', 'image/jpeg');
+    await postWaitingFor(user, [photo]);
+    await signOut(user);
+    await screen.findByRole('alertdialog', {name: 'Sign out without posting?'});
+
+    answerUploads([photo]);
+
+    // The new post still needs the session to arrive.
+    await waitFor(() => expect(openQuestion()).toBeNull());
+    await waitFor(() => expect(api.calls(CREATE)).toHaveLength(1));
+    expect(api.calls(LOGOUT)).toHaveLength(0);
+    expect(router.state.location.pathname).toBe('/');
+  });
+
+  it('goes to sign in, without asking, when the session ends while a post waits', async () => {
+    const {api, user, router, queryClient} = renderHome();
+    await postWaitingFor(user, [localFile('film.mov', 'video/quicktime')]);
+
+    // Revoked from another device: the next look at the session is refused.
+    api.setUser(null);
+    await act(() => queryClient.refetchQueries({queryKey: sessionQueryKey}));
+
+    expect(await screen.findByRole('heading', {level: 1, name: 'Sign in'})).toBeDefined();
+    expect(router.state.location.pathname).toBe('/sign-in');
+    expect(openQuestion()).toBeNull();
+    expect(xhr.latest().aborted).toBe(true);
+  });
 
   it('asks before leaving a post that’s waiting for its files: stay, or leave without it', async () => {
     const {api, user, router} = renderHome();
@@ -639,13 +755,15 @@ describe('leaving while files are on their way', () => {
     const question = await screen.findByRole('alertdialog', {name: 'Leave without posting?'});
     await user.click(within(question).getByRole('button', {name: 'Stay'}));
 
-    await waitFor(() => expect(screen.queryByRole('alertdialog')).toBeNull());
+    await waitFor(() => expect(openQuestion()).toBeNull());
     expect(router.state.location.pathname).toBe('/');
     expect(box.textContent).toBe('Beach day');
 
     await goToGroups(user);
     await user.click(
-      within(await screen.findByRole('alertdialog')).getByRole('button', {name: 'Leave'})
+      within(
+        await screen.findByRole('alertdialog', {name: 'Leave without posting?'})
+      ).getByRole('button', {name: 'Leave'})
     );
 
     await waitFor(() => expect(router.state.location.pathname).toBe('/groups'));
@@ -664,7 +782,7 @@ describe('leaving while files are on their way', () => {
     await goToGroups(user);
 
     await waitFor(() => expect(router.state.location.pathname).toBe('/groups'));
-    expect(screen.queryByRole('alertdialog')).toBeNull();
+    expect(openQuestion()).toBeNull();
   });
 
   it('asks before leaving changes that are waiting for their files', async () => {
@@ -696,6 +814,33 @@ describe('leaving while files are on their way', () => {
     await waitFor(() => expect(router.state.location.pathname).toBe('/groups'));
     expect(xhr.latest().aborted).toBe(true);
     expect(api.calls(EDIT)).toHaveLength(0);
+  });
+
+  it('goes on to the page asked for once waiting changes are saved', async () => {
+    const post = postFixture(1, {
+      body: 'Offsite',
+      author: summaryOf(owner),
+      group: groupRefOf(design),
+      attachments: [],
+      viewer: {canEdit: true}
+    });
+    const {api, user, router} = renderHome([post]);
+    const [article] = within(await screen.findByRole('feed', {name: 'Home feed'})).getAllByRole(
+      'article'
+    );
+    await user.click(within(article!).getByRole('button', {name: /Actions/}));
+    await user.click(await screen.findByRole('menuitem', {name: 'Edit'}));
+    await within(article!).findByRole('textbox', {name: 'Edit post'});
+    const film = localFile('film.mov', 'video/quicktime');
+    await user.upload(article!.querySelector<HTMLInputElement>('input[type="file"]')!, [film]);
+    await user.click(within(article!).getByRole('button', {name: 'Save'}));
+    await goToGroups(user);
+    await screen.findByRole('alertdialog', {name: 'Leave without saving?'});
+
+    answerUploads([film]);
+
+    await waitFor(() => expect(router.state.location.pathname).toBe('/groups'));
+    expect(api.calls(EDIT)[0]?.body).toEqual({attachments: [{id: uploadOf(film, 1).id}]});
   });
 });
 

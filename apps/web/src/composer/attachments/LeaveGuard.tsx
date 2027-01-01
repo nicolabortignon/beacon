@@ -1,23 +1,41 @@
 import {AlertDialog, DialogContainer} from '@react-spectrum/s2';
 import {useBlocker, useRouter} from '@tanstack/react-router';
-import {useEffect, useRef} from 'react';
+import {useCallback, useEffect, useRef, useState} from 'react';
+import {askBeforeSigningOut} from '../../lib/beforeSignOut';
+
+const COPY = {
+  post: {
+    leave: 'Leave without posting?',
+    signOut: 'Sign out without posting?',
+    waiting: 'Your post will go once its files have uploaded.',
+    lost: 'it won’t be posted.'
+  },
+  changes: {
+    leave: 'Leave without saving?',
+    signOut: 'Sign out without saving?',
+    waiting: 'Your changes will be saved once your files have uploaded.',
+    lost: 'they won’t be saved.'
+  }
+} as const;
 
 export interface LeaveGuardProps {
-  /** Whether going to another page now would lose something. */
+  /** What's waiting: a new post, or changes to one. */
+  what: keyof typeof COPY;
+  /** Whether it's waiting: going to another page, or signing out, would lose it. */
   when: boolean;
-  /** The question, e.g. "Leave without posting?" */
-  title: string;
-  /** What leaving would lose. */
-  children: string;
-  /** Once the reader has chosen to leave, just before they go. */
+  /** When the wait is over: whether it failed (a file wasn't uploaded, or saving didn't work). */
+  hasFailed: boolean;
+  /** Once the reader has chosen to go without it: gives it up. */
   onLeave: () => void;
 }
 
 /**
- * Asks before the app goes to another page while `when`: stay, or leave and lose what's at stake.
- * A question that no longer applies (the post went, or a file failed) goes away, leaving the
- * reader where they are. Closing or reloading the page is the browser's to ask about (see
- * useDraftAttachments). Only under the app's router: on its own, a component has nowhere to go.
+ * While `when`, asks before the app goes to another page or signs out: go without what's waiting,
+ * or stay. When the wait is over while it asks about another page, the reader goes on once what
+ * was waiting has gone (posted or saved), and stays if it failed, to see why. Signing out only
+ * ever follows a yes: a post just sent still needs the session, so the question simply closes.
+ * Closing or reloading the page is the browser's to ask about (see useDraftAttachments). Only
+ * under the app's router: on its own, a component has nowhere to go.
  */
 export function LeaveGuard(props: LeaveGuardProps) {
   const router = useRouter({warn: false}) as ReturnType<typeof useRouter> | null | undefined;
@@ -26,44 +44,95 @@ export function LeaveGuard(props: LeaveGuardProps) {
 
 const everyPage = () => true;
 
-function Blocker({when, title, children, onLeave}: LeaveGuardProps) {
+function Blocker({what, when, hasFailed, onLeave}: LeaveGuardProps) {
+  const copy = COPY[what];
   const blocker = useBlocker({
     shouldBlockFn: everyPage,
     disabled: !when,
     enableBeforeUnload: false,
     withResolver: true
   });
-  const {status, reset} = blocker;
 
+  // A sign-out waiting for an answer: taken once, whatever the answer.
+  const signOut = useRef<(() => void) | null>(null);
+  const [isAskingToSignOut, setAskingToSignOut] = useState(false);
+  const takeSignOut = useCallback(() => {
+    const go = signOut.current;
+    signOut.current = null;
+    setAskingToSignOut(false);
+    return go;
+  }, []);
   useEffect(() => {
-    if (!when && status === 'blocked') reset();
-  }, [when, status, reset]);
+    if (!when) return;
+    return askBeforeSigningOut(go => {
+      signOut.current = go;
+      setAskingToSignOut(true);
+    });
+  }, [when]);
 
-  // Gone while asking (the post was deleted, say): nothing is left to lose, so the reader goes.
-  const pending = useRef(blocker);
+  // The wait is over while asking: to another page if what was waiting has gone, or stay if it
+  // failed. No sign-out.
   useEffect(() => {
-    pending.current = blocker;
+    if (when) return;
+    if (blocker.status === 'blocked') {
+      if (hasFailed) blocker.reset();
+      else blocker.proceed();
+    }
+    if (signOut.current) takeSignOut();
+  }, [when, hasFailed, blocker, takeSignOut]);
+
+  // Gone while asking (saved, or the post deleted): nothing is left to lose, so on they go.
+  const navigation = useRef(blocker);
+  useEffect(() => {
+    navigation.current = blocker;
   });
-  useEffect(() => () => pending.current.proceed?.(), []);
+  useEffect(
+    () => () => {
+      navigation.current.proceed?.();
+      signOut.current = null;
+    },
+    []
+  );
 
   return (
-    // Escape and Stay mean stay. Leave closes the dialog too, before its own handler runs (S2
-    // closes first), so staying waits a moment: the first answer counts.
-    <DialogContainer onDismiss={() => queueMicrotask(() => blocker.reset?.())}>
-      {status === 'blocked' && (
+    // Escape, Stay and Cancel mean stay. Leave and Sign out close the dialog too, before their own
+    // handlers run (S2 closes first), so staying waits a moment: the first answer counts.
+    <DialogContainer
+      onDismiss={() =>
+        queueMicrotask(() => {
+          blocker.reset?.();
+          if (blocker.status !== 'blocked') takeSignOut();
+        })
+      }>
+      {blocker.status === 'blocked' ? (
         <AlertDialog
-          title={title}
+          title={copy.leave}
           variant="destructive"
           primaryActionLabel="Leave"
           cancelLabel="Stay"
           autoFocusButton="cancel"
           onPrimaryAction={() => {
+            takeSignOut();
             onLeave();
             blocker.proceed();
           }}>
-          {children}
+          {`${copy.waiting} If you leave now, ${copy.lost}`}
         </AlertDialog>
-      )}
+      ) : isAskingToSignOut ? (
+        <AlertDialog
+          title={copy.signOut}
+          variant="destructive"
+          primaryActionLabel="Sign out"
+          cancelLabel="Cancel"
+          autoFocusButton="cancel"
+          onPrimaryAction={() => {
+            const go = takeSignOut();
+            onLeave();
+            go?.();
+          }}>
+          {`${copy.waiting} If you sign out now, ${copy.lost}`}
+        </AlertDialog>
+      ) : null}
     </DialogContainer>
   );
 }

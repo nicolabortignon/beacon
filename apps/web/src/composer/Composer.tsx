@@ -192,7 +192,11 @@ export function NewPostFrame({group, initialText, autoFocus}: NewPostFrameProps)
 
   function submit() {
     const editor = editorRef.current;
-    if (!editor || !me) return;
+    if (!editor || !me) {
+      // Signed out meanwhile: the post can't go.
+      setWaitingToPost(false);
+      return;
+    }
     const {attachments} = media;
     const {body, counts} = readBody(editor);
     const problem = attachments.hasFailed
@@ -257,15 +261,15 @@ export function NewPostFrame({group, initialText, autoFocus}: NewPostFrameProps)
         </InlineAlert>
       )}
       <LeaveGuard
+        what="post"
         when={waitingToPost}
-        title="Leave without posting?"
+        hasFailed={error !== null}
         onLeave={() => {
           // Together, so the post doesn't go once nothing is uploading.
           setWaitingToPost(false);
           media.attachments.abandon();
-        }}>
-        Your post will go once its files have uploaded. If you leave now, it won’t be posted.
-      </LeaveGuard>
+        }}
+      />
     </>
   );
 }
@@ -290,15 +294,21 @@ export function PostEditor({post, onDone}: PostEditorProps) {
     edit: {body: post.body, attachments: post.attachments, linkPreview: post.linkPreview}
   });
   const [waitingToSave, setWaitingToSave] = useState(false);
+  // Saving once a wait for files is over: the changes are still at stake until it's done.
+  const [savingAfterWait, setSavingAfterWait] = useState(false);
   const hintId = useId();
   const save = useMutation({
     mutationFn: (request: UpdatePostRequest) => postsApi.edit(post.id, request),
     onSuccess: updated => {
+      setSavingAfterWait(false);
       storePost(queryClient, updated);
       toast('positive', 'Post updated.');
       onDone();
     },
-    onError: reason => setError(`Your changes weren’t saved. ${editError(reason)}`)
+    onError: reason => {
+      setSavingAfterWait(false);
+      setError(`Your changes weren’t saved. ${editError(reason)}`);
+    }
   });
 
   function submit() {
@@ -328,8 +338,12 @@ export function PostEditor({post, onDone}: PostEditorProps) {
       ...(attachments.isChanged ? {attachments: attachments.inputs()} : {}),
       ...media.linkPreview.field(body)
     };
-    if (Object.keys(request).length === 0) onDone();
-    else save.mutate(request);
+    if (Object.keys(request).length === 0) {
+      onDone();
+      return;
+    }
+    setSavingAfterWait(waitingToSave);
+    save.mutate(request);
   }
 
   // Saving waits for files being uploaded, as posting does.
@@ -383,15 +397,15 @@ export function PostEditor({post, onDone}: PostEditorProps) {
         </InlineAlert>
       )}
       <LeaveGuard
-        when={waitingToSave}
-        title="Leave without saving?"
+        what="changes"
+        when={waitingToSave || savingAfterWait}
+        hasFailed={error !== null}
         onLeave={() => {
           // Together, so the changes aren't saved once nothing is uploading.
           setWaitingToSave(false);
           media.attachments.abandon();
-        }}>
-        Your changes will be saved once your files have uploaded. If you leave now, they won’t be.
-      </LeaveGuard>
+        }}
+      />
     </div>
   );
 }
