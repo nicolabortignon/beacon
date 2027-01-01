@@ -2,6 +2,7 @@ export { ActionButton, ProgressCircle, type ActionButtonProps, type ProgressCirc
 export { ActionSheet, type ActionSheetAction, type ActionSheetProps } from './ActionSheet';
 export { Avatar, type AvatarProps } from './Avatar';
 export { Badge, type BadgeProps } from './Badge';
+export { formatBadgeCount, tabBarBadgeOptions, unreadLabel, type TabBarBadgeOptions, type TabPosition } from './badgeModel';
 export { Button, type ButtonProps } from './Button';
 export type { ButtonFillStyle, ButtonVariant } from './buttonStyle';
 export { initials, type StatusVariant } from './componentModel';
@@ -9,6 +10,7 @@ export type { FontFamilies } from './fontStyle';
 export { InlineAlert, type InlineAlertProps } from './InlineAlert';
 export { MAX_CONTENT_WIDTH } from './layout';
 export { ListGroup, ListItem, type ListGroupProps, type ListItemProps } from './ListItem';
+export { NotificationBadge, type NotificationBadgeProps } from './NotificationBadge';
 export { SearchField, type SearchFieldProps } from './SearchField';
 export { SegmentedControl, type SegmentedControlOption, type SegmentedControlProps } from './SegmentedControl';
 export { boxShadow } from './shadow';
