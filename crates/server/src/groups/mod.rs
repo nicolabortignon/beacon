@@ -27,6 +27,7 @@ use crate::auth::session::AuthSession;
 use crate::http::{ApiError, ApiJson, ApiQuery, FieldError, Problem};
 use crate::page::{self, Cursor};
 use crate::policy::{self, Actor, GroupFacts};
+use crate::realtime::{self, Change, Scope};
 use crate::users::OrgRole;
 use crate::{AppState, validate};
 
@@ -471,7 +472,26 @@ pub(crate) async fn add_member(
     .bind(by)
     .execute(&mut *conn)
     .await?;
+    if added {
+        membership_changed(conn, group, user, Some(role)).await?;
+    }
     Ok(added)
+}
+
+/// Tells `user` that their membership of `group`, or their request to join it, changed: they
+/// now have `role` (`None`: not a member). Call [`crate::realtime::Realtime::wake`] once
+/// committed.
+pub(crate) async fn membership_changed(
+    conn: &mut PgConnection,
+    group: Uuid,
+    user: Uuid,
+    role: Option<GroupRole>,
+) -> Result<(), sqlx::Error> {
+    let changed = Change::MembershipChanged {
+        group_id: group,
+        role,
+    };
+    realtime::emit(conn, [(Scope::Person(user), changed)]).await
 }
 
 /// Creates the company group, "Everyone", with `owner` as its admin. First-run setup calls this.
@@ -794,6 +814,7 @@ pub(crate) async fn create(
         .ok_or_else(|| anyhow::anyhow!("a new group vanished"))?
         .into_group(auth.user.org_role)?;
     tx.commit().await?;
+    state.realtime().wake();
     Ok((StatusCode::CREATED, Json(group)).into_response())
 }
 

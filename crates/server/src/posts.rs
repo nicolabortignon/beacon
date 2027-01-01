@@ -29,6 +29,7 @@ use crate::media::attach::{self, Wanted};
 use crate::media::{Attachment, AttachmentInput, LinkPreview};
 use crate::policy::{self, Actor, GroupFacts};
 use crate::polls;
+use crate::realtime::{self, Change, Scope};
 use crate::users::{User, UserSummary};
 
 /// Longest post body, in characters (code points) after trimming.
@@ -912,11 +913,17 @@ pub(crate) async fn create(
         .bind(group.id)
         .execute(&mut *tx)
         .await?;
+    let created = Change::PostCreated {
+        post_id,
+        author_id: auth.user.id,
+    };
+    realtime::emit(&mut tx, [(Scope::Group(group.id), created)]).await?;
     let row = load(&mut *tx, post_id, auth.user.id)
         .await?
         .ok_or_else(|| anyhow::anyhow!("a new post vanished"))?;
     let post = into_post(&mut tx, &state, row, &auth.user).await?;
     tx.commit().await?;
+    state.realtime().wake();
     if fetching {
         state.jobs().wake();
     }
@@ -1081,7 +1088,9 @@ pub(crate) async fn update(
         polls::exists(&mut *tx, current.id).await?,
         preview_off,
     );
-    if preview_url != current.link_preview_url || preview_off != current.link_preview_off {
+    let preview_changed =
+        preview_url != current.link_preview_url || preview_off != current.link_preview_off;
+    if preview_changed {
         sqlx::query("update posts set link_preview_url = $2, link_preview_off = $3 where id = $1")
             .bind(current.id)
             .bind(&preview_url)
@@ -1095,11 +1104,18 @@ pub(crate) async fn update(
         }
         None => false,
     };
+    if edited || preview_changed {
+        let updated = Change::PostUpdated {
+            post_id: current.id,
+        };
+        realtime::emit(&mut tx, [(Scope::Group(current.group_id), updated)]).await?;
+    }
     let row = load(&mut *tx, current.id, auth.user.id)
         .await?
         .ok_or(ApiError::NotFound)?;
     let post = into_post(&mut tx, &state, row, &auth.user).await?;
     tx.commit().await?;
+    state.realtime().wake();
     if fetching {
         state.jobs().wake();
     }
@@ -1152,6 +1168,7 @@ async fn check_new_attachments(
     ),
 )]
 pub(crate) async fn delete(
+    State(state): State<AppState>,
     auth: AuthSession,
     Path(id): Path<String>,
 ) -> Result<StatusCode, ApiError> {
@@ -1191,7 +1208,10 @@ pub(crate) async fn delete(
         )
         .await?;
     }
+    let deleted = Change::PostDeleted { post_id: post.id };
+    realtime::emit(&mut tx, [(Scope::Group(post.group_id), deleted)]).await?;
     tx.commit().await?;
+    state.realtime().wake();
     Ok(StatusCode::NO_CONTENT)
 }
 
@@ -1298,12 +1318,15 @@ async fn set_pinned(
             },
         )
         .await?;
+        let updated = Change::PostUpdated { post_id: post.id };
+        realtime::emit(&mut tx, [(Scope::Group(post.group_id), updated)]).await?;
     }
     let row = load(&mut *tx, post.id, auth.user.id)
         .await?
         .ok_or(ApiError::NotFound)?;
     let post = into_post(&mut tx, state, row, &auth.user).await?;
     tx.commit().await?;
+    state.realtime().wake();
     Ok(Json(post))
 }
 

@@ -15,10 +15,13 @@ use uuid::Uuid;
 use crate::AppState;
 use crate::auth::rate_limit::{self, Limit};
 use crate::auth::session::AuthSession;
-use crate::engagement::{self, CommentLock, ReactionCounts, ReactionSummary, ReactionType};
+use crate::engagement::{
+    self, CommentLock, PostTarget, ReactionCounts, ReactionSummary, ReactionType,
+};
 use crate::http::{ApiError, ApiJson, ApiQuery, Problem};
 use crate::page::{self, Cursor};
 use crate::policy;
+use crate::realtime::{self, Change, Scope};
 use crate::users::UserSummary;
 
 impl ReactionType {
@@ -289,34 +292,45 @@ pub(crate) async fn for_comments<'e>(
 
 /// Sets (`Some`) or takes back (`None`) the caller's reaction on `target`, in the caller's
 /// transaction, returning the target's reactions afterwards. Counts against the caller's limit
-/// of 120 reactions and votes a minute.
+/// of 120 reactions and votes a minute. When a reaction changed, the post's group hears of it
+/// (`reactions.changed`).
 async fn change(
     state: &AppState,
     auth: &AuthSession,
     conn: &mut sqlx::PgConnection,
     on: On,
+    post: &PostTarget,
     target: Uuid,
     reaction: Option<ReactionType>,
 ) -> Result<ReactionSummary, ApiError> {
     state
         .rate_limiter()
         .check(&[(Limit::React, rate_limit::user_key(auth.user.id))])?;
-    match reaction {
+    let changed = match reaction {
         Some(reaction) => {
             sqlx::query(on.upsert())
                 .bind(target)
                 .bind(auth.user.id)
                 .bind(reaction.as_str())
                 .execute(&mut *conn)
-                .await?;
+                .await?
         }
         None => {
             sqlx::query(on.delete())
                 .bind(target)
                 .bind(auth.user.id)
                 .execute(&mut *conn)
-                .await?;
+                .await?
         }
+    }
+    .rows_affected()
+        > 0;
+    if changed {
+        let changed = Change::ReactionsChanged {
+            post_id: post.id,
+            comment_id: (on == On::Comment).then_some(target),
+        };
+        realtime::emit(&mut *conn, [(Scope::Group(post.group_id), changed)]).await?;
     }
     Ok(summaries(&mut *conn, on, &[target], auth.user.id)
         .await?
@@ -431,8 +445,9 @@ async fn on_post(
         Ok(policy::react(&post.facts, &post.actor)?)
     })
     .await?;
-    let summary = change(state, auth, &mut tx, On::Post, post.id, reaction).await?;
+    let summary = change(state, auth, &mut tx, On::Post, &post, post.id, reaction).await?;
     tx.commit().await?;
+    state.realtime().wake();
     Ok(Json(summary))
 }
 
@@ -534,8 +549,18 @@ async fn on_comment(
             Ok(policy::react(&comment.post.facts, &comment.post.actor)?)
         })
         .await?;
-    let summary = change(state, auth, &mut tx, On::Comment, comment.id, reaction).await?;
+    let summary = change(
+        state,
+        auth,
+        &mut tx,
+        On::Comment,
+        &comment.post,
+        comment.id,
+        reaction,
+    )
+    .await?;
     tx.commit().await?;
+    state.realtime().wake();
     Ok(Json(summary))
 }
 

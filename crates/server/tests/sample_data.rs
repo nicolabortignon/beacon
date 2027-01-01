@@ -489,10 +489,13 @@ fn volatile(table: &str) -> &'static [&'static str] {
 }
 
 async fn snapshot(db: &PgPool) -> Snapshot {
+    // The realtime stream holds only IDs, for 15 minutes, and outlives what it names by design
+    // (an event about something gone reaches nobody), so removal leaves it alone.
     let tables: Vec<String> = sqlx::query_scalar(
         "select table_name::text from information_schema.tables \
          where table_schema = 'public' and table_type = 'BASE TABLE' \
-           and table_name not in ('_sqlx_migrations', 'sample_data') order by 1",
+           and table_name not in ('_sqlx_migrations', 'sample_data') \
+           and table_name not like 'realtime\\_%' order by 1",
     )
     .fetch_all(db)
     .await
