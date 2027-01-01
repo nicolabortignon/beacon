@@ -7,6 +7,9 @@ Each release opens with a one-line summary: a sentence under its heading, before
 
 ## [Unreleased]
 
+### Added
+- Beacon remembers each person's theme, System (the default, which follows the device), Light or Dark, with their account, so the same choice follows them to every device they sign in on. Only they can see or change it.
+
 ## [0.0.12] - 2027-01-01
 
 Your account button is back in the top-right corner.
