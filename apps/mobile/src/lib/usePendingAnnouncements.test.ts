@@ -6,8 +6,8 @@ import { act, cleanup, renderHook } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { COMPANY_GROUP, announcementFixture, pendingFixture } from '../test/announcementFixtures';
 import { fakeServer } from '../test/fakeServer';
-import { PENDING_ANNOUNCEMENTS_REFRESH_MS, createAnnouncementsStore } from './announcements';
-import { usePendingAnnouncements, usePendingAnnouncementsUpdates, type AcknowledgeOutcome } from './usePendingAnnouncements';
+import { PENDING_ANNOUNCEMENTS_REFRESH_MS, createAnnouncementsStore, mayListAnnouncements } from './announcements';
+import { useAnnouncementsSnapshot, usePendingAnnouncements, usePendingAnnouncementsUpdates, type AcknowledgeOutcome } from './usePendingAnnouncements';
 
 const app = vi.hoisted(() => ({ state: 'active', listeners: new Set<(next: string) => void>() }));
 /** Screens the hook is focused on; `refocus()` blurs and focuses them again, as coming back to Home does. */
@@ -298,5 +298,19 @@ describe('acknowledging', () => {
     expect(await ended).toEqual({ kind: 'gone' });
     expect(await gone).toEqual({ kind: 'gone' });
     expect(ids()).toEqual([]);
+  });
+});
+
+describe('the Announcements row in Me', () => {
+  it('appears once the server says the reader may publish, and goes when they sign out', () => {
+    const store = createAnnouncementsStore();
+    const me = renderHook(() => mayListAnnouncements(useAnnouncementsSnapshot(store)));
+    expect(me.result.current).toBe(false);
+    act(() => store.fetched(store.beginFetch(), pendingFixture([first], false)));
+    expect(me.result.current).toBe(false);
+    act(() => store.fetched(store.beginFetch(), pendingFixture([], true)));
+    expect(me.result.current).toBe(true);
+    act(() => store.clear());
+    expect(me.result.current).toBe(false);
   });
 });
