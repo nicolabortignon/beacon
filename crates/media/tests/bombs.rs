@@ -175,6 +175,16 @@ fn huge_dimensions_in_tiny_files_are_refused() {
     let cases = [
         (ImageFormat::Png, png_header(100_000, 100_000)),
         (ImageFormat::Png, png_header(1 << 30, 1)),
+        // The largest size PNG allows, at 8 and 16 bits: the estimate mustn't overflow.
+        (
+            ImageFormat::Png,
+            png_header(i32::MAX as u32, i32::MAX as u32),
+        ),
+        (ImageFormat::Png, {
+            let mut deep = png_header(i32::MAX as u32, i32::MAX as u32);
+            deep[24] = 16;
+            deep
+        }),
         (ImageFormat::Jpeg, jpeg_header(65_535, 65_535)),
         (ImageFormat::Jpeg, jpeg_header(16_385, 8)),
         (ImageFormat::WebP, webp_lossless_header(16_384, 16_384)),

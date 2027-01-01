@@ -55,10 +55,10 @@ const OVERHEAD: u64 = 32 << 20;
 /// Peak memory for the common part of the pipeline, given the bytes decoding takes. The decoded
 /// image, the resizer's intermediate buffer and `full` coexist while `full` is made; after that
 /// the decoded image is gone, and `full`, its upright copy, `large` and the resizer's buffer for
-/// it stay under two and a half times `full`.
+/// it stay under two and a half times `full`. Sums saturate: a header can claim absurd sizes.
 fn pipeline_estimate(width: u32, height: u32, channels: u64, decoding: u64) -> u64 {
     let (full_width, full_height) = fit(width, height, VariantName::Full.max_side());
-    let source = u64::from(width) * u64::from(height) * channels;
+    let source = (u64::from(width) * u64::from(height)).saturating_mul(channels);
     let full = u64::from(full_width) * u64::from(full_height) * channels;
     let resizing = if (full_width, full_height) == (width, height) {
         0
@@ -66,7 +66,10 @@ fn pipeline_estimate(width: u32, height: u32, channels: u64, decoding: u64) -> u
         (u64::from(full_width) * u64::from(height)).max(u64::from(width) * u64::from(full_height))
             * channels
     };
-    decoding.max(source + resizing + full).max(5 * full / 2) + OVERHEAD
+    decoding
+        .max(source.saturating_add(resizing).saturating_add(full))
+        .max(5 * full / 2)
+        .saturating_add(OVERHEAD)
 }
 
 fn be16(bytes: &[u8], at: usize) -> Option<u16> {
@@ -264,7 +267,9 @@ fn probe_png(bytes: &[u8]) -> Result<Dimensions, MediaError> {
     if !matches!(depth, 1 | 2 | 4 | 8 | 16) {
         return Err(MediaError::unreadable("unknown PNG bit depth"));
     }
-    let decoding = u64::from(width) * u64::from(height) * channels + (2 << 20);
+    let decoding = (u64::from(width) * u64::from(height))
+        .saturating_mul(channels)
+        .saturating_add(2 << 20);
     // The filtered rows deflate compresses: a filter byte, then the packed samples.
     let row = (u64::from(width) * u64::from(depth) * samples).div_ceil(8) + 1;
     Ok(Dimensions {
@@ -272,7 +277,7 @@ fn probe_png(bytes: &[u8]) -> Result<Dimensions, MediaError> {
         height,
         frames: 1,
         memory_estimate: pipeline_estimate(width, height, channels, decoding),
-        min_len: row * u64::from(height) / 1032,
+        min_len: row.saturating_mul(u64::from(height)) / 1032,
         data_len: bytes.len() as u64,
     })
 }
