@@ -7,6 +7,8 @@ Each release opens with a one-line summary: a sentence under its heading, before
 
 ## [Unreleased]
 
+## [0.0.27] - 2027-01-01
+
 Chat arrives on the server: one-to-one and group conversations, live over the event stream, ready for the web and mobile apps.
 
 ### Added
@@ -15,6 +17,9 @@ Chat arrives on the server: one-to-one and group conversations, live over the ev
 - Three realtime events for chat: `message.created`, with the message, for everyone in the conversation (and only those who were there when it was sent, even when replaying); `conversation.updated` when a group is renamed or its people change; and `conversation.membership.changed` to someone added, made admin or removed, who hears nothing more of it from then on.
 - Sample data includes chats: one-to-ones and team groups between sample people, and three one-to-ones and a group with the owner who adds it, with unread messages, so chat has something to show on staging. Removing sample data removes them, and a group whose sample admin goes gets a real admin.
 - `@beacon/core` has the chat types, their limits, a conversation's title when it has no name ("Ada Lovelace, Bo Diddley and 3 others") and why a conversation can't take messages; `@beacon/realtime` has the chat events.
+
+### Changed
+- The iOS app's bundle ID is now `com.w1t.beacon`: `com.beacon.app` belongs to another developer on the App Store.
 
 ## [0.0.26] - 2027-01-01
 
