@@ -129,7 +129,7 @@ export interface Notification {
   /** The group of the post it's about. */
   group: GroupRef;
   postId: string;
-  /** The comment it's about: set for `comment_mention`, `post_comment` and `comment_reply`. */
+  /** The comment it's about: set for `comment_mention`, `post_comment`, `comment_reply` and `followed_post_comment`. */
   commentId: string | null;
   /** For a reply, the top-level comment whose thread it's in. */
   commentParentId: string | null;
