@@ -1,12 +1,5 @@
 import type {Attachment} from '@beacon/core';
-import {
-  ActionButton,
-  LinkButton,
-  Text,
-  ToggleButton,
-  Tooltip,
-  TooltipTrigger
-} from '@react-spectrum/s2';
+import {ActionButton, LinkButton, Text, Tooltip, TooltipTrigger} from '@react-spectrum/s2';
 import ChevronLeftIcon from '@react-spectrum/s2/icons/ChevronLeft';
 import ChevronRightIcon from '@react-spectrum/s2/icons/ChevronRight';
 import CloseIcon from '@react-spectrum/s2/icons/Close';
@@ -115,7 +108,7 @@ export interface LightboxProps {
  * Arrow keys, swipes and the buttons at the sides go through them (past the last comes the
  * first); Escape or Close closes it, and focus goes back to the image that opened it. Screen
  * readers hear "Image 2 of 5" as the image changes. Animated GIFs play here, unless the reader
- * prefers reduced motion, and can be paused.
+ * prefers reduced motion, with a button to pause or play them.
  */
 export function Lightbox({images, index, onIndexChange, onClose}: LightboxProps) {
   const isOpen = index !== null && images.length > 0;
@@ -220,15 +213,15 @@ function LightboxContent({
         </span>
         <div className={actions}>
           {image.animated && (
+            // A button that says what it will do, rather than a toggle: its name changes with it.
             <TooltipTrigger>
-              <ToggleButton
+              <ActionButton
                 isQuiet
                 staticColor="white"
-                aria-label="Play animation"
-                isSelected={playing}
-                onChange={setPlaying}>
+                aria-label={playing ? 'Pause animation' : 'Play animation'}
+                onPress={() => setPlaying(!playing)}>
                 {playing ? <PauseIcon /> : <PlayIcon />}
-              </ToggleButton>
+              </ActionButton>
               <Tooltip>{playing ? 'Pause animation' : 'Play animation'}</Tooltip>
             </TooltipTrigger>
           )}

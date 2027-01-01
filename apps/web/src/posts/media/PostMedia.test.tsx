@@ -1,4 +1,5 @@
 import {fireEvent, screen, waitFor, within} from '@testing-library/react';
+import {I18nProvider} from 'react-aria-components';
 import {describe, expect, it, vi} from 'vitest';
 import {
   fileFixture,
@@ -132,15 +133,16 @@ describe('PostMedia: the lightbox', () => {
     const {user} = renderComponent(<PostMedia attachments={[gif]} />);
     await user.click(screen.getByRole('button', {name: 'Image 1 of 1, GIF'}));
     const dialog = await viewer();
-    const play = within(dialog).getByRole('button', {name: 'Play animation'});
+    const pause = within(dialog).getByRole('button', {name: 'Pause animation'});
 
     expect(shownImage(dialog).getAttribute('src')).toBe(gif.urls.full);
-    expect(play.getAttribute('aria-pressed')).toBe('true');
+    expect(pause.hasAttribute('aria-pressed')).toBe(false);
 
-    await user.click(play);
+    await user.click(pause);
 
     expect(shownImage(dialog).getAttribute('src')).toBe(gif.urls.large);
-    expect(play.getAttribute('aria-pressed')).toBe('false');
+    // The same button, now offering the opposite.
+    expect(pause.getAttribute('aria-label')).toBe('Play animation');
   });
 
   it('shows a GIF still when the reader prefers reduced motion, until they play it', async () => {
@@ -152,11 +154,47 @@ describe('PostMedia: the lightbox', () => {
     const play = within(dialog).getByRole('button', {name: 'Play animation'});
 
     expect(shownImage(dialog).getAttribute('src')).toBe(gif.urls.large);
-    expect(play.getAttribute('aria-pressed')).toBe('false');
 
     await user.click(play);
 
     expect(shownImage(dialog).getAttribute('src')).toBe(gif.urls.full);
+    expect(play.getAttribute('aria-label')).toBe('Pause animation');
+  });
+
+  it('goes the other way in right-to-left languages: keys, swipes and chevrons', async () => {
+    const images = imagesFixture(3);
+    const chevron = (dialog: HTMLElement, name: string) =>
+      within(dialog).getByRole('button', {name}).querySelector('svg')?.innerHTML;
+    // Left to right, for comparison.
+    const leftToRight = renderComponent(<PostMedia attachments={images} />);
+    await leftToRight.user.click(screen.getByRole('button', {name: 'Image 1 of 3'}));
+    let dialog = await viewer();
+    const pointsLeft = chevron(dialog, 'Previous image');
+    const pointsRight = chevron(dialog, 'Next image');
+    expect(pointsLeft).not.toBe(pointsRight);
+    leftToRight.unmount();
+
+    const {user} = renderComponent(
+      <I18nProvider locale="ar-AE">
+        <PostMedia attachments={images} />
+      </I18nProvider>
+    );
+    await user.click(screen.getByRole('button', {name: 'Image 1 of 3'}));
+    dialog = await viewer();
+
+    expect(dialog.getAttribute('dir')).toBe('rtl');
+    // What comes next is on the left.
+    expect(chevron(dialog, 'Previous image')).toBe(pointsRight);
+    expect(chevron(dialog, 'Next image')).toBe(pointsLeft);
+    await user.keyboard('{ArrowLeft}');
+    expect(status(dialog)).toBe('Image 2 of 3');
+    await user.keyboard('{ArrowRight}');
+    expect(status(dialog)).toBe('Image 1 of 3');
+    // A swipe to the right brings the next image in from the left.
+    const image = shownImage(dialog);
+    fireEvent.pointerDown(image, {pointerType: 'touch', clientX: 150, clientY: 300});
+    fireEvent.pointerUp(image, {pointerType: 'touch', clientX: 300, clientY: 310});
+    expect(status(dialog)).toBe('Image 2 of 3');
   });
 });
 
