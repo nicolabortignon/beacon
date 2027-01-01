@@ -11,13 +11,13 @@ use std::net::{IpAddr, Ipv4Addr, Ipv6Addr};
 /// 255.255.255.255.
 ///
 /// Refused, IPv6: everything outside global unicast (2000::/3), which covers ::/128, ::1, 100::/64,
-/// fc00::/7, fe80::/10, fec0::/10 and ff00::/8; and inside it 2001::/23 (Teredo included),
-/// 2001:db8::/32, 2620:4f:8000::/48 and 3fff::/20.
+/// local-use NAT64 (64:ff9b:1::/48, laid out as each network likes, so nothing inside can be
+/// trusted), fc00::/7, fe80::/10, fec0::/10 and ff00::/8; and inside it 2001::/23 (Teredo
+/// included), 2001:db8::/32, 2620:4f:8000::/48 and 3fff::/20.
 ///
 /// IPv6 addresses that deliver to an IPv4 address are judged by that IPv4 address:
-/// IPv4-mapped (::ffff:0:0/96), IPv4-compatible (::/96), NAT64 (64:ff9b::/96 and
-/// 64:ff9b:1::/48) and 6to4 (2002::/16). In 64:ff9b:1::/48, which each network lays out as it
-/// likes, only addresses in its first /96 are understood; the rest are refused.
+/// IPv4-mapped (::ffff:0:0/96), IPv4-compatible (::/96), NAT64's well-known prefix
+/// (64:ff9b::/96) and 6to4 (2002::/16).
 pub fn is_public(ip: IpAddr) -> bool {
     match ip {
         IpAddr::V4(ip) => is_public_v4(ip),
@@ -54,23 +54,22 @@ const BLOCKED_V4: &[(Ipv4Addr, u8)] = &[
 const BLOCKED_V6: &[(Ipv6Addr, u8)] = &[
     (Ipv6Addr::UNSPECIFIED, 128),
     (Ipv6Addr::LOCALHOST, 128),
-    (Ipv6Addr::new(0x100, 0, 0, 0, 0, 0, 0, 0), 64), // discard only
+    (Ipv6Addr::new(0x64, 0xff9b, 1, 0, 0, 0, 0, 0), 48), // local-use NAT64
+    (Ipv6Addr::new(0x100, 0, 0, 0, 0, 0, 0, 0), 64),     // discard only
     (Ipv6Addr::new(0x2001, 0, 0, 0, 0, 0, 0, 0), 23), // IETF protocol assignments, Teredo included
     (Ipv6Addr::new(0x2001, 0xdb8, 0, 0, 0, 0, 0, 0), 32), // documentation
     (Ipv6Addr::new(0x2620, 0x4f, 0x8000, 0, 0, 0, 0, 0), 48), // AS112 direct delegation
     (Ipv6Addr::new(0x3fff, 0, 0, 0, 0, 0, 0, 0), 20), // documentation
-    (Ipv6Addr::new(0xfc00, 0, 0, 0, 0, 0, 0, 0), 7), // unique local
+    (Ipv6Addr::new(0xfc00, 0, 0, 0, 0, 0, 0, 0), 7),  // unique local
     (Ipv6Addr::new(0xfe80, 0, 0, 0, 0, 0, 0, 0), 10), // link local
     (Ipv6Addr::new(0xfec0, 0, 0, 0, 0, 0, 0, 0), 10), // site local, deprecated
-    (Ipv6Addr::new(0xff00, 0, 0, 0, 0, 0, 0, 0), 8), // multicast
+    (Ipv6Addr::new(0xff00, 0, 0, 0, 0, 0, 0, 0), 8),  // multicast
 ];
 
 const GLOBAL_UNICAST: (Ipv6Addr, u8) = (Ipv6Addr::new(0x2000, 0, 0, 0, 0, 0, 0, 0), 3);
 const IPV4_MAPPED: (Ipv6Addr, u8) = (Ipv6Addr::new(0, 0, 0, 0, 0, 0xffff, 0, 0), 96);
 const IPV4_COMPATIBLE: (Ipv6Addr, u8) = (Ipv6Addr::UNSPECIFIED, 96);
 const NAT64: (Ipv6Addr, u8) = (Ipv6Addr::new(0x64, 0xff9b, 0, 0, 0, 0, 0, 0), 96);
-const NAT64_LOCAL: (Ipv6Addr, u8) = (Ipv6Addr::new(0x64, 0xff9b, 1, 0, 0, 0, 0, 0), 48);
-const NAT64_LOCAL_FIRST_96: (Ipv6Addr, u8) = (Ipv6Addr::new(0x64, 0xff9b, 1, 0, 0, 0, 0, 0), 96);
 const SIX_TO_FOUR: (Ipv6Addr, u8) = (Ipv6Addr::new(0x2002, 0, 0, 0, 0, 0, 0, 0), 16);
 
 fn is_public_v4(ip: Ipv4Addr) -> bool {
@@ -81,19 +80,34 @@ fn is_public_v6(ip: Ipv6Addr) -> bool {
     if BLOCKED_V6.iter().any(|&net| in_v6(ip, net)) {
         return false;
     }
+    match carried_ipv4(ip) {
+        Some(ipv4) => is_public_v4(ipv4),
+        None => in_v6(ip, GLOBAL_UNICAST),
+    }
+}
+
+/// The IPv4 address an IPv6 address delivers to, for the forms that carry one: IPv4-mapped,
+/// IPv4-compatible, NAT64's well-known prefix and 6to4.
+pub(crate) fn carried_ipv4(ip: Ipv6Addr) -> Option<Ipv4Addr> {
     let bits = ip.to_bits();
-    let last_32_bits = Ipv4Addr::from_bits(bits as u32);
     if in_v6(ip, IPV4_MAPPED) || in_v6(ip, IPV4_COMPATIBLE) || in_v6(ip, NAT64) {
-        return is_public_v4(last_32_bits);
-    }
-    if in_v6(ip, NAT64_LOCAL) {
-        return in_v6(ip, NAT64_LOCAL_FIRST_96) && is_public_v4(last_32_bits);
-    }
-    if in_v6(ip, SIX_TO_FOUR) {
+        Some(Ipv4Addr::from_bits(bits as u32))
+    } else if in_v6(ip, SIX_TO_FOUR) {
         // 2002:AABB:CCDD::/48 belongs to AA.BB.CC.DD.
-        return is_public_v4(Ipv4Addr::from_bits((bits >> 80) as u32));
+        Some(Ipv4Addr::from_bits((bits >> 80) as u32))
+    } else {
+        None
     }
-    in_v6(ip, GLOBAL_UNICAST)
+}
+
+/// Whether `ip` is in the network `net`/`len`. Addresses of the other family never are, and
+/// `len` must fit the family (`Fetcher::new` checks).
+pub(crate) fn in_network(ip: IpAddr, net: IpAddr, len: u8) -> bool {
+    match (ip, net) {
+        (IpAddr::V4(ip), IpAddr::V4(net)) => len <= 32 && in_v4(ip, (net, len)),
+        (IpAddr::V6(ip), IpAddr::V6(net)) => len <= 128 && in_v6(ip, (net, len)),
+        _ => false,
+    }
 }
 
 fn in_v4(ip: Ipv4Addr, (net, len): (Ipv4Addr, u8)) -> bool {
@@ -141,6 +155,7 @@ mod tests {
         ("2001::", 23),
         ("2001::", 32),
         ("2001:db8::", 32),
+        ("64:ff9b:1::", 48),
         ("2620:4f:8000::", 48),
         ("3fff::", 20),
         ("fc00::", 7),
@@ -241,8 +256,8 @@ mod tests {
         [base, base + size / 2, base + size].map(Ipv6Addr::from_bits)
     }
 
-    /// The IPv6 spellings of an IPv4 address that deliver traffic to it.
-    fn ipv6_forms(ip: Ipv4Addr) -> [(&'static str, Ipv6Addr); 5] {
+    /// The IPv6 spellings of an IPv4 address that deliver traffic to it, and are judged by it.
+    fn ipv6_forms(ip: Ipv4Addr) -> [(&'static str, Ipv6Addr); 4] {
         let bits = u128::from(ip.to_bits());
         [
             ("IPv4-mapped", ip.to_ipv6_mapped()),
@@ -250,10 +265,6 @@ mod tests {
             (
                 "NAT64 64:ff9b::/96",
                 Ipv6Addr::from_bits(v6("64:ff9b::").to_bits() | bits),
-            ),
-            (
-                "NAT64 64:ff9b:1::/48",
-                Ipv6Addr::from_bits(v6("64:ff9b:1::").to_bits() | bits),
             ),
             (
                 "6to4",
@@ -320,14 +331,13 @@ mod tests {
     }
 
     #[test]
-    fn local_use_nat64_is_understood_only_in_its_first_96_bits() {
-        assert!(is_public(IpAddr::V6(v6("64:ff9b:1::808:808"))));
-        // The same IPv4 address in other layouts of 64:ff9b:1::/48: the translator might read
-        // another address out of it, so it's refused.
+    fn local_use_nat64_is_refused_whatever_it_holds() {
+        // Each network lays out 64:ff9b:1::/48 as it likes, so no address inside can be trusted.
         for ip in [
+            "64:ff9b:1::808:808",
+            "64:ff9b:1::1.1.1.1",
             "64:ff9b:1:1::808:808",
             "64:ff9b:1:0:8:808::",
-            "64:ff9b:1:ffff:ffff:ffff:808:808",
         ] {
             assert!(!is_public(IpAddr::V6(v6(ip))), "{ip}");
         }

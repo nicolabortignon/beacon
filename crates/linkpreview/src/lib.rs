@@ -7,10 +7,13 @@
 //!   v0.0.4 plan's rules:
 //!   - `http` and `https` only, on ports 80 and 443, with no credentials; system proxies are
 //!     ignored;
-//!   - every address must be public ([`is_public`]). IP addresses in URLs are checked before
-//!     connecting. Host names go through a resolver that drops every other address and fails when
-//!     none is left, and connections go only to the addresses it returned;
-//!   - redirects are followed by hand, at most 5, each checked again from scratch;
+//!   - every address must be public ([`is_public`]) and outside the owner's deny list
+//!     ([`FetchConfig::deny`], which the server reads from `BEACON_LINK_PREVIEW_DENY`). IP
+//!     addresses in URLs are checked before connecting. Host names go through a resolver that
+//!     drops every other address and fails when none is left, and connections go only to the
+//!     addresses it returned;
+//!   - redirects are followed by hand, at most 5, each checked again from scratch, and a whole
+//!     preview makes at most 10 requests, its images' included;
 //!   - 3 seconds to connect, and 6 for the whole preview, image included;
 //!   - HTML is read up to 1 MiB and no further than `</head>`: `og:*`, then `twitter:*`, then
 //!     `<title>` and `<meta name="description">`;
@@ -18,9 +21,10 @@
 //!     link straight to such an image becomes a preview of it, titled with its file name;
 //!   - the only identifying header is `User-Agent: Mozilla/5.0 (compatible;
 //!     BeaconLinkPreview/<version>)`. No cookies, referrer or language are sent.
-//! - Text is cleaned for display: entities decoded; control characters, bidi overrides and
-//!   isolates removed; whitespace collapsed; shortened with "…" to 200 code points for the title,
-//!   300 for the description and 80 for the site name.
+//! - Text is cleaned for display: entities decoded; control characters and invisible format
+//!   characters (bidi overrides and isolates among them) removed, except the joiners and
+//!   direction marks text needs; whitespace collapsed; shortened with "…" to 200 code points for
+//!   the title, 300 for the description and 80 for the site name.
 //! - The image is still untrusted: hand [`FetchedImage::bytes`] to the media pipeline, which
 //!   decodes it and stores only what it re-encodes.
 //!

@@ -14,6 +14,7 @@ use url::Url;
 fn config() -> FetchConfig {
     FetchConfig {
         version: "0.0.4".into(),
+        ..FetchConfig::default()
     }
 }
 
@@ -118,6 +119,26 @@ async fn sends_nothing_that_identifies_anyone() {
 }
 
 #[tokio::test]
+async fn asks_for_no_compressed_bodies() {
+    let server = Server::start(|request| match request.path.as_str() {
+        "/page" => Reply::html(PAGE),
+        _ => Reply::ok("image/png", png(100)),
+    })
+    .await;
+
+    fetcher_for(&server)
+        .preview(&server.url("/page"))
+        .await
+        .unwrap();
+
+    let requests = server.requests();
+    assert_eq!(requests.len(), 2);
+    for request in requests {
+        assert_eq!(request.header("accept-encoding"), None, "{}", request.path);
+    }
+}
+
+#[tokio::test]
 async fn versions_that_could_say_more_are_refused() {
     for version in [
         "",
@@ -128,6 +149,7 @@ async fn versions_that_could_say_more_are_refused() {
     ] {
         let error = Fetcher::new(FetchConfig {
             version: version.into(),
+            ..config()
         })
         .unwrap_err();
         assert!(
@@ -137,7 +159,8 @@ async fn versions_that_could_say_more_are_refused() {
     }
     assert!(
         Fetcher::new(FetchConfig {
-            version: "0.0.4-rc.1+abc123".into()
+            version: "0.0.4-rc.1+abc123".into(),
+            ..config()
         })
         .is_ok()
     );
@@ -379,6 +402,47 @@ async fn production_refuses_private_ip_literals_however_spelt() {
             "{spelling}: {error:?}"
         );
     }
+}
+
+#[tokio::test]
+async fn the_deny_list_narrows_even_the_test_seam() {
+    let server = Server::start(|_| Reply::html("<title>Reached</title>")).await;
+    let config = FetchConfig {
+        deny: vec![(server.addr.ip(), 32)],
+        ..config()
+    };
+    let fetcher = Fetcher::with_test_seam(config, TestSeam::allowing(server.addr)).unwrap();
+
+    let error = fetcher.preview(&server.url("/")).await.unwrap_err();
+
+    assert!(
+        matches!(error, PreviewError::AddressNotAllowed),
+        "{error:?}"
+    );
+    assert!(server.requests().is_empty());
+}
+
+#[tokio::test]
+async fn deny_lists_hold_only_networks() {
+    for (net, len) in [("1.2.3.4", 33), ("2001:db8::", 129)] {
+        let config = FetchConfig {
+            deny: vec![(net.parse().unwrap(), len)],
+            ..config()
+        };
+        let error = Fetcher::new(config).unwrap_err();
+        assert!(
+            matches!(error, ConfigError::InvalidDeny(..)),
+            "{net}/{len}: {error:?}"
+        );
+    }
+    let config = FetchConfig {
+        deny: vec![
+            ("1.2.3.4".parse().unwrap(), 32),
+            ("2001:db8::".parse().unwrap(), 128),
+        ],
+        ..config()
+    };
+    assert!(Fetcher::new(config).is_ok());
 }
 
 #[tokio::test]
@@ -718,6 +782,38 @@ async fn at_most_three_images_are_tried() {
 }
 
 #[tokio::test]
+async fn a_preview_makes_at_most_ten_requests() {
+    // The page, then images that each redirect five times and end in a 404.
+    let server = Server::start(|request| {
+        if request.path == "/" {
+            return Reply::html(
+                r#"<meta property="og:title" content="T">
+                <meta property="og:image" content="/a/0"><meta property="og:image" content="/b/0">
+                <meta property="og:image" content="/c/0">"#,
+            );
+        }
+        let (series, hop) = request.path[1..].split_once('/').unwrap();
+        let hop: usize = hop.parse().unwrap();
+        if hop < 5 {
+            Reply::redirect(&format!("/{series}/{}", hop + 1))
+        } else {
+            Reply::status(404)
+        }
+    })
+    .await;
+
+    let preview = fetcher_for(&server)
+        .preview(&server.url("/"))
+        .await
+        .unwrap();
+
+    assert!(preview.image.is_none());
+    let paths = server.paths();
+    assert_eq!(paths.len(), 10, "{paths:?}");
+    assert_eq!(paths[7..], ["/b/0", "/b/1", "/b/2"]);
+}
+
+#[tokio::test]
 async fn a_page_built_to_burn_cpu_is_cut_short() {
     // A 1 MiB tag of distinct attribute names, which html5ever reads in quadratic time, with
     // strings that look like the end of the head to make the fetcher parse it again and again.
@@ -820,6 +916,7 @@ async fn the_production_limits_are_the_plans() {
             connect_timeout: Duration::from_secs(3),
             total_timeout: Duration::from_secs(6),
             max_redirects: 5,
+            max_requests: 10,
             max_html_bytes: MIB,
             max_image_bytes: 5 * MIB,
         }

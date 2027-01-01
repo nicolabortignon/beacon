@@ -10,8 +10,11 @@ pub const MAX_SITE_NAME_CHARS: usize = 80;
 /// Text fit to show as a preview field, or `None` when nothing visible is left.
 ///
 /// Character references are already decoded by the HTML tokenizer. Here:
-/// - control characters go, as do bidi embeddings, overrides and isolates (U+202A–U+202E,
-///   U+2066–U+2069), which could reorder the text around the preview, and stray byte order marks;
+/// - control characters go, as do invisible format characters (Unicode's category Cf): among
+///   them the bidi embeddings, overrides and isolates (U+202A–U+202E, U+2066–U+2069) that could
+///   reorder the text around the preview, zero-width spaces, stray byte order marks and tag
+///   characters. The zero-width non-joiner and joiner and the left-to-right, right-to-left and
+///   Arabic letter marks stay, because scripts, emoji and right-to-left text need them;
 /// - each run of whitespace becomes one space, and the ends are trimmed;
 /// - text longer than `max` code points is cut to `max`, the last being "…".
 pub(crate) fn clean(raw: &str, max: usize) -> Option<String> {
@@ -50,8 +53,41 @@ pub(crate) fn clean(raw: &str, max: usize) -> Option<String> {
 }
 
 fn is_removed(c: char) -> bool {
-    c.is_control() || matches!(c, '\u{202a}'..='\u{202e}' | '\u{2066}'..='\u{2069}' | '\u{feff}')
+    if c.is_ascii() {
+        return c.is_ascii_control();
+    }
+    c.is_control()
+        || (FORMAT_CHARACTERS.iter().any(|range| range.contains(&c)) && !KEPT.contains(&c))
 }
+
+/// Unicode 16.0's format characters (general category Cf), and the unassigned rest of the tag
+/// block.
+const FORMAT_CHARACTERS: &[std::ops::RangeInclusive<char>] = &[
+    '\u{ad}'..='\u{ad}',
+    '\u{600}'..='\u{605}',
+    '\u{61c}'..='\u{61c}',
+    '\u{6dd}'..='\u{6dd}',
+    '\u{70f}'..='\u{70f}',
+    '\u{890}'..='\u{891}',
+    '\u{8e2}'..='\u{8e2}',
+    '\u{180e}'..='\u{180e}',
+    '\u{200b}'..='\u{200f}',
+    '\u{202a}'..='\u{202e}',
+    '\u{2060}'..='\u{2064}',
+    '\u{2066}'..='\u{206f}',
+    '\u{feff}'..='\u{feff}',
+    '\u{fff9}'..='\u{fffb}',
+    '\u{110bd}'..='\u{110bd}',
+    '\u{110cd}'..='\u{110cd}',
+    '\u{13430}'..='\u{1343f}',
+    '\u{1bca0}'..='\u{1bca3}',
+    '\u{1d173}'..='\u{1d17a}',
+    '\u{e0000}'..='\u{e007f}',
+];
+
+/// The format characters text needs: the zero-width non-joiner and joiner, and the left-to-right,
+/// right-to-left and Arabic letter marks.
+const KEPT: [char; 5] = ['\u{200c}', '\u{200d}', '\u{200e}', '\u{200f}', '\u{61c}'];
 
 #[cfg(test)]
 mod tests {
@@ -100,6 +136,54 @@ mod tests {
             Some("\u{5e9}\u{5dc}\u{5d5}\u{5dd}\u{200f} (1)")
         );
         assert_eq!(clean("👩\u{200d}💻", 200).as_deref(), Some("👩\u{200d}💻"));
+    }
+
+    #[test]
+    fn keeps_the_format_characters_text_needs() {
+        for c in ['\u{200c}', '\u{200d}', '\u{200e}', '\u{200f}', '\u{61c}'] {
+            let text = format!("a{c}b");
+            assert_eq!(clean(&text, 200), Some(text.clone()), "U+{:04X}", c as u32);
+        }
+    }
+
+    /// Unicode 16.0's format characters (general category Cf), and the rest of the tag block.
+    const FORMAT_CHARACTERS: &[(u32, u32)] = &[
+        (0xad, 0xad),
+        (0x600, 0x605),
+        (0x6dd, 0x6dd),
+        (0x70f, 0x70f),
+        (0x890, 0x891),
+        (0x8e2, 0x8e2),
+        (0x180e, 0x180e),
+        (0x200b, 0x200b),
+        (0x202a, 0x202e),
+        (0x2060, 0x2064),
+        (0x2066, 0x206f),
+        (0xfeff, 0xfeff),
+        (0xfff9, 0xfffb),
+        (0x110bd, 0x110bd),
+        (0x110cd, 0x110cd),
+        (0x13430, 0x1343f),
+        (0x1bca0, 0x1bca3),
+        (0x1d173, 0x1d17a),
+        (0xe0000, 0xe007f),
+    ];
+
+    #[test]
+    fn removes_other_format_characters() {
+        for &(first, last) in FORMAT_CHARACTERS {
+            for code in first..=last {
+                let c = char::from_u32(code).unwrap();
+                assert_eq!(
+                    clean(&format!("a{c}b"), 200).as_deref(),
+                    Some("ab"),
+                    "U+{code:04X}"
+                );
+            }
+        }
+        // A subdivision flag loses its tags and stays a flag.
+        let england = "\u{1f3f4}\u{e0067}\u{e0062}\u{e0065}\u{e006e}\u{e0067}\u{e007f}";
+        assert_eq!(clean(england, 200).as_deref(), Some("\u{1f3f4}"));
     }
 
     #[test]
