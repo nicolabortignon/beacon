@@ -100,9 +100,10 @@ pub(crate) struct NewPoll {
 }
 
 /// Checks the poll of a new post, if it asks for one: 2 to 10 options, each 1 to 100
-/// characters after trimming, on one line and with something visible, distinct once normalised
-/// (NFC) and lowercased; and a closing time, if any, 5 minutes to 90 days ahead. Every problem
-/// is `validation_failed` on its field (`poll.options`, `poll.options[n]`, `poll.closesAt`).
+/// characters after trimming, on one line (see [`is_out_of_place`]) and with something visible,
+/// distinct once normalised (NFC) and lowercased; and a closing time, if any, 5 minutes to 90
+/// days ahead. Every problem is `validation_failed` on its field (`poll.options`,
+/// `poll.options[n]`, `poll.closesAt`).
 pub(crate) fn validate(input: Option<&PollInput>) -> Result<Option<NewPoll>, ApiError> {
     validate_at(input, OffsetDateTime::now_utc())
 }
@@ -122,7 +123,7 @@ fn validate_at(
     let mut options = Vec::with_capacity(input.options.len());
     for (n, option) in input.options.iter().enumerate() {
         let text = option.trim();
-        let problem = if text.chars().any(char::is_control) {
+        let problem = if text.chars().any(is_out_of_place) {
             Some("Keep each option on one line, without control characters.")
         } else if !text.chars().any(posts::is_visible_base) {
             Some("Write something for each option.")
@@ -156,6 +157,17 @@ fn validate_at(
         multiple_choice: input.multiple_choice.unwrap_or(false),
         closes_at,
     }))
+}
+
+/// Whether `c` has no place in an option, which is one line of plain text: control characters,
+/// line and paragraph separators, and the bidirectional overrides and isolates that can make
+/// text read differently from what it says.
+fn is_out_of_place(c: char) -> bool {
+    c.is_control()
+        || matches!(
+            c,
+            '\u{2028}' | '\u{2029}' | '\u{202A}'..='\u{202E}' | '\u{2066}'..='\u{2069}'
+        )
 }
 
 /// How options are compared to tell whether they're distinct: NFC, then lowercase.
@@ -780,6 +792,23 @@ mod tests {
                 ),
             ]
         );
+        // Line and paragraph separators, and bidirectional overrides and isolates, which can
+        // make an option read differently from what it says.
+        let separators = ['\u{2028}', '\u{2029}'];
+        let overrides = '\u{202A}'..='\u{202E}';
+        let isolates = '\u{2066}'..='\u{2069}';
+        for c in separators.into_iter().chain(overrides).chain(isolates) {
+            let result = validate_at(Some(&input(&[&format!("A{c}B"), "Fine"])), now());
+            assert_eq!(
+                errors(result),
+                [(
+                    "poll.options[0]".to_owned(),
+                    "Keep each option on one line, without control characters.".to_owned()
+                )],
+                "U+{:04X}",
+                u32::from(c)
+            );
+        }
     }
 
     #[test]
