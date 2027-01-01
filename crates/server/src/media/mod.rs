@@ -34,9 +34,14 @@ use crate::http::ApiError;
 use pipeline::{ProcessedImage, VariantName};
 use store::MediaStore;
 
-/// Uploads are refused (`storage_full`) when the media volume would have less than this free
-/// once they and the uploads in progress are stored.
+/// Uploads are refused (`storage_full`) when the media volume would have less than this free,
+/// counting the room the uploads in progress hold (see [`UPLOAD_STEP`]).
 pub const MIN_FREE_SPACE: u64 = 2 * 1024 * 1024 * 1024;
+/// Room on the media volume an upload holds ahead of the file it spools: a step this size, or
+/// what's left of its declared length when that's less, reserved before it's written into. Once
+/// the step is written the volume's free space counts its bytes, so it's given back and the next
+/// one reserved. An upload that has sent none of its file holds nothing.
+pub const UPLOAD_STEP: u64 = 8 * 1024 * 1024;
 /// Bytes that images being processed may take in memory at once: each one's decoded size as
 /// `beacon-media` estimates it from the header, plus its file. It covers the worst single image:
 /// a 250-megapixel GIF peaks at about 670 MiB, a 64-megapixel progressive JPEG at about 584 MiB.
@@ -133,35 +138,38 @@ impl Media {
         (self.inner.free_space)()
     }
 
-    /// Holds `bytes` of the media volume for an upload until the returned reservation is
-    /// dropped, however the upload ends. Refused (`storage_full`) when the volume's free space
-    /// doesn't cover [`MIN_FREE_SPACE`], the uploads already in progress and this one, so
-    /// uploads running at once can't take it under the margin together.
-    pub(crate) fn reserve_upload(&self, bytes: u64) -> Result<UploadReservation, ApiError> {
-        // Added first, then compared: of uploads reserving at once, each counts every one that
-        // added before it, so together they can't go past the margin. A refused one backs out
-        // when its reservation is dropped.
-        let before = self
-            .inner
-            .uploads_in_flight
-            .fetch_add(bytes, Ordering::SeqCst);
-        let reservation = UploadReservation {
+    /// Refuses (`storage_full`) an upload whose first `bytes` wouldn't fit (see
+    /// [`UploadReservation::step`]), before its body is read. Holds nothing: room is held only
+    /// as the file arrives.
+    pub(crate) fn check_room(&self, bytes: u64) -> Result<(), ApiError> {
+        self.fits(self.uploads_in_flight(), bytes)
+    }
+
+    /// Room for an upload, holding nothing until its first step. Whatever it holds is given back
+    /// when it's dropped, however the upload ends.
+    pub(crate) fn upload_reservation(&self) -> UploadReservation {
+        UploadReservation {
             media: self.clone(),
-            bytes,
-        };
+            bytes: 0,
+        }
+    }
+
+    /// Whether `bytes` more fit on the volume past [`MIN_FREE_SPACE`] and the `held` bytes of
+    /// uploads in progress; `storage_full` if not.
+    fn fits(&self, held: u64, bytes: u64) -> Result<(), ApiError> {
         let free = self
             .free_space()
             .map_err(|error| anyhow::Error::new(error).context("can't measure the media volume"))?;
-        if free < MIN_FREE_SPACE.saturating_add(before).saturating_add(bytes) {
+        if free < MIN_FREE_SPACE.saturating_add(held).saturating_add(bytes) {
             tracing::warn!(
                 free,
-                in_flight = before,
+                in_flight = held,
                 upload = bytes,
                 "uploads refused: the media volume is nearly full"
             );
             return Err(ApiError::StorageFull);
         }
-        Ok(reservation)
+        Ok(())
     }
 
     /// Bytes of the media volume held for uploads in progress right now, for tests and
@@ -194,20 +202,51 @@ impl Media {
     }
 }
 
-/// Room on the media volume held for an upload in progress (see [`Media::reserve_upload`]),
-/// given back when dropped: once the upload is stored or fails, or its request is cancelled.
+/// Room on the media volume held for an upload in progress, a step at a time (see
+/// [`UPLOAD_STEP`]). It's given back when dropped: once the upload is stored, refused or failed,
+/// or its request is cancelled.
 #[must_use = "the room is given back as soon as this is dropped"]
 pub(crate) struct UploadReservation {
     media: Media,
     bytes: u64,
 }
 
-impl Drop for UploadReservation {
-    fn drop(&mut self) {
+impl UploadReservation {
+    /// Gives back the step held, whose bytes are written by now, then holds the next `bytes`.
+    /// Refused (`storage_full`), holding nothing, when the volume's free space doesn't cover
+    /// [`MIN_FREE_SPACE`], the room the other uploads hold and `bytes`, so uploads running at
+    /// once can't take it under the margin together.
+    pub(crate) fn step(&mut self, bytes: u64) -> Result<(), ApiError> {
+        // Given back first: the volume's free space counts the written step now, and counting it
+        // here too would count it twice.
+        self.give_back();
+        // Added first, then compared: of uploads reserving at once, each counts every one that
+        // added before it, so together they can't go past the margin.
+        let others = self
+            .media
+            .inner
+            .uploads_in_flight
+            .fetch_add(bytes, Ordering::SeqCst);
+        self.bytes = bytes;
+        let fits = self.media.fits(others, bytes);
+        if fits.is_err() {
+            self.give_back();
+        }
+        fits
+    }
+
+    fn give_back(&mut self) {
         self.media
             .inner
             .uploads_in_flight
             .fetch_sub(self.bytes, Ordering::SeqCst);
+        self.bytes = 0;
+    }
+}
+
+impl Drop for UploadReservation {
+    fn drop(&mut self) {
+        self.give_back();
     }
 }
 

@@ -18,7 +18,7 @@ use super::multipart::{self, FRAMING_LIMIT, FileUpload, Refusal};
 use super::pipeline::{self, ProcessedImage, Sniffed, VariantName};
 use super::processing;
 use super::store::storage_key;
-use super::{Attachment, Media, MediaRow};
+use super::{Attachment, Media, MediaRow, UPLOAD_STEP, UploadReservation};
 use crate::AppState;
 use crate::auth::rate_limit::{self, Limit};
 use crate::auth::session::AuthSession;
@@ -71,7 +71,7 @@ pub struct UploadRequest {
         (status = 415, description = "Not `multipart/form-data`.", body = Problem, content_type = "application/problem+json"),
         (status = 422, description = "`validation_failed` on `file`: not one part named `file` with a file name, more than 64 KiB of form data around the file (the preamble, the part's headers, the boundaries and the epilogue together), an empty file, or an image that's too large, can't be read, takes over 15 seconds to process, or whose file is over 128 MiB.", body = Problem, content_type = "application/problem+json"),
         (status = 429, description = "`rate_limited`.", body = Problem, content_type = "application/problem+json"),
-        (status = 507, description = "`storage_full`: the server would have less than 2 GiB free, counting the uploads in progress.", body = Problem, content_type = "application/problem+json"),
+        (status = 507, description = "`storage_full`: the server would have less than 2 GiB free, counting the uploads in progress. Checked before the body is read, and again as the file arrives.", body = Problem, content_type = "application/problem+json"),
     ),
 )]
 pub(crate) async fn create(
@@ -89,10 +89,11 @@ pub(crate) async fn create(
         return Err(ApiError::UploadTooLarge);
     }
     let boundary = boundary(request.headers())?;
-    // Room for the whole body (the largest one allowed when its length isn't declared), held
-    // until the upload is stored or given up.
-    let reservation = media.reserve_upload(length.unwrap_or(max + MULTIPART_OVERHEAD))?;
-    let received = receive(&media, request, boundary, max).await?;
+    // A volume too full for the first step refuses the upload before its body is read. Room is
+    // held only as the file arrives, until the upload is stored or given up.
+    media.check_room(next_step(0, length, max))?;
+    let mut reservation = media.upload_reservation();
+    let received = receive(&media, request, boundary, (length, max), &mut reservation).await?;
     let attachment = store(&auth, &media, received).await?;
     // Stored: the volume's free space counts it now.
     drop(reservation);
@@ -139,35 +140,36 @@ struct Received {
     name: String,
 }
 
-/// Streams the one `file` part of the body to a spooled file, refusing anything else.
+/// Streams the one `file` part of the body to a spooled file, refusing anything else. The body
+/// declared `length` bytes, if it said, and the file may have up to `max`; `reservation` holds
+/// room for the file as it arrives.
 async fn receive(
     media: &Media,
     request: Request,
     boundary: String,
-    max: u64,
+    (length, max): (Option<u64>, u64),
+    reservation: &mut UploadReservation,
 ) -> Result<Received, ApiError> {
     let body = request.into_body().into_data_stream();
     let mut upload = FileUpload::new(body, &boundary, IDLE_TIMEOUT);
     let name = upload.open().await.map_err(upload_error)?;
     let file = media.store().spool().map_err(anyhow::Error::new)?;
-    let mut out = BufWriter::with_capacity(
-        SPOOL_BUFFER,
-        tokio::fs::File::from_std(file.as_file().try_clone().map_err(anyhow::Error::new)?),
-    );
-    let mut size = 0_u64;
+    let out = tokio::fs::File::from_std(file.as_file().try_clone().map_err(anyhow::Error::new)?);
+    let mut spool = Spool {
+        out: BufWriter::with_capacity(SPOOL_BUFFER, out),
+        reservation,
+        length,
+        max,
+        size: 0,
+        room: 0,
+    };
     let mut head = Vec::with_capacity(SNIFF_BYTES);
     while let Some(chunk) = upload.chunk().await.map_err(upload_error)? {
-        size += chunk.len() as u64;
-        if size > max {
-            return Err(ApiError::UploadTooLarge);
-        }
         let wanted = SNIFF_BYTES.saturating_sub(head.len()).min(chunk.len());
         head.extend_from_slice(&chunk[..wanted]);
-        out.write_all(&chunk).await.map_err(anyhow::Error::new)?;
+        spool.write(&chunk).await?;
     }
-    // Everything buffered is in the file before anything reads it.
-    out.flush().await.map_err(anyhow::Error::new)?;
-    drop(out);
+    let size = spool.finish().await?;
     upload.close().await.map_err(upload_error)?;
     if size == 0 {
         return Err(invalid_file("This file is empty."));
@@ -178,6 +180,74 @@ async fn receive(
         head,
         name,
     })
+}
+
+/// An upload's file as it's spooled: through a buffer, up to the limit, with room on the media
+/// volume reserved a step ahead of what's written (see [`UPLOAD_STEP`]).
+struct Spool<'a> {
+    out: BufWriter<tokio::fs::File>,
+    reservation: &'a mut UploadReservation,
+    /// The body's declared length.
+    length: Option<u64>,
+    max: u64,
+    /// Bytes written so far.
+    size: u64,
+    /// Bytes of the step held that aren't written yet.
+    room: u64,
+}
+
+impl Spool<'_> {
+    /// Adds `bytes` to the file, each into a step held for it: `upload_too_large` past the limit,
+    /// `storage_full` when the next step doesn't fit.
+    async fn write(&mut self, mut bytes: &[u8]) -> Result<(), ApiError> {
+        if self.size.saturating_add(bytes.len() as u64) > self.max {
+            return Err(ApiError::UploadTooLarge);
+        }
+        while !bytes.is_empty() {
+            if self.room == 0 {
+                self.next_step().await?;
+            }
+            let now = bytes
+                .len()
+                .min(usize::try_from(self.room).unwrap_or(usize::MAX));
+            let (now, rest) = bytes.split_at(now);
+            self.out.write_all(now).await.map_err(anyhow::Error::new)?;
+            self.size += now.len() as u64;
+            self.room -= now.len() as u64;
+            bytes = rest;
+        }
+        Ok(())
+    }
+
+    /// Writes out what's buffered, so the volume's free space counts the step held, then gives
+    /// that step back and holds the next.
+    async fn next_step(&mut self) -> Result<(), ApiError> {
+        self.out.flush().await.map_err(anyhow::Error::new)?;
+        // Never empty: `write` keeps the file under the limit, so there's room to grow.
+        let step = next_step(self.size, self.length, self.max);
+        debug_assert_ne!(step, 0, "a step has room for the next byte");
+        self.reservation.step(step)?;
+        self.room = step;
+        Ok(())
+    }
+
+    /// Writes out what's buffered, so the whole file is in it before anything reads it, and
+    /// returns its size.
+    async fn finish(mut self) -> Result<u64, ApiError> {
+        self.out.flush().await.map_err(anyhow::Error::new)?;
+        Ok(self.size)
+    }
+}
+
+/// The room an upload holds next, once `spooled` bytes of its file are written: [`UPLOAD_STEP`],
+/// or less when less is left. The file is part of a body of the declared `length`, so it ends
+/// before that; a body longer than it said is still held to `max`.
+fn next_step(spooled: u64, length: Option<u64>, max: u64) -> u64 {
+    let end = match length {
+        Some(length) if length > spooled => length.min(max),
+        _ => max,
+    };
+    UPLOAD_STEP.min(end.saturating_sub(spooled))
 }
 
 /// What a body that isn't one readable `file` part answers.
@@ -338,4 +408,27 @@ pub(crate) async fn delete(
         tracing::warn!(%error, "can't remove a deleted upload's files");
     }
     Ok(StatusCode::NO_CONTENT)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    const MIB: u64 = 1024 * 1024;
+
+    #[test]
+    fn a_step_is_8_mib_or_what_is_left_of_the_file() {
+        let max = 100 * MIB;
+        // Without a declared length, up to the limit.
+        assert_eq!(next_step(0, None, max), UPLOAD_STEP);
+        assert_eq!(next_step(96 * MIB, None, max), 4 * MIB);
+        // What the declared length leaves.
+        assert_eq!(next_step(0, Some(MIB), max), MIB);
+        assert_eq!(next_step(8 * MIB, Some(10 * MIB), max), 2 * MIB);
+        // Framing can take a declared length past the limit; the file still stops at it.
+        assert_eq!(next_step(0, Some(MIB + 300), MIB), MIB);
+        // A body longer than it said is held to the limit.
+        assert_eq!(next_step(2 * MIB, Some(MIB), max), UPLOAD_STEP);
+        assert_eq!(next_step(99 * MIB, Some(MIB), max), MIB);
+    }
 }
