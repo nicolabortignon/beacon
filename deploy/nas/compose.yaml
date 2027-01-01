@@ -68,14 +68,20 @@ services:
         condition: service_healthy
     environment:
       BEACON_DATABASE_URL: postgres://beacon:${POSTGRES_PASSWORD:?missing in .env}@postgres:5432/beacon
+      # Uploaded photos and files (Beacon 0.0.4 and later), in the media volume mounted below.
+      BEACON_MEDIA_DIR: /var/lib/beacon/media
       BEACON_LOG: ${BEACON_LOG:-info}
       BEACON_PUBLIC_URL: ${BEACON_PUBLIC_URL:-}
       BEACON_TRUSTED_PROXIES: ${BEACON_TRUSTED_PROXIES:-}
     ports:
       - "${BEACON_HOST_PORT:?missing in .env}:8080"
+    volumes:
+      - media:/var/lib/beacon/media
     read_only: true
     tmpfs:
       - /tmp
+    # No memory limit. If one is ever set, leave room for image processing: up to 512 MiB on top
+    # of what the server uses otherwise.
     cap_drop:
       - ALL
     security_opt:
@@ -134,3 +140,9 @@ volumes:
   pgdata:
     external: true
     name: beacon-staging_db
+  # Uploaded photos and files (Beacon 0.0.4 and later), mounted at /var/lib/beacon/media in the
+  # beacon service. External and made with `docker volume create`, like the database's, so no
+  # `down -v` deletes it. It isn't in the database dumps: see docs/ops/nas.md (Restoring a backup).
+  media:
+    external: true
+    name: beacon-staging_media

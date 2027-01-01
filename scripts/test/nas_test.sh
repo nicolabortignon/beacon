@@ -233,9 +233,9 @@ assert_eq "sha256:$R2" "$(tag_id 0.0.2-2222222)" "...whose tag is back"
 
 section "the database volume"
 # `compose down -v` deletes a project's volumes, but never an external one.
-volumes_block="$(sed -n '/^volumes:/,$p' "$ROOT/deploy/nas/compose.yaml")"
-assert_ok "compose.yaml declares pgdata external" grep -q '^    external: true$' <<< "$volumes_block"
-assert_ok "...under its fixed name beacon-staging_db" grep -q '^    name: beacon-staging_db$' <<< "$volumes_block"
+compose_volume() { sed -n '/^volumes:/,$p' "$ROOT/deploy/nas/compose.yaml" | sed -n "/^  $1:/,/^  [^ ]/p"; }
+assert_ok "compose.yaml declares pgdata external" grep -q '^    external: true$' <<< "$(compose_volume pgdata)"
+assert_ok "...under its fixed name beacon-staging_db" grep -q '^    name: beacon-staging_db$' <<< "$(compose_volume pgdata)"
 new_stack
 image 0.0.1-1111111 "$R1"
 if ctl deploy beacon-staging:0.0.1-1111111; then pass; else fail "the first deploy on a fresh NAS succeeds"; show_output; fi
@@ -244,8 +244,31 @@ new_stack
 image 0.0.1-1111111 "$R1"
 mkdir -p "$FAKE/volumes" && : > "$FAKE/volumes/beacon-staging_db"
 if ctl deploy beacon-staging:0.0.1-1111111; then pass; else fail "a deploy uses the volume that's already there"; show_output; fi
-assert_fails "...without creating it again" grep -q "volume create" "$FAKE/calls"
+assert_fails "...without creating it again" grep -qx "volume create beacon-staging_db" "$FAKE/calls"
 assert_eq 0 "$(rc backup)" "backup works with the volume"
+
+section "the media volume"
+# Uploaded photos and files, in a volume of their own, made like the database's.
+assert_ok "compose.yaml declares the media volume external" grep -q '^    external: true$' <<< "$(compose_volume media)"
+assert_ok "...under its fixed name beacon-staging_media" grep -q '^    name: beacon-staging_media$' <<< "$(compose_volume media)"
+nas_beacon="$(sed -n '/^  beacon:/,/^  [a-z]/p' "$ROOT/deploy/nas/compose.yaml")"
+assert_ok "...mounted at /var/lib/beacon/media in the beacon service" grep -qx '      - media:/var/lib/beacon/media' <<< "$nas_beacon"
+assert_ok "...which BEACON_MEDIA_DIR names" grep -qx '      BEACON_MEDIA_DIR: /var/lib/beacon/media' <<< "$nas_beacon"
+new_stack
+image 0.0.1-1111111 "$R1"
+image 0.0.2-2222222 "$R2"
+if ctl deploy beacon-staging:0.0.1-1111111; then pass; else fail "the first deploy on a fresh NAS succeeds"; show_output; fi
+assert_ok "...after creating the media volume" grep -qx "volume create beacon-staging_media" "$FAKE/calls"
+assert_ok "...and says so" grep -q "Creating the media volume beacon-staging_media" "$OUT"
+: > "$FAKE/calls"
+if ctl deploy beacon-staging:0.0.2-2222222; then pass; else fail "the next deploy uses it"; show_output; fi
+assert_fails "...without creating it again" grep -qx "volume create beacon-staging_media" "$FAKE/calls"
+rm -f "$FAKE/volumes/beacon-staging_media"
+assert_fails "Beacon doesn't start without it" ctl compose up -d beacon
+assert_ok "...as Compose says" grep -q 'external volume "beacon-staging_media" not found' "$OUT"
+if ctl rollback; then pass; else fail "a deploy creates it again when it's missing"; show_output; fi
+assert_ok "...warning that what it held is gone" grep -q "the media volume beacon-staging_media was missing" "$OUT"
+assert_eq "sha256:$R1" "$(running)" "...and the version runs"
 
 section "NEEDS_ATTENTION: a failed restore stops deploys until a person resolves it"
 new_stack
@@ -511,6 +534,31 @@ for f in deploy/compose.yaml deploy/nas/compose.yaml; do
   done
 done
 assert_ok "deploy/.env.example documents BEACON_TRUSTED_PROXIES" grep -qx 'BEACON_TRUSTED_PROXIES=' "$ROOT/deploy/.env.example"
+selfhost_beacon="$(sed -n '/^  beacon:/,/^[a-z]/p' "$ROOT/deploy/compose.yaml")"
+assert_ok "deploy/compose.yaml sets BEACON_MEDIA_DIR" grep -qx '      BEACON_MEDIA_DIR: /var/lib/beacon/media' <<< "$selfhost_beacon"
+assert_ok "...and mounts the media volume there" grep -qx '      - media:/var/lib/beacon/media' <<< "$selfhost_beacon"
+assert_ok "...a named volume" grep -qx '  media:' <<< "$(sed -n '/^volumes:/,$p' "$ROOT/deploy/compose.yaml")"
+runtime_stage="$(sed -n '/^FROM gcr.io\/distroless/,$p' "$ROOT/deploy/Dockerfile")"
+assert_ok "the image has /var/lib/beacon/media, owned by the nonroot user, so a new volume takes that owner" \
+  grep -Eqx 'COPY --from=[a-z-]+ --chown=65532:65532 [^ ]+ /var/lib/beacon/media' <<< "$runtime_stage"
+assert_fails "...but doesn't set BEACON_MEDIA_DIR: without the volume, the server must refuse to start" \
+  grep -q 'BEACON_MEDIA_DIR=' "$ROOT/deploy/Dockerfile"
+assert_fails "...or declare a VOLUME, which would keep uploads in an anonymous volume" grep -q '^VOLUME' "$ROOT/deploy/Dockerfile"
+# Image processing takes up to 512 MiB on top of what the server uses otherwise: a memory limit on
+# beacon, if one is ever set, must leave that room (1 GiB in all, at least).
+memory_limit_mib() {  # <compose file>: beacon's memory limit in MiB, or nothing
+  sed -n '/^  beacon:/,/^  [a-z]/p' "$1" | awk '
+    /^ *(mem_limit|memory):/ {
+      v = $2; gsub(/"/, "", v); v = tolower(v); sub(/b$/, "", v)
+      n = v + 0; u = substr(v, length(v))
+      if (u == "g") n *= 1024; else if (u == "k") n /= 1024; else if (u != "m") n /= 1048576
+      printf "%d\n", n; exit
+    }'
+}
+for f in deploy/compose.yaml deploy/nas/compose.yaml; do
+  limit="$(memory_limit_mib "$ROOT/$f")"
+  assert_ok "$f gives beacon no memory limit, or one that leaves room for image processing" test "${limit:-1024}" -ge 1024
+done
 
 # ---------------------------------------------------------------- deploy-nas.sh
 
@@ -546,10 +594,12 @@ if [ "$(uname -s)" = Darwin ]; then
   assert_eq "$(cat "$FAKE/tags/beacon-staging=$pushed")" "$(running)" "...and runs"
   assert_ok "the output says it's live" grep -q "Live: Beacon" "$OUT"
   assert_ok "it created the database volume itself" grep -q "Created the database volume beacon-staging_db" "$OUT"
+  assert_ok "...and the media volume" grep -q "Created the media volume beacon-staging_media" "$OUT"
   password="$(env_of POSTGRES_PASSWORD)"
   if push; then pass; else fail "a second push deploy succeeds"; show_output; fi
   assert_eq "$password" "$(env_of POSTGRES_PASSWORD)" "...and keeps the existing .env"
-  assert_ok "...and the volume" grep -q "Database volume beacon-staging_db is there" "$OUT"
+  assert_ok "...and the volumes" grep -q "The database volume beacon-staging_db is there" "$OUT"
+  assert_ok "...both of them" grep -q "The media volume beacon-staging_media is there" "$OUT"
   assert_eq 2 "$(ls -1 "$STACK/logs" | grep -c '^deploy-.*\.log$')" "each push deploy leaves its log on the NAS"
   assert_eq "drwx------" "$(ls -ld "$STACK/logs" | cut -c1-10)" "the logs folder is private"
   assert_eq "" "$(ls -l "$STACK/logs" | sed 1d | cut -c1-10 | grep -v -- '-rw-------')" "...and so are the logs in it"
@@ -891,11 +941,13 @@ image 0.0.1-1111111 "$R1"
 ctl deploy beacon-staging:0.0.1-1111111 || { fail "set-up deploy"; show_output; }
 assert_eq 0 "$(rc compose down -v)" "beaconctl compose down -v works"
 assert_ok "...and leaves the database volume" test -e "$FAKE/volumes/beacon-staging_db"
+assert_ok "...and the media volume" test -e "$FAKE/volumes/beacon-staging_media"
 # Compose finds a project's volumes by their labels, so a project-wide `down -v` deletes the ones
 # it made even without the compose file. The old beacon-staging_pgdata is one of those.
 echo "com.docker.compose.project=beacon-staging com.docker.compose.volume=pgdata" > "$FAKE/volumes/beacon-staging_pgdata"
 (cd "$TMP" && "$FAKEBIN/docker" compose -p beacon-staging down -v) > /dev/null 2>&1
 assert_ok "beacon-staging_db, made without labels, survives a project-wide down -v" test -e "$FAKE/volumes/beacon-staging_db"
+assert_ok "...and so does beacon-staging_media" test -e "$FAKE/volumes/beacon-staging_media"
 assert_fails "...which deletes a volume Compose made, like the old beacon-staging_pgdata" test -e "$FAKE/volumes/beacon-staging_pgdata"
 if ctl deploy beacon-staging:0.0.1-1111111; then pass; else fail "a deploy afterwards starts the stack again"; show_output; fi
 assert_eq "data+$R1" "$(db)" "...on the data that was there"

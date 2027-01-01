@@ -62,6 +62,9 @@
 # Database volume: PostgreSQL's data lives in the volume compose.yaml names. If PostgreSQL has
 # another one mounted, a deploy refuses (NEEDS_ATTENTION, exit 3) rather than switch it, because
 # it would start empty on the new volume: switching is opt-in, with BEACON_SWITCH_DB_VOLUME in .env.
+#
+# Media: uploaded photos and files live in the volume beacon-staging_media, which the dumps don't
+# include. A restore leaves it as it is: media files never change, and they're named by their ID.
 set -euo pipefail
 umask 077
 
@@ -83,6 +86,7 @@ IMAGE_REPO="beacon-staging"
 PGDATA_VOLUME="beacon-staging_db"
 PGDATA_TARGET="/var/lib/postgresql"  # where compose.yaml mounts it in the postgres container
 DB_VOLUME_FILE="$STACK_DIR/db-volume"
+MEDIA_VOLUME="beacon-staging_media"  # uploaded photos and files, mounted in the beacon container
 read -r -a DOCKER_CMD <<< "${DOCKER:-docker}"
 
 # ---------------------------------------------------------------- output
@@ -280,18 +284,27 @@ record() {  # <kind> <from> <to> <result>
     log "Warning: couldn't write to $DEPLOY_LOG"
 }
 
-# compose.yaml declares the database volume external, so `compose down -v` can't delete it, and
-# it's made here with `docker volume create`, without Compose's labels, so even a project-wide
-# `docker compose -p beacon-staging down -v` (no compose file needed) leaves it alone. Compose
-# doesn't create external volumes: this does, on the first deploy.
-ensure_volume() {
-  docker_ volume inspect "$PGDATA_VOLUME" > /dev/null 2>&1 && return 0
-  if [ "$(cat "$DB_VOLUME_FILE" 2> /dev/null)" = "$PGDATA_VOLUME" ]; then
-    log "Warning: the database volume $PGDATA_VOLUME was missing, though Beacon's data lived there: creating an empty one"
-  else
-    log "Creating the database volume $PGDATA_VOLUME"
+# compose.yaml declares the database and media volumes external, so `compose down -v` can't delete
+# them, and they're made here with `docker volume create`, without Compose's labels, so even a
+# project-wide `docker compose -p beacon-staging down -v` (no compose file needed) leaves them
+# alone. Compose doesn't create external volumes: this does, on the first deploy (and so does
+# scripts/deploy-nas.sh, before it).
+ensure_volumes() {
+  if ! docker_ volume inspect "$PGDATA_VOLUME" > /dev/null 2>&1; then
+    if [ "$(cat "$DB_VOLUME_FILE" 2> /dev/null)" = "$PGDATA_VOLUME" ]; then
+      log "Warning: the database volume $PGDATA_VOLUME was missing, though Beacon's data lived there: creating an empty one"
+    else
+      log "Creating the database volume $PGDATA_VOLUME"
+    fi
+    docker_ volume create "$PGDATA_VOLUME" > /dev/null || return 1
   fi
-  docker_ volume create "$PGDATA_VOLUME" > /dev/null
+  docker_ volume inspect "$MEDIA_VOLUME" > /dev/null 2>&1 && return 0
+  if [ -n "$(env_get BEACON_IMAGE_TAG)" ]; then
+    log "Warning: the media volume $MEDIA_VOLUME was missing: creating an empty one (photos and files stored before, if any, are gone)"
+  else
+    log "Creating the media volume $MEDIA_VOLUME"
+  fi
+  docker_ volume create "$MEDIA_VOLUME" > /dev/null
 }
 
 # postgres_volume: the volume the postgres container has mounted for its data ("" if there's no
@@ -437,7 +450,7 @@ PG_STOPPED_BEACON=0
 PG_ERROR=""
 start_postgres() {
   local mounted
-  ensure_volume || return 1
+  ensure_volumes || return 1
   if ! mounted="$(postgres_volume)"; then
     err "Docker couldn't say which volume PostgreSQL has mounted, so it wasn't touched"
     return 1

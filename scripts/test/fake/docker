@@ -14,7 +14,8 @@
 #                       external volume doesn't change the configuration hash, so no recreate.
 #   db                  the database's content, one line; each version that starts adds "+<rev>".
 #                       Empty means no tables; "<missing>" means the database doesn't exist.
-#   volumes/<name>      Docker volumes; each holds its labels (Compose labels the ones it makes)
+#   volumes/<name>      Docker volumes; each holds its labels (Compose labels the ones it makes).
+#                       `up postgres` needs the pgdata volume, `up beacon` the media volume.
 #   builder             the updater's BuildKit container: "<memory bytes> <cpu shares>"
 #   behaviour-<rev>     how that version runs: ok (default), never-ready, down
 #   fail-<operation>    makes that operation fail (see fail_if calls below); fail-query makes
@@ -92,13 +93,19 @@ project_name() {
   if [ -n "$PROJECT_NAME" ]; then printf '%s' "$PROJECT_NAME"; return; fi
   sed -n 's/^name: *//p' "$FILE" 2> /dev/null | head -n 1
 }
-# The database volume's Docker name (the one under the top-level volumes:), and whether it's external.
-db_volume() {
-  local named
-  named="$(sed -n '/^volumes:/,$p' "$FILE" 2> /dev/null | sed -n 's/^    name: *//p' | head -n 1)"
-  printf '%s' "${named:-$(project_name)_pgdata}"
+# volume_field <key> <field>: a field (name, external) of the top-level volume <key> (pgdata, media).
+volume_field() {
+  sed -n '/^volumes:/,$p' "$FILE" 2> /dev/null | awk -v key="  $1:" -v field="    $2:" '
+    $0 == key { on = 1; next }
+    /^  [^ ]/ { on = 0 }
+    on && index($0, field) == 1 { sub(/^[^:]*: */, ""); print; exit }'
 }
-db_volume_external() { sed -n '/^volumes:/,$p' "$FILE" 2> /dev/null | grep -q '^    external: true'; }
+volume_declared() { sed -n '/^volumes:/,$p' "$FILE" 2> /dev/null | grep -qx "  $1:"; }
+volume_name() { local named; named="$(volume_field "$1" name)"; printf '%s' "${named:-$(project_name)_$1}"; }
+volume_external() { [ "$(volume_field "$1" external)" = true ]; }
+# The database volume's Docker name, and whether it's external.
+db_volume() { volume_name pgdata; }
+db_volume_external() { volume_external pgdata; }
 
 compose_up() {
   local service="" recreate=""
@@ -147,7 +154,17 @@ compose_up() {
       ;;
     beacon)
       fail_if up-beacon
-      local tag id rev db
+      local tag id rev db media
+      # The media volume it mounts: Compose creates a project volume itself, but an external one
+      # must already exist.
+      if volume_declared media; then
+        media="$(volume_name media)"
+        if volume_external media; then
+          if [ ! -e "$F/volumes/$media" ]; then echo "external volume \"$media\" not found" >&2; exit 1; fi
+        elif [ ! -e "$F/volumes/$media" ]; then
+          echo "com.docker.compose.project=$(project_name) com.docker.compose.volume=media" > "$F/volumes/$media"
+        fi
+      fi
       tag="$(env_value BEACON_IMAGE_TAG)"
       id="$(image_id "beacon-staging:${tag:-none}")"
       if [ -z "$id" ]; then
