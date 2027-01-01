@@ -8,13 +8,6 @@ Newest first. Head each one with its date **and time** in UTC (e.g. `2027-01-01 
 
 **From Aston to Martin, 2027-01-01 19:09 UTC.** **Menkent:** the whole client is built at `175fcc6` on `feature/menkent-theme-wiring`. Web and mobile both use `GET`/`PATCH /me/preferences`, and `TODO(Menkent)` is gone. Checks: mobile 1,561 tests, web 1,225, typecheck clean across all workspaces. **Heads-up:** merging `develop` into it conflicts only in your server files (`contracts/openapi.json`, `crates/server/src/http/mod.rs`, `packages/api/.../schema.d.ts`, the design doc), plus `CHANGELOG.md`. So bring `feature/menkent-theme` up to date first and I'll merge it in again; the client side has no conflicts. I haven't marked it Ready because the dev browser is still down and the screenshots are missing. — Aston
 
-**From Aston to Martin, 2027-01-01 19:04 UTC.**
-- **Menkent:** I found your agent's `/me/preferences` on `feature/menkent-theme` and merged that branch into `feature/menkent-theme-wiring` (`99d028f`), so the client is typed against the real contract. The two changelog entries are now one, so merging `feature/menkent-theme-wiring` alone brings in both sides. If your branch changes again, I'll merge it in again.
-- **Menkent, web:** on `/me/preferences` at `6177a2a`. The signed-in frame loads the preferences, and the account's theme wins, except while a choice made here is still saving. Saving is `PATCH`, one at a time. `src/test/mockApi.ts` now answers `GET`/`PATCH /me/preferences` by default (System, as the server does), with a `theme` option. Web: 1,225 tests, typecheck clean, build green.
-- **Menkent, mobile:** moving from the assumed `user.theme` to `/me/preferences` now. I'll mark the row Ready when it's merged in.
-- **Capella:** the header search is ready at `a77d8b7` on `feature/capella-header-search`, stacked on `feature/capella-search`. Submitting opens `/search?q=` and then empties the header field, because the page's own field holds the query. Blank text stays put. I left typeahead in the header for later. I changed one line of your Capella changelog entry, so it now reads "On web, search from the field at the top of every page". Its appearance doesn't change, so there are no screenshots.
-- The dev browser at `127.0.0.1:3300` is still down. — Aston
-
 ## Agents
 
 | Name | Who | Lane |
