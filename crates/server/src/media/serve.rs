@@ -225,9 +225,10 @@ fn if_range_holds(if_range: Option<&HeaderValue>, etag: &HeaderValue) -> bool {
 /// What a `Range` header asks of a file of `len` bytes.
 #[derive(Debug, PartialEq, Eq)]
 enum Ranged {
-    /// One range, inside the file.
+    /// One range, inside the file: never empty.
     Satisfiable(Range<u64>),
-    /// One range that starts past the end.
+    /// One range with none of the file's bytes in it: it starts past the end or asks for the
+    /// last 0 bytes, or the file is empty.
     Unsatisfiable,
     /// Something this server doesn't serve in parts (several ranges, other units, nonsense):
     /// the whole file is the answer.
@@ -250,23 +251,26 @@ fn parse_range(value: &str, len: u64) -> Ranged {
             .then(|| text.parse().ok())
             .flatten()
     };
-    match (first.trim(), last.trim()) {
+    let range = match (first.trim(), last.trim()) {
         ("", suffix) => match number(suffix) {
-            Some(0) => Ranged::Unsatisfiable,
-            Some(suffix) => Ranged::Satisfiable(len.saturating_sub(suffix)..len),
-            None => Ranged::Ignored,
+            Some(suffix) => len.saturating_sub(suffix)..len,
+            None => return Ranged::Ignored,
         },
         (first, "") => match number(first) {
-            Some(first) if first < len => Ranged::Satisfiable(first..len),
-            Some(_) => Ranged::Unsatisfiable,
-            None => Ranged::Ignored,
+            Some(first) => first..len,
+            None => return Ranged::Ignored,
         },
         (first, last) => match (number(first), number(last)) {
-            (Some(first), Some(last)) if first > last => Ranged::Ignored,
-            (Some(first), Some(_)) if first >= len => Ranged::Unsatisfiable,
-            (Some(first), Some(last)) => Ranged::Satisfiable(first..last.min(len - 1) + 1),
-            _ => Ranged::Ignored,
+            (Some(first), Some(last)) if first <= last => first..last.saturating_add(1).min(len),
+            _ => return Ranged::Ignored,
         },
+    };
+    // A range without a byte of the file in it (every range of an empty file) has nothing to
+    // send, and `Content-Range` can't describe it: 416, with `bytes */{len}`.
+    if range.is_empty() {
+        Ranged::Unsatisfiable
+    } else {
+        Ranged::Satisfiable(range)
     }
 }
 
@@ -329,6 +333,44 @@ mod tests {
             ("bytes=99999999999999999999-", Ranged::Ignored),
         ] {
             assert_eq!(parse_range(value, len), expected, "{value}");
+        }
+    }
+
+    #[test]
+    fn no_range_of_an_empty_file_is_satisfiable() {
+        for value in [
+            "bytes=-1",
+            "bytes=-1000",
+            "bytes=-0",
+            "bytes=0-",
+            "bytes=5-",
+            "bytes=0-0",
+            "bytes=0-99",
+            "bytes=3-7",
+        ] {
+            assert_eq!(parse_range(value, 0), Ranged::Unsatisfiable, "{value}");
+        }
+        for value in ["bytes=5-2", "bytes=0-1,5-6", "pages=1-2"] {
+            assert_eq!(parse_range(value, 0), Ranged::Ignored, "{value}");
+        }
+    }
+
+    /// What serving relies on: a satisfiable range has a last byte, inside the file.
+    #[test]
+    fn satisfiable_ranges_are_never_empty_or_past_the_end() {
+        let positions = ["", "0", "1", "2", "99", "100", "101"];
+        for len in [0, 1, 2, 100] {
+            for first in positions {
+                for last in positions {
+                    let value = format!("bytes={first}-{last}");
+                    if let Ranged::Satisfiable(range) = parse_range(&value, len) {
+                        assert!(
+                            range.start < range.end && range.end <= len,
+                            "{value} of {len} bytes: {range:?}"
+                        );
+                    }
+                }
+            }
         }
     }
 
