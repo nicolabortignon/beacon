@@ -7,6 +7,8 @@ Each release opens with a one-line summary: a sentence under its heading, before
 
 ## [Unreleased]
 
+## [0.0.22] - 2027-01-01
+
 Notifications arrive in the mobile app, with a badge on the tab.
 
 ### Added
