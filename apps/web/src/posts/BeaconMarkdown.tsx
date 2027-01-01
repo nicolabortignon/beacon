@@ -22,14 +22,14 @@ const paragraph = style({margin: 0});
 
 const heading = style<{level: 1 | 2 | 3}>({
   margin: 0,
-  color: 'heading',
   font: {
     level: {
       1: 'title-xl',
       2: 'title-lg',
       3: 'title'
     }
-  }
+  },
+  color: 'heading'
 });
 
 const quote = style({

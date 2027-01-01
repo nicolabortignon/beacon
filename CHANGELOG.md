@@ -7,6 +7,13 @@ Each release opens with a one-line summary: a sentence under its heading, before
 
 ## [Unreleased]
 
+The "Skip to content" link can be read again, and initials show in each person's own colour.
+
+### Fixed
+- The "Skip to content" link, which appears when you press Tab at the top of any page, showed as an empty dark pill: its text was the same colour as its background, in light and dark. It now reads in light text on the dark pill (and dark on light in dark mode).
+- Initials now show in the person's own colour, a dark shade of the circle's hue, as designed, instead of always in grey.
+- The "+3" over the last image of a post with more images is white on the dimmed image, as intended.
+
 ## [0.0.30] - 2027-01-01
 
 Easier to see and to use in the mobile app: a focus ring for keyboard users, switches that stand out when off, Spectrum 2 text fields, and everyone's own colour in notifications.
