@@ -11,6 +11,8 @@
 #   rollback                deploy the previous image again (the database stays as it is)
 #   backup                  dump the database into backups/
 #   restore <file> --yes    replace the database with a dump, then restart the running version
+#   start                   start the version .env names again, after a failure left Beacon stopped
+#                           (PostgreSQL as it is, never recreated; refuses an empty database)
 #   setup-token             print the one-time token for the first-run /setup page
 #   status                  running version, containers, last deploy, backups, updater
 #   resolve                 clear NEEDS_ATTENTION once a person has fixed what it describes
@@ -518,7 +520,7 @@ switch_failed() {
     fi
     PG_ERROR="$PG_ERROR; Beacon didn't start again"
     needs_attention "Switching PostgreSQL from the volume $from to $PGDATA_VOLUME failed ($why), and Beacon, stopped for it, didn't start again. PostgreSQL still runs on $from, with the data." \
-      "See beaconctl logs beacon, then start it: beaconctl compose up -d beacon" \
+      "See beaconctl logs beacon, then start it: beaconctl start" \
       "Then: beaconctl resolve"
     return 2
   fi
@@ -763,7 +765,7 @@ bring_back() {
   fi
   record "$D_KIND" "$D_FROM" "$D_TO" "failed ($why; $D_FROM didn't start again)"
   needs_attention "Deploy of $IMAGE_REPO:$D_TO failed ($why) and $IMAGE_REPO:$D_FROM didn't start again. The database wasn't changed." \
-    "See beaconctl logs beacon, then start it: beaconctl compose up -d beacon" \
+    "See beaconctl logs beacon, then start it: beaconctl start" \
     "Then: beaconctl resolve"
   return 2
 }
@@ -1052,7 +1054,7 @@ cmd_restore() {
     err "The restore failed and Beacon is stopped."
     if [ "$rrc" = 3 ] && [ ! -e "$RESTORING_FILE" ]; then
       needs_attention "Restore of $(basename "$file") failed before the database was touched: it's unchanged, but Beacon is stopped." \
-        "Fix the cause (see the errors above and beaconctl logs postgres), then restore again, or start Beacon as it was: beaconctl compose up -d beacon" \
+        "Fix the cause (see the errors above and beaconctl logs postgres), then restore again, or start Beacon as it was: beaconctl start" \
         "Then: beaconctl resolve"
     elif [ -n "$safety" ]; then
       needs_attention "Restore of $(basename "$file") failed, so Beacon is stopped (the database may be empty)." \
@@ -1089,6 +1091,44 @@ cmd_restore() {
     "If the dump comes from another version: beaconctl resolve, then deploy that version (its tag is in the file name)." \
     "Or put the database back as it was before the restore: beaconctl restore ${safety#"$STACK_DIR"/} --yes"
   return 2
+}
+
+# start: start the version .env names, as after a failure that left Beacon stopped. PostgreSQL is
+# started as it is and never recreated: a bare `compose up -d beacon` brings it up too, and Compose
+# 2.32 and later recreate it on the volume compose.yaml names, which may be an empty one (a switch
+# that didn't happen), where Beacon would start afresh and the empty-database guard would then
+# let deploys through. For the same reason it refuses while RESTORING exists, and when the database
+# is empty though a version was deployed.
+cmd_start() {
+  [ $# -eq 0 ] || usage_error "start takes no arguments"
+  require_stack
+  acquire_lock
+  if [ -e "$RESTORING_FILE" ]; then
+    err "Not starting Beacon: a restore didn't finish (RESTORING), so the database may be empty or incomplete. It says:"
+    sed 's/^/  /' "$RESTORING_FILE" >&2
+    err "Load that dump again: a restore that finishes starts Beacon itself."
+    exit 3
+  fi
+  local tag tables
+  tag="$(env_get BEACON_IMAGE_TAG)"
+  [ -n "$tag" ] || die "No version is deployed (BEACON_IMAGE_TAG in .env is empty): deploy one with beaconctl deploy <image>"
+  start_postgres --no-recreate || die "PostgreSQL isn't running and healthy, so Beacon wasn't started. See: beaconctl logs postgres"
+  tables="$(db_table_count)" ||
+    die "Couldn't ask PostgreSQL whether Beacon's database has data, so Beacon wasn't started. See: beaconctl logs postgres"
+  if [ "$tables" = 0 ]; then
+    err "Beacon's database is empty, though $IMAGE_REPO:$tag was deployed: not starting it there (it would start afresh)."
+    err "Load a dump (beaconctl status lists them): beaconctl restore backups/<dump> --yes. To start over on purpose, empty BEACON_IMAGE_TAG in .env and deploy."
+    exit 3
+  fi
+  log "Starting $IMAGE_REPO:$tag"
+  if start_tag "$tag"; then
+    record start "$tag" "$tag" "ok"
+    log "$IMAGE_REPO:$tag is running"
+    if [ -e "$ATTENTION_FILE" ]; then log "NEEDS_ATTENTION is still there: once everything works, clear it with beaconctl resolve"; fi
+    return 0
+  fi
+  record start "$tag" "$tag" "failed (not healthy)"
+  die "$IMAGE_REPO:$tag didn't become healthy. See: beaconctl logs beacon"
 }
 
 # The token comes from the running server (beacon-server setup-token, since 0.0.2). Distroless
@@ -1192,6 +1232,7 @@ main() {
     rollback) cmd_rollback "$@" ;;
     backup) cmd_backup "$@" ;;
     restore) cmd_restore "$@" ;;
+    start) cmd_start "$@" ;;
     setup-token) cmd_setup_token "$@" ;;
     status) cmd_status "$@" ;;
     resolve) cmd_resolve "$@" ;;

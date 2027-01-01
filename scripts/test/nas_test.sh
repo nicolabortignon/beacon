@@ -549,6 +549,13 @@ assert_ok "the image has /var/lib/beacon/media, owned by the nonroot user, so a 
 assert_fails "...but doesn't set BEACON_MEDIA_DIR: without the volume, the server must refuse to start" \
   grep -q 'BEACON_MEDIA_DIR=' "$ROOT/deploy/Dockerfile"
 assert_fails "...or declare a VOLUME, which would keep uploads in an anonymous volume" grep -q '^VOLUME' "$ROOT/deploy/Dockerfile"
+# Recovery hints start Beacon without its dependencies: `compose up -d beacon` also brings up
+# postgres, and Compose 2.32 and later would recreate it on the volume compose.yaml names, empty if
+# a switch is pending, where Beacon would then start afresh.
+assert_eq "" "$(grep -n 'beaconctl compose up' "$ROOT/deploy/nas/beaconctl" | grep -v -- '--no-deps')" \
+  "beaconctl's recovery hints never bring up PostgreSQL with Beacon"
+assert_eq "" "$(grep -n 'compose up' "$ROOT/docs/ops/nas.md" | grep -v -- '--no-deps' | grep -v 'updater')" \
+  "...and neither do docs/ops/nas.md's"
 # Image processing takes up to 512 MiB on top of what the server uses otherwise: a memory limit on
 # beacon, if one is ever set, must leave that room (1 GiB in all, at least).
 memory_limit_mib() {  # <compose file>: beacon's memory limit in MiB, or nothing
@@ -948,6 +955,19 @@ assert_eq 2 "$(rc deploy beacon-staging:0.0.2-2222222)" "...but if Beacon doesn'
 rm -f "$FAKE/fail-postgres" "$FAKE/behaviour-$R1"
 assert_ok "...with NEEDS_ATTENTION saying so" grep -q "didn't start again" "$STACK/NEEDS_ATTENTION"
 assert_ok "...and that the data is where it was" grep -q "still runs on beacon-staging_pgdata, with the data" "$STACK/NEEDS_ATTENTION"
+# Following its advice must keep PostgreSQL where the data is, even with Compose 2.32 or later,
+# which recreates a service whose volume differs from compose.yaml's on any `up` that includes it.
+hint="$(sed -n 's/.*then start it: beaconctl \(.*\)$/\1/p' "$STACK/NEEDS_ATTENTION")"
+assert_ok "...saying how to start Beacon" test -n "$hint"
+touch "$FAKE/compose-checks-volumes"
+: > "$FAKE/events"
+# shellcheck disable=SC2086
+ctl $hint
+rm -f "$FAKE/compose-checks-volumes"
+assert_eq "" "$(grep recreated "$FAKE/events")" "...which, followed, doesn't recreate PostgreSQL"
+assert_eq beacon-staging_pgdata "$(cat "$FAKE/postgres")" "...leaving it on the volume with the data"
+assert_eq "sha256:$R1" "$(running)" "...and starts Beacon again"
+assert_eq "data+$R1" "$(db)" "...on its data"
 before_switch
 touch "$FAKE/fail-postgres-after-recreate"  # recreated on the new volume, but not healthy there
 assert_eq 2 "$(rc deploy beacon-staging:0.0.2-2222222)" "a switch that moved PostgreSQL, which then isn't healthy, exits 2"
@@ -972,6 +992,49 @@ assert_eq 1 "$(rc deploy beacon-staging:0.0.2-2222222)" "a deploy whose backup f
 rm -f "$FAKE/fail-pg_dump"
 assert_eq "sha256:$R1" "$(running)" "...and starts the version the switch stopped again"
 assert_ok "...saying so" logged "0.0.2-2222222: failed (backup failed; 0.0.1-1111111 runs again)"
+
+section "beaconctl start"
+# Starts the version .env names, as after a failure that left Beacon stopped, with PostgreSQL as
+# it is.
+new_stack
+image 0.0.1-1111111 "$R1"
+ctl deploy beacon-staging:0.0.1-1111111 || { fail "set-up deploy"; show_output; }
+ctl compose stop beacon
+assert_eq "" "$(running)" "(Beacon is stopped)"
+if ctl start; then pass; else fail "beaconctl start starts the version .env names"; show_output; fi
+assert_eq "sha256:$R1" "$(running)" "...which runs"
+assert_ok "...and deploy.log records it" logged "start 0.0.1-1111111 -> 0.0.1-1111111: ok"
+assert_eq 0 "$(rc start)" "starting it when it runs already is fine"
+# A switch is pending: PostgreSQL has the volume with the data, compose.yaml names another.
+echo "com.docker.compose.project=beacon-staging com.docker.compose.volume=pgdata" > "$FAKE/volumes/beacon-staging_pgdata"
+echo beacon-staging_pgdata > "$FAKE/postgres"
+ctl compose stop beacon
+touch "$FAKE/compose-checks-volumes"
+: > "$FAKE/events"
+if ctl start; then pass; else fail "with a switch pending and Compose 2.32 or later, it starts Beacon"; show_output; fi
+rm -f "$FAKE/compose-checks-volumes"
+assert_eq "" "$(cat "$FAKE/events")" "...without recreating PostgreSQL"
+assert_eq "sha256:$R1" "$(running)" "...on the volume with the data"
+echo beacon-staging_db > "$FAKE/postgres"
+ctl compose stop beacon
+echo "" > "$FAKE/db"  # the data is gone
+assert_eq 3 "$(rc start)" "it refuses to start on an empty database, though a version was deployed"
+assert_eq "" "$(running)" "...starting nothing"
+assert_ok "...saying how to load a dump" grep -q "beaconctl restore" "$OUT"
+assert_ok "...without writing NEEDS_ATTENTION" test ! -e "$STACK/NEEDS_ATTENTION"
+echo "data+$R1" > "$FAKE/db"
+echo "2026-12-31T00:00:00Z A restore of backups/x.sql.gz started and hasn't finished." > "$STACK/RESTORING"
+assert_eq 3 "$(rc start)" "it refuses while a restore hasn't finished"
+assert_ok "...saying why" grep -q "RESTORING" "$OUT"
+assert_eq "" "$(running)" "...starting nothing"
+rm -f "$STACK/RESTORING"
+set_env BEACON_IMAGE_TAG ""
+assert_eq 1 "$(rc start)" "with no version deployed, there's nothing to start"
+set_env BEACON_IMAGE_TAG 0.0.1-1111111
+echo never-ready > "$FAKE/behaviour-$R1"
+assert_eq 1 "$(rc start)" "a version that doesn't become healthy fails"
+rm -f "$FAKE/behaviour-$R1"
+assert_ok "...and deploy.log says so" logged "start 0.0.1-1111111 -> 0.0.1-1111111: failed (not healthy)"
 
 section "the database volume and compose down -v"
 new_stack

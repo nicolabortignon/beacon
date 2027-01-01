@@ -109,13 +109,77 @@ volume_external() { [ "$(volume_field "$1" external)" = true ]; }
 db_volume() { volume_name pgdata; }
 db_volume_external() { volume_external pgdata; }
 
+# up_postgres <recreate policy: force, never or "">: `compose up postgres`, also run for beacon's
+# dependency unless --no-deps is given.
+up_postgres() {
+  local recreate="$1" volume mounted state
+  # Compose creates a project volume itself (with its labels), but an external one must
+  # already exist.
+  volume="$(db_volume)"
+  if db_volume_external; then
+    if [ ! -e "$F/volumes/$volume" ]; then
+      echo "external volume \"$volume\" not found" >&2
+      exit 1
+    fi
+  elif [ ! -e "$F/volumes/$volume" ]; then
+    echo "com.docker.compose.project=$(project_name) com.docker.compose.volume=pgdata" > "$F/volumes/$volume"
+  fi
+  fail_if postgres
+  if [ ! -e "$F/postgres" ]; then
+    echo "$volume" > "$F/postgres"
+  else
+    mounted="$(cat "$F/postgres")"
+    if [ "$mounted" != "$volume" ] && { [ "$recreate" = force ] ||
+      { [ "$recreate" != never ] && [ -e "$F/compose-checks-volumes" ]; }; }; then
+      # Recreated on the other volume, whose data it then has.
+      mkdir -p "$F/volume-data"
+      cat "$F/db" > "$F/volume-data/$mounted"
+      if [ -f "$F/volume-data/$volume" ]; then cat "$F/volume-data/$volume" > "$F/db"; else echo "" > "$F/db"; fi
+      echo "$volume" > "$F/postgres"
+      state="$(beacon_state)"
+      echo "postgres recreated on $volume, beacon ${state:-removed}" >> "$F/events"
+      fail_if postgres-after-recreate  # recreated, but it doesn't become healthy
+    fi
+  fi
+}
+
+up_beacon() {
+  local tag id rev db media
+  fail_if up-beacon
+  # The media volume it mounts: Compose creates a project volume itself, but an external one
+  # must already exist.
+  if volume_declared media; then
+    media="$(volume_name media)"
+    if volume_external media; then
+      if [ ! -e "$F/volumes/$media" ]; then echo "external volume \"$media\" not found" >&2; exit 1; fi
+    elif [ ! -e "$F/volumes/$media" ]; then
+      echo "com.docker.compose.project=$(project_name) com.docker.compose.volume=media" > "$F/volumes/$media"
+    fi
+  fi
+  tag="$(env_value BEACON_IMAGE_TAG)"
+  id="$(image_id "beacon-staging:${tag:-none}")"
+  if [ -z "$id" ]; then
+    echo "Error response from daemon: No such image: beacon-staging:${tag:-none}" >&2
+    exit 1
+  fi
+  echo "running $id" > "$F/beacon"
+  rev="$(image_field "$id" 1)"
+  db="$(cat "$F/db")"
+  case "$db" in *"+$rev"*) ;; *) echo "$db+$rev" > "$F/db" ;; esac
+  make_readonly readonly-after-start
+  if [ -f "$F/unreadable-after-start" ]; then chmod 000 "$(cat "$F/unreadable-after-start")"; rm -f "$F/unreadable-after-start"; fi
+}
+
+# up [service]: beacon depends on postgres, so without --no-deps postgres comes up (and may be
+# recreated) first; no service means both (the updater has a profile of its own).
 compose_up() {
-  local service="" recreate=""
+  local service="" recreate="" deps=1
   while [ $# -gt 0 ]; do
     case "$1" in
       --force-recreate) recreate=force ;;
       --no-recreate) recreate=never ;;
-      --detach | -d | --no-deps | --wait | --build) ;;
+      --no-deps) deps=0 ;;
+      --detach | -d | --wait | --build) ;;
       --wait-timeout) shift ;;
       -*) unsupported "compose up $1" ;;
       *) service="$1" ;;
@@ -123,65 +187,13 @@ compose_up() {
     shift
   done
   case "$service" in
-    postgres)
-      # Compose creates a project volume itself (with its labels), but an external one must
-      # already exist.
-      local volume
-      volume="$(db_volume)"
-      if db_volume_external; then
-        if [ ! -e "$F/volumes/$volume" ]; then
-          echo "external volume \"$volume\" not found" >&2
-          exit 1
-        fi
-      elif [ ! -e "$F/volumes/$volume" ]; then
-        echo "com.docker.compose.project=$(project_name) com.docker.compose.volume=pgdata" > "$F/volumes/$volume"
-      fi
-      fail_if postgres
-      local mounted state
-      if [ ! -e "$F/postgres" ]; then
-        echo "$volume" > "$F/postgres"
-      else
-        mounted="$(cat "$F/postgres")"
-        if [ "$mounted" != "$volume" ] && { [ "$recreate" = force ] ||
-          { [ "$recreate" != never ] && [ -e "$F/compose-checks-volumes" ]; }; }; then
-          # Recreated on the other volume, whose data it then has.
-          mkdir -p "$F/volume-data"
-          cat "$F/db" > "$F/volume-data/$mounted"
-          if [ -f "$F/volume-data/$volume" ]; then cat "$F/volume-data/$volume" > "$F/db"; else echo "" > "$F/db"; fi
-          echo "$volume" > "$F/postgres"
-          state="$(beacon_state)"
-          echo "postgres recreated on $volume, beacon ${state:-removed}" >> "$F/events"
-          fail_if postgres-after-recreate  # recreated, but it doesn't become healthy
-        fi
-      fi
-      ;;
+    postgres) up_postgres "$recreate" ;;
     beacon)
-      fail_if up-beacon
-      local tag id rev db media
-      # The media volume it mounts: Compose creates a project volume itself, but an external one
-      # must already exist.
-      if volume_declared media; then
-        media="$(volume_name media)"
-        if volume_external media; then
-          if [ ! -e "$F/volumes/$media" ]; then echo "external volume \"$media\" not found" >&2; exit 1; fi
-        elif [ ! -e "$F/volumes/$media" ]; then
-          echo "com.docker.compose.project=$(project_name) com.docker.compose.volume=media" > "$F/volumes/$media"
-        fi
-      fi
-      tag="$(env_value BEACON_IMAGE_TAG)"
-      id="$(image_id "beacon-staging:${tag:-none}")"
-      if [ -z "$id" ]; then
-        echo "Error response from daemon: No such image: beacon-staging:${tag:-none}" >&2
-        exit 1
-      fi
-      echo "running $id" > "$F/beacon"
-      rev="$(image_field "$id" 1)"
-      db="$(cat "$F/db")"
-      case "$db" in *"+$rev"*) ;; *) echo "$db+$rev" > "$F/db" ;; esac
-      make_readonly readonly-after-start
-      if [ -f "$F/unreadable-after-start" ]; then chmod 000 "$(cat "$F/unreadable-after-start")"; rm -f "$F/unreadable-after-start"; fi
+      if [ "$deps" = 1 ]; then up_postgres "$recreate"; fi
+      up_beacon
       ;;
-    updater) : > "$F/updater-running" ;;
+    "") up_postgres "$recreate"; up_beacon ;;
+    updater) fail_if up-updater; : > "$F/updater-running" ;;
     *) unsupported "compose up $service" ;;
   esac
 }
