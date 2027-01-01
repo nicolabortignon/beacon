@@ -273,6 +273,10 @@ assert_fails "Beacon doesn't start without it" ctl compose up -d beacon
 assert_ok "...as Compose says" grep -q 'external volume "beacon-staging_media" not found' "$OUT"
 if ctl rollback; then pass; else fail "a deploy creates it again when it's missing"; show_output; fi
 assert_ok "...warning that what it held is gone" grep -q "the media volume beacon-staging_media was missing" "$OUT"
+# ...if anything stored media there: beaconctl can also get there first on a stack that never had
+# the volume (the updater deploying before scripts/deploy-nas.sh has created it, say).
+assert_ok "...if a version that stores media ran: nothing is lost otherwise" \
+  grep -q "Nothing is lost if no version that stores media has run here yet" "$OUT"
 assert_eq "sha256:$R1" "$(running)" "...and the version runs"
 
 section "NEEDS_ATTENTION: a failed restore stops deploys until a person resolves it"

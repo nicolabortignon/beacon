@@ -301,8 +301,10 @@ ensure_volumes() {
     docker_ volume create "$PGDATA_VOLUME" > /dev/null || return 1
   fi
   docker_ volume inspect "$MEDIA_VOLUME" > /dev/null 2>&1 && return 0
+  # Beacon ran here before, but maybe not with this volume: this can be the first run with stack
+  # files that have it (the updater deploying before scripts/deploy-nas.sh has created it, say).
   if [ -n "$(env_get BEACON_IMAGE_TAG)" ]; then
-    log "Warning: the media volume $MEDIA_VOLUME was missing: creating an empty one (photos and files stored before, if any, are gone)"
+    log "Warning: the media volume $MEDIA_VOLUME was missing: creating an empty one. Nothing is lost if no version that stores media has run here yet; otherwise the photos and files it stored are gone."
   else
     log "Creating the media volume $MEDIA_VOLUME"
   fi
