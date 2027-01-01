@@ -25,17 +25,20 @@ Read before working:
 - After changing API types: `UPDATE_CONTRACTS=1 cargo test -p beacon-server --test openapi_drift`, then regenerate `packages/api`.
 
 ## Git
-- **Branches.** `main` holds releases only (tagged `vX.Y.Z`, auto-deployed to the NAS). `develop` is for integration. Work on `feature/<topic>` branched from `develop`; hotfixes on `hotfix/X.Y.Z` from `main`.
+- **Branches.** `main` holds releases only (tagged `vX.Y.Z`, auto-deployed to the NAS). `develop` is for integration. Work on `feature/<codename>-<topic>` (for example `feature/adhara-link-preview-client`) branched from `develop`; hotfixes on `hotfix/X.Y.Z` from `main`.
 - **No direct commits.** Never commit straight to `main` or `develop`: work on a feature branch and merge with `--no-ff`. The one sanctioned exception is `scripts/release.sh`, whose `chore(release): vX.Y.Z` commit goes straight onto develop before it is merged into main.
 - **Commits.** Conventional Commits (`feat:`, `fix:`, `docs:`, `chore:`, `refactor:`, `test:`). Keep them small and push after each.
 - **Staging.** Stage explicit paths; never `git add -A` or `git add .`.
+- **Worktrees.** Remove a branch's worktrees, yours and your subagents', as soon as it's merged into `develop` (the owner, 2027-01-01). Each holds its own `target/` and `node_modules`, and finished ones once filled the Mac's disk to 99%.
 - **History.** Never force-push or rewrite `main` or `develop`.
 - **Lockfile conflicts.** If `package-lock.json` conflicts on merge, take `develop`'s copy, re-run `npm install` and commit.
 - **Releases.** Only through `scripts/release.sh X.Y.Z`, which bumps `VERSION` and every manifest, updates the changelog and tags, then pushes develop, main and the tag in one atomic push.
+- **Cadence: one feature per release.** Once a feature is reviewed and green, merge it into `develop` and release it straight away (a patch bump); the NAS picks it up. No release waits for another feature, and there are no multi-track milestone batches. Plan work as small vertical slices (server, web, mobile), and split big or risky work into dark server-first releases followed by UI releases.
+- **Codenames, not versions, for planning.** Every queue item has a codename, a navigational star (design doc section 10: the queue, the list of names and the rules). Plans, branches and board rows use the codename. A version number is attached only when the item ships, and it's recorded in the queue's "Released as" column.
 
 ## Working in parallel
 - **Two agents.**
-  - **Martin**, the coordinator, owns features: the milestone plans, their tracks, and merges into `develop`. Track agents that Martin starts work under Martin's name.
+  - **Martin**, the coordinator, owns features: the feature queue (design doc section 10), each feature's plan and tracks, and merges into `develop`. Track agents that Martin starts work under Martin's name.
   - **Aston** owns the UI building blocks: the web app shell, shared custom web components, `packages/ui-native` and `packages/tokens`.
 - **Claims board.** `CLAIMS.md` on the `coordination` branch says who is working on what right now. Read it before starting: `git fetch origin coordination && git show origin/coordination:CLAIMS.md`. Claim your work there before writing code, and don't start anything that overlaps someone else's claim. The board explains how to edit it.
 - **Commit trailer.** Both agents commit as the owner, so end every commit message with `Agent: Martin` or `Agent: Aston`.

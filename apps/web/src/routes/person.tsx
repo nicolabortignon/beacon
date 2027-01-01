@@ -133,7 +133,7 @@ function Profile({person}: {person: UserProfile}) {
     <div className={page}>
       <title>{`${person.displayName} · Beacon`}</title>
       <div className={profileHeader}>
-        <Initials name={person.displayName} size="L" />
+        <Initials name={person.displayName} id={person.id} size="L" />
         <div className={style({flexGrow: 1, minWidth: 0})}>
           <PageHeading styles={heading}>{person.displayName}</PageHeading>
           {roleLine(person) && <p className={subtitle}>{roleLine(person)}</p>}
@@ -217,7 +217,7 @@ function Profile({person}: {person: UserProfile}) {
 function PersonLink({person}: {person: UserSummary}) {
   return (
     <div className={personRow}>
-      <Initials name={person.displayName} />
+      <Initials name={person.displayName} id={person.id} />
       <div className={style({display: 'flex', flexDirection: 'column'})}>
         <Link href={personHref(person.id)} isStandalone isQuiet>
           {person.displayName}

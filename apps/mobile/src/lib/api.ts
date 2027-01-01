@@ -27,6 +27,12 @@ const KNOWN_CODES: Readonly<Record<ApiErrorCode, true>> = {
   company_group: true,
   privacy_widening: true,
   pin_limit: true,
+  poll_closed: true,
+  upload_too_large: true,
+  storage_full: true,
+  busy: true,
+  sample_data_busy: true,
+  sample_data_exists: true,
 };
 const ERROR_CODES: ReadonlySet<string> = new Set(Object.keys(KNOWN_CODES));
 
@@ -59,7 +65,7 @@ export type ApiError =
 
 export type ApiResult<T> = { readonly ok: true; readonly data: T } | { readonly ok: false; readonly error: ApiError };
 
-export type HttpMethod = 'GET' | 'POST' | 'PATCH' | 'DELETE';
+export type HttpMethod = 'GET' | 'POST' | 'PUT' | 'PATCH' | 'DELETE';
 
 export interface ApiRequestInit {
   readonly method: HttpMethod;
@@ -112,11 +118,29 @@ export interface RequestOptions<T> {
   readonly parse?: (data: unknown) => T | undefined;
 }
 
+/** An answer to a request made outside `request`, with its body already read. */
+export interface ApiAnswer {
+  readonly status: number;
+  readonly headers: { get(name: string): string | null };
+  readonly text: string;
+}
+
 export interface ApiClient {
   readonly baseUrl: string;
   /** True when requests carry a session token. */
   readonly authenticated: boolean;
   request<T>(method: HttpMethod, path: string, options?: RequestOptions<T>): Promise<ApiResult<T>>;
+  /**
+   * The headers `request` sends to authenticate and identify itself (`Authorization`, `User-Agent`),
+   * for transfers the platform makes itself: image loads, uploads and downloads. Only ever send
+   * them to this client's server.
+   */
+  readonly authHeaders: Readonly<Record<string, string>>;
+  /**
+   * Reads the answer to such a transfer exactly as `request` reads its own: the body checked by
+   * `parse`, problem+json errors, `Retry-After`, and a rejected token ending the session.
+   */
+  readResponse<T>(answer: ApiAnswer, parse?: (data: unknown) => T | undefined): ApiResult<T>;
 }
 
 export function createApiClient(options: ApiClientOptions): ApiClient {
@@ -124,15 +148,35 @@ export function createApiClient(options: ApiClientOptions): ApiClient {
   const token = options.token ?? null;
   const fetchImpl: ApiFetch = options.fetch ?? ((url, init) => fetch(url, init));
   const now = options.now ?? Date.now;
+  const authHeaders: Record<string, string> = {};
+  if (token !== null) authHeaders.Authorization = `Bearer ${token}`;
+  if (userAgent !== undefined) authHeaders['User-Agent'] = userAgent;
+
+  function readResponse<T>({ status, headers, text }: ApiAnswer, parse?: (data: unknown) => T | undefined): ApiResult<T> {
+    if (status >= 200 && status < 300) {
+      const data = text === '' ? undefined : parseJson(text);
+      if (text !== '' && data === undefined) return failure({ kind: 'invalid-response', status });
+      if (parse === undefined) return { ok: true, data: data as T };
+      const parsed = parse(data);
+      return parsed === undefined ? failure({ kind: 'invalid-response', status }) : { ok: true, data: parsed };
+    }
+
+    const error: ApiError = {
+      kind: 'http',
+      status,
+      ...parseProblem(parseJson(text)),
+      retryAfterSeconds: parseRetryAfter(headers.get('Retry-After'), now()),
+    };
+    if (token !== null && endsSession(error)) onUnauthorized?.(token);
+    return failure(error);
+  }
 
   async function request<T>(method: HttpMethod, path: string, requestOptions: RequestOptions<T> = {}): Promise<ApiResult<T>> {
     const { body, query, signal, parse } = requestOptions;
     if (isAborted(signal)) return failure({ kind: 'aborted' });
 
-    const headers: Record<string, string> = { ...extraHeaders(requestOptions.headers), Accept: 'application/json' };
+    const headers: Record<string, string> = { ...extraHeaders(requestOptions.headers), Accept: 'application/json', ...authHeaders };
     if (body !== undefined) headers['Content-Type'] = 'application/json';
-    if (token !== null) headers.Authorization = `Bearer ${token}`;
-    if (userAgent !== undefined) headers['User-Agent'] = userAgent;
 
     const controller = new AbortController();
     let timedOut = false;
@@ -161,31 +205,14 @@ export function createApiClient(options: ApiClientOptions): ApiClient {
       }
       // A caller that has moved on never receives data.
       if (isAborted(signal)) return failure({ kind: 'aborted' });
-
-      const { status } = response;
-      if (status >= 200 && status < 300) {
-        const data = text === '' ? undefined : parseJson(text);
-        if (text !== '' && data === undefined) return failure({ kind: 'invalid-response', status });
-        if (parse === undefined) return { ok: true, data: data as T };
-        const parsed = parse(data);
-        return parsed === undefined ? failure({ kind: 'invalid-response', status }) : { ok: true, data: parsed };
-      }
-
-      const error: ApiError = {
-        kind: 'http',
-        status,
-        ...parseProblem(parseJson(text)),
-        retryAfterSeconds: parseRetryAfter(response.headers.get('Retry-After'), now()),
-      };
-      if (token !== null && endsSession(error)) onUnauthorized?.(token);
-      return failure(error);
+      return readResponse({ status: response.status, headers: response.headers, text }, parse);
     } finally {
       clearTimeout(timer);
       signal?.removeEventListener('abort', cancel);
     }
   }
 
-  return { baseUrl, authenticated: token !== null, request };
+  return { baseUrl, authenticated: token !== null, request, authHeaders, readResponse };
 }
 
 /**

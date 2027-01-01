@@ -34,12 +34,54 @@ export interface paths {
         };
         /**
          * Readiness
-         * @description Ready once the database is connected, migrated and answering queries.
+         * @description Ready once the database is connected, migrated and answering queries, and the media directory
+         *     can be written. An answer stands for 5 seconds.
          */
         get: operations["getReadiness"];
         put?: never;
         post?: never;
         delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/admin/sample-data": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Sample data
+         * @description Where sample data stands: none, being added (with progress), ready (with what was added),
+         *     being removed, or failed (with what happened), and whether it can be added or removed now.
+         *     For owners. Answers 404 unless the server runs with `BEACON_SAMPLE_DATA=on`.
+         */
+        get: operations["getSampleData"];
+        put?: never;
+        /**
+         * Add sample data
+         * @description Starts adding a made-up organisation of `people` sample people (50, 300 or 3,000), with a
+         *     reporting tree, groups, and posts from the last 30 days with comments, reactions, polls and
+         *     views, and answers straight away; follow it with `GET`. Sample people can't sign in. For
+         *     owners; one run at a time. Answers 404 unless the server runs with `BEACON_SAMPLE_DATA=on`.
+         */
+        post: operations["addSampleData"];
+        /**
+         * Remove sample data
+         * @description Starts removing everything sample and answers straight away; follow it with `GET`. It
+         *     deletes every sample person and sample group, everything sample people wrote or did anywhere,
+         *     and everything attached to sample posts or inside sample groups, including what real people
+         *     did there (posts, comments, replies, reactions, votes and views, and memberships of and
+         *     requests to join sample groups). Real posts and comments that mention a sample person stay
+         *     as written. While real people report to sample people, nothing
+         *     is removed and the run fails saying so. With nothing to remove it only clears a failed
+         *     status. For owners; one run at a time. Answers 404 unless the server runs with
+         *     `BEACON_SAMPLE_DATA=on`.
+         */
+        delete: operations["removeSampleData"];
         options?: never;
         head?: never;
         patch?: never;
@@ -108,6 +150,101 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/comments/{id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post?: never;
+        /**
+         * Delete a comment
+         * @description Deletes a comment for everyone; deleting a top-level comment hides its replies too. For its
+         *     author, and the group's admins and moderators, even in an archived group. Deleting someone
+         *     else's comment is audited.
+         */
+        delete: operations["deleteComment"];
+        options?: never;
+        head?: never;
+        /**
+         * Edit a comment
+         * @description Replaces a comment's body; the earlier version is kept. For its author while they can read
+         *     the post, unless the group is archived (`group_archived`).
+         */
+        patch: operations["updateComment"];
+        trace?: never;
+    };
+    "/api/v1/comments/{id}/reaction": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        /**
+         * React to a comment
+         * @description Sets the caller's reaction, replacing any other they had on the comment. For members of the
+         *     post's group who can read it, unless the group is archived (`group_archived`). Reactions and
+         *     votes share one limit: 120 a minute per person.
+         */
+        put: operations["setCommentReaction"];
+        post?: never;
+        /**
+         * Take back a reaction to a comment
+         * @description Removes the caller's reaction, if they have one. For whoever may react to the comment.
+         */
+        delete: operations["deleteCommentReaction"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/comments/{id}/reactions": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Who reacted to a comment
+         * @description Everyone who reacted to a comment the caller can read, newest first, optionally only those
+         *     who reacted with `type`. People deactivated since are still listed.
+         */
+        get: operations["listCommentReactions"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/comments/{id}/replies": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * A comment's replies
+         * @description The replies to a comment the caller can read, oldest first. Replies have no replies of
+         *     their own, so for a reply the list is empty.
+         */
+        get: operations["listReplies"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/feed": {
         parameters: {
             query?: never;
@@ -168,8 +305,8 @@ export interface paths {
         put?: never;
         /**
          * Create a group
-         * @description Creates a group with the caller as its admin. Creating groups and posts shares one limit:
-         *     20 a minute per person.
+         * @description Creates a group with the caller as its admin. Creating groups, posts and comments shares one
+         *     limit: 20 a minute per person.
          */
         post: operations["createGroup"];
         delete?: never;
@@ -240,8 +377,10 @@ export interface paths {
         /**
          * Join a group
          * @description Joins an open group straight away (`request` is `null`). For a closed group, asks to join
-         *     and returns the pending request; asking again returns the same request. Calling it as a
-         *     member changes nothing. Archived groups can't be joined (`group_archived`).
+         *     and returns the pending request; asking again returns the same request. Organisation owners
+         *     and admins join closed groups straight away instead, as members, which closes any request
+         *     they'd made and is audited. Calling it as a member changes nothing. Archived groups can't be
+         *     joined (`group_archived`).
          */
         post: operations["joinGroup"];
         delete?: never;
@@ -407,9 +546,14 @@ export interface paths {
          * @description Posts to a group, for members (or only admins and moderators, when posting is limited to
          *     them). Never in an archived group (`group_archived`). With an `Idempotency-Key`, repeating
          *     the request (same group, and the body the post was first written with, even after edits)
-         *     returns that post with `200` instead of posting again; reusing the key for a different post
-         *     is `validation_failed` on `Idempotency-Key`.
-         *     Creating posts and groups shares one limit: 20 a minute per person.
+         *     returns that post with `200` instead of posting again; until the post is edited, its
+         *     attachments and poll must match too. Reusing the key for a different post is
+         *     `validation_failed` on `Idempotency-Key`.
+         *     Creating posts, comments and groups shares one limit: 20 a minute per person.
+         *     Attachments are up to 10 of the caller's unattached uploads, in display order; with them the
+         *     body may be empty. A `poll` is created with the post, which then can't have attachments. The
+         *     body's first link gets a preview, fetched in the background when the cache has none, unless
+         *     the post has attachments or a poll, or `linkPreview` is `false`.
          */
         post: operations["createPost"];
         delete?: never;
@@ -570,6 +714,34 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/link-previews": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Preview a link
+         * @description What a link's page says: its title, description, site name and image, from the cache or
+         *     fetched there and then (waiting at most 6 seconds). Composers call it, debounced, to show the
+         *     preview before posting, which also warms the cache for the post. `preview` is `null` when
+         *     previews are off, the address isn't allowed (private networks, other ports), the site gave
+         *     nothing usable, or it couldn't be fetched just now: it took longer than 6 seconds (the fetch
+         *     goes on, for the next request), the server was busy fetching others, or the person has had
+         *     their share of fetching (one fetch at a time, and 30 seconds of fetching in any 10 minutes).
+         *     When a preview has expired, that one is the answer until a new one is fetched. 30 a minute
+         *     per person.
+         */
+        post: operations["previewLink"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/me/sessions": {
         parameters: {
             query?: never;
@@ -631,6 +803,53 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/media/{id}/{variant}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * An image or file
+         * @description The bytes of one variant of an upload, attachment or link-preview image. Images have `full`,
+         *     `large` and `thumb` (link-preview images only `large`); files have `full` only. Attachments
+         *     are for anyone who can read their post, unattached uploads for their uploader, and link-preview
+         *     images for anyone signed in; everything else is `not_found`. Files are always downloads, and
+         *     `?download=1` downloads an image too. Supports `Range`, `If-Range` and `If-None-Match`.
+         */
+        get: operations["getMedia"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/post-views": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Report posts as seen
+         * @description Records that the caller has seen each post they can read and didn't write, once; everything
+         *     else is ignored without a word. Clients report a post when at least half of it has been on
+         *     screen for a second, or when its page opens, in batches. Limited to 60 reports a minute per
+         *     person.
+         */
+        post: operations["reportPostViews"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/posts/{id}": {
         parameters: {
             query?: never;
@@ -657,10 +876,47 @@ export interface paths {
         head?: never;
         /**
          * Edit a post
-         * @description Replaces a post's body; the earlier version is kept. For its author, unless the group is
-         *     archived (`group_archived`).
+         * @description Changes a post's body, attachments or link preview setting; the earlier body is kept. For its
+         *     author, unless the group is archived (`group_archived`). Send at least one field.
+         *     `attachments` replaces the whole list: the post's own attachments and the author's
+         *     unattached uploads, in display order; those left out are detached. The body may be empty
+         *     while the post has attachments. `linkPreview: false` turns the link preview off until it's
+         *     turned on again with `true`. 30 edits a minute per person.
          */
         patch: operations["updatePost"];
+        trace?: never;
+    };
+    "/api/v1/posts/{id}/comments": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * A post's comments
+         * @description The top-level comments of a post the caller can read: the newest page first, oldest first
+         *     within each page. `olderCursor` loads the page before. Replies are loaded per comment with
+         *     `GET /comments/{id}/replies`.
+         */
+        get: operations["listComments"];
+        put?: never;
+        /**
+         * Write a comment
+         * @description Comments on a post, or replies to a comment with `parentId`. For members of the post's
+         *     group who can read it, never in an archived group (`group_archived`). Replies are one level
+         *     deep: replying to a reply adds to its thread. With an `Idempotency-Key`, repeating the
+         *     request (same post, same thread, and the body the comment was first written with, even after
+         *     edits) returns that comment with `200` instead of commenting again, or `not_found` once it's
+         *     deleted; reusing the key for a different comment is `validation_failed` on
+         *     `Idempotency-Key`. Creating posts, comments and groups shares one limit: 20 a minute per
+         *     person.
+         */
+        post: operations["createComment"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
         trace?: never;
     };
     "/api/v1/posts/{id}/pin": {
@@ -688,6 +944,147 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/posts/{id}/poll/close": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Close a poll
+         * @description Closes a poll early: it takes no more votes, and its results stay. For the post's author and
+         *     the group's admins and moderators, unless the group is archived (`group_archived`). Closing
+         *     a closed poll returns it unchanged. Closing someone else's poll is audited.
+         */
+        post: operations["closePoll"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/posts/{id}/poll/options/{optionId}/voters": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Who voted for an option
+         * @description Everyone who voted for an option of a post's poll, newest first. Votes aren't anonymous:
+         *     anyone who can read the post sees them. People deactivated since are still listed.
+         */
+        get: operations["listPollVoters"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/posts/{id}/poll/votes": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        /**
+         * Vote in a poll
+         * @description Replaces the caller's votes with `optionIds`: exactly one option in a single-choice poll,
+         *     one or more distinct options in a multiple-choice poll. For members of the post's group who
+         *     can read it, while the poll is open (`poll_closed`) and the group isn't archived
+         *     (`group_archived`). Reactions and votes share one limit: 120 a minute per person.
+         */
+        put: operations["votePoll"];
+        post?: never;
+        /**
+         * Withdraw votes
+         * @description Removes the caller's votes from a poll. For whoever may vote in it: members of the post's
+         *     group, while the poll is open (`poll_closed`) and the group isn't archived
+         *     (`group_archived`).
+         */
+        delete: operations["withdrawPollVotes"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/posts/{id}/reaction": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        /**
+         * React to a post
+         * @description Sets the caller's reaction, replacing any other they had on the post. For members of the
+         *     post's group who can read it, unless the group is archived (`group_archived`). Reactions and
+         *     votes share one limit: 120 a minute per person.
+         */
+        put: operations["setPostReaction"];
+        post?: never;
+        /**
+         * Take back a reaction to a post
+         * @description Removes the caller's reaction, if they have one. For whoever may react to the post.
+         */
+        delete: operations["deletePostReaction"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/posts/{id}/reactions": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Who reacted to a post
+         * @description Everyone who reacted to a post the caller can read, newest first, optionally only those who
+         *     reacted with `type`. People deactivated since are still listed.
+         */
+        get: operations["listPostReactions"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/posts/{id}/seen-by": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Who has seen a post
+         * @description Everyone who has seen a post, newest first, with when they first saw it. For the post's
+         *     author and the group's admins and moderators; everyone else who can read the post sees only
+         *     `seenCount`. People deactivated since are still listed.
+         */
+        get: operations["listPostViewers"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/setup": {
         parameters: {
             query?: never;
@@ -709,6 +1106,53 @@ export interface paths {
          */
         post: operations["completeSetup"];
         delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/uploads": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Upload a file
+         * @description Stores one image or file as an unattached upload, for the caller's next post or edit. Send
+         *     `multipart/form-data` with one part, named `file`, with a file name. Images are cleaned (no
+         *     metadata but the colour profile, orientation applied) and stored in three sizes; other files
+         *     are kept as they are. Unattached uploads are deleted after 24 hours. Up to
+         *     `BEACON_UPLOAD_MAX_MB` (100 MB unless configured); 30 a minute per person, and 10 of theirs
+         *     in progress at once. Each person's images are processed 2 at a time; the rest wait their turn,
+         *     for up to 2 minutes in all.
+         */
+        post: operations["createUpload"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/uploads/{id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post?: never;
+        /**
+         * Delete an upload
+         * @description Deletes one of the caller's uploads that no post has, files included. Anything else (someone
+         *     else's upload, an attachment, an unknown ID) is `not_found`.
+         */
+        delete: operations["deleteUpload"];
         options?: never;
         head?: never;
         patch?: never;
@@ -804,11 +1248,15 @@ export interface components {
              */
             added: number;
         };
+        /** @description Add sample data. */
+        AddSampleDataRequest: {
+            people: components["schemas"]["SampleDataSize"];
+        };
         /**
          * @description The kinds of problems clients handle, as the `code` member of a problem.
          * @enum {string}
          */
-        ApiErrorCode: "unauthorized" | "invalid_credentials" | "setup_required" | "setup_completed" | "invalid_setup_token" | "invite_invalid" | "invite_expired" | "weak_password" | "email_taken" | "forbidden" | "not_found" | "rate_limited" | "validation_failed" | "group_archived" | "last_admin" | "company_group" | "privacy_widening" | "pin_limit";
+        ApiErrorCode: "unauthorized" | "invalid_credentials" | "setup_required" | "setup_completed" | "invalid_setup_token" | "invite_invalid" | "invite_expired" | "weak_password" | "email_taken" | "forbidden" | "not_found" | "rate_limited" | "validation_failed" | "group_archived" | "last_admin" | "company_group" | "privacy_widening" | "pin_limit" | "poll_closed" | "upload_too_large" | "storage_full" | "busy" | "sample_data_busy" | "sample_data_exists";
         /** @description An RFC 9457 problem details response. */
         ApiProblem: {
             /** @description What went wrong, for programs. */
@@ -834,6 +1282,48 @@ export interface components {
              */
             type: string;
         };
+        /** @description A photo or file on a post, or an upload not attached yet. */
+        Attachment: {
+            /** @description The image's description; empty when there is none. Always empty for files. */
+            altText: string;
+            /** @description Animated GIF: `full` animates, `large` and `thumb` are stills. */
+            animated: boolean;
+            /** @description The type the server sniffed; never the one the client sent. */
+            contentType: string;
+            /** Format: int32 */
+            height: number | null;
+            /** Format: uuid */
+            id: string;
+            kind: components["schemas"]["AttachmentKind"];
+            /** @description The cleaned file name. */
+            name: string;
+            /** @description ThumbHash, base64, for a blurred placeholder while the image loads. */
+            placeholder: string | null;
+            /**
+             * Format: int64
+             * @description Bytes of the `full` variant.
+             */
+            size: number;
+            urls: components["schemas"]["MediaUrls"];
+            /** Format: int32 */
+            width: number | null;
+        };
+        /** @description One entry of a post's attachments: display order is array order. */
+        AttachmentInput: {
+            /** @description Images only: 0 to 1,000 characters after trimming, on one line. Files leave it empty. */
+            altText?: string;
+            /**
+             * Format: uuid
+             * @description An upload of the caller's that isn't attached yet, or one of the post's attachments.
+             */
+            id: string;
+        };
+        /**
+         * @description JPEG, PNG, GIF and WebP uploads become images; everything else is a file, served only as a
+         *     download.
+         * @enum {string}
+         */
+        AttachmentKind: "image" | "file";
         /**
          * @description Signed in: the account and, for mobile clients, the session token. Web clients get an
          *     HttpOnly `beacon_session` cookie instead.
@@ -852,6 +1342,75 @@ export interface components {
          * @enum {string}
          */
         ClientKind: "web" | "mobile";
+        /** @description A comment on a post. */
+        Comment: {
+            author: components["schemas"]["UserSummary"];
+            /**
+             * @description Beacon Markdown source. Parse it with `parseBeaconMarkdown`; never render it as HTML.
+             * @example Thanks, @[Ada Lovelace](user:0190f5a4-1c2d-7e3f-8a9b-0c1d2e3f4a5b)!
+             */
+            body: string;
+            /** Format: date-time */
+            createdAt: string;
+            /**
+             * Format: date-time
+             * @description When it was last edited.
+             */
+            editedAt: string | null;
+            /** Format: uuid */
+            id: string;
+            /**
+             * Format: uuid
+             * @description The top-level comment this replies to; `null` for top-level comments. Replies are one
+             *     level deep.
+             */
+            parentId: string | null;
+            /** Format: uuid */
+            postId: string;
+            reactions: components["schemas"]["ReactionSummary"];
+            /**
+             * Format: int64
+             * @description Visible replies; 0 for replies.
+             */
+            replyCount: number;
+            viewer: components["schemas"]["CommentViewer"];
+        };
+        /** @description What the caller may do with a comment. */
+        CommentViewer: {
+            canDelete: boolean;
+            canEdit: boolean;
+            canReact: boolean;
+            /** @description Reply to it. Replying to a reply adds to the same thread, under the top-level comment. */
+            canReply: boolean;
+        };
+        /** @description A page of a post's top-level comments. */
+        CommentsPage: {
+            /** @description Oldest first within the page; the first page holds the newest comments. */
+            items: components["schemas"]["Comment"][];
+            /** @description Pass as `before` for the page of older comments; `null` on the oldest page. */
+            olderCursor: string | null;
+            /**
+             * Format: int64
+             * @description Visible top-level comments on the post.
+             */
+            total: number;
+        };
+        /** @description Write a comment. */
+        CreateCommentRequest: {
+            /**
+             * @description Beacon Markdown: 1 to 8,000 characters after trimming, at least one of them visible,
+             *     mentioning at most 50 people and using at most 30 hashtags, under the same rules as post
+             *     bodies.
+             * @example Thanks, @[Ada Lovelace](user:0190f5a4-1c2d-7e3f-8a9b-0c1d2e3f4a5b)!
+             */
+            body: string;
+            /**
+             * Format: uuid
+             * @description The comment this replies to, on the same post. Naming a reply adds to that reply's
+             *     thread, under its top-level comment.
+             */
+            parentId?: string | null;
+        };
         /** @description Create a group. */
         CreateGroupRequest: {
             /** @description Plain text, up to 1,000 characters. */
@@ -880,6 +1439,29 @@ export interface components {
              * @example https://beacon.example.com/invite/q3kX…
              */
             inviteUrl: string;
+        };
+        /** @description A new post. */
+        CreatePostRequest: {
+            /**
+             * @description Up to 10 of the caller's unattached uploads, in display order; not with a poll. With
+             *     attachments the body may be empty.
+             */
+            attachments?: components["schemas"]["AttachmentInput"][];
+            /**
+             * @description Beacon Markdown: up to 20,000 characters after trimming, at least one of them visible
+             *     unless the body is empty, which only a post with attachments may be. Mentioning at most
+             *     50 people and using at most 30 hashtags. No control characters but tab and newline.
+             *     Lists and quotes nest at most 19 levels deep, and no line may be indented so that the
+             *     apps could show it as code where CommonMark continues a paragraph.
+             * @example Welcome, @[Ada Lovelace](user:0190f5a4-1c2d-7e3f-8a9b-0c1d2e3f4a5b)! #hello
+             */
+            body: string;
+            /**
+             * @description `false` turns off the preview of the body's first link. A post with attachments or a poll
+             *     has no preview anyway.
+             */
+            linkPreview?: boolean;
+            poll?: components["schemas"]["PollInput"] | null;
         };
         /** @description A page of the home feed. */
         FeedPage: {
@@ -1026,12 +1608,17 @@ export interface components {
             canChangeRoles: boolean;
             /** @description Change the name, description, privacy and posting. */
             canEdit: boolean;
+            /**
+             * @description Join straight away: open groups, and closed ones for organisation owners and admins, even
+             *     with a pending request (joining closes it).
+             */
             canJoin: boolean;
             /** @description Leaving can still fail with `last_admin` when they're the group's only admin. */
             canLeave: boolean;
             /** @description Add members and answer join requests. */
             canManageMembers: boolean;
             canPost: boolean;
+            /** @description Ask to join: closed groups, for everyone but organisation owners and admins. */
             canRequest: boolean;
             /** @description They've asked to join and are waiting for an answer. */
             pendingRequest: boolean;
@@ -1125,7 +1712,7 @@ export interface components {
          * @enum {string}
          */
         InviteRole: "admin" | "member";
-        /** @description Joined: the group, and for closed groups the pending request. */
+        /** @description Joined: the group, and the pending request when the caller asked to join instead. */
         JoinGroupResponse: {
             group: components["schemas"]["Group"];
             request: components["schemas"]["JoinRequest"] | null;
@@ -1144,6 +1731,44 @@ export interface components {
             /** @description Oldest first. */
             items: components["schemas"]["JoinRequest"][];
         };
+        /**
+         * @description A preview of a post's first link, fetched and stored by the server: clients never contact
+         *     the linked site. Render every field as plain text.
+         */
+        LinkPreview: {
+            description: string | null;
+            image: components["schemas"]["LinkPreviewImage"] | null;
+            siteName: string | null;
+            title: string | null;
+            /** @description The canonical URL of the link; the whole card links here. */
+            url: string;
+        };
+        /** @description A link preview's image, stored and served by Beacon: its `large` variant. */
+        LinkPreviewImage: {
+            /** Format: int32 */
+            height: number;
+            /** @description ThumbHash, base64. */
+            placeholder: string | null;
+            /** @description A path under the server's origin. */
+            url: string;
+            /** Format: int32 */
+            width: number;
+        };
+        /** @description `POST /link-previews` */
+        LinkPreviewRequest: {
+            /**
+             * @description An `http` or `https` link, such as the first of a draft's `links`.
+             * @example https://example.com/news/launch
+             */
+            url: string;
+        };
+        /**
+         * @description A link's preview, or `null`: previews are off, the address isn't allowed, the site gave
+         *     nothing usable, or it couldn't be fetched just now.
+         */
+        LinkPreviewResponse: {
+            preview: components["schemas"]["LinkPreview"] | null;
+        };
         /** @description Sign in with an email address and password. */
         LoginRequest: {
             client: components["schemas"]["ClientKind"];
@@ -1152,13 +1777,24 @@ export interface components {
             /** Format: password */
             password: string;
         };
+        /**
+         * @description Paths under the server's origin, such as `/api/v1/media/{id}/large`. Add `?download=1` to
+         *     download. `full`: long side up to 4,096 px; `large`: up to 1,600 px; `thumb`: up to 400 px.
+         *     Files have `full` only.
+         */
+        MediaUrls: {
+            full: string;
+            large: string | null;
+            thumb: string | null;
+        };
         /** @description The server is running but can't serve requests yet. */
         NotReady: {
             /**
-             * @description What isn't ready: `database` while it's unreachable or being migrated.
+             * @description What isn't ready: `database` while it's unreachable or being migrated, `media` while the media
+             *     directory can't be written.
              * @enum {string}
              */
-            reason: "database";
+            reason: "database" | "media";
             /** @enum {string} */
             status: "unavailable";
         };
@@ -1167,14 +1803,80 @@ export interface components {
          * @enum {string}
          */
         OrgRole: "owner" | "admin" | "member";
+        /**
+         * @description A post's poll; the post's body is the question. Results and voters are visible to everyone
+         *     who can read the post.
+         */
+        Poll: {
+            /**
+             * Format: date-time
+             * @description When it closed (by hand, or `closesAt` once passed); `null` while open.
+             */
+            closedAt: string | null;
+            /**
+             * Format: date-time
+             * @description When the poll closes by itself, or `null` if it stays open until someone closes it.
+             */
+            closesAt: string | null;
+            multipleChoice: boolean;
+            options: components["schemas"]["PollOption"][];
+            viewer: components["schemas"]["PollViewer"];
+            /** @description Option IDs the caller voted for. */
+            viewerVotes: string[];
+            /**
+             * Format: int64
+             * @description People who voted.
+             */
+            voterCount: number;
+        };
+        /** @description A poll to create with its post. It can't be added, changed or removed later. */
+        PollInput: {
+            /**
+             * Format: date-time
+             * @description `null`, the default, keeps the poll open until someone closes it; otherwise a time 5
+             *     minutes to 90 days ahead.
+             */
+            closesAt?: string | null;
+            /** @description Defaults to false. */
+            multipleChoice?: boolean;
+            /**
+             * @description 2 to 10 options, each 1 to 100 characters after trimming, on one line, and distinct
+             *     (compared after NFC and lowercasing).
+             * @example [
+             *       "Yes",
+             *       "No"
+             *     ]
+             */
+            options: string[];
+        };
+        /** @description One of a poll's options. */
+        PollOption: {
+            /** Format: uuid */
+            id: string;
+            text: string;
+            /** Format: int64 */
+            voteCount: number;
+        };
+        /** @description What the caller may do with a poll. */
+        PollViewer: {
+            canClose: boolean;
+            canVote: boolean;
+        };
         /** @description A post. */
         Post: {
+            /** @description Photos and files, in display order. */
+            attachments: components["schemas"]["Attachment"][];
             author: components["schemas"]["UserSummary"];
             /**
              * @description Beacon Markdown source. Parse it with `parseBeaconMarkdown`; never render it as HTML.
              * @example Welcome, @[Ada Lovelace](user:0190f5a4-1c2d-7e3f-8a9b-0c1d2e3f4a5b)! #hello
              */
             body: string;
+            /**
+             * Format: int64
+             * @description Visible comments, replies included.
+             */
+            commentCount: number;
             /** Format: date-time */
             createdAt: string;
             /**
@@ -1185,25 +1887,33 @@ export interface components {
             group: components["schemas"]["GroupRef"];
             /** Format: uuid */
             id: string;
-            pinned: boolean;
-            viewer: components["schemas"]["PostViewer"];
-        };
-        /** @description A post's body, from the request. */
-        PostBodyRequest: {
+            linkPreview: components["schemas"]["LinkPreview"] | null;
             /**
-             * @description Beacon Markdown: 1 to 20,000 characters after trimming, at least one of them visible,
-             *     mentioning at most 50 people and using at most 30 hashtags. No control characters but tab
-             *     and newline. Lists and quotes nest at most 19 levels deep, and no line may be indented so
-             *     that the apps could show it as code where CommonMark continues a paragraph.
-             * @example Welcome, @[Ada Lovelace](user:0190f5a4-1c2d-7e3f-8a9b-0c1d2e3f4a5b)! #hello
+             * @description The author turned the link preview off (`linkPreview: false`). It stays off through edits
+             *     until an edit sends `linkPreview: true`.
              */
-            body: string;
+            linkPreviewOff: boolean;
+            pinned: boolean;
+            poll: components["schemas"]["Poll"] | null;
+            reactions: components["schemas"]["ReactionSummary"];
+            /**
+             * Format: int64
+             * @description People other than the author who have seen the post, each counted once.
+             */
+            seenCount: number;
+            viewer: components["schemas"]["PostViewer"];
         };
         /** @description What the caller may do with a post. */
         PostViewer: {
+            /** @description Comment and reply: members of the group who can read the post, not in archived groups. */
+            canComment: boolean;
             canDelete: boolean;
             canEdit: boolean;
             canPin: boolean;
+            /** @description React: members of the group who can read the post, not in archived groups. */
+            canReact: boolean;
+            /** @description See who has seen the post: its author and the group's admins and moderators. */
+            canSeeSeenBy: boolean;
         };
         /**
          * @description Changes to the caller's profile. Fields left out stay as they are; `null` (or an empty
@@ -1227,15 +1937,167 @@ export interface components {
              */
             timeZone?: string | null;
         };
+        /** @description How many people reacted with each type: all seven, zeros included. */
+        ReactionCounts: {
+            /** Format: int64 */
+            celebrate: number;
+            /** Format: int64 */
+            funny: number;
+            /** Format: int64 */
+            insightful: number;
+            /** Format: int64 */
+            like: number;
+            /** Format: int64 */
+            love: number;
+            /** Format: int64 */
+            sad: number;
+            /** Format: int64 */
+            thanks: number;
+        };
+        /** @description Reactions on a post or comment. */
+        ReactionSummary: {
+            counts: components["schemas"]["ReactionCounts"];
+            /**
+             * Format: int64
+             * @description Everyone who reacted, whatever the type.
+             */
+            total: number;
+            viewerReaction: components["schemas"]["ReactionType"] | null;
+        };
+        /**
+         * @description Beacon's reaction set, in display order. Each person has at most one reaction on a post or
+         *     comment.
+         * @enum {string}
+         */
+        ReactionType: "like" | "love" | "celebrate" | "thanks" | "insightful" | "funny" | "sad";
+        /** @description Someone who reacted. */
+        Reactor: {
+            /**
+             * Format: date-time
+             * @description When they reacted as they do now: changing the reaction counts as reacting again.
+             */
+            reactedAt: string;
+            type: components["schemas"]["ReactionType"];
+            user: components["schemas"]["UserSummary"];
+        };
+        /** @description A page of who reacted. */
+        ReactorsPage: {
+            /** @description Newest first. */
+            items: components["schemas"]["Reactor"][];
+            /** @description Pass as `cursor` for the next page; `null` on the last page. */
+            nextCursor: string | null;
+        };
         /** @description The server can serve requests. */
         Ready: {
             /** @enum {string} */
             status: "ready";
         };
+        /** @description A page of a comment's replies. */
+        RepliesPage: {
+            /** @description Oldest first. */
+            items: components["schemas"]["Comment"][];
+            /** @description Pass as `cursor` for the next page; `null` on the last page. */
+            nextCursor: string | null;
+        };
         /** @description How many sessions were signed out. */
         RevokeOthersResponse: {
             /** Format: int64 */
             revoked: number;
+        };
+        /** @description How much sample data there is, by kind. */
+        SampleDataCounts: {
+            /**
+             * Format: int64
+             * @description Comments and replies.
+             */
+            comments: number;
+            /** Format: int64 */
+            groups: number;
+            /** Format: int64 */
+            people: number;
+            /** Format: int64 */
+            polls: number;
+            /** Format: int64 */
+            posts: number;
+            /**
+             * Format: int64
+             * @description Reactions to posts and comments.
+             */
+            reactions: number;
+            /** Format: int64 */
+            views: number;
+            /** Format: int64 */
+            votes: number;
+        };
+        /**
+         * Format: int32
+         * @description How many sample people: 50, 300 or 3,000.
+         * @enum {integer}
+         */
+        SampleDataSize: 50 | 300 | 3000;
+        /**
+         * @description Where sample data stands.
+         * @enum {string}
+         */
+        SampleDataState: "none" | "adding" | "ready" | "removing" | "failed";
+        /** @description Where sample data stands, and what the owner can do about it. */
+        SampleDataStatus: {
+            /** @description Adding is possible: nothing is running and there's no sample data. */
+            canAdd: boolean;
+            /** @description Removing is possible: nothing is running, and there's sample data or a failed run. */
+            canRemove: boolean;
+            counts: components["schemas"]["SampleDataCounts"] | null;
+            /**
+             * Format: date-time
+             * @description When the last run finished (ready or failed).
+             */
+            finishedAt: string | null;
+            /** @description When the last run failed: what happened, for people. */
+            message: string | null;
+            people: components["schemas"]["SampleDataSize"] | null;
+            /**
+             * Format: int32
+             * @description How far along, from 0 to 100, while adding or removing.
+             */
+            progress: number | null;
+            /**
+             * Format: date-time
+             * @description When the current or last run started.
+             */
+            startedAt: string | null;
+            state: components["schemas"]["SampleDataState"];
+            step: components["schemas"]["SampleDataStep"] | null;
+        };
+        /**
+         * @description What adding sample data is doing.
+         * @enum {string}
+         */
+        SampleDataStep: "people" | "groups" | "posts" | "engagement" | "views" | "finishing";
+        /** @description Someone who has seen a post. */
+        SeenByEntry: {
+            /**
+             * Format: date-time
+             * @description When they first saw it.
+             */
+            seenAt: string;
+            user: components["schemas"]["UserSummary"];
+        };
+        /** @description A page of who has seen a post. */
+        SeenByPage: {
+            /** @description Newest first. */
+            items: components["schemas"]["SeenByEntry"][];
+            /** @description Pass as `cursor` for the next page; `null` on the last page. */
+            nextCursor: string | null;
+            /**
+             * Format: int64
+             * @description Everyone who has seen the post.
+             */
+            total: number;
+        };
+        /** @description Posts the caller has seen. */
+        SeenPostsRequest: {
+            /** @description 1 to 50 post IDs. Posts the caller can't read, and their own, are ignored. */
+            postIds: string[];
         };
         /** @description A signed-in device. */
         Session: {
@@ -1271,6 +2133,10 @@ export interface components {
             session: components["schemas"]["Session"];
             user: components["schemas"]["User"];
         };
+        /** @description React to a post or comment. A different reaction replaces the caller's earlier one. */
+        SetReactionRequest: {
+            type: components["schemas"]["ReactionType"];
+        };
         /** @description The organisation's first owner. */
         SetupOwner: {
             /** @example Ada Lovelace */
@@ -1303,6 +2169,42 @@ export interface components {
              * @example Example Ltd
              */
             orgName: string | null;
+        };
+        /** @description Change a comment's body. */
+        UpdateCommentRequest: {
+            /** @description Beacon Markdown, under the same rules as when it was written. */
+            body: string;
+        };
+        /**
+         * @description Changes to a post: at least one field. Fields left out stay as they are; a poll can't be
+         *     added, changed or removed.
+         */
+        UpdatePostRequest: {
+            /**
+             * @description The whole new list, in display order: keep, reorder, add, remove or describe. Each is one
+             *     of the post's attachments or an unattached upload of the author's; those left out are
+             *     detached. A post with a poll takes none.
+             */
+            attachments?: components["schemas"]["AttachmentInput"][];
+            /**
+             * @description The new body, with the same rules as a new post's. The earlier version is kept.
+             * @example Welcome, @[Ada Lovelace](user:0190f5a4-1c2d-7e3f-8a9b-0c1d2e3f4a5b)! #hello
+             */
+            body?: string;
+            /**
+             * @description `false` turns the link preview off and `true` back on; the setting sticks through edits
+             *     until it's sent again.
+             */
+            linkPreview?: boolean;
+        };
+        /** @description `POST /uploads`: one part named `file`, with a file name. */
+        UploadRequest: {
+            /**
+             * Format: binary
+             * @description The file. Its bytes decide what it is, never the type the client sends: JPEG, PNG, GIF
+             *     and WebP become images; everything else is a file, served only as a download.
+             */
+            file: string;
         };
         /** @description A person in the organisation. */
         User: {
@@ -1359,6 +2261,27 @@ export interface components {
             /** @example Analyst */
             jobTitle: string | null;
         };
+        /** @description Vote in a poll, replacing the caller's votes. */
+        VoteRequest: {
+            /**
+             * @description The options to vote for: exactly one in a single-choice poll, one or more distinct
+             *     options in a multiple-choice poll.
+             */
+            optionIds: string[];
+        };
+        /** @description Someone who voted for an option. */
+        Voter: {
+            user: components["schemas"]["UserSummary"];
+            /** Format: date-time */
+            votedAt: string;
+        };
+        /** @description A page of an option's voters. */
+        VotersPage: {
+            /** @description Newest first. */
+            items: components["schemas"]["Voter"][];
+            /** @description Pass as `cursor` for the next page; `null` on the last page. */
+            nextCursor: string | null;
+        };
     };
     responses: never;
     parameters: never;
@@ -1413,6 +2336,178 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["NotReady"];
+                };
+            };
+        };
+    };
+    getSampleData: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Where sample data stands. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SampleDataStatus"];
+                };
+            };
+            /** @description `unauthorized`. */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ApiProblem"];
+                };
+            };
+            /** @description `forbidden`: not an owner. */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ApiProblem"];
+                };
+            };
+            /** @description `not_found`: sample data is turned off on this server. */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ApiProblem"];
+                };
+            };
+        };
+    };
+    addSampleData: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["AddSampleDataRequest"];
+            };
+        };
+        responses: {
+            /** @description Adding has started. */
+            202: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SampleDataStatus"];
+                };
+            };
+            /** @description `unauthorized`. */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ApiProblem"];
+                };
+            };
+            /** @description `forbidden`: not an owner. */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ApiProblem"];
+                };
+            };
+            /** @description `not_found`: sample data is turned off on this server. */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ApiProblem"];
+                };
+            };
+            /** @description `sample_data_busy`: sample data is being added or removed; `sample_data_exists`: it's already there. */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ApiProblem"];
+                };
+            };
+            /** @description `validation_failed`: `people` isn't 50, 300 or 3,000. */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ApiProblem"];
+                };
+            };
+        };
+    };
+    removeSampleData: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Removing has started. */
+            202: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SampleDataStatus"];
+                };
+            };
+            /** @description `unauthorized`. */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ApiProblem"];
+                };
+            };
+            /** @description `forbidden`: not an owner. */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ApiProblem"];
+                };
+            };
+            /** @description `not_found`: sample data is turned off on this server. */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ApiProblem"];
+                };
+            };
+            /** @description `sample_data_busy`: sample data is being added or removed. */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ApiProblem"];
                 };
             };
         };
@@ -1533,6 +2628,387 @@ export interface operations {
             };
             /** @description `unauthorized`. */
             401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ApiProblem"];
+                };
+            };
+        };
+    };
+    deleteComment: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The comment's ID. */
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Deleted. */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description `unauthorized`. */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ApiProblem"];
+                };
+            };
+            /** @description `forbidden`. */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ApiProblem"];
+                };
+            };
+            /** @description `not_found`. */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ApiProblem"];
+                };
+            };
+        };
+    };
+    updateComment: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The comment's ID. */
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["UpdateCommentRequest"];
+            };
+        };
+        responses: {
+            /** @description The edited comment. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Comment"];
+                };
+            };
+            /** @description `unauthorized`. */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ApiProblem"];
+                };
+            };
+            /** @description `forbidden`: not the author. */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ApiProblem"];
+                };
+            };
+            /** @description `not_found`. */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ApiProblem"];
+                };
+            };
+            /** @description `group_archived`. */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ApiProblem"];
+                };
+            };
+            /** @description `validation_failed`. */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ApiProblem"];
+                };
+            };
+        };
+    };
+    setCommentReaction: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The comment's ID. */
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["SetReactionRequest"];
+            };
+        };
+        responses: {
+            /** @description The comment's reactions now. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ReactionSummary"];
+                };
+            };
+            /** @description `unauthorized`. */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ApiProblem"];
+                };
+            };
+            /** @description `forbidden`: not a member of the post's group. */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ApiProblem"];
+                };
+            };
+            /** @description `not_found`: no such comment the caller can read. */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ApiProblem"];
+                };
+            };
+            /** @description `group_archived`. */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ApiProblem"];
+                };
+            };
+            /** @description `validation_failed`. */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ApiProblem"];
+                };
+            };
+            /** @description `rate_limited`. */
+            429: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ApiProblem"];
+                };
+            };
+        };
+    };
+    deleteCommentReaction: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The comment's ID. */
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The comment's reactions now. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ReactionSummary"];
+                };
+            };
+            /** @description `unauthorized`. */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ApiProblem"];
+                };
+            };
+            /** @description `forbidden`: not a member of the post's group. */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ApiProblem"];
+                };
+            };
+            /** @description `not_found`: no such comment the caller can read. */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ApiProblem"];
+                };
+            };
+            /** @description `group_archived`. */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ApiProblem"];
+                };
+            };
+            /** @description `rate_limited`. */
+            429: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ApiProblem"];
+                };
+            };
+        };
+    };
+    listCommentReactions: {
+        parameters: {
+            query?: {
+                /** @description Only people who reacted with this. */
+                type?: "like" | "love" | "celebrate" | "thanks" | "insightful" | "funny" | "sad";
+                /** @description The `nextCursor` of the previous page. */
+                cursor?: string;
+                /** @description Page size, 1 to 50 (default 20). */
+                limit?: number;
+            };
+            header?: never;
+            path: {
+                /** @description The comment's ID. */
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description A page of who reacted. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ReactorsPage"];
+                };
+            };
+            /** @description `unauthorized`. */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ApiProblem"];
+                };
+            };
+            /** @description `not_found`: no such comment the caller can read. */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ApiProblem"];
+                };
+            };
+            /** @description `validation_failed`: a bad `type`, `limit` or `cursor`. */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ApiProblem"];
+                };
+            };
+        };
+    };
+    listReplies: {
+        parameters: {
+            query?: {
+                /** @description The `nextCursor` of the previous page. */
+                cursor?: string;
+                /** @description Page size, 1 to 50 (default 20). */
+                limit?: number;
+            };
+            header?: never;
+            path: {
+                /** @description The comment's ID. */
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description A page of replies. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["RepliesPage"];
+                };
+            };
+            /** @description `unauthorized`. */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ApiProblem"];
+                };
+            };
+            /** @description `not_found`: no such comment the caller can read. */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ApiProblem"];
+                };
+            };
+            /** @description `validation_failed`: a bad `limit` or `cursor`. */
+            422: {
                 headers: {
                     [name: string]: unknown;
                 };
@@ -2499,7 +3975,7 @@ export interface operations {
         };
         requestBody: {
             content: {
-                "application/json": components["schemas"]["PostBodyRequest"];
+                "application/json": components["schemas"]["CreatePostRequest"];
             };
         };
         responses: {
@@ -2557,7 +4033,7 @@ export interface operations {
                     "application/problem+json": components["schemas"]["ApiProblem"];
                 };
             };
-            /** @description `validation_failed`: the body, or an `Idempotency-Key` that's malformed or was used for a different post. */
+            /** @description `validation_failed`: the body, attachments, the poll, or an `Idempotency-Key` that's malformed or was used for a different post. */
             422: {
                 headers: {
                     [name: string]: unknown;
@@ -2987,6 +4463,57 @@ export interface operations {
             };
         };
     };
+    previewLink: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["LinkPreviewRequest"];
+            };
+        };
+        responses: {
+            /** @description The preview, or `null`. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["LinkPreviewResponse"];
+                };
+            };
+            /** @description `unauthorized`. */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ApiProblem"];
+                };
+            };
+            /** @description `validation_failed`: no `url`. */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ApiProblem"];
+                };
+            };
+            /** @description `rate_limited`. */
+            429: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ApiProblem"];
+                };
+            };
+        };
+    };
     listMySessions: {
         parameters: {
             query?: never;
@@ -3075,6 +4602,129 @@ export interface operations {
             };
             /** @description `not_found`: no such active session of the caller's. */
             404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ApiProblem"];
+                };
+            };
+        };
+    };
+    getMedia: {
+        parameters: {
+            query?: {
+                /** @description `1` to download the item instead of showing it. */
+                download?: string;
+            };
+            header?: {
+                /** @description One range of bytes, such as `bytes=0-1023`. */
+                Range?: string | null;
+            };
+            path: {
+                /** @description The upload's or attachment's ID. */
+                id: string;
+                /** @description Which size: files have `full` only, link-preview images `large` only. */
+                variant: "full" | "large" | "thumb";
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The bytes, with the sniffed `Content-Type`. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/octet-stream": number[];
+                };
+            };
+            /** @description The range asked for. */
+            206: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/octet-stream": number[];
+                };
+            };
+            /** @description Not modified: the `If-None-Match` ETag still holds. */
+            304: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description `unauthorized`. */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ApiProblem"];
+                };
+            };
+            /** @description `not_found`: no such item or variant, or the caller can't read it. */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ApiProblem"];
+                };
+            };
+            /** @description The range is past the end. */
+            416: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ApiProblem"];
+                };
+            };
+        };
+    };
+    reportPostViews: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["SeenPostsRequest"];
+            };
+        };
+        responses: {
+            /** @description Recorded, or ignored. */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description `unauthorized`. */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ApiProblem"];
+                };
+            };
+            /** @description `validation_failed`: not 1 to 50 post IDs. */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ApiProblem"];
+                };
+            };
+            /** @description `rate_limited`. */
+            429: {
                 headers: {
                     [name: string]: unknown;
                 };
@@ -3194,7 +4844,7 @@ export interface operations {
         };
         requestBody: {
             content: {
-                "application/json": components["schemas"]["PostBodyRequest"];
+                "application/json": components["schemas"]["UpdatePostRequest"];
             };
         };
         responses: {
@@ -3243,8 +4893,165 @@ export interface operations {
                     "application/problem+json": components["schemas"]["ApiProblem"];
                 };
             };
-            /** @description `validation_failed`. */
+            /** @description `validation_failed`: the body, attachments, a `poll`, or no field at all. */
             422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ApiProblem"];
+                };
+            };
+            /** @description `rate_limited`. */
+            429: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ApiProblem"];
+                };
+            };
+        };
+    };
+    listComments: {
+        parameters: {
+            query?: {
+                /** @description The `olderCursor` of the page after this one: loads the comments before it. */
+                before?: string;
+                /** @description Page size, 1 to 50 (default 20). */
+                limit?: number;
+            };
+            header?: never;
+            path: {
+                /** @description The post's ID. */
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description A page of comments. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CommentsPage"];
+                };
+            };
+            /** @description `unauthorized`. */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ApiProblem"];
+                };
+            };
+            /** @description `not_found`: no such post the caller can read. */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ApiProblem"];
+                };
+            };
+            /** @description `validation_failed`: a bad `limit` or `before`. */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ApiProblem"];
+                };
+            };
+        };
+    };
+    createComment: {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description 1 to 64 visible ASCII characters, unique per comment: repeating it returns the comment it created. */
+                "Idempotency-Key"?: string | null;
+            };
+            path: {
+                /** @description The post's ID. */
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["CreateCommentRequest"];
+            };
+        };
+        responses: {
+            /** @description Already commented with this `Idempotency-Key` (same post and thread, same first body): that comment as it is now. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Comment"];
+                };
+            };
+            /** @description Commented. */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Comment"];
+                };
+            };
+            /** @description `unauthorized`. */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ApiProblem"];
+                };
+            };
+            /** @description `forbidden`: not a member of the post's group. */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ApiProblem"];
+                };
+            };
+            /** @description `not_found`: no such post the caller can read, or the comment this `Idempotency-Key` created has since been deleted. */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ApiProblem"];
+                };
+            };
+            /** @description `group_archived`. */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ApiProblem"];
+                };
+            };
+            /** @description `validation_failed`: the body, `parentId`, or an `Idempotency-Key` that's malformed or was used for a different comment. */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ApiProblem"];
+                };
+            };
+            /** @description `rate_limited`. */
+            429: {
                 headers: {
                     [name: string]: unknown;
                 };
@@ -3363,6 +5170,541 @@ export interface operations {
             };
         };
     };
+    closePoll: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The post's ID. */
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The closed poll. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Poll"];
+                };
+            };
+            /** @description `unauthorized`. */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ApiProblem"];
+                };
+            };
+            /** @description `forbidden`: not the post's author, or an admin or moderator of the group. */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ApiProblem"];
+                };
+            };
+            /** @description `not_found`: no such post the caller can read, or it has no poll. */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ApiProblem"];
+                };
+            };
+            /** @description `group_archived`. */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ApiProblem"];
+                };
+            };
+        };
+    };
+    listPollVoters: {
+        parameters: {
+            query?: {
+                /** @description The `nextCursor` of the previous page. */
+                cursor?: string;
+                /** @description Page size, 1 to 50 (default 20). */
+                limit?: number;
+            };
+            header?: never;
+            path: {
+                /** @description The post's ID. */
+                id: string;
+                /** @description The option's ID. */
+                optionId: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description A page of voters. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["VotersPage"];
+                };
+            };
+            /** @description `unauthorized`. */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ApiProblem"];
+                };
+            };
+            /** @description `not_found`: no such post the caller can read, or no such option in its poll. */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ApiProblem"];
+                };
+            };
+            /** @description `validation_failed`: a bad `limit` or `cursor`. */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ApiProblem"];
+                };
+            };
+        };
+    };
+    votePoll: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The post's ID. */
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["VoteRequest"];
+            };
+        };
+        responses: {
+            /** @description The poll with the caller's votes. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Poll"];
+                };
+            };
+            /** @description `unauthorized`. */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ApiProblem"];
+                };
+            };
+            /** @description `forbidden`: not a member of the post's group. */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ApiProblem"];
+                };
+            };
+            /** @description `not_found`: no such post the caller can read, or it has no poll. */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ApiProblem"];
+                };
+            };
+            /** @description `group_archived` or `poll_closed`. */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ApiProblem"];
+                };
+            };
+            /** @description `validation_failed`: `optionIds` don't fit the poll. */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ApiProblem"];
+                };
+            };
+            /** @description `rate_limited`. */
+            429: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ApiProblem"];
+                };
+            };
+        };
+    };
+    withdrawPollVotes: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The post's ID. */
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The poll without the caller's votes. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Poll"];
+                };
+            };
+            /** @description `unauthorized`. */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ApiProblem"];
+                };
+            };
+            /** @description `forbidden`: not a member of the post's group. */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ApiProblem"];
+                };
+            };
+            /** @description `not_found`: no such post the caller can read, or it has no poll. */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ApiProblem"];
+                };
+            };
+            /** @description `group_archived` or `poll_closed`. */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ApiProblem"];
+                };
+            };
+            /** @description `rate_limited`. */
+            429: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ApiProblem"];
+                };
+            };
+        };
+    };
+    setPostReaction: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The post's ID. */
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["SetReactionRequest"];
+            };
+        };
+        responses: {
+            /** @description The post's reactions now. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ReactionSummary"];
+                };
+            };
+            /** @description `unauthorized`. */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ApiProblem"];
+                };
+            };
+            /** @description `forbidden`: not a member of the post's group. */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ApiProblem"];
+                };
+            };
+            /** @description `not_found`: no such post the caller can read. */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ApiProblem"];
+                };
+            };
+            /** @description `group_archived`. */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ApiProblem"];
+                };
+            };
+            /** @description `validation_failed`. */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ApiProblem"];
+                };
+            };
+            /** @description `rate_limited`. */
+            429: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ApiProblem"];
+                };
+            };
+        };
+    };
+    deletePostReaction: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The post's ID. */
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The post's reactions now. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ReactionSummary"];
+                };
+            };
+            /** @description `unauthorized`. */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ApiProblem"];
+                };
+            };
+            /** @description `forbidden`: not a member of the post's group. */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ApiProblem"];
+                };
+            };
+            /** @description `not_found`: no such post the caller can read. */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ApiProblem"];
+                };
+            };
+            /** @description `group_archived`. */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ApiProblem"];
+                };
+            };
+            /** @description `rate_limited`. */
+            429: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ApiProblem"];
+                };
+            };
+        };
+    };
+    listPostReactions: {
+        parameters: {
+            query?: {
+                /** @description Only people who reacted with this. */
+                type?: "like" | "love" | "celebrate" | "thanks" | "insightful" | "funny" | "sad";
+                /** @description The `nextCursor` of the previous page. */
+                cursor?: string;
+                /** @description Page size, 1 to 50 (default 20). */
+                limit?: number;
+            };
+            header?: never;
+            path: {
+                /** @description The post's ID. */
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description A page of who reacted. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ReactorsPage"];
+                };
+            };
+            /** @description `unauthorized`. */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ApiProblem"];
+                };
+            };
+            /** @description `not_found`: no such post the caller can read. */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ApiProblem"];
+                };
+            };
+            /** @description `validation_failed`: a bad `type`, `limit` or `cursor`. */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ApiProblem"];
+                };
+            };
+        };
+    };
+    listPostViewers: {
+        parameters: {
+            query?: {
+                /** @description The `nextCursor` of the previous page. */
+                cursor?: string;
+                /** @description Page size, 1 to 50 (default 20). */
+                limit?: number;
+            };
+            header?: never;
+            path: {
+                /** @description The post's ID. */
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description A page of who has seen the post. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SeenByPage"];
+                };
+            };
+            /** @description `unauthorized`. */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ApiProblem"];
+                };
+            };
+            /** @description `forbidden`: not the author, or an admin or moderator of the group. */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ApiProblem"];
+                };
+            };
+            /** @description `not_found`: no such post the caller can read. */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ApiProblem"];
+                };
+            };
+            /** @description `validation_failed`: a bad `limit` or `cursor`. */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ApiProblem"];
+                };
+            };
+        };
+    };
     getSetupStatus: {
         parameters: {
             query?: never;
@@ -3443,6 +5785,168 @@ export interface operations {
             };
             /** @description `rate_limited`. */
             429: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ApiProblem"];
+                };
+            };
+        };
+    };
+    createUpload: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "multipart/form-data": components["schemas"]["UploadRequest"];
+            };
+        };
+        responses: {
+            /** @description Uploaded: an attachment that no post has yet, with an empty `altText`. */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Attachment"];
+                };
+            };
+            /** @description The body didn't arrive in full (the connection broke off), or arrived in too many small pieces: more than 16,384 and one for every 256 bytes. */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ApiProblem"];
+                };
+            };
+            /** @description `unauthorized`. */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ApiProblem"];
+                };
+            };
+            /** @description `forbidden`: a cookie without `X-Beacon-Client: web`. */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ApiProblem"];
+                };
+            };
+            /** @description The upload stalled: nothing arrived for 60 seconds. */
+            408: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ApiProblem"];
+                };
+            };
+            /** @description `upload_too_large`: over `BEACON_UPLOAD_MAX_MB`. */
+            413: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ApiProblem"];
+                };
+            };
+            /** @description Not `multipart/form-data`. */
+            415: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ApiProblem"];
+                };
+            };
+            /** @description `validation_failed` on `file`: not one part named `file` with a file name, more than 64 KiB of form data around the file (the preamble, the part's headers, the boundaries and the epilogue together), an empty file, or an image that's too large, needs more memory to process than the server allows, can't be read, takes over 15 seconds to process, or whose file is over 128 MiB. */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ApiProblem"];
+                };
+            };
+            /** @description `rate_limited`: over 30 uploads a minute; 10 of the caller's uploads already in progress, checked before the body is read; or 10 of the caller's images already waiting or processing. Try again after the `Retry-After` header's seconds: 10 for uploads in progress, 15 for images. */
+            429: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ApiProblem"];
+                };
+            };
+            /** @description `busy`: the server is busy with other images, and this one waited 2 minutes for its turn to be processed. Try again after the `Retry-After` header's seconds (30). */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ApiProblem"];
+                };
+            };
+            /** @description `storage_full`: the server would have less than 2 GiB free, counting the uploads in progress. Checked before the body is read, and again as the file arrives. */
+            507: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ApiProblem"];
+                };
+            };
+        };
+    };
+    deleteUpload: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The upload's ID. */
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Deleted. */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description `unauthorized`. */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ApiProblem"];
+                };
+            };
+            /** @description `forbidden`: a cookie without `X-Beacon-Client: web`. */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ApiProblem"];
+                };
+            };
+            /** @description `not_found`. */
+            404: {
                 headers: {
                     [name: string]: unknown;
                 };

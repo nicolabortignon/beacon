@@ -1,5 +1,6 @@
 // A post in a feed: its group (on feeds that mix groups), author, time, labels and body, with a
-// "More" action sheet built from the post's viewer flags.
+// "More" action sheet built from the post's viewer flags, then its photos, files and link preview or
+// its poll, and its engagement footer (reactions, comments, seen by).
 
 import { parseBeaconMarkdown, type Post } from '@beacon/core';
 import { ActionButton, Avatar, Text, useTheme } from '@beacon/ui-native';
@@ -8,7 +9,10 @@ import { memo, useCallback, useMemo } from 'react';
 import { AccessibilityInfo, Alert, Linking, Pressable, View } from 'react-native';
 import { useActionSheet } from '@/components/ActionSheetHost';
 import { BeaconMarkdown } from '@/components/BeaconMarkdown';
+import { PollView } from '@/components/engagement/PollView';
+import { PostEngagement } from '@/components/engagement/PostEngagement';
 import { Icon } from '@/components/Icon';
+import { PostMedia } from '@/components/media/PostMedia';
 import type { ApiError } from '@/lib/api';
 import { appEvents } from '@/lib/events';
 import { postMenuActions, type PostMenuAction } from '@/lib/groups';
@@ -186,7 +190,7 @@ export const PostCard = memo(function PostCard({ post, showGroup, now, onPressMo
             backgroundColor: pressed ? colors.gray[200] : 'transparent',
           })}
         >
-          <Avatar name={post.author.displayName} size={40} />
+          <Avatar name={post.author.displayName} id={post.author.id} size={40} />
           <View style={{ flex: 1, gap: spacing[25] }}>
             <Text variant="titleSm">{post.author.displayName}</Text>
             {timeText !== '' ? <Text variant="meta">{timeText}</Text> : null}
@@ -203,7 +207,12 @@ export const PostCard = memo(function PostCard({ post, showGroup, now, onPressMo
           </ActionButton>
         ) : null}
       </View>
-      <BeaconMarkdown blocks={blocks} onPressLink={openLink} onPressMention={openPerson} onPressHashtag={openHashtag} />
+      {/* A post of photos or files alone has no body. */}
+      {blocks.length > 0 ? <BeaconMarkdown blocks={blocks} onPressLink={openLink} onPressMention={openPerson} onPressHashtag={openHashtag} /> : null}
+      {/* Media or a poll, never both. */}
+      <PostMedia post={post} />
+      {post.poll !== null ? <PollView post={post} poll={post.poll} /> : null}
+      <PostEngagement post={post} />
     </View>
   );
 });

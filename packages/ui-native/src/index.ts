@@ -16,6 +16,7 @@ export { NotificationBadge, type NotificationBadgeProps } from './NotificationBa
 export { NotificationListItem, type NotificationListItemProps } from './NotificationListItem';
 export { SearchField, type SearchFieldProps } from './SearchField';
 export { SegmentedControl, type SegmentedControlOption, type SegmentedControlProps } from './SegmentedControl';
+export { Checkbox, Radio, Switch, type ChoiceProps, type SwitchProps } from './SelectionControls';
 export { boxShadow } from './shadow';
 export { Text, type TextProps, type TextTone } from './Text';
 export { TextField, type TextFieldProps } from './TextField';

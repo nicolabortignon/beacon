@@ -104,7 +104,7 @@ function RequestRow({ request, now, busy, onAnswer }: { request: JoinRequest; no
   return (
     <View style={{ padding: spacing[300], gap: spacing[300] }}>
       <View accessible accessibilityLabel={[name, job, when].filter((part) => part !== null).join(', ')} style={{ flexDirection: 'row', alignItems: 'center', gap: spacing[300] }}>
-        <Avatar name={name} size={44} />
+        <Avatar name={name} id={request.user.id} size={44} />
         <View style={{ flex: 1, gap: spacing[50] }}>
           <Text variant="titleSm">{name}</Text>
           {job !== null ? <Text tone="subdued">{job}</Text> : null}

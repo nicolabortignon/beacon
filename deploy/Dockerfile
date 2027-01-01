@@ -83,7 +83,8 @@ RUN printf '%s\n' '#!/bin/sh' \
 WORKDIR /src
 
 FROM chef AS planner
-COPY --exclude=apps --exclude=packages --exclude=fonts . .
+# The changelog is only for the web app: editing it doesn't rebuild the server.
+COPY --exclude=apps --exclude=packages --exclude=fonts --exclude=CHANGELOG.md . .
 RUN cargo chef prepare --recipe-path recipe.json
 
 FROM chef AS builder
@@ -93,7 +94,10 @@ ARG CARGO_PROFILE_RELEASE_LTO=""
 # Compile-time checked queries use the committed .sqlx data; the build never needs a database.
 ENV SQLX_OFFLINE=true
 COPY --from=planner /src/recipe.json recipe.json
-# Dependencies only: this layer stays cached until Cargo.toml or Cargo.lock change.
+# The recipe holds only the workspace's own manifests. The crates that [patch.crates-io] points at
+# (vendor/) come in whole, or cargo chef cook can't resolve the patch.
+COPY vendor vendor
+# Dependencies only: this layer stays cached until Cargo.toml, Cargo.lock or vendor/ change.
 RUN --mount=type=cache,target=/usr/local/cargo/registry,sharing=locked \
     --mount=type=cache,target=/usr/local/cargo/git,sharing=locked \
     set -eu; \
@@ -101,7 +105,7 @@ RUN --mount=type=cache,target=/usr/local/cargo/registry,sharing=locked \
     if [ -z "$CARGO_BUILD_JOBS" ]; then unset CARGO_BUILD_JOBS; fi; \
     if [ -z "$CARGO_PROFILE_RELEASE_LTO" ]; then unset CARGO_PROFILE_RELEASE_LTO; fi; \
     cargo chef cook --release --zigbuild --target "$target" --recipe-path recipe.json
-COPY --exclude=apps --exclude=packages --exclude=fonts . .
+COPY --exclude=apps --exclude=packages --exclude=fonts --exclude=CHANGELOG.md . .
 RUN --mount=type=cache,target=/usr/local/cargo/registry,sharing=locked \
     --mount=type=cache,target=/usr/local/cargo/git,sharing=locked \
     set -eu; \

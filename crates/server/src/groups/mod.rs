@@ -202,7 +202,10 @@ pub struct GroupViewer {
     /// Add members and answer join requests.
     pub can_manage_members: bool,
     pub can_change_roles: bool,
+    /// Join straight away: open groups, and closed ones for organisation owners and admins, even
+    /// with a pending request (joining closes it).
     pub can_join: bool,
+    /// Ask to join: closed groups, for everyone but organisation owners and admins.
     pub can_request: bool,
     /// Leaving can still fail with `last_admin` when they're the group's only admin.
     pub can_leave: bool,
@@ -721,8 +724,8 @@ fn check_description(errors: &mut Vec<FieldError>, description: &str) -> Option<
 
 /// Create a group
 ///
-/// Creates a group with the caller as its admin. Creating groups and posts shares one limit:
-/// 20 a minute per person.
+/// Creates a group with the caller as its admin. Creating groups, posts and comments shares one
+/// limit: 20 a minute per person.
 #[utoipa::path(
     post,
     path = "/v1/groups",
@@ -841,7 +844,7 @@ pub struct GroupUpdate {
 }
 
 /// A field that may be left out but not sent as `null`.
-fn not_null<'de, D, T>(deserializer: D) -> Result<Option<T>, D::Error>
+pub(crate) fn not_null<'de, D, T>(deserializer: D) -> Result<Option<T>, D::Error>
 where
     D: serde::Deserializer<'de>,
     T: Deserialize<'de>,

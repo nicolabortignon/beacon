@@ -9,14 +9,34 @@ use tokio::net::TcpListener;
 
 use crate::auth::{password, session};
 use crate::config::Config;
-use crate::{AppState, VERSION, app, db, setup};
+use crate::link_previews::LinkPreviews;
+use crate::media::Media;
+use crate::media::store::LocalStore;
+use crate::{AppState, VERSION, app, cleanup, db, jobs, setup};
 
 /// Runs the server until SIGINT or SIGTERM: connects to the database in the background, serves
 /// HTTP, then lets in-flight requests finish before returning.
 pub async fn run(config: Config) -> anyhow::Result<()> {
+    let media = open_media(&config)?;
+    let link_previews = LinkPreviews::from_config(config.link_previews, &config.link_preview_deny)
+        .context("can't set up link previews")?;
+    if !link_previews.enabled() {
+        tracing::info!("link previews are off (BEACON_LINK_PREVIEWS=off)");
+    } else if !config.link_preview_deny.is_empty() {
+        tracing::info!(
+            networks = ?config.link_preview_deny,
+            "link previews also refuse BEACON_LINK_PREVIEW_DENY"
+        );
+    }
     let state = AppState::new(config.git_sha.clone(), config.web_dir.clone())
         .with_public_url(config.public_url.clone())
-        .with_trusted_proxies(config.trusted_proxies.clone());
+        .with_trusted_proxies(config.trusted_proxies.clone())
+        .with_media(media.clone())
+        .with_link_previews(link_previews)
+        .with_sample_data(config.sample_data);
+    if config.sample_data {
+        tracing::info!("owners may add and remove sample data (BEACON_SAMPLE_DATA=on)");
+    }
     let index = state.web_dir().join("index.html");
     if !index.is_file() {
         tracing::warn!(
@@ -31,11 +51,17 @@ pub async fn run(config: Config) -> anyhow::Result<()> {
             let state = state.clone();
             Some(tokio::spawn(async move {
                 db::connect_loop(state.clone(), options).await;
-                if let Some(pool) = state.db() {
-                    setup::announce_setup_token(pool).await;
-                    // Runs until shutdown aborts this task.
-                    session::prune_periodically(pool.clone()).await;
-                }
+                let Some(pool) = state.db().cloned() else {
+                    return Vec::new();
+                };
+                setup::announce_setup_token(&pool).await;
+                // Each in a task of its own, so one that fails can't stop the others. They run
+                // until shutdown; a job cut off mid-run is claimed again once its lock expires.
+                vec![
+                    tokio::spawn(session::prune_periodically(pool.clone())),
+                    tokio::spawn(jobs::work(state.clone(), pool.clone())),
+                    tokio::spawn(cleanup::run_hourly(pool, media)),
+                ]
             }))
         }
         None => {
@@ -67,12 +93,34 @@ pub async fn run(config: Config) -> anyhow::Result<()> {
 
     if let Some(connect) = connect {
         connect.abort();
+        if let Ok(background) = connect.await {
+            for task in background {
+                task.abort();
+            }
+        }
     }
     if let Some(pool) = state.db() {
         pool.close().await;
     }
     tracing::info!("Beacon stopped");
     Ok(())
+}
+
+/// The media store in `BEACON_MEDIA_DIR`, which must be set and writable: without it, uploads
+/// would quietly stay inside the container and vanish with it.
+fn open_media(config: &Config) -> anyhow::Result<Media> {
+    let dir = config.media_dir.as_deref().context(
+        "BEACON_MEDIA_DIR isn't set: set it to the directory where uploads are kept (a volume, so \
+         they outlive the container)",
+    )?;
+    let store = LocalStore::open(dir).with_context(|| {
+        format!(
+            "can't write to BEACON_MEDIA_DIR ({}); it must be a directory the server can write to",
+            dir.display()
+        )
+    })?;
+    tracing::info!(path = %dir.display(), "media directory ready");
+    Ok(Media::new(store, config.upload_max_bytes()))
 }
 
 /// Serves the application on `listener` until `shutdown` completes, then waits for in-flight

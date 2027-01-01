@@ -1,14 +1,10 @@
 import {
-  ActionButton,
-  Avatar,
-  DialogTrigger,
   Header,
   Heading,
   Menu,
   MenuItem,
   MenuSection,
   MenuTrigger,
-  Popover,
   Provider,
   SearchField,
   SideNav,
@@ -18,13 +14,14 @@ import {
   Text,
   ToastContainer
 } from '@react-spectrum/s2';
+import BellIcon from '@react-spectrum/s2/icons/Bell';
 import ChatIcon from '@react-spectrum/s2/icons/Chat';
 import HomeIcon from '@react-spectrum/s2/icons/Home';
-import MenuHamburgerIcon from '@react-spectrum/s2/icons/MenuHamburger';
 import PeopleIcon from '@react-spectrum/s2/icons/People';
 import SettingsIcon from '@react-spectrum/s2/icons/Settings';
+import UserIcon from '@react-spectrum/s2/icons/User';
 import UserGroupIcon from '@react-spectrum/s2/icons/UserGroup';
-import {style} from '@react-spectrum/s2/style' with {type: 'macro'};
+import {focusRing, style} from '@react-spectrum/s2/style' with {type: 'macro'};
 import {
   type NavigateOptions,
   Outlet,
@@ -32,25 +29,31 @@ import {
   useLocation,
   useRouter
 } from '@tanstack/react-router';
-import {useEffect, useState} from 'react';
-import {RouterProvider} from 'react-aria-components';
+import {useEffect} from 'react';
+import {Button as AriaButton, RouterProvider} from 'react-aria-components';
+import {signOutWhenReady} from '../lib/beforeSignOut';
 import {
   type ExternalHref,
   type GroupHref,
   type HashtagHref,
+  type MediaHref,
   type PersonHref,
   type PostHref,
   personHref
 } from '../lib/links';
 import {isAdminRole, useCurrentUser} from '../lib/session';
 import {useSignOut} from '../lib/useSignOut';
+import {TabBar, type TabBarItem} from '../ui/TabBar';
+import {useMediaQuery} from '../ui/useMediaQuery';
+import {Initials} from './Initials';
 import {PAGE_HEADING_ID} from './PageHeading';
 import {VersionFooter} from './VersionFooter';
 
 // S2 and React Aria links take app paths as `href`: route paths (type-checked against the route
-// tree), the addresses of people, groups, posts and hashtags, mailto: links, or (in posts) links
-// to other sites. App paths navigate through the router's RouterProvider in AppRoot; anything on
-// another origin, or opening in a new tab, is left to the browser.
+// tree), the addresses of people, groups, posts and hashtags, mailto: links, (in posts) links to
+// other sites, or attachments to download. App paths navigate through the router's RouterProvider
+// in AppRoot; anything on another origin, opening in a new tab or downloading is left to the
+// browser.
 declare module 'react-aria-components' {
   interface RouterConfig {
     href:
@@ -60,6 +63,7 @@ declare module 'react-aria-components' {
       | PostHref
       | HashtagHref
       | ExternalHref
+      | MediaHref
       | `mailto:${string}`;
     routerOptions: Omit<NavigateOptions, keyof ToOptions | 'href'>;
   }
@@ -79,6 +83,39 @@ function sectionOf(pathname: string): string {
 }
 
 /**
+ * The tab bar on narrow screens, as in the mobile app. People, Settings and Admin open from the Me
+ * page, which stands in for the side navigation's extra sections and the account menu.
+ */
+const TABS: readonly TabBarItem[] = [
+  {id: '/', href: '/', label: 'Home', icon: <HomeIcon />},
+  {id: '/groups', href: '/groups', label: 'Groups', icon: <UserGroupIcon />},
+  {id: '/chat', href: '/chat', label: 'Chat', icon: <ChatIcon />},
+  {id: '/notifications', href: '/notifications', label: 'Notifications', icon: <BellIcon />},
+  {id: '/me', href: '/me', label: 'Me', icon: <UserIcon />}
+];
+
+const SECTIONS_UNDER_ME = new Set(['/me', '/settings', '/admin']);
+
+/**
+ * The tab a page belongs to, or null for pages outside every tab (a post, a hashtag, someone
+ * else's profile). The Me tab covers what opens from the Me page: People, your own profile, your
+ * settings and Admin.
+ */
+function tabOf(pathname: string, ownId: string | undefined): string | null {
+  const section = sectionOf(pathname);
+  if (section === '/people') {
+    const isList = pathname.replace(/\/$/, '') === '/people';
+    const isOwnProfile = ownId !== undefined && pathname === personHref(ownId);
+    return isList || isOwnProfile ? '/me' : null;
+  }
+  if (SECTIONS_UNDER_ME.has(section)) return '/me';
+  return TABS.some(tab => tab.id === section) ? section : null;
+}
+
+/** S2's `md` breakpoint (768px), where the grid below switches layout too. */
+const WIDE_SCREEN = '(min-width: 48rem)';
+
+/**
  * Root route. S2's Provider follows the system colour scheme (no `colorScheme` prop). Its locale
  * is fixed to British English, the language of Beacon's copy; otherwise S2 would take the
  * browser's language, mislabel the page for screen readers and translate its own labels. The
@@ -91,6 +128,7 @@ function sectionOf(pathname: string): string {
  */
 export function AppRoot() {
   const router = useRouter();
+  const isWide = useMediaQuery(WIDE_SCREEN, true);
   useEffect(
     () =>
       router.subscribe('onResolved', ({fromLocation, pathChanged}) => {
@@ -102,7 +140,8 @@ export function AppRoot() {
     <RouterProvider navigate={(href, options) => router.navigate({...options, href})}>
       <Provider locale="en-GB">
         <Outlet />
-        <ToastContainer placement="bottom" />
+        {/* On phones, toasts (errors stay until dismissed) would cover the tab bar. */}
+        <ToastContainer placement={isWide ? 'bottom' : 'top'} />
       </Provider>
     </RouterProvider>
   );
@@ -111,14 +150,17 @@ export function AppRoot() {
 const shell = style({
   display: 'grid',
   gridTemplateAreas: {
-    default: ['header', 'main', 'footer'],
+    default: ['header', 'main', 'footer', 'tabs'],
     md: ['header header', 'nav main', 'nav footer']
   },
   gridTemplateColumns: {
     default: ['1fr'],
     md: ['auto', '1fr']
   },
-  gridTemplateRows: ['auto', '1fr', 'auto'],
+  gridTemplateRows: {
+    default: ['auto', '1fr', 'auto', 'auto'],
+    md: ['auto', '1fr', 'auto']
+  },
   minHeight: 'screen'
 });
 
@@ -168,7 +210,6 @@ const wordmark = style({font: 'title-lg', color: 'heading'});
 
 const navColumn = style({
   gridArea: 'nav',
-  display: {default: 'none', md: 'block'},
   position: 'sticky',
   top: 56,
   alignSelf: 'start',
@@ -176,6 +217,30 @@ const navColumn = style({
   boxSizing: 'border-box',
   paddingX: 12,
   paddingBottom: 16
+});
+
+// Sticky on the grid item itself, so it stays on screen along the bottom while the page scrolls.
+// It may shrink below the tabs' own width (the bar then scrolls sideways inside itself), so the
+// page never does: reflow at 320px, WCAG 1.4.10.
+const tabsArea = style({
+  gridArea: 'tabs',
+  minWidth: 0,
+  position: 'sticky',
+  bottom: 0,
+  zIndex: 1
+});
+
+// The account menu's trigger is the person's initials: a 32px circle keeps them at 14px, where an
+// S2 ActionButton would shrink an avatar to one line (about 18px) and its initials below 11px.
+const accountButton = style({
+  ...focusRing(),
+  display: 'flex',
+  flexShrink: 0,
+  padding: 0,
+  borderStyle: 'none',
+  borderRadius: 'full',
+  backgroundColor: 'transparent',
+  opacity: {default: 1, isPressed: 0.8}
 });
 
 const mainPanel = style({
@@ -188,13 +253,15 @@ const mainPanel = style({
 });
 
 /**
- * The app frame: a header with search and the account menu, the main navigation (a side column
- * from 768px, an overlay opened from the header below that), the current page in `main`, and the
- * server version underneath.
+ * The app frame: a header with search, the main navigation, the current page in `main`, and the
+ * server version underneath. From 768px the navigation is a side column and the header has the
+ * account menu; below that, a tab bar along the bottom replaces both.
  */
 export function AppShell() {
   const pathname = useLocation({select: location => location.pathname});
   const section = sectionOf(pathname);
+  const isWide = useMediaQuery(WIDE_SCREEN, true);
+  const ownId = useCurrentUser()?.id;
   return (
     <div className={shell}>
       <a href={`#${PAGE_HEADING_ID}`} className={skipLink}>
@@ -202,23 +269,29 @@ export function AppShell() {
       </a>
       <header className={header}>
         <div className={brand}>
-          <NavigationOverlay pathname={pathname} selectedRoute={section} />
           <span className={wordmark}>Beacon</span>
         </div>
         <search className={style({flexGrow: 1, maxWidth: 480})}>
           <SearchField aria-label="Search Beacon" styles={style({width: 'full'})} />
         </search>
-        <AccountMenu />
+        {isWide && <AccountMenu />}
       </header>
-      <nav aria-label="Main" className={navColumn}>
-        <MainNav selectedRoute={section} />
-      </nav>
+      {isWide && (
+        <nav aria-label="Main" className={navColumn}>
+          <MainNav selectedRoute={section} />
+        </nav>
+      )}
       <Provider background="layer-2" elementType="main" styles={mainPanel}>
         <Outlet />
       </Provider>
       <div className={style({gridArea: 'footer'})}>
         <VersionFooter />
       </div>
+      {!isWide && (
+        <div className={tabsArea}>
+          <TabBar aria-label="Main" items={TABS} selectedId={tabOf(pathname, ownId)} />
+        </div>
+      )}
     </div>
   );
 }
@@ -226,8 +299,10 @@ export function AppShell() {
 function MainNav({selectedRoute}: {selectedRoute: string}) {
   const isAdmin = isAdminRole(useCurrentUser()?.orgRole);
   const sections = SECTIONS.filter(section => !('isAdminOnly' in section) || isAdmin);
+  // S2 marks the item whose href matches, and Admin's href is its first page, not its section.
+  const current = SECTIONS.find(section => section.id === selectedRoute)?.href ?? selectedRoute;
   return (
-    <SideNav aria-label="Main" selectedRoute={selectedRoute}>
+    <SideNav aria-label="Main" selectedRoute={current}>
       {sections.map(({id, href, label, Icon}) => (
         <SideNavItem key={id} id={id} href={href} textValue={label}>
           <SideNavItemContent>
@@ -242,54 +317,20 @@ function MainNav({selectedRoute}: {selectedRoute: string}) {
   );
 }
 
-/** Below 768px the side column is hidden and the navigation opens from the header instead. */
-function NavigationOverlay({pathname, selectedRoute}: {pathname: string; selectedRoute: string}) {
-  const router = useRouter();
-  const [isOpen, setIsOpen] = useState(false);
-
-  // The overlay belongs to the page it was opened on, so any change of page closes it, Back and
-  // Forward included. Resetting while rendering (not in an effect) means it never shows, even for
-  // a frame, on the new page.
-  const [page, setPage] = useState(pathname);
-  if (page !== pathname) {
-    setPage(pathname);
-    setIsOpen(false);
-  }
-
-  return (
-    <div className={style({display: {default: 'contents', md: 'none'}})}>
-      <DialogTrigger isOpen={isOpen} onOpenChange={setIsOpen}>
-        <ActionButton isQuiet aria-label="Open navigation">
-          <MenuHamburgerIcon />
-        </ActionButton>
-        <Popover aria-label="Navigation" placement="bottom start" hideArrow>
-          {/* Choosing a section closes the overlay, even when it's the page already open. */}
-          <RouterProvider
-            navigate={(href, options) => {
-              setIsOpen(false);
-              void router.navigate({...options, href});
-            }}>
-            <MainNav selectedRoute={selectedRoute} />
-          </RouterProvider>
-        </Popover>
-      </DialogTrigger>
-    </div>
-  );
-}
-
 /** The signed-in person's menu: their profile, their settings and signing out. */
 function AccountMenu() {
   const user = useCurrentUser();
   const signOut = useSignOut();
   return (
     <MenuTrigger align="end">
-      <ActionButton isQuiet aria-label="Account" styles={style({marginStart: 'auto'})}>
-        {/* Beacon has no profile photos yet, so S2's empty avatar stands in for one. */}
-        <Avatar alt="" />
-      </ActionButton>
+      {/* Their initials on their own Spectrum colour, until Beacon has profile photos. */}
+      <AriaButton aria-label="Account" className={renderProps => accountButton(renderProps)}>
+        <Initials name={user?.displayName ?? ''} id={user?.id} />
+      </AriaButton>
       <Menu
         onAction={key => {
-          if (key === 'sign-out') signOut.mutate();
+          // A post waiting for its files asks first.
+          if (key === 'sign-out') signOutWhenReady(() => signOut.mutate());
         }}>
         <MenuSection>
           {user && (

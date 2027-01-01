@@ -197,6 +197,97 @@ describe('group page', () => {
     expect(await screen.findByRole('button', {name: 'Ask to join'})).toBeDefined();
   });
 
+  describe('for org owners and admins, a closed group', () => {
+    /** Board as the server shows it to an organisation owner or admin who isn't in it. */
+    function boardOutside(viewer: Partial<Group['viewer']> = {}): Group {
+      return groupFixture(9, {
+        name: 'Board',
+        privacy: 'closed',
+        viewerRole: null,
+        viewer: {...viewerAs.outsider, canJoin: true, canRequest: false, ...viewer}
+      });
+    }
+
+    /** Routes where joining makes the reader a member, whose posts they can then read. */
+    function joinableRoutes(outside: Group): MockRoutes {
+      const joined: Group = {
+        ...outside,
+        viewerRole: 'member',
+        memberCount: outside.memberCount + 1,
+        viewer: viewerAs.member
+      };
+      let current = outside;
+      return groupRoutes(outside, {
+        'GET /api/v1/groups/:id': () => json(current),
+        'GET /api/v1/groups/:id/posts': () =>
+          current === outside
+            ? problem(403, 'forbidden')
+            : json({
+                pinned: [],
+                items: postsFixture(1, 1, {group: groupRefOf(outside)}),
+                nextCursor: null
+              }),
+        'POST /api/v1/groups/:id/join': () => {
+          current = joined;
+          return json({group: joined, request: null});
+        }
+      });
+    }
+
+    it('is joined straight away, without asking', async () => {
+      const board = boardOutside();
+      const {user, api} = renderApp(`/groups/${board.id}`, {
+        user: admin,
+        routes: joinableRoutes(board)
+      });
+
+      expect(await screen.findByText('Join the group to see its posts.')).toBeDefined();
+      expect(screen.queryByRole('button', {name: 'Ask to join'})).toBeNull();
+      await user.click(screen.getByRole('button', {name: 'Join group'}));
+
+      expect(await screen.findByText('You joined Board.')).toBeDefined();
+      expect(api.calls('POST /api/v1/groups/:id/join')).toHaveLength(1);
+      const feed = await screen.findByRole('feed', {name: 'Posts in Board'});
+      expect(within(feed).getAllByRole('article')).toHaveLength(1);
+      expect(screen.getByText('13 members')).toBeDefined();
+      expect(screen.queryByRole('button', {name: 'Join group'})).toBeNull();
+    });
+
+    it('offers Join beside a request they made before', async () => {
+      const board = boardOutside({pendingRequest: true});
+      const {user} = renderApp(`/groups/${board.id}`, {routes: joinableRoutes(board)});
+
+      expect(await screen.findByText('Request sent')).toBeDefined();
+      expect(screen.getByRole('button', {name: 'Cancel request'})).toBeDefined();
+      expect(await screen.findByText('Join the group to see its posts.')).toBeDefined();
+      await user.click(screen.getByRole('button', {name: 'Join group'}));
+
+      expect(await screen.findByText('You joined Board.')).toBeDefined();
+      await screen.findByRole('feed', {name: 'Posts in Board'});
+      expect(screen.queryByText('Request sent')).toBeNull();
+      expect(screen.queryByRole('button', {name: 'Cancel request'})).toBeNull();
+    });
+  });
+
+  it.each([
+    ['an org admin', admin, 'You’ll stop seeing its posts. You can join again at any time.'],
+    [
+      'a member of the organisation',
+      member,
+      'You’ll stop seeing its posts. To come back, ask to join or be added again.'
+    ]
+  ])('tells %s leaving a closed group what coming back takes', async (_, reader, message) => {
+    const board = groupFixture(9, {name: 'Board', privacy: 'closed'});
+    const {user} = renderApp(`/groups/${board.id}`, {user: reader, routes: groupRoutes(board)});
+
+    await user.click(
+      within(await openMoreActions(user)).getByRole('menuitem', {name: 'Leave group…'})
+    );
+
+    const dialog = await screen.findByRole('alertdialog', {name: 'Leave Board?'});
+    expect(within(dialog).getByText(message)).toBeDefined();
+  });
+
   it('leaves a group after confirming', async () => {
     const {user, api} = renderGroup(design, {
       'DELETE /api/v1/groups/:id/members/:userId': () => noContent()

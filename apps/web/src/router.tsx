@@ -37,6 +37,7 @@ const pages = {
   group: lazyRouteComponent(() => import('./routes/group'), 'GroupPage'),
   people: lazyRouteComponent(() => import('./routes/people'), 'PeoplePage'),
   person: lazyRouteComponent(() => import('./routes/person'), 'PersonPage'),
+  me: lazyRouteComponent(() => import('./routes/me'), 'MePage'),
   settings: lazyRouteComponent(() => import('./routes/settings'), 'SettingsLayout'),
   profileSettings: lazyRouteComponent(
     () => import('./routes/settings-profile'),
@@ -48,6 +49,11 @@ const pages = {
   ),
   admin: lazyRouteComponent(() => import('./routes/admin-people'), 'AdminLayout'),
   adminPeople: lazyRouteComponent(() => import('./routes/admin-people'), 'AdminPeoplePage'),
+  adminSampleData: lazyRouteComponent(
+    () => import('./routes/admin-sample-data'),
+    'AdminSampleDataPage'
+  ),
+  changelog: lazyRouteComponent(() => import('./routes/changelog'), 'ChangelogPage'),
   signIn: lazyRouteComponent(() => import('./routes/sign-in'), 'SignInPage'),
   setup: lazyRouteComponent(() => import('./routes/setup'), 'SetupPage'),
   invite: lazyRouteComponent(() => import('./routes/invite'), 'InvitePage')
@@ -165,6 +171,25 @@ const chatRoute = createRoute({
   )
 });
 
+const notificationsRoute = createRoute({
+  getParentRoute: () => shellRoute,
+  path: 'notifications',
+  component: () => (
+    <ComingSoon
+      title="Notifications"
+      heading="Notifications are on their way"
+      description="Mentions, replies and announcements will appear here."
+    />
+  )
+});
+
+// The Me tab on narrow screens: your profile, People, settings, Admin and signing out.
+const meRoute = createRoute({
+  getParentRoute: () => shellRoute,
+  path: 'me',
+  component: pages.me
+});
+
 const peopleRoute = createRoute({
   getParentRoute: () => shellRoute,
   path: 'people',
@@ -230,6 +255,19 @@ const adminPeopleRoute = createRoute({
   component: pages.adminPeople
 });
 
+const adminSampleDataRoute = createRoute({
+  getParentRoute: () => adminRoute,
+  path: 'sample-data',
+  component: pages.adminSampleData
+});
+
+/** What's new: every release in CHANGELOG.md, with the running version marked. */
+const changelogRoute = createRoute({
+  getParentRoute: () => shellRoute,
+  path: 'changelog',
+  component: pages.changelog
+});
+
 /**
  * Any other address, shown inside the app frame so the navigation stays available. (The router's
  * not-found handling would fall back to the root route here, because the frame is a pathless
@@ -285,10 +323,13 @@ const routeTree = rootRoute.addChildren([
     groupsRoute,
     groupRoute,
     chatRoute,
+    notificationsRoute,
+    meRoute,
     peopleRoute,
     personRoute,
     settingsRoute.addChildren([settingsIndexRoute, profileSettingsRoute, securitySettingsRoute]),
-    adminRoute.addChildren([adminIndexRoute, adminPeopleRoute]),
+    adminRoute.addChildren([adminIndexRoute, adminPeopleRoute, adminSampleDataRoute]),
+    changelogRoute,
     unknownPageRoute
   ]),
   signInRoute,
@@ -322,7 +363,9 @@ export function createAppRouter({
     void router.navigate({
       to: '/sign-in',
       search: {redirect: router.state.location.href},
-      replace: true
+      replace: true,
+      // Nothing waiting on the page can stop this, or go without the session anyway.
+      ignoreBlocker: true
     });
   });
   return router;

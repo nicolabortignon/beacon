@@ -27,6 +27,10 @@ pub enum Action {
     GroupUnarchived,
     /// An admin or moderator added someone (joining by oneself isn't logged).
     GroupMemberAdded,
+    /// An organisation owner or admin joined a closed group without asking, the one way of
+    /// joining by oneself that is logged (with their organisation role, and the pending request
+    /// it closed, if any).
+    GroupJoinedAsOrgAdmin,
     /// An admin or moderator removed someone (leaving isn't logged).
     GroupMemberRemoved,
     GroupRoleChanged,
@@ -36,6 +40,14 @@ pub enum Action {
     PostRemoved,
     PostPinned,
     PostUnpinned,
+    /// Someone other than its author deleted a comment.
+    CommentRemoved,
+    /// Someone other than the post's author closed its poll.
+    PollClosed,
+    /// An owner added sample data (written when it's all there, with what was added).
+    SampleDataAdded,
+    /// An owner removed sample data (with what was removed).
+    SampleDataRemoved,
 }
 
 impl Action {
@@ -52,6 +64,7 @@ impl Action {
             Self::GroupArchived => "group.archived",
             Self::GroupUnarchived => "group.unarchived",
             Self::GroupMemberAdded => "group.member_added",
+            Self::GroupJoinedAsOrgAdmin => "group.joined_as_org_admin",
             Self::GroupMemberRemoved => "group.member_removed",
             Self::GroupRoleChanged => "group.role_changed",
             Self::GroupRequestApproved => "group.request_approved",
@@ -59,6 +72,10 @@ impl Action {
             Self::PostRemoved => "post.removed",
             Self::PostPinned => "post.pinned",
             Self::PostUnpinned => "post.unpinned",
+            Self::CommentRemoved => "comment.removed",
+            Self::PollClosed => "poll.closed",
+            Self::SampleDataAdded => "sample_data.added",
+            Self::SampleDataRemoved => "sample_data.removed",
         }
     }
 }
@@ -68,7 +85,8 @@ impl Action {
 pub struct Entry {
     pub actor: Option<Uuid>,
     pub action: Action,
-    /// The kind of thing acted on: `instance`, `invite`, `session`, `user`, `group` or `post`.
+    /// The kind of thing acted on: `instance`, `invite`, `session`, `user`, `group`, `post` or
+    /// `comment`. Sample data is about the `instance`.
     pub target_type: &'static str,
     pub target_id: Option<Uuid>,
     /// Facts about the change. Never secrets, and for profile edits only field names.

@@ -3,12 +3,13 @@
 //! later pages.
 
 use axum::Json;
-use axum::extract::Path;
+use axum::extract::{Path, State};
 use axum::http::StatusCode;
 use serde::{Deserialize, Serialize};
 use utoipa::{IntoParams, ToSchema};
 use uuid::Uuid;
 
+use crate::AppState;
 use crate::auth::session::AuthSession;
 use crate::content;
 use crate::groups;
@@ -84,6 +85,7 @@ pub struct FeedPage {
     ),
 )]
 pub(crate) async fn home(
+    State(state): State<AppState>,
     auth: AuthSession,
     ApiQuery(query): ApiQuery<FeedQuery>,
 ) -> Result<Json<FeedPage>, ApiError> {
@@ -105,8 +107,9 @@ pub(crate) async fn home(
     .fetch_all(&auth.db)
     .await?;
     let (rows, next_cursor) = page::split(rows, limit, post_cursor);
+    let mut conn = auth.db.acquire().await?;
     Ok(Json(FeedPage {
-        items: posts::into_posts(rows, &auth.user)?,
+        items: posts::into_posts(&mut conn, &state, rows, &auth.user).await?,
         next_cursor,
         seen_post_id,
     }))
@@ -193,6 +196,7 @@ pub struct GroupPostsPage {
     ),
 )]
 pub(crate) async fn group(
+    State(state): State<AppState>,
     auth: AuthSession,
     Path(id): Path<String>,
     ApiQuery(query): ApiQuery<FeedQuery>,
@@ -227,9 +231,10 @@ pub(crate) async fn group(
     .fetch_all(&auth.db)
     .await?;
     let (rows, next_cursor) = page::split(rows, limit, post_cursor);
+    let mut conn = auth.db.acquire().await?;
     Ok(Json(GroupPostsPage {
-        pinned: posts::into_posts(pinned, &auth.user)?,
-        items: posts::into_posts(rows, &auth.user)?,
+        pinned: posts::into_posts(&mut conn, &state, pinned, &auth.user).await?,
+        items: posts::into_posts(&mut conn, &state, rows, &auth.user).await?,
         next_cursor,
     }))
 }
@@ -267,6 +272,7 @@ pub struct HashtagPostsPage {
     ),
 )]
 pub(crate) async fn hashtag(
+    State(state): State<AppState>,
     auth: AuthSession,
     Path(tag): Path<String>,
     ApiQuery(query): ApiQuery<FeedQuery>,
@@ -291,9 +297,10 @@ pub(crate) async fn hashtag(
     .fetch_all(&auth.db)
     .await?;
     let (rows, next_cursor) = page::split(rows, limit, post_cursor);
+    let mut conn = auth.db.acquire().await?;
     Ok(Json(HashtagPostsPage {
         tag,
-        items: posts::into_posts(rows, &auth.user)?,
+        items: posts::into_posts(&mut conn, &state, rows, &auth.user).await?,
         next_cursor,
     }))
 }

@@ -13,33 +13,32 @@ import {
 import {style} from '@react-spectrum/s2/style' with {type: 'macro'};
 import {useInfiniteQuery} from '@tanstack/react-query';
 import {useNavigate, useSearch} from '@tanstack/react-router';
-import {useEffect, useState} from 'react';
+import {useEffect, useRef, useState} from 'react';
 import {PageHeading} from '../app/PageHeading';
 import {errorMessage} from '../lib/errors';
 import {personHref} from '../lib/links';
 import {directoryQuery, roleLine} from '../lib/people';
 import {isAdminRole, useCurrentUser} from '../lib/session';
+import {useShowMore} from '../lib/useShowMore';
 
 /** Typing pauses this long before the directory is searched. */
 export const SEARCH_DELAY_MS = 300;
 
-// The directory scrolls inside the page, which fills the window under the 56px header, so the
-// list can load more people as it nears its end.
+// The page is as tall as the directory and scrolls with the window, so the version stays at the
+// bottom, after it. More people load from a button under the list (see useShowMore).
 const page = style({
   display: 'flex',
   flexDirection: 'column',
   gap: 16,
   width: 'full',
   maxWidth: 960,
-  height: '[calc(100dvh - 56px)]',
-  minHeight: 400,
   padding: {default: 16, md: 32},
   boxSizing: 'border-box'
 });
 
 const heading = style({font: 'heading-xl', color: 'heading', margin: 0});
 
-/** The people directory: everyone active in the organisation, searchable, loaded as you scroll. */
+/** The people directory: everyone active in the organisation, searchable, a page at a time. */
 export function PeoplePage() {
   const {q = ''} = useSearch({from: '/shell/people'});
   const navigate = useNavigate({from: '/people'});
@@ -65,14 +64,11 @@ export function PeoplePage() {
 
   const directory = useInfiniteQuery(directoryQuery(q));
   const people = directory.data?.pages.flatMap(result => result.items) ?? [];
-  const loadMore = () => {
-    if (directory.hasNextPage && !directory.isFetchingNextPage) {
-      void directory.fetchNextPage({cancelRefetch: false});
-    }
-  };
+  const area = useRef<HTMLDivElement>(null);
+  const {showMore, controls} = useShowMore(directory, people, area);
 
   return (
-    <div className={page}>
+    <div className={page} ref={area}>
       <title>People · Beacon</title>
       <PageHeading styles={heading}>People</PageHeading>
       {/* Labelled, since the header has a search landmark too. */}
@@ -98,13 +94,11 @@ export function PeoplePage() {
           </ButtonGroup>
         </IllustratedMessage>
       ) : (
+        // No `onLoadMore`: see useShowMore.
         <ListView
           aria-label={q ? `People matching “${q}”` : 'People'}
           items={people}
-          loadingState={
-            directory.isPending ? 'loading' : directory.isFetchingNextPage ? 'loadingMore' : 'idle'
-          }
-          onLoadMore={directory.hasNextPage ? loadMore : undefined}
+          loadingState={directory.isPending ? 'loading' : 'idle'}
           renderEmptyState={() =>
             q ? (
               <IllustratedMessage>
@@ -123,8 +117,7 @@ export function PeoplePage() {
                 </Content>
               </IllustratedMessage>
             )
-          }
-          styles={style({flexGrow: 1, minHeight: 0})}>
+          }>
           {person => (
             <ListViewItem
               id={person.id}
@@ -136,16 +129,27 @@ export function PeoplePage() {
           )}
         </ListView>
       )}
-      {directory.isFetchNextPageError && (
-        <InlineAlert variant="negative">
-          <Heading>More people couldn’t be loaded</Heading>
-          <Content>
-            {errorMessage(directory.error)}{' '}
-            <Button variant="secondary" onPress={loadMore}>
-              Try again
+      {directory.hasNextPage && (
+        <div ref={controls}>
+          {directory.isFetchNextPageError ? (
+            <InlineAlert variant="negative">
+              <Heading>More people couldn’t be loaded</Heading>
+              <Content>
+                {errorMessage(directory.error)}{' '}
+                <Button
+                  variant="secondary"
+                  isPending={directory.isFetchingNextPage}
+                  onPress={showMore}>
+                  Try again
+                </Button>
+              </Content>
+            </InlineAlert>
+          ) : (
+            <Button variant="secondary" isPending={directory.isFetchingNextPage} onPress={showMore}>
+              Show more people
             </Button>
-          </Content>
-        </InlineAlert>
+          )}
+        </div>
       )}
     </div>
   );

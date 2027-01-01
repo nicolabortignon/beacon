@@ -164,7 +164,15 @@ export type ApiErrorCode =
   | 'last_admin'
   | 'company_group'
   | 'privacy_widening'
-  | 'pin_limit';
+  | 'pin_limit'
+  // v0.0.4: engagement and media
+  | 'poll_closed'
+  | 'upload_too_large'
+  | 'storage_full'
+  | 'busy'
+  // v0.0.6: sample data
+  | 'sample_data_busy'
+  | 'sample_data_exists';
 
 /** RFC 9457 problem details with Beacon's `code` extension. */
 export interface ApiProblem {

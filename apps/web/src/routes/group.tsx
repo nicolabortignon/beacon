@@ -161,11 +161,13 @@ function GroupFeed({group}: {group: Group}) {
           <IllustratedMessage>
             <Heading>{`Only members can see posts in ${group.name}`}</Heading>
             <Content>
-              {group.viewer.pendingRequest
-                ? 'Your request to join is waiting for an admin or moderator.'
-                : group.viewer.canRequest
-                  ? 'Ask to join, and you’ll see its posts once an admin or moderator approves.'
-                  : 'An admin or moderator can add you.'}
+              {group.viewer.canJoin
+                ? 'Join the group to see its posts.'
+                : group.viewer.pendingRequest
+                  ? 'Your request to join is waiting for an admin or moderator.'
+                  : group.viewer.canRequest
+                    ? 'Ask to join, and you’ll see its posts once an admin or moderator approves.'
+                    : 'An admin or moderator can add you.'}
             </Content>
           </IllustratedMessage>
         ) : undefined

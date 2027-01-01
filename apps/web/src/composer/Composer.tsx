@@ -3,9 +3,9 @@ import {
   type GroupRef,
   parseBeaconMarkdown,
   POST_LIMITS,
-  type Post
+  type Post,
+  type UpdatePostRequest
 } from '@beacon/core';
-import {$isAutoLinkNode, LinkNode} from '@lexical/link';
 import {AutoLinkPlugin} from '@lexical/react/LexicalAutoLinkPlugin';
 import {type InitialConfigType, LexicalComposer} from '@lexical/react/LexicalComposer';
 import {useLexicalComposerContext} from '@lexical/react/LexicalComposerContext';
@@ -22,20 +22,14 @@ import {RichTextPlugin} from '@lexical/react/LexicalRichTextPlugin';
 import {Button, Content, InlineAlert} from '@react-spectrum/s2';
 import {style} from '@react-spectrum/s2/style' with {type: 'macro'};
 import {useMutation, useQuery, useQueryClient} from '@tanstack/react-query';
-import {$createHeadingNode, HeadingNode} from '@lexical/rich-text';
 import {
   $createParagraphNode,
   $createTextNode,
   $getRoot,
-  COMMAND_PRIORITY_CRITICAL,
   COMMAND_PRIORITY_HIGH,
   type EditorState,
-  FORMAT_TEXT_COMMAND,
   KEY_DOWN_COMMAND,
-  type LexicalEditor,
-  mergeRegister,
-  type TextFormatType,
-  TextNode
+  type LexicalEditor
 } from 'lexical';
 import {type ReactNode, useEffect, useId, useMemo, useRef, useState} from 'react';
 import {errorMessage} from '../lib/errors';
@@ -45,7 +39,13 @@ import {userSummaryOf} from '../lib/people';
 import {postsApi, storePost} from '../lib/posts';
 import {setupStatusQuery, useCurrentUser} from '../lib/session';
 import {toast} from '../lib/toast';
+import {hasVisibleCharacter} from '../lib/text';
 import {sendNewPost} from '../lib/unsent';
+import {AttachButton} from './attachments/AttachButton';
+import {LeaveGuard} from './attachments/LeaveGuard';
+import {ComposerMediaPanel} from './attachments/ComposerMediaPanel';
+import {type ComposerMedia, useComposerMedia} from './attachments/useComposerMedia';
+import {dropTarget} from './attachments/useFileDrop';
 import {
   editable,
   editorArea,
@@ -59,37 +59,24 @@ import {
 import {$importBeaconAst} from './importAst';
 import {$countMentionsAndHashtags, $exportBody, BEACON_TRANSFORMERS} from './markdown';
 import {COMPOSER_NODES} from './nodes';
+import {FormatGuardPlugin, SafeLinksPlugin, URL_MATCHERS} from './plugins';
+import {usePollComposer} from './poll/PollBuilder';
+import type {UnsentPoll} from './poll/pollDraft';
 import {composerTheme} from './theme';
 import {isAllowedUrl, refocus, Toolbar} from './Toolbar';
 import {TypeaheadPlugin} from './TypeaheadPlugin';
 
-
-/** Bare URLs become links as they're typed, the way readers will see them. */
-const URL_MATCHERS = [
-  (text: string) => {
-    const match = /\bhttps?:\/\/[^\s<]+[^\s<.,:;"')\]!?]/i.exec(text);
-    return match
-      ? {index: match.index, length: match[0].length, text: match[0], url: match[0]}
-      : null;
-  }
-];
-
-
-
-
-
-
-
-
 /**
  * Why a body can't be sent as it is, or null. Mirrors the server's limits, and its words where it
- * has them.
+ * has them. A post with attachments may have no text (`allowsEmpty`), but text it has must show.
  */
 export function bodyProblem(
   body: string,
-  {mentions, hashtags}: {mentions: number; hashtags: number}
+  {mentions, hashtags}: {mentions: number; hashtags: number},
+  {allowsEmpty = false}: {allowsEmpty?: boolean} = {}
 ): string | null {
-  if (body === '') return 'Write something first.';
+  if (body === '') return allowsEmpty ? null : 'Write something first.';
+  if (!hasVisibleCharacter(body)) return 'Write something first.';
   const length = [...body].length;
   if (length > POST_LIMITS.maxLength) {
     return (
@@ -119,14 +106,19 @@ export function bodyProblem(
   return null;
 }
 
+/** Said when posting or saving while an upload has failed. */
+const FAILED_UPLOADS = 'Some files weren’t uploaded. Try them again or remove them.';
+
 /** The message for an edit the server refused. */
 function editError(error: unknown): string {
   const problem = problemOf(error);
   if (problem?.code === 'rate_limited') {
     return `You’re editing quickly. Try again ${formatWait(problem.retryAfterSeconds)}.`;
   }
-  const body = problem?.fieldErrors.body;
-  if (problem?.code === 'validation_failed' && body) return body;
+  const fields = problem?.fieldErrors ?? {};
+  const field =
+    fields.body ?? Object.entries(fields).find(([name]) => name.startsWith('attachments'))?.[1];
+  if (problem?.code === 'validation_failed' && field) return field;
   return errorMessage(error, {
     group_archived: 'The group has been archived, so its posts can’t change.',
     forbidden: 'You can’t edit this post.',
@@ -169,6 +161,11 @@ export function NewPostFrame({group, initialText, autoFocus}: NewPostFrameProps)
   const editorRef = useRef<LexicalEditor | null>(null);
   const [empty, setEmpty] = useState(!initialText?.trim());
   const [error, setError] = useState<string | null>(null);
+  // A post has a poll or attachments, never both: while there's a poll (`poll.draft !== null`) it
+  // takes no attachments, and "Add poll" is off while it has some.
+  const poll = usePollComposer();
+  const media = useComposerMedia({hasPoll: poll.draft !== null});
+  const [waitingToPost, setWaitingToPost] = useState(false);
   const audienceId = useId();
   const hintId = useId();
   // Choosing another group answers "Choose a group to post in."
@@ -177,21 +174,52 @@ export function NewPostFrame({group, initialText, autoFocus}: NewPostFrameProps)
 
   function submit() {
     const editor = editorRef.current;
-    if (!editor || !me) return;
-    const {body, counts} = readBody(editor);
-    const problem = bodyProblem(body, counts);
-    if (problem) {
-      setError(problem);
+    if (!editor || !me) {
+      // Signed out meanwhile: the post can't go.
+      setWaitingToPost(false);
       return;
     }
-    if (!group) {
-      setError('Choose a group to post in.');
+    const {attachments} = media;
+    const {body, counts} = readBody(editor);
+    const problem = attachments.hasFailed
+      ? FAILED_UPLOADS
+      : bodyProblem(body, counts, {allowsEmpty: attachments.items.length > 0});
+    if (problem || !group) {
+      setWaitingToPost(false);
+      setError(problem ?? 'Choose a group to post in.');
       return;
     }
     setError(null);
+    if (!poll.check()) {
+      setWaitingToPost(false);
+      return;
+    }
+    if (attachments.isUploading) {
+      // It goes once the files are there (see below).
+      if (!waitingToPost) media.announce('Your post will go once your files have uploaded.');
+      setWaitingToPost(true);
+      return;
+    }
+    setWaitingToPost(false);
     editor.update(() => $getRoot().clear().append($createParagraphNode()));
-    void sendNewPost(queryClient, {group, author: userSummaryOf(me), body});
+    void sendNewPost(queryClient, {
+      group,
+      author: userSummaryOf(me),
+      body,
+      attachments: attachments.attachments(),
+      ...media.linkPreview.field(body),
+      poll: poll.input()
+    });
+    media.reset();
+    poll.reset();
   }
+
+  // A post waiting for its files goes when the last one has uploaded, or says why it can't.
+  const isUploading = media.attachments.isUploading;
+  useEffect(() => {
+    if (waitingToPost && !isUploading) submit();
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [waitingToPost, isUploading]);
 
   return (
     <>
@@ -201,14 +229,23 @@ export function NewPostFrame({group, initialText, autoFocus}: NewPostFrameProps)
         editorRef={editorRef}
         initialText={initialText}
         autoFocus={autoFocus}
+        media={media}
         onSubmit={submit}
         onEmptyChange={setEmpty}>
+        {poll.builder}
         <NewPostFooter
           group={group}
           orgName={orgName}
           audienceId={audienceId}
           hintId={hintId}
-          isPostDisabled={empty}
+          isPostDisabled={empty && media.attachments.items.length === 0}
+          isPostPending={waitingToPost}
+          actions={
+            <>
+              {poll.renderAddButton({isDisabled: media.attachments.items.length > 0})}
+              <AttachButton media={media} />
+            </>
+          }
           onPost={submit}
         />
       </EditorFrame>
@@ -217,6 +254,16 @@ export function NewPostFrame({group, initialText, autoFocus}: NewPostFrameProps)
           <Content>{error}</Content>
         </InlineAlert>
       )}
+      <LeaveGuard
+        what="post"
+        when={waitingToPost}
+        hasFailed={error !== null}
+        onLeave={() => {
+          // Together, so the post doesn't go once nothing is uploading.
+          setWaitingToPost(false);
+          return media.attachments.abandon();
+        }}
+      />
     </>
   );
 }
@@ -236,30 +283,74 @@ export function PostEditor({post, onDone}: PostEditorProps) {
   const unchanged = useRef<string | null>(null);
   const [empty, setEmpty] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const media = useComposerMedia({
+    hasPoll: post.poll !== null,
+    edit: {
+      body: post.body,
+      attachments: post.attachments,
+      linkPreview: post.linkPreview,
+      linkPreviewOff: post.linkPreviewOff
+    }
+  });
+  const [waitingToSave, setWaitingToSave] = useState(false);
+  // Saving once a wait for files is over: a question asked during the wait waits for the save.
+  const [savingAfterWait, setSavingAfterWait] = useState(false);
   const hintId = useId();
   const save = useMutation({
-    mutationFn: (body: string) => postsApi.edit(post.id, {body}),
+    mutationFn: (request: UpdatePostRequest) => postsApi.edit(post.id, request),
     onSuccess: updated => {
+      setSavingAfterWait(false);
       storePost(queryClient, updated);
       toast('positive', 'Post updated.');
       onDone();
     },
-    onError: reason => setError(`Your changes weren’t saved. ${editError(reason)}`)
+    onError: reason => {
+      setSavingAfterWait(false);
+      setError(`Your changes weren’t saved. ${editError(reason)}`);
+    }
   });
 
   function submit() {
     const editor = editorRef.current;
     if (!editor || save.isPending) return;
+    const {attachments} = media;
     const {body, counts} = readBody(editor);
-    const problem = bodyProblem(body, counts);
+    const problem = attachments.hasFailed
+      ? FAILED_UPLOADS
+      : bodyProblem(body, counts, {allowsEmpty: attachments.items.length > 0});
     if (problem) {
+      setWaitingToSave(false);
       setError(problem);
       return;
     }
     setError(null);
-    if (body === unchanged.current || body === post.body) onDone();
-    else save.mutate(body);
+    if (attachments.isUploading) {
+      if (!waitingToSave) {
+        media.announce('Your changes will be saved once your files have uploaded.');
+      }
+      setWaitingToSave(true);
+      return;
+    }
+    setWaitingToSave(false);
+    const request: UpdatePostRequest = {
+      ...(body === unchanged.current || body === post.body ? {} : {body}),
+      ...(attachments.isChanged ? {attachments: attachments.inputs()} : {}),
+      ...media.linkPreview.field(body)
+    };
+    if (Object.keys(request).length === 0) {
+      onDone();
+      return;
+    }
+    setSavingAfterWait(waitingToSave);
+    save.mutate(request);
   }
+
+  // Saving waits for files being uploaded, as posting does.
+  const isUploading = media.attachments.isUploading;
+  useEffect(() => {
+    if (waitingToSave && !isUploading) submit();
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [waitingToSave, isUploading]);
 
   return (
     <div className={style({display: 'flex', flexDirection: 'column', gap: 8})}>
@@ -269,6 +360,7 @@ export function PostEditor({post, onDone}: PostEditorProps) {
         editorRef={editorRef}
         initialBody={post.body}
         autoFocus
+        media={media}
         onReady={editor => {
           unchanged.current = readBody(editor).body;
         }}
@@ -276,15 +368,22 @@ export function PostEditor({post, onDone}: PostEditorProps) {
         onEmptyChange={setEmpty}>
         <div className={footer}>
           <span id={hintId} className={hint}>{`${shortcut('Enter')} to save`}</span>
-          <div className={style({display: 'flex', gap: 8})}>
-            <Button variant="secondary" onPress={onDone}>
+          <div className={style({display: 'flex', alignItems: 'center', gap: 8})}>
+            <AttachButton media={media} />
+            <Button
+              variant="secondary"
+              onPress={() => {
+                // New uploads would otherwise wait a day on the server for a post.
+                void media.attachments.abandon();
+                onDone();
+              }}>
               Cancel
             </Button>
             {/* Not accent: the composer above has the page's accent button. */}
             <Button
               variant="primary"
-              isDisabled={empty}
-              isPending={save.isPending}
+              isDisabled={empty && media.attachments.items.length === 0}
+              isPending={save.isPending || waitingToSave}
               onPress={submit}>
               Save
             </Button>
@@ -296,6 +395,18 @@ export function PostEditor({post, onDone}: PostEditorProps) {
           <Content>{error}</Content>
         </InlineAlert>
       )}
+      <LeaveGuard
+        what="changes"
+        when={waitingToSave}
+        settling={savingAfterWait}
+        hasFailed={error !== null}
+        onLeave={() => {
+          // Together, so the changes aren't saved once nothing is uploading.
+          setWaitingToSave(false);
+          // A save under way is attaching the uploads: they stay.
+          return save.isPending ? undefined : media.attachments.abandon();
+        }}
+      />
     </div>
   );
 }
@@ -303,28 +414,46 @@ export function PostEditor({post, onDone}: PostEditorProps) {
 export interface DraftEditorProps {
   /** The text of a post that wasn't published. */
   body: string;
-  /** Called with the edited text, to send it. */
-  onSubmit: (body: string) => void;
+  /** It has attachments, so it may have no text. */
+  allowsEmpty?: boolean;
+  /** Its poll, if it has one, to change too. */
+  poll?: UnsentPoll | null;
+  /** Called with the edited text and poll, to send them. */
+  onSubmit: (body: string, poll: UnsentPoll | null) => void;
   onCancel: () => void;
 }
 
 /** Editing a post that wasn't published, in place, before sending it again. */
-export function DraftEditor({body: initialBody, onSubmit, onCancel}: DraftEditorProps) {
+export function DraftEditor({
+  body: initialBody,
+  allowsEmpty = false,
+  poll: initialPoll = null,
+  onSubmit,
+  onCancel
+}: DraftEditorProps) {
   const editorRef = useRef<LexicalEditor | null>(null);
   const [empty, setEmpty] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const hintId = useId();
+  // Only the poll it had, to change or remove: a post that wasn't published never gains one here.
+  const poll = usePollComposer(initialPoll, {
+    onRemoved: () => {
+      if (editorRef.current) refocus(editorRef.current);
+    }
+  });
 
   function submit() {
     const editor = editorRef.current;
     if (!editor) return;
     const {body, counts} = readBody(editor);
-    const problem = bodyProblem(body, counts);
+    const problem = bodyProblem(body, counts, {allowsEmpty});
     if (problem) {
       setError(problem);
       return;
     }
-    onSubmit(body);
+    setError(null);
+    if (!poll.check()) return;
+    onSubmit(body, poll.input());
   }
 
   return (
@@ -337,13 +466,14 @@ export function DraftEditor({body: initialBody, onSubmit, onCancel}: DraftEditor
         autoFocus
         onSubmit={submit}
         onEmptyChange={setEmpty}>
+        {poll.builder}
         <div className={footer}>
           <span id={hintId} className={hint}>{`${shortcut('Enter')} to post`}</span>
           <div className={style({display: 'flex', gap: 8})}>
             <Button variant="secondary" onPress={onCancel}>
               Cancel
             </Button>
-            <Button variant="primary" isDisabled={empty} onPress={submit}>
+            <Button variant="primary" isDisabled={empty && !allowsEmpty} onPress={submit}>
               Post
             </Button>
           </div>
@@ -375,6 +505,7 @@ function EditorFrame({
   initialBody,
   initialText,
   autoFocus,
+  media,
   onReady,
   onSubmit,
   onEmptyChange,
@@ -383,6 +514,8 @@ function EditorFrame({
   label: string;
   describedBy: string;
   editorRef: React.RefObject<LexicalEditor | null>;
+  /** Attachments and the link preview, for posts that can have them. */
+  media?: ComposerMedia;
   /** A post's Beacon Markdown, to edit. */
   initialBody?: string;
   /** Plain text to start from (typed before the editor loaded). */
@@ -415,7 +548,9 @@ function EditorFrame({
   );
   return (
     <LexicalComposer initialConfig={initialConfig}>
-      <div className={frame}>
+      <div
+        className={media?.drop.isDropTarget ? `${frame} ${dropTarget}` : frame}
+        {...media?.drop.dropProps}>
         <Toolbar />
         <div className={editorArea}>
           <RichTextPlugin
@@ -436,6 +571,7 @@ function EditorFrame({
             ErrorBoundary={LexicalErrorBoundary}
           />
         </div>
+        {media && <ComposerMediaPanel media={media} />}
         {children}
       </div>
       <HistoryPlugin />
@@ -457,72 +593,6 @@ function EditorFrame({
       {onReady && <ReadyPlugin onReady={onReady} />}
     </LexicalComposer>
   );
-}
-
-/**
- * Keeps only links Beacon renders (http, https and mailto), however they arrive: typed as
- * Markdown, pasted, or in a post being edited. Any other link gives way to its text.
- */
-function SafeLinksPlugin() {
-  const [editor] = useLexicalComposerContext();
-  useEffect(
-    () =>
-      editor.registerNodeTransform(LinkNode, link => {
-        if ($isAutoLinkNode(link) || isAllowedUrl(link.getURL())) return;
-        for (const child of link.getChildren()) link.insertBefore(child);
-        link.remove();
-      }),
-    [editor]
-  );
-  return null;
-}
-
-/** The text formats Beacon Markdown can write. */
-const WRITABLE_FORMATS: ReadonlySet<TextFormatType> = new Set([
-  'bold',
-  'italic',
-  'strikethrough',
-  'code'
-]);
-const OTHER_FORMATS: readonly TextFormatType[] = [
-  'underline',
-  'highlight',
-  'subscript',
-  'superscript',
-  'lowercase',
-  'uppercase',
-  'capitalize'
-];
-
-/**
- * Keeps the editor to what a post can hold, so it never shows what won't be posted: Control+U
- * and the like do nothing, pasted underline, highlight, subscript and superscript go, and pasted
- * headings below level 3 become level 3.
- */
-function FormatGuardPlugin() {
-  const [editor] = useLexicalComposerContext();
-  useEffect(
-    () =>
-      mergeRegister(
-        editor.registerCommand(
-          FORMAT_TEXT_COMMAND,
-          format => !WRITABLE_FORMATS.has(format),
-          COMMAND_PRIORITY_CRITICAL
-        ),
-        editor.registerNodeTransform(TextNode, node => {
-          for (const format of OTHER_FORMATS) {
-            if (node.hasFormat(format)) node.toggleFormat(format);
-          }
-        }),
-        editor.registerNodeTransform(HeadingNode, heading => {
-          if (['h4', 'h5', 'h6'].includes(heading.getTag())) {
-            heading.replace($createHeadingNode('h3'), true);
-          }
-        })
-      ),
-    [editor]
-  );
-  return null;
 }
 
 /** Control+Enter, or ⌘Enter on a Mac, submits, even while suggestions are open. */
