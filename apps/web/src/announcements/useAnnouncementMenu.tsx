@@ -22,6 +22,7 @@ import {
   type Key,
   type ReactElement,
   type ReactNode,
+  type RefObject,
   useEffect,
   useRef,
   useState
@@ -31,6 +32,7 @@ import {
   announcementHref,
   announcementKeys,
   announcementsApi,
+  PENDING_ANNOUNCEMENTS_REFRESH_MS,
   pendingAnnouncementsQuery,
   storeAnnouncement,
   titleError
@@ -71,7 +73,9 @@ function useMayPublish(post: Post): boolean {
     useQuery({
       ...pendingAnnouncementsQuery,
       enabled: isOwn && isCompany,
-      // Home checks the pending list every minute; a post elsewhere needn't.
+      // Home checks the pending list every minute; a post's menu doesn't check it again, as it
+      // appears, nor keep checking.
+      staleTime: PENDING_ANNOUNCEMENTS_REFRESH_MS,
       refetchInterval: false,
       select: pending => pending.viewerCanPublish
     }).data ?? false;
@@ -85,7 +89,15 @@ function useMayPublish(post: Post): boolean {
  */
 export function useAnnouncementMenu(post: Post): AnnouncementMenu {
   const mayPublish = useMayPublish(post);
-  const [isOpen, setOpen] = useState(false);
+  // S2's DialogContainer keeps the last dialog it showed mounted after it closes. So each opening
+  // is a fresh dialog (its own key), and whether it's still open is told by a ref, not unmounting.
+  const [opening, setOpening] = useState<number | null>(null);
+  const openings = useRef(0);
+  const isOpen = useRef(false);
+  const close = () => {
+    isOpen.current = false;
+    setOpening(null);
+  };
   return {
     items: mayPublish
       ? [
@@ -97,12 +109,16 @@ export function useAnnouncementMenu(post: Post): AnnouncementMenu {
       : [],
     onAction: key => {
       if (key !== MAKE_ANNOUNCEMENT) return false;
-      setOpen(true);
+      isOpen.current = true;
+      openings.current += 1;
+      setOpening(openings.current);
       return true;
     },
     dialog: (
-      <DialogContainer onDismiss={() => setOpen(false)}>
-        {isOpen && <PublishDialog post={post} close={() => setOpen(false)} />}
+      <DialogContainer onDismiss={close}>
+        {opening !== null && (
+          <PublishDialog key={opening} post={post} isOpen={isOpen} close={close} />
+        )}
       </DialogContainer>
     )
   };
@@ -112,7 +128,16 @@ const body = style({font: 'body', color: 'body', margin: 0});
 
 // S2's Dialog renders its children several times, once per part of its layout, so the dialog's
 // state lives here, in the component that renders the Dialog.
-function PublishDialog({post, close}: {post: Post; close: () => void}) {
+function PublishDialog({
+  post,
+  isOpen,
+  close
+}: {
+  post: Post;
+  /** Whether the dialog is still open: closed with Escape while publishing, it isn't. */
+  isOpen: RefObject<boolean>;
+  close: () => void;
+}) {
   const queryClient = useQueryClient();
   const navigate = useNavigate();
   const [title, setTitle] = useState('');
@@ -132,8 +157,10 @@ function PublishDialog({post, close}: {post: Post; close: () => void}) {
       storeAnnouncement(queryClient, announcement);
       void queryClient.invalidateQueries({queryKey: announcementKeys.list()});
       void queryClient.invalidateQueries({queryKey: announcementKeys.pending()});
-      close();
       toast('positive', 'Announcement published.');
+      // Closed with Escape meanwhile: it's published, but the reader stays where they are.
+      if (!isOpen.current) return;
+      close();
       void navigate({href: announcementHref(announcement.id)});
     },
     onError: error => {
@@ -186,7 +213,7 @@ function PublishDialog({post, close}: {post: Post; close: () => void}) {
               name="title"
               isRequired
               autoFocus
-              description="One line, up to 120 characters, shown on the banner."
+              description={`One line, up to ${ANNOUNCEMENT_LIMITS.titleMaxLength} characters, shown on the banner.`}
               value={title}
               onChange={value => {
                 setTitle(value);
@@ -194,19 +221,22 @@ function PublishDialog({post, close}: {post: Post; close: () => void}) {
               }}
               validate={titleError}
             />
-            <Switch isSelected={requiresAcknowledgement} onChange={setRequiresAcknowledgement}>
+            <Switch
+              isSelected={requiresAcknowledgement}
+              onChange={setRequiresAcknowledgement}
+              description={
+                requiresAcknowledgement
+                  ? 'Everyone sees “Acknowledge”, and you can see who has and who hasn’t.'
+                  : 'Everyone sees “Dismiss” instead, and you can see who has dismissed it.'
+              }>
               Ask everyone to acknowledge
             </Switch>
           </Form>
-          <p className={body}>
-            {requiresAcknowledgement
-              ? 'Everyone sees “Acknowledge”, and you can see who has and who hasn’t.'
-              : 'Everyone sees “Dismiss” instead, and you can see who has dismissed it.'}
-          </p>
         </div>
       </Content>
       <ButtonGroup>
-        <Button variant="secondary" onPress={close}>
+        {/* Not while publishing: the announcement's report opens once it's published. */}
+        <Button variant="secondary" isDisabled={publish.isPending} onPress={close}>
           Cancel
         </Button>
         {/* Outside the form, so it submits it through the browser (which runs the fields'
