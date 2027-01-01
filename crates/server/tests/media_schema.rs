@@ -155,7 +155,11 @@ async fn one_live_job_per_kind_and_dedupe_key(pool: PgPool) {
             .await
             .is_err()
     );
-    assert!(enqueue(&pool, "other.kind", Some("https://a.test/")).await.is_ok());
+    assert!(
+        enqueue(&pool, "other.kind", Some("https://a.test/"))
+            .await
+            .is_ok()
+    );
     assert!(enqueue(&pool, "link_preview.fetch", None).await.is_ok());
     assert!(enqueue(&pool, "link_preview.fetch", None).await.is_ok());
     sqlx::query("update jobs set failed_at = now() where id = $1")
