@@ -1481,6 +1481,18 @@ const KNOWN_KEYS: &[(&str, &str)] = &[
     // Into people. Removal deletes what sample people did, and refuses while real people report
     // to them; the rest, sample people never do (they can't sign in) or never have.
     (
+        "announcement_acknowledgements (user_id) -> users, on delete no action",
+        "sample people never acknowledge",
+    ),
+    (
+        "announcements (ended_by) -> users, on delete no action",
+        "sample people never end announcements",
+    ),
+    (
+        "announcements (unpublished_by) -> users, on delete no action",
+        "sample people never un-publish announcements",
+    ),
+    (
         "audit_log (actor_user_id) -> users, on delete no action",
         "sample people never act",
     ),
@@ -1609,6 +1621,11 @@ const KNOWN_KEYS: &[(&str, &str)] = &[
         "deleted with the posts",
     ),
     (
+        "announcements (post_id) -> posts, on delete no action",
+        "only their authors publish posts, so announcements are real people's posts in the \
+         company group, which stay",
+    ),
+    (
         "comments (post_id) -> posts, on delete no action",
         "deleted",
     ),
@@ -1636,6 +1653,11 @@ const KNOWN_KEYS: &[(&str, &str)] = &[
     (
         "post_views (post_id) -> posts, on delete no action",
         "deleted",
+    ),
+    // Into announcements, which stay.
+    (
+        "announcement_acknowledgements (announcement_id) -> announcements, on delete cascade",
+        "announcements stay",
     ),
     // Into the comments that go.
     (

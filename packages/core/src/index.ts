@@ -17,3 +17,4 @@ export * from './engagement';
 export * from './media';
 export * from './sampleData';
 export * from './notifications';
+export * from './announcements';
