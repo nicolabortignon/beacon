@@ -32,6 +32,7 @@ Read before working:
 - **History.** Never force-push or rewrite `main` or `develop`.
 - **Lockfile conflicts.** If `package-lock.json` conflicts on merge, take `develop`'s copy, re-run `npm install` and commit.
 - **Releases.** Only through `scripts/release.sh X.Y.Z`, which bumps `VERSION` and every manifest, updates the changelog and tags, then pushes develop, main and the tag in one atomic push.
+- **Cadence: one feature per release.** Once a feature is reviewed and green, merge it into `develop` and release it straight away (a patch bump); the NAS picks it up. No release waits for another feature, and there are no multi-track milestone batches. Plan work as small vertical slices (server, web, mobile), and split big or risky work into dark server-first releases followed by UI releases.
 
 ## Working in parallel
 - **Two agents.**
