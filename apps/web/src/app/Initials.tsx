@@ -41,6 +41,13 @@ const circle = style<{size: 'M' | 'L'; hue?: InitialsHue}>({
       brown: 'brown-300'
     }
   },
+  font: {
+    size: {
+      M: 'ui',
+      L: 'title-xl'
+    }
+  },
+  // After `font`, which sets a colour of its own.
   color: {
     default: 'gray-800',
     hue: {
@@ -61,12 +68,6 @@ const circle = style<{size: 'M' | 'L'; hue?: InitialsHue}>({
       pink: 'pink-1100',
       cinnamon: 'cinnamon-1100',
       brown: 'brown-1100'
-    }
-  },
-  font: {
-    size: {
-      M: 'ui',
-      L: 'title-xl'
     }
   },
   fontWeight: 'bold',
