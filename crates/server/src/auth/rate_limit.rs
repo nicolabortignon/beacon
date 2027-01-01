@@ -1,6 +1,7 @@
 //! In-memory rate limits for the public endpoints that check secrets (sign-in, setup and invite
-//! acceptance), for creating posts, comments and groups, for editing posts, for reactions and
-//! votes, for view reports, and for uploads and link previews. An attempt counts against every
+//! acceptance), for creating posts, comments and groups, for editing posts, for reactions, votes
+//! and acknowledgements, for view reports, for uploads and link previews, and for publishing
+//! announcements. An attempt counts against every
 //! (limit, key) it carries, each over its own sliding window. Limits are per server process,
 //! which is fine for one replica.
 //!
@@ -37,7 +38,7 @@ pub enum Limit {
     InviteAccept,
     /// Posts, comments and groups created by one person, together: 20 a minute.
     Create,
-    /// Reactions and poll votes by one person, set or taken back: 120 a minute.
+    /// Reactions, poll votes and announcement acknowledgements by one person: 120 a minute.
     React,
     /// Requests reporting which posts one person has seen: 60 a minute.
     ViewReport,
@@ -47,6 +48,8 @@ pub enum Limit {
     Upload,
     /// Link previews one person asks for: 30 a minute.
     LinkPreview,
+    /// Announcements one person publishes: 10 an hour.
+    Announce,
 }
 
 impl Limit {
@@ -60,12 +63,14 @@ impl Limit {
             Self::React => 120,
             Self::ViewReport => 60,
             Self::Edit | Self::Upload | Self::LinkPreview => 30,
+            Self::Announce => 10,
         }
     }
 
     fn window(self) -> Duration {
         match self {
             Self::LoginPerAccount | Self::LoginFailedHere => 15 * MINUTE,
+            Self::Announce => 60 * MINUTE,
             _ => MINUTE,
         }
     }

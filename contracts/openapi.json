@@ -276,6 +276,618 @@
         ]
       }
     },
+    "/api/v1/announcements": {
+      "get": {
+        "tags": [
+          "announcements"
+        ],
+        "summary": "Announcements",
+        "description": "Live and ended announcements the caller can read, newest published first, paginated with\n`cursor` and `limit`.",
+        "operationId": "listAnnouncements",
+        "parameters": [
+          {
+            "name": "cursor",
+            "in": "query",
+            "description": "The `nextCursor` of the previous page.",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "limit",
+            "in": "query",
+            "description": "Page size, 1 to 50 (default 20).",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "format": "int32",
+              "maximum": 50,
+              "minimum": 1
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "A page of announcements.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AnnouncementPage"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "`unauthorized`.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiProblem"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "`validation_failed`: a bad `limit` or `cursor`.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiProblem"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "session": []
+          },
+          {
+            "bearer": []
+          }
+        ]
+      },
+      "post": {
+        "tags": [
+          "announcements"
+        ],
+        "summary": "Publish an announcement",
+        "description": "Makes one of the caller's posts in the company group an announcement, pinned for everyone\nelse until they acknowledge it (or dismiss it, with `requiresAcknowledgement: false`). For\norganisation owners and admins. A post is one announcement at a time\n(`announcement_exists`), and at most 3 are live at once (`announcement_limit`). Audited.\n10 an hour per person.",
+        "operationId": "publishAnnouncement",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/PublishAnnouncementRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "201": {
+            "description": "Published.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Announcement"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "`unauthorized`.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiProblem"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "`forbidden`: not an owner or admin, not the post's author, or not a post in the company group.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiProblem"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "`not_found`: no such post the caller can read.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiProblem"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "`announcement_exists` or `announcement_limit`.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiProblem"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "`validation_failed`: the title, or the request.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiProblem"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "`rate_limited`.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiProblem"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "session": []
+          },
+          {
+            "bearer": []
+          }
+        ]
+      }
+    },
+    "/api/v1/announcements/pending": {
+      "get": {
+        "tags": [
+          "announcements"
+        ],
+        "summary": "Pending announcements",
+        "description": "The announcements pinned for the caller: live ones they can read, didn't publish and haven't\nacknowledged (or dismissed), newest published first. Clients show them above the home feed.",
+        "operationId": "listPendingAnnouncements",
+        "responses": {
+          "200": {
+            "description": "The caller's pending announcements.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PendingAnnouncements"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "`unauthorized`.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiProblem"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "session": []
+          },
+          {
+            "bearer": []
+          }
+        ]
+      }
+    },
+    "/api/v1/announcements/{id}": {
+      "get": {
+        "tags": [
+          "announcements"
+        ],
+        "summary": "An announcement",
+        "description": "An announcement the caller can read, live or ended.",
+        "operationId": "getAnnouncement",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "description": "The announcement's ID.",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "The announcement.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Announcement"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "`unauthorized`.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiProblem"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "`not_found`: no such announcement the caller can read (un-published, or its post deleted, included).",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiProblem"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "session": []
+          },
+          {
+            "bearer": []
+          }
+        ]
+      },
+      "delete": {
+        "tags": [
+          "announcements"
+        ],
+        "summary": "Un-publish an announcement",
+        "description": "Takes an announcement back, live or ended: it's unpinned for everyone and gone from the API,\nand its post is an ordinary post again, which can be published afresh. For organisation\nowners and admins. Audited, with its report at that moment.",
+        "operationId": "unpublishAnnouncement",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "description": "The announcement's ID.",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": "Un-published."
+          },
+          "401": {
+            "description": "`unauthorized`.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiProblem"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "`forbidden`: not an owner or admin.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiProblem"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "`not_found`.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiProblem"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "session": []
+          },
+          {
+            "bearer": []
+          }
+        ]
+      }
+    },
+    "/api/v1/announcements/{id}/acknowledge": {
+      "post": {
+        "tags": [
+          "announcements"
+        ],
+        "summary": "Acknowledge an announcement",
+        "description": "Acknowledges a live announcement, or dismisses it when it doesn't require acknowledgement:\neither way it's no longer pinned for the caller, on any device. Records who and when.\nIdempotent: repeating it changes nothing and answers with the first time. Not for its author\n(`forbidden`); an ended announcement takes no more (`announcement_ended`). Shares the\n120-a-minute limit of reactions and votes.",
+        "operationId": "acknowledgeAnnouncement",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "description": "The announcement's ID.",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Acknowledged: the announcement, with `viewer.acknowledgedAt`.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Announcement"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "`unauthorized`.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiProblem"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "`forbidden`: the caller published it.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiProblem"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "`not_found`.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiProblem"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "`announcement_ended`.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiProblem"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "`rate_limited`.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiProblem"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "session": []
+          },
+          {
+            "bearer": []
+          }
+        ]
+      }
+    },
+    "/api/v1/announcements/{id}/acknowledgements": {
+      "get": {
+        "tags": [
+          "announcements"
+        ],
+        "summary": "Who has acknowledged an announcement, or who hasn't",
+        "description": "`status=acknowledged`: the audience members who have acknowledged it (or dismissed it),\nnewest first, with when. `status=pending`: those who haven't yet, by name. Paginated with\n`cursor` and `limit`; `total` counts the whole list. For the announcement's author and the\norganisation's owners and admins. People deactivated since aren't in either list.",
+        "operationId": "listAnnouncementAcknowledgements",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "description": "The announcement's ID.",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          },
+          {
+            "name": "status",
+            "in": "query",
+            "description": "`acknowledged`: who has, newest first. `pending`: who hasn't, by name. Read after the\npermission checks, so people who may not see the lists learn nothing from a bad value.",
+            "required": true,
+            "schema": {
+              "$ref": "#/components/schemas/AcknowledgementStatus"
+            }
+          },
+          {
+            "name": "cursor",
+            "in": "query",
+            "description": "The `nextCursor` of the previous page of the same list.",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "limit",
+            "in": "query",
+            "description": "Page size, 1 to 50 (default 20).",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "format": "int32",
+              "maximum": 50,
+              "minimum": 1
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "A page of the list.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AcknowledgementsPage"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "`unauthorized`.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiProblem"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "`forbidden`: not its author, an owner or an admin.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiProblem"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "`not_found`.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiProblem"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "`validation_failed`: a missing or bad `status`, or a bad `limit` or `cursor`.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiProblem"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "session": []
+          },
+          {
+            "bearer": []
+          }
+        ]
+      }
+    },
+    "/api/v1/announcements/{id}/end": {
+      "post": {
+        "tags": [
+          "announcements"
+        ],
+        "summary": "End an announcement",
+        "description": "Unpins a live announcement for everyone. It stays, with its report, which stops changing:\nit takes no more acknowledgements, and its audience stays as it was. For organisation owners\nand admins. Ending an ended announcement changes nothing. Audited.",
+        "operationId": "endAnnouncement",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "description": "The announcement's ID.",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Ended: the announcement, with `endedAt`.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Announcement"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "`unauthorized`.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiProblem"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "`forbidden`: not an owner or admin.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiProblem"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "`not_found`.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiProblem"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "session": []
+          },
+          {
+            "bearer": []
+          }
+        ]
+      }
+    },
     "/api/v1/auth/login": {
       "post": {
         "tags": [
@@ -5481,6 +6093,64 @@
         },
         "additionalProperties": false
       },
+      "AcknowledgementEntry": {
+        "type": "object",
+        "description": "Someone in an announcement's audience.",
+        "required": [
+          "user",
+          "acknowledgedAt"
+        ],
+        "properties": {
+          "acknowledgedAt": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "date-time",
+            "description": "When they acknowledged it (or dismissed it); `null` in the pending list."
+          },
+          "user": {
+            "$ref": "#/components/schemas/UserSummary"
+          }
+        }
+      },
+      "AcknowledgementStatus": {
+        "type": "string",
+        "description": "Which side of an announcement's audience to list.",
+        "enum": [
+          "acknowledged",
+          "pending"
+        ]
+      },
+      "AcknowledgementsPage": {
+        "type": "object",
+        "description": "A page of who has acknowledged an announcement, or who hasn't.",
+        "required": [
+          "items",
+          "nextCursor",
+          "total"
+        ],
+        "properties": {
+          "items": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/AcknowledgementEntry"
+            }
+          },
+          "nextCursor": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Pass as `cursor` for the next page; `null` on the last page."
+          },
+          "total": {
+            "type": "integer",
+            "format": "int64",
+            "description": "Everyone on this side of the audience."
+          }
+        }
+      },
       "AddMembersRequest": {
         "type": "object",
         "description": "Add people to a group.",
@@ -5529,6 +6199,166 @@
         },
         "additionalProperties": false
       },
+      "Announcement": {
+        "type": "object",
+        "description": "A company announcement: a post in the company group, published by its author.",
+        "required": [
+          "id",
+          "postId",
+          "group",
+          "author",
+          "title",
+          "excerpt",
+          "requiresAcknowledgement",
+          "publishedAt",
+          "endedAt",
+          "report",
+          "viewer"
+        ],
+        "properties": {
+          "author": {
+            "$ref": "#/components/schemas/UserSummary",
+            "description": "The post's author, who published it."
+          },
+          "endedAt": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "date-time",
+            "description": "When it was ended, unpinning it for everyone; `null` while it's live."
+          },
+          "excerpt": {
+            "type": "string",
+            "description": "The start of the post as plain text (Markdown left out, whitespace collapsed), at most\n280 characters and cut at a word with \"…\". Empty when the post has only attachments."
+          },
+          "group": {
+            "$ref": "#/components/schemas/GroupRef",
+            "description": "The post's group: the company group."
+          },
+          "id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "postId": {
+            "type": "string",
+            "format": "uuid",
+            "description": "The post it announces, which holds the full text (`/posts/{postId}`)."
+          },
+          "publishedAt": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "report": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/AnnouncementReport",
+                "description": "For its author and the organisation's owners and admins (`viewer.canSeeReport`); `null`\nfor everyone else."
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "requiresAcknowledgement": {
+            "type": "boolean",
+            "description": "Whether people acknowledge it (`true`) or dismiss it (`false`). Both are\n`POST /announcements/{id}/acknowledge`."
+          },
+          "title": {
+            "type": "string",
+            "example": "The office is closed on Friday"
+          },
+          "viewer": {
+            "$ref": "#/components/schemas/AnnouncementViewer"
+          }
+        }
+      },
+      "AnnouncementPage": {
+        "type": "object",
+        "description": "A page of announcements.",
+        "required": [
+          "items",
+          "nextCursor",
+          "viewerCanPublish"
+        ],
+        "properties": {
+          "items": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/Announcement"
+            },
+            "description": "Live and ended announcements the caller can read, newest published first."
+          },
+          "nextCursor": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Pass as `cursor` for the next page; `null` on the last page."
+          },
+          "viewerCanPublish": {
+            "type": "boolean",
+            "description": "As in `PendingAnnouncements`."
+          }
+        }
+      },
+      "AnnouncementReport": {
+        "type": "object",
+        "description": "How an announcement is doing: for its author and the organisation's owners and admins.",
+        "required": [
+          "audience",
+          "acknowledged"
+        ],
+        "properties": {
+          "acknowledged": {
+            "type": "integer",
+            "format": "int64",
+            "description": "Members of the audience who acknowledged it, or dismissed it when it doesn't require\nacknowledgement."
+          },
+          "audience": {
+            "type": "integer",
+            "format": "int64",
+            "description": "Who it's pinned for (or was, when it ended): the active members of its group who joined\nbefore it ended, except its author."
+          }
+        }
+      },
+      "AnnouncementViewer": {
+        "type": "object",
+        "description": "What the caller may do with an announcement.",
+        "required": [
+          "acknowledgedAt",
+          "canAcknowledge",
+          "canEnd",
+          "canUnpublish",
+          "canSeeReport"
+        ],
+        "properties": {
+          "acknowledgedAt": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "date-time",
+            "description": "When the caller acknowledged it (or dismissed it), or `null`."
+          },
+          "canAcknowledge": {
+            "type": "boolean",
+            "description": "It's live and the caller didn't publish it. Repeating an acknowledgement is fine, so\nclients offer it while `acknowledgedAt` is `null`: \"Acknowledge\", or \"Dismiss\" when it\ndoesn't require acknowledgement."
+          },
+          "canEnd": {
+            "type": "boolean",
+            "description": "It's live and the caller is an organisation owner or admin."
+          },
+          "canSeeReport": {
+            "type": "boolean",
+            "description": "The caller published it, or is an organisation owner or admin: `report` is filled in."
+          },
+          "canUnpublish": {
+            "type": "boolean",
+            "description": "The caller is an organisation owner or admin."
+          }
+        }
+      },
       "ApiErrorCode": {
         "type": "string",
         "description": "The kinds of problems clients handle, as the `code` member of a problem.",
@@ -5556,7 +6386,10 @@
           "storage_full",
           "busy",
           "sample_data_busy",
-          "sample_data_exists"
+          "sample_data_exists",
+          "announcement_exists",
+          "announcement_limit",
+          "announcement_ended"
         ]
       },
       "ApiProblem": {
@@ -6812,6 +7645,27 @@
           "member"
         ]
       },
+      "PendingAnnouncements": {
+        "type": "object",
+        "description": "The caller's pending announcements.",
+        "required": [
+          "items",
+          "viewerCanPublish"
+        ],
+        "properties": {
+          "items": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/Announcement"
+            },
+            "description": "Live announcements the caller can read, didn't publish and hasn't acknowledged, newest\npublished first. At most 3, since that many can be live."
+          },
+          "viewerCanPublish": {
+            "type": "boolean",
+            "description": "Whether the caller may publish announcements (organisation owners and admins), so clients\nknow whether to offer it on the caller's own posts in the company group."
+          }
+        }
+      },
       "Poll": {
         "type": "object",
         "description": "A post's poll; the post's body is the question. Results and voters are visible to everyone\nwho can read the post.",
@@ -7125,6 +7979,31 @@
             ],
             "description": "IANA time zone name.",
             "example": "Europe/London"
+          }
+        },
+        "additionalProperties": false
+      },
+      "PublishAnnouncementRequest": {
+        "type": "object",
+        "description": "A post to publish as an announcement.",
+        "required": [
+          "postId",
+          "title"
+        ],
+        "properties": {
+          "postId": {
+            "type": "string",
+            "format": "uuid",
+            "description": "One of the caller's undeleted posts in the company group."
+          },
+          "requiresAcknowledgement": {
+            "type": "boolean",
+            "description": "`true` (the default): people acknowledge it. `false`: they dismiss it."
+          },
+          "title": {
+            "type": "string",
+            "description": "One line of 1 to 120 characters after trimming.",
+            "example": "The office is closed on Friday"
           }
         },
         "additionalProperties": false
@@ -8101,6 +8980,10 @@
     {
       "name": "media",
       "description": "Uploads, the images and files attached to posts, and link previews."
+    },
+    {
+      "name": "announcements",
+      "description": "Company announcements, pinned until acknowledged, and who has acknowledged them."
     },
     {
       "name": "admin",
