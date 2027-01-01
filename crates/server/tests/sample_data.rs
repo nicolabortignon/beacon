@@ -1472,134 +1472,212 @@ async fn the_removal_audit_names_up_to_500_real_posts_and_comments(db: PgPool) {
     }
 }
 
-/// Every foreign key into a table removal deletes from or changes, and what removal does about
-/// it. A new one fails `removal_knows_every_foreign_key_into_what_it_removes` until it's here.
+/// Every foreign key in the schema, with what it does on delete, and what removal does about it.
+/// A new key, or a key whose delete action changes (to cascade or set null, say), fails
+/// `removal_knows_every_foreign_key_and_what_it_does_on_delete` until it's here.
 const KNOWN_KEYS: &[(&str, &str)] = &[
     // Into people. Removal deletes what sample people did, and refuses while real people report
     // to them; the rest, sample people never do (they can't sign in) or never have.
     (
-        "audit_log (actor_user_id) -> users",
+        "audit_log (actor_user_id) -> users, on delete no action",
         "sample people never act",
     ),
     (
-        "comment_mentions (user_id) -> users",
+        "comment_mentions (user_id) -> users, on delete no action",
         "deleted; the text stays",
     ),
-    ("comment_reactions (user_id) -> users", "deleted"),
     (
-        "comment_revisions (edited_by) -> users",
+        "comment_reactions (user_id) -> users, on delete no action",
+        "deleted",
+    ),
+    (
+        "comment_revisions (edited_by) -> users, on delete no action",
         "sample people never edit",
     ),
-    ("comments (author_id) -> users", "deleted"),
     (
-        "comments (deleted_by) -> users",
+        "comments (author_id) -> users, on delete no action",
+        "deleted",
+    ),
+    (
+        "comments (deleted_by) -> users, on delete no action",
         "sample people never delete",
     ),
     (
-        "feed_markers (user_id) -> users",
+        "feed_markers (user_id) -> users, on delete no action",
         "sample people never read",
     ),
     (
-        "group_join_requests (decided_by) -> users",
+        "group_join_requests (decided_by) -> users, on delete no action",
         "sample people never decide",
     ),
-    ("group_join_requests (user_id) -> users", "deleted"),
-    ("group_members (user_id) -> users", "deleted"),
     (
-        "groups (created_by) -> users",
+        "group_join_requests (user_id) -> users, on delete no action",
+        "deleted",
+    ),
+    (
+        "group_members (user_id) -> users, on delete no action",
+        "deleted",
+    ),
+    (
+        "groups (created_by) -> users, on delete no action",
         "only sample groups, deleted first",
     ),
-    ("identities (user_id) -> users", "sample people have none"),
     (
-        "invites (invited_by) -> users",
-        "sample people never invite",
-    ),
-    ("media (owner_id) -> users", "sample people never upload"),
-    (
-        "password_credentials (user_id) -> users",
+        "identities (user_id) -> users, on delete cascade",
         "sample people have none",
     ),
-    ("poll_votes (user_id) -> users", "deleted"),
     (
-        "polls (closed_by) -> users",
+        "invites (invited_by) -> users, on delete no action",
+        "sample people never invite",
+    ),
+    (
+        "media (owner_id) -> users, on delete no action",
+        "sample people never upload",
+    ),
+    (
+        "password_credentials (user_id) -> users, on delete cascade",
+        "sample people have none",
+    ),
+    (
+        "poll_votes (user_id) -> users, on delete no action",
+        "deleted",
+    ),
+    (
+        "polls (closed_by) -> users, on delete no action",
         "only sample polls, deleted first",
     ),
     (
-        "post_mentions (user_id) -> users",
+        "post_mentions (user_id) -> users, on delete no action",
         "deleted; the text stays",
     ),
-    ("post_reactions (user_id) -> users", "deleted"),
     (
-        "post_revisions (edited_by) -> users",
+        "post_reactions (user_id) -> users, on delete no action",
+        "deleted",
+    ),
+    (
+        "post_revisions (edited_by) -> users, on delete no action",
         "sample people never edit",
     ),
-    ("post_views (user_id) -> users", "deleted"),
-    ("posts (author_id) -> users", "deleted"),
-    ("posts (deleted_by) -> users", "sample people never delete"),
-    ("posts (pinned_by) -> users", "sample people never pin"),
-    ("sessions (user_id) -> users", "sample people have none"),
     (
-        "users (manager_id) -> users",
+        "post_views (user_id) -> users, on delete no action",
+        "deleted",
+    ),
+    ("posts (author_id) -> users, on delete no action", "deleted"),
+    (
+        "posts (deleted_by) -> users, on delete no action",
+        "sample people never delete",
+    ),
+    (
+        "posts (pinned_by) -> users, on delete no action",
+        "sample people never pin",
+    ),
+    (
+        "sessions (user_id) -> users, on delete cascade",
+        "sample people have none",
+    ),
+    (
+        "users (manager_id) -> users, on delete set null",
         "refused while real people report to sample people",
     ),
     // Into sample groups.
-    ("group_hashtag_counts (group_id) -> groups", "deleted"),
     (
-        "group_join_requests (group_id) -> groups",
+        "group_hashtag_counts (group_id) -> groups, on delete no action",
+        "deleted",
+    ),
+    (
+        "group_join_requests (group_id) -> groups, on delete cascade",
         "deleted with the group",
     ),
     (
-        "group_members (group_id) -> groups",
+        "group_members (group_id) -> groups, on delete cascade",
         "deleted with the group",
     ),
-    ("posts (group_id) -> groups", "deleted"),
+    ("posts (group_id) -> groups, on delete no action", "deleted"),
     // Into the posts that go.
-    ("comments (post_id) -> posts", "deleted"),
-    ("polls (post_id) -> posts", "deleted"),
     (
-        "post_attachments (post_id) -> posts",
+        "comments (post_id) -> posts, on delete no action",
+        "deleted",
+    ),
+    ("polls (post_id) -> posts, on delete no action", "deleted"),
+    (
+        "post_attachments (post_id) -> posts, on delete no action",
         "deleted; the media is detached",
     ),
     (
-        "post_hashtags (post_id) -> posts",
+        "post_hashtags (post_id) -> posts, on delete cascade",
         "deleted; counts in groups that stay go down",
     ),
-    ("post_mentions (post_id) -> posts", "deleted"),
-    ("post_reactions (post_id) -> posts", "deleted"),
-    ("post_revisions (post_id) -> posts", "deleted"),
-    ("post_views (post_id) -> posts", "deleted"),
-    // Into the comments that go.
-    ("comment_mentions (comment_id) -> comments", "deleted"),
-    ("comment_reactions (comment_id) -> comments", "deleted"),
-    ("comment_revisions (comment_id) -> comments", "deleted"),
     (
-        "comments (parent_id, post_id) -> comments",
+        "post_mentions (post_id) -> posts, on delete cascade",
+        "deleted",
+    ),
+    (
+        "post_reactions (post_id) -> posts, on delete no action",
+        "deleted",
+    ),
+    (
+        "post_revisions (post_id) -> posts, on delete no action",
+        "deleted",
+    ),
+    (
+        "post_views (post_id) -> posts, on delete no action",
+        "deleted",
+    ),
+    // Into the comments that go.
+    (
+        "comment_mentions (comment_id) -> comments, on delete cascade",
+        "deleted",
+    ),
+    (
+        "comment_reactions (comment_id) -> comments, on delete no action",
+        "deleted",
+    ),
+    (
+        "comment_revisions (comment_id) -> comments, on delete no action",
+        "deleted",
+    ),
+    (
+        "comments (parent_id, post_id) -> comments, on delete no action",
         "replies go with their parents",
     ),
     // Into the polls that go.
-    ("poll_options (post_id) -> polls", "deleted"),
-    ("poll_votes (option_id, post_id) -> poll_options", "deleted"),
-    ("poll_votes (post_id) -> polls", "deleted"),
-    // Into media, which removal only detaches.
-    ("link_previews (image_media_id) -> media", "media rows stay"),
     (
-        "post_attachments (media_id) -> media",
+        "poll_options (post_id) -> polls, on delete no action",
+        "deleted",
+    ),
+    (
+        "poll_votes (option_id, post_id) -> poll_options, on delete no action",
+        "deleted",
+    ),
+    (
+        "poll_votes (post_id) -> polls, on delete no action",
+        "deleted",
+    ),
+    // Into media, which removal only detaches.
+    (
+        "link_previews (image_media_id) -> media, on delete no action",
+        "media rows stay",
+    ),
+    (
+        "post_attachments (media_id) -> media, on delete no action",
         "deleted with their posts",
     ),
 ];
 
 #[sqlx::test(migrator = "beacon_server::db::MIGRATOR")]
 #[cfg_attr(not(db_tests), ignore = "needs Postgres: set DATABASE_URL")]
-async fn removal_knows_every_foreign_key_into_what_it_removes(db: PgPool) {
+async fn removal_knows_every_foreign_key_and_what_it_does_on_delete(db: PgPool) {
     let keys: Vec<String> = sqlx::query_scalar(
-        "select format('%s (%s) -> %s', c.conrelid::regclass, \
+        "select format('%s (%s) -> %s, on delete %s', c.conrelid::regclass, \
                     (select string_agg(a.attname, ', ' order by k.n) \
                      from unnest(c.conkey) with ordinality as k (attnum, n) \
                      join pg_attribute a on a.attrelid = c.conrelid and a.attnum = k.attnum), \
-                    c.confrelid::regclass) \
-         from pg_constraint c \
-         where c.contype = 'f' and c.confrelid::regclass::text in \
-             ('users', 'groups', 'posts', 'comments', 'polls', 'poll_options', 'media') \
+                    c.confrelid::regclass, \
+                    case c.confdeltype when 'a' then 'no action' when 'r' then 'restrict' \
+                        when 'c' then 'cascade' when 'n' then 'set null' \
+                        when 'd' then 'set default' end) \
+         from pg_constraint c join pg_namespace n on n.oid = c.connamespace \
+         where c.contype = 'f' and n.nspname = 'public' \
          order by 1",
     )
     .fetch_all(&db)
