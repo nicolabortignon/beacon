@@ -18,6 +18,7 @@ import {useNavigate, useParams} from '@tanstack/react-router';
 import {Initials} from '../app/Initials';
 import {PageHeading} from '../app/PageHeading';
 import {PageLayout, PageSection} from '../app/PageLayout';
+import {MessageButton} from '../chat/MessageButton';
 import {errorMessage} from '../lib/errors';
 import {formatDate, formatLocalTime} from '../lib/format';
 import {problemOf} from '../lib/http';
@@ -154,6 +155,7 @@ function Profile({person}: {person: UserProfile}) {
             <Text>Edit profile</Text>
           </LinkButton>
         )}
+        {!isMe && person.status === 'active' && <MessageButton person={person} />}
       </div>
 
       {person.bio && (

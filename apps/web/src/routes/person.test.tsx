@@ -1,5 +1,6 @@
 import {screen, waitFor, within} from '@testing-library/react';
 import {describe, expect, it} from 'vitest';
+import {directFixture, messagesPageFixture} from '../test/chatFixtures';
 import {admin, member, owner, profileOf} from '../test/fixtures';
 import {json, problem} from '../test/mockApi';
 import {renderApp} from '../test/renderApp';
@@ -107,5 +108,63 @@ describe('person page', () => {
     await user.click(screen.getByRole('button', {name: 'Try again'}));
 
     expect(await screen.findByRole('heading', {level: 1, name: 'Theo Mensah'})).toBeDefined();
+  });
+});
+
+describe('messaging someone from their profile', () => {
+  const conversation = directFixture(1, {lastMessage: null, lastReadMessageId: null});
+
+  it('opens the one-to-one with them', async () => {
+    const {user, api, router} = renderApp(`/people/${member.id}`, {
+      routes: {
+        'GET /api/v1/users/:id': () => json(profiles[member.id]),
+        'POST /api/v1/conversations/direct': () => json(conversation, {status: 201}),
+        'GET /api/v1/conversations/:id': () => json(conversation),
+        'GET /api/v1/conversations/:id/messages': () => json(messagesPageFixture([]))
+      }
+    });
+
+    await user.click(await screen.findByRole('button', {name: 'Message'}));
+
+    await waitFor(() => expect(router.state.location.pathname).toBe(`/chat/${conversation.id}`));
+    expect(api.calls('POST /api/v1/conversations/direct')[0]?.body).toEqual({userId: member.id});
+    expect(await screen.findByRole('heading', {level: 1, name: 'Theo Mensah'})).toBeDefined();
+  });
+
+  it('says why a chat couldn’t be started', async () => {
+    const {user} = renderApp(`/people/${member.id}`, {
+      routes: {
+        'GET /api/v1/users/:id': () => json(profiles[member.id]),
+        'POST /api/v1/conversations/direct': () =>
+          problem(429, 'rate_limited', {}, {'Retry-After': '20'})
+      }
+    });
+
+    await user.click(await screen.findByRole('button', {name: 'Message'}));
+
+    expect(
+      await screen.findByText(
+        'A chat with Theo Mensah couldn’t be started. ' +
+          'You’re starting chats quickly. Try again in 20 seconds.'
+      )
+    ).toBeDefined();
+  });
+
+  it('isn’t offered on your own profile', async () => {
+    renderPerson(owner.id);
+
+    await screen.findByRole('heading', {level: 1, name: 'Maya Lindqvist'});
+    expect(screen.queryByRole('button', {name: 'Message'})).toBeNull();
+  });
+
+  it('isn’t offered for a deactivated person', async () => {
+    renderApp(`/people/${member.id}`, {
+      routes: {
+        'GET /api/v1/users/:id': () => json({...profiles[member.id], status: 'deactivated'})
+      }
+    });
+
+    await screen.findByRole('heading', {level: 1, name: 'Theo Mensah'});
+    expect(screen.queryByRole('button', {name: 'Message'})).toBeNull();
   });
 });
