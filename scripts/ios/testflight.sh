@@ -72,6 +72,28 @@ SCHEME="$PROJECT"
 rm -rf "$OUT"
 mkdir -p "$OUT"
 
+# Inside a shell that is already sandboxed (a coding agent's, for example), macOS refuses the
+# sandbox Xcode puts around Swift package manifests ("sandbox_apply: Operation not permitted"),
+# including in the nested xcodebuild that expo-modules-jsi runs with a cleared environment.
+# BEACON_IOS_NESTED_SANDBOX=off turns that inner sandbox off through a shim first on PATH; the
+# outer sandbox still confines the whole build. Leave it on in a normal terminal.
+if [ "${BEACON_IOS_NESTED_SANDBOX:-on}" = off ]; then
+  REAL_XCODEBUILD=$(xcrun -f xcodebuild)
+  mkdir -p "$OUT/bin"
+  printf '#!/bin/sh\nexec "%s" -IDEPackageSupportDisableManifestSandbox=YES "$@"\n' "$REAL_XCODEBUILD" \
+    > "$OUT/bin/xcodebuild"
+  chmod +x "$OUT/bin/xcodebuild"
+  export PATH="$OUT/bin:$PATH"
+  # Xcode puts its own directories first on PATH in build phases, so the nested xcodebuild wouldn't
+  # see the shim. Build expo-modules-jsi's device slice now instead; the phase then finds it cached.
+  JSI_SCRIPT="$ROOT/node_modules/expo-modules-jsi/apple/scripts/build-xcframework.sh"
+  if [ -f "$JSI_SCRIPT" ]; then
+    step "Prebuild ExpoModulesJSI (device slice)"
+    PODS_ROOT="$MOBILE/ios/Pods" PLATFORM_NAME=iphoneos REACT_NATIVE_PATH="$ROOT/node_modules/react-native" \
+      TOOLCHAINS=com.apple.dt.toolchain.XcodeDefault bash "$JSI_SCRIPT"
+  fi
+fi
+
 if [ "$COMPILE_ONLY" = 1 ]; then
   step "Compile a Release build (unsigned)"
   xcodebuild -workspace "$WORKSPACE" -scheme "$SCHEME" -configuration Release \
