@@ -111,7 +111,7 @@ describe('sweepDownloads', () => {
     put('beacon-downloads/m-sharing/Sharing.pdf', NOW - 3 * DOWNLOAD_MAX_AGE_MS);
     disk.directories.add('file:///cache/beacon-downloads/m-empty');
 
-    sweepDownloads(NOW, 'm-sharing');
+    sweepDownloads(NOW, ['m-sharing']);
     expect(contents()).toEqual(['beacon-downloads/m-recent/Recent.pdf', 'beacon-downloads/m-sharing/Sharing.pdf']);
     expect(disk.directories.has('file:///cache/beacon-downloads/m-empty')).toBe(false);
   });

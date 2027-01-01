@@ -50,8 +50,8 @@ function lastChange(folder: Directory): number | null {
   return newest;
 }
 
-/** Deletes downloads older than DOWNLOAD_MAX_AGE_MS, and empty ones, except the folder named `keep`. */
-export function sweepDownloads(now: number, keep: string | null = null): void {
+/** Deletes downloads older than DOWNLOAD_MAX_AGE_MS, and empty ones, except the folders named in `keep`. */
+export function sweepDownloads(now: number, keep: readonly string[] = []): void {
   let entries: (Directory | File)[];
   try {
     const root = new Directory(Paths.cache, DOWNLOADS_DIRECTORY);
@@ -61,7 +61,7 @@ export function sweepDownloads(now: number, keep: string | null = null): void {
     return;
   }
   for (const entry of entries) {
-    if (entry.name === keep) continue;
+    if (keep.includes(entry.name)) continue;
     try {
       const changed = entry instanceof Directory ? lastChange(entry) : null;
       if (changed === null || now - changed > DOWNLOAD_MAX_AGE_MS) deleteQuietly(entry);

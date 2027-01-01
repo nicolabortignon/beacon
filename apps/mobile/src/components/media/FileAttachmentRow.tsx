@@ -1,12 +1,13 @@
 // A file attached to a post: its type icon, name and size (in Geist Mono). A tap downloads it with
-// the session token and opens the share sheet, from which it can be saved or opened in an app.
+// the session token and opens the share sheet, from which it can be saved or opened in an app. While
+// another file's share sheet is open, a downloaded file says it's waiting.
 
 import type { Attachment } from '@beacon/core';
 import { ProgressCircle, Text, useTheme } from '@beacon/ui-native';
 import { useEffect, useRef, useState } from 'react';
 import { Alert, Pressable, View } from 'react-native';
 import { fileTypeFor, formatFileSize, spokenFileSize } from '@/lib/attachments/files';
-import { shareAttachment, type ShareResult } from '@/lib/media/download';
+import { shareAttachment, type ShareResult, type ShareStage } from '@/lib/media/download';
 import { failureDialog } from '@/lib/messages';
 import { useApi } from '@/lib/session';
 import { MediaIcon } from './MediaIcon';
@@ -16,7 +17,7 @@ export function FileAttachmentRow({ file }: { file: Attachment }) {
   const { colors, spacing } = theme;
   const api = useApi();
   const type = fileTypeFor(file.contentType, file.name);
-  const [progress, setProgress] = useState<number | null>(null);
+  const [stage, setStage] = useState<ShareStage | null>(null);
   const running = useRef<AbortController | null>(null);
 
   // A download for a row that has gone (the post scrolled away, the screen closed) stops.
@@ -26,16 +27,16 @@ export function FileAttachmentRow({ file }: { file: Attachment }) {
     if (running.current !== null) return;
     const controller = new AbortController();
     running.current = controller;
-    setProgress(0);
+    setStage({ kind: 'downloading', progress: 0 });
     let result: ShareResult = { ok: false, reason: 'share' };
     try {
-      result = await shareAttachment(api, file, { signal: controller.signal, onProgress: setProgress });
+      result = await shareAttachment(api, file, { signal: controller.signal, onStage: setStage });
     } catch {
       // Reported below, like a share sheet that didn't open.
     } finally {
       // Whatever happened, the row takes taps again.
       running.current = null;
-      setProgress(null);
+      setStage(null);
     }
     if (controller.signal.aborted || result.ok) return;
     if (result.reason === 'unavailable') {
@@ -50,16 +51,20 @@ export function FileAttachmentRow({ file }: { file: Attachment }) {
     if (dialog !== null) Alert.alert(dialog.title, dialog.message, undefined, { cancelable: true });
   };
 
-  const downloading = progress !== null;
-  const percent = downloading ? `${Math.round(progress * 100)}%` : null;
+  // Busy until its share sheet opens; the sheet then covers the screen.
+  const busy = stage !== null && stage.kind !== 'sharing';
+  const percent = stage?.kind === 'downloading' ? `${Math.round(stage.progress * 100)}%` : null;
+  const waiting = stage?.kind === 'waiting';
+  const detail = percent !== null ? `Downloading… ${percent}` : waiting ? 'Waiting…' : formatFileSize(file.size);
+  const spokenStage = percent !== null ? `Downloading, ${percent}` : waiting ? 'Waiting for the share sheet' : null;
 
   return (
     <Pressable
       accessibilityRole="button"
       accessibilityLabel={`${type.label}, ${file.name}, ${spokenFileSize(file.size)}`}
       accessibilityHint="Downloads the file and opens the share sheet"
-      accessibilityState={{ busy: downloading }}
-      accessibilityValue={percent !== null ? { text: `Downloading, ${percent}` } : undefined}
+      accessibilityState={{ busy }}
+      accessibilityValue={spokenStage !== null ? { text: spokenStage } : undefined}
       onPress={open}
       style={({ pressed }) => ({
         flexDirection: 'row',
@@ -80,9 +85,9 @@ export function FileAttachmentRow({ file }: { file: Attachment }) {
         <Text variant="ui" numberOfLines={2} style={{ color: colors.neutralContent }}>
           {file.name}
         </Text>
-        <Text variant="meta">{percent !== null ? `Downloading… ${percent}` : formatFileSize(file.size)}</Text>
+        <Text variant="meta">{detail}</Text>
       </View>
-      {downloading ? <ProgressCircle label="Downloading the file" /> : <MediaIcon name="share" color={colors.neutralSubduedContent} size={20} />}
+      {busy ? <ProgressCircle label={waiting ? 'Waiting for the share sheet' : 'Downloading the file'} /> : <MediaIcon name="share" color={colors.neutralSubduedContent} size={20} />}
     </Pressable>
   );
 }

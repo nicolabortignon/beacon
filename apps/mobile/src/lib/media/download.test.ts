@@ -1,11 +1,14 @@
-// Sharing a file attachment, against stand-ins for expo-file-system and expo-sharing: the download
-// carries the token, lands under the file's own name, isn't repeated for a file already here, and a
-// refusal is read like any other answer. Once shared, the file is deleted (iOS) or left to age out
-// (Android); a share sheet that won't open is reported; and files are shared one at a time.
+// Sharing a file attachment, against stand-ins for expo-file-system, expo-sharing and the app state:
+// the download carries the token, lands under the file's own name, isn't repeated for a file already
+// here, and a refusal is read like any other answer. Downloads run side by side; only the share
+// sheets take turns, and on Android a sheet that never reports closing stops holding up the others
+// once the app is back in the foreground. Once shared, the file is deleted (iOS) or left to age out
+// (Android).
 
 import type { Attachment } from '@beacon/core';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { createApiClient } from '../api';
+import type { ShareStage } from './download';
 
 const fakes = vi.hoisted(() => ({
   disk: new Map<string, number>(),
@@ -16,10 +19,19 @@ const fakes = vi.hoisted(() => ({
   sheet: (): Promise<void> => Promise.resolve(),
   canShare: (): Promise<boolean> => Promise.resolve(true),
   platform: { OS: 'ios' },
-  sweeps: [] as { now: number; keep: string | null }[],
+  appState: new Set<(state: string) => void>(),
+  sweeps: [] as { now: number; keep: string[] }[],
 }));
 
-vi.mock('react-native', () => ({ Platform: fakes.platform }));
+vi.mock('react-native', () => ({
+  Platform: fakes.platform,
+  AppState: {
+    addEventListener: (_event: 'change', listener: (state: string) => void) => {
+      fakes.appState.add(listener);
+      return { remove: () => fakes.appState.delete(listener) };
+    },
+  },
+}));
 
 vi.mock('expo-sharing', () => ({
   isAvailableAsync: () => fakes.canShare(),
@@ -78,8 +90,8 @@ vi.mock('expo-file-system', () => {
 
 vi.mock('./caches', async (importOriginal) => ({
   ...(await importOriginal<typeof import('./caches')>()),
-  sweepDownloads: (now: number, keep: string | null = null) => {
-    fakes.sweeps.push({ now, keep });
+  sweepDownloads: (now: number, keep: readonly string[] = []) => {
+    fakes.sweeps.push({ now, keep: [...keep] });
   },
 }));
 
@@ -98,16 +110,19 @@ const pdf: Attachment = {
   altText: '',
   urls: { full: '/api/v1/media/m-2/full', large: null, thumb: null },
 };
+const rota: Attachment = { ...pdf, id: 'm-3', name: 'Rota.xlsx', urls: { full: '/api/v1/media/m-3/full', large: null, thumb: null } };
 
 const api = createApiClient({ baseUrl: 'https://beacon.example.com', token: 'tok_123', userAgent: 'Beacon/0.0.4 (iOS 18.2; iPhone)' });
 
 const DOWNLOADED = 'file:///cache/beacon-downloads/m-2/Quarterly report.pdf';
+const ROTA = 'file:///cache/beacon-downloads/m-3/Rota.xlsx';
 
 beforeEach(() => {
   fakes.disk.clear();
   fakes.downloads.length = 0;
   fakes.shared.length = 0;
   fakes.sweeps.length = 0;
+  fakes.appState.clear();
   fakes.downloadError = null;
   fakes.sheet = () => Promise.resolve();
   fakes.canShare = () => Promise.resolve(true);
@@ -126,6 +141,17 @@ function deferred() {
 /** Lets pending promises run. */
 const flush = () => new Promise((resolve) => setTimeout(resolve, 0));
 
+/** The app moves to `state`, as AppState reports it. */
+const appState = (state: string) => {
+  for (const listener of [...fakes.appState]) listener(state);
+};
+
+/** What a share reported as it went. */
+function stages() {
+  const seen: ShareStage[] = [];
+  return { seen, onStage: (stage: ShareStage) => seen.push(stage) };
+}
+
 describe('statusFromDownloadError', () => {
   it('finds the status in either platform’s message', () => {
     expect(statusFromDownloadError(new Error('response has status 404'))).toBe(404);
@@ -137,8 +163,8 @@ describe('statusFromDownloadError', () => {
 
 describe('shareAttachment', () => {
   it('downloads the file with the token, under its own name, then opens the share sheet', async () => {
-    const onProgress = vi.fn();
-    expect(await shareAttachment(api, pdf, { onProgress })).toEqual({ ok: true });
+    const { seen, onStage } = stages();
+    expect(await shareAttachment(api, pdf, { onStage })).toEqual({ ok: true });
     expect(fakes.downloads).toEqual([
       {
         url: 'https://beacon.example.com/api/v1/media/m-2/full?download=1',
@@ -146,13 +172,27 @@ describe('shareAttachment', () => {
         options: expect.objectContaining({ headers: { Authorization: 'Bearer tok_123', 'User-Agent': 'Beacon/0.0.4 (iOS 18.2; iPhone)' }, idempotent: true }),
       },
     ]);
-    expect(onProgress).toHaveBeenCalledWith(0.5);
+    expect(seen).toEqual([{ kind: 'downloading', progress: 0.5 }, { kind: 'sharing' }]);
     expect(fakes.shared).toEqual([{ uri: DOWNLOADED, options: { dialogTitle: 'Quarterly report.pdf' } }]);
   });
 
   it('first sweeps downloads that have aged out, keeping this one', async () => {
     await shareAttachment(api, pdf);
-    expect(fakes.sweeps).toEqual([{ now: expect.any(Number), keep: 'm-2' }]);
+    expect(fakes.sweeps).toEqual([{ now: expect.any(Number), keep: ['m-2'] }]);
+  });
+
+  it('keeps the downloads of other shares under way out of the sweep', async () => {
+    const first = deferred();
+    fakes.sheet = () => first.promise;
+    const sharingFirst = shareAttachment(api, pdf);
+    await flush();
+    fakes.sheet = () => Promise.resolve();
+    const sharingSecond = shareAttachment(api, rota);
+    await flush();
+    expect(fakes.sweeps[1]!.keep).toEqual(['m-2', 'm-3']);
+
+    first.resolve();
+    await Promise.all([sharingFirst, sharingSecond]);
   });
 
   it('on iOS, deletes the file once the share sheet has closed', async () => {
@@ -164,6 +204,22 @@ describe('shareAttachment', () => {
 
     sheet.resolve();
     await sharing;
+    expect(fakes.disk.has(DOWNLOADED)).toBe(false);
+  });
+
+  it('on iOS, keeps a file until the last share of it has finished', async () => {
+    const first = deferred();
+    fakes.sheet = () => first.promise;
+    const sharingFirst = shareAttachment(api, pdf);
+    await flush();
+    const sharingAgain = shareAttachment(api, pdf);
+    await flush();
+
+    fakes.sheet = () => Promise.resolve();
+    first.resolve();
+    await sharingFirst;
+    expect(fakes.disk.has(DOWNLOADED)).toBe(true);
+    expect(await sharingAgain).toEqual({ ok: true });
     expect(fakes.disk.has(DOWNLOADED)).toBe(false);
   });
 
@@ -221,33 +277,74 @@ describe('shareAttachment', () => {
     expect(await shareAttachment(api, pdf)).toEqual({ ok: true });
   });
 
-  it('shares one file at a time: another waits until the first share sheet has closed', async () => {
+  it('downloads side by side, with real progress; only the share sheets take turns, and a file waiting says so', async () => {
     const first = deferred();
     fakes.sheet = () => first.promise;
-    const sheet = { ...pdf, id: 'm-3', name: 'Rota.xlsx' };
     const sharingFirst = shareAttachment(api, pdf);
-    const sharingSecond = shareAttachment(api, sheet);
     await flush();
-    expect(fakes.downloads.map((download) => download.target)).toEqual([DOWNLOADED]);
+    const second = stages();
+    const sharingSecond = shareAttachment(api, rota, { onStage: second.onStage });
+    await flush();
+    expect(fakes.downloads.map((download) => download.target)).toEqual([DOWNLOADED, ROTA]);
+    expect(second.seen).toEqual([{ kind: 'downloading', progress: 0.5 }, { kind: 'waiting' }]);
+    expect(fakes.shared).toHaveLength(1);
 
     fakes.sheet = () => Promise.resolve();
     first.resolve();
     expect(await sharingFirst).toEqual({ ok: true });
     expect(await sharingSecond).toEqual({ ok: true });
-    expect(fakes.shared.map((share) => share.uri)).toEqual([DOWNLOADED, 'file:///cache/beacon-downloads/m-3/Rota.xlsx']);
+    expect(fakes.shared.map((share) => share.uri)).toEqual([DOWNLOADED, ROTA]);
+    expect(second.seen.at(-1)).toEqual({ kind: 'sharing' });
   });
 
-  it('drops a share cancelled while it waited for its turn', async () => {
+  it('drops a share cancelled while it waited for the share sheet', async () => {
     const first = deferred();
     fakes.sheet = () => first.promise;
     const sharingFirst = shareAttachment(api, pdf);
+    await flush();
     const controller = new AbortController();
-    const sharingSecond = shareAttachment(api, { ...pdf, id: 'm-3' }, { signal: controller.signal });
+    const sharingSecond = shareAttachment(api, rota, { signal: controller.signal });
+    await flush();
     controller.abort();
 
     first.resolve();
     await sharingFirst;
     expect(await sharingSecond).toEqual({ ok: false, reason: 'download', error: { kind: 'aborted' } });
-    expect(fakes.downloads).toHaveLength(1);
+    expect(fakes.shared.map((share) => share.uri)).toEqual([DOWNLOADED]);
+  });
+
+  it('on Android, stops a share sheet that never says it closed from holding up others once the app is back', async () => {
+    fakes.platform.OS = 'android';
+    fakes.sheet = () => new Promise<void>(() => undefined);
+    const sharingFirst = shareAttachment(api, pdf);
+    await flush();
+    const sharingSecond = shareAttachment(api, rota);
+    await flush();
+    expect(fakes.shared).toHaveLength(1);
+
+    fakes.sheet = () => Promise.resolve();
+    appState('background');
+    appState('active');
+    expect(await sharingFirst).toEqual({ ok: true });
+    expect(await sharingSecond).toEqual({ ok: true });
+    expect(fakes.shared.map((share) => share.uri)).toEqual([DOWNLOADED, ROTA]);
+  });
+
+  it('on iOS, where the sheet always says when it closes, waits for the sheet whatever the app does', async () => {
+    const sheet = deferred();
+    fakes.sheet = () => sheet.promise;
+    let finished = false;
+    const sharing = shareAttachment(api, pdf).then((result) => {
+      finished = true;
+      return result;
+    });
+    await flush();
+    appState('background');
+    appState('active');
+    await flush();
+    expect(finished).toBe(false);
+
+    sheet.resolve();
+    expect(await sharing).toEqual({ ok: true });
   });
 });
