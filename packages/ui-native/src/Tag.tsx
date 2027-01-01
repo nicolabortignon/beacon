@@ -33,7 +33,9 @@ export function Tag({ children, onRemove, style }: TagProps) {
           flexDirection: 'row',
           alignItems: 'center',
           gap: spacing[75],
-          height,
+          // At least this tall, and taller with larger text.
+          minHeight: height,
+          paddingVertical: spacing[50],
           paddingStart: spacing[200],
           paddingEnd: spacing[100],
           borderRadius: theme.cornerRadius.medium,
