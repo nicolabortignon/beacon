@@ -36,6 +36,7 @@ const KNOWN_CODES: Readonly<Record<ApiErrorCode, true>> = {
   announcement_exists: true,
   announcement_limit: true,
   announcement_ended: true,
+  last_owner: true,
 };
 const ERROR_CODES: ReadonlySet<string> = new Set(Object.keys(KNOWN_CODES));
 

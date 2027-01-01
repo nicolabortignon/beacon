@@ -395,9 +395,40 @@ async fn leave(conn: &mut PgConnection, member: &Membership, user: Uuid) -> Resu
     Ok(())
 }
 
+/// Hands on the admin role in every group conversation whose last active admin was `user`, whom
+/// the transaction on `conn` has just deactivated: to the active member there longest, with the
+/// usual events. Locks those conversations first, in ID order, as chat writes do. Returns how
+/// many conversations got a new admin.
+pub(crate) async fn hand_on_admin_roles_of(
+    conn: &mut PgConnection,
+    user: Uuid,
+) -> Result<u64, sqlx::Error> {
+    let conversations: Vec<Uuid> = sqlx::query_scalar(
+        "select c.id from conversations c \
+         join conversation_members m on m.conversation_id = c.id \
+         where m.user_id = $1 and m.role = 'admin' and c.kind = 'group' \
+         order by c.id for update of c",
+    )
+    .bind(user)
+    .fetch_all(&mut *conn)
+    .await?;
+    let mut handed_on = 0;
+    for conversation in conversations {
+        // Nobody else in it is active: the role stays where it is.
+        if let Some(heir) = hand_on_admin(conn, conversation).await?
+            && heir != user
+        {
+            membership_changed(conn, conversation, &[heir], Some(ChatRole::Admin)).await?;
+            conversation_updated(conn, conversation).await?;
+            handed_on += 1;
+        }
+    }
+    Ok(handed_on)
+}
+
 /// Makes the person who has been in `conversation` longest its admin, preferring active people,
 /// if it has no active admin, returning who that is. (Someone deactivated gets it only when
-/// nobody in it is active; Enif's deactivation flow should hand the role on too.)
+/// nobody in it is active.)
 pub(crate) async fn hand_on_admin(
     conn: &mut PgConnection,
     conversation: Uuid,

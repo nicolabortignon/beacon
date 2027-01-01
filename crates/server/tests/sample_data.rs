@@ -1776,6 +1776,10 @@ const KNOWN_KEYS: &[(&str, &str)] = &[
         "sample people never invite",
     ),
     (
+        "invites (user_id) -> users, on delete set null",
+        "sample people are never invited",
+    ),
+    (
         "media (owner_id) -> users, on delete no action",
         "sample people never upload",
     ),

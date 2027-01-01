@@ -36,18 +36,20 @@ impl OrgRole {
             Self::Member => "member",
         }
     }
+
+    /// The role named `name`, if there is one.
+    pub fn parse(name: &str) -> Option<Self> {
+        [Self::Owner, Self::Admin, Self::Member]
+            .into_iter()
+            .find(|role| role.as_str() == name)
+    }
 }
 
 impl TryFrom<String> for OrgRole {
     type Error = String;
 
     fn try_from(value: String) -> Result<Self, String> {
-        match value.as_str() {
-            "owner" => Ok(Self::Owner),
-            "admin" => Ok(Self::Admin),
-            "member" => Ok(Self::Member),
-            _ => Err(format!("unknown org role {value:?}")),
-        }
+        Self::parse(&value).ok_or_else(|| format!("unknown org role {value:?}"))
     }
 }
 
@@ -56,19 +58,34 @@ impl TryFrom<String> for OrgRole {
 #[serde(rename_all = "lowercase")]
 pub enum UserStatus {
     Active,
+    /// Invited, and hasn't accepted yet: listed only in the admin console, and can't sign in.
+    Invited,
     /// Can't sign in; their content stays.
     Deactivated,
+}
+
+impl UserStatus {
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::Active => "active",
+            Self::Invited => "invited",
+            Self::Deactivated => "deactivated",
+        }
+    }
+
+    /// The status named `name`, if there is one.
+    pub fn parse(name: &str) -> Option<Self> {
+        [Self::Active, Self::Invited, Self::Deactivated]
+            .into_iter()
+            .find(|status| status.as_str() == name)
+    }
 }
 
 impl TryFrom<String> for UserStatus {
     type Error = String;
 
     fn try_from(value: String) -> Result<Self, String> {
-        match value.as_str() {
-            "active" => Ok(Self::Active),
-            "deactivated" => Ok(Self::Deactivated),
-            _ => Err(format!("unknown user status {value:?}")),
-        }
+        Self::parse(&value).ok_or_else(|| format!("unknown user status {value:?}"))
     }
 }
 
@@ -163,21 +180,31 @@ pub(crate) async fn create_local_user(
     let Some(user) = inserted else {
         return Err(CreateUserError::EmailTaken);
     };
+    add_local_sign_in(conn, user.id, new.password_hash).await?;
+    Ok(user)
+}
+
+/// Gives `user` a local identity (provider `local`, subject = the user's ID) and its password.
+pub(crate) async fn add_local_sign_in(
+    conn: &mut PgConnection,
+    user: Uuid,
+    password_hash: &str,
+) -> Result<(), sqlx::Error> {
     sqlx::query(
         "insert into identities (id, user_id, provider, tenant, subject) \
          values ($1, $2, 'local', '', $3)",
     )
     .bind(Uuid::now_v7())
-    .bind(user.id)
-    .bind(user.id.to_string())
+    .bind(user)
+    .bind(user.to_string())
     .execute(&mut *conn)
     .await?;
     sqlx::query("insert into password_credentials (user_id, password_hash) values ($1, $2)")
-        .bind(user.id)
-        .bind(new.password_hash)
+        .bind(user)
+        .bind(password_hash)
         .execute(&mut *conn)
         .await?;
-    Ok(user)
+    Ok(())
 }
 
 /// A person's profile: their account plus their reporting line.
@@ -714,7 +741,8 @@ pub(crate) async fn search_people(
 
 /// A person's profile
 ///
-/// Anyone's profile by ID, with their manager and the people who report to them.
+/// Anyone's profile by ID, with their manager and the people who report to them. Invited people
+/// haven't joined, so they have no profile yet (`404`).
 #[utoipa::path(
     get,
     path = "/v1/users/{id}",
@@ -736,7 +764,7 @@ pub(crate) async fn get(
     let user = sqlx::query_as::<_, User>(concat!(
         "select ",
         user_columns!(),
-        " from users u where u.id = $1"
+        " from users u where u.id = $1 and u.status <> 'invited'"
     ))
     .bind(id)
     .fetch_optional(&auth.db)

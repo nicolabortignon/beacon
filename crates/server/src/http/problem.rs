@@ -97,6 +97,9 @@ pub enum ErrorCode {
     AnnouncementLimit,
     /// The announcement has ended: it's no longer pinned and takes no more acknowledgements.
     AnnouncementEnded,
+    /// The organisation would be left without an active owner: make someone else an owner
+    /// first.
+    LastOwner,
 }
 
 /// One rejected field of a request.
@@ -251,6 +254,8 @@ pub enum ApiError {
     AnnouncementLimit,
     #[error("announcement ended")]
     AnnouncementEnded,
+    #[error("last owner")]
+    LastOwner,
     #[error("unsupported media type")]
     UnsupportedMediaType,
     /// The request couldn't be read, such as a body over the size limit.
@@ -375,6 +380,9 @@ impl ApiError {
                     "This announcement has ended, so it's no longer pinned and needs no \
                      acknowledgement.",
                 ),
+            Self::LastOwner => problem(StatusCode::CONFLICT, C::LastOwner).with_detail(
+                "The organisation needs at least one owner. Make someone else an owner first.",
+            ),
             Self::UnsupportedMediaType => Problem::from_status(StatusCode::UNSUPPORTED_MEDIA_TYPE)
                 .with_detail(
                     "Send the request body as JSON, with `Content-Type: application/json`.",

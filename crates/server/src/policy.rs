@@ -48,6 +48,78 @@ pub fn can_see_org_chart(actor: OrgRole) -> bool {
     }
 }
 
+// People (Enif's admin console). Owners and admins run it; only owners touch the owner role, and
+// the organisation always keeps an active owner.
+
+/// Whether `actor` may use the admin console for people: list everyone, whatever their status,
+/// and change roles and statuses as the rules below allow.
+pub fn can_manage_people(actor: OrgRole) -> bool {
+    matches!(actor, OrgRole::Owner | OrgRole::Admin)
+}
+
+/// Moving someone from organisation role `from` to `to`: owners and admins move people between
+/// member and admin (themselves included); only owners make someone an owner or change an
+/// owner's role. Not changing the role is allowed to whoever manages people. (Whether an owner
+/// would be left is [`keep_an_owner`]'s question.)
+pub fn change_org_role(actor: OrgRole, from: OrgRole, to: OrgRole) -> Decision {
+    allow_if(
+        can_manage_people(actor),
+        "Only owners and admins can change roles.",
+    )?;
+    let touches_owner = from != to && (from == OrgRole::Owner || to == OrgRole::Owner);
+    allow_if(
+        !touches_owner || actor == OrgRole::Owner,
+        "Only owners can make someone an owner or change an owner's role.",
+    )?;
+    // An admin sees an owner's row but may not act on it, even to set the role it has.
+    allow_if(
+        from != OrgRole::Owner || actor == OrgRole::Owner,
+        "Only owners can make someone an owner or change an owner's role.",
+    )
+}
+
+/// Deactivating someone whose role is `target` (`is_self` when it's the actor): owners
+/// deactivate anyone, admins everyone but owners, and nobody deactivates themselves, so the
+/// console can't lock out the person using it. (The last owner is covered twice: only an owner
+/// deactivates an owner, and never themselves; [`keep_an_owner`] checks anyway.)
+pub fn deactivate_person(actor: OrgRole, target: OrgRole, is_self: bool) -> Decision {
+    allow_if(
+        can_manage_people(actor),
+        "Only owners and admins can deactivate people.",
+    )?;
+    allow_if(
+        !is_self,
+        "You can't deactivate yourself. Ask another owner or admin.",
+    )?;
+    allow_if(
+        target != OrgRole::Owner || actor == OrgRole::Owner,
+        "Only owners can deactivate or reactivate an owner.",
+    )
+}
+
+/// Reactivating someone whose role is `target`: whoever could have deactivated them.
+pub fn reactivate_person(actor: OrgRole, target: OrgRole) -> Decision {
+    allow_if(
+        can_manage_people(actor),
+        "Only owners and admins can reactivate people.",
+    )?;
+    allow_if(
+        target != OrgRole::Owner || actor == OrgRole::Owner,
+        "Only owners can deactivate or reactivate an owner.",
+    )
+}
+
+/// An active person moving from organisation role `from` to `to` (`None`: deactivated), when
+/// the organisation has `other_owners` other active owners. The organisation always keeps one.
+pub fn keep_an_owner(from: OrgRole, to: Option<OrgRole>, other_owners: i64) -> Decision {
+    let loses_an_owner = from == OrgRole::Owner && to != Some(OrgRole::Owner);
+    if loses_an_owner && other_owners == 0 {
+        Err(Denied::LastOwner)
+    } else {
+        Ok(())
+    }
+}
+
 // Groups and posts.
 //
 // Each rule answers for one person and one group. Someone who can't see the group always gets
@@ -81,6 +153,8 @@ pub enum Denied {
     AnnouncementEnded,
     /// [`MAX_LIVE_ANNOUNCEMENTS`] announcements are live already: `409 announcement_limit`.
     AnnouncementLimit,
+    /// It would leave the organisation without an active owner: `409 last_owner`.
+    LastOwner,
 }
 
 /// A rule's answer.
@@ -99,6 +173,7 @@ impl From<Denied> for ApiError {
             Denied::PollClosed => Self::PollClosed,
             Denied::AnnouncementEnded => Self::AnnouncementEnded,
             Denied::AnnouncementLimit => Self::AnnouncementLimit,
+            Denied::LastOwner => Self::LastOwner,
         }
     }
 }
@@ -871,6 +946,131 @@ mod tests {
             assert_eq!(invites_someone, can_manage_invites(actor), "{actor:?}");
         }
     }
+
+    #[test]
+    fn owners_and_admins_manage_people() {
+        let allowed: Vec<OrgRole> = ROLES
+            .into_iter()
+            .filter(|role| can_manage_people(*role))
+            .collect();
+
+        assert_eq!(allowed, [OrgRole::Owner, OrgRole::Admin]);
+    }
+
+    /// `O`, `A`, `M`: may move someone to owner, admin or member; `.`: may not; `=`: no change,
+    /// which the rule allows to whoever manages people.
+    fn role_moves(actor: OrgRole, from: OrgRole) -> String {
+        ROLES
+            .into_iter()
+            .map(|to| match (change_org_role(actor, from, to), to) {
+                (Ok(()), _) if to == from => '=',
+                (Ok(()), OrgRole::Owner) => 'O',
+                (Ok(()), OrgRole::Admin) => 'A',
+                (Ok(()), OrgRole::Member) => 'M',
+                (Err(_), _) => '.',
+            })
+            .collect()
+    }
+
+    #[test]
+    fn only_owners_grant_or_remove_the_owner_role() {
+        let table: Vec<(OrgRole, [String; 3])> = ROLES
+            .into_iter()
+            .map(|actor| (actor, ROLES.map(|from| role_moves(actor, from))))
+            .collect();
+
+        // For each actor, moves from an owner, an admin and a member, to owner, admin, member.
+        assert_eq!(
+            table,
+            [
+                (OrgRole::Owner, ["=AM".into(), "O=M".into(), "OA=".into()]),
+                (OrgRole::Admin, ["...".into(), ".=M".into(), ".A=".into()]),
+                (OrgRole::Member, ["...".into(), "...".into(), "...".into()]),
+            ]
+        );
+    }
+
+    #[test]
+    fn owners_deactivate_anyone_but_themselves_and_admins_everyone_but_owners() {
+        let table: Vec<(OrgRole, [bool; 3], [bool; 3])> = ROLES
+            .into_iter()
+            .map(|actor| {
+                (
+                    actor,
+                    ROLES.map(|target| deactivate_person(actor, target, false).is_ok()),
+                    ROLES.map(|target| deactivate_person(actor, target, true).is_ok()),
+                )
+            })
+            .collect();
+
+        // Others, then themselves: an owner, an admin, a member.
+        assert_eq!(
+            table,
+            [
+                (OrgRole::Owner, [true, true, true], [false, false, false]),
+                (OrgRole::Admin, [false, true, true], [false, false, false]),
+                (
+                    OrgRole::Member,
+                    [false, false, false],
+                    [false, false, false]
+                ),
+            ]
+        );
+    }
+
+    #[test]
+    fn reactivating_follows_deactivating() {
+        for actor in ROLES {
+            for target in ROLES {
+                assert_eq!(
+                    reactivate_person(actor, target).is_ok(),
+                    deactivate_person(actor, target, false).is_ok(),
+                    "{actor:?} reactivating {target:?}"
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn denials_say_why() {
+        assert_eq!(
+            deactivate_person(OrgRole::Owner, OrgRole::Member, true),
+            Err(Denied::Forbidden(
+                "You can't deactivate yourself. Ask another owner or admin."
+            ))
+        );
+        assert_eq!(
+            change_org_role(OrgRole::Admin, OrgRole::Member, OrgRole::Owner),
+            Err(Denied::Forbidden(
+                "Only owners can make someone an owner or change an owner's role."
+            ))
+        );
+        assert_eq!(
+            deactivate_person(OrgRole::Admin, OrgRole::Owner, false),
+            Err(Denied::Forbidden(
+                "Only owners can deactivate or reactivate an owner."
+            ))
+        );
+    }
+
+    #[test]
+    fn the_organisation_keeps_an_owner() {
+        use OrgRole::{Admin, Member, Owner};
+        // Losing an owner needs another one.
+        assert_eq!(keep_an_owner(Owner, Some(Admin), 0), Err(Denied::LastOwner));
+        assert_eq!(
+            keep_an_owner(Owner, Some(Member), 0),
+            Err(Denied::LastOwner)
+        );
+        assert_eq!(keep_an_owner(Owner, None, 0), Err(Denied::LastOwner));
+        assert_eq!(keep_an_owner(Owner, Some(Member), 1), Ok(()));
+        assert_eq!(keep_an_owner(Owner, None, 2), Ok(()));
+        // Nothing else loses one.
+        assert_eq!(keep_an_owner(Owner, Some(Owner), 0), Ok(()));
+        assert_eq!(keep_an_owner(Admin, Some(Owner), 0), Ok(()));
+        assert_eq!(keep_an_owner(Admin, None, 0), Ok(()));
+        assert_eq!(keep_an_owner(Member, Some(Admin), 0), Ok(()));
+    }
 }
 
 #[cfg(test)]
@@ -920,6 +1120,7 @@ mod group_tests {
             Err(Denied::PollClosed) => 'X',
             Err(Denied::AnnouncementEnded) => 'E',
             Err(Denied::AnnouncementLimit) => 'M',
+            Err(Denied::LastOwner) => 'O',
         }
     }
 
