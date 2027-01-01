@@ -112,3 +112,42 @@ export const ANNOUNCEMENT_LIMITS = {
   /** Publishing, per person. */
   publishesPerHour: 10,
 } as const;
+
+// The server's rules for one-line names (crates/server/src/validate.rs, `required_line`), which
+// titles follow.
+
+/** Zero-width space, direction marks, embeddings, overrides and isolates, byte order mark. */
+const INVISIBLE_FORMATTING = /[\u200b\u200e\u200f\u202a-\u202e\u2066-\u2069\ufeff]/u;
+/** The zero-width non-joiner and joiner, which draw nothing by themselves. */
+const JOINERS_AND_SPACES = /^[\u200c\u200d\s]*$/u;
+const CONTROL = /\p{Cc}/u;
+
+/**
+ * What's wrong with an announcement's title, or null: one line of 1 to 120 characters after
+ * trimming, without control or invisible formatting characters. The web and mobile apps check it
+ * before publishing, in the same words.
+ */
+export function announcementTitleError(value: string): string | null {
+  if (INVISIBLE_FORMATTING.test(value)) return 'Remove invisible formatting characters.';
+  const title = value.trim();
+  if (CONTROL.test(title)) return 'Remove line breaks and other control characters.';
+  if (JOINERS_AND_SPACES.test(title)) return 'Enter a title.';
+  // Characters, not UTF-16 units, as the server counts them.
+  if ([...title].length > ANNOUNCEMENT_LIMITS.titleMaxLength) {
+    return `Use ${ANNOUNCEMENT_LIMITS.titleMaxLength} characters or fewer.`;
+  }
+  return null;
+}
+
+/**
+ * The words for acknowledging, or for dismissing when it doesn't ask to be acknowledged:
+ * "Acknowledged" and "acknowledged", or "Dismissed" and "dismissed". For reports and lists ("12 of
+ * 40 acknowledged"), on the web and mobile alike.
+ */
+export function acknowledgementWords({
+  requiresAcknowledgement,
+}: Pick<Announcement, 'requiresAcknowledgement'>): { done: string; verb: string } {
+  return requiresAcknowledgement
+    ? { done: 'Acknowledged', verb: 'acknowledged' }
+    : { done: 'Dismissed', verb: 'dismissed' };
+}

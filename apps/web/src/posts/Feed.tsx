@@ -29,18 +29,21 @@ import {
 import {errorMessage} from '../lib/errors';
 import {problemOf} from '../lib/http';
 import {
+  FEED_POLL_MS,
   type FeedPageData,
   type FeedSource,
   feedQuery,
   forgetGroupPosts,
-  hasUnseenPosts,
   isNewer,
   latestPostsQuery,
   postsApi,
+  unseenPosts,
   wasAddedHere
 } from '../lib/posts';
 import {useCurrentUser} from '../lib/session';
 import {useUnsentPosts} from '../lib/unsent';
+import {useLivePollInterval} from '../live';
+import {announce} from '../ui/announce';
 import {PostCard} from './PostCard';
 import {UnsentPostCard} from './UnsentPostCard';
 import {metadata} from './RelativeTime';
@@ -98,10 +101,10 @@ export interface FeedProps {
  * that takes focus, Page Down and Page Up move between them, and Control+End and Control+Home
  * leave the feed. More posts load as the reader nears the end.
  *
- * While it's open, the feed checks for new posts every minute and when the window regains focus,
- * and offers a "New posts" button rather than moving what the reader is looking at. The home
- * feed also marks where the reader last looked, and moves that mark once they've seen the
- * newest post.
+ * While it's open, the feed checks for new posts as the realtime stream says they're written
+ * (every minute while it isn't live, and when the window regains focus), and offers an "N new
+ * posts" button rather than moving what the reader is looking at. The home feed also marks where
+ * the reader last looked, and moves that mark once they've seen the newest post.
  */
 export function Feed({source, label, emptyState, showGroup = true, renderError}: FeedProps) {
   const queryClient = useQueryClient();
@@ -129,9 +132,14 @@ export function Feed({source, label, emptyState, showGroup = true, renderError}:
   const posts = [...pinned, ...items];
   const total = posts.length + unsent.length;
 
-  const [focusTopAfterRefresh, setFocusTopAfterRefresh] = useState(false);
+  // The posts shown before the reader asked for the new ones: focus goes to the first post that
+  // isn't one of them.
+  const [focusNewAfterRefresh, setFocusNewAfterRefresh] = useState<ReadonlySet<string> | null>(
+    null
+  );
   async function showNewPosts() {
-    // Back to the first page only, refreshed, with the reader taken to the top.
+    const shownBefore = new Set(order.current);
+    // Back to the first page only, refreshed, with the reader taken to the first new post.
     queryClient.setQueryData<InfiniteData<FeedPageData, string | null>>(
       feedQuery(source).queryKey,
       data => data && {pages: data.pages.slice(0, 1), pageParams: data.pageParams.slice(0, 1)}
@@ -140,15 +148,18 @@ export function Feed({source, label, emptyState, showGroup = true, renderError}:
     if (data?.pages[0]) {
       queryClient.setQueryData(latestPostsQuery(source).queryKey, data.pages[0]);
     }
-    setFocusTopAfterRefresh(true);
+    setFocusNewAfterRefresh(shownBefore);
   }
   useEffect(() => {
-    if (!focusTopAfterRefresh) return;
-    setFocusTopAfterRefresh(false);
-    const first = feedRef.current?.querySelector<HTMLElement>('article');
+    if (!focusNewAfterRefresh) return;
+    setFocusNewAfterRefresh(null);
+    const articles = [...(feedRef.current?.querySelectorAll<HTMLElement>('article') ?? [])];
+    const first =
+      articles.find(article => !focusNewAfterRefresh.has(article.dataset.postId ?? '')) ??
+      articles[0];
     first?.scrollIntoView?.({block: 'center'});
     first?.focus();
-  }, [focusTopAfterRefresh]);
+  }, [focusNewAfterRefresh]);
 
   // The "seen" marker (home feed only): where the reader last looked, from before this visit.
   const seenPostId = source.kind === 'home' ? (firstPage?.seenPostId ?? null) : null;
@@ -358,10 +369,14 @@ export function Feed({source, label, emptyState, showGroup = true, renderError}:
 }
 
 /**
- * Checks the feed's newest page in the background (every minute, and when the window regains
- * focus) and, when it has posts the feed doesn't show, offers a button to show them. Mounted only
- * once the feed has loaded, so the check starts from the feed's own first page instead of asking
- * for it again.
+ * Checks the feed's newest page in the background and, when it has posts the feed doesn't show,
+ * offers a button to show them, with how many: "3 new posts". It checks when the realtime stream
+ * says a post was written (live/routing.ts), every minute while the stream isn't live (every five
+ * while it is, in case), and when the window regains focus. Mounted only once the feed has loaded,
+ * so the check starts from the feed's own first page instead of asking for it again.
+ *
+ * Screen readers hear about new posts once, when the button appears; more arriving while it's
+ * there only change its count.
  */
 function NewPostsButton({
   source,
@@ -378,27 +393,40 @@ function NewPostsButton({
   isRefreshing: boolean;
   onPress: () => void;
 }) {
+  const refetchInterval = useLivePollInterval(FEED_POLL_MS);
   const latest = useQuery({
     ...latestPostsQuery(source),
     initialData: firstPage,
-    initialDataUpdatedAt: updatedAt
+    initialDataUpdatedAt: updatedAt,
+    refetchInterval
   });
-  const hasNewPosts = hasUnseenPosts(firstPage, latest.data.items, readerId);
+  const count = unseenPosts(firstPage, latest.data.items, readerId).length;
+  // A whole page of them, with more beyond: there may be more than the page holds.
+  const isPageFull = count === latest.data.items.length && latest.data.nextCursor !== null;
+  const announced = useRef(false);
+  useEffect(() => {
+    if (count === 0) {
+      announced.current = false;
+    } else if (!announced.current) {
+      announced.current = true;
+      announce(newPostsMessage(count, isPageFull));
+    }
+  }, [count, isPageFull]);
+  if (count === 0) return null;
   return (
-    <>
-      <div role="status" className={visuallyHidden}>
-        {hasNewPosts ? 'New posts are available.' : ''}
-      </div>
-      {hasNewPosts && (
-        <div className={newPostsBar}>
-          {/* Not accent: that's the composer's Post, when there is one. */}
-          <Button variant="primary" isPending={isRefreshing} onPress={onPress}>
-            New posts
-          </Button>
-        </div>
-      )}
-    </>
+    <div className={newPostsBar}>
+      {/* Not accent: that's the composer's Post, when there is one. */}
+      <Button variant="primary" isPending={isRefreshing} onPress={onPress}>
+        {isPageFull ? `${count}+ new posts` : count === 1 ? '1 new post' : `${count} new posts`}
+      </Button>
+    </div>
   );
+}
+
+/** What screen readers hear when new posts appear: "3 new posts are available." */
+function newPostsMessage(count: number, isPageFull: boolean): string {
+  if (isPageFull) return `${count} or more new posts are available.`;
+  return count === 1 ? '1 new post is available.' : `${count} new posts are available.`;
 }
 
 /**

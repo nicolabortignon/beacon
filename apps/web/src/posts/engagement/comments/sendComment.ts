@@ -7,6 +7,7 @@ import {formatWait} from '../../../lib/format';
 import {problemOf} from '../../../lib/http';
 import {newIdempotencyKey} from '../../../lib/posts';
 import {writeOverFetches} from '../cacheWrites';
+import {localChangeKeys, trackLocalChange} from '../localChanges';
 import {sendAsMutation} from '../../../lib/sendAsMutation';
 import {noReactions} from '../reactions';
 import {
@@ -49,8 +50,18 @@ function isReusedKey(error: unknown): boolean {
 /**
  * Posts a comment or reply. It shows at once, as being sent, at the end of its list and in the
  * counts; the server's comment takes its place, or, if the server refuses it, it goes again.
+ * Until it has settled, the post's comments count as changing here (see localChanges.ts).
  */
-export async function sendComment(
+export function sendComment(
+  queryClient: QueryClient,
+  attempt: CommentAttempt
+): Promise<SendResult> {
+  const sending = send(queryClient, attempt);
+  trackLocalChange(queryClient, localChangeKeys.comments(attempt.postId), sending);
+  return sending;
+}
+
+async function send(
   queryClient: QueryClient,
   {postId, parentId, author, body, idempotencyKey}: CommentAttempt
 ): Promise<SendResult> {

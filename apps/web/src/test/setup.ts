@@ -2,6 +2,7 @@ import {cleanup} from '@testing-library/react';
 import {afterEach, beforeEach, vi} from 'vitest';
 import {closeAllToasts} from '../lib/toast';
 import {resetAnnouncer} from '../ui/announce';
+import {installFakeWebSocket} from './fakeWebSocket';
 
 // Browser APIs the composer's editor (Lexical) relies on, set before any test imports it.
 if (typeof window !== 'undefined') {
@@ -68,6 +69,9 @@ beforeEach(() => {
     }
   );
   vi.stubGlobal('scrollTo', () => {});
+  // Nor may the app's realtime connection (live/): jsdom's WebSocket would really connect. Tests
+  // play the server through test/fakeWebSocket.ts.
+  installFakeWebSocket();
   // React Aria animates shared elements, such as the selected tab's underline, and asks running
   // animations first: jsdom has none.
   if (typeof Element !== 'undefined' && !Element.prototype.getAnimations) {

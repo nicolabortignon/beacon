@@ -1,4 +1,5 @@
 import {CLIENT_HEADER, IDEMPOTENCY_KEY_HEADER, type Post} from '@beacon/core';
+import {QueryObserver} from '@tanstack/react-query';
 import {describe, expect, it, vi} from 'vitest';
 import {design, everyone, groupRefOf, postFixture, postsFixture} from '../test/fixtures';
 import {json, noContent} from '../test/mockApi';
@@ -12,8 +13,10 @@ import {
   newIdempotencyKey,
   postKeys,
   postsApi,
+  refreshShownPosts,
   showNewPost,
   storePost,
+  unseenPosts,
   wasAddedHere
 } from './posts';
 import {createQueryClient} from './queryClient';
@@ -104,6 +107,22 @@ describe('hasUnseenPosts', () => {
   it('counts pinned posts as shown', () => {
     const [ten, nine, eight] = shown;
     expect(hasUnseenPosts(page([ten!, eight!], [nine!]), shown)).toBe(false);
+  });
+});
+
+describe('unseenPosts', () => {
+  const shown = postsFixture(3, 10); // 10, 9, 8
+  const page = (items: Post[]) => ({items});
+
+  it('lists the posts the feed doesn’t show yet, newest first', () => {
+    expect(ids(unseenPosts(page(shown), postsFixture(5, 12)))).toEqual(ids(postsFixture(2, 12)));
+  });
+
+  it('leaves out the reader’s own', () => {
+    const mine = postFixture(12, {author: {...postFixture(12).author, id: 'reader'}});
+    expect(ids(unseenPosts(page(shown), [mine, postFixture(11), ...shown], 'reader'))).toEqual([
+      postFixture(11).id
+    ]);
   });
 });
 
@@ -217,6 +236,66 @@ describe('cached feeds', () => {
       []
     );
     expect(queryClient.getQueryData(postKeys.detail(post.id))).toBeUndefined();
+  });
+
+  it('asks again for a deleted post on screen, for its page to say it’s gone', async () => {
+    const queryClient = createQueryClient({maxRetries: 0});
+    const post = postFixture(5);
+    const requests = answerWith(() => json({code: 'not_found'}, {status: 404}));
+    queryClient.setQueryData(postKeys.detail(post.id), post);
+    const observer = new QueryObserver(queryClient, {
+      queryKey: postKeys.detail(post.id),
+      queryFn: () => postsApi.get(post.id),
+      staleTime: Infinity
+    });
+    const stop = observer.subscribe(() => {});
+
+    forgetPost(queryClient, post.id, {refetchShown: true});
+
+    await vi.waitFor(() => expect(observer.getCurrentResult().isError).toBe(true));
+    expect(requests.map(request => new URL(request.url).pathname)).toEqual([
+      `/api/v1/posts/${post.id}`
+    ]);
+    stop();
+  });
+});
+
+describe('refreshShownPosts', () => {
+  it('brings the posts a feed shows up to date, without adding or moving any', async () => {
+    const queryClient = createQueryClient();
+    const key = feedKey({kind: 'group', groupId: design.id});
+    queryClient.setQueryData(
+      key,
+      feed(
+        {pinned: [postFixture(1)], items: postsFixture(2, 10), nextCursor: 'cursor-1'},
+        {items: postsFixture(2, 8), nextCursor: null}
+      )
+    );
+    const answers: Record<string, unknown> = {
+      '': {
+        pinned: [postFixture(1, {commentCount: 4})],
+        items: [postFixture(11), postFixture(10, {seenCount: 7}), postFixture(9)],
+        nextCursor: 'cursor-1'
+      },
+      'cursor-1': {items: [postFixture(8, {commentCount: 2})], nextCursor: null}
+    };
+    const requests = answerWith(() => {
+      const cursor = new URL(requests.at(-1)!.url).searchParams.get('cursor');
+      return json(answers[cursor ?? '']);
+    });
+
+    await refreshShownPosts(queryClient, key);
+
+    const data = queryClient.getQueryData<FeedData>(key)!;
+    expect(data.pages.map(page => ids(page.items))).toEqual([
+      ids(postsFixture(2, 10)),
+      ids(postsFixture(2, 8))
+    ]);
+    expect(data.pages[0]?.pinned?.[0]?.commentCount).toBe(4);
+    expect(data.pages[0]?.items[0]?.seenCount).toBe(7);
+    expect(data.pages[1]?.items[0]?.commentCount).toBe(2);
+    // The post that wasn't on the fresh page stays as it was.
+    expect(data.pages[1]?.items[1]).toEqual(postFixture(7));
   });
 });
 

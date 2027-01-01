@@ -46,6 +46,35 @@ describe('writeOverFetches', () => {
     unsubscribe();
   });
 
+  it('asks again after the write, when told to, for a refetch it cancelled', async () => {
+    const queryClient = createQueryClient();
+    const answers = [deferred<string>(), deferred<string>()];
+    let call = 0;
+    queryClient.setQueryData(['thing'], 'old');
+    const observer = new QueryObserver(queryClient, {
+      queryKey: ['thing'],
+      queryFn: () => answers[call++]!.promise,
+      staleTime: Infinity
+    });
+    const unsubscribe = observer.subscribe(() => {});
+    void observer.refetch();
+
+    await writeOverFetches(
+      queryClient,
+      [{queryKey: ['thing']}],
+      () => queryClient.setQueryData(['thing'], 'written'),
+      {redoRefetches: true}
+    );
+    expect(queryClient.getQueryData(['thing'])).toBe('written');
+    expect(call).toBe(2);
+    answers[0]!.resolve('read before the write');
+    answers[1]!.resolve('read after it');
+    await settle();
+
+    expect(queryClient.getQueryData(['thing'])).toBe('read after it');
+    unsubscribe();
+  });
+
   it('starts a further page again after the write, from the data as written', async () => {
     const queryClient = createQueryClient();
     const pages: Record<number, string[]> = {0: ['a', 'b'], 1: ['c']};

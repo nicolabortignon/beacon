@@ -1,7 +1,8 @@
 import type {Group, GroupMember, JoinRequest, Post} from '@beacon/core';
 import {act, screen, waitFor, within} from '@testing-library/react';
-import {describe, expect, it} from 'vitest';
+import {describe, expect, it, vi} from 'vitest';
 import {EDITOR_LOADS} from '../test/editorLoads';
+import {latestSocket} from '../test/fakeWebSocket';
 import {
   admin,
   colleagues,
@@ -13,6 +14,7 @@ import {
   member,
   owner,
   postFixture,
+  postId,
   postsFixture,
   summaryOf,
   viewerAs
@@ -116,7 +118,30 @@ describe('group page', () => {
         posts[1]!.id
       )
     );
-    expect(screen.queryByRole('button', {name: 'New posts'})).toBeNull();
+    expect(screen.queryByRole('button', {name: /new posts?$/})).toBeNull();
+  });
+
+  it('takes the reader to the first new post, past the pinned ones', async () => {
+    // Checking for new posts waits a random part of two seconds (live/routing.ts): none here.
+    vi.spyOn(Math, 'random').mockReturnValue(0);
+    const pinned = postsFixture(1, 1, {pinned: true});
+    let newest = 3;
+    const {user} = renderGroup(design, {
+      'GET /api/v1/groups/:id/posts': () =>
+        json({pinned, items: postsFixture(2, newest), nextCursor: null})
+    });
+    const feed = await screen.findByRole('feed', {name: 'Posts in Design'});
+    latestSocket().ready();
+
+    newest = 4;
+    const authorId = member.id;
+    latestSocket().send('post.created', {postId: postId(4), groupId: design.id, authorId});
+    await user.click(await screen.findByRole('button', {name: '1 new post'}));
+
+    await waitFor(() =>
+      expect(document.activeElement?.getAttribute('data-post-id')).toBe(postId(4))
+    );
+    expect(within(feed).getAllByRole('article')[0]?.getAttribute('data-post-id')).toBe(postId(1));
   });
 
   it('explains a group that doesn’t exist or is secret', async () => {
