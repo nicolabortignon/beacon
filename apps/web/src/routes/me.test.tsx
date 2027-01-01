@@ -18,7 +18,7 @@ describe('Me page', () => {
     expect(within(main).getByText(owner.email)).toBeDefined();
   });
 
-  it('links to your profile, editing it, People and your signed-in devices', async () => {
+  it('links to your profile, editing it, People, your signed-in devices and your options', async () => {
     renderApp('/me', {user: member});
 
     const nav = await screen.findByRole('navigation', {name: 'Your account'});
@@ -27,7 +27,8 @@ describe('Me page', () => {
       ['Profile', `/people/${member.id}`],
       ['Edit profile', '/settings/profile'],
       ['People', '/people'],
-      ['Signed-in devices', '/settings/security']
+      ['Signed-in devices', '/settings/security'],
+      ['Options', '/settings/options']
     ]);
   });
 
