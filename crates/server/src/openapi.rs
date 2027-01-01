@@ -24,12 +24,14 @@ use crate::http::{API_PREFIX, documented_api_routes};
         (name = "setup", description = "First-run setup: the organisation and its owner."),
         (name = "auth", description = "Signing in and out."),
         (name = "sessions", description = "The caller's signed-in devices."),
+        (name = "preferences", description = "The caller's own settings, such as the colour theme."),
         (name = "people", description = "Profiles and the people directory."),
         (name = "invites", description = "Inviting people by link."),
         (name = "groups", description = "Groups, their members and requests to join."),
         (name = "posts", description = "Writing, editing, deleting and pinning posts."),
         (name = "feeds", description = "The home feed, group feeds and hashtag feeds."),
         (name = "hashtags", description = "Hashtags in use."),
+        (name = "search", description = "Searching people, groups, posts and comments, and typeahead."),
         (name = "comments", description = "Comments on posts, with one level of replies."),
         (name = "reactions", description = "Reactions to posts and comments, and who reacted."),
         (name = "views", description = "Who has seen posts."),
@@ -40,7 +42,10 @@ use crate::http::{API_PREFIX, documented_api_routes};
         (name = "admin", description = "Running the organisation: sample data, for owners."),
     ),
     // Schemas only query parameters refer to, which utoipa doesn't collect by itself.
-    components(schemas(crate::announcements::AcknowledgementStatus)),
+    components(schemas(
+        crate::announcements::AcknowledgementStatus,
+        crate::search::SearchType
+    )),
     modifiers(&SecuritySchemes),
 )]
 struct ApiDoc;

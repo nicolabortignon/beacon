@@ -4014,6 +4014,104 @@
         ]
       }
     },
+    "/api/v1/me/preferences": {
+      "get": {
+        "tags": [
+          "preferences"
+        ],
+        "summary": "My preferences",
+        "description": "The caller's own preferences. A theme that was never chosen is `system`.",
+        "operationId": "getMyPreferences",
+        "responses": {
+          "200": {
+            "description": "The caller's preferences.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Preferences"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "`unauthorized`.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiProblem"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "session": []
+          },
+          {
+            "bearer": []
+          }
+        ]
+      },
+      "patch": {
+        "tags": [
+          "preferences"
+        ],
+        "summary": "Update my preferences",
+        "description": "Changes the caller's own preferences and returns them all. Not audited: they change only\nhow the apps look to the caller.",
+        "operationId": "updateMyPreferences",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/PreferencesUpdate"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "The caller's preferences, updated.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Preferences"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "`unauthorized`.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiProblem"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "`validation_failed`.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiProblem"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "session": []
+          },
+          {
+            "bearer": []
+          }
+        ]
+      }
+    },
     "/api/v1/me/sessions": {
       "get": {
         "tags": [
@@ -4301,6 +4399,234 @@
           },
           "416": {
             "description": "The range is past the end.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiProblem"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "session": []
+          },
+          {
+            "bearer": []
+          }
+        ]
+      }
+    },
+    "/api/v1/org-chart": {
+      "get": {
+        "tags": [
+          "people"
+        ],
+        "summary": "The top of the org chart",
+        "description": "Active people without an active manager: nobody set, or a manager who has been\ndeactivated. People with reports come first, so the head of the organisation leads, then\neveryone by name. Paginated with `cursor` and `limit`.",
+        "operationId": "getOrgChartTop",
+        "parameters": [
+          {
+            "name": "cursor",
+            "in": "query",
+            "description": "The `nextCursor` of the previous page.",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "limit",
+            "in": "query",
+            "description": "Page size, 1 to 200 (default 50).",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "format": "int32",
+              "maximum": 200,
+              "minimum": 1
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "A page of the top of the chart.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/OrgChartPage"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "`unauthorized`.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiProblem"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "`validation_failed`: a bad `limit` or `cursor`.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiProblem"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "session": []
+          },
+          {
+            "bearer": []
+          }
+        ]
+      }
+    },
+    "/api/v1/org-chart/{id}/chain": {
+      "get": {
+        "tags": [
+          "people"
+        ],
+        "summary": "Where a person sits in the org chart",
+        "description": "The person's managers, from the highest one reachable down to the person, who comes last:\nwhat \"Show in org chart\" opens. Each with their number of reports.",
+        "operationId": "getOrgChartChain",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "description": "The person's ID.",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Their chain, from the top down.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/OrgChartChain"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "`unauthorized`.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiProblem"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "`not_found`: nobody active has this ID.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiProblem"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "session": []
+          },
+          {
+            "bearer": []
+          }
+        ]
+      }
+    },
+    "/api/v1/org-chart/{id}/reports": {
+      "get": {
+        "tags": [
+          "people"
+        ],
+        "summary": "A person's direct reports",
+        "description": "The active people who report to a person directly, by name, each with their own number of\nreports. Paginated with `cursor` and `limit`.",
+        "operationId": "getOrgChartReports",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "description": "The manager's ID.",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          },
+          {
+            "name": "cursor",
+            "in": "query",
+            "description": "The `nextCursor` of the previous page.",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "limit",
+            "in": "query",
+            "description": "Page size, 1 to 200 (default 50).",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "format": "int32",
+              "maximum": 200,
+              "minimum": 1
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "A page of their direct reports.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/OrgChartPage"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "`unauthorized`.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiProblem"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "`not_found`: nobody active has this ID.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiProblem"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "`validation_failed`: a bad `limit` or `cursor`.",
             "content": {
               "application/problem+json": {
                 "schema": {
@@ -5809,6 +6135,212 @@
         ]
       }
     },
+    "/api/v1/search": {
+      "get": {
+        "tags": [
+          "search"
+        ],
+        "summary": "Search",
+        "description": "Searches people, groups, posts and comments for `q`, finding only what the caller may see:\nactive people; open and closed groups, and secret groups they're in; posts and comments they\nmay read now, never deleted ones. Results carry plain-text snippets with highlight ranges in\nUTF-16 code units, never HTML. `#hashtags` in `q` find posts with every one of them, newest\nfirst. 60 searches a minute per person.",
+        "operationId": "search",
+        "parameters": [
+          {
+            "name": "q",
+            "in": "query",
+            "description": "What to look for, 1 to 200 characters: words (matched in any form, so `launches` finds\n`launch`), `\"quoted phrases\"`, `or`, `-word` to leave a word out, and `#hashtags`, which\nfind posts with every one of them (at most 5).",
+            "required": false,
+            "schema": {
+              "type": "string"
+            },
+            "example": "launch plan"
+          },
+          {
+            "name": "type",
+            "in": "query",
+            "description": "`all` (the default), `people`, `groups`, `posts` or `comments`.",
+            "required": false,
+            "schema": {
+              "$ref": "#/components/schemas/SearchType"
+            }
+          },
+          {
+            "name": "cursor",
+            "in": "query",
+            "description": "The `nextCursor` of the previous page, with the same `q` and `type`.",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "limit",
+            "in": "query",
+            "description": "Page size, 1 to 50 (default 20).",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "format": "int32",
+              "maximum": 50,
+              "minimum": 1
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "A page of results.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SearchResults"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "`unauthorized`.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiProblem"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "`validation_failed`: a bad `q`, `type`, `limit` or `cursor`.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiProblem"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "`rate_limited`.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiProblem"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "`busy`: the search took too long.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiProblem"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "session": []
+          },
+          {
+            "bearer": []
+          }
+        ]
+      }
+    },
+    "/api/v1/search/typeahead": {
+      "get": {
+        "tags": [
+          "search"
+        ],
+        "summary": "Typeahead",
+        "description": "The people and groups whose names best match what's typed so far: active people, and groups\nthe caller can see. For search fields, as the person types; 300 requests a minute per person.",
+        "operationId": "searchTypeahead",
+        "parameters": [
+          {
+            "name": "q",
+            "in": "query",
+            "description": "What's typed so far, up to 200 characters. Empty, or starting with `#`, suggests nothing.",
+            "required": false,
+            "schema": {
+              "type": "string"
+            },
+            "example": "ad"
+          },
+          {
+            "name": "limit",
+            "in": "query",
+            "description": "Most suggestions of each kind, 1 to 10 (default 5).",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "format": "int32",
+              "maximum": 10,
+              "minimum": 1
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Suggestions.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/TypeaheadResults"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "`unauthorized`.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiProblem"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "`validation_failed`: a bad `q` or `limit`.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiProblem"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "`rate_limited`.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiProblem"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "`busy`: the search took too long.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiProblem"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "session": []
+          },
+          {
+            "bearer": []
+          }
+        ]
+      }
+    },
     "/api/v1/setup": {
       "get": {
         "tags": [
@@ -6890,6 +7422,30 @@
           }
         }
       },
+      "CommentResult": {
+        "type": "object",
+        "description": "A comment search found.",
+        "required": [
+          "type",
+          "comment",
+          "snippet"
+        ],
+        "properties": {
+          "comment": {
+            "$ref": "#/components/schemas/SearchComment"
+          },
+          "snippet": {
+            "$ref": "#/components/schemas/HighlightedText",
+            "description": "A snippet of what it says, as plain text, with matches highlighted."
+          },
+          "type": {
+            "type": "string",
+            "enum": [
+              "comment"
+            ]
+          }
+        }
+      },
       "CommentViewer": {
         "type": "object",
         "description": "What the caller may do with a comment.",
@@ -7303,6 +7859,42 @@
           }
         }
       },
+      "GroupResult": {
+        "type": "object",
+        "description": "A group search found.",
+        "required": [
+          "type",
+          "group",
+          "name",
+          "description"
+        ],
+        "properties": {
+          "description": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/HighlightedText",
+                "description": "A snippet of its description, with matches highlighted; `null` when it has none."
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "group": {
+            "$ref": "#/components/schemas/GroupSummary"
+          },
+          "name": {
+            "$ref": "#/components/schemas/HighlightedText",
+            "description": "Its name, with the query's words highlighted."
+          },
+          "type": {
+            "type": "string",
+            "enum": [
+              "group"
+            ]
+          }
+        }
+      },
       "GroupRole": {
         "type": "string",
         "description": "A member's role in a group.",
@@ -7563,6 +8155,27 @@
             "type": "string",
             "description": "Server version (SemVer).",
             "example": "0.0.1"
+          }
+        }
+      },
+      "HighlightedText": {
+        "type": "object",
+        "description": "Plain text and the parts of it to highlight. Never HTML: render the ranges as text spans.",
+        "required": [
+          "text",
+          "highlights"
+        ],
+        "properties": {
+          "highlights": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/TextRange"
+            },
+            "description": "Sorted, not overlapping, never inside a surrogate pair."
+          },
+          "text": {
+            "type": "string",
+            "example": "Thanks for the launch plan, @Ada Lovelace!"
           }
         }
       },
@@ -8011,6 +8624,87 @@
           }
         }
       },
+      "OrgChartChain": {
+        "type": "object",
+        "description": "Where a person sits in the org chart.",
+        "required": [
+          "people"
+        ],
+        "properties": {
+          "people": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/OrgChartPerson"
+            },
+            "description": "From the highest manager reachable down to the person, who comes last. It stops at\nsomeone without an active manager, before meeting anyone twice, or after 64 people."
+          }
+        }
+      },
+      "OrgChartPage": {
+        "type": "object",
+        "description": "A page of one level of the org chart.",
+        "required": [
+          "items",
+          "nextCursor"
+        ],
+        "properties": {
+          "items": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/OrgChartPerson"
+            }
+          },
+          "nextCursor": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Pass as `cursor` for the next page; `null` on the last page."
+          }
+        }
+      },
+      "OrgChartPerson": {
+        "type": "object",
+        "description": "A person in the org chart.",
+        "required": [
+          "id",
+          "displayName",
+          "jobTitle",
+          "department",
+          "reportCount"
+        ],
+        "properties": {
+          "department": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "example": "Engines"
+          },
+          "displayName": {
+            "type": "string",
+            "example": "Ada Lovelace"
+          },
+          "id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "jobTitle": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "example": "Analyst"
+          },
+          "reportCount": {
+            "type": "integer",
+            "format": "int64",
+            "description": "Active people who report to them directly.",
+            "example": 4,
+            "minimum": 0
+          }
+        }
+      },
       "OrgRole": {
         "type": "string",
         "description": "An organisation-wide role.",
@@ -8038,6 +8732,30 @@
           "viewerCanPublish": {
             "type": "boolean",
             "description": "Whether the caller may publish announcements (organisation owners and admins), so clients\nknow whether to offer it on the caller's own posts in the company group."
+          }
+        }
+      },
+      "PersonResult": {
+        "type": "object",
+        "description": "A person search found.",
+        "required": [
+          "type",
+          "person",
+          "name"
+        ],
+        "properties": {
+          "name": {
+            "$ref": "#/components/schemas/HighlightedText",
+            "description": "Their name, with the query's words highlighted."
+          },
+          "person": {
+            "$ref": "#/components/schemas/UserSummary"
+          },
+          "type": {
+            "type": "string",
+            "enum": [
+              "person"
+            ]
           }
         }
       },
@@ -8270,6 +8988,30 @@
           }
         }
       },
+      "PostResult": {
+        "type": "object",
+        "description": "A post search found.",
+        "required": [
+          "type",
+          "post",
+          "snippet"
+        ],
+        "properties": {
+          "post": {
+            "$ref": "#/components/schemas/SearchPost"
+          },
+          "snippet": {
+            "$ref": "#/components/schemas/HighlightedText",
+            "description": "A snippet of what it says, as plain text, with matches highlighted."
+          },
+          "type": {
+            "type": "string",
+            "enum": [
+              "post"
+            ]
+          }
+        }
+      },
       "PostViewer": {
         "type": "object",
         "description": "What the caller may do with a post.",
@@ -8304,6 +9046,28 @@
             "description": "See who has seen the post: its author and the group's admins and moderators."
           }
         }
+      },
+      "Preferences": {
+        "type": "object",
+        "description": "The caller's preferences.",
+        "required": [
+          "theme"
+        ],
+        "properties": {
+          "theme": {
+            "$ref": "#/components/schemas/Theme"
+          }
+        }
+      },
+      "PreferencesUpdate": {
+        "type": "object",
+        "description": "Changes to the caller's preferences. Fields left out stay as they are.",
+        "properties": {
+          "theme": {
+            "$ref": "#/components/schemas/Theme"
+          }
+        },
+        "additionalProperties": false
       },
       "ProfileUpdate": {
         "type": "object",
@@ -8746,6 +9510,179 @@
           "finishing"
         ]
       },
+      "SearchComment": {
+        "type": "object",
+        "description": "A comment or reply, as search results show it.",
+        "required": [
+          "id",
+          "postId",
+          "parentId",
+          "group",
+          "author",
+          "createdAt",
+          "editedAt"
+        ],
+        "properties": {
+          "author": {
+            "$ref": "#/components/schemas/UserSummary"
+          },
+          "createdAt": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "editedAt": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "date-time"
+          },
+          "group": {
+            "$ref": "#/components/schemas/GroupRef",
+            "description": "The group of its post."
+          },
+          "id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "parentId": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "uuid",
+            "description": "The comment it replies to, or `null` for a top-level comment."
+          },
+          "postId": {
+            "type": "string",
+            "format": "uuid",
+            "description": "The post it's on: results link there."
+          }
+        }
+      },
+      "SearchPost": {
+        "type": "object",
+        "description": "A post, as search results show it.",
+        "required": [
+          "id",
+          "group",
+          "author",
+          "createdAt",
+          "editedAt"
+        ],
+        "properties": {
+          "author": {
+            "$ref": "#/components/schemas/UserSummary"
+          },
+          "createdAt": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "editedAt": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "date-time"
+          },
+          "group": {
+            "$ref": "#/components/schemas/GroupRef"
+          },
+          "id": {
+            "type": "string",
+            "format": "uuid"
+          }
+        }
+      },
+      "SearchResult": {
+        "oneOf": [
+          {
+            "$ref": "#/components/schemas/PersonResult"
+          },
+          {
+            "$ref": "#/components/schemas/GroupResult"
+          },
+          {
+            "$ref": "#/components/schemas/PostResult"
+          },
+          {
+            "$ref": "#/components/schemas/CommentResult"
+          }
+        ],
+        "description": "Something search found: tell them apart by `type`."
+      },
+      "SearchResults": {
+        "type": "object",
+        "description": "A page of search results.",
+        "required": [
+          "items",
+          "nextCursor",
+          "topPeople",
+          "topGroups",
+          "morePeople",
+          "moreGroups",
+          "hashtags"
+        ],
+        "properties": {
+          "hashtags": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "The hashtags the query filtered posts by, normalised (NFC, lowercase, without `#`).",
+            "example": [
+              "launch"
+            ]
+          },
+          "items": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/SearchResult"
+            },
+            "description": "This page of results of the chosen `type`, best first. For `all`: posts and comments,\ntogether."
+          },
+          "moreGroups": {
+            "type": "boolean",
+            "description": "`all`, first page only: whether `type=groups` finds more groups than `topGroups`."
+          },
+          "morePeople": {
+            "type": "boolean",
+            "description": "`all`, first page only: whether `type=people` finds more people than `topPeople`."
+          },
+          "nextCursor": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Pass as `cursor`, with the same `q` and `type`, for the next page; `null` on the last."
+          },
+          "topGroups": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/GroupResult"
+            },
+            "description": "`all`, first page only: the best 3 groups. Otherwise empty."
+          },
+          "topPeople": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/PersonResult"
+            },
+            "description": "`all`, first page only: the best 3 people. Otherwise empty."
+          }
+        }
+      },
+      "SearchType": {
+        "type": "string",
+        "description": "What to search.",
+        "enum": [
+          "all",
+          "people",
+          "groups",
+          "posts",
+          "comments"
+        ]
+      },
       "SeenByEntry": {
         "type": "object",
         "description": "Someone who has seen a post.",
@@ -8983,6 +9920,59 @@
             ],
             "description": "The organisation's name, once set up.",
             "example": "Example Ltd"
+          }
+        }
+      },
+      "TextRange": {
+        "type": "object",
+        "description": "A range of a text, in UTF-16 code units (JavaScript string indices), end exclusive.",
+        "required": [
+          "start",
+          "end"
+        ],
+        "properties": {
+          "end": {
+            "type": "integer",
+            "format": "int32",
+            "minimum": 0
+          },
+          "start": {
+            "type": "integer",
+            "format": "int32",
+            "minimum": 0
+          }
+        }
+      },
+      "Theme": {
+        "type": "string",
+        "description": "The colour theme the apps use for this person: `system` (the default) follows the device's\nlight or dark setting; `light` and `dark` override it.",
+        "enum": [
+          "system",
+          "light",
+          "dark"
+        ]
+      },
+      "TypeaheadResults": {
+        "type": "object",
+        "description": "Suggestions for what's typed so far.",
+        "required": [
+          "people",
+          "groups"
+        ],
+        "properties": {
+          "groups": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/GroupResult"
+            },
+            "description": "The best matching groups the caller can see, by name."
+          },
+          "people": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/PersonResult"
+            },
+            "description": "The best matching people, by name."
           }
         }
       },
@@ -9334,6 +10324,10 @@
       "description": "The caller's signed-in devices."
     },
     {
+      "name": "preferences",
+      "description": "The caller's own settings, such as the colour theme."
+    },
+    {
       "name": "people",
       "description": "Profiles and the people directory."
     },
@@ -9356,6 +10350,10 @@
     {
       "name": "hashtags",
       "description": "Hashtags in use."
+    },
+    {
+      "name": "search",
+      "description": "Searching people, groups, posts and comments, and typeahead."
     },
     {
       "name": "comments",

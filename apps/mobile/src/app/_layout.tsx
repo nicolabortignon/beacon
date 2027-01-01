@@ -8,6 +8,8 @@ import { SafeAreaProvider } from 'react-native-safe-area-context';
 import { ActionSheetHost } from '@/components/ActionSheetHost';
 import { usePushedScreenOptions } from '@/components/navigation';
 import { SessionProvider, useSession } from '@/lib/session';
+import { statusBarStyleFor } from '@/lib/themePreference';
+import { ThemePreferenceProvider, useThemePreference } from '@/lib/useThemePreference';
 import { bundledFamilies, fontSources } from '@/theme/fonts';
 
 SplashScreen.preventAutoHideAsync().catch(() => {
@@ -22,22 +24,34 @@ export default function RootLayout() {
   const fonts = fontError === null ? bundledFamilies : SYSTEM_FONTS;
   return (
     <SafeAreaProvider>
-      <ThemeProvider fonts={fonts}>
-        <SessionProvider>
-          <ActionSheetHost>
-            <RootNavigator fontsSettled={fontsLoaded || fontError !== null} />
-          </ActionSheetHost>
-        </SessionProvider>
-      </ThemeProvider>
+      <SessionProvider>
+        <ThemePreferenceProvider>
+          <ThemedRoot fonts={fonts} fontsSettled={fontsLoaded || fontError !== null} />
+        </ThemePreferenceProvider>
+      </SessionProvider>
     </SafeAreaProvider>
+  );
+}
+
+/** The person's theme (Options) over the device's: Light or Dark, or undefined for System. */
+function ThemedRoot({ fonts, fontsSettled }: { fonts: FontFamilies; fontsSettled: boolean }) {
+  const { colorScheme } = useThemePreference();
+  return (
+    <ThemeProvider colorScheme={colorScheme} fonts={fonts}>
+      <ActionSheetHost>
+        <RootNavigator fontsSettled={fontsSettled} />
+      </ActionSheetHost>
+    </ThemeProvider>
   );
 }
 
 function RootNavigator({ fontsSettled }: { fontsSettled: boolean }) {
   const session = useSession();
+  const themePreference = useThemePreference();
   const theme = useTheme();
   const pushed = usePushedScreenOptions();
-  const ready = fontsSettled && session.ready;
+  // The cached theme is read before the splash screen hides, so the app never opens in the wrong one.
+  const ready = fontsSettled && session.ready && themePreference.ready;
 
   useEffect(() => {
     if (ready) SplashScreen.hide();
@@ -65,15 +79,19 @@ function RootNavigator({ fontsSettled }: { fontsSettled: boolean }) {
 
   return (
     <NavigationThemeProvider value={navigationTheme}>
-      <StatusBar style="auto" />
+      {/* Follows the theme in use, which may not be the device's. */}
+      <StatusBar style={statusBarStyleFor(theme.colorScheme)} />
       <Stack screenOptions={{ headerShown: false, contentStyle: { backgroundColor: theme.colors.backgroundBase } }}>
         {/* Every signed-in screen is listed here, so signing out (or a rejected token) removes them all. */}
         <Stack.Protected guard={session.signedIn}>
           <Stack.Screen name="(tabs)" />
           <Stack.Screen name="settings/profile" options={{ ...pushed, title: 'Edit profile' }} />
           <Stack.Screen name="settings/security" options={{ ...pushed, title: 'Signed-in devices' }} />
+          <Stack.Screen name="settings/options" options={{ ...pushed, title: 'Options' }} />
           <Stack.Screen name="people/index" options={{ ...pushed, title: 'People' }} />
           <Stack.Screen name="people/[id]" options={{ ...pushed, title: 'Profile' }} />
+          <Stack.Screen name="people/org-chart/index" options={{ ...pushed, title: 'Org chart' }} />
+          <Stack.Screen name="people/org-chart/[id]" options={{ ...pushed, title: 'Org chart' }} />
           <Stack.Screen name="groups/new" options={{ ...pushed, title: 'New group' }} />
           <Stack.Screen name="groups/[id]/index" options={{ ...pushed, title: 'Group' }} />
           <Stack.Screen name="groups/[id]/edit" options={{ ...pushed, title: 'Edit group' }} />
@@ -85,6 +103,7 @@ function RootNavigator({ fontsSettled }: { fontsSettled: boolean }) {
           <Stack.Screen name="posts/[id]/voters" options={{ ...pushed, title: 'Voters' }} />
           <Stack.Screen name="comments/[id]/reactions" options={{ ...pushed, title: 'Reactions' }} />
           <Stack.Screen name="hashtags/[tag]" options={{ ...pushed, title: 'Hashtag' }} />
+          <Stack.Screen name="search" options={{ ...pushed, title: 'Search' }} />
           {/* Slides up and isn't swiped away, so a half-written post is only left through Cancel. */}
           <Stack.Screen name="compose" options={{ ...pushed, title: 'New post', presentation: 'fullScreenModal', gestureEnabled: false }} />
         </Stack.Protected>

@@ -1,6 +1,6 @@
 {
   "name": "@beacon/api",
-  "version": "0.0.15",
+  "version": "0.0.18",
   "private": true,
   "description": "Beacon HTTP API: types generated from the server's OpenAPI document, plus a typed fetch client.",
   "type": "module",

@@ -4,7 +4,7 @@ import type {ReactNode} from 'react';
 import {describe, expect, it, vi} from 'vitest';
 import {personHref} from '../lib/links';
 import {member, owner} from '../test/fixtures';
-import {problem} from '../test/mockApi';
+import {json, problem} from '../test/mockApi';
 import {renderApp} from '../test/renderApp';
 import {setScreenWidth} from '../test/screenWidth';
 import {UnreadCountsProvider} from '../ui/unread';
@@ -44,6 +44,47 @@ describe('AppShell', () => {
     const searchbox = await screen.findByRole('searchbox', {name: 'Search Beacon'});
     // <search> is the search landmark; Testing Library's role table doesn't map it yet.
     expect(searchbox.closest('search')).not.toBeNull();
+  });
+
+  it('opens the search page for what is typed in the header, then clears the header', async () => {
+    const {user, router, api} = renderApp('/', {
+      routes: {
+        'GET /api/v1/search': () =>
+          json({
+            items: [],
+            nextCursor: null,
+            topPeople: [],
+            topGroups: [],
+            morePeople: false,
+            moreGroups: false,
+            hashtags: []
+          })
+      }
+    });
+    const searchbox = await screen.findByRole<HTMLInputElement>('searchbox', {
+      name: 'Search Beacon'
+    });
+
+    await user.type(searchbox, '  staff handbook {Enter}');
+
+    expect(await screen.findByRole('heading', {level: 1, name: 'Search'})).toBeDefined();
+    expect(router.state.location.pathname).toBe('/search');
+    expect(router.state.location.search).toEqual({q: 'staff handbook'});
+    // The page's own field holds the query now.
+    expect(screen.getByRole<HTMLInputElement>('searchbox', {name: 'Search for'}).value).toBe(
+      'staff handbook'
+    );
+    expect(searchbox.value).toBe('');
+    await waitFor(() => expect(api.calls('GET /api/v1/search')).toHaveLength(1));
+  });
+
+  it('stays put when the header search is blank', async () => {
+    const {user, router} = renderApp('/');
+    const searchbox = await screen.findByRole('searchbox', {name: 'Search Beacon'});
+
+    await user.type(searchbox, '   {Enter}');
+
+    expect(router.state.location.pathname).toBe('/');
   });
 
   it('renders the current page inside the main landmark', async () => {

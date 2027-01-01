@@ -955,6 +955,31 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/me/preferences": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * My preferences
+         * @description The caller's own preferences. A theme that was never chosen is `system`.
+         */
+        get: operations["getMyPreferences"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        /**
+         * Update my preferences
+         * @description Changes the caller's own preferences and returns them all. Not audited: they change only
+         *     how the apps look to the caller.
+         */
+        patch: operations["updateMyPreferences"];
+        trace?: never;
+    };
     "/api/v1/me/sessions": {
         parameters: {
             query?: never;
@@ -1054,6 +1079,70 @@ export interface paths {
          *     `?download=1` downloads an image too. Supports `Range`, `If-Range` and `If-None-Match`.
          */
         get: operations["getMedia"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/org-chart": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * The top of the org chart
+         * @description Active people without an active manager: nobody set, or a manager who has been
+         *     deactivated. People with reports come first, so the head of the organisation leads, then
+         *     everyone by name. Paginated with `cursor` and `limit`.
+         */
+        get: operations["getOrgChartTop"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/org-chart/{id}/chain": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Where a person sits in the org chart
+         * @description The person's managers, from the highest one reachable down to the person, who comes last:
+         *     what "Show in org chart" opens. Each with their number of reports.
+         */
+        get: operations["getOrgChartChain"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/org-chart/{id}/reports": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * A person's direct reports
+         * @description The active people who report to a person directly, by name, each with their own number of
+         *     reports. Paginated with `cursor` and `limit`.
+         */
+        get: operations["getOrgChartReports"];
         put?: never;
         post?: never;
         delete?: never;
@@ -1312,6 +1401,51 @@ export interface paths {
          *     `seenCount`. People deactivated since are still listed.
          */
         get: operations["listPostViewers"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/search": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Search
+         * @description Searches people, groups, posts and comments for `q`, finding only what the caller may see:
+         *     active people; open and closed groups, and secret groups they're in; posts and comments they
+         *     may read now, never deleted ones. Results carry plain-text snippets with highlight ranges in
+         *     UTF-16 code units, never HTML. `#hashtags` in `q` find posts with every one of them, newest
+         *     first. 60 searches a minute per person.
+         */
+        get: operations["search"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/search/typeahead": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Typeahead
+         * @description The people and groups whose names best match what's typed so far: active people, and groups
+         *     the caller can see. For search fields, as the person types; 300 requests a minute per person.
+         */
+        get: operations["searchTypeahead"];
         put?: never;
         post?: never;
         delete?: never;
@@ -1714,6 +1848,14 @@ export interface components {
             replyCount: number;
             viewer: components["schemas"]["CommentViewer"];
         };
+        /** @description A comment search found. */
+        CommentResult: {
+            comment: components["schemas"]["SearchComment"];
+            /** @description A snippet of what it says, as plain text, with matches highlighted. */
+            snippet: components["schemas"]["HighlightedText"];
+            /** @enum {string} */
+            type: "comment";
+        };
         /** @description What the caller may do with a comment. */
         CommentViewer: {
             canDelete: boolean;
@@ -1890,6 +2032,15 @@ export interface components {
             name: string;
             privacy: components["schemas"]["GroupPrivacy"];
         };
+        /** @description A group search found. */
+        GroupResult: {
+            description: components["schemas"]["HighlightedText"] | null;
+            group: components["schemas"]["GroupSummary"];
+            /** @description Its name, with the query's words highlighted. */
+            name: components["schemas"]["HighlightedText"];
+            /** @enum {string} */
+            type: "group";
+        };
         /**
          * @description A member's role in a group.
          * @enum {string}
@@ -2017,6 +2168,13 @@ export interface components {
              * @example 0.0.1
              */
             version: string;
+        };
+        /** @description Plain text and the parts of it to highlight. Never HTML: render the ranges as text spans. */
+        HighlightedText: {
+            /** @description Sorted, not overlapping, never inside a surrogate pair. */
+            highlights: components["schemas"]["TextRange"][];
+            /** @example Thanks for the launch plan, @Ada Lovelace! */
+            text: string;
         };
         /** @description A pending invite. */
         Invite: {
@@ -2198,6 +2356,37 @@ export interface components {
             /** @description Pass as `cursor` for the next page; `null` on the last page. */
             nextCursor: string | null;
         };
+        /** @description Where a person sits in the org chart. */
+        OrgChartChain: {
+            /**
+             * @description From the highest manager reachable down to the person, who comes last. It stops at
+             *     someone without an active manager, before meeting anyone twice, or after 64 people.
+             */
+            people: components["schemas"]["OrgChartPerson"][];
+        };
+        /** @description A page of one level of the org chart. */
+        OrgChartPage: {
+            items: components["schemas"]["OrgChartPerson"][];
+            /** @description Pass as `cursor` for the next page; `null` on the last page. */
+            nextCursor: string | null;
+        };
+        /** @description A person in the org chart. */
+        OrgChartPerson: {
+            /** @example Engines */
+            department: string | null;
+            /** @example Ada Lovelace */
+            displayName: string;
+            /** Format: uuid */
+            id: string;
+            /** @example Analyst */
+            jobTitle: string | null;
+            /**
+             * Format: int64
+             * @description Active people who report to them directly.
+             * @example 4
+             */
+            reportCount: number;
+        };
         /**
          * @description An organisation-wide role.
          * @enum {string}
@@ -2216,6 +2405,14 @@ export interface components {
              *     know whether to offer it on the caller's own posts in the company group.
              */
             viewerCanPublish: boolean;
+        };
+        /** @description A person search found. */
+        PersonResult: {
+            /** @description Their name, with the query's words highlighted. */
+            name: components["schemas"]["HighlightedText"];
+            person: components["schemas"]["UserSummary"];
+            /** @enum {string} */
+            type: "person";
         };
         /**
          * @description A post's poll; the post's body is the question. Results and voters are visible to everyone
@@ -2317,6 +2514,14 @@ export interface components {
             seenCount: number;
             viewer: components["schemas"]["PostViewer"];
         };
+        /** @description A post search found. */
+        PostResult: {
+            post: components["schemas"]["SearchPost"];
+            /** @description A snippet of what it says, as plain text, with matches highlighted. */
+            snippet: components["schemas"]["HighlightedText"];
+            /** @enum {string} */
+            type: "post";
+        };
         /** @description What the caller may do with a post. */
         PostViewer: {
             /** @description Comment and reply: members of the group who can read the post, not in archived groups. */
@@ -2328,6 +2533,14 @@ export interface components {
             canReact: boolean;
             /** @description See who has seen the post: its author and the group's admins and moderators. */
             canSeeSeenBy: boolean;
+        };
+        /** @description The caller's preferences. */
+        Preferences: {
+            theme: components["schemas"]["Theme"];
+        };
+        /** @description Changes to the caller's preferences. Fields left out stay as they are. */
+        PreferencesUpdate: {
+            theme?: components["schemas"]["Theme"];
         };
         /**
          * @description Changes to the caller's profile. Fields left out stay as they are; `null` (or an empty
@@ -2502,6 +2715,71 @@ export interface components {
          * @enum {string}
          */
         SampleDataStep: "people" | "groups" | "posts" | "engagement" | "views" | "finishing";
+        /** @description A comment or reply, as search results show it. */
+        SearchComment: {
+            author: components["schemas"]["UserSummary"];
+            /** Format: date-time */
+            createdAt: string;
+            /** Format: date-time */
+            editedAt: string | null;
+            /** @description The group of its post. */
+            group: components["schemas"]["GroupRef"];
+            /** Format: uuid */
+            id: string;
+            /**
+             * Format: uuid
+             * @description The comment it replies to, or `null` for a top-level comment.
+             */
+            parentId: string | null;
+            /**
+             * Format: uuid
+             * @description The post it's on: results link there.
+             */
+            postId: string;
+        };
+        /** @description A post, as search results show it. */
+        SearchPost: {
+            author: components["schemas"]["UserSummary"];
+            /** Format: date-time */
+            createdAt: string;
+            /** Format: date-time */
+            editedAt: string | null;
+            group: components["schemas"]["GroupRef"];
+            /** Format: uuid */
+            id: string;
+        };
+        /** @description Something search found: tell them apart by `type`. */
+        SearchResult: components["schemas"]["PersonResult"] | components["schemas"]["GroupResult"] | components["schemas"]["PostResult"] | components["schemas"]["CommentResult"];
+        /** @description A page of search results. */
+        SearchResults: {
+            /**
+             * @description The hashtags the query filtered posts by, normalised (NFC, lowercase, without `#`).
+             * @example [
+             *       "launch"
+             *     ]
+             */
+            hashtags: string[];
+            /**
+             * @description This page of results of the chosen `type`, best first. For `all`: posts and comments,
+             *     together.
+             */
+            items: components["schemas"]["SearchResult"][];
+            /** @description `all`, first page only: whether `type=groups` finds more groups than `topGroups`. */
+            moreGroups: boolean;
+            /** @description `all`, first page only: whether `type=people` finds more people than `topPeople`. */
+            morePeople: boolean;
+            /** @description Pass as `cursor`, with the same `q` and `type`, for the next page; `null` on the last. */
+            nextCursor: string | null;
+            /** @description `all`, first page only: the best 3 groups. Otherwise empty. */
+            topGroups: components["schemas"]["GroupResult"][];
+            /** @description `all`, first page only: the best 3 people. Otherwise empty. */
+            topPeople: components["schemas"]["PersonResult"][];
+        };
+        /**
+         * @description What to search.
+         * @enum {string}
+         */
+        SearchType: "all" | "people" | "groups" | "posts" | "comments";
         /** @description Someone who has seen a post. */
         SeenByEntry: {
             /**
@@ -2598,6 +2876,26 @@ export interface components {
              * @example Example Ltd
              */
             orgName: string | null;
+        };
+        /** @description A range of a text, in UTF-16 code units (JavaScript string indices), end exclusive. */
+        TextRange: {
+            /** Format: int32 */
+            end: number;
+            /** Format: int32 */
+            start: number;
+        };
+        /**
+         * @description The colour theme the apps use for this person: `system` (the default) follows the device's
+         *     light or dark setting; `light` and `dark` override it.
+         * @enum {string}
+         */
+        Theme: "system" | "light" | "dark";
+        /** @description Suggestions for what's typed so far. */
+        TypeaheadResults: {
+            /** @description The best matching groups the caller can see, by name. */
+            groups: components["schemas"]["GroupResult"][];
+            /** @description The best matching people, by name. */
+            people: components["schemas"]["PersonResult"][];
         };
         /** @description How many notifications and chats the caller hasn't read yet, for badges. */
         UnreadCounts: {
@@ -5526,6 +5824,77 @@ export interface operations {
             };
         };
     };
+    getMyPreferences: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The caller's preferences. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Preferences"];
+                };
+            };
+            /** @description `unauthorized`. */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ApiProblem"];
+                };
+            };
+        };
+    };
+    updateMyPreferences: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["PreferencesUpdate"];
+            };
+        };
+        responses: {
+            /** @description The caller's preferences, updated. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Preferences"];
+                };
+            };
+            /** @description `unauthorized`. */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ApiProblem"];
+                };
+            };
+            /** @description `validation_failed`. */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ApiProblem"];
+                };
+            };
+        };
+    };
     listMySessions: {
         parameters: {
             query?: never;
@@ -5717,6 +6086,145 @@ export interface operations {
             };
             /** @description The range is past the end. */
             416: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ApiProblem"];
+                };
+            };
+        };
+    };
+    getOrgChartTop: {
+        parameters: {
+            query?: {
+                /** @description The `nextCursor` of the previous page. */
+                cursor?: string;
+                /** @description Page size, 1 to 200 (default 50). */
+                limit?: number;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description A page of the top of the chart. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["OrgChartPage"];
+                };
+            };
+            /** @description `unauthorized`. */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ApiProblem"];
+                };
+            };
+            /** @description `validation_failed`: a bad `limit` or `cursor`. */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ApiProblem"];
+                };
+            };
+        };
+    };
+    getOrgChartChain: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The person's ID. */
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Their chain, from the top down. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["OrgChartChain"];
+                };
+            };
+            /** @description `unauthorized`. */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ApiProblem"];
+                };
+            };
+            /** @description `not_found`: nobody active has this ID. */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ApiProblem"];
+                };
+            };
+        };
+    };
+    getOrgChartReports: {
+        parameters: {
+            query?: {
+                /** @description The `nextCursor` of the previous page. */
+                cursor?: string;
+                /** @description Page size, 1 to 200 (default 50). */
+                limit?: number;
+            };
+            header?: never;
+            path: {
+                /** @description The manager's ID. */
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description A page of their direct reports. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["OrgChartPage"];
+                };
+            };
+            /** @description `unauthorized`. */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ApiProblem"];
+                };
+            };
+            /** @description `not_found`: nobody active has this ID. */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ApiProblem"];
+                };
+            };
+            /** @description `validation_failed`: a bad `limit` or `cursor`. */
+            422: {
                 headers: {
                     [name: string]: unknown;
                 };
@@ -6737,6 +7245,140 @@ export interface operations {
             };
             /** @description `validation_failed`: a bad `limit` or `cursor`. */
             422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ApiProblem"];
+                };
+            };
+        };
+    };
+    search: {
+        parameters: {
+            query?: {
+                /**
+                 * @description What to look for, 1 to 200 characters: words (matched in any form, so `launches` finds
+                 *     `launch`), `"quoted phrases"`, `or`, `-word` to leave a word out, and `#hashtags`, which
+                 *     find posts with every one of them (at most 5).
+                 * @example launch plan
+                 */
+                q?: string;
+                /** @description `all` (the default), `people`, `groups`, `posts` or `comments`. */
+                type?: components["schemas"]["SearchType"];
+                /** @description The `nextCursor` of the previous page, with the same `q` and `type`. */
+                cursor?: string;
+                /** @description Page size, 1 to 50 (default 20). */
+                limit?: number;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description A page of results. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SearchResults"];
+                };
+            };
+            /** @description `unauthorized`. */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ApiProblem"];
+                };
+            };
+            /** @description `validation_failed`: a bad `q`, `type`, `limit` or `cursor`. */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ApiProblem"];
+                };
+            };
+            /** @description `rate_limited`. */
+            429: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ApiProblem"];
+                };
+            };
+            /** @description `busy`: the search took too long. */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ApiProblem"];
+                };
+            };
+        };
+    };
+    searchTypeahead: {
+        parameters: {
+            query?: {
+                /**
+                 * @description What's typed so far, up to 200 characters. Empty, or starting with `#`, suggests nothing.
+                 * @example ad
+                 */
+                q?: string;
+                /** @description Most suggestions of each kind, 1 to 10 (default 5). */
+                limit?: number;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Suggestions. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["TypeaheadResults"];
+                };
+            };
+            /** @description `unauthorized`. */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ApiProblem"];
+                };
+            };
+            /** @description `validation_failed`: a bad `q` or `limit`. */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ApiProblem"];
+                };
+            };
+            /** @description `rate_limited`. */
+            429: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ApiProblem"];
+                };
+            };
+            /** @description `busy`: the search took too long. */
+            503: {
                 headers: {
                     [name: string]: unknown;
                 };

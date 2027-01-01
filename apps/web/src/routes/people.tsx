@@ -8,6 +8,10 @@ import {
   ListView,
   ListViewItem,
   SearchField,
+  Tab,
+  TabList,
+  TabPanel,
+  Tabs,
   Text
 } from '@react-spectrum/s2';
 import {style} from '@react-spectrum/s2/style' with {type: 'macro'};
@@ -20,27 +24,68 @@ import {personHref} from '../lib/links';
 import {directoryQuery, roleLine} from '../lib/people';
 import {isAdminRole, useCurrentUser} from '../lib/session';
 import {useShowMore} from '../lib/useShowMore';
+import {OrgChart} from '../people/OrgChart';
 
 /** Typing pauses this long before the directory is searched. */
 export const SEARCH_DELAY_MS = 300;
 
-// The page is as tall as the directory and scrolls with the window, so the version stays at the
-// bottom, after it. More people load from a button under the list (see useShowMore).
-const page = style({
+// The page is as tall as the directory or the chart and scrolls with the window, so the version
+// stays at the bottom, after them. More people load from a button under the list (see
+// useShowMore); the chart scrolls sideways by itself when it's wider than the page.
+const page = style<{isWide: boolean}>({
   display: 'flex',
   flexDirection: 'column',
   gap: 16,
   width: 'full',
-  maxWidth: 960,
+  maxWidth: {default: 960, isWide: 'full'},
   padding: {default: 16, md: 32},
   boxSizing: 'border-box'
 });
 
 const heading = style({font: 'heading-xl', color: 'heading', margin: 0});
 
-/** The people directory: everyone active in the organisation, searchable, a page at a time. */
+const panel = style({display: 'flex', flexDirection: 'column', gap: 16, paddingTop: 16});
+
+/** People: the directory, and the org chart. Each tab has its own address (`?tab=org-chart`). */
 export function PeoplePage() {
-  const {q = ''} = useSearch({from: '/shell/people'});
+  const {q = '', tab = 'directory', focus} = useSearch({from: '/shell/people'});
+  const navigate = useNavigate({from: '/people'});
+  const isChart = tab === 'org-chart';
+  return (
+    <div className={page({isWide: isChart})}>
+      <title>{isChart ? 'Org chart · People · Beacon' : 'People · Beacon'}</title>
+      <PageHeading styles={heading}>People</PageHeading>
+      <Tabs
+        aria-label="People"
+        // The chart scrolls sideways inside its own area; nothing here may grow to fit it.
+        styles={style({minWidth: 0})}
+        selectedKey={tab}
+        onSelectionChange={key =>
+          void navigate({
+            search: previous => ({
+              ...previous,
+              tab: key === 'org-chart' ? 'org-chart' : undefined,
+              focus: undefined
+            })
+          })
+        }>
+        <TabList>
+          <Tab id="directory">Directory</Tab>
+          <Tab id="org-chart">Org chart</Tab>
+        </TabList>
+        <TabPanel id="directory">
+          <Directory q={q} />
+        </TabPanel>
+        <TabPanel id="org-chart" styles={style({minWidth: 0})}>
+          <OrgChart focus={focus} />
+        </TabPanel>
+      </Tabs>
+    </div>
+  );
+}
+
+/** Everyone active in the organisation, searchable, a page at a time. */
+function Directory({q}: {q: string}) {
   const navigate = useNavigate({from: '/people'});
   const isAdmin = isAdminRole(useCurrentUser()?.orgRole);
 
@@ -68,9 +113,7 @@ export function PeoplePage() {
   const {showMore, controls} = useShowMore(directory, people, area);
 
   return (
-    <div className={page} ref={area}>
-      <title>People · Beacon</title>
-      <PageHeading styles={heading}>People</PageHeading>
+    <div className={panel} ref={area}>
       {/* Labelled, since the header has a search landmark too. */}
       <search aria-label="People">
         <SearchField

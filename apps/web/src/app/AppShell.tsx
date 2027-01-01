@@ -1,3 +1,4 @@
+import {normaliseSearchQuery} from '@beacon/core';
 import {
   Header,
   Heading,
@@ -27,9 +28,10 @@ import {
   Outlet,
   type ToOptions,
   useLocation,
+  useNavigate,
   useRouter
 } from '@tanstack/react-router';
-import {useEffect} from 'react';
+import {useEffect, useState} from 'react';
 import {Button as AriaButton, RouterProvider} from 'react-aria-components';
 import {signOutWhenReady} from '../lib/beforeSignOut';
 import {
@@ -42,6 +44,7 @@ import {
   personHref
 } from '../lib/links';
 import {isAdminRole, useCurrentUser} from '../lib/session';
+import {useColorSchemePreference, useThemeFromAccount} from '../lib/themePreference';
 import {useSignOut} from '../lib/useSignOut';
 import {NotificationsLink} from '../ui/NotificationsLink';
 import {TabBar, type TabBarItem} from '../ui/TabBar';
@@ -147,6 +150,7 @@ const WIDE_SCREEN = '(min-width: 48rem)';
 export function AppRoot() {
   const router = useRouter();
   const isWide = useMediaQuery(WIDE_SCREEN, true);
+  const colorScheme = useColorSchemePreference();
   useEffect(
     () =>
       router.subscribe('onResolved', ({fromLocation, pathChanged}) => {
@@ -156,7 +160,8 @@ export function AppRoot() {
   );
   return (
     <RouterProvider navigate={(href, options) => router.navigate({...options, href})}>
-      <Provider locale="en-GB">
+      {/* The person's theme choice; none for System, which follows the device. */}
+      <Provider locale="en-GB" colorScheme={colorScheme}>
         <Outlet />
         {/* On phones, toasts (errors stay until dismissed) would cover the tab bar. */}
         <ToastContainer placement={isWide ? 'bottom' : 'top'} />
@@ -282,6 +287,32 @@ const mainPanel = style({
 });
 
 /**
+ * Search from anywhere: submitting opens the search page for the text, whose own field then holds
+ * it, so this one empties. Blank text stays put.
+ */
+function HeaderSearch() {
+  const navigate = useNavigate();
+  const [text, setText] = useState('');
+  function submit(value: string) {
+    const q = normaliseSearchQuery(value);
+    if (!q) return;
+    setText('');
+    void navigate({to: '/search', search: {q}});
+  }
+  return (
+    <search className={style({flexGrow: 1, maxWidth: 480})}>
+      <SearchField
+        aria-label="Search Beacon"
+        value={text}
+        onChange={setText}
+        onSubmit={submit}
+        styles={style({width: 'full'})}
+      />
+    </search>
+  );
+}
+
+/**
  * The app frame: a header with search, the main navigation, the current page in `main`, and the
  * server version underneath. From 768px the navigation is a side column and the header has the
  * notifications link and the account menu; below that, a tab bar along the bottom replaces them.
@@ -294,6 +325,7 @@ export function AppShell() {
   const ownId = useCurrentUser()?.id;
   const unread = useUnreadCounts();
   const tabs = TABS.map(tab => ({...tab, badge: unreadIn(tab.id, unread)}));
+  useThemeFromAccount();
   return (
     <div className={shell}>
       <a href={`#${PAGE_HEADING_ID}`} className={skipLink}>
@@ -303,9 +335,7 @@ export function AppShell() {
         <div className={brand}>
           <span className={wordmark}>Beacon</span>
         </div>
-        <search className={style({flexGrow: 1, maxWidth: 480})}>
-          <SearchField aria-label="Search Beacon" styles={style({width: 'full'})} />
-        </search>
+        <HeaderSearch />
         {isWide && (
           <div className={headerEnd}>
             <NotificationsLink
