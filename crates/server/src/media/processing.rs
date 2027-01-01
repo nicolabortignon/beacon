@@ -2,7 +2,7 @@
 //! at a time, within
 //! [`PROCESSING_BUDGET`] bytes of memory as `beacon-media` estimates it, each stopped after
 //! [`IMAGE_DEADLINE`](super::IMAGE_DEADLINE), and none over
-//! [`MAX_IMAGE_FILE`](super::MAX_IMAGE_FILE) bytes of file.
+//! [`MAX_IMAGE_FILE`](super::MAX_IMAGE_FILE) bytes of file or needing more than the whole budget.
 //!
 //! The permits move into the blocking thread that does the work, along with reading the file, so
 //! they're held exactly as long as the work. A caller that stops waiting (a client gone, the
@@ -27,11 +27,18 @@ const PROBE_BYTES: u64 = 1024 * 1024;
 pub(crate) const TOO_BIG_TO_PROCESS: &str =
     "This image file is too large to process. Save a smaller copy and try again.";
 
+/// What an image answers when, by its header, it needs more memory than the whole
+/// [`PROCESSING_BUDGET`].
+pub(crate) const OVER_BUDGET: &str = "This image is too large to process. Resize it and try again.";
+
 /// Why an image wasn't cleaned.
 #[derive(Debug)]
 pub(crate) enum NotCleaned {
     /// The image was refused: the file's doing.
     Refused(MediaError),
+    /// The image would need more than the whole budget, so it could never be processed within
+    /// it.
+    OverBudget,
     /// The budget had no room in the time allowed.
     NoRoom,
     /// The server failed.
@@ -48,6 +55,7 @@ impl From<NotCleaned> for ApiError {
     fn from(not_cleaned: NotCleaned) -> Self {
         match not_cleaned {
             NotCleaned::Refused(error) => refused(error),
+            NotCleaned::OverBudget => ApiError::invalid("file", OVER_BUDGET),
             NotCleaned::NoRoom => ApiError::Rejected {
                 status: axum::http::StatusCode::SERVICE_UNAVAILABLE,
                 detail: "The server is busy with other images. Try again shortly.".to_owned(),
@@ -94,17 +102,13 @@ pub(crate) async fn clean_file(
     let limits = ImageLimits::default();
     let (file, dimensions) = dimensions(media, file, size, format).await?;
     limits.check(&dimensions).map_err(refused)?;
+    let weight = weight(dimensions.memory_estimate, size)?;
     let deadline = media.image_deadline();
-    let cleaned = run_budgeted(
-        media,
-        weight(dimensions.memory_estimate, size),
-        None,
-        move || {
-            let bytes = std::fs::read(file.path()).map_err(NotCleaned::failed)?;
-            drop(file);
-            clean(&bytes, format, limits, deadline)
-        },
-    )
+    let cleaned = run_budgeted(media, weight, None, move || {
+        let bytes = std::fs::read(file.path()).map_err(NotCleaned::failed)?;
+        drop(file);
+        clean(&bytes, format, limits, deadline)
+    })
     .await?;
     Ok(cleaned?)
 }
@@ -121,13 +125,11 @@ pub(crate) async fn clean_bytes(
     let dimensions = pipeline::probe(&bytes, format).map_err(NotCleaned::Refused)?;
     limits.check(&dimensions).map_err(NotCleaned::Refused)?;
     let size = u64::try_from(bytes.len()).unwrap_or(u64::MAX);
+    let weight = weight(dimensions.memory_estimate, size)?;
     let deadline = media.image_deadline();
-    run_budgeted(
-        media,
-        weight(dimensions.memory_estimate, size),
-        wait,
-        move || clean(&bytes, format, limits, deadline),
-    )
+    run_budgeted(media, weight, wait, move || {
+        clean(&bytes, format, limits, deadline)
+    })
     .await?
 }
 
@@ -146,9 +148,14 @@ fn clean(
 }
 
 /// What an image takes from the budget: its decoded size, as estimated from its header, and its
-/// file, which is read into memory too. One image can take the whole budget, but no more.
-fn weight(memory_estimate: u64, size: u64) -> u64 {
-    memory_estimate.saturating_add(size).min(PROCESSING_BUDGET)
+/// file, which is read into memory too. One that would take more than the whole budget is refused
+/// with [`NotCleaned::OverBudget`]: processing it would use more memory than the budget allows.
+fn weight(memory_estimate: u64, size: u64) -> Result<u64, NotCleaned> {
+    let weight = memory_estimate.saturating_add(size);
+    if weight > PROCESSING_BUDGET {
+        return Err(NotCleaned::OverBudget);
+    }
+    Ok(weight)
 }
 
 /// Runs `work` on a blocking thread once one of the [`IMAGES_AT_ONCE`](super::IMAGES_AT_ONCE) slots is free and the
@@ -354,10 +361,36 @@ mod tests {
     }
 
     #[test]
-    fn an_image_weighs_its_estimate_and_its_file_up_to_the_whole_budget() {
-        assert_eq!(weight(10 * MIB, 2 * MIB), 12 * MIB);
-        assert_eq!(weight(u64::MAX, MIB), PROCESSING_BUDGET);
-        assert_eq!(weight(PROCESSING_BUDGET, MIB), PROCESSING_BUDGET);
+    fn an_image_weighs_its_estimate_and_its_file_and_none_weighs_more_than_the_budget() {
+        assert!(matches!(weight(10 * MIB, 2 * MIB), Ok(weight) if weight == 12 * MIB));
+        assert!(matches!(
+            weight(PROCESSING_BUDGET - MIB, MIB),
+            Ok(PROCESSING_BUDGET)
+        ));
+        assert!(matches!(
+            weight(PROCESSING_BUDGET, 1),
+            Err(NotCleaned::OverBudget)
+        ));
+        assert!(matches!(weight(u64::MAX, MIB), Err(NotCleaned::OverBudget)));
+    }
+
+    #[tokio::test]
+    async fn a_link_preview_image_that_needs_more_than_the_budget_is_refused_undecoded() {
+        let root = tempfile::tempdir().unwrap();
+        let media = media(&root);
+        // A WebP that's only its header: 8000 × 8000 with transparency. Decoded, it would be
+        // unreadable.
+        let mut webp = b"RIFF\x16\0\0\0WEBPVP8X\x0a\0\0\0\x10\0\0\0".to_vec();
+        webp.extend_from_slice(&[0x3F, 0x1F, 0, 0x3F, 0x1F, 0]);
+        let wait = Some(Duration::from_secs(10));
+
+        let refused = clean_bytes(&media, webp, ImageFormat::WebP, wait).await;
+
+        assert!(
+            matches!(refused, Err(NotCleaned::OverBudget)),
+            "{refused:?}"
+        );
+        assert_eq!(free_budget(&media), PROCESSING_BUDGET);
     }
 
     #[test]

@@ -43,8 +43,10 @@ pub const MIN_FREE_SPACE: u64 = 2 * 1024 * 1024 * 1024;
 /// one reserved. An upload that has sent none of its file holds nothing.
 pub const UPLOAD_STEP: u64 = 8 * 1024 * 1024;
 /// Bytes that images being processed may take in memory at once: each one's decoded size as
-/// `beacon-media` estimates it from the header, plus its file. It covers the worst single image:
-/// a 250-megapixel GIF peaks at about 670 MiB, a 64-megapixel progressive JPEG at about 584 MiB.
+/// `beacon-media` estimates it from the header, plus its file. An image that would need more than
+/// all of it is refused as too large to process, never let past it. Most images within the limits
+/// fit (a 250-megapixel GIF peaks at about 670 MiB, a 64-megapixel progressive JPEG at about
+/// 584 MiB), but the largest WebPs with transparency or animation don't.
 pub const PROCESSING_BUDGET: u64 = 768 * 1024 * 1024;
 /// Images processed at once, whatever their size.
 pub const IMAGES_AT_ONCE: usize = 2;

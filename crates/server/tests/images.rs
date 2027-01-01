@@ -10,7 +10,7 @@ use std::path::Path;
 use std::time::Duration;
 
 use axum::http::{StatusCode, header};
-use beacon_media::{ImageFormat, probe};
+use beacon_media::{ImageFormat, ImageLimits, probe};
 use beacon_server::AppState;
 use beacon_server::media::store::LocalStore;
 use beacon_server::media::{Media, PROCESSING_BUDGET};
@@ -18,7 +18,8 @@ use common::accounts::{TestApp, test_media};
 use common::body_bytes;
 use common::groups::{answer, group_uri};
 use common::media::{
-    GPS_SECRET, animation, claims_to_be, contains, inline, media_uri, phone_photo, transparent_logo,
+    GPS_SECRET, animation, claims_to_be, contains, inline, media_uri, phone_photo,
+    transparent_logo, transparent_webp_header,
 };
 use serde_json::{Value, json};
 use sqlx::PgPool;
@@ -224,6 +225,33 @@ async fn images_too_large_or_unreadable_are_refused_and_nothing_is_kept(db: PgPo
         .await
         .unwrap();
     assert_eq!((rows, stored_files(&app)), (0, 0));
+}
+
+#[sqlx::test(migrator = "beacon_server::db::MIGRATOR")]
+#[cfg_attr(not(db_tests), ignore = "needs Postgres: set DATABASE_URL")]
+async fn an_image_that_needs_more_memory_than_the_budget_is_refused_from_its_header(db: PgPool) {
+    let app = TestApp::new(db);
+    let _owner = app.organisation().await;
+    let ada = app.person("Ada", "member").await;
+    // 64 megapixels with transparency: within the limits, but estimated to need more memory than
+    // the whole budget. It's only a header, so had it been decoded it would be unreadable.
+    let webp = transparent_webp_header(8000, 8000);
+    let dimensions = probe(&webp, ImageFormat::WebP).unwrap();
+    assert_eq!(ImageLimits::default().check(&dimensions), Ok(()));
+    let weight = dimensions.memory_estimate + webp.len() as u64;
+    assert!(weight > PROCESSING_BUDGET, "{weight}");
+
+    let (status, problem) = answer(app.send(ada.upload("huge.webp", &webp)).await).await;
+
+    assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY, "{problem}");
+    assert_eq!(
+        problem["errors"],
+        json!([{
+            "field": "file",
+            "message": "This image is too large to process. Resize it and try again.",
+        }])
+    );
+    assert_eq!((media_rows(&app).await, stored_files(&app)), (0, 0));
 }
 
 /// A server whose media, in `root`, is set up by `configure`.
