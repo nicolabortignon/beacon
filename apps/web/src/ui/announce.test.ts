@@ -1,5 +1,5 @@
 import {afterEach, beforeEach, describe, expect, it, vi} from 'vitest';
-import {announce} from './announce';
+import {announce, resetAnnouncer} from './announce';
 
 const regions = () => document.querySelectorAll<HTMLElement>('[data-announcer="beacon"]');
 const said = () => regions()[0]?.textContent;
@@ -7,8 +7,8 @@ const said = () => regions()[0]?.textContent;
 describe('announce', () => {
   beforeEach(() => {
     vi.useFakeTimers();
-    // Each case starts with no region, as the page does.
-    for (const region of regions()) region.remove();
+    // Each case starts with no region, as the page does (test/setup.ts resets it too).
+    resetAnnouncer();
   });
   afterEach(() => {
     vi.useRealTimers();
@@ -80,5 +80,41 @@ describe('announce', () => {
 
     expect(regions()).toHaveLength(1);
     expect(said()).toBe('Vote saved.');
+  });
+
+  it('clears a message 7 seconds after saying it, so a later read-through misses it', () => {
+    announce('2 files uploaded.');
+    vi.advanceTimersByTime(150);
+    expect(said()).toBe('2 files uploaded.');
+
+    vi.advanceTimersByTime(6999);
+    expect(said()).toBe('2 files uploaded.');
+    vi.advanceTimersByTime(1);
+    expect(said()).toBe('');
+  });
+
+  it('gives a new message its own 7 seconds', () => {
+    announce('Comment posted.');
+    vi.advanceTimersByTime(150 + 5000);
+    announce('Vote saved.');
+    vi.advanceTimersByTime(50 + 2000);
+
+    // Past the first message's 7 seconds, the second is still there.
+    expect(said()).toBe('Vote saved.');
+    vi.advanceTimersByTime(5000);
+    expect(said()).toBe('');
+  });
+});
+
+describe('resetAnnouncer', () => {
+  it('removes the region and drops a message not yet said', () => {
+    vi.useFakeTimers();
+    announce('Comment posted.');
+
+    resetAnnouncer();
+    vi.advanceTimersByTime(1000);
+
+    expect(regions()).toHaveLength(0);
+    vi.useRealTimers();
   });
 });

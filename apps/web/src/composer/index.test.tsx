@@ -72,6 +72,18 @@ describe('PostComposer', () => {
     expect(document.activeElement).toBe(document.body);
   });
 
+  it('holds the attach button’s place until the editor loads, so the footer doesn’t move', async () => {
+    await renderComposer();
+    const attach = () => screen.getByRole('button', {name: 'Attach images or files'});
+
+    expect(attach()).toHaveProperty('disabled', true);
+
+    becomeIdle();
+
+    await waitFor(() => expect(isEditor(writeBox())).toBe(true), editorLoads);
+    expect(attach()).toHaveProperty('disabled', false);
+  });
+
   it('loads the editor as soon as the pointer reaches it', async () => {
     const {user} = await renderComposer();
 
@@ -163,6 +175,8 @@ describe('PostComposer', () => {
     await user.keyboard('Draft');
 
     expect(await screen.findByRole('heading', {name: 'The editor couldn’t load'})).toBeDefined();
+    // After a new release, only a reload brings the editor.
+    expect(screen.getByText(/try again\. If it keeps happening, reload the page\./)).toBeDefined();
     expect(screen.getByRole('button', {name: 'Elsewhere'})).toBeDefined();
     expect(writeBox()).toHaveProperty('value', 'Draft');
 

@@ -38,7 +38,7 @@ export const postsApi = {
    * Creates a post. Sending the same `idempotencyKey` again returns the original post instead of
    * a second one, so a retry after a lost response is safe.
    */
-  create: (groupId: string, body: Schemas['PostBodyRequest'], idempotencyKey: string) =>
+  create: (groupId: string, body: Schemas['CreatePostRequest'], idempotencyKey: string) =>
     contractData(
       api.POST('/api/v1/groups/{id}/posts', {
         params: {path: {id: groupId}, header: {[IDEMPOTENCY_KEY_HEADER]: idempotencyKey}},
@@ -47,7 +47,7 @@ export const postsApi = {
     ),
   get: (id: string, signal?: AbortSignal) =>
     contractData(api.GET('/api/v1/posts/{id}', {params: {path: {id}}, signal})),
-  edit: (id: string, body: Schemas['PostBodyRequest']) =>
+  edit: (id: string, body: Schemas['UpdatePostRequest']) =>
     contractData(api.PATCH('/api/v1/posts/{id}', {params: {path: {id}}, body})),
   remove: (id: string) => contractData(api.DELETE('/api/v1/posts/{id}', {params: {path: {id}}})),
   pin: (id: string) => contractData(api.POST('/api/v1/posts/{id}/pin', {params: {path: {id}}})),

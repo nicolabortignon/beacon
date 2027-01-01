@@ -27,6 +27,12 @@ pub fn can_revoke_invite(actor: OrgRole, role: InviteRole) -> bool {
     can_invite_as(actor, role)
 }
 
+/// Whether `actor` may add and remove sample data, and see how it's going: owners only, since it
+/// adds and deletes people and content across the whole organisation.
+pub fn can_manage_sample_data(actor: OrgRole) -> bool {
+    actor == OrgRole::Owner
+}
+
 // Groups and posts.
 //
 // Each rule answers for one person and one group. Someone who can't see the group always gets
@@ -54,6 +60,8 @@ pub enum Denied {
     PrivacyWidening,
     /// The group already has [`MAX_PINNED`] pinned posts: `409 pin_limit`.
     PinLimit,
+    /// The poll is closed: `409 poll_closed`.
+    PollClosed,
 }
 
 /// A rule's answer.
@@ -69,6 +77,7 @@ impl From<Denied> for ApiError {
             Denied::LastAdmin => Self::LastAdmin,
             Denied::PrivacyWidening => Self::PrivacyWidening,
             Denied::PinLimit => Self::PinLimit,
+            Denied::PollClosed => Self::PollClosed,
         }
     }
 }
@@ -207,23 +216,37 @@ pub fn unarchive(group: &GroupFacts, actor: &Actor) -> Decision {
 }
 
 /// Joining straight away: anyone who isn't a member, when the group is open and not archived.
+/// Organisation owners and admins join closed groups straight away too ([`joins_as_org_admin`]).
 pub fn join(group: &GroupFacts, actor: &Actor) -> Decision {
     see_group(group, actor)?;
     allow_if(!actor.is_member(), "You're already a member.")?;
     allow_if(
-        group.privacy == GroupPrivacy::Open,
+        group.privacy == GroupPrivacy::Open || joins_as_org_admin(group, actor),
         "Ask to join instead: this group's admins approve new members.",
     )?;
     unless_archived(group)
 }
 
-/// Asking to join: anyone who isn't a member, when the group is closed and not archived.
+/// Whether `actor`, who isn't a member, gets into the closed `group` as an organisation owner or
+/// admin: by joining without asking, where everyone else asks, so a group's admins (away, or
+/// made up in sample data) never keep them out. It's audited. [`join`] still refuses archived
+/// groups, and secret groups stay hidden from them as from everyone.
+pub fn joins_as_org_admin(group: &GroupFacts, actor: &Actor) -> bool {
+    group.privacy == GroupPrivacy::Closed && actor.is_org_admin() && !actor.is_member()
+}
+
+/// Asking to join: anyone who isn't a member, when the group is closed and not archived. Not
+/// organisation owners and admins, who join closed groups instead.
 pub fn request_to_join(group: &GroupFacts, actor: &Actor) -> Decision {
     see_group(group, actor)?;
     allow_if(!actor.is_member(), "You're already a member.")?;
     allow_if(
         group.privacy == GroupPrivacy::Closed,
         "Only closed groups take requests to join.",
+    )?;
+    allow_if(
+        !joins_as_org_admin(group, actor),
+        "Join instead: organisation owners and admins don't need to ask.",
     )?;
     unless_archived(group)
 }
@@ -371,6 +394,94 @@ pub fn company_group_role(org_role: OrgRole) -> GroupRole {
     }
 }
 
+// Comments, reactions, polls and views.
+//
+// Everything attached to a post follows the post. Someone who can't read the post gets
+// `NotFound` for its comments, reactions, poll, voters and views, even in a closed group whose
+// posts answer them 403, so nothing about an unreadable post shows. Someone who can read it but
+// may not act gets `Forbidden`, and an archived group answers `Archived` to those who could act.
+// Non-members of open groups read everything but can't comment, react or vote. Everyone is a
+// member of the company group, so everyone can.
+
+/// Reading a post's comments, reactions, poll results and voter lists: anyone who can read the
+/// post.
+pub fn read_engagement(group: &GroupFacts, actor: &Actor) -> Decision {
+    read_posts(group, actor).map_err(|_| Denied::NotFound)
+}
+
+/// Commenting and replying: the group's members, whatever their role, while they can read the
+/// post. Never in an archived group.
+pub fn comment(group: &GroupFacts, actor: &Actor) -> Decision {
+    read_engagement(group, actor)?;
+    allow_if(actor.is_member(), "Only the group's members can comment.")?;
+    unless_archived(group)
+}
+
+/// Editing a comment: its author, while they can read the post and the group isn't archived.
+pub fn edit_comment(group: &GroupFacts, actor: &Actor, is_author: bool) -> Decision {
+    read_engagement(group, actor)?;
+    allow_if(is_author, "Only its author can edit a comment.")?;
+    unless_archived(group)
+}
+
+/// Deleting a comment: its author, and the group's admins and moderators. Archived groups allow
+/// it, so moderation keeps working.
+pub fn delete_comment(group: &GroupFacts, actor: &Actor, is_author: bool) -> Decision {
+    read_engagement(group, actor)?;
+    allow_if(
+        is_author || actor.moderates(),
+        "Only its author and the group's admins and moderators can delete a comment.",
+    )
+}
+
+/// Reacting to a post or comment, changing the reaction or taking it back: the group's members
+/// who can read it. Never in an archived group.
+pub fn react(group: &GroupFacts, actor: &Actor) -> Decision {
+    read_engagement(group, actor)?;
+    allow_if(actor.is_member(), "Only the group's members can react.")?;
+    unless_archived(group)
+}
+
+/// Voting in a poll, changing or withdrawing votes: the group's members who can read the post,
+/// while the poll is `open`. Never in an archived group.
+pub fn vote(group: &GroupFacts, actor: &Actor, open: bool) -> Decision {
+    read_engagement(group, actor)?;
+    allow_if(actor.is_member(), "Only the group's members can vote.")?;
+    unless_archived(group)?;
+    if open {
+        Ok(())
+    } else {
+        Err(Denied::PollClosed)
+    }
+}
+
+/// Closing a poll early: the post's author, and the group's admins and moderators. Never in an
+/// archived group.
+pub fn close_poll(group: &GroupFacts, actor: &Actor, is_author: bool) -> Decision {
+    read_engagement(group, actor)?;
+    allow_if(
+        is_author || actor.moderates(),
+        "Only the post's author and the group's admins and moderators can close its poll.",
+    )?;
+    unless_archived(group)
+}
+
+/// Seeing who has seen a post: its author, and the group's admins and moderators. Everyone who
+/// can read the post sees how many.
+pub fn see_seen_by(group: &GroupFacts, actor: &Actor, is_author: bool) -> Decision {
+    read_engagement(group, actor)?;
+    allow_if(
+        is_author || actor.moderates(),
+        "Only the post's author and the group's admins and moderators can see who has seen it.",
+    )
+}
+
+/// Whether reporting a post as seen counts: anyone may report, but only posts they can read and
+/// didn't write count. The rest are ignored without a word, so reports reveal nothing.
+pub fn view_counts(group: &GroupFacts, actor: &Actor, is_author: bool) -> bool {
+    !is_author && read_posts(group, actor).is_ok()
+}
+
 /// SQL for [`read_posts`], so lists and feeds filter exactly as single posts are checked:
 /// whether the caller may read posts in group `g`, where `vm` is the caller's membership row,
 /// left-joined (null when they aren't a member). A literal for `concat!`.
@@ -435,6 +546,16 @@ mod tests {
     }
 
     #[test]
+    fn only_owners_manage_sample_data() {
+        let allowed: Vec<OrgRole> = ROLES
+            .into_iter()
+            .filter(|role| can_manage_sample_data(*role))
+            .collect();
+
+        assert_eq!(allowed, [OrgRole::Owner]);
+    }
+
+    #[test]
     fn anyone_who_may_invite_manages_invites() {
         for actor in ROLES {
             let invites_someone =
@@ -450,7 +571,7 @@ mod group_tests {
     //! posting mode, group role and organisation role. Tables have one row per kind of group and
     //! one letter per group role (admin, moderator, member, not a member):
     //! `Y` allowed, `N` not found (404), `F` forbidden (403), `A` group archived (409),
-    //! `C` company group (409).
+    //! `C` company group (409), `X` poll closed (409).
 
     use super::*;
 
@@ -488,6 +609,7 @@ mod group_tests {
             Err(Denied::LastAdmin) => 'L',
             Err(Denied::PrivacyWidening) => 'W',
             Err(Denied::PinLimit) => 'P',
+            Err(Denied::PollClosed) => 'X',
         }
     }
 
@@ -706,11 +828,11 @@ mod group_tests {
     }
 
     #[test]
-    fn non_members_join_open_groups_that_are_not_archived() {
+    fn non_members_join_open_groups_and_org_owners_and_admins_closed_ones() {
         check(
             join,
             &ANY_POSTING,
-            &EVERYONE,
+            &[OrgRole::Member],
             [
                 ("open", "F F F Y"),
                 ("open archived", "F F F A"),
@@ -722,14 +844,30 @@ mod group_tests {
                 ("company archived", "F F F A"),
             ],
         );
+        // Without asking, but secret groups stay hidden and archived ones shut.
+        check(
+            join,
+            &ANY_POSTING,
+            &ORG_ADMINS,
+            [
+                ("open", "F F F Y"),
+                ("open archived", "F F F A"),
+                ("closed", "F F F Y"),
+                ("closed archived", "F F F A"),
+                ("secret", "F F F N"),
+                ("secret archived", "F F F N"),
+                ("company", "F F F Y"),
+                ("company archived", "F F F A"),
+            ],
+        );
     }
 
     #[test]
-    fn non_members_ask_to_join_closed_groups_that_are_not_archived() {
+    fn non_members_ask_to_join_closed_groups_but_org_owners_and_admins_join_them() {
         check(
             request_to_join,
             &ANY_POSTING,
-            &EVERYONE,
+            &[OrgRole::Member],
             [
                 ("open", "F F F F"),
                 ("open archived", "F F F F"),
@@ -741,6 +879,84 @@ mod group_tests {
                 ("company archived", "F F F F"),
             ],
         );
+        check(
+            request_to_join,
+            &ANY_POSTING,
+            &ORG_ADMINS,
+            [
+                ("open", "F F F F"),
+                ("open archived", "F F F F"),
+                ("closed", "F F F F"),
+                ("closed archived", "F F F F"),
+                ("secret", "F F F N"),
+                ("secret archived", "F F F N"),
+                ("company", "F F F F"),
+                ("company archived", "F F F F"),
+            ],
+        );
+    }
+
+    #[test]
+    fn org_owners_and_admins_outside_closed_groups_join_them_as_org_admins() {
+        // Whether they may join at all is `join`'s answer: not when the group is archived.
+        let joins_as_org_admin = |g: &GroupFacts, a: &Actor| {
+            allow_if(
+                joins_as_org_admin(g, a),
+                "they'd join or ask as anyone does",
+            )
+        };
+        check(
+            joins_as_org_admin,
+            &ANY_POSTING,
+            &[OrgRole::Member],
+            [
+                ("open", "F F F F"),
+                ("open archived", "F F F F"),
+                ("closed", "F F F F"),
+                ("closed archived", "F F F F"),
+                ("secret", "F F F F"),
+                ("secret archived", "F F F F"),
+                ("company", "F F F F"),
+                ("company archived", "F F F F"),
+            ],
+        );
+        check(
+            joins_as_org_admin,
+            &ANY_POSTING,
+            &ORG_ADMINS,
+            [
+                ("open", "F F F F"),
+                ("open archived", "F F F F"),
+                ("closed", "F F F Y"),
+                ("closed archived", "F F F Y"),
+                ("secret", "F F F F"),
+                ("secret archived", "F F F F"),
+                ("company", "F F F F"),
+                ("company archived", "F F F F"),
+            ],
+        );
+    }
+
+    #[test]
+    fn nobody_is_offered_both_joining_and_asking() {
+        for kind in KINDS {
+            for posting in ANY_POSTING {
+                for org_role in EVERYONE {
+                    for group_role in GROUP_ROLES {
+                        let facts = group(kind, posting);
+                        let actor = Actor {
+                            org_role,
+                            group_role,
+                        };
+                        assert!(
+                            join(&facts, &actor).is_err()
+                                || request_to_join(&facts, &actor).is_err(),
+                            "{kind} group, posting {posting:?}, org {org_role:?}, {group_role:?}"
+                        );
+                    }
+                }
+            }
+        }
     }
 
     #[test]
@@ -1105,6 +1321,225 @@ mod group_tests {
         );
     }
 
+    /// Checks a rule about something someone wrote (a comment, or the post of a poll or of its
+    /// views) against one table for its author and one for everyone else.
+    fn check_authorship(
+        rule: impl Fn(&GroupFacts, &Actor, bool) -> Decision,
+        author: Table,
+        others: Table,
+    ) {
+        check(|g, a| rule(g, a, true), &ANY_POSTING, &EVERYONE, author);
+        check(|g, a| rule(g, a, false), &ANY_POSTING, &EVERYONE, others);
+    }
+
+    #[test]
+    fn what_is_attached_to_a_post_is_read_by_whoever_can_read_the_post() {
+        // Closed groups too answer "not found" to outsiders: the post itself answers 403, but
+        // nothing attached to it shows.
+        check(
+            read_engagement,
+            &ANY_POSTING,
+            &EVERYONE,
+            [
+                ("open", "Y Y Y Y"),
+                ("open archived", "Y Y Y Y"),
+                ("closed", "Y Y Y N"),
+                ("closed archived", "Y Y Y N"),
+                ("secret", "Y Y Y N"),
+                ("secret archived", "Y Y Y N"),
+                ("company", "Y Y Y Y"),
+                ("company archived", "Y Y Y Y"),
+            ],
+        );
+    }
+
+    #[test]
+    fn members_comment_react_and_vote_unless_the_group_is_archived() {
+        fn vote_while_open(group: &GroupFacts, actor: &Actor) -> Decision {
+            vote(group, actor, true)
+        }
+        for rule in [comment, react, vote_while_open] {
+            check(
+                rule,
+                &ANY_POSTING,
+                &EVERYONE,
+                [
+                    ("open", "Y Y Y F"),
+                    ("open archived", "A A A F"),
+                    ("closed", "Y Y Y N"),
+                    ("closed archived", "A A A N"),
+                    ("secret", "Y Y Y N"),
+                    ("secret archived", "A A A N"),
+                    ("company", "Y Y Y F"),
+                    ("company archived", "A A A F"),
+                ],
+            );
+        }
+    }
+
+    #[test]
+    fn closed_polls_take_no_votes() {
+        // Only those who could vote in an open poll hear that it's closed.
+        check(
+            |g, a| vote(g, a, false),
+            &ANY_POSTING,
+            &EVERYONE,
+            [
+                ("open", "X X X F"),
+                ("open archived", "A A A F"),
+                ("closed", "X X X N"),
+                ("closed archived", "A A A N"),
+                ("secret", "X X X N"),
+                ("secret archived", "A A A N"),
+                ("company", "X X X F"),
+                ("company archived", "A A A F"),
+            ],
+        );
+    }
+
+    #[test]
+    fn authors_edit_comments_while_they_can_read_the_post_unless_archived() {
+        check_authorship(
+            edit_comment,
+            [
+                ("open", "Y Y Y Y"),
+                ("open archived", "A A A A"),
+                ("closed", "Y Y Y N"),
+                ("closed archived", "A A A N"),
+                ("secret", "Y Y Y N"),
+                ("secret archived", "A A A N"),
+                ("company", "Y Y Y Y"),
+                ("company archived", "A A A A"),
+            ],
+            [
+                ("open", "F F F F"),
+                ("open archived", "F F F F"),
+                ("closed", "F F F N"),
+                ("closed archived", "F F F N"),
+                ("secret", "F F F N"),
+                ("secret archived", "F F F N"),
+                ("company", "F F F F"),
+                ("company archived", "F F F F"),
+            ],
+        );
+    }
+
+    #[test]
+    fn authors_admins_and_moderators_delete_comments_even_in_archived_groups() {
+        check_authorship(
+            delete_comment,
+            [
+                ("open", "Y Y Y Y"),
+                ("open archived", "Y Y Y Y"),
+                ("closed", "Y Y Y N"),
+                ("closed archived", "Y Y Y N"),
+                ("secret", "Y Y Y N"),
+                ("secret archived", "Y Y Y N"),
+                ("company", "Y Y Y Y"),
+                ("company archived", "Y Y Y Y"),
+            ],
+            [
+                ("open", "Y Y F F"),
+                ("open archived", "Y Y F F"),
+                ("closed", "Y Y F N"),
+                ("closed archived", "Y Y F N"),
+                ("secret", "Y Y F N"),
+                ("secret archived", "Y Y F N"),
+                ("company", "Y Y F F"),
+                ("company archived", "Y Y F F"),
+            ],
+        );
+    }
+
+    #[test]
+    fn the_author_admins_and_moderators_close_polls_unless_archived() {
+        check_authorship(
+            close_poll,
+            [
+                ("open", "Y Y Y Y"),
+                ("open archived", "A A A A"),
+                ("closed", "Y Y Y N"),
+                ("closed archived", "A A A N"),
+                ("secret", "Y Y Y N"),
+                ("secret archived", "A A A N"),
+                ("company", "Y Y Y Y"),
+                ("company archived", "A A A A"),
+            ],
+            [
+                ("open", "Y Y F F"),
+                ("open archived", "A A F F"),
+                ("closed", "Y Y F N"),
+                ("closed archived", "A A F N"),
+                ("secret", "Y Y F N"),
+                ("secret archived", "A A F N"),
+                ("company", "Y Y F F"),
+                ("company archived", "A A F F"),
+            ],
+        );
+    }
+
+    #[test]
+    fn the_author_admins_and_moderators_see_who_has_seen_a_post() {
+        check_authorship(
+            see_seen_by,
+            [
+                ("open", "Y Y Y Y"),
+                ("open archived", "Y Y Y Y"),
+                ("closed", "Y Y Y N"),
+                ("closed archived", "Y Y Y N"),
+                ("secret", "Y Y Y N"),
+                ("secret archived", "Y Y Y N"),
+                ("company", "Y Y Y Y"),
+                ("company archived", "Y Y Y Y"),
+            ],
+            [
+                ("open", "Y Y F F"),
+                ("open archived", "Y Y F F"),
+                ("closed", "Y Y F N"),
+                ("closed archived", "Y Y F N"),
+                ("secret", "Y Y F N"),
+                ("secret archived", "Y Y F N"),
+                ("company", "Y Y F F"),
+                ("company archived", "Y Y F F"),
+            ],
+        );
+    }
+
+    #[test]
+    fn views_count_for_posts_readers_can_read_but_did_not_write() {
+        // `N`: the view is ignored.
+        let counts = |g: &GroupFacts, a: &Actor, is_author| {
+            if view_counts(g, a, is_author) {
+                Ok(())
+            } else {
+                Err(Denied::NotFound)
+            }
+        };
+        check_authorship(
+            counts,
+            [
+                ("open", "N N N N"),
+                ("open archived", "N N N N"),
+                ("closed", "N N N N"),
+                ("closed archived", "N N N N"),
+                ("secret", "N N N N"),
+                ("secret archived", "N N N N"),
+                ("company", "N N N N"),
+                ("company archived", "N N N N"),
+            ],
+            [
+                ("open", "Y Y Y Y"),
+                ("open archived", "Y Y Y Y"),
+                ("closed", "Y Y Y N"),
+                ("closed archived", "Y Y Y N"),
+                ("secret", "Y Y Y N"),
+                ("secret archived", "Y Y Y N"),
+                ("company", "Y Y Y Y"),
+                ("company archived", "Y Y Y Y"),
+            ],
+        );
+    }
+
     #[test]
     fn denials_answer_with_their_problem() {
         use axum::http::StatusCode;
@@ -1124,6 +1559,7 @@ mod group_tests {
                 "privacy_widening",
             ),
             (Denied::PinLimit, StatusCode::CONFLICT, "pin_limit"),
+            (Denied::PollClosed, StatusCode::CONFLICT, "poll_closed"),
         ];
         for (denied, status, code) in answers {
             let problem = ApiError::from(denied).problem();

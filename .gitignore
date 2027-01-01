@@ -7,6 +7,8 @@
 
 # Local tooling state and secrets
 .claude/
+# Local server data, such as uploads (BEACON_MEDIA_DIR)
+.data/
 .secrets/
 *.log
 *.p8

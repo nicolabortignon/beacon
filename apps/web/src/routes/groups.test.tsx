@@ -1,5 +1,5 @@
 import type {Group, GroupSummary} from '@beacon/core';
-import {screen, waitFor, within} from '@testing-library/react';
+import {act, screen, waitFor, within} from '@testing-library/react';
 import {describe, expect, it} from 'vitest';
 import {
   design,
@@ -8,11 +8,42 @@ import {
   groupSummaryOf,
   leadership
 } from '../test/fixtures';
-import {json, type MockRoutes, problem} from '../test/mockApi';
+import {watchIntersections} from '../test/intersection';
+import {json, type MockApi, type MockHandler, type MockRoutes, problem} from '../test/mockApi';
 import {renderApp} from '../test/renderApp';
 
 function page(items: GroupSummary[], nextCursor: string | null = null) {
   return json({items, nextCursor});
+}
+
+/** `count` groups to discover, named "Group <from>" onwards. */
+function someGroups(count: number, from: number): GroupSummary[] {
+  return Array.from({length: count}, (_, index) => groupSummaryOf(groupFixture(from + index)));
+}
+
+/** Gives anything that would start loading on its own the time to do so. */
+const settle = () => new Promise(resolve => setTimeout(resolve, 20));
+
+/**
+ * `GET /groups` for someone in no groups, with 28 to discover: 25, then (by `nextPage`, which
+ * defaults to the last 3) the rest.
+ */
+function discoverInPages(nextPage: MockHandler = () => page(someGroups(3, 125))): MockRoutes {
+  return {
+    'GET /api/v1/groups': request => {
+      const {searchParams} = request.url;
+      if (searchParams.get('scope') === 'mine') return page([]);
+      if (searchParams.get('cursor') === 'page-2') return nextPage(request);
+      return page(someGroups(25, 100), 'page-2');
+    }
+  };
+}
+
+/** The requests made for groups to discover, in order. */
+function discoverRequests(api: MockApi) {
+  return api
+    .calls('GET /api/v1/groups')
+    .filter(call => call.url.searchParams.get('scope') === 'discover');
 }
 
 /** `GET /groups` answers by scope, as the server does. */
@@ -100,6 +131,140 @@ describe('groups', () => {
     );
     expect(request?.url.searchParams.get('q')).toBe('lead');
     expect(request?.url.searchParams.get('limit')).toBe('25');
+  });
+
+  it('switches between your groups and Discover, keeping the tab in the address', async () => {
+    const {user, router} = renderApp('/groups', {
+      routes: groupsRoutes({mine: [design], discover: [leadership]})
+    });
+    await within(await screen.findByRole('grid', {name: 'Your groups'})).findByRole('row', {
+      name: /Design/
+    });
+
+    await user.click(screen.getByRole('tab', {name: 'Discover'}));
+
+    expect(router.state.location.search).toEqual({tab: 'discover'});
+    const discover = await screen.findByRole('grid', {name: 'Groups to discover'});
+    expect(await within(discover).findByRole('row', {name: /Leadership/})).toBeDefined();
+
+    await user.click(screen.getByRole('tab', {name: 'Your groups'}));
+
+    expect(router.state.location.search).toEqual({});
+    expect(
+      await within(await screen.findByRole('grid', {name: 'Your groups'})).findByRole('row', {
+        name: /Design/
+      })
+    ).toBeDefined();
+  });
+
+  it('searches Discover on the server as you type', async () => {
+    const {user, api, router} = renderApp('/groups?tab=discover', {
+      routes: groupsRoutes({discover: [leadership, design]})
+    });
+    await screen.findByRole('row', {name: /Design/});
+
+    await user.type(screen.getByRole('searchbox', {name: 'Search groups'}), 'lead');
+
+    const list = await screen.findByRole(
+      'grid',
+      {name: 'Groups to discover matching “lead”'},
+      {timeout: 2000}
+    );
+    expect(await within(list).findByRole('row', {name: /Leadership/})).toBeDefined();
+    expect(within(list).queryByRole('row', {name: /Design/})).toBeNull();
+    expect(router.state.location.search).toEqual({tab: 'discover', q: 'lead'});
+    expect(api.calls('GET /api/v1/groups').at(-1)?.url.searchParams.get('q')).toBe('lead');
+  });
+
+  it('shows more groups when asked, still searched, and moves focus to the first', async () => {
+    const {user, api} = renderApp('/groups?tab=discover&q=group', {routes: discoverInPages()});
+    const list = await screen.findByRole('grid', {name: 'Groups to discover matching “group”'});
+    await within(list).findByRole('row', {name: /Group 124/});
+
+    await user.click(screen.getByRole('button', {name: 'Show more groups'}));
+
+    const first = await within(list).findByRole('row', {name: /Group 125/});
+    expect(within(list).getAllByRole('row').map(row => row.getAttribute('data-key'))).toEqual(
+      someGroups(28, 100).map(group => group.id)
+    );
+    const next = discoverRequests(api)[1]?.url.searchParams;
+    expect(next?.get('q')).toBe('group');
+    expect(next?.get('cursor')).toBe('page-2');
+    // That was the last page, so the button has gone; focus went to the first group it added.
+    await waitFor(() => expect(document.activeElement).toBe(first));
+    expect(screen.queryByRole('button', {name: 'Show more groups'})).toBeNull();
+  });
+
+  it('never loads more groups on its own; more come from a button under the list', async () => {
+    const intersections = watchIntersections();
+    const {api} = renderApp('/groups?tab=discover', {routes: discoverInPages()});
+    const list = await screen.findByRole('grid', {name: 'Groups to discover'});
+    await within(list).findByRole('row', {name: /Group 124/});
+
+    act(() => intersections.scrollEverywhere());
+    await settle();
+    act(() => intersections.scrollEverywhere());
+    await settle();
+
+    // Nothing in the list watches for its end: now that the list is as tall as its rows, the end
+    // would always count as in view, and every page would load, one after another.
+    expect(list.querySelector('[data-testid="loadMoreSentinel"]')).toBeNull();
+    expect(discoverRequests(api)).toHaveLength(1);
+    // The button comes after the list, and the version at the bottom of the page after both.
+    const more = screen.getByRole('button', {name: 'Show more groups'});
+    expect(list.compareDocumentPosition(more) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+    const footer = await screen.findByRole('contentinfo');
+    expect(more.compareDocumentPosition(footer) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+  });
+
+  it('offers to try again when groups to discover cannot be loaded', async () => {
+    let attempts = 0;
+    const {user} = renderApp('/groups?tab=discover', {
+      routes: {
+        'GET /api/v1/groups': ({url}) => {
+          if (url.searchParams.get('scope') === 'mine') return page([]);
+          return ++attempts === 1
+            ? new Response('Bad gateway', {status: 502})
+            : page([groupSummaryOf(leadership)]);
+        }
+      }
+    });
+
+    expect(await screen.findByRole('heading', {name: 'Groups couldn’t be loaded'})).toBeDefined();
+    await user.click(screen.getByRole('button', {name: 'Try again'}));
+
+    expect(await screen.findByRole('row', {name: /Leadership/})).toBeDefined();
+  });
+
+  it('offers to try again when more groups cannot be loaded, keeping focus on hand', async () => {
+    let attempts = 0;
+    const {user} = renderApp('/groups?tab=discover', {
+      routes: discoverInPages(() =>
+        ++attempts === 1
+          ? new Response('Bad gateway', {status: 502})
+          : page(someGroups(3, 125), 'page-3')
+      )
+    });
+    const list = await screen.findByRole('grid', {name: 'Groups to discover'});
+    await within(list).findByRole('row', {name: /Group 124/});
+
+    await user.click(screen.getByRole('button', {name: 'Show more groups'}));
+
+    const alert = await screen.findByRole('alert');
+    expect(
+      within(alert).getByRole('heading', {name: 'More groups couldn’t be loaded'})
+    ).toBeDefined();
+    const tryAgain = within(alert).getByRole('button', {name: 'Try again'});
+    await waitFor(() => expect(document.activeElement).toBe(tryAgain));
+    expect(screen.queryByRole('button', {name: 'Show more groups'})).toBeNull();
+
+    await user.click(tryAgain);
+
+    const first = await within(list).findByRole('row', {name: /Group 125/});
+    await waitFor(() => expect(document.activeElement).toBe(first));
+    expect(screen.queryByRole('alert')).toBeNull();
+    // More are still to come.
+    expect(screen.getByRole('button', {name: 'Show more groups'})).toBeDefined();
   });
 
   it('creates a group and opens it', async () => {

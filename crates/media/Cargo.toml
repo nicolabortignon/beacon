@@ -1,0 +1,25 @@
+[package]
+name = "beacon-media"
+description = "Beacon's media pipeline: sniffs uploads, cleans file names, and decodes, cleans and resizes images."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+publish.workspace = true
+
+[dependencies]
+base64.workspace = true
+fast_image_resize.workspace = true
+gif.workspace = true
+image-webp.workspace = true
+infer.workspace = true
+jpeg-encoder.workspace = true
+png.workspace = true
+thiserror.workspace = true
+thumbhash.workspace = true
+zune-jpeg.workspace = true
+
+[dev-dependencies]
+cap.workspace = true
+
+[lints]
+workspace = true

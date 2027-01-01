@@ -1,7 +1,8 @@
 // The composer: a new post in a group (from the group, or from Home with a group picker), or an
 // edit. The TextInput shows mentions as a styled @Name, never Markdown; the segments behind it are
 // serialised to Beacon Markdown on send. A Markdown toolbar and mention and hashtag suggestions sit
-// above the keyboard, and "who can see this" is stated before posting.
+// above the keyboard, and "who can see this" is stated before posting. A new post can carry a poll
+// (components/engagement/PollBuilder.tsx) or photos and files (components/composer/), never both.
 
 import type { GroupRef, HashtagCount, Post, UserSummary } from '@beacon/core';
 import { ActionButton, Avatar, Button, InlineAlert, ListItem, MAX_CONTENT_WIDTH, ProgressCircle, Text, Tray, useTheme } from '@beacon/ui-native';
@@ -10,16 +11,37 @@ import { useHeaderHeight } from 'expo-router/react-navigation';
 import { useCallback, useEffect, useMemo, useReducer, useRef, useState, type ComponentRef } from 'react';
 import { AccessibilityInfo, Alert, FlatList, KeyboardAvoidingView, Platform, Pressable, ScrollView, Text as NativeText, TextInput, View } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
+import { AttachButton } from '@/components/composer/AttachButton';
+import { ComposerAttachments } from '@/components/composer/ComposerAttachments';
+import { ComposerLinkPreview } from '@/components/composer/ComposerLinkPreview';
 import { ErrorNotice } from '@/components/ErrorNotice';
+import { AddPollButton, PollBuilder } from '@/components/engagement/PollBuilder';
 import { GroupAvatar } from '@/components/GroupAvatar';
 import { HeaderButton } from '@/components/HeaderButton';
 import { Icon, type IconName } from '@/components/Icon';
 import { listUsers } from '@/lib/accountsApi';
 import type { ApiResult } from '@/lib/api';
+import { nativeAttachmentDeps } from '@/lib/attachments/native';
 import { activeToken, canMention, mentionLabel, segmentsFromSource, serializeSegments } from '@/lib/composer/segments';
 import { composerReducer, initialComposerState } from '@/lib/composer/state';
-import { changedSinceUnclear, composerStatus, earlierTryWarning, postedDifferently, sendFailure, sendPost, type Attempt, type BodyRejection, type Draft } from '@/lib/composer/submission';
+import {
+  changedSinceUnclear,
+  composerStatus,
+  createRequest,
+  earlierTryWarning,
+  editRequest,
+  mayHaveBeenCreated,
+  postedDifferently,
+  sendFailure,
+  sendPost,
+  type Attempt,
+  type BodyRejection,
+  type Draft,
+} from '@/lib/composer/submission';
+import { useComposerMedia } from '@/lib/composer/useComposerMedia';
 import { useComposerTarget } from '@/lib/composer/useComposerTarget';
+import { useUploadWait } from '@/lib/composer/useUploadWait';
+import { checkPoll, newPollDraft, pollDraftHasContent, pollDraftReducer, pollToSend, type PollDraft, type SentPoll } from '@/lib/engagement/pollBuilder';
 import type { ToolbarFormat } from '@/lib/composer/toolbar';
 import { appEvents } from '@/lib/events';
 import { audienceLine, privacyLabel } from '@/lib/groups';
@@ -27,6 +49,7 @@ import { createPost, editPost, searchHashtags } from '@/lib/groupsApi';
 import { newIdempotencyKey } from '@/lib/idempotency';
 import type { ErrorMessage } from '@/lib/messages';
 import { useApi, useSession } from '@/lib/session';
+import { useNow } from '@/lib/useNow';
 
 /** Suggestions wait for a short pause in typing. */
 const SUGGESTION_DELAY_MS = 200;
@@ -75,12 +98,34 @@ export default function ComposeScreen() {
   // The last body the server refused, shown under the text like the composer's own checks.
   const [rejected, setRejected] = useState<BodyRejection | null>(null);
   const [choosing, setChoosing] = useState(false);
+  // A poll created with the post; new posts only. While there is one, the post takes no attachments
+  // and shows no link preview: it joins pollActive below.
+  const [poll, setPoll] = useState<PollDraft | null>(null);
+  const sentPoll = useRef<SentPoll | null>(null);
+  const now = useNow();
+  // Send checks the poll against the time then: `now` can be a minute old, and a chosen closing time
+  // may have become too soon meanwhile. A failed check shows from then on.
+  const [sendTime, setSendTime] = useState(0);
+  const pollNow = Math.max(now, sendTime);
+  // Editing a poll post: it can't gain attachments.
+  const [postHasPoll, setPostHasPoll] = useState(false);
+
+  // Serialised and checked only when the text changes, not on every caret move.
+  const source = useMemo(() => serializeSegments(model.segments), [model.segments]);
+  // Photos, files and the link preview. A poll means neither: the poll builder's state joins pollActive.
+  const media = useComposerMedia({ api, source, editing, pollActive: postHasPoll || poll !== null, deps: nativeAttachmentDeps });
+  const { loadPost: loadMedia } = media;
 
   // Where the post goes, and whether the person may post (or edit) there, as the server says.
-  const onPostLoaded = useCallback((post: Post) => {
-    setInitialBody(post.body);
-    dispatch({ type: 'load', segments: segmentsFromSource(post.body) });
-  }, []);
+  const onPostLoaded = useCallback(
+    (post: Post) => {
+      setInitialBody(post.body);
+      dispatch({ type: 'load', segments: segmentsFromSource(post.body) });
+      setPostHasPoll(post.poll !== null);
+      loadMedia(post);
+    },
+    [loadMedia],
+  );
   const { target, myGroups, start, chooseGroup } = useComposerTarget({ api, postId, groupId: fixedGroupId, onPostLoaded });
 
   // The composer moved the caret itself: give it to the input once the new text has reached it.
@@ -91,13 +136,21 @@ export default function ComposeScreen() {
     return () => cancelAnimationFrame(frame);
   }, [model.forced]);
 
-  // Serialised and checked only when the text changes, not on every caret move.
-  const source = useMemo(() => serializeSegments(model.segments), [model.segments]);
   const allowed = target.kind === 'ready' && target.allowed;
-  const { check, dirty, canSend } = useMemo(
-    () => composerStatus(source, { editing, initialBody, allowed, rejected }),
-    [source, editing, initialBody, allowed, rejected],
+  const status = useMemo(
+    () => composerStatus(source, { editing, initialBody, allowed, rejected, ...media.status }),
+    [source, editing, initialBody, allowed, rejected, media.status],
   );
+  const { check } = status;
+  const pollValid = poll === null || checkPoll(poll, pollNow).valid;
+  const dirty = status.dirty || (poll !== null && pollDraftHasContent(poll));
+  // An upload that failed holds the post back until it's retried or removed.
+  const canSend = status.canSend && pollValid && !media.blocked;
+  // The latest send, for the header and for the wait for uploads.
+  const sendLatest = useRef<() => void>(() => undefined);
+  // Post pressed while attachments upload: the post waits, and goes by itself once they have.
+  const uploadWait = useUploadWait({ uploadsLeft: media.waitingFor, uploadFailed: media.blocked, send: () => sendLatest.current(), announce });
+  const waitingForUploads = uploadWait.waiting;
 
   // Also while sending: the send may still fail, and the draft would be gone. Never holds the
   // screen once the session has ended: signing out must always leave it.
@@ -129,8 +182,30 @@ export default function ComposeScreen() {
   }, [done, router]);
 
   const send = () => {
-    if (!canSend || sending || target.kind !== 'ready') return;
-    const draft: Draft = { groupId: target.group.id, groupName: target.group.name, body: check.body };
+    if (!canSend || sending || target.kind !== 'ready') {
+      uploadWait.stop();
+      return;
+    }
+    // Posting waits for uploads: it goes by itself once the last one has finished.
+    if (!uploadWait.readyToSend()) return;
+    const at = Date.now();
+    if (poll !== null) {
+      const pollCheck = checkPoll(poll, at);
+      if (!pollCheck.valid) {
+        setSendTime(at);
+        announce(pollCheck.closingProblem ?? pollCheck.hint ?? 'Check the poll before posting.');
+        return;
+      }
+      // While the poll is as it was for an earlier try, the same poll goes again, so a retry is the same post.
+      sentPoll.current = pollToSend(poll, sentPoll.current, at);
+    }
+    const draft: Draft = {
+      groupId: target.group.id,
+      groupName: target.group.name,
+      body: check.body,
+      ...media.draft,
+      poll: poll === null ? undefined : sentPoll.current?.input,
+    };
     // A changed draft after a send that may have been posted gets a new key, so both could end up
     // live: the person decides.
     const earlier = editing ? null : changedSinceUnclear(unclearAttempt.current, draft);
@@ -152,13 +227,18 @@ export default function ComposeScreen() {
   const submit = async (draft: Draft) => {
     setSending(true);
     setAlert(null);
+    // Leaving while it sends mustn't delete uploads the post may be using.
+    media.attachments.keepUploads(true);
     let result: ApiResult<Post>;
-    if (editing && postId !== null) result = await editPost(api, postId, draft.body);
-    else {
-      const outcome = await sendPost((groupId, body, key) => createPost(api, groupId, body, key), draft, unclearAttempt.current, newIdempotencyKey);
+    if (editing && postId !== null) {
+      const update = editRequest({ body: draft.body, initialBody, attachments: draft.attachments ?? [], attachmentsChanged: media.attachmentsChanged, linkPreview: draft.linkPreview });
+      result = await editPost(api, postId, update);
+    } else {
+      const outcome = await sendPost((groupId, _body, key, sent) => createPost(api, groupId, createRequest(sent), key), draft, unclearAttempt.current, newIdempotencyKey);
       unclearAttempt.current = outcome.unclear;
       result = outcome.result;
     }
+    if (!result.ok && !mayHaveBeenCreated(result.error)) media.attachments.keepUploads(false);
     setSending(false);
     if (result.ok && !editing && postedDifferently(draft, result.data)) {
       // An earlier try was posted after all, and it isn't what's in the composer now: say so, and
@@ -186,7 +266,6 @@ export default function ComposeScreen() {
   };
 
   // The header changes only when what it shows does, not on every keystroke; it calls the latest send.
-  const sendLatest = useRef(send);
   useEffect(() => {
     sendLatest.current = send;
   });
@@ -196,10 +275,17 @@ export default function ComposeScreen() {
       title: editing ? 'Edit post' : 'New post',
       headerLeft: () => <HeaderButton label="Cancel" onPress={() => router.back()} />,
       headerRight: () => (
-        <HeaderButton label={editing ? 'Save' : 'Post'} primary disabled={!canSend} busy={sending} onPress={() => sendLatest.current()} accessibilityHint={sendHint} />
+        <HeaderButton
+          label={editing ? 'Save' : 'Post'}
+          primary
+          disabled={!canSend}
+          busy={sending || waitingForUploads}
+          onPress={() => sendLatest.current()}
+          accessibilityHint={sendHint}
+        />
       ),
     }),
-    [editing, router, canSend, sending, sendHint],
+    [editing, router, canSend, sending, waitingForUploads, sendHint],
   );
 
   // Suggestions for the @ or # word at the caret.
@@ -298,16 +384,16 @@ export default function ComposeScreen() {
           multiline
           autoFocus={editing || fixedGroupId !== null}
           editable={target.kind !== 'ready' || target.allowed}
-          placeholder={editing ? 'Edit your post' : 'What would you like to share?'}
+          placeholder={editing ? 'Edit your post' : poll !== null ? 'Ask a question' : 'What would you like to share?'}
           placeholderTextColor={colors.detailText}
           selectionColor={colors.accentContent}
           keyboardAppearance={theme.colorScheme}
-          accessibilityLabel={editing ? 'Post' : 'New post'}
+          accessibilityLabel={editing ? 'Post' : poll !== null ? 'Poll question' : 'New post'}
           accessibilityHint="Type @ to mention someone and # for a hashtag. Formatting buttons are above the keyboard."
           onChangeText={(text) => dispatch({ type: 'text', text })}
           onSelectionChange={(event) => dispatch({ type: 'selection', selection: event.nativeEvent.selection })}
           textAlignVertical="top"
-          style={[bodyStyle, { flex: 1, minHeight: 120, color: colors.bodyText, paddingVertical: spacing[200], writingDirection: 'auto' }]}
+          style={[bodyStyle, { flex: 1, minHeight: poll !== null ? 72 : 120, color: colors.bodyText, paddingVertical: spacing[200], writingDirection: 'auto' }]}
         >
           {model.segments.map((segment, index) =>
             segment.kind === 'text' ? (
@@ -319,6 +405,19 @@ export default function ComposeScreen() {
             ),
           )}
         </TextInput>
+        {poll !== null ? (
+          // Shrinks and scrolls when the keyboard leaves little room.
+          <ScrollView style={{ flexGrow: 0, flexShrink: 1 }} keyboardShouldPersistTaps="handled">
+            <PollBuilder
+              draft={poll}
+              now={pollNow}
+              onChange={(action) => setPoll((current) => (current === null ? null : pollDraftReducer(current, action)))}
+              onRemove={() => setPoll(null)}
+            />
+          </ScrollView>
+        ) : null}
+        <ComposerAttachments media={media} disabled={sending} />
+        <ComposerLinkPreview linkPreview={media.linkPreview} />
         {check.problem !== null || check.counter !== null ? (
           <Text variant="meta" tone={check.problem !== null ? 'negative' : 'default'} accessibilityLiveRegion="polite">
             {check.problem ?? check.counter}
@@ -339,7 +438,7 @@ export default function ComposeScreen() {
                   key={person.id}
                   title={person.displayName}
                   strong
-                  leading={<Avatar name={person.displayName} size={32} />}
+                  leading={<Avatar name={person.displayName} id={person.id} size={32} />}
                   accessibilityLabel={`Mention ${person.displayName}`}
                   onPress={() => token !== null && dispatch({ type: 'mention', token, person })}
                 />
@@ -361,11 +460,15 @@ export default function ComposeScreen() {
         style={{ borderTopWidth: theme.borderWidth[100], borderTopColor: colors.gray[200], backgroundColor: colors.backgroundLayer1, paddingBottom: insets.bottom > 0 ? 0 : spacing[50] }}
       >
         <ScrollView horizontal keyboardShouldPersistTaps="always" contentContainerStyle={[column, { paddingHorizontal: spacing[200], gap: spacing[50] }]}>
+          <AttachButton media={media} disabled={(target.kind === 'ready' && !target.allowed) || sending} />
           {TOOLBAR.map(({ format, icon, label }) => (
             <ActionButton key={format} label={label} disabled={target.kind === 'ready' && !target.allowed} onPress={() => dispatch({ type: 'format', format })}>
               <Icon name={icon} color={colors.neutralContent} size={22} />
             </ActionButton>
           ))}
+          {!editing && poll === null ? (
+            <AddPollButton onPress={() => setPoll(newPollDraft())} disabledReason={media.canAddPoll ? null : 'A post with photos or files can’t have a poll.'} />
+          ) : null}
         </ScrollView>
       </View>
       <Tray visible={choosing} onClose={() => setChoosing(false)} bottomInset={insets.bottom} accessibilityLabel="Choose a group" scrollable={false}>

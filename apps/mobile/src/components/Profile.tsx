@@ -5,7 +5,7 @@ import { Avatar, Badge, ListGroup, Text, useTheme } from '@beacon/ui-native';
 import { Linking, Pressable, View } from 'react-native';
 import { jobLine, profileFacts, roleLabel, type ProfileFact } from '@/lib/profile';
 
-type HeaderUser = Pick<User, 'displayName' | 'jobTitle' | 'department' | 'orgRole' | 'status'>;
+type HeaderUser = Pick<User, 'id' | 'displayName' | 'jobTitle' | 'department' | 'orgRole' | 'status'>;
 
 /** Avatar, name, job and role, centred. */
 export function ProfileHeader({ user }: { user: HeaderUser }) {
@@ -15,7 +15,7 @@ export function ProfileHeader({ user }: { user: HeaderUser }) {
   const deactivated = user.status === 'deactivated';
   return (
     <View style={{ alignItems: 'center', gap: spacing[200] }}>
-      <Avatar name={user.displayName} size={88} />
+      <Avatar name={user.displayName} id={user.id} size={88} />
       <View style={{ alignItems: 'center', gap: spacing[75] }}>
         <Text variant="headingSm" style={{ textAlign: 'center' }}>
           {user.displayName}

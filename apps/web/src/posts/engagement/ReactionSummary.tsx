@@ -1,0 +1,132 @@
+import {REACTION_EMOJI, REACTION_TYPES, type ReactionSummary, type ReactionType} from '@beacon/core';
+import {
+  Content,
+  Dialog,
+  DialogTrigger,
+  Heading,
+  Tab,
+  TabList,
+  TabPanel,
+  Tabs
+} from '@react-spectrum/s2';
+import {focusRing, style} from '@react-spectrum/s2/style' with {type: 'macro'};
+import {Button} from 'react-aria-components';
+import {engagementApi, type ReactionTarget} from '../../lib/engagementApi';
+import {PeopleList} from './PeopleList';
+import {describeReactions, REACTION_LABELS, topReactions} from './reactions';
+import {emojiText, metadataText} from './styles';
+
+const summaryButton = style({
+  ...focusRing(),
+  display: 'inline-flex',
+  alignItems: 'center',
+  gap: 4,
+  paddingX: 4,
+  paddingY: 2,
+  borderStyle: 'none',
+  borderRadius: 'full',
+  backgroundColor: {default: 'transparent', isHovered: 'gray-100'},
+  cursor: 'default'
+});
+
+const count = style({
+  fontFamily: '--beacon-font-mono',
+  fontSize: '[12px]',
+  lineHeight: '[16px]',
+  color: {default: 'gray-700', forcedColors: 'ButtonText'}
+});
+
+const tabLabel = style({display: 'inline-flex', alignItems: 'center', gap: 4});
+
+const panel = style({paddingTop: 16});
+
+export interface ReactionSummaryButtonProps {
+  target: ReactionTarget;
+  summary: ReactionSummary;
+  size?: 'S' | 'M';
+}
+
+/**
+ * The three most used reactions and how many there are in all, which opens "Who reacted".
+ * Nothing until someone reacts.
+ */
+export function ReactionSummaryButton({target, summary, size = 'M'}: ReactionSummaryButtonProps) {
+  if (summary.total === 0) return null;
+  return (
+    <DialogTrigger>
+      <Button aria-label={describeReactions(summary)} className={renderProps => summaryButton(renderProps)}>
+        <span aria-hidden="true" className={emojiText({size})}>
+          {topReactions(summary).map(type => REACTION_EMOJI[type])}
+        </span>
+        <span aria-hidden="true" className={count}>
+          {summary.total.toLocaleString('en-GB')}
+        </span>
+      </Button>
+      <WhoReactedDialog target={target} summary={summary} />
+    </DialogTrigger>
+  );
+}
+
+/** Everyone who reacted, newest first, with a tab for each reaction that has been used. */
+function WhoReactedDialog({target, summary}: {target: ReactionTarget; summary: ReactionSummary}) {
+  const used = REACTION_TYPES.filter(type => summary.counts[type] > 0);
+  return (
+    <Dialog isDismissible size="M">
+      <Heading slot="title">Who reacted</Heading>
+      <Content>
+        <Tabs aria-label="Reactions" density="compact">
+          <TabList>
+            <Tab id="all" aria-label={`All, ${summary.total}`}>
+              <span className={tabLabel}>
+                All <span className={metadataText}>{summary.total.toLocaleString('en-GB')}</span>
+              </span>
+            </Tab>
+            {used.map(type => (
+              <Tab key={type} id={type} aria-label={`${REACTION_LABELS[type]}, ${summary.counts[type]}`}>
+                <span className={tabLabel}>
+                  <span className={emojiText({size: 'M'})}>{REACTION_EMOJI[type]}</span>
+                  <span className={metadataText}>
+                    {summary.counts[type].toLocaleString('en-GB')}
+                  </span>
+                </span>
+              </Tab>
+            ))}
+          </TabList>
+          <TabPanel id="all">
+            <div className={panel}>
+              <ReactorList target={target} type={null} />
+            </div>
+          </TabPanel>
+          {used.map(type => (
+            <TabPanel key={type} id={type}>
+              <div className={panel}>
+                <ReactorList target={target} type={type} />
+              </div>
+            </TabPanel>
+          ))}
+        </Tabs>
+      </Content>
+    </Dialog>
+  );
+}
+
+function ReactorList({target, type}: {target: ReactionTarget; type: ReactionType | null}) {
+  return (
+    <PeopleList
+      label={type ? `People who reacted with ${REACTION_LABELS[type]}` : 'People who reacted'}
+      queryKey={['reactors', target.kind, target.id, type ?? 'all']}
+      fetchPage={(cursor, signal) => engagementApi.reactors(target, {type, cursor}, signal)}
+      person={reactor => reactor.user}
+      detail={
+        type
+          ? undefined
+          : reactor => (
+              <span role="img" aria-label={REACTION_LABELS[reactor.type]} className={emojiText({size: 'M'})}>
+                {REACTION_EMOJI[reactor.type]}
+              </span>
+            )
+      }
+      empty="Nobody has reacted yet."
+    />
+  );
+}

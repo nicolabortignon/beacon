@@ -3,9 +3,98 @@
 All notable changes to Beacon are documented here.
 The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and the project uses [Semantic Versioning](https://semver.org/).
 
+Each release opens with a one-line summary: a sentence under its heading, before its first section, which the web app's "What's new" page shows as the release's highlight. Write it under "Unreleased" with the entries; `scripts/release.sh` moves it to the new version with them. Leave web addresses out: the web app builds this whole file in, and its build refuses addresses of other sites.
+
 ## [Unreleased]
 
+## [0.0.11] - 2027-01-01
+
+Everyone's initials sit on their own colour from the Spectrum 2 palette, starting with your account button.
+
+### Added
+- People without a profile photo show their initials on a colour of their own, picked from their account so it's the same everywhere, on the web and in the mobile app: your account button at the top right, the Me page, profiles, posts, comments, reaction and seen-by lists, mention suggestions and group members. The 17 colours come from the Spectrum 2 palette, and the initials stay readable on every one, in light and dark themes.
+
+## [0.0.10] - 2027-01-01
+
+On phones the web app has a tab bar along the bottom, and a Me page.
+
+### Added
+- Mobile web tab bar: below 768px wide, Home, Groups, Chat, Notifications and Me sit in a bar along the bottom of the screen instead of a menu behind the header. The Me page has your profile, settings and sign-out. Chat and Notifications say they're on their way until those features arrive, on the web and in the mobile app alike.
+
+### Fixed
+- Keyboard focus is never hidden behind the sticky header or tab bar, error messages no longer cover the tab bar on phones, the Me tab is highlighted only on your own profile, and Admin shows as the current section on admin pages.
+
+## [0.0.9] - 2027-01-01
+
+Screen readers hear comments, reactions, polls and uploads through one shared announcer.
+
+### Changed
+- Screen-reader announcements for comments and replies, reactions, poll votes and uploads now come from one shared live region on the web. A message said twice is heard twice, and each is cleared a few seconds after it's spoken, so it isn't read out again at the end of a later page. Nothing changes on screen.
+
+## [0.0.8] - 2027-01-01
+
+The Groups and People pages grow with their lists and the whole page scrolls, so the version number stays at the bottom instead of being covered.
+
+### Fixed
+- Groups and People grow with their lists, and the whole page scrolls, so the version number stays at the bottom, after them. On Groups, the list spilled out of its box over the version number, and Discover kept loading more groups on its own until it had them all. Discover and the people directory now show 25 more at a time from a "Show more groups" or "Show more people" button under the list. Focus then moves to the first new one, or to "Try again" if they couldn't be loaded.
+
+## [0.0.7] - 2027-01-01
+
+Organisation owners and admins join closed groups straight away, without asking.
+
+### Changed
+- Organisation owners and admins join closed groups straight away instead of asking, on web and mobile: they see Join group, not Ask to join, also beside a request they'd already made, which joining closes. They join as members, and each such join is audited. Secret groups stay hidden from them, and archived groups still can't be joined.
+
+## [0.0.6] - 2027-01-01
+
+Sample data for trying Beacon out: owners fill a staging server with a made-up company, and remove it again.
+
+### Added
+- Sample data: owners can fill a staging server with a made-up company of 50, 300 or 3,000 people (reporting lines, groups, posts, comments, reactions, polls) and remove it again, from Admin › Sample data. Removing it also deletes what real people added inside sample groups or on sample posts. It's on only where `BEACON_SAMPLE_DATA` is `on`, which the NAS staging stack sets; it's off everywhere else.
+- Server setting: `BEACON_SAMPLE_DATA`, `on` or `off` (the default). The NAS Compose file sets it to `on` unless `.env` says `off`, and the self-hosting one leaves it off. The NAS gets it with its next `scripts/deploy-nas.sh`, which the auto-updater doesn't run.
+
+## [0.0.5] - 2027-01-01
+
+0.0.4's comments, reactions, polls, seen-by, photos, files and link previews reach the server: its image builds again.
+
+### Fixed
+- The server's Docker image builds again. Its dependency step now copies the patched copy of `image-webp` kept in `vendor/` before `cargo chef cook`, which can't resolve the patch without it, so 0.0.4 never reached a server. `scripts/test/nas_test.sh` checks that the build copies every `[patch]` path before that step.
+
+## [0.0.4] - 2027-01-01
+
+Comments, reactions, polls and seen-by; photos, files and link previews; and a What's new page.
+
+### Added
+- Comments on posts, on web and mobile, in Beacon Markdown with @mentions, and one level of replies: a reply to a reply joins the same thread. Members of the post's group comment; authors edit their comments, and earlier versions are kept; authors, group admins and moderators delete them, which hides a comment's replies too. Archived groups take no new comments.
+- Reactions to posts and comments: like, love, celebrate, thanks, insightful, funny and sad, one per person on each, with counts and a list of who reacted, by reaction.
+- Polls: a post can ask its question with 2 to 10 options, single or multiple choice, and close by itself at a time from 5 minutes to 90 days ahead. Members vote, change and withdraw their votes while it's open; everyone who can read the post sees the results and who voted for what. The author, group admins and moderators can close a poll early.
+- Seen-by: everyone who can read a post sees how many people have seen it, and its author and the group's admins and moderators see who.
+- Photos and files on posts, up to 10 on each in place of a poll. Photos can have descriptions, edits can add, remove and reorder attachments, and a post with some needs no text. Photos (JPEG, PNG, GIF and WebP) are cleaned on the server: turned upright, stripped of their metadata (location and camera details included; only the colour profile's colour data stays) and stored in three sizes, with GIFs still animated. They show in a grid and open full size in a viewer. Other files are kept as uploaded and only ever downloaded. Uploads that never make it into a post are deleted after 24 hours, and files an edit removes, after 30 days.
+- Link previews: a post's first link gets a card with the page's title, description, site name and image. The server fetches and stores them, so readers' devices never contact the linked site. Composers show the preview before posting, and authors can turn it off for a post; posts with photos, files or a poll have none.
+- A What's new page in the web app, with each release's highlights and changes, newest first. The version in the app's footer links to it.
+- Server settings: `BEACON_MEDIA_DIR`, where uploads are kept; `BEACON_UPLOAD_MAX_MB`, the largest upload in MiB (1 to 2048, 100 unless set); `BEACON_LINK_PREVIEWS`, `on` or `off`; and `BEACON_LINK_PREVIEW_DENY`, addresses link previews never fetch from. The Compose files set `BEACON_MEDIA_DIR` to their media volume and pass the others on from `.env`.
+- NAS: uploads live in a second Docker volume, `beacon-staging_media`, which deploys create when it's missing; the database dumps don't include it. The stack files now carry a version, 2 with this release, and the auto-updater doesn't deploy a release that needs newer stack files than the NAS has: it asks for `scripts/deploy-nas.sh` instead. Updaters installed before this release don't check, so run `scripts/deploy-nas.sh` before releasing 0.0.4 or straight after (see `docs/ops/nas.md`). For self-hosting, `deploy/compose.yaml` keeps uploads in a `media` volume.
+
+### Changed
+- The server needs `BEACON_MEDIA_DIR`, a directory it can write to, and refuses to start without it, so a stack without a media volume can't keep uploads inside its container. `/api/ready` also checks that the directory can be written to, and its answer stands for 5 seconds. `scripts/dev/env.sh` sets it to the checkout's `.data/media`.
+- NAS deploys switch PostgreSQL to another volume only when `.env` asks for it with `BEACON_SWITCH_DB_VOLUME`, and the new `beaconctl start` starts Beacon again without recreating PostgreSQL. `scripts/deploy-nas.sh` won't put older stack files back without `--allow-older-stack`.
+
+### Security
+- Images are decoded and encoded again on the server, so none is stored as it came. Image bombs are refused before they're decoded: images over 64 megapixels or 16,384 pixels on a side, GIFs over 1,000 frames or 250 megapixels in all, and image files over 128 MiB. An image that takes over 15 seconds is refused too, and at most two are processed at once, within 768 MiB of memory. Uploads are typed by their bytes, never by what the client says, and every file that isn't an image, SVG and HTML included, is served only as a download, under a sandboxing content security policy. Photos and files follow their post: whoever can't read the post gets "not found".
+- Link previews are fetched only by the server, over `http` and `https` on ports 80 and 443, and only from public addresses: private, loopback, link-local and other special-purpose ranges are never fetched, however a link or its redirects spell them, and `BEACON_LINK_PREVIEW_DENY` adds the organisation's own addresses. Each fetch is limited in time and size, at most two run at once, and each person gets a share; nothing sent identifies the organisation or the person.
+- Links whose host a browser would read differently from the text (an overlong host, a backslash before an `@`, a look-alike full stop) show as text, not links.
+- New limits per person: comments count towards the 20 a minute for creating posts and groups; reactions and poll votes share 120 a minute; reports of seen posts get 60 a minute; post edits, uploads and link previews get 30 a minute each. Comments removed and polls closed by someone other than their author are audited.
+
+### Fixed
+- Composers warn about every line the server would refuse for its indent, such as a numbered item indented under another, and name the same line.
+- The web composer asks for text that shows before sending, as the server does, so a body of invisible characters alone is no longer sent only to be refused.
+- Retrying a post that may have gone through can no longer post it twice, on web and mobile: retries keep the first try's `Idempotency-Key` even after the server refuses one (for the rate limit, say). On the web, a post sent as the session ends signs out like any other request and is kept for its author; nothing of it reaches whoever signs in next.
+- A bare link followed by a right-to-left mark, common in Hebrew and Arabic text, ends before the mark instead of taking it in.
+- NAS deploys: a failed switch of database volume never leaves Beacon stopped without saying so, nor lets a reboot start it on an empty database, and a deploy that can't tell which volume PostgreSQL has changes nothing. An empty database with a deployed version is always refused. A restore whose `DROP DATABASE` failed or was cut short no longer reports the database unchanged. Recovery steps start Beacon without recreating PostgreSQL, and `scripts/deploy-nas.sh` says when rebuilding the auto-updater fails.
+
 ## [0.0.3] - 2026-12-31
+
+Groups, posts in Beacon Markdown and feeds, on web and mobile.
 
 ### Added
 - Groups: open groups anyone can join, closed groups people ask to join, and secret groups that only their members can find. Anyone can create a group and becomes its admin. Admins and moderators add people, answer requests and remove members; admins change roles and settings and archive groups. A group always keeps an admin.
@@ -26,6 +115,8 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 ## [0.0.2] - 2026-12-31
 
+First-run setup, sign-in, invites, profiles and the people directory.
+
 ### Added
 - First-run setup: whoever opens a fresh Beacon with the one-time setup token (printed in the server log, or by `beacon-server setup-token`) creates the organisation and becomes its owner.
 - Sign-in with email and password on web (HttpOnly session cookie) and mobile (bearer token kept in the device's secure storage), sign-out, and a list of signed-in devices where you can sign out of any of them.
@@ -41,6 +132,8 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 - Names reject invisible and text-direction control characters; request bodies reject unknown fields.
 
 ## [0.0.1] - 2026-12-31
+
+The walking skeleton: the server, the web shell, the mobile app and NAS deployment.
 
 ### Added
 - Research notes (feature priorities and roles, Spectrum 2 implementation, client stack), system design and the v0.0.1 plan.

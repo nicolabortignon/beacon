@@ -515,6 +515,15 @@ describe('bodyProblem', () => {
     expect(bodyProblem('', none)).toBe('Write something first.');
   });
 
+  it('asks for text that shows, as the server does, even beside attachments', () => {
+    expect(bodyProblem('\u200b\u200b', none)).toBe('Write something first.');
+    expect(bodyProblem('\u2800 \u0301', none)).toBe('Write something first.');
+    // A post with attachments may have no text, but text it has must show.
+    expect(bodyProblem('', none, {allowsEmpty: true})).toBeNull();
+    expect(bodyProblem('\u200b', none, {allowsEmpty: true})).toBe('Write something first.');
+    expect(bodyProblem('e\u0301', none)).toBeNull();
+  });
+
   it('applies the server’s limits, counting characters as people see them', () => {
     expect(bodyProblem('a'.repeat(20_000), none)).toBeNull();
     expect(bodyProblem('😀'.repeat(20_000), none)).toBeNull();
