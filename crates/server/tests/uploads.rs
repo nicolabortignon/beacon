@@ -401,6 +401,31 @@ async fn an_upload_is_one_non_empty_part_named_file_with_a_file_name(db: PgPool)
 
 #[sqlx::test(migrator = "beacon_server::db::MIGRATOR")]
 #[cfg_attr(not(db_tests), ignore = "needs Postgres: set DATABASE_URL")]
+async fn an_upload_sent_a_byte_at_a_time_is_refused(db: PgPool) {
+    let root = tempfile::tempdir().unwrap();
+    let media = test_media(root.path());
+    let app = TestApp::with_state(AppState::for_tests().with_media(media), db);
+    let _owner = app.organisation().await;
+    let ada = app.person("Ada", "member").await;
+    let body = multipart_body(&[Part::file("notes.txt", &[b'a'; 100 * 1024])]);
+    let bytewise = tokio_util::io::ReaderStream::with_capacity(io::Cursor::new(body), 1);
+    let call = ada
+        .post("/api/v1/uploads")
+        .header(header::CONTENT_TYPE, &multipart_content_type())
+        .body(Body::from_stream(bytewise));
+
+    let (status, problem) = answer(app.send(call).await).await;
+
+    assert_eq!(status, StatusCode::BAD_REQUEST, "{problem}");
+    assert_eq!(
+        problem["detail"],
+        "The upload arrived in too many small pieces. Try again."
+    );
+    assert_eq!(objects_under(root.path()), 0);
+}
+
+#[sqlx::test(migrator = "beacon_server::db::MIGRATOR")]
+#[cfg_attr(not(db_tests), ignore = "needs Postgres: set DATABASE_URL")]
 async fn everything_around_the_file_takes_at_most_64_kib(db: PgPool) {
     let app = TestApp::new(db);
     let _owner = app.organisation().await;

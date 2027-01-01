@@ -3967,7 +3967,7 @@ export interface operations {
                     "application/json": components["schemas"]["Attachment"];
                 };
             };
-            /** @description The body didn't arrive in full: the connection broke off. */
+            /** @description The body didn't arrive in full (the connection broke off), or arrived in too many small pieces: more than 16,384 and one for every 256 bytes. */
             400: {
                 headers: {
                     [name: string]: unknown;

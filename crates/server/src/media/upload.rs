@@ -65,7 +65,7 @@ pub struct UploadRequest {
     responses(
         (status = 201, description = "Uploaded: an attachment that no post has yet, with an empty `altText`.", body = Attachment),
         (status = 401, description = "`unauthorized`.", body = Problem, content_type = "application/problem+json"),
-        (status = 400, description = "The body didn't arrive in full: the connection broke off.", body = Problem, content_type = "application/problem+json"),
+        (status = 400, description = "The body didn't arrive in full (the connection broke off), or arrived in too many small pieces: more than 16,384 and one for every 256 bytes.", body = Problem, content_type = "application/problem+json"),
         (status = 403, description = "`forbidden`: a cookie without `X-Beacon-Client: web`.", body = Problem, content_type = "application/problem+json"),
         (status = 408, description = "The upload stalled: nothing arrived for 60 seconds.", body = Problem, content_type = "application/problem+json"),
         (status = 413, description = "`upload_too_large`: over `BEACON_UPLOAD_MAX_MB`.", body = Problem, content_type = "application/problem+json"),
@@ -263,6 +263,10 @@ fn upload_error(error: multipart::Error<axum::Error>) -> ApiError {
         multipart::Error::Refused(Refusal::Malformed) => {
             invalid_file("The upload was cut off or malformed. Try again.")
         }
+        multipart::Error::Refused(Refusal::TooManyPieces) => ApiError::Rejected {
+            status: StatusCode::BAD_REQUEST,
+            detail: "The upload arrived in too many small pieces. Try again.".to_owned(),
+        },
         multipart::Error::Stalled => ApiError::Rejected {
             status: StatusCode::REQUEST_TIMEOUT,
             detail: "The upload stalled. Try again.".to_owned(),
