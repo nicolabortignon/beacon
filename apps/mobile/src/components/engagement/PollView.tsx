@@ -8,7 +8,7 @@
 import type { Poll, Post } from '@beacon/core';
 import { Button, Checkbox, InlineAlert, Radio, Text, useTheme } from '@beacon/ui-native';
 import { useRouter } from 'expo-router';
-import { useEffect, useRef, useState } from 'react';
+import { useState } from 'react';
 import { Alert, Pressable, View } from 'react-native';
 import { Icon } from '@/components/Icon';
 import { endsSession, isProblem, type ApiResult } from '@/lib/api';
@@ -52,10 +52,6 @@ export function PollView({ post, poll }: { post: Post; poll: Poll }) {
     setChoice((current) => ({ ...current, selection: typeof next === 'function' ? next(current.selection) : next }));
   const [busy, setBusy] = useState<Busy>(null);
   const [error, setError] = useState<ErrorMessage | null>(null);
-  const latest = useRef(post);
-  useEffect(() => {
-    latest.current = post;
-  });
 
   const closed = isPollClosed(poll, now);
   const canVote = canChangeVote(poll, now);
@@ -69,7 +65,8 @@ export function PollView({ post, poll }: { post: Post; poll: Poll }) {
     const result = await call();
     setBusy(null);
     if (result.ok) {
-      appEvents.emit({ type: 'post-updated', post: { ...latest.current, poll: result.data } });
+      // Only the poll: other screens keep the rest of their copy of the post, which may be fresher.
+      appEvents.emit({ type: 'post-patched', postId: post.id, patch: { poll: result.data } });
       done(result.data);
       return;
     }

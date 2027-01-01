@@ -83,10 +83,11 @@ export function PostThread({ post, now, onPressMore, onReloadPost, reloadingPost
   useEffect(() => {
     latestPost.current = post;
   });
-  // The post's comment count follows the comments sent and deleted here, on every screen showing it.
+  // The post's comment count follows the comments sent and deleted here, on every screen showing it;
+  // only the count, so other screens keep the rest of their copy.
   const onCountChange = useCallback((delta: number) => {
     const current = latestPost.current;
-    appEvents.emit({ type: 'post-updated', post: { ...current, commentCount: Math.max(0, current.commentCount + delta) } });
+    appEvents.emit({ type: 'post-patched', postId: current.id, patch: { commentCount: Math.max(0, current.commentCount + delta) } });
   }, []);
   const thread = useCommentThread({ api, postId: post.id, self, onCountChange });
   const { send: sendComment, retrySend, discard, update, saveEdit, remove, showReplies, moreReplies, hideReplies, loadOlder, retry, refresh: refreshComments } = thread;

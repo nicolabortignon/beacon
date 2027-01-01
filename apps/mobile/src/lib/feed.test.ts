@@ -1,6 +1,6 @@
 import type { Post } from '@beacon/core';
 import type { ApiError } from './api';
-import { postPlaceholders, postViewer } from '../test/fixtures';
+import { noReactionsFixture, postPlaceholders, postViewer } from '../test/fixtures';
 import { describe, expect, it } from 'vitest';
 import {
   canLoadMore,
@@ -482,6 +482,21 @@ describe("the person's own changes", () => {
     const updated = feedReducer(homeLoaded(), { type: 'post-updated', post: post(9, { pinned: true }) });
     expect(ids(updated.items)).toEqual([10, 9, 8, 7, 6]);
     expect(updated.items[1]!.pinned).toBe(true);
+  });
+
+  it('changes only the part of a post an engagement change names, wherever the feed lists it', () => {
+    const liked = { ...noReactionsFixture(), counts: { ...noReactionsFixture().counts, like: 1 }, total: 1, viewerReaction: 'like' as const };
+    const edited = feedReducer(homeLoaded(), { type: 'post-updated', post: post(8, { body: 'Edited', commentCount: 4 }) });
+    const patched = feedReducer(edited, { type: 'post-patched', postId: pid(8), patch: { reactions: liked } });
+    expect(patched.items[2]).toEqual({ ...edited.items[2], reactions: liked });
+
+    const pinned = feedReducer(groupLoaded(), { type: 'post-patched', postId: pid(3), patch: { commentCount: 7 } });
+    expect(pinned.pinned[0]!.commentCount).toBe(7);
+  });
+
+  it('leaves a feed that doesn’t list the post as it was', () => {
+    const state = homeLoaded();
+    expect(feedReducer(state, { type: 'post-patched', postId: pid(99), patch: { commentCount: 7 } })).toBe(state);
   });
 
   it('removes deleted posts, and the posts of a group the person left', () => {

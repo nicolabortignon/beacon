@@ -7,7 +7,7 @@
 import type { Post } from '@beacon/core';
 import { Text, useTheme } from '@beacon/ui-native';
 import { useRouter } from 'expo-router';
-import { useEffect, useRef, useState } from 'react';
+import { useState } from 'react';
 import { Pressable, StyleSheet, Text as NativeText, View } from 'react-native';
 import { EngagementIcon } from '@/components/engagement/EngagementIcon';
 import { usePostScreen } from '@/components/engagement/PostScreenContext';
@@ -32,16 +32,12 @@ export function PostEngagement({ post }: { post: Post }) {
   // The picker's tray is mounted the first time it's wanted, not in every card of a feed.
   const [pickerMounted, setPickerMounted] = useState(false);
 
-  // The post as it is now, for passing on a new summary without undoing other changes to it.
-  const latest = useRef(post);
-  useEffect(() => {
-    latest.current = post;
-  });
   const reaction = useReaction({
     api,
     target: { kind: 'post', id: post.id },
     summary: post.reactions,
-    onConfirmed: (reactions) => appEvents.emit({ type: 'post-updated', post: { ...latest.current, reactions } }),
+    // Only the reactions: other screens keep the rest of their copy of the post, which may be fresher.
+    onConfirmed: (reactions) => appEvents.emit({ type: 'post-patched', postId: post.id, patch: { reactions } }),
     onFailed: (error) => showFailure('Couldn’t react to the post', error),
   });
   const summary = reaction.shown;

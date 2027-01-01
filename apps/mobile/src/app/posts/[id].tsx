@@ -9,7 +9,7 @@ import { PostThread } from '@/components/engagement/PostThread';
 import { usePostMenu } from '@/components/PostCard';
 import { StackScroll } from '@/components/Screen';
 import { isProblem, type ApiError } from '@/lib/api';
-import { appEvents, postScreenActionFor } from '@/lib/events';
+import { appEvents, patchPost, postScreenActionFor } from '@/lib/events';
 import { isUnreadable } from '@/lib/feed';
 import { getPost } from '@/lib/groupsApi';
 import { useApi } from '@/lib/session';
@@ -64,6 +64,9 @@ export default function PostScreen() {
         switch (action.kind) {
           case 'replace':
             setState({ status: 'loaded', post: action.post });
+            return;
+          case 'patch':
+            setState((current) => (current.status === 'loaded' ? { status: 'loaded', post: patchPost(current.post, action.patch) } : current));
             return;
           case 'deleted':
             if (navigation.isFocused() && router.canGoBack()) router.back();
