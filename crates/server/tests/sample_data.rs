@@ -797,6 +797,37 @@ async fn removal_takes_everything_sample_and_leaves_every_real_row(db: PgPool) {
     );
     assert!(asked["request"].is_object(), "{asked}");
 
+    // A real admin makes a sample person an admin of a real group, beside themselves.
+    let sample_admin: Uuid =
+        sqlx::query_scalar("select id from users where is_sample order by id desc limit 1")
+            .fetch_one(&app.db)
+            .await
+            .unwrap();
+    let (status, body) = answer(
+        app.send(
+            ada.post(&group_uri(&open, "/members"))
+                .json(json!({"userIds": [sample_admin]})),
+        )
+        .await,
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    let (status, body) = answer(
+        app.send(ada.patch(
+            &group_uri(&open, &format!("/members/{sample_admin}")),
+            json!({"role": "admin"}),
+        ))
+        .await,
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    let (status, code) = code(
+        app.send(ada.delete(&group_uri(&open, &format!("/members/{}", ada.id))))
+            .await,
+    )
+    .await;
+    assert_eq!((status, code), (StatusCode::CONFLICT, json!("last_admin")));
+
     // ...while what they write elsewhere stays, even when it mentions a sample person.
     let (mentioned_id, mentioned_name): (Uuid, String) =
         sqlx::query_as("select id, display_name from users where is_sample order by id limit 1")
@@ -827,6 +858,10 @@ async fn removal_takes_everything_sample_and_leaves_every_real_row(db: PgPool) {
         1
     );
 
+    let administered = "select g.id from groups g where not g.is_sample and exists ( \
+             select 1 from group_members m join users u on u.id = m.user_id \
+             where m.group_id = g.id and m.role = 'admin' and u.status = 'active') order by g.id";
+    let administered_before = ids(&app.db, administered).await;
     let just_before = snapshot(&app.db).await;
     let status = remove(&app, &owner).await;
     assert_eq!(status["canAdd"], true);
@@ -844,6 +879,8 @@ async fn removal_takes_everything_sample_and_leaves_every_real_row(db: PgPool) {
     gone.insert(id_of(&in_club));
     gone.insert(id_of(&on_sample));
     assert_eq!(mentioning(&after, &gone), Vec::<String>::new());
+    // Every real group that had an active admin still has one, and only real people are left.
+    assert_eq!(ids(&app.db, administered).await, administered_before);
     for sql in [
         "select count(*) from users where is_sample",
         "select count(*) from groups where is_sample",
@@ -918,6 +955,56 @@ async fn removal_takes_everything_sample_and_leaves_every_real_row(db: PgPool) {
     assert_eq!(removed_entries[0].details["counts"]["people"], 50);
     // Adding works again afterwards.
     add(&app, &owner, 50).await;
+}
+
+#[sqlx::test(migrator = "beacon_server::db::MIGRATOR")]
+async fn a_sample_admin_doesnt_count_as_a_real_groups_admin(db: PgPool) {
+    let app = app(db);
+    let owner = app.organisation().await;
+    let ada = app.person("Ada Admin", "admin").await;
+    let team = app.group(&ada, "Real team", "closed").await;
+    add(&app, &owner, 50).await;
+    let sample: Uuid =
+        sqlx::query_scalar("select id from users where is_sample order by id limit 1")
+            .fetch_one(&app.db)
+            .await
+            .unwrap();
+
+    // A real admin brings a sample person in and makes them an admin too...
+    let (status, body) = answer(
+        app.send(
+            ada.post(&group_uri(&team, "/members"))
+                .json(json!({"userIds": [sample]})),
+        )
+        .await,
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    let sample_member = group_uri(&team, &format!("/members/{sample}"));
+    let (status, body) = answer(
+        app.send(ada.patch(&sample_member, json!({"role": "admin"})))
+            .await,
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+
+    // ...but a sample admin goes when sample data does, so the real admin stays the last one.
+    let own = group_uri(&team, &format!("/members/{}", ada.id));
+    for call in [ada.delete(&own), ada.patch(&own, json!({"role": "member"}))] {
+        let (status, code) = code(app.send(call).await).await;
+        assert_eq!((status, code), (StatusCode::CONFLICT, json!("last_admin")));
+    }
+    // The sample admin can still be demoted or removed: the real admin is there.
+    let (status, body) = answer(
+        app.send(ada.patch(&sample_member, json!({"role": "member"})))
+            .await,
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    assert_eq!(
+        app.send(ada.delete(&sample_member)).await.status(),
+        StatusCode::NO_CONTENT
+    );
 }
 
 /// Whether `id` is a comment in `snapshot` on something in `gone` (a post), or by someone in it.

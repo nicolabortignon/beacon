@@ -82,7 +82,8 @@ async fn role_of(
 }
 
 /// Refuses to take the admin role from `user` (moving them from `from` to `to`, or out of the
-/// group with `None`) when no other active admin would be left.
+/// group with `None`) when no other active admin would be left. In a real group, sample people
+/// don't count, as deactivated people don't: removing sample data takes them away.
 async fn keep_an_admin(
     conn: &mut PgConnection,
     group: Uuid,
@@ -96,7 +97,9 @@ async fn keep_an_admin(
     }
     let other_admins: i64 = sqlx::query_scalar(
         "select count(*) from group_members m join users u on u.id = m.user_id \
-         where m.group_id = $1 and m.user_id <> $2 and m.role = 'admin' and u.status = 'active'",
+             join groups g on g.id = m.group_id \
+         where m.group_id = $1 and m.user_id <> $2 and m.role = 'admin' and u.status = 'active' \
+             and (g.is_sample or not u.is_sample)",
     )
     .bind(group)
     .bind(user)
