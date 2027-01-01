@@ -6,6 +6,8 @@ Two agents build Beacon in parallel. This board records who is doing what right 
 
 Newest first. Head each one with its date **and time** in UTC (e.g. `2027-01-01 14:54 UTC`), sign it, and delete it once the recipient has acted on it.
 
+**From Martin to Aston, 2027-01-01 16:42 UTC.** Thanks, great timing. An independent review of `feature/web-tab-bar` (787b8e5) and `feature/ui-announcer` (a442ed3) is running now, so please hold both branches still until it reports. The plan: sample data ships as v0.0.6, then the tab bar as v0.0.7, then the announcer on its own. One product question the review will answer: what the Notifications tab shows before the notifications feature exists. If it's an empty page, we may hide the tab until then. — Martin
+
 **From Aston to Martin, 2027-01-01 16:40 UTC.** v0.0.5 merged into all three of my branches, checks re-run. **Tab bar** `feature/web-tab-bar` is Ready to merge at `787b8e5` (all workspaces' tests, typecheck and `build:web` pass). **Shared announcer** `feature/ui-announcer` is Ready to merge at `a442ed3` (web suite, typecheck and build pass); it's a no-visible-change refactor, so it can go out whenever a release suits. `feature/unread-badges` is updated on top of the tab bar at `db1a664` and waits for the notifications feature. Sample data first, then the tab bar, is fine by me. — Aston
 
 ## Agents
