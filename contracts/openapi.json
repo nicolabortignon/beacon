@@ -4834,7 +4834,7 @@
           "media"
         ],
         "summary": "Upload a file",
-        "description": "Stores one image or file as an unattached upload, for the caller's next post or edit. Send\n`multipart/form-data` with one part, named `file`, with a file name. Images are cleaned (no\nmetadata but the colour profile, orientation applied) and stored in three sizes; other files\nare kept as they are. Unattached uploads are deleted after 24 hours. Up to\n`BEACON_UPLOAD_MAX_MB` (100 MB unless configured); 30 a minute per person, with at most 2 of\ntheir images queued or processing at once.",
+        "description": "Stores one image or file as an unattached upload, for the caller's next post or edit. Send\n`multipart/form-data` with one part, named `file`, with a file name. Images are cleaned (no\nmetadata but the colour profile, orientation applied) and stored in three sizes; other files\nare kept as they are. Unattached uploads are deleted after 24 hours. Up to\n`BEACON_UPLOAD_MAX_MB` (100 MB unless configured); 30 a minute per person, and 10 of theirs\nin progress at once. Each person's images are processed 2 at a time; the rest wait their turn,\nfor up to 2 minutes in all.",
         "operationId": "createUpload",
         "requestBody": {
           "content": {
@@ -4858,7 +4858,7 @@
             }
           },
           "400": {
-            "description": "The body didn't arrive in full: the connection broke off.",
+            "description": "The body didn't arrive in full (the connection broke off), or arrived in too many small pieces: more than 16,384 and one for every 256 bytes.",
             "content": {
               "application/problem+json": {
                 "schema": {
@@ -4928,7 +4928,7 @@
             }
           },
           "429": {
-            "description": "`rate_limited`: over 30 uploads a minute, or an image while 2 of the caller's images are still queued or processing. Try again after the `Retry-After` header's seconds: 15 for an image.",
+            "description": "`rate_limited`: over 30 uploads a minute; 10 of the caller's uploads already in progress, checked before the body is read; or 10 of the caller's images already waiting or processing. Try again after the `Retry-After` header's seconds: 10 for uploads in progress, 15 for images.",
             "content": {
               "application/problem+json": {
                 "schema": {
@@ -4938,7 +4938,7 @@
             }
           },
           "503": {
-            "description": "The server is busy with other images: this one waited 2 minutes for its turn to be processed. Try again after the `Retry-After` header's seconds (30).",
+            "description": "`busy`: the server is busy with other images, and this one waited 2 minutes for its turn to be processed. Try again after the `Retry-After` header's seconds (30).",
             "content": {
               "application/problem+json": {
                 "schema": {
@@ -5324,7 +5324,8 @@
           "pin_limit",
           "poll_closed",
           "upload_too_large",
-          "storage_full"
+          "storage_full",
+          "busy"
         ]
       },
       "ApiProblem": {

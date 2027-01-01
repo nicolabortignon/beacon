@@ -50,15 +50,30 @@ pub const UPLOAD_STEP: u64 = 8 * 1024 * 1024;
 pub const PROCESSING_BUDGET: u64 = 768 * 1024 * 1024;
 /// Images processed at once, whatever their size.
 pub const IMAGES_AT_ONCE: usize = 2;
-/// Uploaded images each person may have queued or processing at once. Another is refused
-/// (`rate_limited`) until one of them is done; files don't count.
+/// Uploaded images of one person processed at once. Their others wait their turn, behind their
+/// own, so a post's worth of photos sent together doesn't hold everyone else up.
 pub const IMAGES_PER_PERSON: usize = 2;
-/// The `Retry-After` of an image refused because its uploader already has [`IMAGES_PER_PERSON`]
-/// queued or processing: [`IMAGE_DEADLINE`], the longest processing one takes once it starts. A
+/// Uploaded images one person may have waiting or processing. Another is refused
+/// (`rate_limited`); files don't count.
+pub const IMAGES_QUEUED_PER_PERSON: usize = 10;
+/// The `Retry-After` of an image refused because its uploader has [`IMAGES_QUEUED_PER_PERSON`]
+/// waiting or processing: [`IMAGE_DEADLINE`], the longest processing one takes once it starts. A
 /// retry sends the whole file again, so it's better late than refused again.
-pub const IMAGES_PER_PERSON_RETRY: Duration = IMAGE_DEADLINE;
-/// How long an uploaded image may wait, in all, for one of the [`IMAGES_AT_ONCE`] slots and room
-/// in the budget before it's refused as busy (503).
+pub const IMAGES_QUEUED_RETRY: Duration = IMAGE_DEADLINE;
+/// What that refusal says.
+const TOO_MANY_IMAGES: &str =
+    "You're sending a lot of photos at once. Wait for some to finish, then try again.";
+/// Uploads each person may have in progress at once: as many as a post takes. Another is refused
+/// (`rate_limited`) before its body is read.
+pub const UPLOADS_PER_PERSON: usize = 10;
+/// The `Retry-After` of an upload refused because its uploader has [`UPLOADS_PER_PERSON`] in
+/// progress.
+pub const UPLOADS_PER_PERSON_RETRY: Duration = Duration::from_secs(10);
+/// What that refusal says.
+const TOO_MANY_UPLOADS: &str =
+    "You're uploading a lot of files at once. Wait for some to finish, then try again.";
+/// How long an uploaded image may wait, in all, for its turn among its uploader's images, one of
+/// the [`IMAGES_AT_ONCE`] slots and room in the budget before it's refused as busy (503).
 pub const UPLOAD_IMAGE_WAIT: Duration = Duration::from_secs(120);
 /// The `Retry-After` of an image refused as busy after waiting [`UPLOAD_IMAGE_WAIT`]: the queue
 /// was full for that long, so it won't empty at once.
@@ -87,8 +102,10 @@ struct Inner {
     budget: Arc<Semaphore>,
     /// [`IMAGES_AT_ONCE`].
     image_slots: Arc<Semaphore>,
-    /// Images queued or processing, by the account that uploaded them.
-    queued_images: Mutex<HashMap<Uuid, usize>>,
+    /// Uploads in progress, by the account sending them.
+    uploads_by_person: Mutex<HashMap<Uuid, usize>>,
+    /// Images waiting or processing, by the account that uploaded them.
+    queued_images: Mutex<HashMap<Uuid, ImageQueue>>,
     image_wait: Duration,
     image_deadline: Duration,
     max_image_file: u64,
@@ -109,6 +126,7 @@ impl Media {
                     usize::try_from(PROCESSING_BUDGET).expect("the budget fits in memory"),
                 )),
                 image_slots: Arc::new(Semaphore::new(IMAGES_AT_ONCE)),
+                uploads_by_person: Mutex::new(HashMap::new()),
                 queued_images: Mutex::new(HashMap::new()),
                 image_wait: UPLOAD_IMAGE_WAIT,
                 image_deadline: IMAGE_DEADLINE,
@@ -210,34 +228,69 @@ impl Media {
         self.inner.budget.available_permits() as u64
     }
 
-    /// Counts an image uploaded by `account` as queued or processing until the returned guard is
-    /// dropped. Refused (`rate_limited`) when the account already has [`IMAGES_PER_PERSON`].
-    pub(crate) fn queue_image(&self, account: Uuid) -> Result<QueuedImage, ApiError> {
-        let mut queued = self.queued_images();
-        let count = queued.entry(account).or_default();
-        if *count >= IMAGES_PER_PERSON {
-            return Err(ApiError::RateLimited {
-                retry_after_secs: IMAGES_PER_PERSON_RETRY.as_secs(),
+    /// Counts an upload by `account` as in progress until the returned guard is dropped, however
+    /// the upload ends. Refused (`rate_limited`) when the account already has
+    /// [`UPLOADS_PER_PERSON`] in progress.
+    pub(crate) fn start_upload(&self, account: Uuid) -> Result<UploadInProgress, ApiError> {
+        let mut uploads = lock(&self.inner.uploads_by_person);
+        let count = uploads.entry(account).or_default();
+        if *count >= UPLOADS_PER_PERSON {
+            return Err(ApiError::Throttled {
+                detail: TOO_MANY_UPLOADS,
+                retry_after_secs: UPLOADS_PER_PERSON_RETRY.as_secs(),
             });
         }
         *count += 1;
-        Ok(QueuedImage {
+        Ok(UploadInProgress {
             media: self.clone(),
             account,
         })
     }
 
-    /// Images queued or processing right now, whoever uploaded them, for tests and diagnostics.
-    pub fn images_queued(&self) -> usize {
-        self.queued_images().values().sum()
+    /// Uploads in progress right now, whoever sends them, for tests and diagnostics.
+    pub fn uploads_in_progress(&self) -> usize {
+        lock(&self.inner.uploads_by_person).values().sum()
     }
 
-    fn queued_images(&self) -> MutexGuard<'_, HashMap<Uuid, usize>> {
-        // Every change under the lock is a single step, so a panic can't leave one half made.
-        self.inner
-            .queued_images
-            .lock()
-            .unwrap_or_else(PoisonError::into_inner)
+    /// Counts an image uploaded by `account` as waiting or processing until the returned guard is
+    /// dropped; it then waits its turn among theirs with [`QueuedImage::take_turn`]. Refused
+    /// (`rate_limited`) when the account already has [`IMAGES_QUEUED_PER_PERSON`].
+    pub(crate) fn queue_image(&self, account: Uuid) -> Result<QueuedImage, ApiError> {
+        let mut queued = lock(&self.inner.queued_images);
+        let queue = queued.entry(account).or_insert_with(|| ImageQueue {
+            images: 0,
+            turns: Arc::new(Semaphore::new(IMAGES_PER_PERSON)),
+        });
+        if queue.images >= IMAGES_QUEUED_PER_PERSON {
+            return Err(ApiError::Throttled {
+                detail: TOO_MANY_IMAGES,
+                retry_after_secs: IMAGES_QUEUED_RETRY.as_secs(),
+            });
+        }
+        queue.images += 1;
+        Ok(QueuedImage {
+            media: self.clone(),
+            account,
+            turns: queue.turns.clone(),
+            turn: None,
+        })
+    }
+
+    /// Images waiting or processing right now, whoever uploaded them, for tests and diagnostics.
+    pub fn images_queued(&self) -> usize {
+        lock(&self.inner.queued_images)
+            .values()
+            .map(|queue| queue.images)
+            .sum()
+    }
+
+    /// Images holding one of their uploader's [`IMAGES_PER_PERSON`] turns right now, whoever
+    /// uploaded them, for tests and diagnostics.
+    pub fn images_with_a_turn(&self) -> usize {
+        lock(&self.inner.queued_images)
+            .values()
+            .map(|queue| IMAGES_PER_PERSON - queue.turns.available_permits())
+            .sum()
     }
 
     /// Takes every one of the [`IMAGES_AT_ONCE`] slots until the returned permit is dropped, so
@@ -324,21 +377,69 @@ impl Drop for UploadReservation {
     }
 }
 
-/// An image counted against its uploader's [`IMAGES_PER_PERSON`] (see [`Media::queue_image`])
-/// until dropped. It goes with the image into the blocking thread that processes it, so an image
-/// counts until its processing ends, even when nobody waits for it any more.
-#[must_use = "the image stops counting as soon as this is dropped"]
-pub(crate) struct QueuedImage {
+/// An upload counted against its uploader's [`UPLOADS_PER_PERSON`] (see [`Media::start_upload`])
+/// until dropped.
+#[must_use = "the upload stops counting as soon as this is dropped"]
+pub(crate) struct UploadInProgress {
     media: Media,
     account: Uuid,
 }
 
-impl Drop for QueuedImage {
+impl Drop for UploadInProgress {
     fn drop(&mut self) {
-        let mut queued = self.media.queued_images();
-        if let Some(count) = queued.get_mut(&self.account) {
+        let mut uploads = lock(&self.media.inner.uploads_by_person);
+        if let Some(count) = uploads.get_mut(&self.account) {
             *count = count.saturating_sub(1);
             if *count == 0 {
+                uploads.remove(&self.account);
+            }
+        }
+    }
+}
+
+/// A map behind a lock. Every change under it is a single step, so a panic can't leave one half
+/// made.
+fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
+    mutex.lock().unwrap_or_else(PoisonError::into_inner)
+}
+
+/// One person's images waiting or processing.
+struct ImageQueue {
+    images: usize,
+    /// [`IMAGES_PER_PERSON`] turns to be processed.
+    turns: Arc<Semaphore>,
+}
+
+/// An image counted against its uploader's [`IMAGES_QUEUED_PER_PERSON`] (see
+/// [`Media::queue_image`]) until dropped, with its turn among theirs once it has one. It goes with
+/// the image into the blocking thread that processes it, so an image counts, and keeps its turn,
+/// until its processing ends, even when nobody waits for it any more.
+#[must_use = "the image stops counting as soon as this is dropped"]
+pub(crate) struct QueuedImage {
+    media: Media,
+    account: Uuid,
+    turns: Arc<Semaphore>,
+    turn: Option<OwnedSemaphorePermit>,
+}
+
+impl QueuedImage {
+    /// Waits, until `until` at the latest, for one of the uploader's [`IMAGES_PER_PERSON`]
+    /// turns. Returns whether it got one.
+    pub(crate) async fn take_turn(&mut self, until: tokio::time::Instant) -> bool {
+        let turn = tokio::time::timeout_at(until, self.turns.clone().acquire_owned()).await;
+        // The turns are never closed.
+        self.turn = turn.ok().and_then(Result::ok);
+        self.turn.is_some()
+    }
+}
+
+impl Drop for QueuedImage {
+    fn drop(&mut self) {
+        let mut queued = lock(&self.media.inner.queued_images);
+        if let Some(queue) = queued.get_mut(&self.account) {
+            queue.images = queue.images.saturating_sub(1);
+            // Every image holding one of the turns is counted, so none is held now.
+            if queue.images == 0 {
                 queued.remove(&self.account);
             }
         }
@@ -697,6 +798,34 @@ pub struct LinkPreview {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_person_may_have_10_images_waiting_or_processing() {
+        let root = tempfile::tempdir().unwrap();
+        let media = Media::new(store::LocalStore::open(root.path()).unwrap(), 1024);
+        let (ada, grace) = (Uuid::now_v7(), Uuid::now_v7());
+        let queued: Vec<_> = (0..IMAGES_QUEUED_PER_PERSON)
+            .map(|_| media.queue_image(ada).unwrap())
+            .collect();
+
+        let refused = media.queue_image(ada);
+
+        assert!(
+            matches!(
+                refused,
+                Err(ApiError::Throttled {
+                    detail: TOO_MANY_IMAGES,
+                    retry_after_secs: 15
+                })
+            ),
+            "{:?}",
+            refused.err()
+        );
+        assert!(media.queue_image(grace).is_ok(), "others have their own");
+        drop(queued);
+        assert_eq!(media.images_queued(), 0);
+        assert!(media.queue_image(ada).is_ok());
+    }
 
     #[test]
     fn stored_images_are_named_for_their_type() {

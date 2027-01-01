@@ -85,6 +85,8 @@ pub enum ErrorCode {
     UploadTooLarge,
     /// The server's media storage is nearly full, so it takes no uploads.
     StorageFull,
+    /// The server is too busy to do this now; retry after the `Retry-After` header's seconds.
+    Busy,
 }
 
 /// One rejected field of a request.
@@ -204,6 +206,13 @@ pub enum ApiError {
     NotFound,
     #[error("rate limited")]
     RateLimited { retry_after_secs: u64 },
+    /// Too much at once from one person: 429 `rate_limited` with its own detail, and a
+    /// `Retry-After` of `retry_after_secs`.
+    #[error("throttled: {detail}")]
+    Throttled {
+        detail: &'static str,
+        retry_after_secs: u64,
+    },
     #[error("validation failed")]
     Validation(Vec<FieldError>),
     #[error("group archived")]
@@ -297,6 +306,9 @@ impl ApiError {
                     "Too many attempts. Try again in {retry_after_secs} seconds."
                 ))
             }
+            Self::Throttled { detail, .. } => {
+                problem(StatusCode::TOO_MANY_REQUESTS, C::RateLimited).with_detail(*detail)
+            }
             Self::Validation(errors) => {
                 problem(StatusCode::UNPROCESSABLE_ENTITY, C::ValidationFailed)
                     .with_detail("Some fields need attention.")
@@ -334,7 +346,7 @@ impl ApiError {
                 Problem::from_status(*status).with_detail(detail.clone())
             }
             Self::Busy { detail, .. } => {
-                Problem::from_status(StatusCode::SERVICE_UNAVAILABLE).with_detail(*detail)
+                problem(StatusCode::SERVICE_UNAVAILABLE, C::Busy).with_detail(*detail)
             }
             Self::Unavailable => Problem::from_status(StatusCode::SERVICE_UNAVAILABLE)
                 .with_detail("The database isn't available yet. Try again shortly."),
@@ -359,6 +371,9 @@ impl IntoResponse for ApiError {
         let headers = response.headers_mut();
         match self {
             Self::RateLimited { retry_after_secs }
+            | Self::Throttled {
+                retry_after_secs, ..
+            }
             | Self::Busy {
                 retry_after_secs, ..
             } => {
@@ -492,7 +507,7 @@ mod tests {
         assert_eq!(response.headers()[header::RETRY_AFTER], "30");
         let body = json(response).await;
         assert_eq!(body["detail"], "Too busy.");
-        assert_eq!(body.get("code"), None);
+        assert_eq!(body["code"], "busy");
     }
 
     #[tokio::test]
