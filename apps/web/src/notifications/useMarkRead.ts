@@ -99,7 +99,11 @@ export function useMarkAllNotificationsRead() {
         notification => notification.readAt === null && notification.id <= upTo,
         counts => ({...counts, notifications: 0})
       );
-      return {changed: marked.changed, counts: marked.before, stop: keepMarked(queryClient, marked)};
+      return {
+        changed: marked.changed,
+        counts: marked.before,
+        stop: keepMarked(queryClient, marked)
+      };
     },
     onSuccess: counts => {
       queryClient.setQueryData(notificationKeys.unreadCounts(), counts);
