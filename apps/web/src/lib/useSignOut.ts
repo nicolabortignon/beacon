@@ -21,7 +21,8 @@ export function useSignOut() {
     onSuccess: async () => {
       clearAccountData(queryClient);
       dropKeptUnsentPosts();
-      await router.navigate({to: '/sign-in', replace: true});
+      // Nothing on the page can stop this: the session has gone (see LeaveGuard).
+      await router.navigate({to: '/sign-in', replace: true, ignoreBlocker: true});
       toast('neutral', 'You’ve signed out.');
     },
     onError: error => {

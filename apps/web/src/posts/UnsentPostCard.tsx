@@ -19,6 +19,7 @@ import {
   type UnsentPost
 } from '../lib/unsent';
 import {BeaconMarkdown} from './BeaconMarkdown';
+import {PostMedia} from './media/PostMedia';
 import {Byline, byline, card, header, metaRow} from './PostCard';
 import {metadata} from './RelativeTime';
 
@@ -129,6 +130,7 @@ export function UnsentPostCard({
         {isEditing ? (
           <DraftEditor
             body={unsent.body}
+            allowsEmpty={(unsent.attachments?.length ?? 0) > 0}
             onSubmit={body => {
               if (risksTwoPosts(unsent, body)) setRiskyVersion(body);
               else void send(body);
@@ -142,6 +144,7 @@ export function UnsentPostCard({
           <BeaconMarkdown blocks={blocks} />
         )}
       </div>
+      {!isEditing && unsent.attachments && <PostMedia attachments={unsent.attachments} />}
       {failed && !isEditing && (
         <ButtonGroup>
           <Button variant="secondary" onPress={() => void send()}>

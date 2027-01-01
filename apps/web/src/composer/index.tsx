@@ -5,6 +5,7 @@ import {useQuery} from '@tanstack/react-query';
 import {type ReactNode, type Ref, useCallback, useEffect, useId, useRef, useState} from 'react';
 import {PrivacyIcon} from '../groups/privacy';
 import {setupStatusQuery} from '../lib/session';
+import {AttachButtonPlaceholder} from './attachments/AttachButton';
 import type {DraftEditorProps, PostEditorProps} from './Composer';
 import {editorArea, frame, NewPostFooter, toolbar} from './frame';
 
@@ -45,7 +46,7 @@ function LoadFailure({onRetry, children}: {onRetry: () => void; children?: React
     <InlineAlert variant="negative">
       <Heading>The editor couldn’t load</Heading>
       <Content>
-        Check your connection, then try again.{' '}
+        Check your connection, then try again. If it keeps happening, reload the page.{' '}
         <span className={style({display: 'inline-flex', gap: 8})}>
           <Button variant="secondary" onPress={onRetry}>
             Try again
@@ -212,6 +213,8 @@ function EditorStandIn({
         audienceId={audienceId}
         hintId={hintId}
         isPostDisabled
+        // The attach button's place, so nothing moves when the editor arrives.
+        actions={<AttachButtonPlaceholder />}
         onPost={() => {}}
       />
     </div>

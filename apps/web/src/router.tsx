@@ -322,7 +322,9 @@ export function createAppRouter({
     void router.navigate({
       to: '/sign-in',
       search: {redirect: router.state.location.href},
-      replace: true
+      replace: true,
+      // Nothing waiting on the page can stop this, or go without the session anyway.
+      ignoreBlocker: true
     });
   });
   return router;

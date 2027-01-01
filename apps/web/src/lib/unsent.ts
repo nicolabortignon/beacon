@@ -1,5 +1,12 @@
 import {ApiError} from '@beacon/api';
-import {type GroupRef, IDEMPOTENCY_KEY_HEADER, type Post, type UserSummary} from '@beacon/core';
+import {
+  type Attachment,
+  type CreatePostRequest,
+  type GroupRef,
+  IDEMPOTENCY_KEY_HEADER,
+  type Post,
+  type UserSummary
+} from '@beacon/core';
 import {notifyManager, type QueryClient, useQuery, useQueryClient} from '@tanstack/react-query';
 import {errorMessage} from './errors';
 import {formatWait} from './format';
@@ -18,6 +25,10 @@ export interface UnsentPost {
   group: GroupRef;
   author: UserSummary;
   body: string;
+  /** Its attachments, uploaded already, with their descriptions, in order. */
+  attachments?: Attachment[];
+  /** `false` when the author turned off the preview of its first link. */
+  linkPreview?: boolean;
   createdAt: string;
   /**
    * Sent with each attempt, so a retry after a lost answer can't publish the post twice. It
@@ -109,14 +120,31 @@ function excerpt(body: string): string {
   return [...flat].length > 60 ? `${[...flat].slice(0, 60).join('')}…` : flat;
 }
 
+/** What to send for `unsent`. Fields it doesn't have are left out (the server refuses nulls). */
+function createRequestOf(unsent: UnsentPost): CreatePostRequest {
+  return {
+    body: unsent.body,
+    ...(unsent.attachments?.length
+      ? {
+          attachments: unsent.attachments.map(({id, kind, altText}) =>
+            kind === 'image' ? {id, altText} : {id}
+          )
+        }
+      : {}),
+    ...(unsent.linkPreview === undefined ? {} : {linkPreview: unsent.linkPreview})
+  };
+}
+
 /** Why the server refused a new post, for the reader. */
 function refusal(error: unknown): string {
   const problem = problemOf(error);
   if (problem?.code === 'rate_limited') {
     return `You’re posting quickly. Try again ${formatWait(problem.retryAfterSeconds)}.`;
   }
-  const body = problem?.fieldErrors.body;
-  if (problem?.code === 'validation_failed' && body) return body;
+  const fields = problem?.fieldErrors ?? {};
+  const field =
+    fields.body ?? Object.entries(fields).find(([name]) => name.startsWith('attachments'))?.[1];
+  if (problem?.code === 'validation_failed' && field) return field;
   return errorMessage(error, {
     group_archived: 'The group has been archived, so nobody can post in it.',
     forbidden: 'You can’t post in this group.',
@@ -134,13 +162,13 @@ async function deliver(queryClient: QueryClient, unsent: UnsentPost): Promise<Po
   try {
     let post: Post;
     try {
-      post = await postsApi.create(unsent.group.id, {body: unsent.body}, key);
+      post = await postsApi.create(unsent.group.id, createRequestOf(unsent), key);
     } catch (error) {
       if (!isReusedKey(error)) throw error;
       // Once, with a fresh key, which this text keeps from now on.
       key = newIdempotencyKey();
       patchUnsent(queryClient, unsent.id, {idempotencyKey: key});
-      post = await postsApi.create(unsent.group.id, {body: unsent.body}, key);
+      post = await postsApi.create(unsent.group.id, createRequestOf(unsent), key);
     }
     if (post.group.id !== unsent.group.id || stored(post.body) !== stored(unsent.body)) {
       // The server answered with a post this key was used for before. That post exists, so it's
@@ -185,13 +213,27 @@ async function deliver(queryClient: QueryClient, unsent: UnsentPost): Promise<Po
  */
 export function sendNewPost(
   queryClient: QueryClient,
-  {group, author, body}: {group: GroupRef; author: UserSummary; body: string}
+  {
+    group,
+    author,
+    body,
+    attachments,
+    linkPreview
+  }: {
+    group: GroupRef;
+    author: UserSummary;
+    body: string;
+    attachments?: Attachment[];
+    linkPreview?: boolean;
+  }
 ): Promise<Post | null> {
   const unsent: UnsentPost = {
     id: `unsent:${newIdempotencyKey()}`,
     group,
     author,
     body,
+    ...(attachments?.length ? {attachments} : {}),
+    ...(linkPreview === undefined ? {} : {linkPreview}),
     createdAt: new Date().toISOString(),
     idempotencyKey: newIdempotencyKey(),
     status: 'sending',
@@ -245,6 +287,32 @@ function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === 'object' && value !== null;
 }
 
+const MEDIA_PATH = /^\/api\/v1\/media\/[^/?#\s]+\/(?:full|large|thumb)$/;
+
+function isMediaPath(value: unknown, nullable: boolean): boolean {
+  return (nullable && value === null) || (typeof value === 'string' && MEDIA_PATH.test(value));
+}
+
+/** Whether `value`, read back from storage, is an attachment as the server describes them. */
+function isKeptAttachment(value: unknown): value is Attachment {
+  if (!isRecord(value) || !isRecord(value.urls)) return false;
+  return (
+    typeof value.id === 'string' &&
+    (value.kind === 'image' || value.kind === 'file') &&
+    typeof value.name === 'string' &&
+    typeof value.contentType === 'string' &&
+    typeof value.size === 'number' &&
+    (value.width === null || typeof value.width === 'number') &&
+    (value.height === null || typeof value.height === 'number') &&
+    typeof value.animated === 'boolean' &&
+    (value.placeholder === null || typeof value.placeholder === 'string') &&
+    typeof value.altText === 'string' &&
+    isMediaPath(value.urls.full, false) &&
+    isMediaPath(value.urls.large, true) &&
+    isMediaPath(value.urls.thumb, true)
+  );
+}
+
 /** Whether `value`, read back from storage, is an unsent post as this module writes them. */
 function isUnsentPost(value: unknown): value is UnsentPost {
   if (!isRecord(value) || !isRecord(value.group) || !isRecord(value.author)) return false;
@@ -257,6 +325,9 @@ function isUnsentPost(value: unknown): value is UnsentPost {
     typeof value.author.id === 'string' &&
     typeof value.author.displayName === 'string' &&
     typeof value.body === 'string' &&
+    (value.attachments === undefined ||
+      (Array.isArray(value.attachments) && value.attachments.every(isKeptAttachment))) &&
+    (value.linkPreview === undefined || typeof value.linkPreview === 'boolean') &&
     typeof value.createdAt === 'string' &&
     typeof value.idempotencyKey === 'string' &&
     IDEMPOTENCY_KEY.test(value.idempotencyKey) &&
