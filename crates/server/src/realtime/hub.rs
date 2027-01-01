@@ -438,9 +438,13 @@ impl Realtime {
 
     /// Closes with `4001` the sockets of the `checked` sessions that aren't `valid` any more.
     pub(crate) fn close_ended(&self, checked: &[Uuid], valid: &HashSet<Uuid>) {
-        self.close_where(Close::SessionEnded, |conn| {
-            checked.contains(&conn.session) && !valid.contains(&conn.session)
-        });
+        let ended: HashSet<&Uuid> = checked
+            .iter()
+            .filter(|session| !valid.contains(session))
+            .collect();
+        if !ended.is_empty() {
+            self.close_where(Close::SessionEnded, |conn| ended.contains(&conn.session));
+        }
     }
 
     fn close_where(&self, why: Close, matches: impl Fn(&Conn) -> bool) {
