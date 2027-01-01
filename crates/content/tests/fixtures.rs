@@ -1,11 +1,14 @@
 //! Runs every case in `contracts/beacon-markdown/fixtures.json`, the contract shared with the
 //! TypeScript parser in `@beacon/core`.
 //!
-//! Mentions and hashtags must match exactly. Plain text is compared after collapsing every run of
-//! whitespace to one space, so the two CommonMark engines may differ on where newlines fall.
-//! `too_deep` and `ambiguous_indent_line` must match too. For a post with an ambiguous indent only
-//! that line is compared, and for one that's too deep only the flag: the server rejects both, and
-//! markdown-it shows content there differently, which this crate doesn't try to copy.
+//! Mentions and hashtags must match exactly. Links are compared once the `url` crate has parsed and
+//! written each one, as the server's link previews read them: TypeScript reports markdown-it's
+//! `href`, which has a punycode host, and this crate leaves the host percent-encoded. Plain text is
+//! compared after collapsing every run of whitespace to one space, so the two CommonMark engines
+//! may differ on where newlines fall. `too_deep` and `ambiguous_indent_line` must match too. For a
+//! post with an ambiguous indent only that line is compared, and for one that's too deep only the
+//! flag: the server rejects both, and markdown-it shows content there differently, which this
+//! crate doesn't try to copy.
 
 use std::path::Path;
 
@@ -18,6 +21,7 @@ struct Fixture {
     input: String,
     mentions: Vec<String>,
     hashtags: Vec<String>,
+    links: Vec<String>,
     plain_text: String,
     #[serde(default)]
     too_deep: bool,
@@ -35,6 +39,16 @@ fn fixtures() -> Vec<Fixture> {
 
 fn collapse_whitespace(text: &str) -> String {
     text.split_whitespace().collect::<Vec<_>>().join(" ")
+}
+
+/// Each link as the `url` crate parses and writes it, or as written when it can't parse it.
+fn canonical_links(links: &[String]) -> Vec<String> {
+    links
+        .iter()
+        .map(|link| {
+            url::Url::parse(link).map_or_else(|_| format!("unparsable {link}"), String::from)
+        })
+        .collect()
 }
 
 #[test]
@@ -84,6 +98,16 @@ fn extract_matches_every_fixture() {
             failures.push(format!(
                 "{}: hashtags {:?}, expected {:?}",
                 fixture.name, extracted.hashtags, fixture.hashtags
+            ));
+        }
+        let (links, expected) = (
+            canonical_links(&extracted.links),
+            canonical_links(&fixture.links),
+        );
+        if links != expected {
+            failures.push(format!(
+                "{}: links {links:?}, expected {expected:?}",
+                fixture.name
             ));
         }
         let (actual, expected) = (

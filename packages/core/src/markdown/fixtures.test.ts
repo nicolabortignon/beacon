@@ -12,6 +12,7 @@ interface Fixture {
   mentions: string[];
   hashtags: string[];
   plainText: string;
+  links: string[];
   /** Present, and true, only for posts whose blocks nest too deep. */
   tooDeep?: boolean;
   /** Present only for posts with an ambiguous indent: the 1-based line. */
@@ -26,6 +27,10 @@ describe('Beacon Markdown conformance fixtures', () => {
     expect(new Set(cases.map((fixture) => fixture.name)).size).toBe(cases.length);
   });
 
+  it('gives every case its links', () => {
+    expect(cases.filter((fixture) => !Array.isArray(fixture.links)).map((fixture) => fixture.name)).toStrictEqual([]);
+  });
+
   it('finds bare URLs with linkify-it 6.1, which the Rust extractor ports', () => {
     // The root package.json pins it with an override. Before moving to another version, compare
     // its rules with crates/content/src/linkify.rs.
@@ -37,10 +42,11 @@ describe('Beacon Markdown conformance fixtures', () => {
       expect(parseBeaconMarkdown(fixture.input)).toStrictEqual(fixture.ast);
     });
 
-    it('extracts the expected mentions, hashtags, plain text and flags', () => {
+    it('extracts the expected mentions, hashtags, links, plain text and flags', () => {
       expect(extractBeaconMarkdown(fixture.input)).toStrictEqual({
         mentions: fixture.mentions,
         hashtags: fixture.hashtags,
+        links: fixture.links,
         plainText: fixture.plainText,
         tooDeep: fixture.tooDeep ?? false,
         ambiguousIndentLine: fixture.ambiguousIndentLine ?? null,
