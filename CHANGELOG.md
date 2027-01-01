@@ -7,6 +7,16 @@ Each release opens with a one-line summary: a sentence under its heading, before
 
 ## [Unreleased]
 
+Spectrum 2's progress indicators in the mobile app: a blue circle in place of the grey spinner, and a progress bar for uploads.
+
+### Added
+- A progress bar among the mobile app's building blocks, as in Spectrum 2, for the photo and attachment uploads to come: a label and the value ("Uploading photo", "40%") above a rounded bar like the acknowledgement meter's, filled in blue. While progress isn't known yet, a segment slides along it. Screen readers hear its name and how far along it is.
+- The mobile progress circle can show how far along something is, not only that it's busy, and comes in Spectrum 2's three sizes, with a white or black version for use over photos.
+
+### Changed
+- Every loading spinner in the mobile app is now Spectrum 2's progress circle: a blue arc on a grey track that turns and grows, where it was the platform's grey spinner. Loaders in a page are a little larger and those inside a row or a button stay small. With Reduce Motion (Remove animations on Android) the arc stays still and fades gently in and out instead of turning.
+- A mobile button that's been busy for more than a second now greys out under its progress circle, as in Spectrum 2, instead of keeping its colour.
+
 ## [0.0.30] - 2027-01-01
 
 Easier to see and to use in the mobile app: a focus ring for keyboard users, switches that stand out when off, Spectrum 2 text fields, and everyone's own colour in notifications.
