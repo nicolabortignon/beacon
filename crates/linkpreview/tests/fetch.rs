@@ -665,6 +665,35 @@ async fn an_unusable_image_url_gives_way_to_the_next() {
 }
 
 #[tokio::test]
+async fn a_page_built_to_burn_cpu_is_cut_short() {
+    // A 1 MiB tag of distinct attribute names, which html5ever reads in quadratic time, with
+    // strings that look like the end of the head to make the fetcher parse it again and again.
+    let mut page = br#"<html><head><meta property="og:title" content="Before"><meta "#.to_vec();
+    let mut n = 0u32;
+    while page.len() < MIB {
+        page.extend(format!("a{n:x} ").bytes());
+        if n % 20_000 == 0 {
+            page.extend(b"</head ");
+        }
+        n += 1;
+    }
+    let server = Server::start(move |_| Reply::ok("text/html", page.clone())).await;
+
+    let started = Instant::now();
+    let preview = hasty(&server, Duration::from_secs(60))
+        .preview(&server.url("/"))
+        .await
+        .unwrap();
+
+    assert_eq!(preview.title.as_deref(), Some("Before"));
+    assert!(
+        started.elapsed() < Duration::from_secs(3),
+        "took {:?}",
+        started.elapsed()
+    );
+}
+
+#[tokio::test]
 async fn a_slow_image_is_dropped_within_the_time_limit() {
     let server = Server::start(|request| match request.path.as_str() {
         "/" => Reply::html(r#"<meta property="og:title" content="Fast page"><meta property="og:image" content="/slow.png">"#),
