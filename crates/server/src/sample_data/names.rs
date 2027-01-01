@@ -537,7 +537,12 @@ pub(super) const INTEREST_GROUPS: &[(&str, &str, &str, u32)] = &[
 ];
 
 /// What groups say to mark them as sample data, after their description.
-pub(super) const SAMPLE_GROUP_NOTE: &str = "This is a sample group.";
+pub(super) const SAMPLE_GROUP_NOTE: &str = "This is a sample group. It and everything in it are \
+                                            deleted when the sample data is removed.";
+
+/// What closed sample groups add: their admins can't sign in, so nobody answers a request.
+pub(super) const SAMPLE_GROUP_JOIN_NOTE: &str =
+    "Its admins are made up, so requests to join aren't answered.";
 
 /// Pronouns people may list, by how their name is usually read.
 pub(super) fn pronouns(reading: Reading, roll: u32) -> &'static str {

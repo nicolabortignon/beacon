@@ -23,7 +23,8 @@ use uuid::Uuid;
 use super::SampleDataCounts;
 use super::names::{
     CITIES, DEPARTMENTS, Department, EMAIL_DOMAIN, FIRST_NAMES, HELP_WITH, HOBBIES,
-    INTEREST_GROUPS, REPORTS_TO_DEPARTMENT, SAMPLE_GROUP_NOTE, SURNAMES, pronouns,
+    INTEREST_GROUPS, REPORTS_TO_DEPARTMENT, SAMPLE_GROUP_JOIN_NOTE, SAMPLE_GROUP_NOTE, SURNAMES,
+    pronouns,
 };
 use super::text::{self, Mention, Topic};
 use crate::{comments, posts};
@@ -606,7 +607,10 @@ fn build_groups(d: &mut Dice, org: &mut SampleOrg, structure: &Structure, now: O
         org.groups.push(Group {
             id: d.id_at(created_at),
             name: department.name.to_owned(),
-            description: format!("{} {SAMPLE_GROUP_NOTE}", department.description),
+            description: format!(
+                "{} {SAMPLE_GROUP_NOTE} {SAMPLE_GROUP_JOIN_NOTE}",
+                department.description
+            ),
             privacy: Privacy::Closed,
             created_by: head,
             created_at,
@@ -1315,7 +1319,21 @@ mod tests {
                 "{}",
                 group.name
             );
-            assert!(group.description.ends_with("This is a sample group."));
+            // Each says it's temporary; closed ones also say nobody will answer a request.
+            let note = "This is a sample group. It and everything in it are deleted when the \
+                        sample data is removed.";
+            let ending = if group.privacy == Privacy::Closed {
+                format!("{note} Its admins are made up, so requests to join aren't answered.")
+            } else {
+                note.to_owned()
+            };
+            assert!(
+                group.description.ends_with(&ending),
+                "{}: {}",
+                group.name,
+                group.description
+            );
+            assert!(group.description.chars().count() <= crate::groups::MAX_DESCRIPTION);
             assert!(group.created_at < NOW() - Duration::days(30));
         }
         assert_eq!(
