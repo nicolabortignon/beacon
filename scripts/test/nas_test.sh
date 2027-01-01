@@ -901,6 +901,34 @@ assert_eq 0 "$(rc resolve)" "...then resolve"
 if ctl deploy beacon-staging:0.0.2-2222222; then pass; else fail "...and deploys work on the new volume"; show_output; fi
 assert_eq beacon-staging_db "$(cat "$STACK/db-volume")" "...which is recorded"
 
+section "PostgreSQL's data mount, when it isn't just a volume"
+# A folder, or nothing, mounted for PostgreSQL's data is another place than the volume compose.yaml
+# names, not "no container"; and with two postgres containers, which one holds the data is unknown.
+new_stack
+image 0.0.1-1111111 "$R1"
+image 0.0.2-2222222 "$R2"
+ctl deploy beacon-staging:0.0.1-1111111 || { fail "set-up deploy"; show_output; }
+touch "$FAKE/compose-checks-volumes"  # Compose 2.32 or later: any `up` would switch it
+echo "folder:/volume1/docker/beacon-staging/pgdata" > "$FAKE/postgres"
+: > "$FAKE/events"
+assert_eq 3 "$(rc deploy beacon-staging:0.0.2-2222222)" "a folder mounted for PostgreSQL's data gets the deploy refused, as another volume would"
+assert_eq "" "$(cat "$FAKE/events")" "...recreating nothing"
+assert_ok "...and NEEDS_ATTENTION names the folder" grep -q "(folder /volume1/docker/beacon-staging/pgdata)" "$STACK/NEEDS_ATTENTION"
+assert_eq "sha256:$R1" "$(running)" "...stopping nothing"
+rm -f "$STACK/NEEDS_ATTENTION"
+echo "-" > "$FAKE/postgres"
+assert_eq 3 "$(rc deploy beacon-staging:0.0.2-2222222)" "so does a container with nothing mounted there"
+assert_eq "" "$(cat "$FAKE/events")" "...recreating nothing"
+assert_ok "...as NEEDS_ATTENTION says" grep -q "(nothing mounted)" "$STACK/NEEDS_ATTENTION"
+rm -f "$STACK/NEEDS_ATTENTION"
+echo beacon-staging_db > "$FAKE/postgres"
+echo 2 > "$FAKE/postgres-containers"
+assert_eq 1 "$(rc deploy beacon-staging:0.0.2-2222222)" "with two postgres containers, the deploy fails rather than guess"
+assert_ok "...saying why" grep -q "more than one postgres container" "$OUT"
+assert_eq "sha256:$R1" "$(running)" "...stopping nothing"
+rm -f "$FAKE/postgres-containers" "$FAKE/compose-checks-volumes"
+if ctl deploy beacon-staging:0.0.2-2222222; then pass; else fail "...and works again with one"; show_output; fi
+
 section "switching the database volume on purpose, with Compose before and after 2.32"
 # Renaming an external volume in compose.yaml doesn't change postgres's configuration hash, so
 # Compose before 2.32 (the fake, by default) keeps the container on the old volume, and 2.32 and

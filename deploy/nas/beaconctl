@@ -309,15 +309,19 @@ ensure_volumes() {
   docker_ volume create "$MEDIA_VOLUME" > /dev/null
 }
 
-# postgres_volume: the volume the postgres container has mounted for its data ("" if there's no
-# container). Fails if Docker can't say: that isn't "no container".
+# postgres_volume: what the postgres container has mounted for its data: the volume's name,
+# "(folder <path>)" for a folder, "(nothing mounted)" for nothing; "" if there's no container.
+# The markers can't be volume names, so anything but the volume compose.yaml names takes the
+# refuse-or-opt-in way. Fails if Docker can't say, or if there's more than one postgres container
+# (which one holds the data?): neither is "no container".
 postgres_volume() {
-  local cid
-  cid="$(compose ps --all --quiet postgres 2> /dev/null)" || return 1
-  cid="${cid%%$'\n'*}"
-  [ -n "$cid" ] || return 0
-  docker_ inspect --format "{{range .Mounts}}{{if eq .Destination \"$PGDATA_TARGET\"}}{{.Name}}{{end}}{{end}}" \
-    "$cid" 2> /dev/null
+  local ids out
+  ids="$(compose ps --all --quiet postgres 2> /dev/null)" || return 1
+  [ -n "$ids" ] || return 0
+  [ "$(printf '%s\n' "$ids" | wc -l | tr -d ' ')" = 1 ] || return 1
+  out="$(docker_ inspect --format "{{range .Mounts}}{{if eq .Destination \"$PGDATA_TARGET\"}}{{if eq .Type \"volume\"}}{{.Name}}{{else}}(folder {{.Source}}){{end}}{{end}}{{end}}" \
+    "$ids" 2> /dev/null)" || return 1
+  printf '%s' "${out:-(nothing mounted)}"
 }
 
 # record_volume: a version of Beacon started on the data in the volume PostgreSQL has mounted, as
@@ -461,7 +465,7 @@ start_postgres() {
   local mounted
   ensure_volumes || return 1
   if ! mounted="$(postgres_volume)"; then
-    err "Docker couldn't say which volume PostgreSQL has mounted, so it wasn't touched"
+    err "Couldn't tell which volume PostgreSQL has mounted (Docker didn't say, or there's more than one postgres container), so it wasn't touched"
     return 1
   fi
   if [ -n "$mounted" ] && [ "$mounted" != "$PGDATA_VOLUME" ]; then

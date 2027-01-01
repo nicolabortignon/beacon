@@ -6,7 +6,10 @@
 #   tags/<repo>=<tag>   an image tag; holds the image ID
 #   ids/sha256=<rev>    an image: "<revision label> <architecture>"
 #   beacon              the beacon container: "<running|exited> <image ID>"
-#   postgres            exists while PostgreSQL runs; holds the volume it has mounted
+#   postgres            exists while PostgreSQL runs; holds the volume it has mounted at
+#                       /var/lib/postgresql, "folder:<path>" for a bind-mounted folder, or "-" for
+#                       nothing mounted there
+#   postgres-containers how many postgres containers there are (one by default)
 #   volume-data/<name>  the data of a volume PostgreSQL left (db is the data of the one it has)
 #   compose-checks-volumes
 #                       Compose 2.32 or later: `up` recreates a container whose mounted volume
@@ -136,7 +139,7 @@ up_postgres() {
       { [ "$recreate" != never ] && [ -e "$F/compose-checks-volumes" ]; }; }; then
       # Recreated on the other volume, whose data it then has.
       mkdir -p "$F/volume-data"
-      cat "$F/db" > "$F/volume-data/$mounted"
+      cat "$F/db" > "$F/volume-data/$(key "$mounted")"
       if [ -f "$F/volume-data/$volume" ]; then cat "$F/volume-data/$volume" > "$F/db"; else echo "" > "$F/db"; fi
       echo "$volume" > "$F/postgres"
       state="$(beacon_state)"
@@ -225,7 +228,13 @@ compose_ps() {
       fi
       ;;
     updater) if [ -e "$F/updater-running" ]; then echo cid-updater; fi ;;
-    postgres) if [ -e "$F/postgres" ]; then echo cid-postgres; fi ;;
+    postgres)
+      if [ -e "$F/postgres" ]; then
+        echo cid-postgres
+        local n=2
+        while [ "$n" -le "$(cat "$F/postgres-containers" 2> /dev/null || echo 1)" ]; do echo "cid-postgres-$n"; n=$((n + 1)); done
+      fi
+      ;;
     *) unsupported "compose ps $service" ;;
   esac
 }
@@ -529,7 +538,7 @@ image_cmd() {
 }
 
 inspect_cmd() {
-  local format="" target="" memory shares out
+  local format="" target="" memory shares out mount
   while [ $# -gt 0 ]; do
     case "$1" in
       --format | -f) format="$2"; shift ;;
@@ -550,7 +559,16 @@ inspect_cmd() {
       [ -f "$F/postgres" ] || { echo "Error: No such object: $target" >&2; exit 1; }
       fail_if inspect-postgres
       case "$format" in
-        *'.Destination "/var/lib/postgresql"'*'.Name'*) cat "$F/postgres" ;;
+        *'.Destination "/var/lib/postgresql"'*'.Name'*)
+          # What the template prints: a volume's name; a folder has no name, so only a template
+          # that asks for its .Source shows it; nothing mounted there prints nothing.
+          mount="$(cat "$F/postgres")"
+          case "$mount" in
+            folder:*) case "$format" in *'(folder {{.Source}})'*) echo "(folder ${mount#folder:})" ;; *) echo ;; esac ;;
+            -) echo ;;
+            *) echo "$mount" ;;
+          esac
+          ;;
         *) unsupported "inspect --format $format" ;;
       esac
       ;;
