@@ -89,6 +89,18 @@ describe('useComposerMedia', () => {
     expect(hook.result.current.linkPreviewSuppressed).toBe(true);
   });
 
+  it('offers a poll only while the post has no attachments, and never when editing', async () => {
+    const { hook } = setup();
+    expect(hook.result.current.canAddPoll).toBe(true);
+    act(() => {
+      hook.result.current.attachments.add([photo]);
+    });
+    expect(hook.result.current.canAddPoll).toBe(false);
+    await settle();
+
+    expect(setup({ editing: true }).hook.result.current.canAddPoll).toBe(false);
+  });
+
   it('takes no attachments and shows no link preview while there’s a poll', () => {
     const { hook } = setup({ pollActive: true, source: 'https://example.org/' });
     expect(hook.result.current.canAttach).toBe(false);

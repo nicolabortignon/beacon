@@ -25,6 +25,11 @@ export interface ComposerMedia {
   readonly linkPreview: ComposerLinkPreview;
   /** False while there's a poll or the post already has 10 attachments. */
   readonly canAttach: boolean;
+  /**
+   * For the poll builder: false while the post has attachments (a post has a poll or attachments,
+   * never both) and when editing (a poll can't be added to a post afterwards).
+   */
+  readonly canAddPoll: boolean;
   readonly linkPreviewSuppressed: boolean;
   /** For composerStatus: attachments done or on their way, any media at all, and edit changes. */
   readonly status: { readonly attachmentCount: number; readonly hasMedia: boolean; readonly otherChanges: boolean };
@@ -68,6 +73,7 @@ export function useComposerMedia({ api, source, editing, pollActive, deps }: Com
     attachments,
     linkPreview,
     canAttach: !pollActive && remaining > 0,
+    canAddPoll: !editing && items.length === 0,
     linkPreviewSuppressed,
     status,
     waitingFor: summary.pending,
