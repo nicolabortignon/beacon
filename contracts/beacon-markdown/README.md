@@ -3,13 +3,13 @@
 `fixtures.json` is the shared contract for the two Beacon Markdown implementations:
 
 - **TypeScript:** `parseBeaconMarkdown` and `extractBeaconMarkdown` in `@beacon/core` (`packages/core/src/markdown/`), used by the web and mobile apps to render posts.
-- **Rust:** `beacon_content::extract` (`crates/content`), used by the server to store mentions and hashtags.
+- **Rust:** `beacon_content::extract` (`crates/content`), used by the server to store mentions and hashtags and to find a post's link preview.
 
-The rules below are copied from the v0.0.3 plan (`docs/plans/2026-12-31-v0.0.3-groups-posts.md`), followed by the details the plan leaves open and how they were settled. The fixtures were written by hand from these rules, never by recording what an implementation produced. When a parser disagrees with a fixture, check the rules first.
+The rules below are copied from the v0.0.3 plan (`docs/plans/2026-12-31-v0.0.3-groups-posts.md`) and the v0.0.4 plan (`docs/plans/2026-12-31-v0.0.4-engagement-media.md`, for `links`), followed by the details the plans leave open and how they were settled. The fixtures were written by hand from these rules, never by recording what an implementation produced, except `links`: the TypeScript parser added it to every case, and the cases where it matters were checked by hand. When a parser disagrees with a fixture, check the rules first.
 
 ## Fixture format
 
-An array of `{name, input, ast, mentions, hashtags, plainText, tooDeep?, ambiguousIndentLine?}`:
+An array of `{name, input, ast, mentions, hashtags, links, plainText, tooDeep?, ambiguousIndentLine?}`:
 
 | Field | Meaning |
 |---|---|
@@ -18,13 +18,14 @@ An array of `{name, input, ast, mentions, hashtags, plainText, tooDeep?, ambiguo
 | `ast` | What `parseBeaconMarkdown(input)` returns |
 | `mentions` | Unique user IDs, lowercase, in order of first appearance |
 | `hashtags` | Unique normalised tags, in order of first appearance |
+| `links` | Unique `http(s)` link destinations outside code, as their `href`s, in order of first appearance (see Links) |
 | `plainText` | What a reader sees |
 | `tooDeep` | Present, and `true`, only when blocks nest too deep (see Nesting). Absent means `false` |
 | `ambiguousIndentLine` | Present only when a line's indentation is ambiguous (see Ambiguous indents): its 1-based number. Absent means `null` |
 
 **Who must match what**
 - **TypeScript** matches every output exactly.
-- **Rust** matches `mentions`, `hashtags`, `tooDeep` and `ambiguousIndentLine` exactly. It compares `plainText` after collapsing every run of whitespace to one space (on both sides), so the two CommonMark engines don't fight over where newlines fall around HTML blocks and similar constructs. For a post with an ambiguous indent only `ambiguousIndentLine` is compared, and for a post that's too deep only `tooDeep`: the server rejects both.
+- **Rust** matches `mentions`, `hashtags`, `tooDeep` and `ambiguousIndentLine` exactly. It compares `links` after the `url` crate has parsed and written each one again (on both sides), and `plainText` after collapsing every run of whitespace to one space (on both sides), so the two CommonMark engines don't fight over where newlines fall around HTML blocks and similar constructs. For a post with an ambiguous indent only `ambiguousIndentLine` is compared, and for a post that's too deep only `tooDeep`: the server rejects both.
 
 ## Rules
 
@@ -82,9 +83,11 @@ type Inline =
   | { type: 'break' };
 ```
 
-**Extraction.** Both languages produce the same five results:
+**Extraction.** Both languages produce the same six results:
 - `mentions`: unique user IDs, in order of first appearance.
 - `hashtags`: unique normalised tags, in order of first appearance.
+- `links`: unique `http(s)` link destinations outside code, in order of first appearance. That covers explicit links, autolinks, bare URLs and image syntax, which renders as a link. Mentions and `mailto:` are left out, as are other schemes, which don't render as links anyway. A post's link preview is for the first one.
+  - TypeScript reports each `href` as the tree has it. Rust compares after parsing both sides with the `url` crate and writing them again.
 - `plainText`: what a reader sees.
   - Mentions appear as `@Name`, hashtags as `#text`, links as their text, and code as it is.
   - Blocks, list items and line breaks are separated by `\n`.
@@ -116,6 +119,12 @@ The plan doesn't spell these out. The fixtures pin each one.
 - "Renders as its text" means the link markup disappears and its content stays in place, formatting included. That content is ordinary text again: it merges with the text around it and can hold hashtags.
 - Email autolinks (`<ana@example.com>`) are CommonMark syntax and link to `mailto:`. Bare emails stay text.
 - A link with no text stays a link with no children. It adds nothing to `plainText`.
+
+**`links`**
+- It lists every link in the tree whose `href` starts with `http:` or `https:`, in the order the reader meets them: explicit links, reference links, autolinks, bare URLs and images. A link definition counts only where a reference uses it, so unused definitions add nothing, and `[a][r]` counts where it appears, not where `[r]:` is.
+- Duplicates are dropped by `href`, so links that encode to the same `href` count once: `https://x.test/ä`, `https://x.test/%C3%A4` and `HTTPS://x.test/%C3%A4` are one link. The host keeps its case, so `https://X.test/` and `https://x.test/` are two.
+- Only what renders as a link counts. An image inside a link is its alt text, so only the outer link counts, while an image inside a link shown as text is a link of its own. A URL in the text of a link stays text, even when that link is shown as text (markdown-it's linkify skips link text). Code spans, code blocks, mentions, `mailto:` and every other scheme add nothing.
+- **Rust's form.** `extract` reports each destination as markdown-it's `normalizeLink` writes its `href`, with one difference. markdown-it 15.3 splits the URL with `mdurl.parse`, converts a non-ASCII host to punycode, percent-encodes each part with `mdurl.encode` and joins them again. Splitting and joining give back the URL as written, trimmed as JavaScript's `trim()` trims, so the crate encodes the whole URL the same way: it lowercases the scheme, trims, and percent-encodes as UTF-8 every character other than ASCII letters, digits and `;/?:@&=+$,-_.!~*'()#`, keeping each `%` already followed by two hexadecimal digits. The host stays as written, so a non-ASCII one is percent-encoded rather than punycoded: `https://b%C3%BCcher.example/` where TypeScript has `https://xn--bcher-kva.example/`. WHATWG URL parsers, the `url` crate among them, decode a percent-encoded host and convert it to punycode, so both parse to the same URL.
 
 **Bare URLs** follow markdown-it's linkify rule (linkify-it, `http:` and `https:` only, no fuzzy links, emails or IP addresses):
 - The scheme needs a boundary before it: `xhttps://…` is not a URL.
@@ -190,7 +199,8 @@ Both engines follow CommonMark, but pulldown-cmark and markdown-it differ on a f
   - `~~` flanking. pulldown-cmark lets any `~~` open that isn't followed by whitespace, and close right after another tilde, where markdown-it follows CommonMark's flanking rules: `a~~.b~~` is struck through only in Rust.
   - Single tildes, which pulldown-cmark pairs as subscript. The extractor shows them as tildes again, but emphasis can't pair across them.
 - **Brackets that a bare URL changes.** markdown-it decides which brackets form links before it looks for URLs, so a URL's characters still count there. A backslash at its end still escapes the next character, link syntax inside it still keeps the brackets around it from forming a link, and a backtick in it still pairs into a code span that can hide a bracket. The Rust extractor makes the URL plain text first, so those brackets can then form a link, or a mention: `[https://x.test/\](user:…)`, `[a https://x.test/[b](c) d](user:…)` and ``[http://x/`](user:…)` `` are mentions only in Rust.
-- **A bare URL before an autolink in a link's text.** markdown-it's core linkify rule skips the text of links, but the skip stops at an autolink nested in that text, so a bare URL before the autolink becomes a link. When the outer link renders as text, a hashtag in that URL is one only in Rust: `[http://t/(#c)<a@v>]()`.
+- **A bare URL before an autolink in a link's text.** markdown-it's core linkify rule skips the text of links, but the skip stops at an autolink nested in that text, so a bare URL before the autolink becomes a link. When the outer link renders as text, a hashtag in that URL is one only in Rust, and the URL is in `links` only in TypeScript: `[http://t/(#c)<a@v>]()`.
+- **Non-ASCII hosts in `links`** (see Rust's form above). The `url` crate maps a host before converting it to punycode, and markdown-it doesn't, so the two forms parse differently when the host isn't already in lowercase NFC: markdown-it's punycode for `https://BÜCHER.example/` is invalid for the `url` crate, which reads Rust's form as `https://xn--bcher-kva.example/`. Duplicates are dropped by each language's own form, so `https://bücher.example/` and `https://xn--bcher-kva.example/` are one link in TypeScript and two in Rust. markdown-it also drops an empty user name (`https://@x.test/`) and a host longer than 255 characters, which Rust keeps; the `url` crate drops the empty user name too.
 - **A link inside an image inside a link**, such as `[![[a](b)](c)](d)`. CommonMark keeps only the innermost link, as pulldown-cmark does. markdown-it doesn't look inside the image and keeps the outer link too, so with `user:…` as `d` it's a mention only in TypeScript.
 - **U+0085, U+2028 and U+2029.** pulldown-cmark counts them as whitespace when it pairs `*`, `_` and `~~`, and markdown-it doesn't, so emphasis beside them can pair differently: `a *\u2028b*` is emphasised only in TypeScript, and `*\u2028*#t` holds a hashtag only there. Both count them as whitespace for hashtags and trimming.
 - **Form feed and vertical tab**, which pulldown-cmark accepts as spaces in some block syntax: `#` followed by a form feed starts a heading only in Rust. The plan's post limits make the server reject C0 control characters other than tab and newline before it calls `extract`, so stored posts never hold them.
