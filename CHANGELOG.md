@@ -7,6 +7,8 @@ Each release opens with a one-line summary: a sentence under its heading, before
 
 ## [Unreleased]
 
+## [0.0.12] - 2027-01-01
+
 Your account button is back in the top-right corner.
 
 ### Fixed
