@@ -100,7 +100,7 @@ export function UnsentPostCard({
       data-unsent-id={unsent.id}
       className={card}>
       <div className={header}>
-        <Initials name={unsent.author.displayName} />
+        <Initials name={unsent.author.displayName} id={unsent.author.id} />
         <div className={byline}>
           <Byline id={titleId} author={unsent.author} group={unsent.group} showGroup={showGroup} />
           <div id={statusId} className={metaRow}>

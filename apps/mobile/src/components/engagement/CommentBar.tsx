@@ -121,7 +121,7 @@ export function CommentBar({ bar, dispatch, inputRef, onSend, onSaveEdit, autoFo
               key={person.id}
               title={person.displayName}
               strong
-              leading={<Avatar name={person.displayName} size={32} />}
+              leading={<Avatar name={person.displayName} id={person.id} size={32} />}
               accessibilityLabel={`Mention ${person.displayName}`}
               onPress={() => dispatch({ type: 'composer', action: { type: 'mention', token, person } })}
             />
