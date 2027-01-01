@@ -239,7 +239,10 @@ describe('highlights', () => {
 describe("the repository's CHANGELOG.md", () => {
   const releases = parseChangelog(changelog);
 
-  it('lists every release, newest first, with a valid date', () => {
+  it('lists a release for every version heading, newest first, with a valid date', () => {
+    // Counted apart from the parser: a heading it couldn't read would otherwise just vanish.
+    const headings = changelog.match(/^## (?!\[Unreleased\])/gm) ?? [];
+    expect(releases).toHaveLength(headings.length);
     expect(releases.length).toBeGreaterThanOrEqual(3);
     for (const { version, date } of releases) {
       expect(version).toMatch(/^\d+\.\d+\.\d+$/);
@@ -265,7 +268,7 @@ describe("the repository's CHANGELOG.md", () => {
     expect(highlights(byVersion.get('0.0.1')!)).toEqual([byVersion.get('0.0.1')!.summary]);
   });
 
-  it('keeps every item whole, without its bullet', () => {
+  it('gives each item without its bullet or surrounding spaces', () => {
     for (const { sections } of releases) {
       for (const { items } of sections) {
         for (const item of items) expect(item).toMatch(/^[^\s*+-].*[^\s]$/);

@@ -34,7 +34,7 @@ function release(version: string) {
 }
 
 describe('ReleaseList', () => {
-  it('shows each release newest first, with its version, release date and highlights', () => {
+  it('shows each release in the order given, with its version, release date and highlights', () => {
     renderComponent(<ReleaseList releases={releases} currentVersion="0.1.0" />);
 
     expect(screen.getAllByRole('heading', {level: 2}).map(heading => heading.textContent)).toEqual([

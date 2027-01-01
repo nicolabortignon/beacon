@@ -23,6 +23,10 @@ describe("What's new page", () => {
     await screen.findByRole('heading', {level: 1, name: "What's new"});
     const releases = parseChangelog(changelog);
 
+    // One per version heading in the file, counted apart from the parser.
+    expect(screen.getAllByRole('heading', {level: 2})).toHaveLength(
+      (changelog.match(/^## (?!\[Unreleased\])/gm) ?? []).length
+    );
     expect(
       screen.getAllByRole('heading', {level: 2}).map(heading => heading.textContent)
     ).toEqual(
