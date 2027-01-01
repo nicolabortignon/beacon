@@ -309,7 +309,7 @@ Details are finalised with `docs/research/deployment-release.md`.
 | 6 | **Menkent** | Theme choice: System (the default), Light or Dark, in a new Options tab in settings, remembered per person | server, web, mobile | ThemeProvider `colorScheme` prop; app root `Provider colorScheme` | F31 | 0.0.16 |
 | 7 | **Adhara** | Link previews fetched by a byte-budgeted client (about 8 MiB a preview), replacing reqwest | server, dark | — | F13 | 0.0.15 |
 | 8 | **Aldebaran** | Realtime event stream: a WebSocket with resume, synced across a person's devices | server, dark | — | F27 | 0.0.19 |
-| 9 | **Alioth** | Live updates on web: a new-posts notice; comments, reactions and seen-by counts update live | web | — | F27 | |
+| 9 | **Alioth** | Live updates on web: a new-posts notice; comments, reactions and seen-by counts update live | web | — | F27 | 0.0.24 |
 | 10 | **Alkaid** | Live updates on mobile | mobile | — | F27 | |
 | 11 | **Alnilam** | Notifications: mentions, comments on your posts, replies, closed polls; unread counts; mark as read | server, dark | — | F21 | 0.0.14 |
 | 12 | **Alphard** | Notifications on web: the header bell, the notification list, unread badges | web | `NotificationsLink`, `NotificationList`, unread badges | F21 | 0.0.20 |

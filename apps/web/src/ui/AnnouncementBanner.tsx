@@ -154,7 +154,11 @@ export interface AnnouncementStripProps {
   /** In the order to show them. */
   announcements: readonly Announcement[];
   onAcknowledge: (id: string) => void;
-  /** Announcements whose acknowledgement is on its way. */
+  /**
+   * Announcements whose acknowledgement is on its way. When one succeeds, drop the announcement no
+   * later than its id leaves this set: an id that leaves while its banner stays is taken as a
+   * failed request, so the banner leaving later isn't heard as acknowledged.
+   */
   acknowledgingIds?: ReadonlySet<string>;
 }
 
@@ -202,33 +206,51 @@ export function AnnouncementStrip({
   const section = useRef<HTMLElement>(null);
   // The announcements as last rendered, to find a gone banner's neighbours.
   const shown = useRef(announcements);
-  // Acknowledged here and not gone yet.
+  // Acknowledged here and not gone yet (nor failed).
   const acknowledged = useRef(new Set<string>());
   // The banner whose Acknowledge was pressed last, which has focus unless the reader moved on.
   const focusOwner = useRef<string | null>(null);
   // Of those, the ones that were dismissed rather than acknowledged, for what screen readers hear.
   const dismissed = useRef(new Set<string>());
+  // The acknowledgements on their way as last rendered, to notice one that ended.
+  const wasAcknowledging = useRef(acknowledgingIds);
 
   // A layout effect: the gone banner is already out of the DOM, and focus moves before paint.
   useLayoutEffect(() => {
     const before = shown.current;
     shown.current = announcements;
     const remaining = new Set(announcements.map(announcement => announcement.id));
-    const gone = [...acknowledged.current].filter(id => !remaining.has(id));
-    if (gone.length === 0) return;
-    for (const id of gone) acknowledged.current.delete(id);
 
+    // Focus follows the banner the reader pressed when it goes, acknowledged or not.
     const owner = focusOwner.current;
     if (owner !== null && !remaining.has(owner)) {
       focusOwner.current = null;
       if (focusWasLost()) focusTargetAfter(before, owner, remaining, section.current)?.focus();
     }
+
+    const gone = [...acknowledged.current].filter(id => !remaining.has(id));
+    if (gone.length === 0) return;
+    for (const id of gone) acknowledged.current.delete(id);
     // What the reader did last: the banner they pressed, if it's one that went.
     const last = owner !== null && gone.includes(owner) ? owner : gone[gone.length - 1];
     const wasDismissed = last !== undefined && dismissed.current.has(last);
     for (const id of gone) dismissed.current.delete(id);
     announce(wasDismissed ? 'Announcement dismissed' : 'Announcement acknowledged');
   }, [announcements]);
+
+  // An acknowledgement that ended while its banner stayed failed (the page says why): forget it,
+  // so the banner leaving later, say when the announcement ends, isn't heard as acknowledged.
+  useLayoutEffect(() => {
+    const before = wasAcknowledging.current;
+    wasAcknowledging.current = acknowledgingIds;
+    if (!before) return;
+    const remaining = new Set(announcements.map(announcement => announcement.id));
+    for (const id of before) {
+      if (acknowledgingIds?.has(id) || !remaining.has(id)) continue;
+      acknowledged.current.delete(id);
+      dismissed.current.delete(id);
+    }
+  }, [acknowledgingIds, announcements]);
 
   if (announcements.length === 0) return null;
   return (

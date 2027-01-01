@@ -25,8 +25,10 @@ import {ReactionControls} from '../ReactionControls';
 import {ReactionSummaryButton} from '../ReactionSummary';
 import {metadataText} from '../styles';
 import {writeOverFetches} from '../cacheWrites';
+import {localChangeKeys, trackLocalChange} from '../localChanges';
 import {
   commentFilters,
+  commentMutationKeys,
   commentRemoved,
   isPendingComment,
   listFilter,
@@ -34,6 +36,7 @@ import {
   removeComment
 } from './commentsCache';
 import {commentAuthorId} from './anchors';
+import {focusAfterRemoving} from './focusAfterRemoving';
 import {LazyCommentEditor} from './LazyCommentEditor';
 
 const row = style({display: 'flex', alignItems: 'start', gap: 8});
@@ -64,24 +67,6 @@ function CommentTime({iso, now}: {iso: string; now: number}) {
       {formatRelativeTime(iso, now)}
     </time>
   );
-}
-
-/**
- * Where focus goes once a comment has gone: the next comment, or the one before, or the comment
- * its thread belongs to, or else the comments themselves.
- */
-function focusAfterRemoving(element: HTMLElement | null): HTMLElement | null {
-  const item = element?.closest('li');
-  const candidates = [
-    item?.nextElementSibling,
-    item?.previousElementSibling,
-    item?.parentElement?.closest('li')
-  ];
-  for (const candidate of candidates) {
-    const target = candidate?.querySelector<HTMLElement>('a[href], button:not([disabled])');
-    if (target) return target;
-  }
-  return element?.closest<HTMLElement>('section') ?? null;
 }
 
 function editRefusal(error: unknown): string {
@@ -150,6 +135,8 @@ export function CommentItem({comment, onReply, now}: CommentItemProps) {
   });
 
   const remove = useMutation({
+    // Named, so the realtime stream leaves this comment to the deletion (see live/routing.ts).
+    mutationKey: commentMutationKeys.delete(comment.id),
     mutationFn: () => engagementApi.deleteComment(comment.id),
     onSuccess: () => takeAway('positive', isReply ? 'Reply deleted.' : 'Comment deleted.'),
     onError: error => {
@@ -273,7 +260,14 @@ export function CommentItem({comment, onReply, now}: CommentItemProps) {
             variant="destructive"
             primaryActionLabel="Delete"
             cancelLabel="Cancel"
-            onPrimaryAction={() => remove.mutate()}>
+            onPrimaryAction={() =>
+              // The post's comments count as changing here until it's done (localChanges.ts).
+              trackLocalChange(
+                queryClient,
+                localChangeKeys.comments(comment.postId),
+                remove.mutateAsync()
+              )
+            }>
             {!isReply && comment.replyCount > 0
               ? 'Its replies will be deleted too. You can’t undo this.'
               : 'You can’t undo this.'}

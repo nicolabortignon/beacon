@@ -20,8 +20,9 @@ import {postHref} from './links';
 export const ANNOUNCEMENTS_PAGE_SIZE = 20;
 
 /**
- * How often the pinned announcements are checked while the page is visible, until the realtime
- * stream's `announcement.*` events refresh them (see `announcementKeys`).
+ * How often the pinned announcements are checked while the page is visible and the realtime stream
+ * isn't live. While it is, its `announcement.*` events refresh them (live/routing.ts, following
+ * `announcementKeys`), and this slows to a fallback.
  */
 export const PENDING_ANNOUNCEMENTS_REFRESH_MS = 60_000;
 
@@ -91,12 +92,19 @@ export const announcementsApi = {
 };
 
 /**
- * Query keys. Everything about announcements sits under `all`. When the realtime stream
- * (Aldebaran) is wired in, its events only need invalidations:
+ * Query keys. Everything about announcements sits under `all`. The realtime stream's events only
+ * need invalidations (live/routing.ts does them):
  * - `announcement.published`: `pending()` and `list()`;
  * - `announcement.ended`: `all` (it leaves the pending list, and its report stops changing);
  * - `announcement.acknowledged` (from the reader's other devices): `pending()`.
  */
+/**
+ * The acknowledging mutation's key. While one is on its way, the pending list is left alone: its
+ * banner stays, showing progress, until the server answers, and the mutation checks the list again
+ * when it settles.
+ */
+export const ACKNOWLEDGE_MUTATION_KEY = ['announcements', 'acknowledge'] as const;
+
 export const announcementKeys = {
   all: ['announcements'] as const,
   pending: () => ['announcements', 'pending'] as const,

@@ -129,15 +129,19 @@ describe('AnnouncementBanner', () => {
 });
 
 /**
- * The strip as a page holds it: the page heading above it, and the announcements in state, so a
- * test can show a shorter list, as the page would once the server has the acknowledgement.
+ * The strip as a page holds it: the page heading above it, and the announcements and those being
+ * acknowledged in state, so a test can show a shorter list, as the page would once the server has
+ * the acknowledgement, or end an acknowledgement that failed.
  */
-function renderStrip(initial: Announcement[], acknowledgingIds?: ReadonlySet<string>) {
+function renderStrip(initial: Announcement[], initialAcknowledging?: ReadonlySet<string>) {
   const onAcknowledge = vi.fn();
   let setAnnouncements: (next: Announcement[]) => void = () => {};
+  let setAcknowledging: (next: ReadonlySet<string>) => void = () => {};
   function Page() {
     const [announcements, set] = useState(initial);
+    const [acknowledgingIds, setIds] = useState(initialAcknowledging);
     setAnnouncements = set;
+    setAcknowledging = setIds;
     return (
       <>
         <PageHeading>Home</PageHeading>
@@ -152,7 +156,14 @@ function renderStrip(initial: Announcement[], acknowledgingIds?: ReadonlySet<str
   }
   const result = renderComponent(<Page />);
   const show = (next: Announcement[]) => act(() => setAnnouncements(next));
-  return {...result, onAcknowledge, show};
+  const acknowledging = (...ids: string[]) => act(() => setAcknowledging(new Set(ids)));
+  /** Both at once, as a page that drops the announcement when the server answers. */
+  const settle = (next: Announcement[], ...stillAcknowledging: string[]) =>
+    act(() => {
+      setAnnouncements(next);
+      setAcknowledging(new Set(stillAcknowledging));
+    });
+  return {...result, onAcknowledge, show, acknowledging, settle};
 }
 
 const strip = () => screen.queryByRole('region', {name: 'Announcements'});
@@ -276,5 +287,49 @@ describe('AnnouncementStrip', () => {
 
     expect(announce).toHaveBeenCalledTimes(2);
     expect(announce).toHaveBeenLastCalledWith('Announcement acknowledged');
+  });
+
+  it('announces an acknowledgement whether the banner leaves with its request or just before', async () => {
+    const {user, acknowledging, settle, show} = renderStrip([first, second, third]);
+
+    await user.click(acknowledgeIn('Announcement 1'));
+    acknowledging('a1');
+    settle([second, third]);
+    expect(announce).toHaveBeenCalledExactlyOnceWith('Announcement acknowledged');
+
+    await user.click(acknowledgeIn('Announcement 2'));
+    acknowledging('a2');
+    show([third]);
+    acknowledging();
+    expect(announce).toHaveBeenCalledTimes(2);
+    expect(document.activeElement).toBe(articleNamed('Announcement 3'));
+  });
+
+  it('forgets an acknowledgement that failed, so the banner leaving later is not announced', async () => {
+    const {user, acknowledging, show} = renderStrip([first, second]);
+
+    await user.click(acknowledgeIn('Announcement 2'));
+    acknowledging('a2');
+    // The request failed: it ends, and the banner stays.
+    acknowledging();
+    expect(acknowledgeIn('Announcement 2').getAttribute('aria-disabled')).toBeNull();
+    // Later the announcement ends elsewhere, with focus still on its button.
+    show([first]);
+
+    expect(announce).not.toHaveBeenCalled();
+    expect(document.activeElement).toBe(articleNamed('Announcement 1'));
+  });
+
+  it('still announces an acknowledgement pressed again after one that failed', async () => {
+    const {user, acknowledging, settle} = renderStrip([first, second]);
+
+    await user.click(acknowledgeIn('Announcement 2'));
+    acknowledging('a2');
+    acknowledging();
+    await user.click(acknowledgeIn('Announcement 2'));
+    acknowledging('a2');
+    settle([first]);
+
+    expect(announce).toHaveBeenCalledExactlyOnceWith('Announcement acknowledged');
   });
 });

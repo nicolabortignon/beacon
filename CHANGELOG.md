@@ -7,6 +7,15 @@ Each release opens with a one-line summary: a sentence under its heading, before
 
 ## [Unreleased]
 
+Live updates on the web: new posts, comments, reactions and seen-by counts show up as they happen.
+
+### Added
+- Live updates on the web, over the realtime stream: comments, reactions, poll votes and seen-by counts change in place on the posts you're looking at, new comments appear at the end of an open thread, and edited or deleted posts and comments change or go, with focus moving to the next one if it was on them. Nothing new is slipped in under you: new posts wait behind a button at the top of the feed that says how many ("3 new posts"), which shows them and takes you to the first. Screen readers hear about new posts once, when the button appears.
+- New notifications reach the bell and badges at once, and company announcements are pinned on Home as soon as they're published (and go when they end, or when you acknowledge them on another device). While live updates are on, the checks for new posts, comments, notifications and announcements slow from every minute to every five minutes, and pick up again if the connection drops. Each tab keeps one connection, to Beacon's own server only, picks up where it left off after a dropped connection, and lets it go after five minutes in the background, taking it up again when you come back.
+
+### Fixed
+- Screen readers no longer hear "Announcement acknowledged" when a pinned announcement you tried to acknowledge, without success, later ends on its own. If focus was on it, it moves to the next announcement.
+
 ## [0.0.23] - 2027-01-01
 
 Company announcements on the web: pinned at the top of Home until you acknowledge them, with a report of who has.
