@@ -1,4 +1,4 @@
-import type {AcknowledgementStatus, Announcement} from '@beacon/core';
+import {type AcknowledgementStatus, type Announcement, acknowledgementWords} from '@beacon/core';
 import {
   AlertDialog,
   Button,
@@ -20,7 +20,6 @@ import {useNavigate, useParams} from '@tanstack/react-router';
 import {useState} from 'react';
 import {
   AnnouncementStatus,
-  acknowledgementWords,
   metadata,
   rowTime
 } from '../announcements/shared';

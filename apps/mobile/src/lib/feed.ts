@@ -257,6 +257,16 @@ export function isUnreadable(error: ApiError): boolean {
   return isProblem(error, 'forbidden') || isProblem(error, 'not_found');
 }
 
+/**
+ * What pulling the feed down does: a loaded feed refreshes; a first load that failed is tried again
+ * (Home's pinned announcements sit above its error, and pulling checks them too); nothing while the
+ * first page is loading.
+ */
+export function pullToRefresh(state: FeedState): 'refresh' | 'retry' | null {
+  if (state.loaded) return 'refresh';
+  return state.status === 'error' ? 'retry' : null;
+}
+
 /** How many posts "New posts" would add: those in the held page that aren't listed yet. */
 export function pendingCount(state: FeedState): number {
   if (state.pending === null) return 0;
