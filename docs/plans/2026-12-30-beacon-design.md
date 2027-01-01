@@ -268,7 +268,7 @@ Details are finalised with `docs/research/deployment-release.md`.
 
 ## 10. Releases and the feature queue
 
-**Milestones, 0.0.1 to 0.0.4.** Each ran as parallel tracks (server, web, mobile, libraries) merged through one integration branch.
+**Milestones, 0.0.1 to 0.0.5.** 0.0.1 to 0.0.4 each ran as parallel tracks (server, web, mobile, libraries) merged through one integration branch.
 
 | Version | Content |
 |---|---|
@@ -276,6 +276,7 @@ Details are finalised with `docs/research/deployment-release.md`.
 | 0.0.2 | First-run setup and owner, local sign-in, sessions, invites, profiles, people list; accounts keyed on provider + tenant + subject so external identities slot in later |
 | 0.0.3 | Groups (privacy, membership, roles), posts in Beacon Markdown, mentions and hashtags, group and home feeds |
 | 0.0.4 | Comments, reactions, seen-by, image and file attachments, link previews, polls; the What's new page. The last milestone built this way |
+| 0.0.5 | 0.0.4's image didn't build (cargo-chef and the vendored `image-webp`); 0.0.5 is 0.0.4 with that fixed, and the first to reach the NAS |
 
 **From 0.0.5: one feature per release** (the owner, 2027-01-01).
 - Each feature ships on its own as soon as it's reviewed and green, as a patch bump, and the NAS picks it up. No release waits for another feature.
@@ -284,39 +285,54 @@ Details are finalised with `docs/research/deployment-release.md`.
 - Big or risky features split into a dark server release (API and storage, no UI), then web and mobile releases.
 - Aston's building blocks ship with, or just ahead of, the feature that uses them.
 
+**Codenames** (the owner, 2027-01-01). Every item in the queue has a codename, so planning never depends on version numbers.
+- **Where the names come from:** the navigational stars, the stars that navigators steer by with a sextant. That suits an app called Beacon.
+- **Where to use them:** plans (`docs/plans/<date>-<codename>-<topic>.md`), branches (`feature/<codename>-<topic>`, in lower case), claims board rows, commit messages where it helps, and conversation.
+- **Versions:** an item gets its version only when it ships, from `scripts/release.sh`, and the version is recorded in the "Released as" column below. Hotfixes take a version but no codename.
+- **Giving out names:** in alphabetical order as items join the queue, from the list below.
+  - A name never changes when the queue is reordered, and is never reused.
+  - When an item splits, the new parts take new names.
+  - Names in use stay with their items even if plans change. A dropped item's name is retired.
+- **The names** (single-word navigational stars, in order): Acamar, Achernar, Acrux, Adhara, Aldebaran, Alioth, Alkaid, Alnilam, Alphard, Alphecca, Alpheratz, Altair, Ankaa, Antares, Arcturus, Atria, Avior, Bellatrix, Betelgeuse, Canopus, Capella, Deneb, Denebola, Diphda, Dubhe, Elnath, Eltanin, Enif, Fomalhaut, Gacrux, Gienah, Hadar, Hamal, Kochab, Markab, Menkar, Menkent, Miaplacidus, Mirfak, Nunki, Peacock, Polaris, Pollux, Procyon, Rasalhague, Regulus, Rigel, Sabik, Schedar, Shaula, Sirius, Spica, Suhail, Vega, Zubenelgenubi.
+  - The next free name is **Kochab**.
+  - When the list runs out, pick a new theme and note it here.
+
 **The queue.** F-numbers refer to `docs/research/workplace-features.md`.
 
-| # | Feature | Slice | Building blocks (Aston) | F |
-|---|---|---|---|---|
-| 1 | Sample data for staging: owners add a made-up company of 50, 300 or 3,000 people, and remove it again | server, web | — | — |
-| 2 | Mobile web tab bar and the Me page | web | `TabBar` | F31 |
-| 3 | Realtime event stream: a WebSocket with resume, synced across a person's devices | server, dark | — | F27 |
-| 4 | Live updates on web: a new-posts notice; comments, reactions and seen-by counts update live | web | — | F27 |
-| 5 | Live updates on mobile | mobile | — | F27 |
-| 6 | Notifications: mentions, comments on your posts, replies, closed polls; unread counts; mark as read | server, dark | — | F21 |
-| 7 | Notifications on web: the header bell, the notification list, unread badges | web | `NotificationsLink`, `NotificationList`, unread badges | F21 |
-| 8 | Notifications on mobile | mobile | `NotificationBadge`, `NotificationListItem` | F21 |
-| 9 | Save posts; follow, unfollow and mute a post | server, web, mobile | — | F20 |
-| 10 | Company announcements: comms admins mark a post; it's pinned atop every feed until acknowledged; acknowledgements are tracked | server, dark | — | F18 |
-| 11 | Announcements on web, with the acknowledgement report | web | `AnnouncementBanner`, `AnnouncementStrip` | F18 |
-| 12 | Announcements on mobile | mobile | native `AnnouncementBanner` | F18 |
-| 13 | Chat: 1:1 and group conversations, messages in Beacon Markdown, over the event stream | server, dark | — | F23 |
-| 14 | Chat on web | web | chat thread, chat composer | F23 |
-| 15 | Chat on mobile | mobile | native chat thread and composer | F23 |
-| 16 | Chat: attachments, reactions, replies, edit and delete | server, web, mobile | — | F23 |
-| 17 | Chat: typing, read receipts, presence, unread counts across devices | server, web, mobile | — | F24 |
-| 18 | Profile photos; directory filters by department and location; the full manager chain on profiles | server, web, mobile | — | F05, F06 |
-| 19 | Search: people, groups, posts and comments, permission-aware, with typeahead (chats follow) | server, web, mobile | — | F22 |
-| 20 | Essential email, when SMTP is set up: invites, password reset, a missed-activity summary | server | — | F26 |
-| 21 | Mobile push, sent straight to APNs and FCM (needs the owner's Apple and Firebase credentials) | server, mobile | — | F25 |
-| 22 | Microsoft Entra ID sign-in (OIDC + PKCE) on web and mobile, against a mock provider | server, web, mobile | — | F03 |
-| 23 | Entra directory sync from Microsoft Graph (users, attributes, managers, photos, leavers, group scope), against recorded responses | server | — | F77 |
-| 24 | Audit log viewer | web | — | F30 |
-| 25 | Report content; the moderation queue | server, web, mobile | — | F28 |
-| 26 | Admin console: people (invite, CSV import, deactivate, roles) | server, web | — | F29 |
-| 27 | Admin console: groups oversight and org settings (name, logo, SMTP, Entra) | server, web | — | F29 |
-| 28 | Required groups: admins make a group mandatory for everyone or for chosen people | server, web | — | F09 |
-| 29 | Hardening: security baseline, backups and a restore drill, accessibility pass, 3,000-user load test, mobile polish | all | — | F33–F35 |
-| 30 | End-to-end Entra test with the owner's tenant (needs an app registration and an HTTPS hostname) | — | — | F03, F77 |
+| # | Codename | Feature | Slice | Building blocks (Aston) | F | Released as |
+|---|---|---|---|---|---|---|
+| 1 | **Acamar** | Sample data for staging: owners add a made-up company of 50, 300 or 3,000 people, and remove it again | server, web | — | — | |
+| 2 | **Achernar** | Mobile web tab bar and the Me page | web | `TabBar` | F31 | |
+| 3 | **Acrux** | One shared screen-reader announcer for comments, reactions, polls and uploads (no visible change) | web | shared announcer | F35 | |
+| 4 | **Adhara** | Link previews fetched by a byte-budgeted client (about 8 MiB a preview), replacing reqwest | server, dark | — | F13 | |
+| 5 | **Aldebaran** | Realtime event stream: a WebSocket with resume, synced across a person's devices | server, dark | — | F27 | |
+| 6 | **Alioth** | Live updates on web: a new-posts notice; comments, reactions and seen-by counts update live | web | — | F27 | |
+| 7 | **Alkaid** | Live updates on mobile | mobile | — | F27 | |
+| 8 | **Alnilam** | Notifications: mentions, comments on your posts, replies, closed polls; unread counts; mark as read | server, dark | — | F21 | |
+| 9 | **Alphard** | Notifications on web: the header bell, the notification list, unread badges | web | `NotificationsLink`, `NotificationList`, unread badges | F21 | |
+| 10 | **Alphecca** | Notifications on mobile | mobile | `NotificationBadge`, `NotificationListItem` | F21 | |
+| 11 | **Alpheratz** | Save posts; follow, unfollow and mute a post | server, web, mobile | — | F20 | |
+| 12 | **Altair** | Company announcements: comms admins mark a post; it's pinned atop every feed until acknowledged; acknowledgements are tracked | server, dark | — | F18 | |
+| 13 | **Ankaa** | Announcements on web, with the acknowledgement report | web | `AnnouncementBanner`, `AnnouncementStrip` | F18 | |
+| 14 | **Antares** | Announcements on mobile | mobile | native `AnnouncementBanner` | F18 | |
+| 15 | **Arcturus** | Chat: 1:1 and group conversations, messages in Beacon Markdown, over the event stream | server, dark | — | F23 | |
+| 16 | **Atria** | Chat on web | web | chat thread, chat composer | F23 | |
+| 17 | **Avior** | Chat on mobile | mobile | native chat thread and composer | F23 | |
+| 18 | **Bellatrix** | Chat: attachments, reactions, replies, edit and delete | server, web, mobile | — | F23 | |
+| 19 | **Betelgeuse** | Chat: typing, read receipts, presence, unread counts across devices | server, web, mobile | — | F24 | |
+| 20 | **Canopus** | Profile photos; directory filters by department and location; the full manager chain on profiles | server, web, mobile | — | F05, F06 | |
+| 21 | **Capella** | Search: people, groups, posts and comments, permission-aware, with typeahead (chats follow) | server, web, mobile | — | F22 | |
+| 22 | **Deneb** | Essential email, when SMTP is set up: invites, password reset, a missed-activity summary | server | — | F26 | |
+| 23 | **Denebola** | Mobile push, sent straight to APNs and FCM (needs the owner's Apple and Firebase credentials) | server, mobile | — | F25 | |
+| 24 | **Diphda** | Microsoft Entra ID sign-in (OIDC + PKCE) on web and mobile, against a mock provider | server, web, mobile | — | F03 | |
+| 25 | **Dubhe** | Entra directory sync from Microsoft Graph (users, attributes, managers, photos, leavers, group scope), against recorded responses | server | — | F77 | |
+| 26 | **Elnath** | Audit log viewer | web | — | F30 | |
+| 27 | **Eltanin** | Report content; the moderation queue | server, web, mobile | — | F28 | |
+| 28 | **Enif** | Admin console: people (invite, CSV import, deactivate, roles) | server, web | — | F29 | |
+| 29 | **Fomalhaut** | Admin console: groups oversight and org settings (name, logo, SMTP, Entra) | server, web | — | F29 | |
+| 30 | **Gacrux** | Required groups: admins make a group mandatory for everyone or for chosen people | server, web | — | F09 | |
+| 31 | **Gienah** | Images decoded in a separate process with memory and time limits, as defence in depth against decoder bugs | server, dark | — | F12, F34 | |
+| 32 | **Hadar** | Hardening: security baseline, backups and a restore drill, accessibility pass, 3,000-user load test, mobile polish | all | — | F33–F35 | |
+| 33 | **Hamal** | End-to-end Entra test with the owner's tenant (needs an app registration and an HTTPS hostname) | — | — | F03, F77 | |
 
 When the queue is done, the next release is **0.1.0, the MVP**.
