@@ -386,7 +386,14 @@ fi
 
 if [ -n "$(nas "$NAS_DOCKER compose -f '$STACK/compose.yaml' --profile updater ps --status running --quiet updater" 2>/dev/null)" ]; then
   say "Updating the auto-updater"
-  nas "$NAS_DOCKER compose -f '$STACK/compose.yaml' --profile updater up --detach --build updater" 2>&1 | tail -n 2 | sed 's/^/    /'
+  if updater_out="$(nas "$NAS_DOCKER compose -f '$STACK/compose.yaml' --profile updater up --detach --build updater" 2>&1)"; then
+    [ -z "$updater_out" ] || printf '%s\n' "$updater_out" | tail -n 2 | sed 's/^/    /'
+  else
+    updater_rc=$?
+    printf '%s\n' "$updater_out" | tail -n 10 | sed 's/^/    /' >&2
+    err "Rebuilding the auto-updater failed (exit $updater_rc): it may still run the old updater, or not run at all. Try again on the NAS:"
+    err "  ssh -i $NAS_KEY -p $NAS_PORT -o LogLevel=ERROR $NAS_USER@$NAS_HOST \"cd $STACK && DOCKER='$NAS_DOCKER' ./beaconctl compose --profile updater up -d --build updater\""
+  fi
 fi
 
 if [ "$OLDER_STACK" = 1 ]; then

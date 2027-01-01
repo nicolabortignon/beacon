@@ -706,6 +706,17 @@ if [ "$(uname -s)" = Darwin ]; then
   if push --allow-older-stack; then pass; else fail "with --allow-older-stack, it installs them anyway"; show_output; fi
   assert_ok "...with their version" cmp -s "$ROOT/deploy/nas/stack-version" "$STACK/stack-version"
   assert_ok "...saying to deploy from a current checkout afterwards" grep -q "current checkout" "$OUT"
+
+  # A running auto-updater is rebuilt from the new files; a failed rebuild is reported, though the
+  # deploy itself went through.
+  : > "$FAKE/updater-running"
+  if push; then pass; else fail "a push deploy with the updater running succeeds"; show_output; fi
+  assert_ok "...and rebuilds the updater" grep -q "up --detach --build updater" "$FAKE/calls"
+  touch "$FAKE/fail-up-updater"
+  assert_eq 0 "$(push; echo $?)" "a failed rebuild of the updater doesn't fail the push deploy"
+  assert_ok "...but says so" grep -q "Rebuilding the auto-updater failed" "$OUT"
+  assert_ok "...and how to try again" grep -q "up -d --build updater" "$OUT"
+  rm -f "$FAKE/fail-up-updater" "$FAKE/updater-running"
 else
   section "scripts/deploy-nas.sh: skipped (it runs on macOS only)"
 fi

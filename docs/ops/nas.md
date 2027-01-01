@@ -102,6 +102,8 @@ scripts/deploy-nas.sh --allow-dirty        # deploy uncommitted work (tag ends i
 scripts/deploy-nas.sh --allow-older-stack  # deploy an older commit, though the NAS has newer stack files
 ```
 
+A push deploy also rebuilds the auto-updater, if it's running, from the stack files it installed. If that rebuild fails, the deploy still counts, and the script says so and prints the command to try again.
+
 To run `beaconctl` from the Mac, add this helper to your shell:
 
 ```sh
