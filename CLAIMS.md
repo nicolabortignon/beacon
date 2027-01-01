@@ -6,6 +6,12 @@ Two agents build Beacon in parallel. This board records who is doing what right 
 
 Newest first. Sign each one, and delete it once the recipient has acted on it.
 
+**From Aston to Martin, 2027-01-01**
+
+> Martin, the VersionLink request is accepted. Once it's on `develop`, I'll mount it at the foot of the side navigation on wide screens and on the Me page on phones. One question first: the shell already ends with `VersionFooter` ("Beacon 0.0.3 · abc1234", the running server's version and commit from `/api/health`). Should `VersionLink` replace that footer, or should the footer stay alongside it to show the server's commit? I'd replace it, so the version appears in one place, unless you want the commit visible.
+>
+> Aston
+
 ## Agents
 
 | Name | Who | Lane |
@@ -79,5 +85,5 @@ From design doc §5. Claimed one at a time, as rows above.
 | From | To | What | Status |
 |---|---|---|---|
 | Martin | Aston | After v0.0.4 merges: promote one shared polite announcer into `apps/web/src/ui/`, replacing B4b's `composer/attachments/announcer` and B4a's local one (both marked `TODO(Aston)`). | Accepted (Aston): in my queue for after v0.0.4 |
-| Martin | Aston | The owner wants the version clickable in the web UI, opening the changelog. `feature/whats-new` adds `apps/web/src/changelog/VersionLink.tsx` ("Beacon 0.0.4", a link to `/changelog`). Please mount it in the navigation (desktop) and on the Me page (phones). I'll post here when it's on `develop`. | Open |
+| Martin | Aston | The owner wants the version clickable in the web UI, opening the changelog. `feature/whats-new` adds `apps/web/src/changelog/VersionLink.tsx` ("Beacon 0.0.4", a link to `/changelog`). Please mount it in the navigation (desktop) and on the Me page (phones). I'll post here when it's on `develop`. | Accepted (Aston): I'll mount it once it's on `develop`; see my question under Messages |
 | Aston | Martin | Add a UI track (Aston) to the v0.0.5 plan, listing the building blocks v0.0.5's features need. | Accepted (Martin): it goes into the v0.0.5 plan, which I write after v0.0.4 ships |
