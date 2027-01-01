@@ -42,6 +42,30 @@ export const NOTIFICATION_ACTIONS: Readonly<Record<NotificationKind, string>> = 
 };
 
 /**
+ * What a kind the app doesn't know says (from a newer server than the app, such as an old phone
+ * build that can't be made to update): "**Ana** was active in **Marketing**". It opens the post.
+ * Showing it, rather than leaving it out, keeps the unread badge and "Mark all as read" right.
+ */
+export const NOTIFICATION_FALLBACK_ACTION = 'was active in';
+
+const KNOWN_KINDS: ReadonlySet<unknown> = new Set(NOTIFICATION_KINDS);
+
+/** Whether the app knows this kind, and has words for it. */
+export function isNotificationKind(value: unknown): value is NotificationKind {
+  return KNOWN_KINDS.has(value);
+}
+
+/**
+ * A notification as the apps list it. A kind the app doesn't know reads as `'unknown'`, with the
+ * server's name for it in `rawKind`, and is still listed, counted and marked read.
+ */
+export interface ListedNotification extends Omit<Notification, 'kind'> {
+  kind: NotificationKind | 'unknown';
+  /** The server's name for a kind the app doesn't know. */
+  rawKind?: string;
+}
+
+/**
  * A notification's sentence in the parts the list rows take, the names in bold around the action:
  * "**Ana** mentioned you in **Marketing**".
  */
@@ -52,12 +76,14 @@ export interface NotificationSummary {
   target: string;
 }
 
+/** A kind the app doesn't know gets `NOTIFICATION_FALLBACK_ACTION`, even passed through unparsed. */
 export function notificationSummary(
-  notification: Pick<Notification, 'kind' | 'actor' | 'group'>,
+  notification: Pick<ListedNotification, 'kind' | 'actor' | 'group'>,
 ): NotificationSummary {
+  const { kind } = notification;
   return {
     actorName: notification.actor.displayName,
-    action: NOTIFICATION_ACTIONS[notification.kind],
+    action: isNotificationKind(kind) ? NOTIFICATION_ACTIONS[kind] : NOTIFICATION_FALLBACK_ACTION,
     target: notification.group.name,
   };
 }
@@ -72,11 +98,14 @@ export interface NotificationDestination {
   replyId: string | null;
 }
 
+/** A kind the app doesn't know opens the post: what its comment stands for isn't known. */
 export function notificationDestination(
-  notification: Pick<Notification, 'postId' | 'commentId' | 'commentParentId'>,
+  notification: Pick<ListedNotification, 'kind' | 'postId' | 'commentId' | 'commentParentId'>,
 ): NotificationDestination {
   const { postId, commentId, commentParentId } = notification;
-  if (commentId === null) return { postId, commentId: null, replyId: null };
+  if (commentId === null || !isNotificationKind(notification.kind)) {
+    return { postId, commentId: null, replyId: null };
+  }
   return commentParentId === null
     ? { postId, commentId, replyId: null }
     : { postId, commentId: commentParentId, replyId: commentId };
@@ -114,7 +143,7 @@ export type NotificationsPage = Page<Notification>;
  * the web app's `UnreadCounts`, so it can go straight to `UnreadCountsProvider`.
  */
 export interface UnreadCounts {
-  /** Up to 100, which stands for "99+": badges show 99+, and labels say "more than 99". */
+  /** Up to 100, which stands for "99+": badges show "99+", and labels say "99+ unread". */
   notifications: number;
   /** 0 until chat arrives. */
   chat: number;

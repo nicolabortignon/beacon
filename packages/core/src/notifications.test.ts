@@ -2,9 +2,12 @@ import { describe, expect, it } from 'vitest';
 import type { components } from '@beacon/api';
 import {
   NOTIFICATION_ACTIONS,
+  NOTIFICATION_FALLBACK_ACTION,
   NOTIFICATION_KINDS,
+  isNotificationKind,
   notificationDestination,
   notificationSummary,
+  type ListedNotification,
   type Notification,
   type NotificationKind,
 } from './notifications';
@@ -65,6 +68,43 @@ describe('notificationSummary', () => {
       action: 'replied to your comment in',
       target: 'Marketing',
     });
+  });
+});
+
+describe('a kind the app doesn’t know', () => {
+  const unknown = (overrides: Partial<ListedNotification> = {}): ListedNotification => ({
+    ...notification(),
+    kind: 'unknown',
+    rawKind: 'post_reaction',
+    ...overrides,
+  });
+
+  it('says who was active, and where, as the web app does', () => {
+    const { actorName, action, target } = notificationSummary(unknown());
+    expect(`${actorName} ${action} ${target}`).toBe('Ana Silva was active in Marketing');
+    expect(NOTIFICATION_FALLBACK_ACTION).toBe('was active in');
+  });
+
+  it('gets the same words when an app passes the server’s name for it straight through', () => {
+    const raw = { ...notification(), kind: 'post_reaction' } as unknown as Notification;
+    expect(notificationSummary(raw).action).toBe('was active in');
+    // Not something every object has, such as its constructor.
+    expect(notificationSummary({ ...raw, kind: 'constructor' as NotificationKind }).action).toBe(
+      'was active in',
+    );
+  });
+
+  it('opens the post, whatever comment it names', () => {
+    expect(
+      notificationDestination(unknown({ commentId: 'c-9', commentParentId: 'c-7' })),
+    ).toEqual({ postId: 'p-1', commentId: null, replyId: null });
+  });
+
+  it('is told apart from the kinds the app knows', () => {
+    for (const kind of NOTIFICATION_KINDS) expect(isNotificationKind(kind)).toBe(true);
+    for (const kind of ['unknown', 'post_reaction', 'toString', 7, null]) {
+      expect(isNotificationKind(kind)).toBe(false);
+    }
   });
 });
 
