@@ -6,8 +6,8 @@
 import { parseBeaconMarkdown, type Comment } from '@beacon/core';
 import { Avatar, Button, ProgressCircle, Text, useTheme } from '@beacon/ui-native';
 import { useRouter } from 'expo-router';
-import { memo, useCallback, useEffect, useMemo, useRef, type ReactNode } from 'react';
-import { Alert, Linking, Pressable, Text as NativeText, View } from 'react-native';
+import { memo, useCallback, useEffect, useMemo, useRef, type ComponentRef, type ReactNode, type Ref } from 'react';
+import { AccessibilityInfo, Alert, Linking, Pressable, Text as NativeText, View } from 'react-native';
 import { BeaconMarkdown } from '@/components/BeaconMarkdown';
 import { EngagementIcon } from '@/components/engagement/EngagementIcon';
 import { ReactionSummaryButton } from '@/components/engagement/ReactionSummaryButton';
@@ -37,6 +37,7 @@ function AuthorLink({
   size,
   onPress,
   onActions,
+  ref,
 }: {
   name: string;
   /** The author's account ID, for their avatar's colour; none while it's unknown. */
@@ -45,11 +46,13 @@ function AuthorLink({
   size: number;
   onPress: () => void;
   onActions?: () => void;
+  ref?: Ref<ComponentRef<typeof View>>;
 }) {
   const theme = useTheme();
   const slop = Math.max(0, (theme.minTouchTarget - size) / 2);
   return (
     <Pressable
+      ref={ref}
       accessibilityRole="link"
       accessibilityLabel={label}
       accessibilityHint="Opens their profile"
@@ -161,9 +164,18 @@ export interface CommentRowProps {
   onPickReaction: (comment: Comment, reaction: ReactionControls) => void;
   /** Its reactions changed on the server. */
   onChanged: (comment: Comment) => void;
+  /**
+   * The comment a link pointed to (a notification): screen readers move to it once the list has
+   * scrolled it into view, then `onTookFocus` is called.
+   */
+  takeFocus?: boolean;
+  onTookFocus?: () => void;
 }
 
-export const CommentRow = memo(function CommentRow({ comment, replyTo, now, onReply, onActions, onPickReaction, onChanged }: CommentRowProps) {
+/** How long the list takes to scroll a comment into view before screen readers move to it. */
+const FOCUS_AFTER_SCROLL_MS = 500;
+
+export const CommentRow = memo(function CommentRow({ comment, replyTo, now, onReply, onActions, onPickReaction, onChanged, takeFocus = false, onTookFocus }: CommentRowProps) {
   const api = useApi();
   const router = useRouter();
   const { spacing } = useTheme();
@@ -197,9 +209,21 @@ export const CommentRow = memo(function CommentRow({ comment, replyTo, now, onRe
     onActions(comment, reaction);
   };
 
+  // The author's link comes first and says who wrote it, and when: screen readers start there.
+  const authorLink = useRef<ComponentRef<typeof View>>(null);
+  useEffect(() => {
+    if (!takeFocus) return;
+    const timer = setTimeout(() => {
+      if (authorLink.current !== null) AccessibilityInfo.sendAccessibilityEvent(authorLink.current, 'focus');
+      onTookFocus?.();
+    }, FOCUS_AFTER_SCROLL_MS);
+    return () => clearTimeout(timer);
+  }, [takeFocus, onTookFocus]);
+
   return (
     <View style={{ flexDirection: 'row', gap: spacing[200], paddingLeft: indent, paddingTop: spacing[200] }}>
       <AuthorLink
+        ref={authorLink}
         name={comment.author.displayName}
         id={comment.author.id}
         label={spoken}

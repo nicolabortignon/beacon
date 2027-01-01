@@ -1,6 +1,36 @@
 import { describe, expect, it } from 'vitest';
 import type { components } from '@beacon/api';
-import { NOTIFICATION_KINDS, type NotificationKind } from './notifications';
+import {
+  NOTIFICATION_ACTIONS,
+  NOTIFICATION_FALLBACK_ACTION,
+  NOTIFICATION_KINDS,
+  isNotificationKind,
+  notificationDestination,
+  notificationSummary,
+  type ListedNotification,
+  type Notification,
+  type NotificationKind,
+} from './notifications';
+
+const notification = (overrides: Partial<Notification> = {}): Notification => ({
+  id: '01900000-0000-7000-8000-000000000001',
+  kind: 'post_mention',
+  actor: { id: 'u-1', displayName: 'Ana Silva', jobTitle: null, department: null },
+  group: { id: 'g-1', name: 'Marketing', privacy: 'open' },
+  postId: 'p-1',
+  commentId: null,
+  commentParentId: null,
+  excerpt: 'Launch on Friday?',
+  createdAt: '2027-01-01T09:00:00Z',
+  readAt: null,
+  ...overrides,
+});
+
+/** The sentence a row shows, its parts joined as the list blocks join them. */
+function sentence(kind: NotificationKind): string {
+  const { actorName, action, target } = notificationSummary(notification({ kind }));
+  return `${actorName} ${action} ${target}`;
+}
 
 describe('notifications', () => {
   it('lists every kind once', () => {
@@ -16,5 +46,88 @@ describe('notifications', () => {
       (Object.keys(everyKind) as NotificationKind[]).sort(),
     );
     expect(new Set(NOTIFICATION_KINDS).size).toBe(NOTIFICATION_KINDS.length);
+  });
+});
+
+describe('notificationSummary', () => {
+  it('says who did what, and where, for each kind, as the web and mobile apps word it', () => {
+    expect(sentence('post_mention')).toBe('Ana Silva mentioned you in Marketing');
+    expect(sentence('comment_mention')).toBe('Ana Silva mentioned you in a comment in Marketing');
+    expect(sentence('post_comment')).toBe('Ana Silva commented on your post in Marketing');
+    expect(sentence('comment_reply')).toBe('Ana Silva replied to your comment in Marketing');
+    expect(sentence('poll_closed')).toBe('Ana Silva closed a poll you voted in, in Marketing');
+  });
+
+  it('has words for every kind', () => {
+    for (const kind of NOTIFICATION_KINDS) expect(NOTIFICATION_ACTIONS[kind]).toMatch(/\S/);
+  });
+
+  it('gives the parts the list rows take: the actor and the group in bold around the action', () => {
+    expect(notificationSummary(notification({ kind: 'comment_reply' }))).toEqual({
+      actorName: 'Ana Silva',
+      action: 'replied to your comment in',
+      target: 'Marketing',
+    });
+  });
+});
+
+describe('a kind the app doesn’t know', () => {
+  const unknown = (overrides: Partial<ListedNotification> = {}): ListedNotification => ({
+    ...notification(),
+    kind: 'unknown',
+    rawKind: 'post_reaction',
+    ...overrides,
+  });
+
+  it('says who was active, and where, as the web app does', () => {
+    const { actorName, action, target } = notificationSummary(unknown());
+    expect(`${actorName} ${action} ${target}`).toBe('Ana Silva was active in Marketing');
+    expect(NOTIFICATION_FALLBACK_ACTION).toBe('was active in');
+  });
+
+  it('gets the same words when an app passes the server’s name for it straight through', () => {
+    const raw = { ...notification(), kind: 'post_reaction' } as unknown as Notification;
+    expect(notificationSummary(raw).action).toBe('was active in');
+    // Not something every object has, such as its constructor.
+    expect(notificationSummary({ ...raw, kind: 'constructor' as NotificationKind }).action).toBe(
+      'was active in',
+    );
+  });
+
+  it('opens the post, whatever comment it names', () => {
+    expect(
+      notificationDestination(unknown({ commentId: 'c-9', commentParentId: 'c-7' })),
+    ).toEqual({ postId: 'p-1', commentId: null, replyId: null });
+  });
+
+  it('is told apart from the kinds the app knows', () => {
+    for (const kind of NOTIFICATION_KINDS) expect(isNotificationKind(kind)).toBe(true);
+    for (const kind of ['unknown', 'post_reaction', 'toString', 7, null]) {
+      expect(isNotificationKind(kind)).toBe(false);
+    }
+  });
+});
+
+describe('notificationDestination', () => {
+  it('leads to the post for post kinds', () => {
+    expect(notificationDestination(notification({ kind: 'poll_closed' }))).toEqual({
+      postId: 'p-1',
+      commentId: null,
+      replyId: null,
+    });
+  });
+
+  it('leads to a top-level comment on the post', () => {
+    expect(
+      notificationDestination(notification({ kind: 'post_comment', commentId: 'c-7' })),
+    ).toEqual({ postId: 'p-1', commentId: 'c-7', replyId: null });
+  });
+
+  it('leads to a reply in its top-level comment’s thread', () => {
+    expect(
+      notificationDestination(
+        notification({ kind: 'comment_reply', commentId: 'c-9', commentParentId: 'c-7' }),
+      ),
+    ).toEqual({ postId: 'p-1', commentId: 'c-7', replyId: 'c-9' });
   });
 });

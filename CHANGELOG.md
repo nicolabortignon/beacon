@@ -14,6 +14,26 @@ Company announcements on the web: pinned at the top of Home until you acknowledg
 - Making an announcement: organisation owners and admins get "Make an announcement…" in the menu of their own posts in the company group. It asks for a title (up to 120 characters) and whether to ask everyone to acknowledge it (on by default), and says why when it can't be published: the post is already an announcement, 3 are already live, or the hourly limit of 10 was reached.
 - An announcement's report, for its author and owners and admins: how many of its audience have acknowledged it, who has (with when) and who hasn't, a page at a time, and ending it (unpinned for everyone, report kept) or unpublishing it (gone, the post stays), each after asking. A list of all announcements, live and ended, links to each report; owners and admins reach it from Home.
 
+## [0.0.22] - 2027-01-01
+
+Notifications arrive in the mobile app, with a badge on the tab.
+
+### Added
+- A Notifications tab in the mobile app: who mentioned you, commented on your post, replied to your comment or closed a poll you voted in, and where, newest first, with an excerpt and the time, in the same words as on the web. Pull to refresh; older ones load as you scroll. Tapping one opens the post, or the comment in place on it, and marks it read at once. "Mark all as read" marks everything up to the newest shown, and screen readers hear when it's done. Each row reads as one sentence, such as "Unread, Ana Silva mentioned you in Marketing, 5 minutes ago". A kind of notification the app doesn't know yet, from a newer server, still shows, as "Ana Silva was active in Marketing", and opens the post, so older versions of the app keep their badge right.
+- An unread badge on the mobile app's Notifications tab, "99+" above 99, which screen readers hear with the tab's name ("Notifications, 3 unread"). It's checked every minute while the app is open, when you come back to it and when you open the tab, and marking read updates it at once.
+- Links to a comment in the mobile app: a post's screen can open at a comment, or at a reply in its thread, loading earlier comments if need be, and moves screen readers to it.
+- `@beacon/core` words each kind of notification (`notificationSummary`, with "was active in" for a kind the app doesn't know) and says where it leads (`notificationDestination`), for the web and mobile apps alike.
+
+## [0.0.21] - 2027-01-01
+
+Owners and admins can read the audit log: who changed what, and when.
+
+### Added
+- Admin › Audit log, for owners and admins: every audited change, newest first, with when it happened (to the second on hover or focus), who made it, what they did in words, and what it was about, linked where it has a page. Open an entry to see everything recorded about it. Filter by action or kind of action, by person (or Beacon itself), and by dates; more entries load with "Show more". Reading the log isn't recorded, and a secret group you aren't in stays nameless. Admins now see the Admin navigation too, with People and Audit log.
+
+### Fixed
+- A time past the year 9999 once in UTC, in a list's page cursor (who reacted, who has seen a post, who voted, announcements and who acknowledged them), is refused as an invalid cursor instead of causing a server error.
+
 ## [0.0.20] - 2027-01-01
 
 Notifications arrive on the web: a bell with unread counts, and a list of what's new.

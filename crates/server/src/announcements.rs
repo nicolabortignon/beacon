@@ -224,7 +224,7 @@ pub struct AcknowledgementsQuery {
 #[derive(Debug, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 struct AnnouncementCursor {
-    #[serde(rename = "p", with = "time::serde::rfc3339")]
+    #[serde(rename = "p", with = "page::moment")]
     published_at: OffsetDateTime,
     #[serde(rename = "a")]
     id: Uuid,
@@ -236,7 +236,7 @@ impl Cursor for AnnouncementCursor {}
 #[derive(Debug, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 struct AcknowledgedCursor {
-    #[serde(rename = "k", with = "time::serde::rfc3339")]
+    #[serde(rename = "k", with = "page::moment")]
     acknowledged_at: OffsetDateTime,
     #[serde(rename = "u")]
     user: Uuid,
@@ -704,7 +704,6 @@ pub(crate) async fn end_with_post(
         audit::Entry {
             actor: Some(by),
             action: Action::AnnouncementEnded,
-            target_type: "announcement",
             target_id: Some(id),
             details: json!({
                 "postId": post,
@@ -811,7 +810,6 @@ pub(crate) async fn publish(
         audit::Entry {
             actor: Some(auth.user.id),
             action: Action::AnnouncementPublished,
-            target_type: "announcement",
             target_id: Some(id),
             details: json!({
                 "postId": post.id,
@@ -1072,7 +1070,6 @@ pub(crate) async fn end(
                 audit::Entry {
                     actor: Some(auth.user.id),
                     action: Action::AnnouncementEnded,
-                    target_type: "announcement",
                     target_id: Some(row.id),
                     details: json!({
                         "postId": post_id,
@@ -1155,7 +1152,6 @@ pub(crate) async fn unpublish(
         audit::Entry {
             actor: Some(auth.user.id),
             action: Action::AnnouncementUnpublished,
-            target_type: "announcement",
             target_id: Some(row.id),
             details: json!({
                 "postId": post_id,

@@ -770,7 +770,6 @@ pub(crate) async fn delete(
             audit::Entry {
                 actor: Some(auth.user.id),
                 action: Action::CommentRemoved,
-                target_type: "comment",
                 target_id: Some(comment.id),
                 details: json!({
                     "postId": comment.post.id,
