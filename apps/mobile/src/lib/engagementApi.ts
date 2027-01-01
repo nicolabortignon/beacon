@@ -1,13 +1,15 @@
-// Typed calls for the v0.0.4 engagement endpoints: comments, reactions, seen-by and polls. Until the
-// server's OpenAPI contract has them (and @beacon/api is regenerated), this module is the one place
-// that knows their paths and answers, typed with @beacon/core's engagement types. Integration then
-// switches the paths to contractPath and the types to ResponseJson here, and nowhere else. As in
-// groupsApi.ts, every answer is parsed before screens see it, so a malformed answer becomes an
-// `invalid-response` error, not a crash.
+// The engagement API (v0.0.4): comments, reactions, seen-by and polls, and parsing the engagement a
+// post carries. Strict, in the style of groupsApi.ts: a part that is there must be well-formed, or it
+// reads as malformed (undefined), and lists drop malformed entries so one bad record doesn't hide the
+// rest. Flags follow the usual rule: only `true` counts, so the app never offers more than the server
+// allows. A reaction type from a newer server is ignored, because the app can't draw it.
 //
-// What the person may do comes from the server's `viewer` flags: a flag the server leaves out reads
-// as false. A reaction type from a newer server is ignored, because the app can't draw it.
+// Until the server's OpenAPI contract has the engagement endpoints (and @beacon/api is regenerated),
+// this module is the one place that knows their paths and answers, typed with @beacon/core's
+// engagement types. Integration then switches the paths to contractPath and the types to
+// ResponseJson here, and nowhere else.
 
+import type { components } from '@beacon/api';
 import {
   IDEMPOTENCY_KEY_HEADER,
   REACTION_TYPES,
@@ -17,9 +19,7 @@ import {
   type CreateCommentRequest,
   type Page,
   type Poll,
-  type PollOption,
   type ReactionSummary,
-  type ReactionType,
   type Reactor,
   type ReactorsPage,
   type RepliesPage,
@@ -34,7 +34,10 @@ import {
 } from '@beacon/core';
 import { parseUserSummary } from './accountsApi';
 import { isRecord, type ApiClient, type ApiResult } from './api';
-import { nullableText, parseList } from './parsing';
+import { nullableText, parseEvery, parseList, wholeNumber } from './parsing';
+
+type Schemas = components['schemas'];
+type ReactionType = Schemas['ReactionType'];
 
 /** Comments and replies per page: the server's default (it allows up to 50). */
 export const COMMENT_PAGE_SIZE = 20;
@@ -157,14 +160,14 @@ export function listSeenBy(api: ApiClient, postId: string, query: CursorQuery, s
     signal,
     parse: (data) => {
       const page = pageOf(parseSeenByEntry)(data);
-      return page === undefined || !isRecord(data) ? undefined : { ...page, total: Math.max(count(data.total), page.items.length) };
+      return page === undefined || !isRecord(data) ? undefined : { ...page, total: Math.max(wholeNumber(data.total) ?? 0, page.items.length) };
     },
   });
 }
 
 // Polls
 
-/** `PUT /posts/{id}/poll/votes`: replaces the person's votes. A closed poll answers 409. */
+/** `PUT /posts/{id}/poll/votes`: replaces the person's votes. A closed poll answers 409 `poll_closed`. */
 export function votePoll(api: ApiClient, postId: string, optionIds: readonly string[]): Promise<ApiResult<Poll>> {
   const body: VoteRequest = { optionIds: [...optionIds] };
   return api.request('PUT', path`/posts/${postId}/poll/votes`, { body, parse: parsePoll });
@@ -189,7 +192,75 @@ export function listVoters(api: ApiClient, postId: string, optionId: string, que
   });
 }
 
-// Parsing. Lists drop malformed entries, so one bad record doesn't hide the rest.
+// Parsing reactions and polls, as posts carry them
+
+const KNOWN_REACTIONS: readonly string[] = REACTION_TYPES;
+
+/** One of Beacon's seven reactions; anything else, such as a reaction from a newer server, is undefined. */
+export function parseReactionType(value: unknown): ReactionType | undefined {
+  return typeof value === 'string' && KNOWN_REACTIONS.includes(value) ? (value as ReactionType) : undefined;
+}
+
+/** No reactions: all seven counts zero. What a post from a server older than 0.0.4 has. */
+export function noReactions(): Schemas['ReactionSummary'] {
+  const counts = Object.fromEntries(REACTION_TYPES.map((type) => [type, 0])) as Record<ReactionType, number>;
+  return { counts, total: 0, viewerReaction: null };
+}
+
+/**
+ * Reactions on a post or comment: all seven counts and the total as whole numbers, and the person's
+ * own reaction or null. A reaction of theirs from a newer server reads as none, so the app only ever
+ * shows one of the seven as chosen.
+ */
+export function parseReactionSummary(data: unknown): Schemas['ReactionSummary'] | undefined {
+  if (!isRecord(data) || !isRecord(data.counts)) return undefined;
+  const { counts } = noReactions();
+  for (const type of REACTION_TYPES) {
+    const count = wholeNumber(data.counts[type]);
+    if (count === undefined) return undefined;
+    counts[type] = count;
+  }
+  const total = wholeNumber(data.total);
+  if (total === undefined || (data.viewerReaction !== null && typeof data.viewerReaction !== 'string')) return undefined;
+  return { counts, total, viewerReaction: parseReactionType(data.viewerReaction) ?? null };
+}
+
+export function parsePollOption(data: unknown): Schemas['PollOption'] | undefined {
+  if (!isRecord(data) || typeof data.id !== 'string' || typeof data.text !== 'string') return undefined;
+  const voteCount = wholeNumber(data.voteCount);
+  return voteCount === undefined ? undefined : { id: data.id, text: data.text, voteCount };
+}
+
+/** Only flags that are exactly `true` count. */
+export function parsePollViewer(data: unknown): Schemas['PollViewer'] {
+  const flags = isRecord(data) ? data : {};
+  return { canVote: flags.canVote === true, canClose: flags.canClose === true };
+}
+
+/** A poll: every option well-formed, the person's votes naming its options, and its times as text or null. */
+export function parsePoll(data: unknown): Schemas['Poll'] | undefined {
+  if (!isRecord(data)) return undefined;
+  const options = parseEvery(data.options, parsePollOption);
+  if (options === undefined) return undefined;
+  const optionIds = new Set(options.map((option) => option.id));
+  const viewerVotes = parseEvery(data.viewerVotes, (id) => (typeof id === 'string' && optionIds.has(id) ? id : undefined));
+  const closesAt = nullableText(data.closesAt);
+  const closedAt = nullableText(data.closedAt);
+  const voterCount = wholeNumber(data.voterCount);
+  if (viewerVotes === undefined || closesAt === undefined || closedAt === undefined || voterCount === undefined) return undefined;
+  return {
+    options,
+    // Anything but `true` reads as single choice, the narrower way to vote.
+    multipleChoice: data.multipleChoice === true,
+    closesAt,
+    closedAt,
+    voterCount,
+    viewerVotes,
+    viewer: parsePollViewer(data.viewer),
+  };
+}
+
+// Parsing comments and the people lists
 
 function pageOf<T>(parseItem: (item: unknown) => T | undefined) {
   return (data: unknown): Page<T> | undefined => {
@@ -200,31 +271,9 @@ function pageOf<T>(parseItem: (item: unknown) => T | undefined) {
   };
 }
 
-/** A whole number from zero: anything else (missing, negative, not a number) is 0. */
+/** A count from a list or comment: a whole number, or 0 when it's missing or malformed. */
 function count(value: unknown): number {
-  return typeof value === 'number' && Number.isFinite(value) && value > 0 ? Math.floor(value) : 0;
-}
-
-function parseReactionType(value: unknown): ReactionType | undefined {
-  return typeof value === 'string' && (REACTION_TYPES as readonly string[]).includes(value) ? (value as ReactionType) : undefined;
-}
-
-/** Every type at zero, nobody's reaction: for a comment just posted, or a summary that can't be read. */
-export function emptyReactionSummary(): ReactionSummary {
-  return { counts: { like: 0, love: 0, celebrate: 0, thanks: 0, insightful: 0, funny: 0, sad: 0 }, total: 0, viewerReaction: null };
-}
-
-/**
- * A reaction summary. `counts` has every type the app knows, at zero when the server leaves one out;
- * `total` may also count types from a newer server, but is never less than the known counts.
- */
-export function parseReactionSummary(data: unknown): ReactionSummary | undefined {
-  if (!isRecord(data) || !isRecord(data.counts)) return undefined;
-  const source = data.counts;
-  const counts = emptyReactionSummary().counts;
-  for (const type of REACTION_TYPES) counts[type] = count(source[type]);
-  const known = REACTION_TYPES.reduce((sum, type) => sum + counts[type], 0);
-  return { counts, total: Math.max(count(data.total), known), viewerReaction: parseReactionType(data.viewerReaction) ?? null };
+  return wholeNumber(value) ?? 0;
 }
 
 function parseReactor(data: unknown): Reactor | undefined {
@@ -241,12 +290,17 @@ function parseCommentViewer(data: unknown): CommentViewer {
   return { canEdit: flags.canEdit === true, canDelete: flags.canDelete === true, canReply: flags.canReply === true, canReact: flags.canReact === true };
 }
 
+/**
+ * A comment. As with posts, its reactions, if there, must be well-formed: showing a comment without
+ * them would misrepresent it.
+ */
 export function parseComment(data: unknown): Comment | undefined {
   if (!isRecord(data) || typeof data.id !== 'string' || typeof data.body !== 'string') return undefined;
   const author = parseUserSummary(data.author);
   const parentId = nullableText(data.parentId);
   const editedAt = nullableText(data.editedAt);
-  if (author === undefined || parentId === undefined || editedAt === undefined) return undefined;
+  const reactions = data.reactions === undefined ? noReactions() : parseReactionSummary(data.reactions);
+  if (author === undefined || parentId === undefined || editedAt === undefined || reactions === undefined) return undefined;
   return {
     id: data.id,
     postId: typeof data.postId === 'string' ? data.postId : '',
@@ -257,7 +311,7 @@ export function parseComment(data: unknown): Comment | undefined {
     editedAt,
     // Replies never have replies of their own.
     replyCount: parentId === null ? count(data.replyCount) : 0,
-    reactions: parseReactionSummary(data.reactions) ?? emptyReactionSummary(),
+    reactions,
     viewer: parseCommentViewer(data.viewer),
   };
 }
@@ -280,33 +334,4 @@ function parseVoter(data: unknown): Voter | undefined {
   if (!isRecord(data)) return undefined;
   const user = parseUserSummary(data.user);
   return user === undefined ? undefined : { user, votedAt: typeof data.votedAt === 'string' ? data.votedAt : '' };
-}
-
-function parsePollOption(data: unknown): PollOption | undefined {
-  if (!isRecord(data) || typeof data.id !== 'string' || typeof data.text !== 'string') return undefined;
-  return { id: data.id, text: data.text, voteCount: count(data.voteCount) };
-}
-
-/**
- * A poll. The person's votes only name options the poll has, and its flags offer nothing the server
- * didn't allow. Times that aren't text or null make the poll unreadable: whether it's open depends
- * on them.
- */
-export function parsePoll(data: unknown): Poll | undefined {
-  if (!isRecord(data)) return undefined;
-  const options = parseList(data.options, parsePollOption);
-  const closesAt = nullableText(data.closesAt);
-  const closedAt = nullableText(data.closedAt);
-  if (options === undefined || closesAt === undefined || closedAt === undefined) return undefined;
-  const optionIds = new Set(options.map((option) => option.id));
-  const viewer = isRecord(data.viewer) ? data.viewer : {};
-  return {
-    options,
-    multipleChoice: data.multipleChoice === true,
-    closesAt,
-    closedAt,
-    voterCount: count(data.voterCount),
-    viewerVotes: Array.isArray(data.viewerVotes) ? data.viewerVotes.filter((id: unknown): id is string => typeof id === 'string' && optionIds.has(id)) : [],
-    viewer: { canVote: viewer.canVote === true, canClose: viewer.canClose === true },
-  };
 }

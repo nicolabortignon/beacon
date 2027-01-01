@@ -7,7 +7,7 @@ mod common;
 
 use axum::http::StatusCode;
 use common::accounts::TestApp;
-use common::groups::{Person, answer, code, group_uri, ids, post_uri};
+use common::groups::{Person, answer, assert_placeholders, code, group_uri, ids, post_uri};
 use serde_json::{Value, json};
 use sqlx::PgPool;
 use uuid::Uuid;
@@ -456,4 +456,36 @@ async fn feeds_reject_unreadable_cursors_and_limits(db: PgPool) {
     }
     let biggest = page(&app, &owner, "/api/v1/feed?limit=50").await;
     assert_eq!(biggest["items"], json!([]));
+}
+
+#[sqlx::test(migrator = "beacon_server::db::MIGRATOR")]
+#[cfg_attr(not(db_tests), ignore = "needs Postgres: set DATABASE_URL")]
+async fn every_feed_post_carries_engagement_and_media_placeholders(db: PgPool) {
+    let app = TestApp::new(db);
+    let owner = app.organisation().await;
+    let ada = app.person("Ada", "member").await;
+    let company = app.company_group(&owner).await;
+    let group = app.group(&ada, "Engines", "open").await;
+    app.write(&owner, &company, "Welcome #hello").await;
+    let pinned = app.write(&ada, &group, "Pinned #hello").await;
+    app.write(&ada, &group, "Latest #hello").await;
+    let pin = app.send(ada.post(&post_uri(&pinned, "/pin"))).await;
+    assert_eq!(pin.status(), StatusCode::OK);
+
+    let home = page(&app, &ada, "/api/v1/feed").await;
+    let group_feed = page(&app, &ada, &group_uri(&group, "/posts")).await;
+    let hashtag = page(&app, &ada, "/api/v1/hashtags/hello/posts").await;
+
+    for (feed, posts, expected) in [
+        ("home", &home["items"], 3),
+        ("group pinned", &group_feed["pinned"], 1),
+        ("group", &group_feed["items"], 1),
+        ("hashtag", &hashtag["items"], 3),
+    ] {
+        let posts = posts.as_array().unwrap();
+        assert_eq!(posts.len(), expected, "{feed}");
+        for post in posts {
+            assert_placeholders(post);
+        }
+    }
 }
