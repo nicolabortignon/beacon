@@ -131,7 +131,8 @@ describe('usePostViewability', () => {
 
 describe('useReportOpened', () => {
   it('reports a post once its page has it', async () => {
-    const { rerender } = renderHook((props: { post: { id: string; authorId: string } | null }) => useReportOpened(props.post), { initialProps: { post: null } });
+    type Props = { post: { id: string; authorId: string } | null };
+    const { rerender } = renderHook((props: Props) => useReportOpened(props.post), { initialProps: { post: null } as Props });
     rerender({ post: { id: 'p-9', authorId: 'u-other' } });
     await act(() => viewReporter.flush());
     expect(sentIds()).toEqual([['p-9']]);
