@@ -1,5 +1,6 @@
 import { colors, controlSize, radioSelectionIndicator } from '@beacon/tokens';
 import { describe, expect, it } from 'vitest';
+import { contrastRatio } from './contrast';
 import { checkboxColors, radioAppearance, switchColors } from './selectionControlModel';
 
 const schemes = ['light', 'dark'] as const;
@@ -51,10 +52,32 @@ describe('radioAppearance', () => {
 });
 
 describe('switchColors', () => {
-  it('turns the track neutral when on, never the accent, grey when off, with a white thumb', () => {
+  it('turns the track neutral when on, never the accent, the neutral visual grey when off, with a white thumb', () => {
     for (const scheme of schemes) {
       const c = colors[scheme];
-      expect(switchColors(c, { disabled: false })).toEqual({ trackOn: c.neutralContent, trackOff: c.gray[300], thumb: c.staticWhite });
+      expect(switchColors(c, { disabled: false })).toEqual({ trackOn: c.neutralContent, trackOff: c.neutralVisual, thumb: c.staticWhite });
+    }
+  });
+
+  it('keeps the off track at least 3:1 against the page, raised layers and trays, in both schemes (WCAG 1.4.11)', () => {
+    for (const scheme of schemes) {
+      const c = colors[scheme];
+      const { trackOff } = switchColors(c, { disabled: false });
+      for (const [name, background] of Object.entries({ base: c.backgroundBase, layer1: c.backgroundLayer1, elevated: c.backgroundElevated })) {
+        expect(contrastRatio(trackOff, background), `${scheme} off track on ${name}`).toBeGreaterThanOrEqual(3);
+      }
+    }
+  });
+
+  it('keeps the on track at least 3:1 against the page too, and tells on from off by more than the thumb', () => {
+    for (const scheme of schemes) {
+      const c = colors[scheme];
+      const { trackOn, trackOff } = switchColors(c, { disabled: false });
+      for (const background of [c.backgroundBase, c.backgroundLayer1, c.backgroundElevated]) {
+        expect(contrastRatio(trackOn, background), `${scheme} on track`).toBeGreaterThanOrEqual(3);
+      }
+      expect(trackOn).not.toBe(trackOff);
+      expect(contrastRatio(trackOn, trackOff), scheme).toBeGreaterThanOrEqual(2);
     }
   });
 

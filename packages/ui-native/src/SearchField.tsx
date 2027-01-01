@@ -1,5 +1,6 @@
 import { useRef, useState, type ComponentRef } from 'react';
 import { Pressable, TextInput, View, type StyleProp, type TextInputProps, type ViewStyle } from 'react-native';
+import { focusRingStyle, useFocusRing } from './focusRing';
 import { Glyph } from './Glyph';
 import { useTheme } from './theme';
 
@@ -11,15 +12,30 @@ export interface SearchFieldProps extends Omit<TextInputProps, 'style' | 'value'
   style?: StyleProp<ViewStyle>;
 }
 
-/** Spectrum 2 style search field: a pill with a magnifier and, once there's text, a clear button. */
-export function SearchField({ label, value, onChangeText, onFocus, onBlur, style, ...props }: SearchFieldProps) {
+/**
+ * Spectrum 2 style search field: a pill with a magnifier and, once there's text, a clear button. The
+ * pill draws S2's focus ring when the field has keyboard focus.
+ */
+export function SearchField({ label, value, onChangeText, onFocus, onBlur, onPressIn, onPressOut, onKeyDown, onKeyUp, style, ...props }: SearchFieldProps) {
   const theme = useTheme();
   const { colors, spacing } = theme;
   const [focused, setFocused] = useState(false);
   const input = useRef<ComponentRef<typeof TextInput>>(null);
-  const clearSize = 32;
-  // Extends the clear button's hit area to the platform minimum without changing its look.
-  const slop = Math.max(0, (theme.minTouchTarget - clearSize) / 2);
+  const { focusVisible, focusProps } = useFocusRing({
+    textInput: true,
+    onFocus: (event) => {
+      setFocused(true);
+      onFocus?.(event);
+    },
+    onBlur: (event) => {
+      setFocused(false);
+      onBlur?.(event);
+    },
+    onPressIn,
+    onPressOut,
+    onKeyDown,
+    onKeyUp,
+  });
 
   return (
     <View
@@ -37,6 +53,7 @@ export function SearchField({ label, value, onChangeText, onFocus, onBlur, style
           borderCurve: 'continuous',
           backgroundColor: colors.backgroundBase,
         },
+        focusRingStyle(colors, focusVisible),
         style,
       ]}
     >
@@ -51,14 +68,7 @@ export function SearchField({ label, value, onChangeText, onFocus, onBlur, style
         keyboardAppearance={theme.colorScheme}
         value={value}
         onChangeText={onChangeText}
-        onFocus={(event) => {
-          setFocused(true);
-          onFocus?.(event);
-        }}
-        onBlur={(event) => {
-          setFocused(false);
-          onBlur?.(event);
-        }}
+        {...focusProps}
         returnKeyType="search"
         enterKeyHint="search"
         autoCorrect={false}
@@ -67,26 +77,46 @@ export function SearchField({ label, value, onChangeText, onFocus, onBlur, style
         {...props}
       />
       {value !== '' ? (
-        <Pressable
-          accessibilityRole="button"
-          accessibilityLabel="Clear search"
-          hitSlop={slop}
+        <ClearButton
           onPress={() => {
             onChangeText('');
             input.current?.focus();
           }}
-          style={({ pressed }) => ({
-            width: clearSize,
-            height: clearSize,
-            borderRadius: clearSize / 2,
-            alignItems: 'center',
-            justifyContent: 'center',
-            backgroundColor: pressed ? colors.gray[200] : 'transparent',
-          })}
-        >
-          <Glyph name="clear" color={colors.neutralSubduedContent} size={18} />
-        </Pressable>
+        />
       ) : null}
     </View>
+  );
+}
+
+const CLEAR_SIZE = 32;
+
+/** Its own component, so its focus ring starts afresh each time it appears. */
+function ClearButton({ onPress }: { onPress: () => void }) {
+  const theme = useTheme();
+  const { colors } = theme;
+  const { focusVisible, focusProps } = useFocusRing();
+  // Extends the clear button's hit area to the platform minimum without changing its look.
+  const slop = Math.max(0, (theme.minTouchTarget - CLEAR_SIZE) / 2);
+  return (
+    <Pressable
+      accessibilityRole="button"
+      accessibilityLabel="Clear search"
+      hitSlop={slop}
+      onPress={onPress}
+      {...focusProps}
+      style={({ pressed }) => [
+        {
+          width: CLEAR_SIZE,
+          height: CLEAR_SIZE,
+          borderRadius: CLEAR_SIZE / 2,
+          alignItems: 'center',
+          justifyContent: 'center',
+          backgroundColor: pressed ? colors.gray[200] : 'transparent',
+        },
+        focusRingStyle(colors, focusVisible),
+      ]}
+    >
+      <Glyph name="clear" color={colors.neutralSubduedContent} size={18} />
+    </Pressable>
   );
 }
