@@ -68,6 +68,10 @@ pub enum Denied {
     PinLimit,
     /// The poll is closed: `409 poll_closed`.
     PollClosed,
+    /// The announcement has ended: `409 announcement_ended`.
+    AnnouncementEnded,
+    /// [`MAX_LIVE_ANNOUNCEMENTS`] announcements are live already: `409 announcement_limit`.
+    AnnouncementLimit,
 }
 
 /// A rule's answer.
@@ -84,6 +88,8 @@ impl From<Denied> for ApiError {
             Denied::PrivacyWidening => Self::PrivacyWidening,
             Denied::PinLimit => Self::PinLimit,
             Denied::PollClosed => Self::PollClosed,
+            Denied::AnnouncementEnded => Self::AnnouncementEnded,
+            Denied::AnnouncementLimit => Self::AnnouncementLimit,
         }
     }
 }
@@ -488,6 +494,110 @@ pub fn view_counts(group: &GroupFacts, actor: &Actor, is_author: bool) -> bool {
     !is_author && read_posts(group, actor).is_ok()
 }
 
+// Notifications.
+
+/// Whether `recipient` is told about something done in a post of `group` (a mention, a comment,
+/// a reply, a poll closing): never about their own actions (`is_actor`), only while they're
+/// active, and only if they may read the group's posts. Someone who can't read the post when it
+/// happens is never told, even if they join the group later.
+pub fn notify(group: &GroupFacts, recipient: &Actor, is_actor: bool, active: bool) -> bool {
+    !is_actor && active && read_posts(group, recipient).is_ok()
+}
+
+/// Whether a notification is listed and counted for its recipient: while what it's about is
+/// still there (`content_visible`: the post undeleted, and for a comment, the comment and its
+/// thread undeleted) and they may read the group's posts. Otherwise it's hidden, never shown as
+/// removed, so nothing of it (who did what, where) reaches someone who can't read the group.
+pub fn show_notification(group: &GroupFacts, recipient: &Actor, content_visible: bool) -> bool {
+    content_visible && read_posts(group, recipient).is_ok()
+}
+
+// Company announcements.
+//
+// An announcement is a post in the company group that its author, an organisation owner or
+// admin, published as one. Everything about it follows the post: someone who can't read the post
+// gets `NotFound`, as for comments and reactions. The company group is open, so today that's
+// nobody, but the rules don't count on it.
+
+/// Most announcements that can be live at once, across the organisation.
+pub const MAX_LIVE_ANNOUNCEMENTS: i64 = 3;
+
+/// Whether `actor` may publish company announcements, end them and un-publish them: the
+/// organisation's owners and admins. The one place that names who publishes, so a comms admin
+/// role can join it later.
+pub fn can_publish_announcements(actor: OrgRole) -> bool {
+    matches!(actor, OrgRole::Owner | OrgRole::Admin)
+}
+
+/// Publishing a post as an announcement: its author, when they may publish announcements and
+/// the post is in the company group. Nobody puts someone else's words at the top of everyone's
+/// feed.
+pub fn publish_announcement(group: &GroupFacts, actor: &Actor, is_author: bool) -> Decision {
+    read_engagement(group, actor)?;
+    allow_if(
+        can_publish_announcements(actor.org_role),
+        "Only the organisation's owners and admins can publish announcements.",
+    )?;
+    allow_if(
+        group.is_company,
+        "Only posts in the company group can be announcements.",
+    )?;
+    allow_if(
+        is_author,
+        "Only its author can make a post an announcement.",
+    )
+}
+
+/// Publishing one more announcement when `live` are live already.
+pub fn announcement_limit(live: i64) -> Decision {
+    if live < MAX_LIVE_ANNOUNCEMENTS {
+        Ok(())
+    } else {
+        Err(Denied::AnnouncementLimit)
+    }
+}
+
+/// Ending and un-publishing an announcement: whoever may publish announcements, not only its
+/// author.
+pub fn manage_announcement(group: &GroupFacts, actor: &Actor) -> Decision {
+    read_engagement(group, actor)?;
+    allow_if(
+        can_publish_announcements(actor.org_role),
+        "Only the organisation's owners and admins can end or un-publish announcements.",
+    )
+}
+
+/// Seeing who has acknowledged an announcement and who hasn't: its author (even once they're no
+/// longer an owner or admin), and whoever may publish announcements.
+pub fn see_announcement_report(group: &GroupFacts, actor: &Actor, is_author: bool) -> Decision {
+    read_engagement(group, actor)?;
+    allow_if(
+        is_author || can_publish_announcements(actor.org_role),
+        "Only the announcement's author and the organisation's owners and admins can see who \
+         has acknowledged it.",
+    )
+}
+
+/// Acknowledging an announcement, or dismissing one that doesn't ask for acknowledgement:
+/// everyone who can read it but its author, while it's `live`.
+pub fn acknowledge_announcement(
+    group: &GroupFacts,
+    actor: &Actor,
+    is_author: bool,
+    live: bool,
+) -> Decision {
+    read_engagement(group, actor)?;
+    allow_if(
+        !is_author,
+        "You published this announcement, so it needs no acknowledgement from you.",
+    )?;
+    if live {
+        Ok(())
+    } else {
+        Err(Denied::AnnouncementEnded)
+    }
+}
+
 /// SQL for [`read_posts`], so lists and feeds filter exactly as single posts are checked:
 /// whether the caller may read posts in group `g`, where `vm` is the caller's membership row,
 /// left-joined (null when they aren't a member). A literal for `concat!`.
@@ -506,6 +616,37 @@ macro_rules! sql_can_see_group {
     };
 }
 pub(crate) use sql_can_see_group;
+
+/// SQL for [`notify`], so notifications are written exactly as the rule says: whether person `u`
+/// is told about what the person `$actor` (a parameter, such as `"$2"`) did in a post of group
+/// `g`, where `vm` is `u`'s membership row, left-joined. A literal for `concat!`.
+macro_rules! sql_notify {
+    ($actor:literal) => {
+        concat!(
+            "(u.id <> ",
+            $actor,
+            " and u.status = 'active' and ",
+            $crate::policy::sql_can_read_posts!(),
+            ")"
+        )
+    };
+}
+pub(crate) use sql_notify;
+
+/// SQL for [`show_notification`], so the list and the unread count hide exactly what the rule
+/// hides: whether a notification about post `p` in group `g` shows to its recipient, where `vm`
+/// is the recipient's membership row and `c` the comment it's about with `pc` that comment's
+/// top-level comment, each left-joined (null when there's none). A literal for `concat!`.
+macro_rules! sql_notification_visible {
+    () => {
+        concat!(
+            "(p.deleted_at is null and c.deleted_at is null and pc.deleted_at is null and ",
+            $crate::policy::sql_can_read_posts!(),
+            ")"
+        )
+    };
+}
+pub(crate) use sql_notification_visible;
 
 #[cfg(test)]
 mod tests {
@@ -596,7 +737,7 @@ mod group_tests {
     //! posting mode, group role and organisation role. Tables have one row per kind of group and
     //! one letter per group role (admin, moderator, member, not a member):
     //! `Y` allowed, `N` not found (404), `F` forbidden (403), `A` group archived (409),
-    //! `C` company group (409), `X` poll closed (409).
+    //! `C` company group (409), `X` poll closed (409), `E` announcement ended (409).
 
     use super::*;
 
@@ -635,6 +776,8 @@ mod group_tests {
             Err(Denied::PrivacyWidening) => 'W',
             Err(Denied::PinLimit) => 'P',
             Err(Denied::PollClosed) => 'X',
+            Err(Denied::AnnouncementEnded) => 'E',
+            Err(Denied::AnnouncementLimit) => 'M',
         }
     }
 
@@ -1565,10 +1708,199 @@ mod group_tests {
         );
     }
 
+    /// A boolean rule as a table letter: `Y` when it holds, `N` when it doesn't.
+    fn yes_or_no(holds: bool) -> Decision {
+        if holds { Ok(()) } else { Err(Denied::NotFound) }
+    }
+
+    const NOBODY: Table<'static> = [
+        ("open", "N N N N"),
+        ("open archived", "N N N N"),
+        ("closed", "N N N N"),
+        ("closed archived", "N N N N"),
+        ("secret", "N N N N"),
+        ("secret archived", "N N N N"),
+        ("company", "N N N N"),
+        ("company archived", "N N N N"),
+    ];
+
+    const POST_READERS: Table<'static> = [
+        ("open", "Y Y Y Y"),
+        ("open archived", "Y Y Y Y"),
+        ("closed", "Y Y Y N"),
+        ("closed archived", "Y Y Y N"),
+        ("secret", "Y Y Y N"),
+        ("secret archived", "Y Y Y N"),
+        ("company", "Y Y Y Y"),
+        ("company archived", "Y Y Y Y"),
+    ];
+
+    #[test]
+    fn people_are_notified_only_of_what_others_do_where_they_can_read_while_active() {
+        let rule = |is_actor, active| {
+            move |g: &GroupFacts, a: &Actor| yes_or_no(notify(g, a, is_actor, active))
+        };
+        check(rule(false, true), &ANY_POSTING, &EVERYONE, POST_READERS);
+        check(rule(true, true), &ANY_POSTING, &EVERYONE, NOBODY);
+        check(rule(false, false), &ANY_POSTING, &EVERYONE, NOBODY);
+        check(rule(true, false), &ANY_POSTING, &EVERYONE, NOBODY);
+    }
+
+    #[test]
+    fn notifications_show_while_their_content_is_there_and_readable() {
+        let rule = |content_visible| {
+            move |g: &GroupFacts, a: &Actor| yes_or_no(show_notification(g, a, content_visible))
+        };
+        check(rule(true), &ANY_POSTING, &EVERYONE, POST_READERS);
+        check(rule(false), &ANY_POSTING, &EVERYONE, NOBODY);
+    }
+
+    // Company announcements.
+
+    /// A table where every group answers `readers`, and everyone who can't read its posts `N`:
+    /// the shape of every announcement rule, whose answer doesn't depend on the group beyond
+    /// that (and, for publishing, on being the company group).
+    fn readers_answer(readers: &str) -> Table<'static> {
+        let all: &'static str = match readers {
+            "Y" => "Y Y Y Y",
+            "F" => "F F F F",
+            "E" => "E E E E",
+            _ => panic!("no table for {readers}"),
+        };
+        let members: &'static str = match readers {
+            "Y" => "Y Y Y N",
+            "F" => "F F F N",
+            "E" => "E E E N",
+            _ => unreachable!(),
+        };
+        [
+            ("open", all),
+            ("open archived", all),
+            ("closed", members),
+            ("closed archived", members),
+            ("secret", members),
+            ("secret archived", members),
+            ("company", all),
+            ("company archived", all),
+        ]
+    }
+
+    #[test]
+    fn owners_and_admins_publish_announcements() {
+        let allowed: Vec<OrgRole> = EVERYONE
+            .into_iter()
+            .filter(|role| can_publish_announcements(*role))
+            .collect();
+
+        assert_eq!(allowed, [OrgRole::Owner, OrgRole::Admin]);
+    }
+
+    #[test]
+    fn owners_and_admins_make_their_own_company_group_posts_announcements() {
+        let author = |g: &GroupFacts, a: &Actor| publish_announcement(g, a, true);
+        let not_author = |g: &GroupFacts, a: &Actor| publish_announcement(g, a, false);
+        check(
+            author,
+            &ANY_POSTING,
+            &ORG_ADMINS,
+            [
+                ("open", "F F F F"),
+                ("open archived", "F F F F"),
+                ("closed", "F F F N"),
+                ("closed archived", "F F F N"),
+                ("secret", "F F F N"),
+                ("secret archived", "F F F N"),
+                ("company", "Y Y Y Y"),
+                ("company archived", "Y Y Y Y"),
+            ],
+        );
+        check(not_author, &ANY_POSTING, &ORG_ADMINS, readers_answer("F"));
+        for rule in [author, not_author] {
+            check(rule, &ANY_POSTING, &[OrgRole::Member], readers_answer("F"));
+        }
+    }
+
+    #[test]
+    fn owners_and_admins_end_and_unpublish_announcements_they_can_read() {
+        check(
+            manage_announcement,
+            &ANY_POSTING,
+            &ORG_ADMINS,
+            readers_answer("Y"),
+        );
+        check(
+            manage_announcement,
+            &ANY_POSTING,
+            &[OrgRole::Member],
+            readers_answer("F"),
+        );
+    }
+
+    #[test]
+    fn the_author_owners_and_admins_see_an_announcements_report() {
+        let author = |g: &GroupFacts, a: &Actor| see_announcement_report(g, a, true);
+        let not_author = |g: &GroupFacts, a: &Actor| see_announcement_report(g, a, false);
+        // Even an author who is no longer an owner or admin.
+        check(author, &ANY_POSTING, &EVERYONE, readers_answer("Y"));
+        check(not_author, &ANY_POSTING, &ORG_ADMINS, readers_answer("Y"));
+        check(
+            not_author,
+            &ANY_POSTING,
+            &[OrgRole::Member],
+            readers_answer("F"),
+        );
+    }
+
+    #[test]
+    fn readers_but_the_author_acknowledge_live_announcements() {
+        let rule = |is_author: bool, live: bool| {
+            move |g: &GroupFacts, a: &Actor| acknowledge_announcement(g, a, is_author, live)
+        };
+        check(
+            rule(false, true),
+            &ANY_POSTING,
+            &EVERYONE,
+            readers_answer("Y"),
+        );
+        check(
+            rule(false, false),
+            &ANY_POSTING,
+            &EVERYONE,
+            readers_answer("E"),
+        );
+        for live in [true, false] {
+            check(
+                rule(true, live),
+                &ANY_POSTING,
+                &EVERYONE,
+                readers_answer("F"),
+            );
+        }
+    }
+
+    #[test]
+    fn at_most_three_announcements_are_live_at_once() {
+        let answers: Vec<char> = (0..=4)
+            .map(|live| letter(announcement_limit(live)))
+            .collect();
+
+        assert_eq!(answers, ['Y', 'Y', 'Y', 'M', 'M']);
+    }
+
     #[test]
     fn denials_answer_with_their_problem() {
         use axum::http::StatusCode;
         let answers = [
+            (
+                Denied::AnnouncementEnded,
+                StatusCode::CONFLICT,
+                "announcement_ended",
+            ),
+            (
+                Denied::AnnouncementLimit,
+                StatusCode::CONFLICT,
+                "announcement_limit",
+            ),
             (Denied::NotFound, StatusCode::NOT_FOUND, "not_found"),
             (Denied::Forbidden("no"), StatusCode::FORBIDDEN, "forbidden"),
             (Denied::Archived, StatusCode::CONFLICT, "group_archived"),
@@ -1682,6 +2014,209 @@ mod group_tests {
                 }
                 tx.rollback().await.unwrap();
             }
+        }
+    }
+
+    /// One person for each organisation role, group role and status (active or not).
+    async fn everyone_in_every_role(db: &sqlx::PgPool) -> Vec<(uuid::Uuid, Actor, bool)> {
+        let mut people = Vec::new();
+        for (n, org_role) in EVERYONE.into_iter().enumerate() {
+            for (m, group_role) in GROUP_ROLES.into_iter().enumerate() {
+                for active in [true, false] {
+                    let id: uuid::Uuid = sqlx::query_scalar(
+                        "insert into users (email, display_name, org_role, status, deactivated_at) \
+                         values ($1, $2, $3, $4, case when $5 then null else now() end) \
+                         returning id",
+                    )
+                    .bind(format!("person-{n}-{m}-{active}@example.test"))
+                    .bind(format!("Person {n} {m}"))
+                    .bind(org_role.as_str())
+                    .bind(if active { "active" } else { "deactivated" })
+                    .bind(active)
+                    .fetch_one(db)
+                    .await
+                    .unwrap();
+                    let actor = Actor {
+                        org_role,
+                        group_role,
+                    };
+                    people.push((id, actor, active));
+                }
+            }
+        }
+        people
+    }
+
+    /// A group of `kind` with `people` in their roles, in `tx`.
+    async fn stored_group(
+        tx: &mut sqlx::PgConnection,
+        kind: &str,
+        facts: &GroupFacts,
+        people: &[(uuid::Uuid, Actor, bool)],
+    ) -> uuid::Uuid {
+        let group: uuid::Uuid = sqlx::query_scalar(
+            "insert into groups (name, privacy, posting, is_company, created_by, archived_at) \
+             values ($1, $2, $3, $4, $5, case when $6 then now() end) returning id",
+        )
+        .bind(kind)
+        .bind(facts.privacy.as_str())
+        .bind(facts.posting.as_str())
+        .bind(facts.is_company)
+        .bind(people[0].0)
+        .bind(facts.archived)
+        .fetch_one(&mut *tx)
+        .await
+        .unwrap();
+        for (person, actor, _) in people {
+            if let Some(role) = actor.group_role {
+                sqlx::query(
+                    "insert into group_members (group_id, user_id, role) values ($1, $2, $3)",
+                )
+                .bind(group)
+                .bind(person)
+                .bind(role.as_str())
+                .execute(&mut *tx)
+                .await
+                .unwrap();
+            }
+        }
+        group
+    }
+
+    /// `sql_notify!`, which decides who notifications are written for, agrees with [`notify`] for
+    /// every kind of group that can be stored, group role, organisation role and status, for
+    /// the actor and for everyone else.
+    #[sqlx::test(migrator = "crate::db::MIGRATOR")]
+    #[cfg_attr(not(db_tests), ignore = "needs Postgres: set DATABASE_URL")]
+    async fn the_sql_for_notifying_agrees_with_the_rule(db: sqlx::PgPool) {
+        let people = everyone_in_every_role(&db).await;
+        for kind in KINDS.into_iter().filter(|kind| *kind != "company archived") {
+            let facts = group(kind, GroupPosting::Members);
+            let mut tx = db.begin().await.unwrap();
+            let group = stored_group(&mut tx, kind, &facts, &people).await;
+            for (person, actor, active) in &people {
+                for is_actor in [true, false] {
+                    let acting = if is_actor { *person } else { people[0].0 };
+                    let told: bool = sqlx::query_scalar(concat!(
+                        "select ",
+                        sql_notify!("$3"),
+                        " from users u cross join groups g left join group_members vm \
+                         on vm.group_id = g.id and vm.user_id = u.id \
+                         where g.id = $1 and u.id = $2"
+                    ))
+                    .bind(group)
+                    .bind(person)
+                    .bind(acting)
+                    .fetch_one(&mut *tx)
+                    .await
+                    .unwrap();
+                    // The first person is the actor whenever someone else is asked about.
+                    let is_actor = is_actor || *person == people[0].0;
+                    assert_eq!(
+                        told,
+                        notify(&facts, actor, is_actor, *active),
+                        "{kind} group, {actor:?}, active {active}, actor {is_actor}"
+                    );
+                }
+            }
+            tx.rollback().await.unwrap();
+        }
+    }
+
+    /// `sql_notification_visible!`, which the notification list and unread counts filter by,
+    /// agrees with [`show_notification`] for every kind of group that can be stored, group role
+    /// and organisation role, and for posts, comments and replies deleted or not.
+    #[sqlx::test(migrator = "crate::db::MIGRATOR")]
+    #[cfg_attr(not(db_tests), ignore = "needs Postgres: set DATABASE_URL")]
+    async fn the_sql_for_showing_notifications_agrees_with_the_rule(db: sqlx::PgPool) {
+        let people = everyone_in_every_role(&db).await;
+        let author = people[0].0;
+        for kind in KINDS.into_iter().filter(|kind| *kind != "company archived") {
+            let facts = group(kind, GroupPosting::Members);
+            let mut tx = db.begin().await.unwrap();
+            let group = stored_group(&mut tx, kind, &facts, &people).await;
+            // What a notification can be about, and whether it's still there: (post deleted,
+            // comment deleted, the reply's top-level comment deleted); `None` for no comment
+            // or no parent.
+            let contents: [(bool, Option<bool>, Option<bool>); 7] = [
+                (false, None, None),
+                (true, None, None),
+                (false, Some(false), None),
+                (false, Some(true), None),
+                (false, Some(false), Some(false)),
+                (false, Some(false), Some(true)),
+                (true, Some(false), Some(false)),
+            ];
+            for (post_deleted, comment, parent) in contents {
+                let post: uuid::Uuid = sqlx::query_scalar(
+                    "insert into posts (group_id, author_id, body, deleted_at) \
+                     values ($1, $2, 'Post', case when $3 then now() end) returning id",
+                )
+                .bind(group)
+                .bind(author)
+                .bind(post_deleted)
+                .fetch_one(&mut *tx)
+                .await
+                .unwrap();
+                let parent_id: Option<uuid::Uuid> = match parent {
+                    None => None,
+                    Some(deleted) => Some(
+                        sqlx::query_scalar(
+                            "insert into comments (post_id, author_id, body, deleted_at) \
+                             values ($1, $2, 'Top', case when $3 then now() end) returning id",
+                        )
+                        .bind(post)
+                        .bind(author)
+                        .bind(deleted)
+                        .fetch_one(&mut *tx)
+                        .await
+                        .unwrap(),
+                    ),
+                };
+                let comment_id: Option<uuid::Uuid> = match comment {
+                    None => None,
+                    Some(deleted) => Some(
+                        sqlx::query_scalar(
+                            "insert into comments (post_id, parent_id, author_id, body, deleted_at) \
+                             values ($1, $2, $3, 'Comment', case when $4 then now() end) \
+                             returning id",
+                        )
+                        .bind(post)
+                        .bind(parent_id)
+                        .bind(author)
+                        .bind(deleted)
+                        .fetch_one(&mut *tx)
+                        .await
+                        .unwrap(),
+                    ),
+                };
+                let content_visible =
+                    !post_deleted && comment != Some(true) && parent != Some(true);
+                for (person, actor, _) in &people {
+                    let shown: bool = sqlx::query_scalar(concat!(
+                        "select ",
+                        sql_notification_visible!(),
+                        " from posts p join groups g on g.id = p.group_id \
+                         left join group_members vm on vm.group_id = g.id and vm.user_id = $2 \
+                         left join comments c on c.id = $3 \
+                         left join comments pc on pc.id = c.parent_id \
+                         where p.id = $1"
+                    ))
+                    .bind(post)
+                    .bind(person)
+                    .bind(comment_id)
+                    .fetch_one(&mut *tx)
+                    .await
+                    .unwrap();
+                    assert_eq!(
+                        shown,
+                        show_notification(&facts, actor, content_visible),
+                        "{kind} group, {actor:?}, post deleted {post_deleted}, comment \
+                         {comment:?}, parent {parent:?}"
+                    );
+                }
+            }
+            tx.rollback().await.unwrap();
         }
     }
 }

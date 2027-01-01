@@ -89,13 +89,27 @@ export const secretGroupUpdated: AuditEntry = {
   details: {fields: ['description']}
 };
 
+/** The owner published an announcement. */
+export const announcementPublished: AuditEntry = {
+  id: entryId(7),
+  createdAt: '2026-12-29T08:00:00Z',
+  actor: summaryOf(owner),
+  action: 'announcement.published',
+  targetType: 'announcement',
+  targetId: entryId(903),
+  targetLabel: 'Office move',
+  ip: '203.0.113.10',
+  details: {postId: PINNED_POST_ID, requiresAcknowledgement: true}
+};
+
 export const someEntries: AuditEntry[] = [
   memberAdded,
   postRemoved,
   postPinned,
   inviteCreated,
   systemEntry,
-  secretGroupUpdated
+  secretGroupUpdated,
+  announcementPublished
 ];
 
 /** `count` profile updates, newest first, numbered from `first`. */

@@ -310,11 +310,11 @@ Details are finalised with `docs/research/deployment-release.md`.
 | 7 | **Aldebaran** | Realtime event stream: a WebSocket with resume, synced across a person's devices | server, dark | — | F27 | |
 | 8 | **Alioth** | Live updates on web: a new-posts notice; comments, reactions and seen-by counts update live | web | — | F27 | |
 | 9 | **Alkaid** | Live updates on mobile | mobile | — | F27 | |
-| 10 | **Alnilam** | Notifications: mentions, comments on your posts, replies, closed polls; unread counts; mark as read | server, dark | — | F21 | |
+| 10 | **Alnilam** | Notifications: mentions, comments on your posts, replies, closed polls; unread counts; mark as read | server, dark | — | F21 | 0.0.14 |
 | 11 | **Alphard** | Notifications on web: the header bell, the notification list, unread badges | web | `NotificationsLink`, `NotificationList`, unread badges | F21 | |
 | 12 | **Alphecca** | Notifications on mobile | mobile | `NotificationBadge`, `NotificationListItem` | F21 | |
 | 13 | **Alpheratz** | Save posts; follow, unfollow and mute a post | server, web, mobile | — | F20 | |
-| 14 | **Altair** | Company announcements: comms admins mark a post; it's pinned atop every feed until acknowledged; acknowledgements are tracked | server, dark | — | F18 | |
+| 14 | **Altair** | Company announcements: comms admins mark a post; it's pinned atop every feed until acknowledged; acknowledgements are tracked | server, dark | — | F18 | 0.0.13 |
 | 15 | **Ankaa** | Announcements on web, with the acknowledgement report | web | `AnnouncementBanner`, `AnnouncementStrip` | F18 | |
 | 16 | **Antares** | Announcements on mobile | mobile | native `AnnouncementBanner` | F18 | |
 | 17 | **Arcturus** | Chat: 1:1 and group conversations, messages in Beacon Markdown, over the event stream | server, dark | — | F23 | |

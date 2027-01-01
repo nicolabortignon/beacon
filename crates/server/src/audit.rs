@@ -52,12 +52,18 @@ pub enum Action {
     SampleDataAdded,
     /// An owner removed sample data (with what was removed).
     SampleDataRemoved,
+    /// An organisation owner or admin published one of their posts as an announcement.
+    AnnouncementPublished,
+    /// An announcement was ended, unpinning it for everyone (with its report as it ended).
+    AnnouncementEnded,
+    /// An announcement was un-published, taken back (with its report at that moment).
+    AnnouncementUnpublished,
 }
 
 impl Action {
     /// Every action, in the order above. [`record`] checks, in debug builds, that an action it
     /// writes is listed here, so the audit log's filters and clients know all of them.
-    pub const ALL: [Self; 23] = [
+    pub const ALL: [Self; 26] = [
         Self::SetupCompleted,
         Self::InviteCreated,
         Self::InviteRevoked,
@@ -81,6 +87,9 @@ impl Action {
         Self::PollClosed,
         Self::SampleDataAdded,
         Self::SampleDataRemoved,
+        Self::AnnouncementPublished,
+        Self::AnnouncementEnded,
+        Self::AnnouncementUnpublished,
     ];
 
     /// The action named `name` (`group.member_added`), if there is one.
@@ -107,6 +116,9 @@ impl Action {
             | Self::GroupRequestDeclined => "group",
             Self::PostRemoved | Self::PostPinned | Self::PostUnpinned | Self::PollClosed => "post",
             Self::CommentRemoved => "comment",
+            Self::AnnouncementPublished
+            | Self::AnnouncementEnded
+            | Self::AnnouncementUnpublished => "announcement",
         }
     }
 
@@ -135,6 +147,9 @@ impl Action {
             Self::PollClosed => "poll.closed",
             Self::SampleDataAdded => "sample_data.added",
             Self::SampleDataRemoved => "sample_data.removed",
+            Self::AnnouncementPublished => "announcement.published",
+            Self::AnnouncementEnded => "announcement.ended",
+            Self::AnnouncementUnpublished => "announcement.unpublished",
         }
     }
 }
@@ -197,8 +212,8 @@ impl ToSchema for TargetType {
 pub struct Entry {
     pub actor: Option<Uuid>,
     pub action: Action,
-    /// The kind of thing acted on: `instance`, `invite`, `session`, `user`, `group`, `post` or
-    /// `comment`. Sample data is about the `instance`. Always the action's
+    /// The kind of thing acted on: `instance`, `invite`, `session`, `user`, `group`, `post`,
+    /// `comment` or `announcement`. Sample data is about the `instance`. Always the action's
     /// [`Action::target_type`].
     pub target_type: &'static str,
     pub target_id: Option<Uuid>,
@@ -268,7 +283,14 @@ mod tests {
         assert_eq!(
             target_types(),
             [
-                "instance", "invite", "session", "user", "group", "post", "comment"
+                "instance",
+                "invite",
+                "session",
+                "user",
+                "group",
+                "post",
+                "comment",
+                "announcement"
             ]
         );
     }

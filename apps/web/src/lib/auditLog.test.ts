@@ -26,7 +26,7 @@ describe('action labels', () => {
   });
 
   it('show an action this app doesn’t know yet as it is', () => {
-    expect(actionLabel('announcement.published')).toBe('announcement.published');
+    expect(actionLabel('chat.message_removed')).toBe('chat.message_removed');
     expect(actionLabel('toString')).toBe('toString');
   });
 

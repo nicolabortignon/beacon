@@ -301,8 +301,8 @@ pub struct AuditEntry {
     #[schema(required = true)]
     pub target_id: Option<Uuid>,
     /// A name for what it was about, where there's one: a group's (unless it's a secret group
-    /// the caller isn't in), a person's, or an invite's email address. `null` for everything
-    /// else, and once the target is gone.
+    /// the caller isn't in), a person's, an invite's email address or an announcement's title.
+    /// `null` for everything else, and once the target is gone.
     #[schema(required = true, example = "Engineering")]
     pub target_label: Option<String>,
     /// Where the request came from, when known.
@@ -379,6 +379,7 @@ const SELECT_ENTRIES: &str = concat!(
     " then g.name end \
                 when 'user' then tu.display_name \
                 when 'invite' then ti.email::text \
+                when 'announcement' then an.title \
             end as target_label, \
             coalesce(not ",
     sql_can_see_group!(),
@@ -391,6 +392,7 @@ const SELECT_ENTRIES: &str = concat!(
 
 const SELECT_LABELS: &str = " left join users tu on a.target_type = 'user' and tu.id = a.target_id \
      left join invites ti on a.target_type = 'invite' and ti.id = a.target_id \
+     left join announcements an on a.target_type = 'announcement' and an.id = a.target_id \
      where true";
 
 /// Audit log

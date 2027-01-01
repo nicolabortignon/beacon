@@ -35,8 +35,12 @@ use crate::http::{API_PREFIX, documented_api_routes};
         (name = "views", description = "Who has seen posts."),
         (name = "polls", description = "Voting in polls, closing them, and who voted."),
         (name = "media", description = "Uploads, the images and files attached to posts, and link previews."),
+        (name = "notifications", description = "The caller's notifications, and their unread counts."),
+        (name = "announcements", description = "Company announcements, pinned until acknowledged, and who has acknowledged them."),
         (name = "admin", description = "Running the organisation: sample data, for owners, and the audit log, for owners and admins."),
     ),
+    // Schemas only query parameters refer to, which utoipa doesn't collect by itself.
+    components(schemas(crate::announcements::AcknowledgementStatus)),
     modifiers(&SecuritySchemes),
 )]
 struct ApiDoc;

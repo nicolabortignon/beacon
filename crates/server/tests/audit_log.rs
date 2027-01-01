@@ -613,3 +613,29 @@ async fn secret_groups_keep_their_names_from_admins_outside_them(db: PgPool) {
         json!({"privacy": "secret", "posting": "members"})
     );
 }
+
+#[sqlx::test(migrator = "beacon_server::db::MIGRATOR")]
+#[cfg_attr(not(db_tests), ignore = "needs Postgres: set DATABASE_URL")]
+async fn announcements_are_labelled_by_their_title(db: PgPool) {
+    let app = TestApp::new(db);
+    let owner = app.organisation().await;
+    let company = app.company_group(&owner).await;
+    let post = app.write(&owner, &company, "We move on Monday.").await;
+    let (status, announcement) = answer(
+        app.send(
+            owner
+                .post("/api/v1/announcements")
+                .json(json!({"postId": post["id"], "title": "Office move"})),
+        )
+        .await,
+    )
+    .await;
+    assert_eq!(status, StatusCode::CREATED, "{announcement}");
+
+    let page = read(&app, &owner, "?action=announcement.").await;
+
+    assert_eq!(actions(&page), ["announcement.published"]);
+    assert_eq!(page["items"][0]["targetType"], "announcement");
+    assert_eq!(page["items"][0]["targetId"], announcement["id"]);
+    assert_eq!(page["items"][0]["targetLabel"], "Office move");
+}

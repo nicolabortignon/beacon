@@ -33,7 +33,10 @@ export type AuditAction =
   | 'comment.removed'
   | 'poll.closed'
   | 'sample_data.added'
-  | 'sample_data.removed';
+  | 'sample_data.removed'
+  | 'announcement.published'
+  | 'announcement.ended'
+  | 'announcement.unpublished';
 
 /** Every action, in the server's order (auditLog.contract.ts checks none is missing). */
 export const AUDIT_ACTIONS = [
@@ -59,7 +62,10 @@ export const AUDIT_ACTIONS = [
   'comment.removed',
   'poll.closed',
   'sample_data.added',
-  'sample_data.removed'
+  'sample_data.removed',
+  'announcement.published',
+  'announcement.ended',
+  'announcement.unpublished'
 ] as const satisfies readonly AuditAction[];
 
 /** The kind of thing an entry is about. `instance` is the organisation itself. */
@@ -70,7 +76,8 @@ export type AuditTargetType =
   | 'user'
   | 'group'
   | 'post'
-  | 'comment';
+  | 'comment'
+  | 'announcement';
 
 /** Facts about a change, as recorded, which differ by action. Shown as text, never as HTML. */
 export interface AuditDetails {
@@ -88,8 +95,9 @@ export interface AuditEntry {
   /** `null` for the organisation itself. */
   targetId: string | null;
   /**
-   * A group's name (unless it's a secret group the reader isn't in), a person's name or an
-   * invite's email address; `null` for everything else, and once the target is gone.
+   * A group's name (unless it's a secret group the reader isn't in), a person's name, an invite's
+   * email address or an announcement's title; `null` for everything else, and once the target is
+   * gone.
    */
   targetLabel: string | null;
   ip: string | null;

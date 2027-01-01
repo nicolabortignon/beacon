@@ -118,6 +118,7 @@ describe('admin: audit log', () => {
     const secret = await rowOf(grid, secretGroupUpdated);
     expect(within(secret).getByText('A group')).toBeDefined();
     expect(within(grid).getByText('Invite for sam@northwind.example')).toBeDefined();
+    expect(within(grid).getByText('Announcement: Office move')).toBeDefined();
   });
 
   it('opens an entry, with its details as text', async () => {

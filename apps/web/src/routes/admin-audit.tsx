@@ -431,6 +431,8 @@ function Target({entry}: {entry: AuditEntry}): ReactNode {
       );
     case 'invite':
       return targetLabel ? `Invite for ${targetLabel}` : 'An invite';
+    case 'announcement':
+      return targetLabel ? `Announcement: ${targetLabel}` : 'An announcement';
     case 'comment':
       return 'A comment';
     case 'session':

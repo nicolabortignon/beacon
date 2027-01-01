@@ -30,7 +30,10 @@ export const ACTION_LABELS: Record<AuditAction, string> = {
   'comment.removed': 'Removed a comment',
   'poll.closed': 'Closed a poll',
   'sample_data.added': 'Added sample data',
-  'sample_data.removed': 'Removed sample data'
+  'sample_data.removed': 'Removed sample data',
+  'announcement.published': 'Published an announcement',
+  'announcement.ended': 'Ended an announcement',
+  'announcement.unpublished': 'Unpublished an announcement'
 };
 
 /**
@@ -49,6 +52,7 @@ export const ACTION_KINDS = [
   {id: 'group.', label: 'Groups'},
   {id: 'post.,poll.', label: 'Posts and polls'},
   {id: 'comment.', label: 'Comments'},
+  {id: 'announcement.', label: 'Announcements'},
   {id: 'invite.', label: 'Invites'},
   {id: 'user.,session.', label: 'Profiles and devices'},
   {id: 'setup.,sample_data.', label: 'The organisation'}
