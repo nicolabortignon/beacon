@@ -25,6 +25,7 @@ import {ReactionControls} from '../ReactionControls';
 import {ReactionSummaryButton} from '../ReactionSummary';
 import {metadataText} from '../styles';
 import {writeOverFetches} from '../cacheWrites';
+import {localChangeKeys, trackLocalChange} from '../localChanges';
 import {
   commentFilters,
   commentMutationKeys,
@@ -259,7 +260,14 @@ export function CommentItem({comment, onReply, now}: CommentItemProps) {
             variant="destructive"
             primaryActionLabel="Delete"
             cancelLabel="Cancel"
-            onPrimaryAction={() => remove.mutate()}>
+            onPrimaryAction={() =>
+              // The post's comments count as changing here until it's done (localChanges.ts).
+              trackLocalChange(
+                queryClient,
+                localChangeKeys.comments(comment.postId),
+                remove.mutateAsync()
+              )
+            }>
             {!isReply && comment.replyCount > 0
               ? 'Its replies will be deleted too. You can’t undo this.'
               : 'You can’t undo this.'}

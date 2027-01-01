@@ -5,6 +5,7 @@ import {engagementApi, type ReactionTarget} from '../../lib/engagementApi';
 import {errorMessage} from '../../lib/errors';
 import {toast} from '../../lib/toast';
 import {announce} from '../../ui/announce';
+import {localChangeKeys, trackLocalChange} from './localChanges';
 import {REACTION_LABELS, withViewerReaction} from './reactions';
 import {sendAsMutation} from '../../lib/sendAsMutation';
 
@@ -30,14 +31,6 @@ function chainsOf(queryClient: QueryClient): Map<string, Chain> {
     chains.set(queryClient, map);
   }
   return map;
-}
-
-/**
- * Whether a change the reader made to this reaction is still on its way. Its answer brings the
- * counts as the server has them then, so realtime counts meanwhile can wait for it.
- */
-export function isReactionPending(queryClient: QueryClient, {kind, id}: ReactionTarget): boolean {
-  return chains.get(queryClient)?.has(`${kind}:${id}`) ?? false;
 }
 
 function refusal(error: unknown): string {
@@ -105,6 +98,8 @@ export function useReaction(
           toast('negative', `Your reaction wasn’t saved. ${refusal(error)}`);
         }
       );
+      // Its reactions count as changing here until the answer is shown (localChanges.ts).
+      trackLocalChange(queryClient, localChangeKeys.reaction({kind, id}), entry.tail);
     },
     [queryClient, kind, id]
   );
