@@ -57,6 +57,24 @@ function CommentTime({iso, now}: {iso: string; now: number}) {
   );
 }
 
+/**
+ * Where focus goes once a comment has gone: the next comment, or the one before, or the comment
+ * its thread belongs to, or else the comments themselves.
+ */
+function focusAfterRemoving(element: HTMLElement | null): HTMLElement | null {
+  const item = element?.closest('li');
+  const candidates = [
+    item?.nextElementSibling,
+    item?.previousElementSibling,
+    item?.parentElement?.closest('li')
+  ];
+  for (const candidate of candidates) {
+    const target = candidate?.querySelector<HTMLElement>('a[href], button:not([disabled])');
+    if (target) return target;
+  }
+  return element?.closest<HTMLElement>('section') ?? null;
+}
+
 function editRefusal(error: unknown): string {
   const problem = problemOf(error);
   if (problem?.code === 'rate_limited') {
@@ -91,6 +109,7 @@ export function CommentItem({comment, onReply, now}: CommentItemProps) {
   const [confirmingDelete, setConfirmingDelete] = useState(false);
   const [editError, setEditError] = useState<string | null>(null);
   const menuButton = useRef<{focus(): void} | null>(null);
+  const rootRef = useRef<HTMLDivElement>(null);
   const isReply = comment.parentId !== null;
   const noun = isReply ? 'reply' : 'comment';
 
@@ -120,9 +139,11 @@ export function CommentItem({comment, onReply, now}: CommentItemProps) {
   const remove = useMutation({
     mutationFn: () => engagementApi.deleteComment(comment.id),
     onSuccess: () => {
+      const next = focusAfterRemoving(rootRef.current);
       removeComment(queryClient, comment);
       commentRemoved(queryClient, comment);
       toast('positive', isReply ? 'Reply deleted.' : 'Comment deleted.');
+      requestAnimationFrame(() => next?.focus());
     },
     onError: error =>
       toast(
@@ -135,7 +156,7 @@ export function CommentItem({comment, onReply, now}: CommentItemProps) {
 
   const hasMenu = !pending && !isEditing && (viewer.canEdit || viewer.canDelete);
   return (
-    <div className={row}>
+    <div ref={rootRef} className={row}>
       <Initials name={author.displayName} />
       <div className={main}>
         <div className={bubble({isPending: pending})}>
@@ -149,7 +170,6 @@ export function CommentItem({comment, onReply, now}: CommentItemProps) {
               <ActionMenu
                 ref={menuButton as never}
                 isQuiet
-                size="S"
                 aria-label={`Actions for the ${noun} by ${author.displayName}`}
                 onAction={key => {
                   if (key === 'edit') setEditing(true);
@@ -207,7 +227,6 @@ export function CommentItem({comment, onReply, now}: CommentItemProps) {
           )}
           {!pending && viewer.canReact && (
             <ReactionControls
-              size="S"
               target={{kind: 'comment', id: comment.id}}
               summary={comment.reactions}
               write={writeReactions}
@@ -217,7 +236,6 @@ export function CommentItem({comment, onReply, now}: CommentItemProps) {
           {!pending && viewer.canReply && onReply && (
             <ActionButton
               isQuiet
-              size="S"
               aria-label={`Reply to ${author.displayName}`}
               onPress={() => onReply(comment)}>
               <Text>Reply</Text>

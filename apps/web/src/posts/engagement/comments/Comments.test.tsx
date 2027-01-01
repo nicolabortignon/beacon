@@ -6,6 +6,7 @@ import {
   serializeMention
 } from '@beacon/core';
 import {fireEvent, screen, waitFor, within} from '@testing-library/react';
+import {useState} from 'react';
 import {describe, expect, it, vi} from 'vitest';
 import {postKeys} from '../../../lib/posts';
 import {EDITOR_LOADS} from '../../../test/editorLoads';
@@ -43,8 +44,26 @@ function created({body}: MockRequest): Response {
   );
 }
 
-function renderComments(routes: MockRoutes = {}, shown: Post = post) {
-  const rendered = renderComponent(<Comments post={shown} />, {
+/** The comments with a button that closes them (and opens them again), as a card's does. */
+function Closable({post: shown}: {post: Post}) {
+  const [open, setOpen] = useState(true);
+  return (
+    <>
+      <button type="button" onClick={() => setOpen(previous => !previous)}>
+        {open ? 'Hide comments' : 'Show comments'}
+      </button>
+      {open && <Comments post={shown} />}
+    </>
+  );
+}
+
+function renderComments(
+  routes: MockRoutes = {},
+  shown: Post = post,
+  {closable = false}: {closable?: boolean} = {}
+) {
+  const ui = closable ? <Closable post={shown} /> : <Comments post={shown} />;
+  const rendered = renderComponent(ui, {
     routes: {
       [LIST]: () => json(commentsPageFixture([commentFixture(1), commentFixture(2)])),
       [CREATE]: created,
@@ -96,6 +115,11 @@ describe('Comments', () => {
     );
     expect(screen.queryByRole('button', {name: 'View earlier comments'})).toBeNull();
     expect(api.calls(LIST)[1]?.url.searchParams.get('before')).toBe('older');
+    // The button has gone, so focus goes to the earliest comment.
+    const earliest = within(list).getAllByRole('listitem')[0]!;
+    await waitFor(() =>
+      expect(document.activeElement).toBe(within(earliest).getAllByRole('link')[0])
+    );
   });
 
   it('shows who wrote each comment, when in Geist Mono, and its text as Beacon Markdown', async () => {
@@ -173,6 +197,78 @@ describe('Comments', () => {
     expect(bodies(await commentList())).toEqual(['Comment number 1', 'Comment number 2']);
     expect(box.textContent).toBe('Congratulations!');
     expect(commentCount()).toBe(2);
+    expect(descriptionOf(box)).toContain('Your comment wasn’t posted.');
+  });
+
+  it('keeps a comment refused after its composer closed, and gives it back when it opens', async () => {
+    let answer: (response: Response) => void = () => {};
+    let fail = true;
+    const {api, user, composer} = renderComments(
+      {
+        [CREATE]: request =>
+          fail
+            ? new Promise<Response>(resolve => {
+                answer = resolve;
+              })
+            : created(request)
+      },
+      post,
+      {closable: true}
+    );
+
+    await user.click(await composer());
+    await user.keyboard('Congratulations!{Enter}');
+    await waitFor(() => expect(api.calls(CREATE)).toHaveLength(1));
+    await user.click(screen.getByRole('button', {name: 'Hide comments'}));
+    answer(new Response(null, {status: 503}));
+
+    expect(
+      await screen.findByText(
+        /^Your comment wasn’t posted\. .+ Its text will be back when you next open the post’s comments\.$/
+      )
+    ).toBeDefined();
+    fail = false;
+    await user.click(screen.getByRole('button', {name: 'Show comments'}));
+    const box = await composer();
+    await waitFor(() => expect(box.textContent).toBe('Congratulations!'));
+    expect(descriptionOf(box)).toContain('Your comment wasn’t posted.');
+
+    // It may have been posted, so sending it again reuses its key.
+    await user.click(box);
+    await user.keyboard('{Enter}');
+    await waitFor(() => expect(api.calls(CREATE)).toHaveLength(2));
+    const [first, second] = api.calls(CREATE);
+    expect(second?.body).toEqual(first?.body);
+    expect(second?.headers.get(IDEMPOTENCY_KEY_HEADER)).toBe(
+      first?.headers.get(IDEMPOTENCY_KEY_HEADER)
+    );
+  });
+
+  it('remembers the new key it took after the server refused a reused one', async () => {
+    const answers: ((request: MockRequest) => Response)[] = [
+      () =>
+        problem(422, 'validation_failed', {
+          errors: [{field: IDEMPOTENCY_KEY_HEADER, message: 'Already used for another comment.'}]
+        }),
+      () => new Response(null, {status: 503}),
+      created
+    ];
+    const {api, user, composer} = renderComments({
+      [CREATE]: request => answers[api.calls(CREATE).length - 1]!(request)
+    });
+    const box = await composer();
+
+    await user.click(box);
+    await user.keyboard('Congratulations!{Enter}');
+    await screen.findByText(/^Your comment wasn’t posted\./);
+    await user.keyboard('{Enter}');
+
+    await waitFor(() => expect(api.calls(CREATE)).toHaveLength(3));
+    const [first, second, third] = api.calls(CREATE).map(call =>
+      call.headers.get(IDEMPOTENCY_KEY_HEADER)
+    );
+    expect(second).not.toBe(first);
+    expect(third).toBe(second);
   });
 
   it('sends the same text again with the same key when the last try may have been posted', async () => {
@@ -313,6 +409,9 @@ describe('Comments', () => {
     expect(api.calls('DELETE /api/v1/comments/:id')[0]?.params.id).toBe(commentId(1));
     expect(commentCount()).toBe(0);
     expect(await screen.findByText('Comment deleted.')).toBeDefined();
+    // Focus goes to the comment that took its place.
+    const next = within(list).getByRole('listitem');
+    await waitFor(() => expect(document.activeElement).toBe(within(next).getAllByRole('link')[0]));
   });
 
   it('edits a comment in place', async () => {
@@ -360,10 +459,16 @@ describe('Comments', () => {
     });
     const list = await commentList();
 
-    await user.click(within(list).getByRole('button', {name: 'View 2 replies'}));
+    const toggle = within(list).getByRole('button', {name: 'View 2 replies'});
+    expect(toggle.getAttribute('aria-expanded')).toBe('false');
+    await user.click(toggle);
     const replies = await screen.findByRole('list', {name: 'Replies to Theo Mensah'});
     expect(bodies(replies)).toEqual(['Comment number 2', 'Comment number 3']);
     expect(api.calls(REPLIES)[0]?.params.id).toBe(top.id);
+    // The same button hides them again, so focus stays on it.
+    expect(toggle.textContent).toBe('Hide replies');
+    expect(toggle.getAttribute('aria-expanded')).toBe('true');
+    expect(document.activeElement).toBe(toggle);
 
     await user.click(within(list).getAllByRole('button', {name: 'Reply to Theo Mensah'})[0]!);
     const box = await screen.findByRole('textbox', {name: 'Write a reply'}, EDITOR_LOADS);

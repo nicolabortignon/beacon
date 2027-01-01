@@ -11,7 +11,7 @@ import {
 } from '@react-spectrum/s2';
 import {style} from '@react-spectrum/s2/style' with {type: 'macro'};
 import {useInfiniteQuery} from '@tanstack/react-query';
-import {useEffect, useRef, useState} from 'react';
+import {type RefObject, useEffect, useRef, useState} from 'react';
 import {errorMessage} from '../../../lib/errors';
 import {groupHref} from '../../../lib/links';
 import {useCurrentUser} from '../../../lib/session';
@@ -59,6 +59,25 @@ const note = style({margin: 0, font: 'body', color: 'gray-800'});
 
 const loading = style({display: 'flex', justifyContent: 'center'});
 
+/**
+ * For when the button focus is on goes away as it shows more comments: `focusComment(id)` moves
+ * focus to the first link or button of that comment in `list` (items with `data-comment-id`),
+ * as soon as it's there.
+ */
+function useFocusComment(list: RefObject<HTMLElement | null>, items: readonly Comment[]) {
+  const [target, setTarget] = useState<string | null>(null);
+  useEffect(() => {
+    if (target === null) return;
+    const item = Array.from(list.current?.children ?? []).find(
+      element => element.getAttribute('data-comment-id') === target
+    );
+    if (!item) return;
+    setTarget(null);
+    item.querySelector<HTMLElement>('a[href], button:not([disabled])')?.focus();
+  }, [list, target, items]);
+  return setTarget;
+}
+
 export interface CommentsProps {
   post: Post;
   /** Changes when the reader asks to write a comment: the composer takes focus. */
@@ -74,13 +93,26 @@ export function Comments({post, focusSignal = 0}: CommentsProps) {
   const comments = useInfiniteQuery(commentsQuery(post.id));
   const now = useNow();
   const composer = useRef<CommentEditorHandle>(null);
+  const listRef = useRef<HTMLUListElement>(null);
   useEffect(() => {
     if (focusSignal > 0) composer.current?.focus();
   }, [focusSignal]);
-
   const items = commentsInOrder(comments.data);
+  const focusComment = useFocusComment(listRef, items);
+
+  async function showEarlier() {
+    const result = await comments.fetchNextPage();
+    // Once there are none left, the button goes; focus goes to the earliest comment.
+    const earliest = commentsInOrder(result.data)[0];
+    if (!result.hasNextPage && earliest) focusComment(earliest.id);
+  }
+
   return (
-    <section aria-label={`Comments on the post by ${post.author.displayName}`} className={section}>
+    <section
+      aria-label={`Comments on the post by ${post.author.displayName}`}
+      // Where focus goes when there's nothing nearer to go to, e.g. the last comment is deleted.
+      tabIndex={-1}
+      className={section}>
       {comments.isPending ? (
         <div className={loading}>
           <ProgressCircle size="S" isIndeterminate aria-label="Loading comments" />
@@ -101,9 +133,8 @@ export function Comments({post, focusSignal = 0}: CommentsProps) {
             <div>
               <ActionButton
                 isQuiet
-                size="S"
-                isDisabled={comments.isFetchingNextPage}
-                onPress={() => void comments.fetchNextPage()}>
+                isPending={comments.isFetchingNextPage}
+                onPress={() => void showEarlier()}>
                 <Text>View earlier comments</Text>
               </ActionButton>
             </div>
@@ -114,9 +145,9 @@ export function Comments({post, focusSignal = 0}: CommentsProps) {
             </InlineAlert>
           )}
           {items.length > 0 && (
-            <ul aria-label="Comments" className={list}>
+            <ul ref={listRef} aria-label="Comments" className={list}>
               {items.map(comment => (
-                <li key={comment.id}>
+                <li key={comment.id} data-comment-id={comment.id}>
                   <CommentThread comment={comment} post={post} now={now} />
                 </li>
               ))}
@@ -143,9 +174,9 @@ export function Comments({post, focusSignal = 0}: CommentsProps) {
 }
 
 /**
- * A top-level comment and its thread: "View N replies" opens the replies, and Reply (on the
- * comment or any reply) opens a composer at the end of the thread. Answering a reply mentions its
- * author, since every reply goes to the thread's comment.
+ * A top-level comment and its thread: "View N replies" shows the replies (and "Hide replies" hides
+ * them), and Reply (on the comment or any reply) opens a composer at the end of the thread.
+ * Answering a reply mentions its author, since every reply goes to the thread's comment.
  */
 function CommentThread({comment, post, now}: {comment: Comment; post: Post; now: number}) {
   const me = useCurrentUser();
@@ -176,10 +207,17 @@ function CommentThread({comment, post, now}: {comment: Comment; post: Post; now:
       <CommentItem comment={comment} onReply={reply} now={now} />
       {hasThread && (
         <div className={thread}>
-          {comment.replyCount > 0 && !showReplies && (
-            <ActionButton isQuiet size="S" onPress={() => setShowReplies(true)}>
+          {comment.replyCount > 0 && (
+            <ActionButton
+              isQuiet
+              aria-expanded={showReplies}
+              onPress={() => setShowReplies(shown => !shown)}>
               <Text>
-                {comment.replyCount === 1 ? 'View 1 reply' : `View ${comment.replyCount} replies`}
+                {showReplies
+                  ? 'Hide replies'
+                  : comment.replyCount === 1
+                    ? 'View 1 reply'
+                    : `View ${comment.replyCount} replies`}
               </Text>
             </ActionButton>
           )}
@@ -212,6 +250,9 @@ function Replies({
   now: number;
 }) {
   const replies = useInfiniteQuery(repliesQuery(parent.id));
+  const listRef = useRef<HTMLUListElement>(null);
+  const items = repliesInOrder(replies.data);
+  const focusComment = useFocusComment(listRef, items);
   if (replies.isPending) {
     return <ProgressCircle size="S" isIndeterminate aria-label="Loading replies" />;
   }
@@ -228,13 +269,22 @@ function Replies({
       </InlineAlert>
     );
   }
-  const items = repliesInOrder(replies.data);
+  async function showMore() {
+    const shown = items.length;
+    const result = await replies.fetchNextPage();
+    // Once there are none left, the button goes; focus goes to the first reply it brought.
+    const first = repliesInOrder(result.data)[shown];
+    if (!result.hasNextPage && first) focusComment(first.id);
+  }
   return (
     <>
       {items.length > 0 && (
-        <ul aria-label={`Replies to ${parent.author.displayName}`} className={`${list} ${stretch}`}>
+        <ul
+          ref={listRef}
+          aria-label={`Replies to ${parent.author.displayName}`}
+          className={`${list} ${stretch}`}>
           {items.map(reply => (
-            <li key={reply.id}>
+            <li key={reply.id} data-comment-id={reply.id}>
               <CommentItem comment={reply} onReply={onReply} now={now} />
             </li>
           ))}
@@ -243,9 +293,8 @@ function Replies({
       {replies.hasNextPage && (
         <ActionButton
           isQuiet
-          size="S"
-          isDisabled={replies.isFetchingNextPage}
-          onPress={() => void replies.fetchNextPage()}>
+          isPending={replies.isFetchingNextPage}
+          onPress={() => void showMore()}>
           <Text>View more replies</Text>
         </ActionButton>
       )}

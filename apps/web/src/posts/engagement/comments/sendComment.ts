@@ -29,7 +29,13 @@ export interface CommentAttempt {
 
 export type SendResult =
   | {ok: true; comment: Comment}
-  | {ok: false; error: unknown; mayHaveBeenPosted: boolean};
+  | {
+      ok: false;
+      error: unknown;
+      mayHaveBeenPosted: boolean;
+      /** The key the last request went with: sending the same text again reuses it. */
+      idempotencyKey: string;
+    };
 
 /** The server refused the key because it was used for a different comment. */
 function isReusedKey(error: unknown): boolean {
@@ -59,14 +65,16 @@ export async function sendComment(
   };
   appendComment(queryClient, pending);
   commentAdded(queryClient, pending);
+  let key = idempotencyKey;
   try {
     let comment: Comment;
     try {
-      comment = await engagementApi.createComment(postId, {body, parentId}, idempotencyKey);
+      comment = await engagementApi.createComment(postId, {body, parentId}, key);
     } catch (error) {
       if (!isReusedKey(error)) throw error;
       // Once, with a key of its own.
-      comment = await engagementApi.createComment(postId, {body, parentId}, newIdempotencyKey());
+      key = newIdempotencyKey();
+      comment = await engagementApi.createComment(postId, {body, parentId}, key);
     }
     if (!replaceComment(queryClient, pending, comment) && !appendComment(queryClient, comment)) {
       // Its thread wasn't loaded yet: load it with the new reply in it.
@@ -81,7 +89,8 @@ export async function sendComment(
     return {
       ok: false,
       error,
-      mayHaveBeenPosted: !(error instanceof ApiError) || error.status >= 500
+      mayHaveBeenPosted: !(error instanceof ApiError) || error.status >= 500,
+      idempotencyKey: key
     };
   }
 }

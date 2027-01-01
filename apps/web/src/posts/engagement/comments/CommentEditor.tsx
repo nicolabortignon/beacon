@@ -182,6 +182,7 @@ export function CommentEditor({
   const [empty, setEmpty] = useState(!initialBody && !initialMention);
   const [problem, setProblem] = useState<string | null>(null);
   const hintId = useId();
+  const errorId = useId();
 
   const initialConfig = useMemo<InitialConfigType>(
     () => ({
@@ -259,7 +260,7 @@ export function CommentEditor({
               contentEditable={
                 <ContentEditable
                   aria-label={label}
-                  aria-describedby={hintId}
+                  aria-describedby={shown ? `${hintId} ${errorId}` : hintId}
                   aria-multiline
                   aria-autocomplete="list"
                   aria-haspopup="listbox"
@@ -278,13 +279,12 @@ export function CommentEditor({
             </span>
             <div className={style({display: 'flex', gap: 8})}>
               {onCancel && (
-                <Button variant="secondary" size="S" onPress={onCancel}>
+                <Button variant="secondary" onPress={onCancel}>
                   Cancel
                 </Button>
               )}
               <Button
                 variant="primary"
-                size="S"
                 isDisabled={empty}
                 isPending={isPending}
                 onPress={submit}>
@@ -310,7 +310,9 @@ export function CommentEditor({
       </LexicalComposer>
       {shown && (
         <InlineAlert variant="negative">
-          <Content>{shown}</Content>
+          <Content>
+            <span id={errorId}>{shown}</span>
+          </Content>
         </InlineAlert>
       )}
     </div>
