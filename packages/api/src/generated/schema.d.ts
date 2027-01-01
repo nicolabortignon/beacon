@@ -827,6 +827,70 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/org-chart": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * The top of the org chart
+         * @description Active people without an active manager: nobody set, or a manager who has been
+         *     deactivated. People with reports come first, so the head of the organisation leads, then
+         *     everyone by name. Paginated with `cursor` and `limit`.
+         */
+        get: operations["getOrgChartTop"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/org-chart/{id}/chain": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Where a person sits in the org chart
+         * @description The person's managers, from the highest one reachable down to the person, who comes last:
+         *     what "Show in org chart" opens. Each with their number of reports.
+         */
+        get: operations["getOrgChartChain"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/org-chart/{id}/reports": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * A person's direct reports
+         * @description The active people who report to a person directly, by name, each with their own number of
+         *     reports. Paginated with `cursor` and `limit`.
+         */
+        get: operations["getOrgChartReports"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/post-views": {
         parameters: {
             query?: never;
@@ -1797,6 +1861,37 @@ export interface components {
             reason: "database" | "media";
             /** @enum {string} */
             status: "unavailable";
+        };
+        /** @description Where a person sits in the org chart. */
+        OrgChartChain: {
+            /**
+             * @description From the highest manager reachable down to the person, who comes last. It stops at
+             *     someone without an active manager, before meeting anyone twice, or after 64 people.
+             */
+            people: components["schemas"]["OrgChartPerson"][];
+        };
+        /** @description A page of one level of the org chart. */
+        OrgChartPage: {
+            items: components["schemas"]["OrgChartPerson"][];
+            /** @description Pass as `cursor` for the next page; `null` on the last page. */
+            nextCursor: string | null;
+        };
+        /** @description A person in the org chart. */
+        OrgChartPerson: {
+            /** @example Engines */
+            department: string | null;
+            /** @example Ada Lovelace */
+            displayName: string;
+            /** Format: uuid */
+            id: string;
+            /** @example Analyst */
+            jobTitle: string | null;
+            /**
+             * Format: int64
+             * @description Active people who report to them directly.
+             * @example 4
+             */
+            reportCount: number;
         };
         /**
          * @description An organisation-wide role.
@@ -4676,6 +4771,145 @@ export interface operations {
             };
             /** @description The range is past the end. */
             416: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ApiProblem"];
+                };
+            };
+        };
+    };
+    getOrgChartTop: {
+        parameters: {
+            query?: {
+                /** @description The `nextCursor` of the previous page. */
+                cursor?: string;
+                /** @description Page size, 1 to 200 (default 50). */
+                limit?: number;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description A page of the top of the chart. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["OrgChartPage"];
+                };
+            };
+            /** @description `unauthorized`. */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ApiProblem"];
+                };
+            };
+            /** @description `validation_failed`: a bad `limit` or `cursor`. */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ApiProblem"];
+                };
+            };
+        };
+    };
+    getOrgChartChain: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The person's ID. */
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Their chain, from the top down. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["OrgChartChain"];
+                };
+            };
+            /** @description `unauthorized`. */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ApiProblem"];
+                };
+            };
+            /** @description `not_found`: nobody active has this ID. */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ApiProblem"];
+                };
+            };
+        };
+    };
+    getOrgChartReports: {
+        parameters: {
+            query?: {
+                /** @description The `nextCursor` of the previous page. */
+                cursor?: string;
+                /** @description Page size, 1 to 200 (default 50). */
+                limit?: number;
+            };
+            header?: never;
+            path: {
+                /** @description The manager's ID. */
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description A page of their direct reports. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["OrgChartPage"];
+                };
+            };
+            /** @description `unauthorized`. */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ApiProblem"];
+                };
+            };
+            /** @description `not_found`: nobody active has this ID. */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ApiProblem"];
+                };
+            };
+            /** @description `validation_failed`: a bad `limit` or `cursor`. */
+            422: {
                 headers: {
                     [name: string]: unknown;
                 };
