@@ -12,6 +12,7 @@ use uuid::Uuid;
 
 use crate::chars::trim_white_space;
 use crate::hashtag::scan_hashtags;
+use crate::href::web_href;
 use crate::indent::read_continuation_line;
 use crate::prepare::{MARKER, Prepared, normalise, options, prepare};
 
@@ -25,13 +26,22 @@ const MAX_GROUP_DEPTH: usize = 64;
 /// post around the list.
 const MAX_BLOCK_DEPTH: usize = 20;
 
-/// Mentions, hashtags and plain text of a post body, as `extract` returns them.
+/// Mentions, hashtags, links and plain text of a post body, as `extract` returns them.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct Extracted {
     /// Unique mentioned users, in order of first appearance.
     pub mentions: Vec<Uuid>,
     /// Unique normalised tags (NFC, then lowercase), in order of first appearance.
     pub hashtags: Vec<String>,
+    /// Unique `http(s)` link destinations outside code, in order of first appearance: explicit
+    /// links, autolinks, bare URLs and images, which render as links. Mentions and `mailto:`
+    /// links are left out. A post's link preview is for the first one.
+    ///
+    /// Each is written the way markdown-it's `normalizeLink` writes the `href` that
+    /// `extractBeaconMarkdown` reports: scheme in lowercase, trimmed, percent-encoded. One thing
+    /// differs: markdown-it converts a non-ASCII host to punycode, while here it's percent-encoded
+    /// with the rest. The `url` crate parses both to the same URL.
+    pub links: Vec<String>,
     /// What a reader sees: blocks, list items and line breaks separated by `\n`, trimmed.
     pub plain_text: String,
     /// Whether block quotes, lists and list items nest 20 levels deep, counting each of them.
@@ -89,8 +99,9 @@ enum Node {
     Text(Text),
     /// Strong, emphasis or strikethrough: only the structure matters here.
     Group(Vec<Node>),
-    /// A link with an allowed destination, or a bare URL: no hashtags inside.
-    Link(Vec<Node>),
+    /// A link with an allowed destination, or a bare URL: no hashtags inside. It holds its
+    /// destination as `links` reports it when it's a web link, and `None` for `mailto:`.
+    Link(Option<String>, Vec<Node>),
     Mention {
         user: Uuid,
         name: String,
@@ -101,7 +112,7 @@ enum Node {
 
 enum Frame {
     Group(Vec<Node>),
-    Link(Vec<Node>),
+    Link(Option<String>, Vec<Node>),
     Mention(Uuid, Vec<Node>),
     /// A link with a disallowed destination: its content takes its place.
     Unwrap(Vec<Node>),
@@ -122,7 +133,7 @@ impl Inline {
         match self.frames.last_mut() {
             Some(
                 Frame::Group(children)
-                | Frame::Link(children)
+                | Frame::Link(_, children)
                 | Frame::Mention(_, children)
                 | Frame::Unwrap(children),
             ) => children,
@@ -133,7 +144,7 @@ impl Inline {
     fn inside_link(&self) -> bool {
         self.frames
             .iter()
-            .any(|frame| matches!(frame, Frame::Link(_) | Frame::Mention(..)))
+            .any(|frame| matches!(frame, Frame::Link(..) | Frame::Mention(..)))
     }
 
     fn push(&mut self, node: Node) {
@@ -166,7 +177,7 @@ impl Inline {
                 self.groups = self.groups.saturating_sub(1);
                 self.children().push(Node::Group(children));
             }
-            Frame::Link(children) => self.children().push(Node::Link(children)),
+            Frame::Link(href, children) => self.children().push(Node::Link(href, children)),
             Frame::Mention(user, children) => {
                 let mut name = String::new();
                 plain_name(&children, &mut name);
@@ -233,7 +244,7 @@ fn plain_name(nodes: &[Node], name: &mut String) {
                 name.push('@');
                 name.push_str(inner);
             }
-            Node::Group(children) | Node::Link(children) => plain_name(children, name),
+            Node::Group(children) | Node::Link(_, children) => plain_name(children, name),
         }
     }
 }
@@ -344,6 +355,8 @@ struct Extractor<'a> {
     seen_mentions: HashSet<Uuid>,
     hashtags: Vec<String>,
     seen_hashtags: HashSet<String>,
+    links: Vec<String>,
+    seen_links: HashSet<String>,
 }
 
 impl<'a> Extractor<'a> {
@@ -370,6 +383,8 @@ impl<'a> Extractor<'a> {
             seen_mentions: HashSet::new(),
             hashtags: Vec::new(),
             seen_hashtags: HashSet::new(),
+            links: Vec::new(),
+            seen_links: HashSet::new(),
         }
     }
 
@@ -535,11 +550,11 @@ impl<'a> Extractor<'a> {
                 let frame = if inline.inside_link() {
                     Frame::Unwrap(Vec::new())
                 } else if link_type == LinkType::Email {
-                    Frame::Link(Vec::new())
+                    Frame::Link(None, Vec::new())
                 } else {
                     match classify(&dest_url) {
                         Destination::Mention(user) => Frame::Mention(user, Vec::new()),
-                        Destination::Link => Frame::Link(Vec::new()),
+                        Destination::Link => Frame::Link(web_href(&dest_url), Vec::new()),
                         Destination::Unwrap => Frame::Unwrap(Vec::new()),
                     }
                 };
@@ -579,7 +594,7 @@ impl<'a> Extractor<'a> {
                 if let Some(inline) = self.inline.as_mut()
                     && matches!(
                         inline.frames.last(),
-                        Some(Frame::Link(_) | Frame::Mention(..) | Frame::Unwrap(_))
+                        Some(Frame::Link(..) | Frame::Mention(..) | Frame::Unwrap(_))
                     )
                 {
                     inline.close();
@@ -642,7 +657,8 @@ impl<'a> Extractor<'a> {
                             text: url_text.clone(),
                             literal: Vec::new(),
                         })];
-                        self.inline().children().push(Node::Link(link));
+                        let href = web_href(url_text);
+                        self.inline().children().push(Node::Link(href, link));
                     }
                     offset = url.end.min(range.end) - range.start;
                 }
@@ -806,7 +822,8 @@ impl<'a> Extractor<'a> {
         if !image.inside_link && matches!(classify(&image.destination), Destination::Link) {
             let mut children = Vec::new();
             append(&mut children, alt);
-            self.inline().children().push(Node::Link(children));
+            let href = web_href(&image.destination);
+            self.inline().children().push(Node::Link(href, children));
         } else {
             self.inline().push(alt);
         }
@@ -839,7 +856,16 @@ impl<'a> Extractor<'a> {
                     }
                 }
                 Node::Group(children) => self.walk(children, in_link, plain),
-                Node::Link(children) => self.walk(children, true, plain),
+                Node::Link(href, children) => {
+                    // A link inside another shows as its text, as in `@beacon/core`.
+                    if !in_link
+                        && let Some(href) = href
+                        && self.seen_links.insert(href.clone())
+                    {
+                        self.links.push(href.clone());
+                    }
+                    self.walk(children, true, plain);
+                }
                 Node::Mention { user, name } => {
                     plain.push('@');
                     plain.push_str(name);
@@ -869,6 +895,7 @@ impl<'a> Extractor<'a> {
         Extracted {
             mentions: self.mentions,
             hashtags: self.hashtags,
+            links: self.links,
             plain_text: trim_white_space(&joined).to_owned(),
             too_deep: self.too_deep,
             ambiguous_indent_line: self.ambiguous_indent_line,

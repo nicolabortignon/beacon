@@ -65,6 +65,7 @@ describe('serializeMention', () => {
     expect(extractBeaconMarkdown(source)).toStrictEqual({
       mentions: [ANA],
       hashtags: [],
+      links: [],
       plainText: `@${expected}`,
       tooDeep: false,
       ambiguousIndentLine: null,

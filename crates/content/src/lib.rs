@@ -1,4 +1,4 @@
-//! Beacon Markdown on the server: the mentions, hashtags and plain text of a post body.
+//! Beacon Markdown on the server: the mentions, hashtags, links and plain text of a post body.
 //!
 //! The rules are in `contracts/beacon-markdown/README.md`, and `contracts/beacon-markdown/fixtures.json`
 //! is shared with the TypeScript parser in `@beacon/core`, which renders posts in the apps. Both must
@@ -18,6 +18,7 @@
 mod chars;
 mod extract;
 mod hashtag;
+mod href;
 mod indent;
 mod linkify;
 mod prepare;
