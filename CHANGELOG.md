@@ -7,6 +7,8 @@ Each release opens with a one-line summary: a sentence under its heading, before
 
 ## [Unreleased]
 
+## [0.0.16] - 2027-01-01
+
 Choose a light or dark theme, or let Beacon follow your device.
 
 ### Added

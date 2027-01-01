@@ -1,6 +1,6 @@
 {
   "name": "@beacon/ui-native",
-  "version": "0.0.15",
+  "version": "0.0.16",
   "private": true,
   "description": "Beacon's React Native components (Spectrum 2 style), themed from @beacon/tokens.",
   "main": "./src/index.ts",
