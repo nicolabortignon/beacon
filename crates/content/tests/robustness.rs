@@ -527,6 +527,28 @@ fn indents() -> Vec<(&'static str, &'static str, Option<u32>)> {
             "[r]:\n    #",
             None,
         ),
+        // A later definition of a label is ignored, whatever markdown-it makes of it; what follows
+        // it is a paragraph.
+        (
+            "a heading as the destination of a later definition",
+            "[r]: /first\n\n>> [r]:\n\t#",
+            None,
+        ),
+        (
+            "a later definition with its title",
+            "[r]: /a\n\n>> [R]:\n    # \"t\"",
+            None,
+        ),
+        (
+            "a list marker in the paragraph after a later definition",
+            "[r]: /a\n\n>> [r]:\n    #\n    - y",
+            Some(5),
+        ),
+        (
+            "a later definition that text follows on its line is a paragraph",
+            "[r]: /a\n\n>> [r]:\n    # x",
+            Some(4),
+        ),
         // Known false positive: the quote marker that the list item indents 4 columns reads as
         // text.
         (

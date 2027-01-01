@@ -81,7 +81,7 @@ export function parseWithoutFallback(source: string): Block[] {
 function parseNormalised(source: string): ParsedPost {
   const { md, encodeHref } = getParser();
   const tokens = md.parse(source, {});
-  return { blocks: convertBlocks(tokens, md, encodeHref), ambiguousIndentLine: ambiguousIndentLine(tokens, source) };
+  return { blocks: convertBlocks(tokens, md, encodeHref), ambiguousIndentLine: ambiguousIndentLine(tokens, source, md) };
 }
 
 type BlockFrame =

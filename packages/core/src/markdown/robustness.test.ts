@@ -344,6 +344,12 @@ const INDENTS: [name: string, source: string, line: number | null][] = [
   ['a heading as a link destination, less indented than the list item', '123.   [r]:\n     #\n       \\- escaped', 2],
   ['a heading as a link destination in a list item in a quote', '>    2) [r]:\n>     #\n  \t# heading\n>  \t***', 2],
   ['a link destination on the next line outside any block', '[r]:\n    #', null],
+  // A later definition of a label is ignored, whatever markdown-it makes of it; what follows it
+  // is a paragraph.
+  ['a heading as the destination of a later definition', '[r]: /first\n\n>> [r]:\n\t#', null],
+  ['a later definition with its title', '[r]: /a\n\n>> [R]:\n    # "t"', null],
+  ['a list marker in the paragraph after a later definition', '[r]: /a\n\n>> [r]:\n    #\n    - y', 5],
+  ['a later definition that text follows on its line is a paragraph', '[r]: /a\n\n>> [r]:\n    # x', 4],
   // Known false positive: the quote marker that the list item indents 4 columns reads as text.
   ['a quote continued inside a list item with a two-digit number', '10. > quoted\n    > more', 2],
 ];

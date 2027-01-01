@@ -4,7 +4,7 @@
 // post: crates/content/src/indent.rs applies the same line rule to pulldown-cmark's paragraphs
 // and link definitions, so both report the same line.
 
-import type { Token } from 'markdown-it';
+import type { MarkdownIt, Token } from 'markdown-it';
 import { listMarkerLength } from './text';
 
 /** A line that continues a paragraph, heading or link definition, read after its quote markers. */
@@ -148,6 +148,44 @@ function ambiguousDefinitionLine(token: Token, quotes: number, items: number, li
   return null;
 }
 
+/** `[label]:` alone: a paragraph that markdown-it ended before a definition's destination. */
+const DEFINITION_START = /^\[((?:[^\\[\]]|\\[\s\S])+)\]:[ \t]*$/;
+
+/**
+ * Whether a paragraph markdown-it read as `content`, ended by indented code whose first line is
+ * `line`, is a later definition of a label already defined (one of `labels`) for CommonMark:
+ * `[label]:` alone, then a destination and maybe a title on that next line. CommonMark, and so the
+ * server, ignores every later definition of a label.
+ */
+function isLaterDefinition(content: string, line: string, labels: Set<string>, md: MarkdownIt): boolean {
+  const label = DEFINITION_START.exec(content)?.[1];
+  if (label === undefined || !labels.has(md.utils.normalizeReference(label))) return false;
+  const skipSpaces = (at: number) => {
+    while (line[at] === ' ' || line[at] === '\t') at++;
+    return at;
+  };
+  const destination = md.helpers.parseLinkDestination(line, skipSpaces(0), line.length);
+  if (!destination.ok) return false;
+  const titleStart = skipSpaces(destination.pos);
+  if (titleStart === line.length) return true;
+  const title = md.helpers.parseLinkTitle(line, titleStart, line.length);
+  return title.ok && skipSpaces(title.pos) === line.length;
+}
+
+/**
+ * The 0-based number of the first ambiguous line of the paragraph CommonMark continues from line
+ * `from` to the first blank line before `end`, inside `quotes` block quotes and `items` list items,
+ * or null.
+ */
+function ambiguousLineFrom(from: number, end: number, quotes: number, items: number, lines: string[]): number | null {
+  for (let line = from; line < end; line++) {
+    const source = lines[line] ?? '';
+    if (source.trim() === '') return null;
+    if (isAmbiguous(readContinuationLine(source), quotes, items)) return line;
+  }
+  return null;
+}
+
 /**
  * The 1-based line extractBeaconMarkdown reports as ambiguousIndentLine, or null: the first line
  * any of these finds.
@@ -162,11 +200,13 @@ function ambiguousDefinitionLine(token: Token, quotes: number, items: number, li
  *   link definition, with no blank line and no new quote or list item between them. CommonMark
  *   never allows that: a definition belongs to a paragraph there, and indented code can't
  *   interrupt a paragraph. So markdown-it ended a paragraph that CommonMark continues, and the
- *   server reads that line as the paragraph's.
+ *   server reads that line as the paragraph's. Except when that paragraph is `[label]:` alone
+ *   and the line completes a later definition of a label (see isLaterDefinition): CommonMark and
+ *   the server ignore it, so only the paragraph that follows it is read, with the line rule.
  *
  * The parser keeps markdown-it's `reference_definition` tokens for this.
  */
-export function ambiguousIndentLine(tokens: Token[], source: string): number | null {
+export function ambiguousIndentLine(tokens: Token[], source: string, md: MarkdownIt): number | null {
   let lines: string[] | undefined;
   const sourceLines = () => {
     // As markdown-it normalises the source before reading it.
@@ -181,6 +221,8 @@ export function ambiguousIndentLine(tokens: Token[], source: string): number | n
   let leafEnd = -1;
   let afterParagraph = false;
   let containerStart = -1;
+  // The last paragraph, while it's the last leaf: its text and the blocks around it.
+  let paragraph: { content: string; quotes: number; items: number } | null = null;
   for (let index = 0; index < tokens.length; index++) {
     const token = tokens[index];
     if (token === undefined) continue;
@@ -205,9 +247,14 @@ export function ambiguousIndentLine(tokens: Token[], source: string): number | n
     let found: number | null = null;
     switch (token.type) {
       case 'code_block':
-        if (start === leafEnd && afterParagraph && start !== containerStart) return start + 1;
+        if (start === leafEnd && afterParagraph && start !== containerStart) {
+          const firstLine = token.content.split('\n')[0] ?? '';
+          if (paragraph === null || !isLaterDefinition(paragraph.content, firstLine, labels, md)) return start + 1;
+          found = ambiguousLineFrom(start + 1, end, paragraph.quotes, paragraph.items, sourceLines());
+        }
         leafEnd = end;
         afterParagraph = false;
+        paragraph = null;
         break;
       case 'reference_definition': {
         const label = String((token.meta as { label?: unknown } | null)?.label ?? '');
@@ -215,6 +262,7 @@ export function ambiguousIndentLine(tokens: Token[], source: string): number | n
         labels.add(label);
         leafEnd = end;
         afterParagraph = true;
+        paragraph = null;
         break;
       }
       case 'paragraph_open':
@@ -222,11 +270,13 @@ export function ambiguousIndentLine(tokens: Token[], source: string): number | n
         if (quotes + items > 0) found = ambiguousParagraphLine(token, tokens[index + 1], quotes, items, sourceLines());
         leafEnd = end;
         afterParagraph = token.type === 'paragraph_open';
+        paragraph = afterParagraph ? { content: tokens[index + 1]?.content ?? '', quotes, items } : null;
         break;
       case 'fence':
       case 'hr':
         leafEnd = end;
         afterParagraph = false;
+        paragraph = null;
         break;
       default:
         if (token.nesting === 1) containerStart = start;
