@@ -1,6 +1,7 @@
 import type { Post } from '@beacon/core';
 import { describe, expect, it, vi } from 'vitest';
 import { createEventBus, feedActionFor, postScreenActionFor, type AppEvent } from './events';
+import { postPlaceholders, postViewer } from '../test/fixtures';
 
 const post = (groupId: string): Post => ({
   id: 'p-1',
@@ -10,7 +11,8 @@ const post = (groupId: string): Post => ({
   createdAt: '2026-12-31T09:00:00Z',
   editedAt: null,
   pinned: false,
-  viewer: { canEdit: true, canDelete: true, canPin: false },
+  ...postPlaceholders(),
+  viewer: postViewer({ canEdit: true, canDelete: true }),
 });
 
 describe('createEventBus', () => {
