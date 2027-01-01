@@ -4,11 +4,11 @@
 // (the server's `large` and `thumb` are their first frame), marked "GIF", and play in the viewer.
 
 import type { Attachment } from '@beacon/core';
-import { Text, useTheme } from '@beacon/ui-native';
+import { MAX_CONTENT_WIDTH, Text, useTheme } from '@beacon/ui-native';
 import { Image } from 'expo-image';
 import { useState } from 'react';
-import { PixelRatio, Pressable, View, type LayoutChangeEvent } from 'react-native';
-import { gridLayout, imageLabel, type GridCell } from '@/lib/media/grid';
+import { PixelRatio, Pressable, View, useWindowDimensions, type LayoutChangeEvent } from 'react-native';
+import { gridLayout, imageLabel, initialGridWidth, type GridCell } from '@/lib/media/grid';
 import { imagePathFor } from '@/lib/media/urls';
 import { useMediaSource, useReduceMotion } from './hooks';
 import { MediaIcon } from './MediaIcon';
@@ -16,7 +16,9 @@ import { MediaViewer } from './MediaViewer';
 
 export function AttachmentGrid({ images }: { images: readonly Attachment[] }) {
   const theme = useTheme();
-  const [width, setWidth] = useState(0);
+  const { width: windowWidth } = useWindowDimensions();
+  // Measured on layout; until then, the width a post card (padding spacing-300) gives it.
+  const [width, setWidth] = useState(() => initialGridWidth(windowWidth, MAX_CONTENT_WIDTH, theme.spacing[300]));
   const [viewing, setViewing] = useState<number | null>(null);
   const layout = gridLayout(images, width);
 

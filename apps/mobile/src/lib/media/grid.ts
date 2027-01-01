@@ -82,3 +82,11 @@ export function imageLabel(image: Pick<Attachment, 'altText'>, index: number, co
 export function splitAttachments(attachments: readonly Attachment[]): { readonly images: Attachment[]; readonly files: Attachment[] } {
   return { images: attachments.filter((item) => item.kind === 'image'), files: attachments.filter((item) => item.kind !== 'image') };
 }
+
+/**
+ * The grid's width before it has been laid out: the window, no wider than the content column, less
+ * the post card's padding on each side. Close enough that the card doesn't grow once it's measured.
+ */
+export function initialGridWidth(windowWidth: number, maxContentWidth: number, cardPadding: number): number {
+  return Math.max(0, Math.min(windowWidth, maxContentWidth) - 2 * cardPadding);
+}

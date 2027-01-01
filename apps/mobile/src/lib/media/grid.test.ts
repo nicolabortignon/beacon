@@ -1,6 +1,6 @@
 import type { Attachment } from '@beacon/core';
 import { describe, expect, it } from 'vitest';
-import { GRID_GAP, MAX_SINGLE_HEIGHT, gridLayout, imageLabel, splitAttachments } from './grid';
+import { GRID_GAP, gridLayout, imageLabel, initialGridWidth, MAX_SINGLE_HEIGHT, splitAttachments } from './grid';
 
 const size = (width: number | null, height: number | null) => ({ width, height });
 const rounded = (layout: ReturnType<typeof gridLayout>) => ({
@@ -110,5 +110,13 @@ describe('splitAttachments', () => {
     const { images, files } = splitAttachments([image('a'), file, image('b')]);
     expect(images.map((item) => item.id)).toEqual(['a', 'b']);
     expect(files.map((item) => item.id)).toEqual(['f']);
+  });
+});
+
+describe('initialGridWidth', () => {
+  it('guesses the width a post card gives its images before it has been laid out, so the card doesn’t grow', () => {
+    expect(initialGridWidth(390, 520, 16)).toBe(358);
+    expect(initialGridWidth(1024, 520, 16)).toBe(488);
+    expect(initialGridWidth(20, 520, 16)).toBe(0);
   });
 });
