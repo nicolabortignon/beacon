@@ -7,6 +7,8 @@ Each release opens with a one-line summary: a sentence under its heading, before
 
 ## [Unreleased]
 
+## [0.0.19] - 2027-01-01
+
 A realtime event stream for the apps to come: signed-in clients hear within a second that something they can read has changed, and catch up after a dropped connection.
 
 ### Added
