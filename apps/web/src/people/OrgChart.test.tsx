@@ -1,6 +1,6 @@
 import type {OrgChartPage, OrgChartPerson} from '@beacon/core';
 import {act, screen, waitFor, within} from '@testing-library/react';
-import {describe, expect, it, vi} from 'vitest';
+import {beforeEach, describe, expect, it, vi} from 'vitest';
 import {member, owner, profileOf, summaryOf} from '../test/fixtures';
 import {json, type MockRoutes, problem} from '../test/mockApi';
 import {renderApp} from '../test/renderApp';
@@ -61,22 +61,41 @@ function scaled(value: number): string {
   return `calc(${value}px * var(--s2-scale, 1))`;
 }
 
+interface Watching {
+  callback: ResizeObserverCallback;
+  targets: Set<Element>;
+}
+
 /**
- * Stands in for the browser's ResizeObserver, which jsdom lacks: `resizeAll` reports every
- * element being watched as resized, as the browser does once it has laid them out.
+ * Stands in for the browser's ResizeObserver, which jsdom lacks (the test setup's does nothing).
+ * As a browser does, it reports each element soon after it's first watched; `resizeAll` reports
+ * them all again. A row measures its minimum height, or what `heights` says for its key.
  */
 function fakeResizeObservers() {
-  const observers = new Set<{callback: ResizeObserverCallback; targets: Set<Element>}>();
+  const heights = new Map<string, number>();
+  const observers = new Set<Watching>();
+  const entryFor = (target: Element) => {
+    const element = target as HTMLElement;
+    const minimum = /calc\(([\d.]+)px/.exec(element.style.minHeight)?.[1];
+    const blockSize = heights.get(element.dataset.key ?? '') ?? Number(minimum ?? 0);
+    return {target, borderBoxSize: [{blockSize, inlineSize: 0}]} as unknown as ResizeObserverEntry;
+  };
+  const report = ({callback}: Watching, targets: Element[]) => {
+    if (targets.length > 0) act(() => callback(targets.map(entryFor), {} as ResizeObserver));
+  };
   vi.stubGlobal(
     'ResizeObserver',
     class {
-      private readonly watching: {callback: ResizeObserverCallback; targets: Set<Element>};
+      private readonly watching: Watching;
       constructor(callback: ResizeObserverCallback) {
         this.watching = {callback, targets: new Set()};
         observers.add(this.watching);
       }
       observe(target: Element) {
         this.watching.targets.add(target);
+        setTimeout(() => {
+          if (this.watching.targets.has(target)) report(this.watching, [target]);
+        });
       }
       unobserve(target: Element) {
         this.watching.targets.delete(target);
@@ -88,15 +107,25 @@ function fakeResizeObservers() {
     }
   );
   return {
+    heights,
     resizeAll() {
-      act(() => {
-        for (const {callback, targets} of observers) {
-          const entries = [...targets].map(target => ({target}) as ResizeObserverEntry);
-          callback(entries, {} as ResizeObserver);
-        }
-      });
+      for (const watching of observers) report(watching, [...watching.targets]);
     }
   };
+}
+
+/** The rows the chart scrolls into view itself (it centres them), with where each was. */
+function watchRevealScrolls() {
+  const scrolls: {key: string | undefined; top: string}[] = [];
+  vi.spyOn(Element.prototype, 'scrollIntoView').mockImplementation(function (
+    this: Element,
+    options?: boolean | ScrollIntoViewOptions
+  ) {
+    if (typeof options !== 'object' || options.block !== 'center') return;
+    const row = this as HTMLElement;
+    scrolls.push({key: row.dataset.key, top: row.style.top});
+  });
+  return scrolls;
 }
 
 describe('People tabs', () => {
@@ -363,17 +392,41 @@ describe('org chart', () => {
     expect(rowFor(tree, 'Lou Loner').style.top).toBe(scaled(8 + 96 + 12));
 
     // Zara's name and job wrap, and her card grows: Lou moves down to make room.
-    const measure = HTMLElement.prototype.getBoundingClientRect;
-    vi.spyOn(HTMLElement.prototype, 'getBoundingClientRect').mockImplementation(function (
-      this: HTMLElement
-    ) {
-      return this.dataset.key === ceo.id ? ({height: 150} as DOMRect) : measure.call(this);
-    });
+    observers.heights.set(ceo.id, 150);
     observers.resizeAll();
 
     await waitFor(() =>
       expect(rowFor(tree, 'Lou Loner').style.top).toBe(scaled(8 + 150 + 12))
     );
+  });
+
+  it('leaves out the initials on narrow cards, not flip-flopping near the cut-off', async () => {
+    setScreenWidth(320);
+    const observers = fakeResizeObservers();
+    // The chart area's width, for cards `width` wide (the list's padding is 8 on each side).
+    const area = vi.spyOn(HTMLElement.prototype, 'clientWidth', 'get');
+    const resizeFor = async (width: number) => {
+      area.mockReturnValue(width + 16);
+      observers.resizeAll();
+      await waitFor(() => expect(rowFor(tree, 'Zara Chief').style.width).toBe(scaled(width)));
+    };
+    const hasInitials = () => rowFor(tree, 'Zara Chief').querySelector('[data-hue]') !== null;
+    area.mockReturnValue(205 + 16);
+    renderApp('/people?tab=org-chart', {routes: organisation()});
+    const tree = await chart();
+    await within(tree).findByRole('row', {name: /^Zara Chief/});
+    expect(rowFor(tree, 'Zara Chief').style.width).toBe(scaled(205));
+    expect(hasInitials()).toBe(true);
+
+    await resizeFor(190);
+    expect(hasInitials()).toBe(false);
+    // The page loses its scrollbar, and the cards widen by as much: still without initials.
+    await resizeFor(205);
+    expect(hasInitials()).toBe(false);
+    await resizeFor(230);
+    expect(hasInitials()).toBe(true);
+    await resizeFor(205);
+    expect(hasInitials()).toBe(true);
   });
 
   it('switches between the chart and list layouts, keeping the same tree', async () => {
@@ -401,6 +454,31 @@ describe('org chart', () => {
 describe('showing a person in the org chart', () => {
   const chainRoute = (people: OrgChartPerson[]) => ({
     'GET /api/v1/org-chart/:id/chain': () => json({people})
+  });
+  // The chart reveals the person once their row is measured, as a browser would measure it.
+  let observers: ReturnType<typeof fakeResizeObservers>;
+  beforeEach(() => {
+    observers = fakeResizeObservers();
+  });
+
+  // Zara has 150 reports and Vera 150: the first page of each holds three people, and neither
+  // Vera nor Yuri is among them.
+  const zara = {...ceo, reportCount: 150};
+  const vera = chartPerson(40, 'Vera Far', 150);
+  const yuri = chartPerson(41, 'Yuri Target', 0);
+  const yuriKey = `${zara.id}/${vera.id}/${yuri.id}`;
+  const firstPage = (prefix: string, from: number) =>
+    page(
+      Array.from({length: 3}, (_, index) => chartPerson(from + index, `${prefix} ${index}`)),
+      'more'
+    );
+  const farRoutes = (hold: Promise<void> = Promise.resolve()): MockRoutes => ({
+    'GET /api/v1/org-chart': () => page([zara]),
+    'GET /api/v1/org-chart/:id/reports': async ({params}) => {
+      await hold;
+      return params.id === zara.id ? firstPage('Report', 50) : firstPage('Team', 60);
+    },
+    ...chainRoute([zara, vera, yuri])
   });
 
   it('opens their chain and their own branch, and focuses their card', async () => {
@@ -440,24 +518,7 @@ describe('showing a person in the org chart', () => {
   });
 
   it('shows them however far down their managers\' levels they are', async () => {
-    // Zara has 150 reports and Vera 150: the first page of each holds three people, and neither
-    // Vera nor Yuri is among them.
-    const zara = {...ceo, reportCount: 150};
-    const vera = chartPerson(40, 'Vera Far', 150);
-    const yuri = chartPerson(41, 'Yuri Target', 0);
-    const firstPage = (prefix: string, from: number) =>
-      page(
-        Array.from({length: 3}, (_, index) => chartPerson(from + index, `${prefix} ${index}`)),
-        'more'
-      );
-    const {api} = renderApp(`/people?tab=org-chart&focus=${yuri.id}`, {
-      routes: {
-        'GET /api/v1/org-chart': () => page([zara]),
-        'GET /api/v1/org-chart/:id/reports': ({params}) =>
-          params.id === zara.id ? firstPage('Report', 50) : firstPage('Team', 60),
-        ...chainRoute([zara, vera, yuri])
-      }
-    });
+    const {api} = renderApp(`/people?tab=org-chart&focus=${yuri.id}`, {routes: farRoutes()});
     const tree = await chart();
 
     const yuriRow = await within(tree).findByRole('row', {name: /^Yuri Target/});
@@ -480,6 +541,56 @@ describe('showing a person in the org chart', () => {
     // Yuri has no reports, so nothing asks for them.
     const asked = api.calls('GET /api/v1/org-chart/:id/reports').map(call => call.params.id);
     expect(new Set(asked)).toEqual(new Set([zara.id, vera.id]));
+  });
+
+  it('scrolls to them once their levels have arrived, where those put them', async () => {
+    const scrolls = watchRevealScrolls();
+    let release = () => {};
+    const held = new Promise<void>(resolve => {
+      release = resolve;
+    });
+    renderApp(`/people?tab=org-chart&focus=${yuri.id}`, {routes: farRoutes(held)});
+    const tree = await chart();
+    // The chain shows Yuri at once, under Zara and Vera, while their levels are still loading.
+    const early = await within(tree).findByRole('row', {name: /^Yuri Target/});
+    const earlyTop = early.style.top;
+    await act(() => new Promise(resolve => setTimeout(resolve, 100)));
+    expect(scrolls).toEqual([]);
+    expect(document.activeElement).not.toBe(early);
+
+    release();
+
+    // Three colleagues arrive above Yuri at each level; only then is he scrolled to, once.
+    await within(tree).findByRole('row', {name: /^Team 2/});
+    const yuriRow = rowFor(tree, 'Yuri Target');
+    await waitFor(() => expect(document.activeElement).toBe(yuriRow));
+    expect(yuriRow.style.top).not.toBe(earlyTop);
+    expect(scrolls).toEqual([{key: yuriKey, top: yuriRow.style.top}]);
+  });
+
+  it('keeps them in view while the chart settles, until the reader takes over', async () => {
+    const scrolls = watchRevealScrolls();
+    const {user} = renderApp(`/people?tab=org-chart&focus=${vp.id}`, {
+      routes: {...organisation(), ...chainRoute([ceo, vp])}
+    });
+    const tree = await chart();
+    const victor = await within(tree).findByRole('row', {name: /^Victor Vice/});
+    await waitFor(() => expect(scrolls).toHaveLength(1));
+
+    // Zara's card grows (a font arrives, say) and pushes Victor down: the chart follows him.
+    observers.heights.set(ceo.id, 150);
+    observers.resizeAll();
+    await waitFor(() => expect(scrolls).toHaveLength(2));
+    expect(scrolls[1]).toEqual({key: `${ceo.id}/${vp.id}`, top: scaled(8 + 150 + 40)});
+    expect(victor.style.top).toBe(scaled(8 + 150 + 40));
+
+    // Once the reader presses a key, the scrolling is theirs.
+    await user.keyboard('{Shift}');
+    observers.heights.set(ceo.id, 200);
+    observers.resizeAll();
+    await waitFor(() => expect(victor.style.top).toBe(scaled(8 + 200 + 40)));
+    await act(() => new Promise(resolve => setTimeout(resolve, 50)));
+    expect(scrolls).toHaveLength(2);
   });
 
   it('says so when their levels have arrived without them', async () => {

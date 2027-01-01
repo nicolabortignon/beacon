@@ -42,8 +42,14 @@ export const CARD_WIDTH = 240;
 export const CARD_HEIGHT = 96;
 /** The narrowest a card gets in the list layout, where it narrows to fit the screen. */
 export const MIN_CARD_WIDTH = 128;
-/** Cards narrower than this leave out the initials, so the name and job get the room. */
-export const AVATAR_MIN_WIDTH = 200;
+/**
+ * Cards narrower than this leave out the initials, so the name and job get the room, and take
+ * them back once wider than `AVATAR_SHOW_ABOVE`. The gap between is wider than a scrollbar: when
+ * leaving them out makes the page short enough to lose its scrollbar, the cards widen by that
+ * much without taking them back, so they don't flip back and forth. See `initialsShown`.
+ */
+export const AVATAR_HIDE_BELOW = 196;
+export const AVATAR_SHOW_ABOVE = 216;
 /** The minimum height of "Show more", loading and error rows. */
 export const ROW_HEIGHT = 44;
 /** Around the whole chart, so focus rings at its edges aren't cut off. */
@@ -86,6 +92,33 @@ function minimumHeight(node: ChartNode): number {
 
 function deepestLevel(nodes: readonly ChartNode[]): number {
   return Math.max(0, ...nodes.map(node => Math.max(node.level, deepestLevel(childrenOf(node)))));
+}
+
+/**
+ * Whether a card `width` wide shows the initials, given whether it did before: below
+ * `AVATAR_HIDE_BELOW` it doesn't, above `AVATAR_SHOW_ABOVE` it does, and in between it keeps what
+ * it had. Without a width (not placed yet), it keeps what it had too.
+ */
+export function initialsShown(width: number | undefined, wereShown: boolean): boolean {
+  if (width === undefined) return wereShown;
+  if (width < AVATAR_HIDE_BELOW) return false;
+  if (width > AVATAR_SHOW_ABOVE) return true;
+  return wereShown;
+}
+
+/**
+ * The `available` width to lay the list out for: none when `available` already gives every card
+ * its full width with the full indent (the layout is the same as without it, so resizing the
+ * window there changes nothing), otherwise `available` in whole units, so fractions of a pixel
+ * change nothing either.
+ */
+export function listFitWidth(
+  nodes: readonly ChartNode[],
+  available: number | undefined
+): number | undefined {
+  if (available === undefined) return undefined;
+  const full = 2 * PADDING + (Math.max(1, deepestLevel(nodes)) - 1) * INDENT + CARD_WIDTH;
+  return available >= full ? undefined : Math.floor(available);
 }
 
 function sizesFor(nodes: ChartNode[], mode: LayoutMode, options: LayoutOptions): Sizes {

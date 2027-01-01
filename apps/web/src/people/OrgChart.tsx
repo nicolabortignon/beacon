@@ -43,12 +43,13 @@ import {personHref} from '../lib/links';
 import {useMediaQuery} from '../ui/useMediaQuery';
 import {orgChartChainQuery, orgChartLevelQuery} from './orgChartApi';
 import {
-  AVATAR_MIN_WIDTH,
   type Box,
   CARD_HEIGHT,
   type ChartLayout,
+  initialsShown,
   layoutChart,
   type LayoutMode,
+  listFitWidth,
   ROW_HEIGHT
 } from './orgChartLayout';
 import {
@@ -315,9 +316,12 @@ export function OrgChart({focus}: OrgChartProps) {
     setAreaElement(element);
   }, []);
   const {available, heights} = useChartMeasurements(areaElement);
+  // Only the list fits the width, and only while it's narrower than the list needs: resizing the
+  // window anywhere else leaves the layout, and so every row, as it is.
+  const fitWidth = mode === 'list' ? listFitWidth(nodes, available) : undefined;
   const layout = useMemo(
-    () => layoutChart(nodes, mode, {available: mode === 'list' ? available : undefined, heights}),
-    [nodes, mode, available, heights]
+    () => layoutChart(nodes, mode, {available: fitWidth, heights}),
+    [nodes, mode, fitWidth, heights]
   );
 
   /** Loads a level's failed pages again. */
@@ -337,15 +341,21 @@ export function OrgChart({focus}: OrgChartProps) {
     });
   }
 
-  useRevealTarget(chartArea, targetKey, layout);
+  // Whether everything that places the person has arrived: the top, and each level down to them.
+  // They show before that (the chain adds them to levels still loading), but the people loading
+  // above them would push them down, so they're revealed only then, once their row is measured.
+  const chainReady =
+    chainPeople !== undefined &&
+    chainLevelsReady(chainPeople, managerId => levels.get(managerId ?? TOP), expanded);
+  const isSettled =
+    chainReady &&
+    targetKey !== null &&
+    (typeof ResizeObserver === 'undefined' || heights.has(targetKey));
+  useRevealTarget(chartArea, targetKey, layout, isSettled);
   // Everything that should place the person has arrived, and they still aren't in the chart (their
   // place changed since the chain loaded, say).
   const isLost =
-    chainPeople !== undefined &&
-    !chain.isError &&
-    targetKey !== null &&
-    !layout.boxes.has(targetKey) &&
-    chainLevelsReady(chainPeople, managerId => levels.get(managerId ?? TOP), expanded);
+    chainReady && !chain.isError && targetKey !== null && !layout.boxes.has(targetKey);
 
   // After "Show more", focus moves to the first person the page added, as long as it's still on
   // the level's last row (which shows "Loading people…" meanwhile) or went with it. If the page
@@ -501,8 +511,11 @@ interface PersonRowProps {
 /** A person's card: a link to their profile, and a button that opens or closes their branch. */
 function PersonRow({node, box, isTarget, renderChild, layout}: PersonRowProps) {
   const {person} = node;
-  // Narrow cards (the list on a small screen) give the initials' room to the name and job.
-  const showInitials = (box?.width ?? Infinity) >= AVATAR_MIN_WIDTH;
+  // Narrow cards (the list on a small screen) give the initials' room to the name and job. Near
+  // the cut-off, a card keeps what it had, so a scrollbar coming and going doesn't flip it.
+  const [showInitials, setShowInitials] = useState(() => initialsShown(box?.width, true));
+  const shouldShowInitials = initialsShown(box?.width, showInitials);
+  if (shouldShowInitials !== showInitials) setShowInitials(shouldShowInitials);
   return (
     <TreeItem
       id={node.key}
@@ -515,7 +528,7 @@ function PersonRow({node, box, isTarget, renderChild, layout}: PersonRowProps) {
       <TreeItemContent>
         {({isExpanded}) => (
           <>
-            {showInitials && <Initials name={person.displayName} id={person.id} />}
+            {shouldShowInitials && <Initials name={person.displayName} id={person.id} />}
             <div className={cardText}>
               <span className={name}>{person.displayName}</span>
               <RoleText person={person} />
@@ -630,28 +643,37 @@ function useChartMeasurements(area: HTMLElement | null) {
     if (!area || typeof ResizeObserver === 'undefined') return;
     const scale = () =>
       Number.parseFloat(getComputedStyle(area).getPropertyValue('--s2-scale')) || 1;
+    // In whole units: a fraction of a pixel changes no card, so it needn't render anything.
     const measureWidth = () => {
-      if (area.clientWidth > 0) setAvailable(area.clientWidth / scale());
+      const width = Math.floor(area.clientWidth / scale());
+      if (width > 0) setAvailable(width);
     };
-    const measureRows = (rows: readonly Element[]) => {
-      if (rows.length === 0) return;
+    // Heights are read here, as the observer reports them, and handed on as plain numbers. Rows
+    // that have gone keep theirs, so a branch opened again starts at the height it had.
+    const observer = new ResizeObserver(entries => {
       const factor = scale();
+      const measured: [string, number][] = [];
+      for (const entry of entries) {
+        const row = entry.target;
+        if (row === area) {
+          measureWidth();
+          continue;
+        }
+        const key = row instanceof HTMLElement ? row.dataset.key : undefined;
+        if (!key || !row.isConnected) continue;
+        const pixels = entry.borderBoxSize?.[0]?.blockSize ?? row.getBoundingClientRect().height;
+        if (pixels > 0) measured.push([key, pixels / factor]);
+      }
+      if (measured.length === 0) return;
       setHeights(previous => {
         let next: Map<string, number> | null = null;
-        for (const row of rows) {
-          const key = row instanceof HTMLElement ? row.dataset.key : undefined;
-          const height = row.getBoundingClientRect().height / factor;
-          if (!key || !row.isConnected || height <= 0) continue;
+        for (const [key, height] of measured) {
           if (Math.abs((previous.get(key) ?? 0) - height) < 0.5) continue;
           next ??= new Map(previous);
           next.set(key, height);
         }
         return next ?? previous;
       });
-    };
-    const observer = new ResizeObserver(entries => {
-      if (entries.some(entry => entry.target === area)) measureWidth();
-      measureRows(entries.map(entry => entry.target).filter(target => target !== area));
     });
     observer.observe(area);
     // Rows come and go as branches open and levels load: watch each one while it's there.
@@ -688,6 +710,11 @@ interface FocusRowOptions {
   scroll?: boolean;
   /** Called once the row has been found, or given up on. */
   onDone?: () => void;
+  /**
+   * Where the row should be drawn, asked on each try: until the tree has drawn it there (it draws
+   * a moment after the layout changes), it isn't scrolled to.
+   */
+  placedAt?: () => Box | undefined;
 }
 
 /**
@@ -697,14 +724,18 @@ interface FocusRowOptions {
 function focusRowWhenDrawn(
   area: RefObject<HTMLElement | null>,
   key: string,
-  {shouldFocus, scroll = false, onDone}: FocusRowOptions
+  {shouldFocus, scroll = false, onDone, placedAt}: FocusRowOptions
 ): () => void {
   let frame = 0;
   let framesLeft = 10;
   const attempt = () => {
     const rows = area.current?.querySelectorAll<HTMLElement>('[role="row"]') ?? [];
     const row = [...rows].find(element => element.dataset.key === key);
-    if (!row && framesLeft-- > 0) {
+    const box = placedAt?.();
+    const isDrawn =
+      row !== undefined &&
+      (box === undefined || (row.style.left === scaled(box.x) && row.style.top === scaled(box.y)));
+    if (!isDrawn && framesLeft-- > 0) {
       frame = requestAnimationFrame(attempt);
       return;
     }
@@ -718,27 +749,71 @@ function focusRowWhenDrawn(
   return () => cancelAnimationFrame(frame);
 }
 
+/** How long after revealing the person the chart keeps them in view while rows settle. */
+const SETTLE_MS = 1500;
+
+/** What the reader does to take over: from then on, the chart leaves the scrolling to them. */
+const TAKEOVER_EVENTS = ['keydown', 'pointerdown', 'wheel', 'touchstart'] as const;
+
 /**
- * Once the person to show is in the chart, scrolls them into view and, unless the reader has
- * already moved focus somewhere (the page heading has it after arriving), focuses their card.
- * Once per person.
+ * Once the person to show is in the chart and `isSettled` (their levels have arrived and their row
+ * is measured), scrolls them into view and, unless the reader has already moved focus somewhere
+ * (the page heading has it after arriving), focuses their card. Once per person. For a moment
+ * after, if their card moves (rows above still growing to fit their text, a font arriving), it
+ * scrolls them back into view, until the reader presses a key, clicks, touches or scrolls.
  */
 function useRevealTarget(
   area: RefObject<HTMLElement | null>,
   targetKey: string | null,
-  layout: ChartLayout
+  layout: ChartLayout,
+  isSettled: boolean
 ) {
-  const revealed = useRef<string | null>(null);
-  const isPlaced = targetKey !== null && layout.boxes.has(targetKey);
+  const revealed = useRef<{key: string; place: string; until: number} | null>(null);
+  const box = targetKey === null ? undefined : layout.boxes.get(targetKey);
+  const place = box ? `${box.x},${box.y}` : null;
+  const latest = useRef({box, place});
+  latest.current = {box, place};
+  const placedAt = useCallback(() => latest.current.box, []);
+  const canReveal = isSettled && place !== null;
+
   useEffect(() => {
-    if (!isPlaced || targetKey === null || revealed.current === targetKey) return;
-    revealed.current = targetKey;
+    if (!canReveal || targetKey === null || revealed.current?.key === targetKey) return;
     return focusRowWhenDrawn(area, targetKey, {
       shouldFocus: () => {
         const active = document.activeElement;
         return !active || active === document.body || active.id === PAGE_HEADING_ID;
       },
-      scroll: true
+      scroll: true,
+      placedAt,
+      onDone: () => {
+        revealed.current = {
+          key: targetKey,
+          place: latest.current.place ?? '',
+          until: Date.now() + SETTLE_MS
+        };
+      }
     });
-  }, [area, isPlaced, targetKey]);
+  }, [area, canReveal, targetKey, placedAt]);
+
+  useEffect(() => {
+    const shown = revealed.current;
+    if (!shown || shown.key !== targetKey || place === null || place === shown.place) return;
+    shown.place = place;
+    if (Date.now() > shown.until) return;
+    return focusRowWhenDrawn(area, shown.key, {shouldFocus: () => false, scroll: true, placedAt});
+  }, [area, place, targetKey, placedAt]);
+
+  useEffect(() => {
+    const takeOver = () => {
+      if (revealed.current) revealed.current.until = 0;
+    };
+    for (const type of TAKEOVER_EVENTS) {
+      window.addEventListener(type, takeOver, {capture: true, passive: true});
+    }
+    return () => {
+      for (const type of TAKEOVER_EVENTS) {
+        window.removeEventListener(type, takeOver, {capture: true});
+      }
+    };
+  }, []);
 }

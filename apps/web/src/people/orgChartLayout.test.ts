@@ -1,13 +1,17 @@
 import type {OrgChartPerson} from '@beacon/core';
 import {describe, expect, it} from 'vitest';
 import {
+  AVATAR_HIDE_BELOW,
+  AVATAR_SHOW_ABOVE,
   type Box,
   CARD_HEIGHT,
   CARD_WIDTH,
   type ChartLayout,
   INDENT,
+  initialsShown,
   layoutChart,
   type LayoutMode,
+  listFitWidth,
   MIN_CARD_WIDTH,
   MIN_INDENT,
   PADDING,
@@ -287,5 +291,47 @@ describe('the list layout on narrow screens', () => {
   it('leaves the chart layout as wide as it needs, scrolling sideways', () => {
     const nodes = bigTree(4, 4);
     expect(layoutChart(nodes, 'chart', {available: 288})).toEqual(layoutChart(nodes, 'chart'));
+  });
+});
+
+describe('listFitWidth', () => {
+  it('leaves the list unfitted while every card gets its full width and the full indent', () => {
+    // Four levels need 8 + 3 × 40 + 240 + 8 = 376.
+    const nodes = deepTree(4);
+    expect(listFitWidth(nodes, undefined)).toBeUndefined();
+    expect(listFitWidth(nodes, 376)).toBeUndefined();
+    expect(listFitWidth(nodes, 1200)).toBeUndefined();
+    expect(layoutChart(nodes, 'list', {available: 376})).toEqual(layoutChart(nodes, 'list'));
+  });
+
+  it('fits it in whole units below that, so a fraction of a pixel changes nothing', () => {
+    const nodes = deepTree(4);
+    expect(listFitWidth(nodes, 375.9)).toBe(375);
+    expect(listFitWidth(nodes, 358)).toBe(358);
+    expect(listFitWidth(nodes, 288 / 1.25)).toBe(230);
+    expect(listFitWidth(deepTree(1), 256)).toBeUndefined();
+    expect(listFitWidth(deepTree(1), 255.5)).toBe(255);
+  });
+});
+
+describe('initialsShown', () => {
+  it('hides the initials on narrow cards and shows them on wide ones', () => {
+    expect(initialsShown(CARD_WIDTH, true)).toBe(true);
+    expect(initialsShown(CARD_WIDTH, false)).toBe(true);
+    expect(initialsShown(MIN_CARD_WIDTH, true)).toBe(false);
+    expect(initialsShown(MIN_CARD_WIDTH, false)).toBe(false);
+  });
+
+  it('keeps its last choice in between, wider than a scrollbar, so cards never flip-flop', () => {
+    expect(AVATAR_SHOW_ABOVE - AVATAR_HIDE_BELOW).toBeGreaterThanOrEqual(20);
+    for (const width of [AVATAR_HIDE_BELOW, 205, AVATAR_SHOW_ABOVE]) {
+      expect(initialsShown(width, true)).toBe(true);
+      expect(initialsShown(width, false)).toBe(false);
+    }
+    expect(initialsShown(AVATAR_HIDE_BELOW - 1, true)).toBe(false);
+    expect(initialsShown(AVATAR_SHOW_ABOVE + 1, false)).toBe(true);
+    // Before a card has a box, it keeps what it had.
+    expect(initialsShown(undefined, true)).toBe(true);
+    expect(initialsShown(undefined, false)).toBe(false);
   });
 });
