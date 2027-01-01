@@ -212,7 +212,7 @@
           "admin"
         ],
         "summary": "Remove sample data",
-        "description": "Starts removing everything sample and answers straight away; follow it with `GET`. It\ndeletes every sample person and sample group, everything sample people wrote or did anywhere,\nand everything attached to sample posts or inside sample groups, including what real people\nadded there (posts, comments, replies, reactions, votes). Real posts and comments that\nmention a sample person stay as written. While real people report to sample people, nothing\nis removed and the run fails saying so. With nothing to remove it only clears a failed\nstatus. For owners; one run at a time. Answers 404 unless the server runs with\n`BEACON_SAMPLE_DATA=on`.",
+        "description": "Starts removing everything sample and answers straight away; follow it with `GET`. It\ndeletes every sample person and sample group, everything sample people wrote or did anywhere,\nand everything attached to sample posts or inside sample groups, including what real people\ndid there (posts, comments, replies, reactions, votes and views, and memberships of and\nrequests to join sample groups). Real posts and comments that mention a sample person stay\nas written. While real people report to sample people, nothing\nis removed and the run fails saying so. With nothing to remove it only clears a failed\nstatus. For owners; one run at a time. Answers 404 unless the server runs with\n`BEACON_SAMPLE_DATA=on`.",
         "operationId": "removeSampleData",
         "responses": {
           "202": {
