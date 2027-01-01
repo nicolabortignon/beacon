@@ -219,7 +219,7 @@ describe('AnnouncementStrip', () => {
     expect(liveRegion()?.textContent).toBe('Announcement acknowledged');
   });
 
-  it('neither moves focus nor announces when one goes that wasn’t acknowledged here', async () => {
+  it('neither moves focus nor announces when one leaves unacknowledged', async () => {
     const {user, show} = renderStrip([first, second]);
 
     await user.click(acknowledgeIn('Announcement 2'));

@@ -1,9 +1,10 @@
 import {Button} from '@react-spectrum/s2';
 import {focusRing, style} from '@react-spectrum/s2/style' with {type: 'macro'};
-import {useEffect, useId, useLayoutEffect, useRef, useState} from 'react';
+import {useId, useLayoutEffect, useRef, useState} from 'react';
 import {Link, type LinkProps} from 'react-aria-components';
 import {PAGE_HEADING_ID} from '../app/PageHeading';
 import {formatRelativeTime} from '../lib/format';
+import {useNow} from './useNow';
 
 /** An announcement, as its banner shows it. Plain props: the banner knows nothing of the API. */
 export interface Announcement {
@@ -25,16 +26,6 @@ export type AnnouncementBannerProps = Announcement & {
   /** While the acknowledgement is on its way: Acknowledge shows progress and can't be pressed. */
   isAcknowledging?: boolean;
 };
-
-/** The current time, updated every minute, so relative times stay true while a page is open. */
-function useNow(intervalMs = 60_000): number {
-  const [now, setNow] = useState(Date.now);
-  useEffect(() => {
-    const timer = setInterval(() => setNow(Date.now()), intervalMs);
-    return () => clearInterval(timer);
-  }, [intervalMs]);
-  return now;
-}
 
 // On layer 1, set back from the posts on layer 2 around it. Focusable from script only (after
 // the banner before it is acknowledged), with a focus ring then.
@@ -91,7 +82,8 @@ const excerptText = style({font: 'body', margin: 0, lineClamp: 3, overflowWrap: 
 /**
  * An announcement pinned above the feed until the reader acknowledges it: an "Announcement"
  * label, the title (the one link, to the full post), who posted it, where and when, the start of
- * what it says, and Acknowledge. Acknowledge is not an accent button: the page has its own.
+ * what it says, and Acknowledge. Acknowledge is S2's primary (neutral) button, never the accent:
+ * the page has its own accent action.
  */
 export function AnnouncementBanner({
   id,
@@ -137,7 +129,7 @@ export function AnnouncementBanner({
         {excerpt}
       </p>
       <Button
-        variant="secondary"
+        variant="primary"
         isPending={isAcknowledging}
         onPress={onAcknowledge}
         aria-describedby={titleId}

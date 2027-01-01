@@ -8,10 +8,10 @@ import {
   NotificationBadge
 } from '@react-spectrum/s2';
 import {style} from '@react-spectrum/s2/style' with {type: 'macro'};
-import {useEffect, useState} from 'react';
 import type {LinkProps} from 'react-aria-components';
 import {Initials} from '../app/Initials';
 import {formatRelativeTime} from '../lib/format';
+import {useNow} from './useNow';
 
 /** One notification, as the list shows it. Plain props: the list knows nothing of the API. */
 export interface NotificationItem {
@@ -29,16 +29,6 @@ export interface NotificationItem {
   isUnread: boolean;
   /** Where the notification leads; app paths are typed through AppShell's RouterConfig. */
   href: NonNullable<LinkProps['href']>;
-}
-
-/** The current time, updated every minute, so relative times stay true while a page is open. */
-function useNow(intervalMs = 60_000): number {
-  const [now, setNow] = useState(Date.now);
-  useEffect(() => {
-    const timer = setInterval(() => setNow(Date.now()), intervalMs);
-    return () => clearInterval(timer);
-  }, [intervalMs]);
-  return now;
 }
 
 // Inside a ListView row, children are laid out on the row's grid: S2 names its areas "icon",
