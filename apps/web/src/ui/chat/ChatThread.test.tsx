@@ -1,0 +1,351 @@
+import {Provider} from '@react-spectrum/s2';
+import {fireEvent, render, screen, within} from '@testing-library/react';
+import userEvent from '@testing-library/user-event';
+import type {ReactNode} from 'react';
+import {beforeEach, describe, expect, it, vi} from 'vitest';
+import {announce} from '../announce';
+import type {ChatMessage} from './chatModel';
+import {ChatThread, type ChatThreadProps} from './ChatThread';
+
+// What it says is the announcer's business (see announce.test.ts); here, only that it asks.
+vi.mock('../announce', () => ({announce: vi.fn()}));
+
+// Local times, so calendar days are the reader's whatever the machine's time zone.
+const at = (day: number, hour: number, minute: number) =>
+  new Date(2027, 0, day, hour, minute).toISOString();
+// Friday 8 January 2027, midday.
+const now = new Date(2027, 0, 8, 12, 0).getTime();
+
+function ada(id: string, sentAt: string, text: string): ChatMessage {
+  return {id, authorId: 'ada', authorName: 'Ada Lovelace', text, sentAt, isOwn: false};
+}
+function ben(id: string, sentAt: string, text: string): ChatMessage {
+  return {id, authorId: 'ben', authorName: 'Ben Carter', text, sentAt, isOwn: false};
+}
+function mine(
+  id: string,
+  sentAt: string,
+  text: string,
+  status?: ChatMessage['status']
+): ChatMessage {
+  return {id, authorId: 'me', authorName: 'Maya Lindqvist', text, sentAt, isOwn: true, status};
+}
+
+const conversation: ChatMessage[] = [
+  ada('m1', at(7, 17, 30), 'See you tomorrow'),
+  ada('m2', at(8, 9, 0), 'Lunch?'),
+  ada('m3', at(8, 9, 2), 'At noon'),
+  mine('m4', at(8, 9, 10), 'Yes', 'seen')
+];
+
+function S2({children}: {children: ReactNode}) {
+  return <Provider locale="en-GB">{children}</Provider>;
+}
+
+function renderThread(props: Partial<ChatThreadProps> = {}) {
+  const user = userEvent.setup();
+  const all: ChatThreadProps = {
+    'aria-label': 'Messages with Ada Lovelace',
+    messages: conversation,
+    now,
+    ...props
+  };
+  const result = render(<ChatThread {...all} />, {wrapper: S2});
+  return {
+    user,
+    ...result,
+    rerender: (changes: Partial<ChatThreadProps>) =>
+      result.rerender(<ChatThread {...all} {...changes} />)
+  };
+}
+
+const thread = () => screen.getByRole('region', {name: 'Messages with Ada Lovelace'});
+const items = () => screen.getAllByRole('listitem');
+
+/** The text a screen reader reads in `element`: hidden parts and buttons left out. */
+function spoken(element: Element): string {
+  let text = '';
+  for (const node of element.childNodes) {
+    if (node.nodeType === Node.TEXT_NODE) text += node.textContent ?? '';
+    else if (
+      node instanceof Element &&
+      node.getAttribute('aria-hidden') !== 'true' &&
+      node.tagName !== 'BUTTON'
+    ) {
+      text += spoken(node);
+    }
+  }
+  return text;
+}
+
+beforeEach(() => {
+  vi.mocked(announce).mockClear();
+});
+
+describe('ChatThread', () => {
+  it('is a scrollable region named by its label that the keyboard can reach', () => {
+    renderThread();
+
+    expect(thread().tabIndex).toBe(0);
+    // Announcements go through the shared announcer, not a log region.
+    expect(screen.queryByRole('log')).toBeNull();
+    expect(thread().closest('[aria-live]')).toBeNull();
+  });
+
+  it('marks each local day with a heading, so screen reader users can jump between days', () => {
+    renderThread();
+
+    const headings = screen.getAllByRole('heading', {level: 2});
+    expect(headings.map(heading => heading.textContent)).toEqual(['Yesterday', 'Today']);
+  });
+
+  it('takes the heading level the page needs', () => {
+    renderThread({headingLevel: 3});
+
+    expect(screen.getAllByRole('heading', {level: 3})).toHaveLength(2);
+  });
+
+  it('reads each message as who wrote it, when, and what it says', () => {
+    renderThread();
+
+    expect(items().map(item => spoken(item).trim())).toEqual([
+      'Ada Lovelace, 17:30: See you tomorrow',
+      'Ada Lovelace, 09:00: Lunch?',
+      'Ada Lovelace, 09:02: At noon',
+      // The receipt under it follows, in a line of its own.
+      'You, 09:10: YesSeen'
+    ]);
+    for (const [index, item] of items().entries()) {
+      const time = item.querySelector('time');
+      expect(time?.getAttribute('dateTime')).toBe(conversation[index]!.sentAt);
+    }
+  });
+
+  it('shows the author’s initials, name and time once, at the start of a group', () => {
+    renderThread();
+    const [yesterday, lunch, noon] = items();
+
+    expect(within(yesterday!).getByText('Ada Lovelace')).toBeDefined();
+    expect(within(lunch!).getByText('Ada Lovelace')).toBeDefined();
+    expect(within(lunch!).getByText('AL')).toBeDefined();
+    expect(within(noon!).queryByText('Ada Lovelace')).toBeNull();
+    expect(within(noon!).queryByText('AL')).toBeNull();
+  });
+
+  it('marks where unread messages start with a heading, and shows their author again', () => {
+    renderThread({lastReadMessageId: 'm2'});
+    const [, lunch, noon] = items();
+
+    const line = screen.getByRole('heading', {level: 2, name: 'Unread messages'});
+    expect(lunch!.compareDocumentPosition(line) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+    expect(line.compareDocumentPosition(noon!) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+    expect(within(noon!).getByText('Ada Lovelace')).toBeDefined();
+    expect(items()).toHaveLength(4);
+  });
+
+  it('draws no unread line when only the reader wrote since, or the last read isn’t loaded', () => {
+    const {rerender} = renderThread({lastReadMessageId: 'm3'});
+    expect(screen.queryByRole('heading', {name: 'Unread messages'})).toBeNull();
+
+    rerender({lastReadMessageId: 'older'});
+    expect(screen.queryByRole('heading', {name: 'Unread messages'})).toBeNull();
+  });
+
+  it('shows no name or initials on the reader’s own messages', () => {
+    renderThread();
+    const own = items()[3]!;
+
+    expect(within(own).queryByText('Maya Lindqvist')).toBeNull();
+    expect(within(own).queryByText('ML')).toBeNull();
+  });
+
+  it('puts the receipt under the reader’s last message only', () => {
+    renderThread({
+      messages: [
+        mine('m1', at(8, 9, 0), 'Morning', 'seen'),
+        ada('m2', at(8, 9, 1), 'Morning!'),
+        mine('m3', at(8, 9, 2), 'Coffee?', 'sending')
+      ]
+    });
+
+    expect(within(items()[0]!).queryByText('Seen')).toBeNull();
+    expect(within(items()[2]!).getByText('Sending…')).toBeDefined();
+  });
+
+  it('marks every failed message "Not sent", with a button to try again', async () => {
+    const onRetry = vi.fn();
+    const {user} = renderThread({
+      onRetry,
+      messages: [
+        mine('m1', at(8, 9, 0), 'First', 'failed'),
+        mine('m2', at(8, 9, 1), 'Second', 'sent')
+      ]
+    });
+    const failed = items()[0]!;
+
+    expect(spoken(failed).trim()).toBe('You, 09:00: First, Not sent');
+    expect(within(items()[1]!).getByText('Sent')).toBeDefined();
+    await user.click(within(failed).getByRole('button', {name: 'Try again'}));
+    expect(onRetry).toHaveBeenCalledWith('m1');
+  });
+
+  it('shows who is typing below the last message, without announcing it', () => {
+    const {rerender} = renderThread();
+
+    rerender({typingNames: ['Ada Lovelace']});
+
+    const typing = screen.getByText('Ada Lovelace is typing…');
+    const last = items().at(-1)!;
+    expect(last.compareDocumentPosition(typing) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+    expect(typing.closest('[aria-live]')).toBeNull();
+    expect(announce).not.toHaveBeenCalled();
+  });
+
+  it('keeps a message’s line breaks and shows HTML in it as text', () => {
+    renderThread({messages: [ada('m1', at(8, 9, 0), 'One\nTwo <b>three</b>')]});
+
+    expect(items()[0]!.querySelector('b')).toBeNull();
+    expect(items()[0]!.textContent).toContain('One\nTwo <b>three</b>');
+  });
+
+  it('renders message bodies with renderBody when given', () => {
+    renderThread({renderBody: message => <strong>{message.text.toUpperCase()}</strong>});
+
+    expect(within(items()[1]!).getByText('LUNCH?').tagName).toBe('STRONG');
+    expect(spoken(items()[1]!).trim()).toBe('Ada Lovelace, 09:00: LUNCH?');
+  });
+
+  it('shows progress at the top while older messages load', () => {
+    renderThread({isLoadingOlder: true});
+
+    const progress = screen.getByRole('progressbar', {name: 'Loading older messages'});
+    expect(
+      progress.compareDocumentPosition(items()[0]!) & Node.DOCUMENT_POSITION_FOLLOWING
+    ).toBeTruthy();
+  });
+});
+
+describe('ChatThread announcements', () => {
+  it('announces a message someone else sends while the thread is open', () => {
+    const {rerender} = renderThread();
+
+    rerender({messages: [...conversation, ben('m5', at(8, 9, 12), 'On my way')]});
+
+    expect(announce).toHaveBeenCalledExactlyOnceWith('Ben Carter: On my way');
+  });
+
+  it('announces nothing on first render, for the reader’s own, or for older messages', () => {
+    const {rerender} = renderThread({messages: conversation.slice(1)});
+    expect(announce).not.toHaveBeenCalled();
+
+    rerender({messages: [...conversation.slice(1), mine('m5', at(8, 9, 12), 'Bye')]});
+    rerender({messages: [...conversation, mine('m5', at(8, 9, 12), 'Bye')]});
+
+    expect(announce).not.toHaveBeenCalled();
+  });
+});
+
+describe('ChatThread scrolling', () => {
+  // jsdom has no layout: the thread's content is this tall, in a view 500px high.
+  let contentHeight = 2000;
+  beforeEach(() => {
+    contentHeight = 2000;
+    vi.spyOn(HTMLElement.prototype, 'scrollHeight', 'get').mockImplementation(() => contentHeight);
+    vi.spyOn(HTMLElement.prototype, 'clientHeight', 'get').mockReturnValue(500);
+  });
+
+  function scrollTo(top: number) {
+    thread().scrollTop = top;
+    fireEvent.scroll(thread());
+  }
+
+  const newMessage = ben('m5', at(8, 9, 12), 'On my way');
+
+  it('starts at the latest message', () => {
+    renderThread();
+
+    expect(thread().scrollTop).toBe(2000);
+  });
+
+  it('opens at the unread line when what follows it doesn’t fit, then follows as usual', () => {
+    // The line is 900px down the content; everything else sits at the top.
+    vi.spyOn(Element.prototype, 'getBoundingClientRect').mockImplementation(function (
+      this: Element
+    ) {
+      const isLine = this.tagName === 'H2' && this.textContent === 'Unread messages';
+      return DOMRect.fromRect({y: isLine ? 900 : 0});
+    });
+    const {rerender} = renderThread({lastReadMessageId: 'm2'});
+
+    expect(thread().scrollTop).toBe(888);
+    expect(screen.queryByRole('button', {name: 'New messages'})).toBeNull();
+
+    rerender({messages: [...conversation, newMessage], lastReadMessageId: 'm2'});
+    expect(thread().scrollTop).toBe(888);
+    expect(screen.getByRole('button', {name: 'New messages'})).toBeDefined();
+  });
+
+  it('stays at the bottom when new messages arrive and the reader is there', () => {
+    const {rerender} = renderThread();
+    scrollTo(1500);
+
+    contentHeight = 2100;
+    rerender({messages: [...conversation, newMessage]});
+
+    expect(thread().scrollTop).toBe(2100);
+    expect(screen.queryByRole('button', {name: 'New messages'})).toBeNull();
+  });
+
+  it('offers "New messages" to a reader who scrolled up, taking them to the latest', async () => {
+    const {user, rerender} = renderThread();
+    scrollTo(600);
+
+    contentHeight = 2100;
+    rerender({messages: [...conversation, newMessage]});
+
+    expect(thread().scrollTop).toBe(600);
+    await user.click(screen.getByRole('button', {name: 'New messages'}));
+    expect(thread().scrollTop).toBe(2100);
+    expect(document.activeElement).toBe(thread());
+    expect(screen.queryByRole('button', {name: 'New messages'})).toBeNull();
+  });
+
+  it('drops "New messages" once the reader scrolls down to them', () => {
+    const {rerender} = renderThread();
+    scrollTo(600);
+    contentHeight = 2100;
+    rerender({messages: [...conversation, newMessage]});
+
+    scrollTo(1600);
+
+    expect(screen.queryByRole('button', {name: 'New messages'})).toBeNull();
+  });
+
+  it('goes to the bottom when the reader sends a message, wherever they were', () => {
+    const {rerender} = renderThread();
+    scrollTo(600);
+
+    contentHeight = 2100;
+    rerender({messages: [...conversation, mine('m5', at(8, 9, 12), 'Bye', 'sending')]});
+
+    expect(thread().scrollTop).toBe(2100);
+  });
+
+  it('asks for older messages near the top, and keeps the reader’s place when they come', () => {
+    const onLoadOlder = vi.fn();
+    const {rerender} = renderThread({messages: conversation.slice(2), onLoadOlder});
+    onLoadOlder.mockClear();
+
+    scrollTo(40);
+    expect(onLoadOlder).toHaveBeenCalledOnce();
+    // Once per visit to the top, not on every scroll event there.
+    scrollTo(30);
+    expect(onLoadOlder).toHaveBeenCalledOnce();
+
+    contentHeight = 2600;
+    rerender({messages: conversation, onLoadOlder});
+
+    // 600px of older messages above: still 30px into what was the top.
+    expect(thread().scrollTop).toBe(630);
+  });
+});
