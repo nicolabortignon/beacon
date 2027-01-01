@@ -68,6 +68,8 @@ const KNOWN_DIFFERENCES: Readonly<Record<string, string>> = {
     'The text of a link shown as text, https://x.test/shown, is written as a bare URL, which becomes a link.',
   'a URL whose host URL parsers read differently renders as text':
     'URLs shown as text, such as https://good.test\\@evil.test/, are written as bare URLs, whose start becomes a link.',
+  'a link with a user name renders as text':
+    'URLs shown as text, such as https://good.com@evil.com/, are written as bare URLs, whose start becomes a link.',
   'a direction mark ends a URL before linkify-it reads what follows':
     'A bare URL that a direction mark ends inside emphasis is written with an escaped colon, so it is text.'
 };

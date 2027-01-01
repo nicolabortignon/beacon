@@ -5941,8 +5941,53 @@
     "plainText": "https://good.test\\@evil.test/ https://ex%61mple.test/ a shot"
   },
   {
-    "name": "IPv6 hosts, users and ports that both read the same stay links",
-    "input": "<https://[::1]:8080/a> <https://ana@x.test:/b> https://x.test/c\\d",
+    "name": "a link with a user name renders as text",
+    "input": "<https://good.com@evil.com/> <https://good.com%2F@evil.com/> <https://good.com;@evil.com/> [x](<https://good.com\t@evil.com/>) [y](https://ana@x.test/) https://x.test/@ana?to=a@b and <mailto:ana@x.test>",
+    "ast": [
+      {
+        "type": "paragraph",
+        "children": [
+          {
+            "type": "text",
+            "text": "https://good.com@evil.com/ https://good.com%2F@evil.com/ https://good.com;@evil.com/ x y "
+          },
+          {
+            "type": "link",
+            "href": "https://x.test/@ana?to=a@b",
+            "children": [
+              {
+                "type": "text",
+                "text": "https://x.test/@ana?to=a@b"
+              }
+            ]
+          },
+          {
+            "type": "text",
+            "text": " and "
+          },
+          {
+            "type": "link",
+            "href": "mailto:ana@x.test",
+            "children": [
+              {
+                "type": "text",
+                "text": "mailto:ana@x.test"
+              }
+            ]
+          }
+        ]
+      }
+    ],
+    "mentions": [],
+    "hashtags": [],
+    "links": [
+      "https://x.test/@ana?to=a@b"
+    ],
+    "plainText": "https://good.com@evil.com/ https://good.com%2F@evil.com/ https://good.com;@evil.com/ x y https://x.test/@ana?to=a@b and mailto:ana@x.test"
+  },
+  {
+    "name": "IPv6 hosts and ports that both read the same stay links",
+    "input": "<https://[::1]:8080/a> <https://x.test:/b> https://x.test/c\\d",
     "ast": [
       {
         "type": "paragraph",
@@ -5963,11 +6008,11 @@
           },
           {
             "type": "link",
-            "href": "https://ana@x.test:/b",
+            "href": "https://x.test:/b",
             "children": [
               {
                 "type": "text",
-                "text": "https://ana@x.test:/b"
+                "text": "https://x.test:/b"
               }
             ]
           },
@@ -5992,10 +6037,10 @@
     "hashtags": [],
     "links": [
       "https://[::1]:8080/a",
-      "https://ana@x.test:/b",
+      "https://x.test:/b",
       "https://x.test/c%5Cd"
     ],
-    "plainText": "https://[::1]:8080/a https://ana@x.test:/b https://x.test/c\\d"
+    "plainText": "https://[::1]:8080/a https://x.test:/b https://x.test/c\\d"
   },
   {
     "name": "a bare URL ends before a right-to-left mark",
