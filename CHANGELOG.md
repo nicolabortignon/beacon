@@ -12,6 +12,29 @@ Pinned announcements say what they are with a badge, as Spectrum 2 does.
 ### Changed
 - A pinned announcement's "Announcement" label is now a neutral grey badge instead of plain grey text, on the web and in the mobile app. Screen readers still hear it first, before the title.
 
+## [0.0.31] - 2027-01-01
+
+Chat on the web: your conversations, live, with unread counts on the Chat tab.
+
+### Added
+- Chat on the web: Chat lists your conversations, latest first, each with its last message, when, and how many messages you haven't read ("99+" from 100), and the Chat tab and side navigation count the conversations with unread messages. Opening one shows its messages, with Markdown as in posts, day by day, grouped by person, with a line where the unread ones start; older ones load as you scroll up. New messages arrive as they're sent, and screen readers hear them; a conversation you're looking at is marked read as they come.
+- Writing a message: Enter sends (Shift+Enter adds a line), up to 4,000 characters. It shows at once as "Sending…", then "Sent"; one that couldn't be sent stays as "Not sent", with a toast saying why, and "Try again" sends it once, even if the first try got through. You can't write to someone whose account is deactivated, and the field says so.
+- Starting a chat: "New chat" finds people by name, email address, job title or department. One person opens your one-to-one with them; two or more start a group, which you can name. "Message" on someone's profile opens your one-to-one with them. In a group, More actions lists its people and lets you leave it; in a one-to-one, it opens their profile.
+
+## [0.0.30] - 2027-01-01
+
+Easier to see and to use in the mobile app: a focus ring for keyboard users, switches that stand out when off, Spectrum 2 text fields, and everyone's own colour in notifications.
+
+### Added
+- A radio group among the mobile app's building blocks, as in Spectrum 2: a question, its options (each with an optional line of explanation), help underneath, and an error message that turns the options red and is read out when it appears. The mobile "Report" sheet will use it for its reasons.
+
+### Fixed
+- Keyboard users on phones and tablets (an iPad or Android keyboard, an Android D-pad) now see where focus is: buttons, fields, search, segmented controls, checkboxes, radio buttons, switches, list rows, notifications and action sheet rows draw Spectrum 2's blue focus ring when they have keyboard focus, and not after a tap. iOS already draws its own highlight on controls with Full Keyboard Access, so there the ring appears on text fields.
+- Switches are easier to see when off: the off track is now a mid grey, at least 3:1 against the page in light and dark, where it was a pale grey that almost disappeared on white.
+- Notice alerts have their own icon, a diamond, as in Spectrum 2, so they no longer look like error alerts in everything but colour.
+- Text fields in the mobile app follow Spectrum 2 more closely: its spacing inside the field, a darker border with focus, help text that's easier to read and greys out with the field, and an alert icon before every error message, so errors don't rely on colour alone. Search fields get the same darker border with focus.
+- Notifications now show the initials of whoever did it in that person's own colour, on the web and in the mobile app, instead of grey for everyone.
+
 ## [0.0.29] - 2027-01-01
 
 Profiles show the whole reporting line, from the top of the organisation down to the person's manager.

@@ -10,6 +10,7 @@ import {
 } from './announcementBannerModel';
 import { Badge } from './Badge';
 import { Button } from './Button';
+import { focusRingStyle, useFocusRing } from './focusRing';
 import { Text } from './Text';
 import { useTheme } from './theme';
 
@@ -61,6 +62,7 @@ export function AnnouncementBanner({
 }: AnnouncementBannerProps) {
   const theme = useTheme();
   const { colors, spacing, cornerRadius } = theme;
+  const { focusVisible, focusProps } = useFocusRing();
   return (
     <View
       style={[
@@ -81,15 +83,20 @@ export function AnnouncementBanner({
         accessibilityLabel={announcementLabel({ title, authorName, groupName, time, excerpt })}
         accessibilityHint="Opens the announcement"
         onPress={onOpen}
-        style={({ pressed }) => ({
-          gap: spacing[100],
-          // The pressed grey reaches a little past the text, inside the banner's padding.
-          margin: -spacing[100],
-          padding: spacing[100],
-          borderRadius: cornerRadius.medium,
-          borderCurve: 'continuous',
-          backgroundColor: pressed ? colors.gray[200] : 'transparent',
-        })}
+        {...focusProps}
+        style={({ pressed }) => [
+          {
+            gap: spacing[100],
+            // The pressed grey reaches a little past the text, inside the banner's padding.
+            margin: -spacing[100],
+            padding: spacing[100],
+            borderRadius: cornerRadius.medium,
+            borderCurve: 'continuous',
+            backgroundColor: pressed ? colors.gray[200] : 'transparent',
+          },
+          // The ring fits in the rest of the banner's padding.
+          focusRingStyle(colors, focusVisible),
+        ]}
       >
         <Badge variant={ANNOUNCEMENT_KIND_VARIANT}>{ANNOUNCEMENT_EYEBROW}</Badge>
         <Text variant="title">{title}</Text>
