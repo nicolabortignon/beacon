@@ -64,7 +64,14 @@ async fn creating_a_group_makes_the_creator_its_admin(db: PgPool) {
     let (status, seen_by_owner) = answer(app.send(owner.get(&group_uri(&group, ""))).await).await;
     assert_eq!(status, StatusCode::OK);
     assert_eq!(seen_by_owner["viewerRole"], Value::Null);
-    assert_eq!(seen_by_owner["viewer"]["canRequest"], true);
+    assert_eq!(
+        (
+            &seen_by_owner["viewer"]["canJoin"],
+            &seen_by_owner["viewer"]["canRequest"]
+        ),
+        (&json!(true), &json!(false)),
+        "org owners join closed groups without asking"
+    );
     assert_eq!(seen_by_owner["viewer"]["canEdit"], false);
     assert_eq!(
         seen_by_owner["viewer"]["canArchive"], true,

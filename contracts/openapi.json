@@ -1564,7 +1564,7 @@
           "groups"
         ],
         "summary": "Join a group",
-        "description": "Joins an open group straight away (`request` is `null`). For a closed group, asks to join\nand returns the pending request; asking again returns the same request. Calling it as a\nmember changes nothing. Archived groups can't be joined (`group_archived`).",
+        "description": "Joins an open group straight away (`request` is `null`). For a closed group, asks to join\nand returns the pending request; asking again returns the same request. Organisation owners\nand admins join closed groups straight away instead, as members, which closes any request\nthey'd made and is audited. Calling it as a member changes nothing. Archived groups can't be\njoined (`group_archived`).",
         "operationId": "joinGroup",
         "parameters": [
           {
@@ -6348,7 +6348,8 @@
             "description": "Change the name, description, privacy and posting."
           },
           "canJoin": {
-            "type": "boolean"
+            "type": "boolean",
+            "description": "Join straight away: open groups, and closed ones for organisation owners and admins, even\nwith a pending request (joining closes it)."
           },
           "canLeave": {
             "type": "boolean",
@@ -6362,7 +6363,8 @@
             "type": "boolean"
           },
           "canRequest": {
-            "type": "boolean"
+            "type": "boolean",
+            "description": "Ask to join: closed groups, for everyone but organisation owners and admins."
           },
           "pendingRequest": {
             "type": "boolean",
@@ -6557,7 +6559,7 @@
       },
       "JoinGroupResponse": {
         "type": "object",
-        "description": "Joined: the group, and for closed groups the pending request.",
+        "description": "Joined: the group, and the pending request when the caller asked to join instead.",
         "required": [
           "group",
           "request"
@@ -6570,7 +6572,7 @@
             "oneOf": [
               {
                 "$ref": "#/components/schemas/JoinRequest",
-                "description": "The pending request when the group is closed; `null` when the caller is a member."
+                "description": "The pending request when the caller asked to join a closed group; `null` when they're a\nmember."
               },
               {
                 "type": "null"
