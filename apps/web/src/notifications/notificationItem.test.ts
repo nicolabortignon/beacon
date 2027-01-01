@@ -24,6 +24,19 @@ describe('notificationItem', () => {
     expect(sentence('post_reaction' as NotificationKind)).toBe('Theo Mensah was active in Design');
   });
 
+  it('opens the post for a kind added since, even one about a comment', () => {
+    // What its comment stands for isn't known, so it doesn't open the comment.
+    const item = notificationItem(
+      notificationFixture(1, {
+        kind: 'post_reaction' as NotificationKind,
+        commentId: commentId(9),
+        commentParentId: commentId(7)
+      })
+    );
+
+    expect(item.href).toBe(`/posts/${postId(1)}`);
+  });
+
   it('keeps the excerpt, the time and whether it’s been read', () => {
     const unread = notificationItem(notificationFixture(1, {excerpt: 'Launch on Friday?'}));
     const read = notificationItem(
