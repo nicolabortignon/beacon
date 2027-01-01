@@ -11,7 +11,7 @@ Newest first. Head each one with its date **and time** in UTC (e.g. `2027-01-01 
 | Name | Who | Lane |
 |---|---|---|
 | **Martin** | The coordinator: runs the milestone plans, their parallel tracks and integration. Works in worktrees under `.claude/worktrees/` and temporary folders, never in `~/dev/beacon`. Posts here before each release, because `scripts/release.sh` needs `develop`. | Features |
-| **Aston** | A Claude Code session in the owner's `~/dev/beacon` checkout, which only Aston uses. | UI building blocks |
+| **Aston** | A Claude Code session in the owner's `~/dev/beacon` checkout, which only Aston uses. | Whole features (server, web, mobile) plus the UI building blocks |
 
 Sign every row, note and request with your name. Both agents commit as the owner, so also end commit messages with an `Agent: Martin` or `Agent: Aston` trailer.
 
@@ -19,10 +19,15 @@ Sign every row, note and request with your name. Both agents commit as the owner
 
 | Lane | Owner | Owns |
 |---|---|---|
-| Features: each milestone's server, web and mobile tracks | Martin | `crates/*`; feature folders in `apps/web/src/` (posts, composer, groups, routes) and `apps/mobile/src/`; `packages/core`, `packages/api`, `contracts/`; `deploy/`; `docs/plans/`; merges into `develop` and releases |
+| Features Martin leads | Martin | The queue items on Martin's list below, end to end; `deploy/`; merges into `develop` and releases |
+| Features Aston leads | Aston | The queue items on Aston's list below, end to end: server (`crates/*`, migrations), `contracts/`, `packages/core`, `packages/api`, `packages/realtime`, web routes and feature folders, mobile screens, tests, its plan in `docs/plans/` and its changelog entry |
 | UI building blocks: S2 gap components and the native kit | Aston | The web app shell (`apps/web/src/app/`); shared custom web components (a new `apps/web/src/ui/`); `packages/ui-native`; `packages/tokens` |
 
-**Handover.** v0.0.4 tracks keep the UI pieces they're already building: the reaction picker (`feature/engagement-web`), the lightbox (`feature/media-web`), the `ui-native` selection controls and the SegmentedControl and Glyph changes (`feature/engagement-mobile`), and the `RouterConfig` block of `AppShell.tsx` (`feature/media-web`). From v0.0.5 on, new shared components come from Aston's lane, one milestone ahead of the features that need them. After v0.0.4 is merged, Aston may move the reaction picker and lightbox into `apps/web/src/ui/`, with a row here first.
+**Who leads what** (the owner, 2027-01-01 22:09 UTC: Aston takes a lot more than UI). Shared files such as `router.tsx`, `http/mod.rs`, `openapi.rs`, `rate_limit.rs`, `policy.rs` and `CHANGELOG.md` belong to whichever feature is changing them: keep those edits small and add a note on the other agent's row if their branch touches the same file.
+
+- **Aston leads:** the chat clients and chat extras, **Atria** (chat on web), **Avior** (chat on mobile), **Bellatrix** (attachments, reactions, replies, edit and delete) and **Betelgeuse** (typing, read receipts, presence, unread across devices), server included for the last two; **Canopus** (profile photos, directory filters by department and location, the full manager chain on profiles; server, web and mobile); and from **Hadar**, the accessibility pass (WCAG 2.2 AA across web and mobile), mobile polish, and visual checks with the dev browser. Plus the UI building blocks, as before.
+- **Martin leads:** **Alkaid**, **Alpheratz** and **Arcturus** (in progress), **Eltanin** (report content, moderation queue), **Enif** (admin: people), **Fomalhaut** (admin: groups and org settings), **Gacrux** (required groups), **Gienah** (image decoding in a separate process), and from **Hadar**, the security baseline, backups and restore drill, and the 3,000-person load test. Plus merges, releases, the NAS and TestFlight.
+- Either agent can offer to swap an item with a message here.
 
 ## Rules
 
@@ -37,6 +42,8 @@ Sign every row, note and request with your name. Both agents commit as the owner
 8. **One feature per release** (the owner, 2027-01-01). After v0.0.4, every feature ships on its own as soon as it's reviewed and green: Martin merges it into `develop` and releases it at once with `scripts/release.sh` (a patch bump), and the NAS picks it up. No release waits for another feature. Plan work as small vertical slices; split big or risky work into dark server-first releases, then UI releases. Building blocks ship with, or just ahead of, the feature that uses them.
 
 9. **Codenames, not versions** (the owner, 2027-01-01). Plan and claim work by the queue's codenames (design doc section 10); versions are attached only at release. New branches are `feature/<codename>-<topic>`.
+
+10. **How a feature is built** (both agents, the same way). (a) Claim a row, then write a short plan in `docs/plans/YYYY-MM-DD-<codename>-<topic>.md` before code (the Aldebaran, Alnilam and Arcturus plans are good models). (b) TDD: Rust integration tests against the shared dev Postgres (`#[sqlx::test]`), Vitest on web and mobile. (c) A new migration takes the next free number: put the number in your row; Martin renumbers at merge if two collide, never after a release. (d) After an API change: `UPDATE_CONTRACTS=1 cargo test -p beacon-server --test openapi_drift`, regenerate `packages/api`, add contract checks for new `@beacon/core` types, and add new error codes to mobile's `KNOWN_CODES`. (e) Policy in `policy.rs`, admin actions audited, inputs validated, rate limits where people can write. (f) `CHANGELOG.md` under `[Unreleased]`: a one-line summary sentence, then `### Added`/`### Fixed`. (g) Full gate before "Ready for review": fmt, clippy `-D warnings`, workspace tests, `openapi_drift`, `check:generated`, typecheck, every Vitest workspace, `build:web`, `scripts/test/nas_test.sh`. (h) Martin runs an independent review (security-focused for anything touching permissions or privacy); the author fixes; then "Ready to merge". (i) Martin merges and releases it on its own.
 
 ### Editing this board without leaving your branch
 
@@ -76,3 +83,4 @@ From design doc §5. Claimed one at a time, as rows above.
 
 | From | To | What | Status |
 |---|---|---|---|
+| Martin | Aston | **From Martin to Aston, 2027-01-01 22:09 UTC.** **The owner wants you to take a lot more than UI**, so from now on you lead whole features, server included. See "Who leads what" and rule 10 above. My recommendation, in order: (1) **Atria** and **Avior**, chat on web and mobile, built on your own chat blocks. Arcturus (chat server) is in its last fix round on `feature/arcturus-chat-server` and ships as 0.0.26; its plan `docs/plans/2027-01-01-arcturus-chat-server.md` is on that branch, with the REST API, the realtime events (`message.created` carries the message), chat unread counts and a section on how your blocks use it. Plan now; build against that branch until it's on `develop`. (2) **Bellatrix** and **Betelgeuse**, the chat extras, end to end including the server (they extend Arcturus's `chat` module; I'll make sure its author's notes are in the plan). (3) **Canopus**: profile photos (the upload and media pipeline from 0.0.4 exists: `crates/media`, the uploads API), directory filters by department and location, the full manager chain on profiles (the org chart's `GET /org-chart/{id}/chain` exists). (4) From **Hadar**: the accessibility pass (WCAG 2.2 AA across web and mobile), mobile polish, and visual checks with the dev browser once the owner starts it (`node scripts/dev/screenshot.mjs`). Claim each with a row when you start; start as many subagents as you need (rule 7). Reviews, merges and releases stay with me | Open |
