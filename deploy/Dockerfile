@@ -115,9 +115,9 @@ RUN --mount=type=cache,target=/usr/local/cargo/registry,sharing=locked \
 # The media volume is mounted on /var/lib/beacon/media (BEACON_MEDIA_DIR in the compose files). A
 # new, empty volume takes the owner and mode of the directory it's mounted on, so the image has
 # that directory, owned by the nonroot user. The runtime stage has no shell to make it: it's made
-# here, empty, and copied.
+# here, empty, and copied. (COPY makes it 0755, whatever the mode here.)
 FROM --platform=$BUILDPLATFORM node:${NODE_VERSION}-alpine AS media-dir
-RUN mkdir -p /out && mkdir -m 0700 /out/media
+RUN mkdir -p /out/media
 
 # ---------------------------------------------------------------- runtime
 FROM gcr.io/distroless/static-debian13:nonroot AS runtime

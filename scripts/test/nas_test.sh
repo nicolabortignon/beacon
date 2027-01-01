@@ -571,6 +571,10 @@ assert_ok "...a named volume" grep -qx '  media:' <<< "$(sed -n '/^volumes:/,$p'
 runtime_stage="$(sed -n '/^FROM gcr.io\/distroless/,$p' "$ROOT/deploy/Dockerfile")"
 assert_ok "the image has /var/lib/beacon/media, owned by the nonroot user, so a new volume takes that owner" \
   grep -Eqx 'COPY --from=[a-z-]+ --chown=65532:65532 [^ ]+ /var/lib/beacon/media' <<< "$runtime_stage"
+media_stage="$(sed -n '/ AS media-dir$/,/^FROM /p' "$ROOT/deploy/Dockerfile")"
+assert_ok "...made in a stage of its own" test -n "$media_stage"
+assert_fails "...which gives it no mode: COPY makes the directory 0755 whatever the source's mode" \
+  grep -Eq 'mkdir .*-m|chmod' <<< "$media_stage"
 assert_fails "...but doesn't set BEACON_MEDIA_DIR: without the volume, the server must refuse to start" \
   grep -q 'BEACON_MEDIA_DIR=' "$ROOT/deploy/Dockerfile"
 assert_fails "...or declare a VOLUME, which would keep uploads in an anonymous volume" grep -q '^VOLUME' "$ROOT/deploy/Dockerfile"
