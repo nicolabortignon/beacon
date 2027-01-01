@@ -55,7 +55,7 @@ pub(crate) fn decode(
     Ok(Decoded {
         icc: decoded
             .icc
-            .and_then(|profile| icc::usable(profile, decoded.pixels.channels)),
+            .and_then(|profile| icc::sanitise(&profile, decoded.pixels.channels)),
         ..decoded
     })
 }

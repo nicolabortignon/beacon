@@ -220,16 +220,13 @@ fn orientation_is_applied_to_images_that_are_scaled_down() {
 }
 
 #[test]
-fn the_icc_profile_is_kept() {
+fn icc_profiles_keep_their_colour_and_lose_what_identifies_the_device() {
     let rgb = icc_profile(b"RGB ");
     let image = process(&jpeg(64, 48, &JpegExtras::everything(1)), ImageFormat::Jpeg);
     for variant in &image.variants {
-        assert_eq!(
-            decode(&variant.bytes).icc.as_ref(),
-            Some(&rgb),
-            "{:?}",
-            variant.name
-        );
+        let kept = decode(&variant.bytes).icc;
+        assert_sanitised(kept.as_deref().expect("a profile"), &rgb);
+        assert_no_secrets(&variant.bytes, variant.name.as_str());
     }
 
     let gray = icc_profile(b"GRAY");
@@ -241,7 +238,7 @@ fn the_icc_profile_is_kept() {
     let image = process(&jpeg(64, 48, &extras), ImageFormat::Jpeg);
     let full = decode(&image.variant(VariantName::Full).bytes);
     assert_eq!(full.channels, 1);
-    assert_eq!(full.icc, Some(gray));
+    assert_sanitised(full.icc.as_deref().expect("a profile"), &gray);
 
     let pixels = pattern(64, 48, 4);
     let extras = PngExtras {
@@ -250,13 +247,29 @@ fn the_icc_profile_is_kept() {
     };
     let image = process(&png(64, 48, 4, &pixels, &extras), ImageFormat::Png);
     for variant in &image.variants {
-        assert_eq!(
-            decode(&variant.bytes).icc.as_ref(),
-            Some(&rgb),
-            "{:?}",
-            variant.name
-        );
+        let kept = decode(&variant.bytes).icc;
+        assert_sanitised(kept.as_deref().expect("a profile"), &rgb);
+        assert_no_secrets(&variant.bytes, variant.name.as_str());
     }
+}
+
+#[test]
+fn a_sanitised_profile_leaves_the_pixels_as_they_were() {
+    // Pixels aren't converted between profiles: the image comes out the same with its original
+    // profile as with the rebuilt one, whose colour tags are the original's.
+    let with = |icc: Vec<u8>| {
+        let extras = JpegExtras {
+            icc: Some(icc),
+            ..JpegExtras::default()
+        };
+        let image = process(&jpeg(64, 48, &extras), ImageFormat::Jpeg);
+        decode(&image.variant(VariantName::Full).bytes)
+    };
+    let original = with(icc_profile(b"RGB "));
+    let sanitised = original.icc.clone().expect("a profile");
+    let again = with(sanitised.clone());
+    assert_eq!(again.pixels, original.pixels);
+    assert_eq!(again.icc, Some(sanitised));
 }
 
 #[test]
@@ -407,7 +420,7 @@ fn webp_exif_is_removed_and_orientation_applied() {
         assert_no_secrets(&variant.bytes, variant.name.as_str());
         let decoded = decode(&variant.bytes);
         assert_eq!(corners(&decoded), ['B', 'R', 'Y', 'G']);
-        assert_eq!(decoded.icc.as_ref(), Some(&icc));
+        assert_sanitised(decoded.icc.as_deref().expect("a profile"), &icc);
     }
 
     // EXIF written with the JPEG-style prefix is read too.
