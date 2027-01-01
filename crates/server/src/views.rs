@@ -147,16 +147,28 @@ pub(crate) async fn report(
         .map(|post| post.id)
         .collect();
     if !counted.is_empty() {
-        // In ID order, like every report, so two reports can't wait for each other.
-        sqlx::query(
-            "insert into post_views (post_id, user_id) \
-             select id, $2 from unnest($1::uuid[]) as seen (id) order by id \
-             on conflict do nothing",
-        )
-        .bind(&counted)
-        .bind(auth.user.id)
-        .execute(&auth.db)
-        .await?;
+        let mut tx = auth.db.begin().await?;
+        // A post can be deleted outright meanwhile (removing sample data does that), so keep
+        // the ones still there from going until this commits, and skip the rest, as posts that
+        // never were are skipped. In ID order, like every report, so two reports can't wait for
+        // each other.
+        let present: Vec<Uuid> =
+            sqlx::query_scalar("select id from posts where id = any($1) order by id for key share")
+                .bind(&counted)
+                .fetch_all(&mut *tx)
+                .await?;
+        if !present.is_empty() {
+            sqlx::query(
+                "insert into post_views (post_id, user_id) \
+                 select id, $2 from unnest($1::uuid[]) as seen (id) order by id \
+                 on conflict do nothing",
+            )
+            .bind(&present)
+            .bind(auth.user.id)
+            .execute(&mut *tx)
+            .await?;
+        }
+        tx.commit().await?;
     }
     Ok(StatusCode::NO_CONTENT)
 }

@@ -8,7 +8,9 @@ mod common;
 
 use axum::http::{StatusCode, header};
 use common::accounts::{Call, TestApp};
-use common::groups::{Person, answer, code, id_of, post_uri};
+use common::groups::{
+    Person, answer, code, id_of, post_uri, send_in_background, until_waiting_for_locks,
+};
 use serde_json::{Value, json};
 use sqlx::PgPool;
 use uuid::Uuid;
@@ -238,4 +240,37 @@ async fn view_reports_are_limited_to_60_requests_a_minute(db: PgPool) {
         StatusCode::OK,
         "reactions have their own limit"
     );
+}
+
+#[sqlx::test(migrator = "beacon_server::db::MIGRATOR")]
+#[cfg_attr(not(db_tests), ignore = "needs Postgres: set DATABASE_URL")]
+async fn a_post_deleted_while_a_batch_is_recorded_is_skipped_like_an_unknown_one(db: PgPool) {
+    let app = TestApp::new(db);
+    let owner = app.organisation().await;
+    let ada = app.person("Ada", "member").await;
+    let company = app.company_group(&owner).await;
+    let kept = app.write(&owner, &company, "Stays").await;
+    let going = app.write(&owner, &company, "Goes").await;
+
+    // A post deleted outright, as removing sample data deletes posts, just as a batch arrives.
+    let mut removal = app.db.begin().await.unwrap();
+    sqlx::query("delete from posts where id = $1")
+        .bind(id_of(&going))
+        .execute(&mut *removal)
+        .await
+        .unwrap();
+    let reported = send_in_background(&app, report(&ada, &[&kept, &going]));
+    until_waiting_for_locks(&app, 1).await;
+    removal.commit().await.unwrap();
+
+    // The rest of the batch is recorded, and the answer is the one for a post that never was.
+    let (status, body) = reported.await.unwrap();
+    assert_eq!(status, StatusCode::NO_CONTENT, "{body}");
+    assert_eq!(viewers(&app, &kept).await, [ada.id]);
+    let (status, body) = answer(
+        app.send(report(&ada, &[&json!({"id": Uuid::now_v7()})]))
+            .await,
+    )
+    .await;
+    assert_eq!(status, StatusCode::NO_CONTENT, "{body}");
 }
