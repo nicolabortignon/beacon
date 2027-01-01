@@ -3,7 +3,6 @@ import { ada, bo, directConversation, groupConversation, me, message, messageId,
 import {
   appendMessage,
   conversationRow,
-  firstName,
   isNewerId,
   lastReadAtOpen,
   mergeNewest,
@@ -31,9 +30,9 @@ describe('conversationRow', () => {
     expect(conversationRow(groupConversation({ name: null }), me.id).name).toBe('Ada Lovelace and Bo Diddley');
   });
 
-  it('starts the excerpt with "You: " for your own message, and the author’s first name in a group', () => {
+  it('starts the excerpt with "You: " for your own message, and the author’s name in a group', () => {
     expect(conversationRow(withLastMessage(directConversation(), message(1, me, { body: 'On my way' })), me.id).excerpt).toBe('You: On my way');
-    expect(conversationRow(withLastMessage(groupConversation(), message(1, bo, { body: 'Lunch?' })), me.id).excerpt).toBe('Bo: Lunch?');
+    expect(conversationRow(withLastMessage(groupConversation(), message(1, bo, { body: 'Lunch?' })), me.id).excerpt).toBe('Bo Diddley: Lunch?');
     expect(conversationRow(withLastMessage(groupConversation(), message(1, me, { body: 'Yes' })), me.id).excerpt).toBe('You: Yes');
   });
 
@@ -41,13 +40,6 @@ describe('conversationRow', () => {
     expect(conversationRow(groupConversation(), me.id).excerpt).toBeNull();
     const blank = withLastMessage(groupConversation(), message(1));
     expect(conversationRow({ ...blank, lastMessage: { ...blank.lastMessage!, excerpt: null } }, me.id).excerpt).toBeNull();
-  });
-});
-
-describe('firstName', () => {
-  it('takes the first word, or the whole name when there’s one', () => {
-    expect(firstName('Ada Lovelace')).toBe('Ada');
-    expect(firstName('  Prince ')).toBe('Prince');
   });
 });
 

@@ -119,12 +119,13 @@ describe('conversationsReducer', () => {
 });
 
 describe('excerptOf', () => {
-  it('is the plain text on one line, cut to 140 characters with "…"', () => {
+  it('is the plain text on one line, without control characters, cut to 140 characters with "…"', () => {
     expect(excerptOf('Hello\n\n*there*')).toBe('Hello there');
     const long = excerptOf('a'.repeat(200))!;
     expect(Array.from(long)).toHaveLength(140);
     expect(long.endsWith('…')).toBe(true);
     expect(excerptOf('   ')).toBeNull();
+    expect(excerptOf('a\u202Eb\u0007c')).toBe('abc');
   });
 });
 

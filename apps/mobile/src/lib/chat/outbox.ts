@@ -10,7 +10,7 @@ import type { ConversationMessage } from '@beacon/core';
 import type { ApiClient, ApiError, ApiResult } from '../api';
 import { isKeyRejected } from '../composer/submission';
 import { newIdempotencyKey } from '../idempotency';
-import { apiErrorMessage, type ErrorMessage } from '../messages';
+import { apiErrorMessage, retryAfterText, type ErrorMessage } from '../messages';
 import { sendMessage } from './chatApi';
 
 export interface OutboxEntry {
@@ -29,7 +29,8 @@ export interface OutboxEntry {
 }
 
 export interface ChatSendFailure {
-  readonly message: ErrorMessage;
+  /** Why, in a sentence or two: "You’re sending messages quickly. Try again in 20 seconds." The web's words. */
+  readonly reason: string;
   /**
    * Trying again can help: the message didn't reach the server, or the server was busy. When false,
    * the server turned it down for a reason ("Try again" then offers to delete it).
@@ -40,30 +41,37 @@ export interface ChatSendFailure {
   readonly error: ApiError;
 }
 
-/** Why a message wasn't sent, and whether trying again can help. */
+/** The heading for a message that wasn't sent, as the web's toast starts. */
+export const SEND_FAILED_TITLE = 'Your message wasn’t sent';
+
+/** What screen readers hear when a message isn't sent: "Your message wasn’t sent. " and why. */
+export function sendFailedAnnouncement(failure: ChatSendFailure): string {
+  return `${SEND_FAILED_TITLE}. ${failure.reason}`;
+}
+
+function sentence({ title, detail }: ErrorMessage): string {
+  return `${title}. ${detail}`;
+}
+
+/** Why a message wasn't sent, and whether trying again can help. The same words as the web app. */
 export function chatSendFailure(error: ApiError): ChatSendFailure {
-  const failure = (message: ErrorMessage, retryable: boolean, forbidden = false): ChatSendFailure => ({ message, retryable, forbidden, error });
-  if (error.kind !== 'http') return failure(apiErrorMessage(error), true);
-  if (error.status === 429 || error.code === 'rate_limited' || error.status >= 500) return failure(apiErrorMessage(error), true);
+  const failure = (reason: string, retryable: boolean, forbidden = false): ChatSendFailure => ({ reason, retryable, forbidden, error });
+  if (error.kind !== 'http') return failure(sentence(apiErrorMessage(error)), true);
+  if (error.code === 'rate_limited' || error.status === 429) return failure(`You’re sending messages quickly. ${retryAfterText(error.retryAfterSeconds)}`, true);
+  if (error.status >= 500) return failure(sentence(apiErrorMessage(error)), true);
   switch (error.code) {
     case 'validation_failed': {
       const problem = error.fieldErrors.find((entry) => entry.field === 'body');
-      return problem !== undefined ? failure({ title: 'This message can’t be sent', detail: problem.message }, false) : failure(apiErrorMessage(error), false);
+      return failure(problem?.message ?? sentence(apiErrorMessage(error)), false);
     }
     case 'forbidden':
-      return failure({ title: 'This message can’t be sent', detail: 'You can’t send messages in this conversation any more.' }, false, true);
+      return failure('You can’t send messages in this conversation.', false, true);
     case 'not_found':
-      return failure(CONVERSATION_GONE, false);
+      return failure('This conversation isn’t available any more.', false);
     default:
-      return failure(apiErrorMessage(error), false);
+      return failure(sentence(apiErrorMessage(error)), false);
   }
 }
-
-/** A conversation the reader isn't in (any more), or that doesn't exist. */
-export const CONVERSATION_GONE: ErrorMessage = {
-  title: 'This conversation isn’t available',
-  detail: 'You may have left it or been removed from it.',
-};
 
 export interface SentMessage {
   readonly localId: string;

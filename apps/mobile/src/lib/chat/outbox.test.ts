@@ -2,7 +2,7 @@ import type { ConversationMessage } from '@beacon/core';
 import { describe, expect, it } from 'vitest';
 import { me, message } from '../../test/chatFixtures';
 import { createApiClient, type ApiError, type ApiResult } from '../api';
-import { chatSendFailure, createOutbox, pendingIn, type FailedMessage, type SentMessage } from './outbox';
+import { chatSendFailure, createOutbox, pendingIn, sendFailedAnnouncement, type FailedMessage, type SentMessage } from './outbox';
 
 const api = createApiClient({ baseUrl: 'https://beacon.example.com', token: 'tok', fetch: async () => ({ status: 500, headers: { get: () => null }, text: async () => '' }) });
 
@@ -81,7 +81,7 @@ describe('the chat outbox', () => {
     ]);
     expect(failed).toHaveLength(1);
     expect(failed[0]!.entry.localId).toBe(first);
-    expect(failed[0]!.failure).toMatchObject({ retryable: true, message: { title: 'Can\'t reach the server' } });
+    expect(failed[0]!.failure).toMatchObject({ retryable: true, reason: "Can't reach the server. Check your connection, then try again." });
     expect(calls[1]!.body).toBe('Second');
   });
 
@@ -141,17 +141,19 @@ describe('chatSendFailure', () => {
     for (const error of [{ kind: 'network' } as const, { kind: 'timeout' } as const, http(503, null), http(429, 'rate_limited')]) {
       expect(chatSendFailure(error).retryable).toBe(true);
     }
+    const quickly = { ...http(429, 'rate_limited'), retryAfterSeconds: 20 } as ApiError;
+    expect(sendFailedAnnouncement(chatSendFailure(quickly))).toBe('Your message wasn’t sent. You’re sending messages quickly. Try again in 20 seconds.');
   });
 
   it('gives the server’s reason for a message it turned down', () => {
     expect(chatSendFailure(http(422, 'validation_failed', [{ field: 'body', message: 'A message can have at most 50 mentions.' }]))).toMatchObject({
       retryable: false,
-      message: { title: 'This message can’t be sent', detail: 'A message can have at most 50 mentions.' },
+      reason: 'A message can have at most 50 mentions.',
     });
   });
 
   it('says when the reader may no longer send, or isn’t in the conversation', () => {
-    expect(chatSendFailure(http(403, 'forbidden'))).toMatchObject({ retryable: false, forbidden: true, message: { title: 'This message can’t be sent' } });
-    expect(chatSendFailure(http(404, 'not_found'))).toMatchObject({ retryable: false, forbidden: false, message: { title: 'This conversation isn’t available' } });
+    expect(chatSendFailure(http(403, 'forbidden'))).toMatchObject({ retryable: false, forbidden: true, reason: 'You can’t send messages in this conversation.' });
+    expect(chatSendFailure(http(404, 'not_found'))).toMatchObject({ retryable: false, forbidden: false, reason: 'This conversation isn’t available any more.' });
   });
 });

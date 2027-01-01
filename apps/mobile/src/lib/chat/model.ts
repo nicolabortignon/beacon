@@ -18,12 +18,6 @@ export function isNewerId(a: string, b: string | null | undefined): boolean {
   return b === null || b === undefined || a > b;
 }
 
-/** The first word of a name ("Ada" for "Ada Lovelace"), for the group list's "Ada: …". */
-export function firstName(displayName: string): string {
-  const [first] = displayName.trim().split(/\s+/);
-  return first === undefined || first === '' ? displayName : first;
-}
-
 /** What ConversationListItem shows for a conversation. */
 export interface ConversationRow {
   readonly id: string;
@@ -31,7 +25,7 @@ export interface ConversationRow {
   readonly name: string;
   /** A one-to-one's other person, whose initials take their colour; undefined for a group (grey). */
   readonly avatarId: string | undefined;
-  /** The last message: "You: …" for your own, "Ada: …" for someone else's in a group. */
+  /** The last message: "You: …" for your own, "Ada Lovelace: …" for someone else's in a group. */
   readonly excerpt: string | null;
   readonly lastActivityAt: string;
   readonly unreadCount: number;
@@ -53,7 +47,7 @@ function previewText(conversation: Conversation, myId: string | null): string | 
   const text = last?.excerpt?.trim() ?? '';
   if (last === null || text === '') return null;
   if (last.author.id === myId) return `You: ${text}`;
-  return conversation.kind === 'group' ? `${firstName(last.author.displayName)}: ${text}` : text;
+  return conversation.kind === 'group' ? `${last.author.displayName}: ${text}` : text;
 }
 
 /** A message's plain text, as a reader sees it: for labels, announcements and previews. */

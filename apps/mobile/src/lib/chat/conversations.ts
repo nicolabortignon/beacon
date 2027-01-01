@@ -44,13 +44,34 @@ function comesBefore(a: Conversation, b: Conversation): boolean {
   return a.id > b.id;
 }
 
-/** The server's preview rules: the plain text, at most 140 characters, "…" included. */
+const CONTROL = /\p{Cc}/u;
+const BIDI_CONTROLS = /[\u202A-\u202E\u2066-\u2069]/u;
+
+/**
+ * A message's excerpt as the server makes it for the list (the web app's rules too): its plain text
+ * on one line, without control characters or bidi embeddings, overrides and isolates, at most 140
+ * characters, the last being "…". Null when no text is left.
+ */
 export function excerptOf(body: string): string | null {
-  const text = messageText(body).replace(/\s+/g, ' ').trim();
-  if (text === '') return null;
-  const characters = Array.from(text);
-  if (characters.length <= CHAT_LIMITS.excerptMaxLength) return text;
-  return `${characters.slice(0, CHAT_LIMITS.excerptMaxLength - 1).join('').trimEnd()}…`;
+  const kept: string[] = [];
+  let space = false;
+  for (const character of messageText(body)) {
+    if (/\s/u.test(character)) {
+      space = true;
+      continue;
+    }
+    if (CONTROL.test(character) || BIDI_CONTROLS.test(character)) continue;
+    if (space && kept.length > 0) kept.push(' ');
+    space = false;
+    kept.push(character);
+    if (kept.length > CHAT_LIMITS.excerptMaxLength) break;
+  }
+  if (kept.length === 0) return null;
+  if (kept.length <= CHAT_LIMITS.excerptMaxLength) return kept.join('');
+  kept.length = CHAT_LIMITS.excerptMaxLength - 1;
+  // A space or zero-width joiner would be left dangling before the ellipsis.
+  while (kept.at(-1) === ' ' || kept.at(-1) === '\u200D') kept.pop();
+  return `${kept.join('')}…`;
 }
 
 /** The unread count once one more message has come: it stops at 100, which stands for "99+". */
