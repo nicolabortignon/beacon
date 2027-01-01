@@ -7,6 +7,7 @@ import type { components } from '@beacon/api';
 import { isRecord, type ApiClient, type ApiResult } from './api';
 import { contractPath, type QueryParams, type RequestJson, type ResponseJson } from './contract';
 import { nullableText, parseEvery, parseList } from './parsing';
+import { parseThemePreference, type ThemePreference, type UserWithTheme } from './themePreference';
 
 type Schemas = components['schemas'];
 type OrgRole = Schemas['OrgRole'];
@@ -82,6 +83,16 @@ export function updateProfile(api: ApiClient, update: RequestJson<'/users/me', '
   return api.request('PATCH', contractPath('/users/me'), { body: update, parse: parseUser });
 }
 
+/**
+ * Saves the person's theme (Options). The only call that does, so a change of endpoint is one line.
+ * TODO(Menkent): assumes `PATCH /users/me` with `{ theme }`, from Martin's `feature/menkent-theme`,
+ * which isn't in the generated API types yet; switch to the endpoint it posts, and type the body
+ * from the contract, once it's in @beacon/api. The answer isn't read: success is enough.
+ */
+export function saveThemePreference(api: ApiClient, theme: ThemePreference): Promise<ApiResult<void>> {
+  return api.request('PATCH', contractPath('/users/me'), { body: { theme } });
+}
+
 type UsersQuery = QueryParams<'/users', 'get'>;
 
 export interface DirectoryQuery {
@@ -127,7 +138,7 @@ export function parseUserSummary(data: unknown): Schemas['UserSummary'] | undefi
   return { id: data.id, displayName: data.displayName, jobTitle, department };
 }
 
-export function parseUser(data: unknown): Schemas['User'] | undefined {
+export function parseUser(data: unknown): UserWithTheme | undefined {
   const summary = parseUserSummary(data);
   if (summary === undefined || !isRecord(data) || typeof data.email !== 'string') return undefined;
   const location = nullableText(data.location);
@@ -135,7 +146,11 @@ export function parseUser(data: unknown): Schemas['User'] | undefined {
   const bio = nullableText(data.bio);
   const timeZone = nullableText(data.timeZone);
   if (location === undefined || pronouns === undefined || bio === undefined || timeZone === undefined) return undefined;
+  // TODO(Menkent): the person's theme, from Martin's `feature/menkent-theme` (not in the generated
+  // types yet). Kept only when it's one the app knows; otherwise the device's cached choice stays.
+  const theme = parseThemePreference(data.theme);
   return {
+    ...(theme !== undefined ? { theme } : {}),
     ...summary,
     email: data.email,
     location,

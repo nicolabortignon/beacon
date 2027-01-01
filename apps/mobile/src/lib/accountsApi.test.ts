@@ -1,6 +1,6 @@
 import type { User } from '@beacon/core';
 import { describe, expect, it, vi } from 'vitest';
-import { getSession, getUser, listSessions, listUsers, login, revokeOtherSessions, revokeSession, updateProfile } from './accountsApi';
+import { getSession, getUser, listSessions, listUsers, login, revokeOtherSessions, revokeSession, saveThemePreference, updateProfile } from './accountsApi';
 import { createApiClient, type ApiFetch } from './api';
 
 const user: User = {
@@ -89,6 +89,19 @@ describe('profile and session calls', () => {
     const { api } = clientAnswering(200, { revoked: 2 });
     expect(await revokeOtherSessions(api)).toEqual({ ok: true, data: { revoked: 2 } });
   });
+
+  // Menkent: the endpoint is assumed until the server's contract has it.
+  it('saves the theme as a PATCH of the signed-in person with only the theme', async () => {
+    const { fetch, api } = clientAnswering(200, { ...user, theme: 'dark' });
+    expect(await saveThemePreference(api, 'dark')).toMatchObject({ ok: true });
+    expect(fetch.mock.calls[0]![0]).toBe('https://beacon.example.com/api/v1/users/me');
+    expect(fetch.mock.calls[0]![1]).toMatchObject({ method: 'PATCH', body: '{"theme":"dark"}' });
+  });
+
+  it('reports a theme the server refused as a failure', async () => {
+    const { api } = clientAnswering(400, { type: 'about:blank', title: 'Bad request', status: 400 });
+    expect(await saveThemePreference(api, 'light')).toMatchObject({ ok: false, error: { kind: 'http', status: 400 } });
+  });
 });
 
 describe('answer parsing', () => {
@@ -98,6 +111,19 @@ describe('answer parsing', () => {
     const { api } = clientAnswering(200, { ...withoutOptional, email: 'ada@example.com', jobTitle: undefined, reports: [] });
     const result = await getUser(api, user.id);
     expect(result).toMatchObject({ ok: true, data: { location: null, pronouns: null, bio: null, timeZone: null, jobTitle: null, manager: null } });
+  });
+
+  it('keeps the person’s theme when the server sends one the app knows, and leaves out anything else', async () => {
+    const dark = clientAnswering(200, { user: { ...user, theme: 'dark' }, session: { id: 's1' } });
+    expect(await getSession(dark.api)).toMatchObject({ ok: true, data: { user: { theme: 'dark' } } });
+
+    const unknown = clientAnswering(200, { user: { ...user, theme: 'sepia' }, session: { id: 's1' } });
+    const result = await getSession(unknown.api);
+    expect(result.ok && 'theme' in result.data.user).toBe(false);
+
+    const none = clientAnswering(200, { user, session: { id: 's1' } });
+    const before = await getSession(none.api);
+    expect(before.ok && 'theme' in before.data.user).toBe(false);
   });
 
   it('rejects a profile whose manager is not a person', async () => {
