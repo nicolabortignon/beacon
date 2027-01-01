@@ -80,21 +80,39 @@ pub(crate) fn read_continuation_line(line: &[u8]) -> ContinuationLine {
     }
 }
 
+/// A label alone (see [`label_alone_end`]).
+#[derive(Debug, PartialEq, Eq)]
+pub(crate) struct LabelAlone {
+    /// The byte offset of its `[` on its first line.
+    pub(crate) bracket: usize,
+    /// The number of the line where it ends.
+    pub(crate) close: usize,
+    /// Whether a list marker comes right before it, so that it starts a list item.
+    pub(crate) item: bool,
+}
+
 /// If `lines[open]`, after its block prefix (spaces, tabs, `>` and list markers), starts a link
 /// definition's label that ends with `]:` and nothing after it, so that its destination comes on
-/// the next line: the offset of the `[` and the number of the line where the label ends. The label
-/// can go on over later lines, each read after its spaces, tabs and `>`, up to a blank one. It
-/// needs a character other than a space or tab, and no unescaped bracket. The same as
-/// `labelAloneEnd` in `packages/core/src/markdown/indent.ts`.
-pub(crate) fn label_alone_end(lines: &[&str], open: usize) -> Option<(usize, usize)> {
+/// the next line: where it is. The label can go on over later lines, each read after its spaces,
+/// tabs and `>`, up to a blank one. It needs a character other than a space or tab, and no
+/// unescaped bracket. The same as `labelAlone` in `packages/core/src/markdown/indent.ts`.
+pub(crate) fn label_alone_end(lines: &[&str], open: usize) -> Option<LabelAlone> {
     let mut line = lines.get(open)?.as_bytes();
     let mut index = 0;
+    let mut item = false;
     loop {
         match line.get(index) {
-            Some(b' ' | b'\t' | b'>') => index += 1,
+            Some(b' ' | b'\t') => index += 1,
+            Some(b'>') => {
+                index += 1;
+                item = false;
+            }
             Some(_) => match list_marker_length(&line[index..]) {
                 0 => break,
-                marker => index += marker,
+                marker => {
+                    index += marker;
+                    item = true;
+                }
             },
             None => return None,
         }
@@ -131,7 +149,11 @@ pub(crate) fn label_alone_end(lines: &[&str], open: usize) -> Option<(usize, usi
     let alone = text
         && rest.first() == Some(&b':')
         && rest[1..].iter().all(|&byte| matches!(byte, b' ' | b'\t'));
-    alone.then_some((bracket, close))
+    alone.then_some(LabelAlone {
+        bracket,
+        close,
+        item,
+    })
 }
 
 /// The column of `line[index]`, with tab stops every 4 columns from the start of the line.
@@ -241,7 +263,8 @@ mod tests {
             ("", None),
         ] {
             let lines: Vec<&str> = post.split('\n').collect();
-            assert_eq!(label_alone_end(&lines, 0), expected, "{post:?}");
+            let found = label_alone_end(&lines, 0).map(|label| (label.bracket, label.close));
+            assert_eq!(found, expected, "{post:?}");
         }
     }
 

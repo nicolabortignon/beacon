@@ -663,6 +663,24 @@ fn indents() -> Vec<(&'static str, &'static str, Option<u32>)> {
             Some(2),
         ),
         (
+            "a label alone after a blank line before a nested list",
+            "- intro\n\n  [Shopping list]:\n     - eggs",
+            None,
+        ),
+        // A label alone that continues a paragraph, as a later definition after another, can be
+        // lazy: less indented than its list item, where markdown-it measures the next line
+        // wrongly.
+        (
+            "a lazy label alone after a later definition",
+            "[r]: /a\n\n123.   [r]:\n123.===\n   [r]:\n     #\n        - y",
+            Some(6),
+        ),
+        (
+            "a lazy label alone after a definition, before a mention",
+            "[r]: /a\n\n123.   [r]:\n/u\n   [r]:\n     #\n        - @[V](user:0190a1b2-c3d4-7e5f-8a9b-0c1d2e3f4a5b)",
+            Some(6),
+        ),
+        (
             "a label alone with an escaped bracket",
             "[\\]]: /a\n\n>> [\\]]:\n    #",
             Some(4),

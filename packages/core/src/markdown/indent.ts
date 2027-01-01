@@ -148,10 +148,14 @@ function ambiguousDefinitionLine(token: Token, quotes: number, items: number, li
   return null;
 }
 
-/** A label alone (see labelAlone): where its `[` is on its first line, and the line where it ends. */
+/**
+ * A label alone (see labelAlone): where its `[` is on its first line, the line where it ends, and
+ * whether a list marker comes right before it, so that it starts a list item.
+ */
 interface LabelAlone {
   bracket: number;
   close: number;
+  item: boolean;
 }
 
 /**
@@ -165,13 +169,18 @@ interface LabelAlone {
 function labelAlone(lines: string[], open: number): LabelAlone | null {
   let line = lines[open] ?? '';
   let index = 0;
+  let item = false;
   for (;;) {
     const unit = line.charCodeAt(index);
-    if (unit === 0x20 || unit === 0x09 || unit === 0x3e) index++;
-    else {
+    if (unit === 0x20 || unit === 0x09) index++;
+    else if (unit === 0x3e) {
+      index++;
+      item = false;
+    } else {
       const marker = listMarkerLength(line, index, line.length);
       if (marker === 0) break;
       index += marker;
+      item = true;
     }
   }
   if (line.charAt(index) !== '[') return null;
@@ -199,7 +208,7 @@ function labelAlone(lines: string[], open: number): LabelAlone | null {
     const char = line.charAt(index);
     if (char !== ' ' && char !== '\t') return null;
   }
-  return { bracket, close };
+  return { bracket, close, item };
 }
 
 /** The column of `line[index]`, with tab stops every 4 columns from the start of the line. */
@@ -222,11 +231,18 @@ function nestsUnderLabel(line: string, read: ContinuationLine, column: number, q
   return textColumn >= column && textColumn < column + 4;
 }
 
+/** Whether `line` holds nothing but spaces, tabs and quote markers. */
+function isBlank(line: string): boolean {
+  return /^[ \t>]*$/.test(line);
+}
+
 /**
  * The 0-based number of the first ambiguous line inside `quotes` block quotes and `items` list
  * items after a line from `start` to `end` that starts a label alone (see labelAlone), up to the
  * line after the label, or null. A line that nests under the label (see nestsUnderLabel) doesn't
- * count.
+ * count when the label starts a list item or a paragraph after a blank line: one that continues a
+ * paragraph, as a later definition can, may be lazy, less indented than its list item, where
+ * markdown-it measures the next line wrongly.
  */
 function ambiguousLineAfterLabel(start: number, end: number, quotes: number, items: number, lines: string[]): number | null {
   for (let open = start; open < end; open++) {
@@ -235,10 +251,11 @@ function ambiguousLineAfterLabel(start: number, end: number, quotes: number, ite
     const first = lines[open] ?? '';
     const column = columnOf(first, label.bracket);
     const quoteMarkers = readContinuationLine(first).quoteMarkers;
+    const starts = label.item || open === 0 || isBlank(lines[open - 1] ?? '');
     for (let line = open + 1; line <= label.close + 1; line++) {
       const text = lines[line] ?? '';
       const read = readContinuationLine(text);
-      if (isAmbiguous(read, quotes, items) && !nestsUnderLabel(text, read, column, quoteMarkers)) return line;
+      if (isAmbiguous(read, quotes, items) && !(starts && nestsUnderLabel(text, read, column, quoteMarkers))) return line;
     }
   }
   return null;

@@ -107,8 +107,11 @@ pub fn extract(source: &str) -> Extracted {
 /// reads them.
 struct Definition {
     span: Range<usize>,
-    /// For a label alone (see [`label_alone_spans`]), the column of its `[` and the quote markers
-    /// of its line: a block nested under it doesn't count (see [`nests_under_label`]).
+    /// For a label alone (see [`label_alone_spans`]) that starts a list item or a paragraph after
+    /// a blank line, the column of its `[` and the quote markers of its line: a block nested under
+    /// it doesn't count (see [`nests_under_label`]). One that continues a paragraph, as a later
+    /// definition can, may be lazy, less indented than its list item, where markdown-it measures
+    /// the next line wrongly.
     label: Option<(usize, usize)>,
 }
 
@@ -122,15 +125,22 @@ fn label_alone_spans(prepared: &str, normalised: &str) -> Vec<Definition> {
     let line_end = |line: usize| starts.get(line + 1).map_or(prepared.len(), |next| next - 1);
     let mut spans = Vec::new();
     for open in 0..lines.len().min(starts.len()) {
-        if let Some((bracket, close)) = label_alone_end(&lines, open) {
-            let last = (close + 1).min(starts.len() - 1);
+        if let Some(label) = label_alone_end(&lines, open) {
+            let last = (label.close + 1).min(starts.len() - 1);
             let first = lines[open].as_bytes();
+            let starts_a_block = label.item
+                || open == 0
+                || lines[open - 1]
+                    .bytes()
+                    .all(|byte| matches!(byte, b' ' | b'\t' | b'>'));
             spans.push(Definition {
-                span: (starts[open] + bracket).min(line_end(open))..line_end(last),
-                label: Some((
-                    column_of(first, bracket),
-                    read_continuation_line(first).quote_markers,
-                )),
+                span: (starts[open] + label.bracket).min(line_end(open))..line_end(last),
+                label: starts_a_block.then(|| {
+                    (
+                        column_of(first, label.bracket),
+                        read_continuation_line(first).quote_markers,
+                    )
+                }),
             });
         }
     }
