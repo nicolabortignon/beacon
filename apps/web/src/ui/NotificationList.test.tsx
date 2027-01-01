@@ -1,0 +1,163 @@
+import {screen, within} from '@testing-library/react';
+import {RouterProvider} from 'react-aria-components';
+import {describe, expect, it, vi} from 'vitest';
+import {postHref} from '../lib/links';
+import {renderComponent} from '../test/renderComponent';
+import {type NotificationItem, NotificationList} from './NotificationList';
+
+const minutesAgo = (minutes: number) => new Date(Date.now() - minutes * 60_000).toISOString();
+
+const mention: NotificationItem = {
+  id: 'n1',
+  actorName: 'Ada Lovelace',
+  action: 'mentioned you in',
+  target: 'Design',
+  excerpt: 'Could you look over the launch plan before Friday?',
+  createdAt: minutesAgo(5),
+  isUnread: true,
+  href: postHref('p1')
+};
+
+const reply: NotificationItem = {
+  id: 'n2',
+  actorName: 'Theo Mensah',
+  action: 'replied to your post in',
+  target: 'Engineering',
+  createdAt: minutesAgo(3 * 60),
+  isUnread: false,
+  href: postHref('p2')
+};
+
+const announcement: NotificationItem = {
+  id: 'n3',
+  actorName: 'Maya Lindqvist',
+  action: 'posted an announcement',
+  createdAt: minutesAgo(2 * 24 * 60),
+  isUnread: false,
+  href: postHref('p3')
+};
+
+function renderList(items: NotificationItem[], navigate = vi.fn()) {
+  const result = renderComponent(
+    <RouterProvider navigate={navigate}>
+      <button type="button">Before</button>
+      <NotificationList items={items} />
+      <button type="button">After</button>
+    </RouterProvider>
+  );
+  return {...result, navigate};
+}
+
+const list = () => screen.getByRole('grid', {name: 'Notifications'});
+const rows = () => within(list()).getAllByRole('row');
+
+describe('NotificationList', () => {
+  it('is a list named "Notifications", with one row per notification', () => {
+    renderList([mention, reply, announcement]);
+
+    expect(rows()).toHaveLength(3);
+  });
+
+  it('names each row with what happened and when, starting with "Unread" when it is', () => {
+    renderList([mention, reply, announcement]);
+
+    expect(rows().map(row => row.getAttribute('aria-label'))).toEqual([
+      'Unread, Ada Lovelace mentioned you in Design, 5 minutes ago. ' +
+        'Could you look over the launch plan before Friday?',
+      'Theo Mensah replied to your post in Engineering, 3 hours ago',
+      'Maya Lindqvist posted an announcement, 2 days ago'
+    ]);
+    expect(screen.getByRole('row', {name: /^Unread, Ada Lovelace/})).toBe(rows()[0]);
+  });
+
+  it('shows the actor and the target in bold, the excerpt and the time', () => {
+    renderList([mention]);
+    const row = rows()[0]!;
+
+    expect([...row.querySelectorAll('strong')].map(strong => strong.textContent)).toEqual([
+      'Ada Lovelace',
+      'Design'
+    ]);
+    expect(within(row).getByText(/mentioned you in/).textContent).toBe(
+      'Ada Lovelace mentioned you in Design'
+    );
+    expect(within(row).getByText(mention.excerpt!)).toBeDefined();
+    const time = row.querySelector('time');
+    expect(time?.getAttribute('dateTime')).toBe(mention.createdAt);
+    expect(time?.textContent).toBe('5 minutes ago');
+  });
+
+  it('marks unread rows with a dot that screen readers skip, and read rows with none', () => {
+    renderList([mention, reply]);
+    const [unread, read] = rows();
+
+    expect(unread!.querySelector('[role="img"]')?.closest('[aria-hidden="true"]')).not.toBeNull();
+    expect(within(unread!).queryByRole('img')).toBeNull();
+    expect(read!.querySelector('[role="img"]')).toBeNull();
+  });
+
+  it('shows the initials of who did it, hidden from screen readers', () => {
+    renderList([mention]);
+
+    const initials = within(rows()[0]!).getByText('AL');
+    expect(initials.closest('[aria-hidden="true"]')).not.toBeNull();
+  });
+
+  it('is one tab stop: arrow keys move between rows and Enter opens one', async () => {
+    const {user, navigate} = renderList([mention, reply, announcement]);
+
+    await user.tab();
+    await user.tab();
+    expect(document.activeElement).toBe(rows()[0]);
+
+    await user.keyboard('{ArrowDown}');
+    expect(document.activeElement).toBe(rows()[1]);
+
+    await user.tab();
+    expect(document.activeElement).toBe(screen.getByRole('button', {name: 'After'}));
+
+    await user.tab({shift: true});
+    expect(document.activeElement).toBe(rows()[1]);
+
+    await user.keyboard('{Enter}');
+    expect(navigate).toHaveBeenCalledTimes(1);
+    expect(navigate.mock.calls[0]?.[0]).toBe('/posts/p2');
+  });
+
+  it('opens a notification when it is clicked', async () => {
+    const {user, navigate} = renderList([mention, reply]);
+
+    await user.click(within(rows()[0]!).getByText(mention.excerpt!));
+
+    expect(navigate).toHaveBeenCalledTimes(1);
+    expect(navigate.mock.calls[0]?.[0]).toBe('/posts/p1');
+  });
+
+  it('has nothing to select', () => {
+    renderList([mention]);
+
+    expect(list().getAttribute('aria-multiselectable')).toBeNull();
+    expect(rows()[0]!.getAttribute('aria-selected')).toBeNull();
+    expect(within(list()).queryByRole('checkbox')).toBeNull();
+  });
+
+  it('says so when there are no notifications', () => {
+    renderList([]);
+
+    expect(within(list()).getByText('You’re all caught up')).toBeDefined();
+  });
+
+  it('takes another name', () => {
+    renderComponent(<NotificationList aria-label="Latest notifications" items={[mention]} />);
+
+    expect(screen.getByRole('grid', {name: 'Latest notifications'})).toBeDefined();
+  });
+
+  it('shows that more are loading when it loads them page by page', () => {
+    renderComponent(
+      <NotificationList items={[mention]} onLoadMore={() => {}} loadingState="loadingMore" />
+    );
+
+    expect(screen.getByRole('progressbar', {name: 'Loading more…'})).toBeDefined();
+  });
+});
