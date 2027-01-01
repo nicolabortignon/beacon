@@ -158,6 +158,86 @@ async fn phrases_exclusions_and_common_words(db: PgPool) {
 
 #[sqlx::test(migrator = "beacon_server::db::MIGRATOR")]
 #[cfg_attr(not(db_tests), ignore = "needs Postgres: set DATABASE_URL")]
+async fn left_out_words_and_or_never_match_names(db: PgPool) {
+    let app = TestApp::new(db);
+    let owner = app.organisation().await;
+    let marketer = app.person("Mira Jones", "member").await;
+    sqlx::query("update users set department = 'Marketing' where id = $1")
+        .bind(marketer.id)
+        .execute(&app.db)
+        .await
+        .unwrap();
+    let gordon = app.person("Gordon Lake", "member").await;
+    let marketing = app.group(&owner, "Marketing", "open").await;
+    let crew = app.group(&owner, "Launch crew", "open").await;
+    app.group(&owner, "Orchard", "open").await;
+    let launch = app.write(&owner, &crew, "Launch day is here").await;
+    let campaign = app.write(&owner, &marketing, "Launch marketing plan").await;
+    // Asked for, they're found by name.
+    assert_eq!(
+        result_ids(&app.find(&owner, "people", "marketing").await["items"]),
+        [marketer.id.to_string()]
+    );
+    assert_eq!(
+        result_ids(&app.find(&owner, "groups", "marketing").await["items"]),
+        [id(&marketing)]
+    );
+
+    // Left out with `-`, a word matches no names (trigrams would ignore the "-"), nor does a
+    // phrase; the other words still do.
+    for q in ["launch -marketing", "launch -\"marketing team\""] {
+        let found = app.find(&owner, "all", q).await;
+        assert_eq!(found["topPeople"], json!([]), "{q}");
+        assert_eq!(result_ids(&found["topGroups"]), [id(&crew)], "{q}");
+        assert_eq!(
+            app.find(&owner, "people", q).await["items"],
+            json!([]),
+            "{q}"
+        );
+        assert_eq!(
+            result_ids(&app.find(&owner, "groups", q).await["items"]),
+            [id(&crew)],
+            "{q}"
+        );
+    }
+    assert_eq!(
+        result_ids(&app.find(&owner, "all", "launch -marketing").await["items"]),
+        [id(&launch)]
+    );
+
+    // `or` joins words; it isn't a word to find in names ("Gordon", "Orchard"). With nothing
+    // else asked for, no people or groups are found.
+    assert_eq!(
+        result_ids(&app.find(&owner, "people", "gordon").await["items"]),
+        [gordon.id.to_string()]
+    );
+    for q in ["or", "-marketing", "-marketing or", "-\"launch crew\""] {
+        assert_eq!(
+            app.find(&owner, "people", q).await["items"],
+            json!([]),
+            "{q}"
+        );
+        assert_eq!(
+            app.find(&owner, "groups", q).await["items"],
+            json!([]),
+            "{q}"
+        );
+        let all = app.find(&owner, "all", q).await;
+        assert_eq!(all["topPeople"], json!([]), "{q}");
+        assert_eq!(all["topGroups"], json!([]), "{q}");
+    }
+    // Either side of `or` still finds posts and groups.
+    let found = app.find(&owner, "all", "crew or marketing").await;
+    let mut groups = result_ids(&found["topGroups"]);
+    groups.sort();
+    let mut expected = vec![id(&marketing), id(&crew)];
+    expected.sort();
+    assert_eq!(groups, expected);
+    assert_eq!(result_ids(&found["items"]), [id(&campaign)]);
+}
+
+#[sqlx::test(migrator = "beacon_server::db::MIGRATOR")]
+#[cfg_attr(not(db_tests), ignore = "needs Postgres: set DATABASE_URL")]
 async fn posts_comments_and_groups_follow_who_may_read_them(db: PgPool) {
     let app = TestApp::new(db);
     let owner = app.organisation().await;

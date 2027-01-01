@@ -241,10 +241,11 @@ pub struct TypeaheadResults {
 struct Query {
     /// The query without its hashtags, for full text (`websearch_to_tsquery`); may be empty.
     text: String,
-    /// `text` in lowercase, for name matching.
-    lower: String,
-    /// The words of `text` to highlight in names: lowercase, without surrounding punctuation,
-    /// leaving out `-excluded` words and `or`.
+    /// What people and groups are found by name with (substring and trigram): the words asked
+    /// for, so a `-word` left out or an `or` never matches a name. Empty when nothing is asked
+    /// for, and then no people or groups are found. For typeahead, what's typed.
+    names: String,
+    /// The words of `text` asked for, to highlight in names: see [`wanted_words`].
     words: Vec<String>,
     /// The hashtags to filter posts by, normalised, each once, in order.
     hashtags: Vec<String>,
@@ -285,19 +286,41 @@ fn parse(q: &str) -> Result<Query, ApiError> {
         ));
     }
     let text = text.join(" ");
-    let lower = text.to_lowercase();
-    let words = lower
-        .split_whitespace()
-        .filter(|word| !word.starts_with('-') && *word != "or")
-        .map(|word| word.trim_matches(|c: char| !c.is_alphanumeric()).to_owned())
-        .filter(|word| !word.is_empty())
-        .collect();
+    let words = wanted_words(&text.to_lowercase());
     Ok(Query {
+        names: words.join(" "),
         text,
-        lower,
         words,
         hashtags,
     })
+}
+
+/// The words `lower` (a lowercase query) asks for: without surrounding punctuation or quotes,
+/// leaving out `or` and what `-` leaves out, a word or a `"quoted phrase"`, as
+/// `websearch_to_tsquery` reads them.
+fn wanted_words(lower: &str) -> Vec<String> {
+    let mut words = Vec::new();
+    let mut phrase_left_out = false;
+    // Outside quotes, then inside, in turn.
+    for (index, part) in lower.split('"').enumerate() {
+        let quoted = index % 2 == 1;
+        if quoted && phrase_left_out {
+            continue;
+        }
+        for token in part.split_whitespace() {
+            if token == "or" || (!quoted && token.starts_with('-')) {
+                continue;
+            }
+            let word = token.trim_matches(|c: char| !c.is_alphanumeric());
+            if !word.is_empty() {
+                words.push(word.to_owned());
+            }
+        }
+        // A `-` on its own right before a quote leaves out the phrase that follows.
+        phrase_left_out =
+            !quoted && part.ends_with('-') && part.split_whitespace().last() == Some("-");
+    }
+    words
 }
 
 /// What kind of cursor a page ends with.
@@ -549,7 +572,7 @@ async fn run(
                 name: cursor.name.as_deref().unwrap_or_default(),
                 id: cursor.id,
             });
-            let found = users::search_people(conn, &query.lower, after, limit + 1).await?;
+            let found = find_people(conn, query, after, limit + 1).await?;
             let (found, next) =
                 page::split(found, limit, |last: &users::PersonMatch| SearchCursor {
                     kind: CursorKind::People,
@@ -623,7 +646,7 @@ async fn run(
             }
             if kind == SearchType::All && cursor.is_none() {
                 let top = TOP_RESULTS as i64;
-                let mut people = users::search_people(conn, &query.lower, None, top + 1).await?;
+                let mut people = find_people(conn, query, None, top + 1).await?;
                 results.more_people = people.len() > TOP_RESULTS;
                 people.truncate(TOP_RESULTS);
                 results.top_people = people
@@ -680,14 +703,14 @@ pub(crate) async fn typeahead(
         .rate_limiter()
         .check(&[(Limit::Typeahead, rate_limit::user_key(auth.user.id))])?;
     let query = Query {
-        lower: q.to_lowercase(),
+        names: q.to_lowercase(),
         words: parse(&q).map(|query| query.words).unwrap_or_default(),
         text: q,
         hashtags: Vec::new(),
     };
     let mut tx = begin(&auth.db).await?;
     let found: Result<(), Failure> = async {
-        results.people = users::suggest_people(&mut tx, &query.lower, limit)
+        results.people = users::suggest_people(&mut tx, &query.names, limit)
             .await?
             .into_iter()
             .map(|found| person_result(found.summary, &query))
@@ -704,6 +727,20 @@ pub(crate) async fn typeahead(
     })?;
     tx.commit().await?;
     Ok(Json(results))
+}
+
+/// The directory's search for the people the query names ([`users::search_people`]); nobody
+/// when it asks for no words.
+async fn find_people(
+    conn: &mut PgConnection,
+    query: &Query,
+    after: Option<PersonAfter<'_>>,
+    limit: i64,
+) -> Result<Vec<users::PersonMatch>, sqlx::Error> {
+    if query.names.is_empty() {
+        return Ok(Vec::new());
+    }
+    users::search_people(conn, &query.names, after, limit).await
 }
 
 fn person_result(person: UserSummary, query: &Query) -> PersonResult {
@@ -1005,7 +1042,7 @@ struct GroupHit {
     score: f64,
 }
 
-/// Groups the caller (`$1`) can see whose names match `$2` (the lowercase query, with `$3` its
+/// Groups the caller (`$1`) can see whose names match `$2` (the query's names, with `$3` their
 /// LIKE pattern) by substring or trigram, or, when `$4` is true, whose names or descriptions
 /// match `$5` as full text; best first, after the cursor `($6, $7, $8)`, at most `$9`.
 const FIND_GROUPS: &str = concat!(
@@ -1034,13 +1071,13 @@ async fn find_groups(
     cursor: Option<&SearchCursor>,
     limit: i64,
 ) -> Result<Vec<GroupHit>, sqlx::Error> {
-    if query.lower.is_empty() {
+    if query.names.is_empty() {
         return Ok(Vec::new());
     }
     sqlx::query_as(FIND_GROUPS)
         .bind(auth.user.id)
-        .bind(&query.lower)
-        .bind(format!("%{}%", users::like_escape(&query.lower)))
+        .bind(&query.names)
+        .bind(format!("%{}%", users::like_escape(&query.names)))
         .bind(words)
         .bind(&query.text)
         .bind(cursor.and_then(SearchCursor::score))
@@ -1159,11 +1196,31 @@ mod tests {
         assert_eq!(query.hashtags, ["launch"]);
         assert_eq!(query.text, "\"big plan\" -draft or #Café? Ada");
         assert_eq!(query.words, ["big", "plan", "café", "ada"]);
-        assert_eq!(query.lower, "\"big plan\" -draft or #café? ada");
+        assert_eq!(query.names, "big plan café ada");
 
         let query = parse("#a #b #c #d #e #a").unwrap();
         assert_eq!(query.hashtags, ["a", "b", "c", "d", "e"]);
         assert_eq!(query.text, "");
+    }
+
+    #[test]
+    fn names_are_matched_on_the_words_asked_for() {
+        let words = |q: &str| parse(q).unwrap().words;
+        assert_eq!(words("launch -marketing"), ["launch"]);
+        assert_eq!(words("launch OR Marketing"), ["launch", "marketing"]);
+        assert_eq!(words("launch -\"marketing team\" crew"), ["launch", "crew"]);
+        assert_eq!(
+            words("\"black or white\" - \"cats\""),
+            ["black", "white", "cats"]
+        );
+        assert_eq!(words("-\"launch crew"), Vec::<String>::new());
+        assert_eq!(
+            words("e-mail (draft), ada@example.com"),
+            ["e-mail", "draft", "ada@example.com"]
+        );
+        let nothing = parse("-marketing or -\"launch crew\"").unwrap();
+        assert!(nothing.words.is_empty());
+        assert_eq!(nothing.names, "");
     }
 
     #[test]

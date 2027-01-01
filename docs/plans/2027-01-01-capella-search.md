@@ -28,6 +28,7 @@
 ### Queries
 - **`q`:** trimmed, control characters replaced by spaces; 1–200 characters (`validation_failed` on `q` otherwise: "Type something to search for.", "Use at most 200 characters.").
 - **Full text:** `websearch_to_tsquery('english', q)`: words (stemmed, so "launches" finds "launch"), `"quoted phrases"`, `or`, and `-word` to leave a word out. Common words ("the", "and") are ignored; a query of only those finds no posts or comments, but can still find people and groups by name.
+- **Names:** people and groups are found by name (substring and trigram) on the words `q` asks for, never on a `-word` or `-"phrase"` it leaves out, nor on `or`: "launch -marketing" doesn't list the Marketing group. A query that asks for no words ("-marketing", "or") finds no people or groups. Typeahead matches what's typed.
 - **Hashtags:** words of `q` that start with `#` and are hashtags (the v0.0.3 rules, normalised) are filters. With any: only posts are searched, each must carry every one of the hashtags (`post_hashtags`), the rest of `q`, if any, must match as full text, and results are newest first. At most 5 hashtags (`validation_failed` on `q`: "Search for at most 5 hashtags at once."). Comments don't carry hashtags (v0.0.4), so they aren't in hashtag results.
 - **Order:**
   - people: the directory's relevance (trigram word similarity), then name;
