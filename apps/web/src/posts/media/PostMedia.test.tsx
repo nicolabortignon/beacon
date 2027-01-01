@@ -73,8 +73,9 @@ describe('PostMedia: the lightbox', () => {
     expect(status(dialog)).toBe('Image 1 of 4');
 
     const swipe = (fromX: number, toX: number) => {
-      fireEvent.pointerDown(shownImage(dialog), {pointerType: 'touch', clientX: fromX, clientY: 300});
-      fireEvent.pointerUp(shownImage(dialog), {pointerType: 'touch', clientX: toX, clientY: 310});
+      const image = shownImage(dialog);
+      fireEvent.pointerDown(image, {pointerType: 'touch', clientX: fromX, clientY: 300});
+      fireEvent.pointerUp(image, {pointerType: 'touch', clientX: toX, clientY: 310});
     };
     swipe(300, 150);
     expect(status(dialog)).toBe('Image 2 of 4');
@@ -218,7 +219,8 @@ describe('PostMedia: link previews', () => {
     const {rerender} = renderComponent(
       <PostMedia attachments={[]} linkPreview={linkPreviewFixture()} />
     );
-    const layout = () => screen.getByRole('link').querySelector('[data-layout]')?.getAttribute('data-layout');
+    const layout = () =>
+      screen.getByRole('link').querySelector('[data-layout]')?.getAttribute('data-layout');
     expect(layout()).toBe('wide');
 
     const square = linkPreviewFixture({

@@ -8,7 +8,10 @@ import {ImageGrid} from './ImageGrid';
 const grid = () => screen.getByRole('group', {name: /^\d+ images?$/});
 const cells = () => within(grid()).getAllByRole('button');
 const names = () => cells().map(cell => cell.getAttribute('aria-label'));
-const sources = () => within(grid()).getAllByRole('presentation').map(img => img.getAttribute('src'));
+const sources = () =>
+  within(grid())
+    .getAllByRole('presentation')
+    .map(img => img.getAttribute('src'));
 
 function thumbHash(): string {
   const rgba = new Uint8Array(8 * 8 * 4).fill(180);
@@ -44,7 +47,11 @@ describe('ImageGrid', () => {
 
     expect(grid().dataset.layout).toBe('triple');
     expect(names()).toEqual(['Image 1 of 3', 'Image 2 of 3', 'Image 3 of 3']);
-    expect(sources()).toEqual([images[0]!.urls.large, images[1]!.urls.thumb, images[2]!.urls.thumb]);
+    expect(sources()).toEqual([
+      images[0]!.urls.large,
+      images[1]!.urls.thumb,
+      images[2]!.urls.thumb
+    ]);
   });
 
   it('shows four as two by two, with thumbnails', () => {

@@ -1,5 +1,12 @@
 import type {Attachment} from '@beacon/core';
-import {ActionButton, LinkButton, Text, ToggleButton, Tooltip, TooltipTrigger} from '@react-spectrum/s2';
+import {
+  ActionButton,
+  LinkButton,
+  Text,
+  ToggleButton,
+  Tooltip,
+  TooltipTrigger
+} from '@react-spectrum/s2';
 import ChevronLeftIcon from '@react-spectrum/s2/icons/ChevronLeft';
 import ChevronRightIcon from '@react-spectrum/s2/icons/ChevronRight';
 import CloseIcon from '@react-spectrum/s2/icons/Close';

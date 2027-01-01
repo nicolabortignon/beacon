@@ -15,7 +15,10 @@ describe('PostCard: media', () => {
 
     const article = screen.getByRole('article');
     const grid = within(article).getByRole('group', {name: '3 images'});
-    expect(within(grid).getAllByRole('button').map(cell => cell.getAttribute('aria-label'))).toEqual([
+    const names = within(grid)
+      .getAllByRole('button')
+      .map(cell => cell.getAttribute('aria-label'));
+    expect(names).toEqual([
       'Image 1 of 3',
       'Image 2 of 3',
       'Image 3 of 3'

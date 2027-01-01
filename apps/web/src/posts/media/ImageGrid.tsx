@@ -84,7 +84,11 @@ const moreOverlay = style({
 });
 
 /** What an image is called: its description, or its place among the post's images. */
-export function imageName(image: Pick<Attachment, 'altText'>, index: number, count: number): string {
+export function imageName(
+  image: Pick<Attachment, 'altText'>,
+  index: number,
+  count: number
+): string {
   const description = image.altText.trim();
   return description === '' ? `Image ${index + 1} of ${count}` : description;
 }

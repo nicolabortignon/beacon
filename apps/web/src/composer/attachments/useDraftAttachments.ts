@@ -4,7 +4,7 @@ import {
   type AttachmentKind,
   MEDIA_LIMITS
 } from '@beacon/core';
-import {useCallback, useEffect, useMemo, useRef, useState} from 'react';
+import {useCallback, useEffect, useRef, useState} from 'react';
 import {
   deleteUpload,
   isUploadAborted,
@@ -95,7 +95,8 @@ function existingItem(attachment: Attachment): DraftAttachment {
     kind: attachment.kind,
     name: attachment.name,
     size: attachment.size,
-    previewUrl: attachment.kind === 'image' ? (attachment.urls.thumb ?? attachment.urls.full) : null,
+    previewUrl:
+      attachment.kind === 'image' ? (attachment.urls.thumb ?? attachment.urls.full) : null,
     status: 'uploaded',
     progress: 1,
     attachment,
@@ -152,12 +153,8 @@ export function useDraftAttachments({
   useEffect(() => {
     say.current = announce;
   });
-  const initialInputs = useMemo(
-    () => JSON.stringify(uploadedOf(current.current).map(inputOf)),
-    // The post as it was when editing began.
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-    []
-  );
+  // The post's list as it was when editing began.
+  const [initialInputs] = useState(() => JSON.stringify(uploadedOf(items).map(inputOf)));
 
   const commit = useCallback((change: (list: DraftAttachment[]) => DraftAttachment[]) => {
     current.current = change(current.current);

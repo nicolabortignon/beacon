@@ -38,7 +38,13 @@ describe('useDraftAttachments', () => {
     act(() => current().add([photo, notes]));
 
     expect(xhr.requests.map(request => request.file?.name)).toEqual(['beach.jpg', 'notes.pdf']);
-    expect(items().map(({name, kind, status, progress}) => ({name, kind, status, progress}))).toEqual([
+    const summary = items().map(({name, kind, status, progress}) => ({
+      name,
+      kind,
+      status,
+      progress
+    }));
+    expect(summary).toEqual([
       {name: 'beach.jpg', kind: 'image', status: 'uploading', progress: 0},
       {name: 'notes.pdf', kind: 'file', status: 'uploading', progress: 0}
     ]);
@@ -146,7 +152,9 @@ describe('useDraftAttachments', () => {
     const {xhr, items, settle, current} = setUp();
     act(() => current().add([localFile('huge.zip', 'application/zip')]));
 
-    xhr.latest().respond(413, {type: 'about:blank', title: 'x', status: 413, code: 'upload_too_large'});
+    xhr
+      .latest()
+      .respond(413, {type: 'about:blank', title: 'x', status: 413, code: 'upload_too_large'});
     await settle();
 
     expect(items()[0]).toMatchObject({
@@ -162,13 +170,19 @@ describe('useDraftAttachments', () => {
     act(() => current().add([localFile('empty.txt', 'text/plain', 0)]));
 
     expect(xhr.requests).toEqual([]);
-    expect(items()[0]).toMatchObject({status: 'failed', error: 'This file is empty.', canRetry: false});
+    expect(items()[0]).toMatchObject({
+      status: 'failed',
+      error: 'This file is empty.',
+      canRetry: false
+    });
   });
 
   it('takes 10 at most, and says how many were left out', async () => {
     const {xhr, items, settle, current} = setUp();
     const files = (count: number, from: number) =>
-      Array.from({length: count}, (_, index) => localFile(`photo-${from + index}.jpg`, 'image/jpeg'));
+      Array.from({length: count}, (_, index) =>
+        localFile(`photo-${from + index}.jpg`, 'image/jpeg')
+      );
 
     act(() => current().add(files(8, 1)));
     act(() => current().add(files(4, 9)));
@@ -195,7 +209,9 @@ describe('useDraftAttachments', () => {
     act(() => current().setAltText(items()[0]!.key, '  Waves\non the\tbeach  '));
 
     expect(items()[0]!.altText).toBe('  Waves on the beach  ');
-    expect(current().inputs()).toEqual([{id: uploadOf(photo, 1).id, altText: 'Waves on the beach'}]);
+    expect(current().inputs()).toEqual([
+      {id: uploadOf(photo, 1).id, altText: 'Waves on the beach'}
+    ]);
     expect(current().attachments()[0]!.altText).toBe('Waves on the beach');
   });
 
@@ -217,7 +233,8 @@ describe('useDraftAttachments', () => {
     const existing = [imageFixture(1, {altText: 'The canal'}), fileFixture(2)];
     const {api, items, settle, current} = setUp(existing);
 
-    expect(items().map(({status, isExisting, altText}) => ({status, isExisting, altText}))).toEqual([
+    const summary = items().map(({status, isExisting, altText}) => ({status, isExisting, altText}));
+    expect(summary).toEqual([
       {status: 'uploaded', isExisting: true, altText: 'The canal'},
       {status: 'uploaded', isExisting: true, altText: ''}
     ]);

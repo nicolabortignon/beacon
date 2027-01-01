@@ -19,7 +19,10 @@ export interface PostMediaProps {
  * What a post carries besides its text: its images (a grid that opens the lightbox), its files
  * (rows to download) and its link preview. Nothing when it has none of them.
  */
-export const PostMedia = memo(function PostMedia({attachments, linkPreview = null}: PostMediaProps) {
+export const PostMedia = memo(function PostMedia({
+  attachments,
+  linkPreview = null
+}: PostMediaProps) {
   const images = useMemo(() => attachments.filter(item => item.kind === 'image'), [attachments]);
   const files = useMemo(() => attachments.filter(item => item.kind === 'file'), [attachments]);
   const [open, setOpen] = useState<number | null>(null);
