@@ -371,6 +371,89 @@ pub fn company_group_role(org_role: OrgRole) -> GroupRole {
     }
 }
 
+// Comments, reactions, polls and views.
+//
+// Everything attached to a post follows the post. Someone who can't read the post gets
+// `NotFound` for its comments, reactions, poll, voters and views, even in a closed group whose
+// posts answer them 403, so nothing about an unreadable post shows. Someone who can read it but
+// may not act gets `Forbidden`, and an archived group answers `Archived` to those who could act.
+// Non-members of open groups read everything but can't comment, react or vote. Everyone is a
+// member of the company group, so everyone can.
+
+/// Reading a post's comments, reactions, poll results and voter lists: anyone who can read the
+/// post.
+pub fn read_engagement(group: &GroupFacts, actor: &Actor) -> Decision {
+    read_posts(group, actor).map_err(|_| Denied::NotFound)
+}
+
+/// Commenting and replying: the group's members, whatever their role, while they can read the
+/// post. Never in an archived group.
+pub fn comment(group: &GroupFacts, actor: &Actor) -> Decision {
+    read_engagement(group, actor)?;
+    allow_if(actor.is_member(), "Only the group's members can comment.")?;
+    unless_archived(group)
+}
+
+/// Editing a comment: its author, while they can read the post and the group isn't archived.
+pub fn edit_comment(group: &GroupFacts, actor: &Actor, is_author: bool) -> Decision {
+    read_engagement(group, actor)?;
+    allow_if(is_author, "Only its author can edit a comment.")?;
+    unless_archived(group)
+}
+
+/// Deleting a comment: its author, and the group's admins and moderators. Archived groups allow
+/// it, so moderation keeps working.
+pub fn delete_comment(group: &GroupFacts, actor: &Actor, is_author: bool) -> Decision {
+    read_engagement(group, actor)?;
+    allow_if(
+        is_author || actor.moderates(),
+        "Only its author and the group's admins and moderators can delete a comment.",
+    )
+}
+
+/// Reacting to a post or comment, changing the reaction or taking it back: the group's members
+/// who can read it. Never in an archived group.
+pub fn react(group: &GroupFacts, actor: &Actor) -> Decision {
+    read_engagement(group, actor)?;
+    allow_if(actor.is_member(), "Only the group's members can react.")?;
+    unless_archived(group)
+}
+
+/// Voting in a poll, changing or withdrawing votes: the group's members who can read the post.
+/// Never in an archived group. The poll must be open too.
+pub fn vote(group: &GroupFacts, actor: &Actor) -> Decision {
+    read_engagement(group, actor)?;
+    allow_if(actor.is_member(), "Only the group's members can vote.")?;
+    unless_archived(group)
+}
+
+/// Closing a poll early: the post's author, and the group's admins and moderators. Never in an
+/// archived group.
+pub fn close_poll(group: &GroupFacts, actor: &Actor, is_author: bool) -> Decision {
+    read_engagement(group, actor)?;
+    allow_if(
+        is_author || actor.moderates(),
+        "Only the post's author and the group's admins and moderators can close its poll.",
+    )?;
+    unless_archived(group)
+}
+
+/// Seeing who has seen a post: its author, and the group's admins and moderators. Everyone who
+/// can read the post sees how many.
+pub fn see_seen_by(group: &GroupFacts, actor: &Actor, is_author: bool) -> Decision {
+    read_engagement(group, actor)?;
+    allow_if(
+        is_author || actor.moderates(),
+        "Only the post's author and the group's admins and moderators can see who has seen it.",
+    )
+}
+
+/// Whether reporting a post as seen counts: anyone may report, but only posts they can read and
+/// didn't write count. The rest are ignored without a word, so reports reveal nothing.
+pub fn view_counts(group: &GroupFacts, actor: &Actor, is_author: bool) -> bool {
+    !is_author && read_posts(group, actor).is_ok()
+}
+
 /// SQL for [`read_posts`], so lists and feeds filter exactly as single posts are checked:
 /// whether the caller may read posts in group `g`, where `vm` is the caller's membership row,
 /// left-joined (null when they aren't a member). A literal for `concat!`.
@@ -1102,6 +1185,202 @@ mod group_tests {
         assert_eq!(
             roles,
             [GroupRole::Admin, GroupRole::Admin, GroupRole::Member]
+        );
+    }
+
+    /// Checks a rule about something someone wrote (a comment, or the post of a poll or of its
+    /// views) against one table for its author and one for everyone else.
+    fn check_authorship(
+        rule: impl Fn(&GroupFacts, &Actor, bool) -> Decision,
+        author: Table,
+        others: Table,
+    ) {
+        check(|g, a| rule(g, a, true), &ANY_POSTING, &EVERYONE, author);
+        check(|g, a| rule(g, a, false), &ANY_POSTING, &EVERYONE, others);
+    }
+
+    #[test]
+    fn what_is_attached_to_a_post_is_read_by_whoever_can_read_the_post() {
+        // Closed groups too answer "not found" to outsiders: the post itself answers 403, but
+        // nothing attached to it shows.
+        check(
+            read_engagement,
+            &ANY_POSTING,
+            &EVERYONE,
+            [
+                ("open", "Y Y Y Y"),
+                ("open archived", "Y Y Y Y"),
+                ("closed", "Y Y Y N"),
+                ("closed archived", "Y Y Y N"),
+                ("secret", "Y Y Y N"),
+                ("secret archived", "Y Y Y N"),
+                ("company", "Y Y Y Y"),
+                ("company archived", "Y Y Y Y"),
+            ],
+        );
+    }
+
+    #[test]
+    fn members_comment_react_and_vote_unless_the_group_is_archived() {
+        for rule in [comment, react, vote] {
+            check(
+                rule,
+                &ANY_POSTING,
+                &EVERYONE,
+                [
+                    ("open", "Y Y Y F"),
+                    ("open archived", "A A A F"),
+                    ("closed", "Y Y Y N"),
+                    ("closed archived", "A A A N"),
+                    ("secret", "Y Y Y N"),
+                    ("secret archived", "A A A N"),
+                    ("company", "Y Y Y F"),
+                    ("company archived", "A A A F"),
+                ],
+            );
+        }
+    }
+
+    #[test]
+    fn authors_edit_comments_while_they_can_read_the_post_unless_archived() {
+        check_authorship(
+            edit_comment,
+            [
+                ("open", "Y Y Y Y"),
+                ("open archived", "A A A A"),
+                ("closed", "Y Y Y N"),
+                ("closed archived", "A A A N"),
+                ("secret", "Y Y Y N"),
+                ("secret archived", "A A A N"),
+                ("company", "Y Y Y Y"),
+                ("company archived", "A A A A"),
+            ],
+            [
+                ("open", "F F F F"),
+                ("open archived", "F F F F"),
+                ("closed", "F F F N"),
+                ("closed archived", "F F F N"),
+                ("secret", "F F F N"),
+                ("secret archived", "F F F N"),
+                ("company", "F F F F"),
+                ("company archived", "F F F F"),
+            ],
+        );
+    }
+
+    #[test]
+    fn authors_admins_and_moderators_delete_comments_even_in_archived_groups() {
+        check_authorship(
+            delete_comment,
+            [
+                ("open", "Y Y Y Y"),
+                ("open archived", "Y Y Y Y"),
+                ("closed", "Y Y Y N"),
+                ("closed archived", "Y Y Y N"),
+                ("secret", "Y Y Y N"),
+                ("secret archived", "Y Y Y N"),
+                ("company", "Y Y Y Y"),
+                ("company archived", "Y Y Y Y"),
+            ],
+            [
+                ("open", "Y Y F F"),
+                ("open archived", "Y Y F F"),
+                ("closed", "Y Y F N"),
+                ("closed archived", "Y Y F N"),
+                ("secret", "Y Y F N"),
+                ("secret archived", "Y Y F N"),
+                ("company", "Y Y F F"),
+                ("company archived", "Y Y F F"),
+            ],
+        );
+    }
+
+    #[test]
+    fn the_author_admins_and_moderators_close_polls_unless_archived() {
+        check_authorship(
+            close_poll,
+            [
+                ("open", "Y Y Y Y"),
+                ("open archived", "A A A A"),
+                ("closed", "Y Y Y N"),
+                ("closed archived", "A A A N"),
+                ("secret", "Y Y Y N"),
+                ("secret archived", "A A A N"),
+                ("company", "Y Y Y Y"),
+                ("company archived", "A A A A"),
+            ],
+            [
+                ("open", "Y Y F F"),
+                ("open archived", "A A F F"),
+                ("closed", "Y Y F N"),
+                ("closed archived", "A A F N"),
+                ("secret", "Y Y F N"),
+                ("secret archived", "A A F N"),
+                ("company", "Y Y F F"),
+                ("company archived", "A A F F"),
+            ],
+        );
+    }
+
+    #[test]
+    fn the_author_admins_and_moderators_see_who_has_seen_a_post() {
+        check_authorship(
+            see_seen_by,
+            [
+                ("open", "Y Y Y Y"),
+                ("open archived", "Y Y Y Y"),
+                ("closed", "Y Y Y N"),
+                ("closed archived", "Y Y Y N"),
+                ("secret", "Y Y Y N"),
+                ("secret archived", "Y Y Y N"),
+                ("company", "Y Y Y Y"),
+                ("company archived", "Y Y Y Y"),
+            ],
+            [
+                ("open", "Y Y F F"),
+                ("open archived", "Y Y F F"),
+                ("closed", "Y Y F N"),
+                ("closed archived", "Y Y F N"),
+                ("secret", "Y Y F N"),
+                ("secret archived", "Y Y F N"),
+                ("company", "Y Y F F"),
+                ("company archived", "Y Y F F"),
+            ],
+        );
+    }
+
+    #[test]
+    fn views_count_for_posts_readers_can_read_but_did_not_write() {
+        // `N`: the view is ignored.
+        let counts = |g: &GroupFacts, a: &Actor, is_author| {
+            if view_counts(g, a, is_author) {
+                Ok(())
+            } else {
+                Err(Denied::NotFound)
+            }
+        };
+        check_authorship(
+            counts,
+            [
+                ("open", "N N N N"),
+                ("open archived", "N N N N"),
+                ("closed", "N N N N"),
+                ("closed archived", "N N N N"),
+                ("secret", "N N N N"),
+                ("secret archived", "N N N N"),
+                ("company", "N N N N"),
+                ("company archived", "N N N N"),
+            ],
+            [
+                ("open", "Y Y Y Y"),
+                ("open archived", "Y Y Y Y"),
+                ("closed", "Y Y Y N"),
+                ("closed archived", "Y Y Y N"),
+                ("secret", "Y Y Y N"),
+                ("secret archived", "Y Y Y N"),
+                ("company", "Y Y Y Y"),
+                ("company archived", "Y Y Y Y"),
+            ],
         );
     }
 
