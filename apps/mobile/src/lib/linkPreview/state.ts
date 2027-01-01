@@ -104,13 +104,16 @@ export function linkToFetch(state: LinkPreviewState, suppressed: boolean): strin
 
 /**
  * The post's `linkPreview`, or undefined to leave it out. A new post, or one whose preview was on,
- * sends false once the person removes the card. One whose preview was off sends true whenever a card
- * is showing. One that couldn't say sends what the person sees: true with a card, false once removed.
+ * sends false once the person removes the card. One whose preview was off (or couldn't say) sends
+ * true for a new first link the person hasn't removed, as the plan resets a removal then, whether
+ * or not its preview has arrived, and whenever a card is showing; one that couldn't say also sends
+ * false once the card is removed.
  */
 export function linkPreviewField(state: LinkPreviewState, suppressed: boolean): boolean | undefined {
   const { link, initial } = state;
   const removed = link !== null && state.removedFor === link;
   if (initial === null || initial.setting === 'on') return removed ? false : undefined;
   if (removed) return initial.setting === 'unknown' ? false : undefined;
-  return linkPreviewCard(state, suppressed).kind === 'none' ? undefined : true;
+  if (link === null) return undefined;
+  return link !== initial.link || linkPreviewCard(state, suppressed).kind !== 'none' ? true : undefined;
 }

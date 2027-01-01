@@ -217,6 +217,23 @@ describe('useComposerLinkPreview', () => {
       expect(hook.result.current.field).toBe(true);
     });
 
+    it('turns a preview that was off on for a new first link, even when the server has nothing for it yet', async () => {
+      const { hook, requests, type } = setup({ source: onPost.body });
+      act(() => hook.result.current.loadPost({ ...onPost, linkPreview: null }));
+      type('https://example.org/b');
+      await wait(DEBOUNCE);
+      requests[0]!.respond(null);
+      await wait(0);
+      expect(hook.result.current.card).toEqual({ kind: 'none' });
+      expect(hook.result.current.field).toBe(true);
+
+      type('https://example.org/c');
+      await wait(DEBOUNCE);
+      requests[1]!.fail();
+      await wait(0);
+      expect(hook.result.current.field).toBe(true);
+    });
+
     it('turns a preview that was off back on when the first link returns to the post’s own with its card', async () => {
       const { hook, requests, type } = setup({ source: onPost.body });
       act(() => hook.result.current.loadPost({ ...onPost, linkPreview: null }));
@@ -275,20 +292,25 @@ describe('linkPreviewField', () => {
     expect(linkPreviewField({ ...base, initial: { link: A, setting: 'on' }, removedFor: A }, false)).toBe(false);
   });
 
-  it('for a post whose preview was off, turns it on whenever a card is showing', () => {
+  it('for a post whose preview was off, turns it on for a new first link, or whenever a card is showing', () => {
     const off = { ...base, initial: { link: A, setting: 'off' as const } };
     expect(linkPreviewField({ ...off, removedFor: A }, false)).toBeUndefined();
     expect(linkPreviewField(off, false)).toBe(true);
-    expect(linkPreviewField({ ...off, link: B, previews: { [B]: previewFor(B) } }, false)).toBe(true);
-    expect(linkPreviewField({ ...off, link: B, previews: { [B]: null } }, false)).toBeUndefined();
     expect(linkPreviewField(off, true)).toBeUndefined();
     expect(linkPreviewField({ ...off, link: null }, false)).toBeUndefined();
+    // A new first link, whether or not the server has a preview for it yet, or a card can show.
+    expect(linkPreviewField({ ...off, link: B, previews: { [B]: previewFor(B) } }, false)).toBe(true);
+    expect(linkPreviewField({ ...off, link: B, previews: { [B]: null } }, false)).toBe(true);
+    expect(linkPreviewField({ ...off, link: B, previews: {} }, false)).toBe(true);
+    expect(linkPreviewField({ ...off, link: B, previews: {} }, true)).toBe(true);
+    expect(linkPreviewField({ ...off, link: B, removedFor: B }, false)).toBeUndefined();
   });
 
-  it('for a post that can’t say, sends what the person sees: on with a card, off once removed', () => {
+  it('for a post that can’t say, sends what the person sees: on with a card or a new link, off once removed', () => {
     const unknown = { ...base, initial: { link: A, setting: 'unknown' as const } };
     expect(linkPreviewField(unknown, false)).toBe(true);
     expect(linkPreviewField({ ...unknown, removedFor: A }, false)).toBe(false);
     expect(linkPreviewField(unknown, true)).toBeUndefined();
+    expect(linkPreviewField({ ...unknown, link: B, previews: {} }, true)).toBe(true);
   });
 });
