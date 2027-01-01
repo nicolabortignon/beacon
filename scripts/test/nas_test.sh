@@ -63,6 +63,11 @@ set_env() {
     "$STACK/.env" > "$TMP/env.new" && cat "$TMP/env.new" > "$STACK/.env"
 }
 running() { if [ -f "$FAKE/beacon" ]; then awk '$1 == "running" { print $2 }' "$FAKE/beacon"; fi; }
+# reboot: the NAS restarts, and Docker starts every container with restart: always again, the
+# ones stopped by hand too (a removed container stays gone).
+reboot() {
+  if [ -f "$FAKE/beacon" ]; then sed 's/^exited /running /' "$FAKE/beacon" > "$FAKE/beacon.tmp" && mv "$FAKE/beacon.tmp" "$FAKE/beacon"; fi
+}
 tag_id() { cat "$FAKE/tags/beacon-staging=$1" 2> /dev/null; }
 db() { cat "$FAKE/db"; }
 dumps() { ls -1 "$STACK/backups" 2> /dev/null | grep -c '\.sql\.gz$'; }
@@ -849,9 +854,11 @@ on_old_volume
 set_env BEACON_SWITCH_DB_VOLUME beacon-staging_db
 assert_eq 3 "$(rc deploy beacon-staging:0.0.2-2222222)" "with BEACON_SWITCH_DB_VOLUME it switches, and the empty database stops the deploy"
 assert_eq beacon-staging_db "$(cat "$FAKE/postgres")" "...PostgreSQL has the new volume"
-assert_ok "...recreated once Beacon was stopped" grep -qx "postgres recreated on beacon-staging_db, beacon exited" "$FAKE/events"
+assert_ok "...recreated once Beacon was stopped" grep -qx "postgres recreated on beacon-staging_db, beacon removed" "$FAKE/events"
 assert_eq "data+$R1" "$(cat "$FAKE/volume-data/beacon-staging_pgdata" 2> /dev/null)" "...the data stays on the old volume"
 assert_eq "" "$(running)" "...Beacon stays stopped, not started on the empty database"
+reboot
+assert_eq "" "$(running)" "...even after a reboot: its container is removed"
 assert_ok "...and NEEDS_ATTENTION says where the data is" grep -q "still on beacon-staging_pgdata" "$STACK/NEEDS_ATTENTION"
 assert_ok "...and how to load a dump" grep -q "beaconctl restore backups/" "$STACK/NEEDS_ATTENTION"
 if ctl restore "backups/$dump" --yes; then pass; else fail "...after which loading a dump works"; show_output; fi
@@ -884,14 +891,14 @@ before_switch() {  # PostgreSQL runs on beacon-staging_pgdata; beacon-staging_db
 before_switch
 if ctl deploy beacon-staging:0.0.2-2222222; then pass; else fail "with Compose before 2.32, a deploy moves PostgreSQL to that volume"; show_output; fi
 assert_eq beacon-staging_db "$(cat "$FAKE/postgres")" "...which it then has mounted"
-assert_ok "...recreated once Beacon was stopped" grep -qx "postgres recreated on beacon-staging_db, beacon exited" "$FAKE/events"
+assert_ok "...recreated once Beacon was stopped" grep -qx "postgres recreated on beacon-staging_db, beacon removed" "$FAKE/events"
 assert_eq "data+$R1" "$(cat "$FAKE/volume-data/beacon-staging_pgdata" 2> /dev/null)" "...leaving the old volume as it was"
 assert_eq "sha256:$R2" "$(running)" "...and the new version runs"
 assert_eq beacon-staging_db "$(cat "$STACK/db-volume")" "...on the volume it records"
 before_switch
 touch "$FAKE/compose-checks-volumes"
 if ctl deploy beacon-staging:0.0.3-3333333; then pass; else fail "with Compose 2.32 or later, a deploy moves it too"; show_output; fi
-assert_ok "...and Beacon is stopped before PostgreSQL is recreated" grep -qx "postgres recreated on beacon-staging_db, beacon exited" "$FAKE/events"
+assert_ok "...and Beacon is stopped before PostgreSQL is recreated" grep -qx "postgres recreated on beacon-staging_db, beacon removed" "$FAKE/events"
 assert_fails "...never while it runs" grep -q "beacon running" "$FAKE/events"
 before_switch
 assert_eq 0 "$(rc backup)" "a backup before the switch works"
@@ -918,9 +925,9 @@ before_switch() {  # 0.0.1 runs on beacon-staging_pgdata; beacon-staging_db hold
   : > "$FAKE/events"
 }
 before_switch
-touch "$FAKE/fail-stop"  # Beacon stops, but the command reports an error
+touch "$FAKE/fail-rm"  # Beacon's container goes, but the command reports an error
 assert_eq 1 "$(rc deploy beacon-staging:0.0.2-2222222)" "a switch whose stop of Beacon fails exits 1"
-rm -f "$FAKE/fail-stop"
+rm -f "$FAKE/fail-rm"
 assert_eq "" "$(grep recreated "$FAKE/events")" "...without recreating PostgreSQL"
 assert_eq beacon-staging_pgdata "$(cat "$FAKE/postgres")" "...which keeps the volume with the data"
 assert_eq "sha256:$R1" "$(running)" "...and Beacon runs again"
@@ -948,6 +955,8 @@ rm -f "$FAKE/fail-postgres-after-recreate"
 assert_ok "...with NEEDS_ATTENTION" test -f "$STACK/NEEDS_ATTENTION"
 assert_ok "...saying where the data is" grep -q "the data is still on beacon-staging_pgdata" "$STACK/NEEDS_ATTENTION"
 assert_eq "" "$(running)" "...and Beacon stays stopped, not started on the new volume"
+reboot
+assert_eq "" "$(running)" "...even after a reboot"
 assert_ok "...and deploy.log records it" logged "0.0.2-2222222: failed (couldn't switch PostgreSQL to beacon-staging_db)"
 before_switch
 touch "$FAKE/fail-query"  # switched, but then PostgreSQL can't be asked whether the database has data
@@ -955,6 +964,8 @@ assert_eq 2 "$(rc deploy beacon-staging:0.0.2-2222222)" "a switch after which Po
 rm -f "$FAKE/fail-query"
 assert_ok "...with NEEDS_ATTENTION" grep -q "couldn't be asked" "$STACK/NEEDS_ATTENTION"
 assert_eq "" "$(running)" "...and Beacon stays stopped"
+reboot
+assert_eq "" "$(running)" "...even after a reboot"
 before_switch
 touch "$FAKE/fail-pg_dump"  # switched, then the backup fails
 assert_eq 1 "$(rc deploy beacon-staging:0.0.2-2222222)" "a deploy whose backup fails after a switch exits 1"

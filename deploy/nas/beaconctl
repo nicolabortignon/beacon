@@ -372,7 +372,7 @@ guard_empty_database() {
     hint="At the last good deploy PostgreSQL had $recorded mounted: the data may still be there."
   fi
   if [ -n "$PG_SWITCHED_FROM" ]; then
-    needs_attention "PostgreSQL was switched from the volume $PG_SWITCHED_FROM to $PG_VOLUME, as BEACON_SWITCH_DB_VOLUME says, and starts empty there, so $IMAGE_REPO:$deployed wasn't deployed on top. Beacon is stopped; the data is still on $PG_SWITCHED_FROM." \
+    needs_attention "PostgreSQL was switched from the volume $PG_SWITCHED_FROM to $PG_VOLUME, as BEACON_SWITCH_DB_VOLUME says, and starts empty there, so $IMAGE_REPO:$deployed wasn't deployed on top. Beacon is stopped (its container removed, so a reboot can't start it there); the data is still on $PG_SWITCHED_FROM." \
       ${hint:+"$hint"} \
       "To carry the data over, load a dump taken before the switch (beaconctl status lists them): beaconctl restore backups/<dump> --yes" \
       "To start over on the empty database on purpose instead, empty BEACON_IMAGE_TAG in .env." \
@@ -484,15 +484,14 @@ check_volume() {
 }
 
 # switch_volume <volume PostgreSQL has mounted>: stop Beacon, then recreate PostgreSQL on
-# PGDATA_VOLUME (see start_postgres). Every step is checked: a switch that fails is handed to
-# switch_failed.
+# PGDATA_VOLUME (see start_postgres). Beacon's container is removed, not just stopped: with restart:
+# always, a reboot would bring a stopped one back, on the new volume's empty database. Every step
+# is checked: a switch that fails is handed to switch_failed.
 switch_volume() {
   local from="$1"
   log "PostgreSQL runs on the volume $from; switching it to $PGDATA_VOLUME, as BEACON_SWITCH_DB_VOLUME says (it starts empty there): stopping Beacon, then recreating PostgreSQL"
-  if beacon_running; then
-    PG_STOPPED_BEACON=1
-    compose stop beacon || { switch_failed "$from" "stopping Beacon failed"; return; }
-  fi
+  if beacon_running; then PG_STOPPED_BEACON=1; fi
+  compose rm --stop --force beacon > /dev/null || { switch_failed "$from" "stopping Beacon failed"; return; }
   compose up --detach --wait --wait-timeout 180 --force-recreate postgres ||
     { switch_failed "$from" "recreating it on $PGDATA_VOLUME failed"; return; }
   check_volume || { switch_failed "$from" "it didn't come back with $PGDATA_VOLUME mounted"; return; }
@@ -525,7 +524,7 @@ switch_failed() {
   fi
   err "Switching PostgreSQL to $PGDATA_VOLUME failed ($why), and it doesn't have $from mounted any more"
   [ -n "$now" ] || now="no volume (or Docker can't say which)"
-  needs_attention "Switching PostgreSQL from the volume $from to $PGDATA_VOLUME failed ($why): it now has $now mounted. Beacon is stopped, and the data is still on $from." \
+  needs_attention "Switching PostgreSQL from the volume $from to $PGDATA_VOLUME failed ($why): it now has $now mounted. Beacon is stopped (its container removed, so a reboot can't start it there), and the data is still on $from." \
     "See beaconctl logs postgres. Once PostgreSQL is healthy on $PGDATA_VOLUME, load a dump taken before the switch (beaconctl status lists them): beaconctl restore backups/<dump> --yes" \
     "Then: beaconctl resolve"
   return 2
@@ -887,7 +886,7 @@ deploy_tag() {
     if [ -n "$PG_SWITCHED_FROM" ]; then
       # Beacon was stopped for the switch, and mustn't start where the data may not be.
       err "PostgreSQL was switched to $PG_VOLUME, but then couldn't be asked whether Beacon's database has data"
-      needs_attention "PostgreSQL was switched from the volume $PG_SWITCHED_FROM to $PG_VOLUME, as BEACON_SWITCH_DB_VOLUME says, but then couldn't be asked whether Beacon's database has data, so nothing was deployed. Beacon is stopped; the data is still on $PG_SWITCHED_FROM." \
+      needs_attention "PostgreSQL was switched from the volume $PG_SWITCHED_FROM to $PG_VOLUME, as BEACON_SWITCH_DB_VOLUME says, but then couldn't be asked whether Beacon's database has data, so nothing was deployed. Beacon is stopped (its container removed, so a reboot can't start it there); the data is still on $PG_SWITCHED_FROM." \
         "See beaconctl logs postgres. Once PostgreSQL answers, run beaconctl resolve and deploy again; if the database on $PG_VOLUME is empty, the deploy stops and says how to load a dump."
       exit 2
     fi

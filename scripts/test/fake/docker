@@ -137,7 +137,7 @@ compose_up() {
         echo "com.docker.compose.project=$(project_name) com.docker.compose.volume=pgdata" > "$F/volumes/$volume"
       fi
       fail_if postgres
-      local mounted
+      local mounted state
       if [ ! -e "$F/postgres" ]; then
         echo "$volume" > "$F/postgres"
       else
@@ -149,7 +149,8 @@ compose_up() {
           cat "$F/db" > "$F/volume-data/$mounted"
           if [ -f "$F/volume-data/$volume" ]; then cat "$F/volume-data/$volume" > "$F/db"; else echo "" > "$F/db"; fi
           echo "$volume" > "$F/postgres"
-          echo "postgres recreated on $volume, beacon $(beacon_state)" >> "$F/events"
+          state="$(beacon_state)"
+          echo "postgres recreated on $volume, beacon ${state:-removed}" >> "$F/events"
           fail_if postgres-after-recreate  # recreated, but it doesn't become healthy
         fi
       fi
@@ -261,6 +262,8 @@ compose_rm() {
     exit 1
   fi
   rm -f "$F/beacon"
+  # Removed, but reports an error anyway.
+  fail_if rm
 }
 
 fake_pg_dump() {
