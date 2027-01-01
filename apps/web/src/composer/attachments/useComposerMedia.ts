@@ -16,13 +16,22 @@ export function useComposerMedia({
 }: {
   hasPoll?: boolean;
   /** The post being edited. */
-  edit?: {body: string; attachments: readonly Attachment[]; linkPreview: LinkPreview | null};
+  edit?: {
+    body: string;
+    attachments: readonly Attachment[];
+    linkPreview: LinkPreview | null;
+    linkPreviewOff: boolean;
+  };
 } = {}) {
   const {message, announce} = useAnnouncer();
   const attachments = useDraftAttachments({initial: edit?.attachments, announce});
   const linkPreview = useLinkPreviewDraft({
     isSuppressed: hasPoll || attachments.items.length > 0,
-    edit: edit && {body: edit.body, linkPreview: edit.linkPreview}
+    edit: edit && {
+      body: edit.body,
+      linkPreview: edit.linkPreview,
+      linkPreviewOff: edit.linkPreviewOff
+    }
   });
   const drop = useFileDrop({onFiles: attachments.add, isDisabled: hasPoll});
   const isFull = attachments.items.length >= MEDIA_LIMITS.maxAttachments;

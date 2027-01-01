@@ -1,4 +1,4 @@
-import {IDEMPOTENCY_KEY_HEADER, type Poll, type Post} from '@beacon/core';
+import {IDEMPOTENCY_KEY_HEADER, type LinkPreview, type Poll, type Post} from '@beacon/core';
 import {act, fireEvent, screen, waitFor, within} from '@testing-library/react';
 import {beforeEach, describe, expect, it, vi} from 'vitest';
 import {
@@ -470,7 +470,10 @@ describe('editing a post’s attachments', () => {
   const photo = imageFixture(1, {altText: 'The canal'});
   const agenda = fileFixture(2, {name: 'agenda.pdf'});
 
-  function renderEditor(fields: Parameters<typeof postFixture>[1] = {}) {
+  function renderEditor(
+    fields: Parameters<typeof postFixture>[1] = {},
+    preview: LinkPreview | null = null
+  ) {
     const post = postFixture(1, {
       body: 'Offsite',
       attachments: [photo, agenda],
@@ -482,7 +485,7 @@ describe('editing a post’s attachments', () => {
       routes: {
         [EDIT]: () => json({...post, editedAt: '2026-12-31T10:00:00Z'}),
         [DELETE]: () => noContent(),
-        [PREVIEW]: () => json({preview: null})
+        [PREVIEW]: () => json({preview})
       }
     });
     return {...rendered, onDone, editor: () => screen.findByRole('textbox', {name: 'Edit post'})};
@@ -553,11 +556,12 @@ describe('editing a post’s attachments', () => {
     expect(api.calls(EDIT)).toHaveLength(0);
   });
 
-  it('asks for a preview again when an edit changes the first link', async () => {
+  it('turns a preview the author turned off back on when an edit changes the first link', async () => {
     const {api, user, onDone, editor} = renderEditor({
       body: 'See https://news.example/articles/office-move',
       attachments: [],
-      linkPreview: null
+      linkPreview: null,
+      linkPreviewOff: true
     });
     const box = await editor();
 
@@ -570,6 +574,49 @@ describe('editing a post’s attachments', () => {
       body: 'See https://other.example/b',
       linkPreview: true
     });
+  });
+
+  it('leaves a preview the author turned off alone while the first link stays', async () => {
+    const {api, user, onDone, editor} = renderEditor({
+      body: 'See https://news.example/articles/office-move',
+      attachments: [],
+      linkPreview: null,
+      linkPreviewOff: true
+    });
+    const box = await editor();
+
+    await user.click(box);
+    await user.keyboard('{Control>}a{/Control}Read https://news.example/articles/office-move');
+    await user.click(screen.getByRole('button', {name: 'Save'}));
+
+    await waitFor(() => expect(onDone).toHaveBeenCalledOnce());
+    expect(api.calls(EDIT)[0]?.body).toEqual({
+      body: 'Read https://news.example/articles/office-move'
+    });
+    expect(screen.queryByRole('group', {name: 'Link preview'})).toBeNull();
+    expect(api.calls(PREVIEW)).toHaveLength(0);
+  });
+
+  it('asks for the preview of a post whose preview is on but not there yet', async () => {
+    const {api, user, onDone, editor} = renderEditor(
+      {body: 'See https://news.example/articles/office-move', attachments: [], linkPreview: null},
+      linkPreviewFixture()
+    );
+    const box = await editor();
+
+    expect(
+      await screen.findByRole('group', {name: 'Link preview'}, PREVIEW_ARRIVES)
+    ).toBeDefined();
+    expect(api.calls(PREVIEW)[0]?.body).toEqual({
+      url: 'https://news.example/articles/office-move'
+    });
+
+    // It's on already, so a new first link needs no `linkPreview`.
+    await user.click(box);
+    await user.keyboard('{Control>}a{/Control}See https://other.example/b');
+    await user.click(screen.getByRole('button', {name: 'Save'}));
+    await waitFor(() => expect(onDone).toHaveBeenCalledOnce());
+    expect(api.calls(EDIT)[0]?.body).toEqual({body: 'See https://other.example/b'});
   });
 
   it('shows the post’s link preview, and turns it off when it’s removed', async () => {

@@ -285,7 +285,12 @@ export function PostEditor({post, onDone}: PostEditorProps) {
   const [error, setError] = useState<string | null>(null);
   const media = useComposerMedia({
     hasPoll: post.poll !== null,
-    edit: {body: post.body, attachments: post.attachments, linkPreview: post.linkPreview}
+    edit: {
+      body: post.body,
+      attachments: post.attachments,
+      linkPreview: post.linkPreview,
+      linkPreviewOff: post.linkPreviewOff
+    }
   });
   const [waitingToSave, setWaitingToSave] = useState(false);
   // Saving once a wait for files is over: a question asked during the wait waits for the save.

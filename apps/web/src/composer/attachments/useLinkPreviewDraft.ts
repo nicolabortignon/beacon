@@ -32,9 +32,11 @@ export interface LinkPreviewDraft {
  * body's first link, and the author can turn it off, which a different first link undoes. None
  * shows while the post has attachments or a poll (`isSuppressed`).
  *
- * When editing, the post's own preview shows for the link it has. When that's null (turned off,
- * not fetched yet, or nothing usable) the editor shows none for that link and leaves the setting
- * alone; a new first link turns previews back on (`linkPreview: true`) unless it's removed too.
+ * When editing, the author's setting (`linkPreviewOff`) is where it starts. A preview that's on
+ * shows the post's own preview for the link it has, or asks for one when the post has none to show
+ * (not fetched yet, or kept away by attachments). A preview that's off stays off for that link,
+ * as if it had been removed; a new first link turns previews back on (`linkPreview: true`) unless
+ * it's removed too.
  */
 export function useLinkPreviewDraft({
   isSuppressed,
@@ -42,16 +44,19 @@ export function useLinkPreviewDraft({
 }: {
   isSuppressed: boolean;
   /** The post being edited. */
-  edit?: {body: string; linkPreview: LinkPreview | null};
+  edit?: {body: string; linkPreview: LinkPreview | null; linkPreviewOff: boolean};
 }): LinkPreviewDraft {
   // The post as it was when editing began.
-  const [{initialLink, initialPreview}] = useState(() => ({
+  const [{initialLink, initialPreview, initiallyOff}] = useState(() => ({
     initialLink: edit ? firstLinkOf(edit.body) : null,
-    initialPreview: edit?.linkPreview ?? null
+    initialPreview: edit?.linkPreview ?? null,
+    initiallyOff: edit?.linkPreviewOff ?? false
   }));
-  const isEdit = edit !== undefined;
   const [link, setLink] = useState<string | null>(initialLink);
-  const [removedLink, setRemovedLink] = useState<string | null>(null);
+  // A preview the author turned off starts as removed for the post's own link.
+  const [removedLink, setRemovedLink] = useState<string | null>(() =>
+    initiallyOff ? initialLink : null
+  );
 
   // A different first link brings previews back.
   useEffect(() => {
@@ -59,7 +64,8 @@ export function useLinkPreviewDraft({
   }, [link]);
 
   const isRemoved = link !== null && removedLink === link;
-  const isPostsOwn = isEdit && link !== null && link === initialLink;
+  // The post's own preview, for the link it has, needs no asking.
+  const isPostsOwn = initialPreview !== null && link === initialLink;
   const query = useQuery({
     queryKey: ['link-preview', link],
     queryFn: ({signal}) => fetchLinkPreview(link!, signal),
@@ -72,7 +78,7 @@ export function useLinkPreviewDraft({
   let state: LinkPreviewState = {status: 'none'};
   if (link !== null && !isRemoved && !isSuppressed) {
     if (isPostsOwn) {
-      if (initialPreview) state = {status: 'ready', preview: initialPreview};
+      state = {status: 'ready', preview: initialPreview};
     } else if (query.data) {
       state = {status: 'ready', preview: query.data};
     } else if (query.fetchStatus === 'fetching') {
@@ -87,11 +93,12 @@ export function useLinkPreviewDraft({
       const current = firstLinkOf(body);
       if (current === null) return {};
       const removed = removedLink === current;
-      if (!isEdit) return removed ? {linkPreview: false} : {};
-      if (current === initialLink) return removed ? {linkPreview: false} : {};
-      return {linkPreview: !removed};
+      // A new post, or one whose preview was on: only a removal needs saying.
+      if (!initiallyOff) return removed ? {linkPreview: false} : {};
+      // One whose preview was off: a new first link that isn't removed turns it back on.
+      return !removed && current !== initialLink ? {linkPreview: true} : {};
     },
-    [removedLink, isEdit, initialLink]
+    [removedLink, initiallyOff, initialLink]
   );
 
   const reset = useCallback(() => {
