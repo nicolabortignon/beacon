@@ -63,6 +63,14 @@ export function MediaViewer({ images, initialIndex, onClose }: MediaViewerProps)
     if (count > 1) AccessibilityInfo.announceForAccessibilityWithOptions(positionLabel(index, count), { queue: true });
   }, [index, count]);
 
+  // Turning an iPad changes every page's width: stay on the same image.
+  const laidOutWidth = useRef(width);
+  useEffect(() => {
+    if (laidOutWidth.current === width) return;
+    laidOutWidth.current = width;
+    pager.current?.scrollToIndex({ index, animated: false });
+  }, [width, index]);
+
   const goTo = useCallback(
     (next: number) => {
       const target = clampIndex(next, count);
