@@ -34,7 +34,7 @@
           "system"
         ],
         "summary": "Readiness",
-        "description": "Ready once the database is connected, migrated and answering queries.",
+        "description": "Ready once the database is connected, migrated and answering queries, and the media directory\ncan be written. An answer stands for 5 seconds.",
         "operationId": "getReadiness",
         "responses": {
           "200": {
@@ -2412,7 +2412,7 @@
           "posts"
         ],
         "summary": "Write a post",
-        "description": "Posts to a group, for members (or only admins and moderators, when posting is limited to\nthem). Never in an archived group (`group_archived`). With an `Idempotency-Key`, repeating\nthe request (same group, and the body the post was first written with, even after edits)\nreturns that post with `200` instead of posting again; until the post is edited, its poll\nmust match too. Reusing the key for a different post is `validation_failed` on\n`Idempotency-Key`.\nCreating posts, comments and groups shares one limit: 20 a minute per person.\nA `poll` is created with the post. Attachments aren't available yet: anything but an empty\nlist is `validation_failed` on `attachments`. `linkPreview` is accepted and ignored.",
+        "description": "Posts to a group, for members (or only admins and moderators, when posting is limited to\nthem). Never in an archived group (`group_archived`). With an `Idempotency-Key`, repeating\nthe request (same group, and the body the post was first written with, even after edits)\nreturns that post with `200` instead of posting again; until the post is edited, its\nattachments and poll must match too. Reusing the key for a different post is\n`validation_failed` on `Idempotency-Key`.\nCreating posts, comments and groups shares one limit: 20 a minute per person.\nAttachments are up to 10 of the caller's unattached uploads, in display order; with them the\nbody may be empty. A `poll` is created with the post, which then can't have attachments. The\nbody's first link gets a preview, fetched in the background when the cache has none, unless\nthe post has attachments or a poll, or `linkPreview` is `false`.",
         "operationId": "createPost",
         "parameters": [
           {
@@ -2510,7 +2510,7 @@
             }
           },
           "422": {
-            "description": "`validation_failed`: the body, the poll, attachments (not available yet), or an `Idempotency-Key` that's malformed or was used for a different post.",
+            "description": "`validation_failed`: the body, attachments, the poll, or an `Idempotency-Key` that's malformed or was used for a different post.",
             "content": {
               "application/problem+json": {
                 "schema": {
@@ -3117,6 +3117,76 @@
         }
       }
     },
+    "/api/v1/link-previews": {
+      "post": {
+        "tags": [
+          "media"
+        ],
+        "summary": "Preview a link",
+        "description": "What a link's page says: its title, description, site name and image, from the cache or\nfetched there and then (waiting at most 6 seconds). Composers call it, debounced, to show the\npreview before posting, which also warms the cache for the post. `preview` is `null` when\npreviews are off, the address isn't allowed (private networks, other ports), the site gave\nnothing usable, or it couldn't be fetched just now: it took longer than 6 seconds (the fetch\ngoes on, for the next request), the server was busy fetching others, or the person has had\ntheir share of fetching (one fetch at a time, and 30 seconds of fetching in any 10 minutes).\nWhen a preview has expired, that one is the answer until a new one is fetched. 30 a minute\nper person.",
+        "operationId": "previewLink",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/LinkPreviewRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "The preview, or `null`.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/LinkPreviewResponse"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "`unauthorized`.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiProblem"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "`validation_failed`: no `url`.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiProblem"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "`rate_limited`.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiProblem"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "session": []
+          },
+          {
+            "bearer": []
+          }
+        ]
+      }
+    },
     "/api/v1/me/sessions": {
       "get": {
         "tags": [
@@ -3233,6 +3303,137 @@
           },
           "404": {
             "description": "`not_found`: no such active session of the caller's.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiProblem"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "session": []
+          },
+          {
+            "bearer": []
+          }
+        ]
+      }
+    },
+    "/api/v1/media/{id}/{variant}": {
+      "get": {
+        "tags": [
+          "media"
+        ],
+        "summary": "An image or file",
+        "description": "The bytes of one variant of an upload, attachment or link-preview image. Images have `full`,\n`large` and `thumb` (link-preview images only `large`); files have `full` only. Attachments\nare for anyone who can read their post, unattached uploads for their uploader, and link-preview\nimages for anyone signed in; everything else is `not_found`. Files are always downloads, and\n`?download=1` downloads an image too. Supports `Range`, `If-Range` and `If-None-Match`.",
+        "operationId": "getMedia",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "description": "The upload's or attachment's ID.",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          },
+          {
+            "name": "variant",
+            "in": "path",
+            "description": "Which size: files have `full` only, link-preview images `large` only.",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "description": "A size an item is stored in: `full` (long side up to 4,096 px), `large` (up to 1,600 px) or\n`thumb` (up to 400 px).",
+              "enum": [
+                "full",
+                "large",
+                "thumb"
+              ]
+            }
+          },
+          {
+            "name": "download",
+            "in": "query",
+            "description": "`1` to download the item instead of showing it.",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "Range",
+            "in": "header",
+            "description": "One range of bytes, such as `bytes=0-1023`.",
+            "required": false,
+            "schema": {
+              "type": [
+                "string",
+                "null"
+              ]
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "The bytes, with the sniffed `Content-Type`.",
+            "content": {
+              "application/octet-stream": {
+                "schema": {
+                  "type": "array",
+                  "items": {
+                    "type": "integer",
+                    "format": "int32",
+                    "minimum": 0
+                  }
+                }
+              }
+            }
+          },
+          "206": {
+            "description": "The range asked for.",
+            "content": {
+              "application/octet-stream": {
+                "schema": {
+                  "type": "array",
+                  "items": {
+                    "type": "integer",
+                    "format": "int32",
+                    "minimum": 0
+                  }
+                }
+              }
+            }
+          },
+          "304": {
+            "description": "Not modified: the `If-None-Match` ETag still holds."
+          },
+          "401": {
+            "description": "`unauthorized`.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiProblem"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "`not_found`: no such item or variant, or the caller can't read it.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiProblem"
+                }
+              }
+            }
+          },
+          "416": {
+            "description": "The range is past the end.",
             "content": {
               "application/problem+json": {
                 "schema": {
@@ -3454,7 +3655,7 @@
           "posts"
         ],
         "summary": "Edit a post",
-        "description": "Replaces a post's body; the earlier version is kept. For its author, unless the group is\narchived (`group_archived`). Send at least one field. Attachments aren't available yet:\nanything but an empty list is `validation_failed` on `attachments`. `linkPreview` is accepted\nand ignored.",
+        "description": "Changes a post's body, attachments or link preview setting; the earlier body is kept. For its\nauthor, unless the group is archived (`group_archived`). Send at least one field.\n`attachments` replaces the whole list: the post's own attachments and the author's\nunattached uploads, in display order; those left out are detached. The body may be empty\nwhile the post has attachments. `linkPreview: false` turns the link preview off until it's\nturned on again with `true`. 30 edits a minute per person.",
         "operationId": "updatePost",
         "parameters": [
           {
@@ -3530,7 +3731,17 @@
             }
           },
           "422": {
-            "description": "`validation_failed`: the body, attachments (not available yet), a `poll`, or no field at all.",
+            "description": "`validation_failed`: the body, attachments, a `poll`, or no field at all.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiProblem"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "`rate_limited`.",
             "content": {
               "application/problem+json": {
                 "schema": {
@@ -4833,6 +5044,211 @@
         }
       }
     },
+    "/api/v1/uploads": {
+      "post": {
+        "tags": [
+          "media"
+        ],
+        "summary": "Upload a file",
+        "description": "Stores one image or file as an unattached upload, for the caller's next post or edit. Send\n`multipart/form-data` with one part, named `file`, with a file name. Images are cleaned (no\nmetadata but the colour profile, orientation applied) and stored in three sizes; other files\nare kept as they are. Unattached uploads are deleted after 24 hours. Up to\n`BEACON_UPLOAD_MAX_MB` (100 MB unless configured); 30 a minute per person, with at most 2 of\ntheir images queued or processing at once.",
+        "operationId": "createUpload",
+        "requestBody": {
+          "content": {
+            "multipart/form-data": {
+              "schema": {
+                "$ref": "#/components/schemas/UploadRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "201": {
+            "description": "Uploaded: an attachment that no post has yet, with an empty `altText`.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Attachment"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "The body didn't arrive in full: the connection broke off.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiProblem"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "`unauthorized`.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiProblem"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "`forbidden`: a cookie without `X-Beacon-Client: web`.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiProblem"
+                }
+              }
+            }
+          },
+          "408": {
+            "description": "The upload stalled: nothing arrived for 60 seconds.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiProblem"
+                }
+              }
+            }
+          },
+          "413": {
+            "description": "`upload_too_large`: over `BEACON_UPLOAD_MAX_MB`.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiProblem"
+                }
+              }
+            }
+          },
+          "415": {
+            "description": "Not `multipart/form-data`.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiProblem"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "`validation_failed` on `file`: not one part named `file` with a file name, more than 64 KiB of form data around the file (the preamble, the part's headers, the boundaries and the epilogue together), an empty file, or an image that's too large, needs more memory to process than the server allows, can't be read, takes over 15 seconds to process, or whose file is over 128 MiB.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiProblem"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "`rate_limited`: over 30 uploads a minute, or an image while 2 of the caller's images are still queued or processing. Try again after the `Retry-After` header's seconds: 15 for an image.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiProblem"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "The server is busy with other images: this one waited 2 minutes for its turn to be processed. Try again after the `Retry-After` header's seconds (30).",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiProblem"
+                }
+              }
+            }
+          },
+          "507": {
+            "description": "`storage_full`: the server would have less than 2 GiB free, counting the uploads in progress. Checked before the body is read, and again as the file arrives.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiProblem"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "session": []
+          },
+          {
+            "bearer": []
+          }
+        ]
+      }
+    },
+    "/api/v1/uploads/{id}": {
+      "delete": {
+        "tags": [
+          "media"
+        ],
+        "summary": "Delete an upload",
+        "description": "Deletes one of the caller's uploads that no post has, files included. Anything else (someone\nelse's upload, an attachment, an unknown ID) is `not_found`.",
+        "operationId": "deleteUpload",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "description": "The upload's ID.",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": "Deleted."
+          },
+          "401": {
+            "description": "`unauthorized`.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiProblem"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "`forbidden`: a cookie without `X-Beacon-Client: web`.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiProblem"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "`not_found`.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiProblem"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "session": []
+          },
+          {
+            "bearer": []
+          }
+        ]
+      }
+    },
     "/api/v1/users": {
       "get": {
         "tags": [
@@ -5538,16 +5954,16 @@
             "items": {
               "$ref": "#/components/schemas/AttachmentInput"
             },
-            "description": "Up to 10 uploads of the caller's, in display order; not with a poll. Not available yet:\nanything but an empty list is `validation_failed`."
+            "description": "Up to 10 of the caller's unattached uploads, in display order; not with a poll. With\nattachments the body may be empty."
           },
           "body": {
             "type": "string",
-            "description": "Beacon Markdown: 1 to 20,000 characters after trimming, at least one of them visible,\nmentioning at most 50 people and using at most 30 hashtags. No control characters but tab\nand newline. Lists and quotes nest at most 19 levels deep, and no line may be indented so\nthat the apps could show it as code where CommonMark continues a paragraph.",
+            "description": "Beacon Markdown: up to 20,000 characters after trimming, at least one of them visible\nunless the body is empty, which only a post with attachments may be. Mentioning at most\n50 people and using at most 30 hashtags. No control characters but tab and newline.\nLists and quotes nest at most 19 levels deep, and no line may be indented so that the\napps could show it as code where CommonMark continues a paragraph.",
             "example": "Welcome, @[Ada Lovelace](user:0190f5a4-1c2d-7e3f-8a9b-0c1d2e3f4a5b)! #hello"
           },
           "linkPreview": {
             "type": "boolean",
-            "description": "`false` turns off the preview of the body's first link. Accepted and ignored for now."
+            "description": "`false` turns off the preview of the body's first link. A post with attachments or a poll\nhas no preview anyway."
           },
           "poll": {
             "oneOf": [
@@ -6277,6 +6693,40 @@
           }
         }
       },
+      "LinkPreviewRequest": {
+        "type": "object",
+        "description": "`POST /link-previews`",
+        "required": [
+          "url"
+        ],
+        "properties": {
+          "url": {
+            "type": "string",
+            "description": "An `http` or `https` link, such as the first of a draft's `links`.",
+            "example": "https://example.com/news/launch"
+          }
+        },
+        "additionalProperties": false
+      },
+      "LinkPreviewResponse": {
+        "type": "object",
+        "description": "A link's preview, or `null`: previews are off, the address isn't allowed, the site gave\nnothing usable, or it couldn't be fetched just now.",
+        "required": [
+          "preview"
+        ],
+        "properties": {
+          "preview": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/LinkPreview"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        }
+      },
       "LoginRequest": {
         "type": "object",
         "description": "Sign in with an email address and password.",
@@ -6336,9 +6786,10 @@
         "properties": {
           "reason": {
             "type": "string",
-            "description": "What isn't ready: `database` while it's unreachable or being migrated.",
+            "description": "What isn't ready: `database` while it's unreachable or being migrated, `media` while the media\ndirectory can't be written.",
             "enum": [
-              "database"
+              "database",
+              "media"
             ]
           },
           "status": {
@@ -6498,6 +6949,7 @@
           "pinned",
           "attachments",
           "linkPreview",
+          "linkPreviewOff",
           "poll",
           "reactions",
           "commentCount",
@@ -6554,6 +7006,10 @@
                 "type": "null"
               }
             ]
+          },
+          "linkPreviewOff": {
+            "type": "boolean",
+            "description": "The author turned the link preview off (`linkPreview: false`). It stays off through edits\nuntil an edit sends `linkPreview: true`."
           },
           "pinned": {
             "type": "boolean"
@@ -7296,7 +7752,7 @@
             "items": {
               "$ref": "#/components/schemas/AttachmentInput"
             },
-            "description": "The whole new list, in display order: keep, reorder, add, remove or describe. Not\navailable yet: anything but an empty list is `validation_failed`."
+            "description": "The whole new list, in display order: keep, reorder, add, remove or describe. Each is one\nof the post's attachments or an unattached upload of the author's; those left out are\ndetached. A post with a poll takes none."
           },
           "body": {
             "type": "string",
@@ -7305,10 +7761,24 @@
           },
           "linkPreview": {
             "type": "boolean",
-            "description": "`false` turns the link preview off and `true` back on; the setting sticks through edits\nuntil it's sent again. Accepted and ignored for now."
+            "description": "`false` turns the link preview off and `true` back on; the setting sticks through edits\nuntil it's sent again."
           }
         },
         "additionalProperties": false
+      },
+      "UploadRequest": {
+        "type": "object",
+        "description": "`POST /uploads`: one part named `file`, with a file name.",
+        "required": [
+          "file"
+        ],
+        "properties": {
+          "file": {
+            "type": "string",
+            "format": "binary",
+            "description": "The file. Its bytes decide what it is, never the type the client sends: JPEG, PNG, GIF\nand WebP become images; everything else is a file, served only as a download."
+          }
+        }
       },
       "User": {
         "type": "object",
@@ -7624,6 +8094,10 @@
     {
       "name": "polls",
       "description": "Voting in polls, closing them, and who voted."
+    },
+    {
+      "name": "media",
+      "description": "Uploads, the images and files attached to posts, and link previews."
     },
     {
       "name": "admin",

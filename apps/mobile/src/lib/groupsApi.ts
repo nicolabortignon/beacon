@@ -415,6 +415,7 @@ export function parsePost(data: unknown): Schemas['Post'] | undefined {
     pinned: data.pinned === true,
     attachments,
     linkPreview: parseLinkPreview(data.linkPreview) ?? null,
+    linkPreviewOff: data.linkPreviewOff === true,
     poll,
     reactions,
     commentCount: count(data.commentCount),

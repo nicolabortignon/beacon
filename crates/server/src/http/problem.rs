@@ -235,6 +235,12 @@ pub enum ApiError {
     /// The request couldn't be read, such as a body over the size limit.
     #[error("rejected: {detail}")]
     Rejected { status: StatusCode, detail: String },
+    /// The server is too busy to do this now: 503, with a `Retry-After` of `retry_after_secs`.
+    #[error("busy: {detail}")]
+    Busy {
+        detail: &'static str,
+        retry_after_secs: u64,
+    },
     /// The database isn't connected yet.
     #[error("database unavailable")]
     Unavailable,
@@ -340,6 +346,9 @@ impl ApiError {
             Self::Rejected { status, detail } => {
                 Problem::from_status(*status).with_detail(detail.clone())
             }
+            Self::Busy { detail, .. } => {
+                Problem::from_status(StatusCode::SERVICE_UNAVAILABLE).with_detail(*detail)
+            }
             Self::Unavailable => Problem::from_status(StatusCode::SERVICE_UNAVAILABLE)
                 .with_detail("The database isn't available yet. Try again shortly."),
             Self::Internal(_) => Problem::from_status(StatusCode::INTERNAL_SERVER_ERROR)
@@ -362,7 +371,10 @@ impl IntoResponse for ApiError {
         let mut response = self.problem().into_response();
         let headers = response.headers_mut();
         match self {
-            Self::RateLimited { retry_after_secs } => {
+            Self::RateLimited { retry_after_secs }
+            | Self::Busy {
+                retry_after_secs, ..
+            } => {
                 headers.insert(header::RETRY_AFTER, HeaderValue::from(retry_after_secs));
             }
             Self::Unauthorized { clear_cookie: true } => {
@@ -479,6 +491,21 @@ mod tests {
         assert_eq!(response.status(), StatusCode::TOO_MANY_REQUESTS);
         assert_eq!(response.headers()[header::RETRY_AFTER], "42");
         assert_eq!(json(response).await["code"], "rate_limited");
+    }
+
+    #[tokio::test]
+    async fn a_busy_server_says_when_to_retry() {
+        let response = ApiError::Busy {
+            detail: "Too busy.",
+            retry_after_secs: 30,
+        }
+        .into_response();
+
+        assert_eq!(response.status(), StatusCode::SERVICE_UNAVAILABLE);
+        assert_eq!(response.headers()[header::RETRY_AFTER], "30");
+        let body = json(response).await;
+        assert_eq!(body["detail"], "Too busy.");
+        assert_eq!(body.get("code"), None);
     }
 
     #[tokio::test]

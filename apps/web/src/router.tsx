@@ -52,6 +52,7 @@ const pages = {
     () => import('./routes/admin-sample-data'),
     'AdminSampleDataPage'
   ),
+  changelog: lazyRouteComponent(() => import('./routes/changelog'), 'ChangelogPage'),
   signIn: lazyRouteComponent(() => import('./routes/sign-in'), 'SignInPage'),
   setup: lazyRouteComponent(() => import('./routes/setup'), 'SetupPage'),
   invite: lazyRouteComponent(() => import('./routes/invite'), 'InvitePage')
@@ -240,6 +241,13 @@ const adminSampleDataRoute = createRoute({
   component: pages.adminSampleData
 });
 
+/** What's new: every release in CHANGELOG.md, with the running version marked. */
+const changelogRoute = createRoute({
+  getParentRoute: () => shellRoute,
+  path: 'changelog',
+  component: pages.changelog
+});
+
 /**
  * Any other address, shown inside the app frame so the navigation stays available. (The router's
  * not-found handling would fall back to the root route here, because the frame is a pathless
@@ -299,6 +307,7 @@ const routeTree = rootRoute.addChildren([
     personRoute,
     settingsRoute.addChildren([settingsIndexRoute, profileSettingsRoute, securitySettingsRoute]),
     adminRoute.addChildren([adminIndexRoute, adminPeopleRoute, adminSampleDataRoute]),
+    changelogRoute,
     unknownPageRoute
   ]),
   signInRoute,

@@ -215,6 +215,15 @@ pub(crate) async fn create(
     Ok(())
 }
 
+/// Whether `post` has a poll. A post has one from the start or never: polls can't be added or
+/// removed later.
+pub(crate) async fn exists<'e>(db: impl PgExecutor<'e>, post: Uuid) -> Result<bool, sqlx::Error> {
+    sqlx::query_scalar("select exists (select 1 from polls where post_id = $1)")
+        .bind(post)
+        .fetch_one(db)
+        .await
+}
+
 /// Whether `input`, the poll of a request repeating an `Idempotency-Key`, is the poll the post
 /// `post` was created with: neither has one, or both have the same options in the same order
 /// and the same settings.

@@ -16,6 +16,8 @@ anyhow = "1.0.105"
 argon2 = "0.6.0"
 axum = "0.8.9"
 base64 = "0.22.1"
+# Uploads: the pieces of a request body, and a buffer for the multipart reader.
+bytes = "1.12.2"
 # Tests only: an allocator that counts and caps memory, to prove image bombs are refused without
 # large allocations and to measure peak memory.
 cap = { version = "0.1.2", features = ["stats"] }
@@ -28,6 +30,8 @@ encoding_rs = "0.8.44"
 fast_image_resize = "6.2.0"
 # Query strings: the same parser serde_urlencoded uses, so failing fields can be named.
 form_urlencoded = "1.2.3"
+# Uploads: reads a request body's pieces (the Stream trait, already used by axum and tokio-util).
+futures-core = "0.3.34"
 # Random bytes for session, invite and setup tokens, straight from the operating system.
 getrandom = "0.4.4"
 # GIF decoding and encoding, frame by frame (pure Rust; LZW through weezl). Without colour
@@ -43,6 +47,8 @@ infer = { version = "0.22.0", default-features = false, features = ["alloc"] }
 # JPEG encoding (pure Rust): 4:4:4 sampling, optimised Huffman tables and ICC profiles. Its DCT is
 # derived from the Independent JPEG Group's libjpeg, credited in NOTICE as its licence asks.
 jpeg-encoder = "0.7.1"
+# Uploads: finds multipart boundaries in linear time, whatever the file holds.
+memchr = "2.8.4"
 mimalloc = "3.7.3"
 # Link previews: decodes file names in image URLs (the url crate already depends on it).
 percent-encoding = "2.3.2"
@@ -55,6 +61,8 @@ regex = "1.13.2"
 rand = { version = "0.10.5", default-features = false, features = ["alloc"] }
 # Link previews: HTTP/1.1 only, no proxies or cookies; beacon-linkpreview hands it a rustls config (ring + webpki roots).
 reqwest = { version = "0.13.6", default-features = false, features = ["rustls-no-provider"] }
+# Free space on the media volume (statvfs), without C code.
+rustix = { version = "1.1.7", features = ["fs"] }
 # The TLS config for reqwest: ring as the provider, as sqlx uses, so aws-lc-sys never builds.
 rustls = { version = "0.23.49", default-features = false, features = ["ring", "std", "tls12"] }
 serde = { version = "1.0.230", features = ["derive"] }
@@ -71,6 +79,8 @@ thiserror = "2.0.27"
 thumbhash = "0.1.0"
 time = { version = "0.3.55", features = ["formatting", "parsing", "serde"] }
 tokio = { version = "1.55.1", features = ["full"] }
+# Streams stored media files as response bodies.
+tokio-util = { version = "0.7.20", features = ["io"] }
 tower = { version = "0.5.3", features = ["util"] }
 # Pure-Rust codecs only (gzip, brotli): zstd would pull in C code.
 tower-http = { version = "0.7.1", features = ["catch-panic", "compression-br", "compression-gzip", "fs", "request-id", "set-header", "trace"] }

@@ -1,10 +1,21 @@
+import {readFileSync} from 'node:fs';
 import optimizeLocales from '@react-aria/optimize-locales-plugin';
 import react from '@vitejs/plugin-react';
 import macros from 'unplugin-parcel-macros';
 import {defineConfig} from 'vitest/config';
 import {stubS2Fonts} from './plugins/stub-s2-fonts.ts';
 
+// The release version, from the repository's VERSION file, which scripts/release.sh bumps.
+const version = readFileSync(new URL('../../VERSION', import.meta.url), 'utf8').trim();
+if (!/^\d+\.\d+\.\d+$/.test(version)) {
+  throw new Error(`The VERSION file should hold a version like 0.0.4, not "${version}"`);
+}
+
 export default defineConfig({
+  define: {
+    // The app's version, as a string (src/vite-env.d.ts).
+    __BEACON_VERSION__: JSON.stringify(version)
+  },
   plugins: [
     // The macro plugin must come first so `with {type: 'macro'}` imports are evaluated before
     // other plugins transform the module.

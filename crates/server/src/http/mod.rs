@@ -1,7 +1,7 @@
 //! HTTP routing: the JSON API under `/api`, the web app for every other path.
 
 mod extract;
-mod health;
+pub(crate) mod health;
 mod middleware;
 mod problem;
 mod static_files;
@@ -9,7 +9,7 @@ mod static_files;
 use std::sync::LazyLock;
 
 use axum::Router;
-use axum::extract::{OriginalUri, Request};
+use axum::extract::{DefaultBodyLimit, OriginalUri, Request};
 use axum::http::{HeaderValue, header};
 use axum::middleware::{Next, from_fn, from_fn_with_state};
 use axum::response::{IntoResponse, Response};
@@ -21,9 +21,10 @@ use utoipa_axum::routes;
 
 use crate::auth::{csrf, handlers as auth, session};
 use crate::groups::{self, members, requests};
+use crate::media::{serve as media, upload as uploads};
 use crate::{
-    AppState, comments, feed, hashtags, invites, openapi, polls, posts, reactions, sample_data,
-    setup, users, views,
+    AppState, comments, feed, hashtags, invites, link_previews, openapi, polls, posts, reactions,
+    sample_data, setup, users, views,
 };
 
 /// Where the JSON API is mounted.
@@ -101,6 +102,16 @@ pub(crate) fn documented_api_routes() -> OpenApiRouter<AppState> {
         .routes(routes!(polls::vote, polls::withdraw))
         .routes(routes!(polls::close))
         .routes(routes!(polls::voters))
+        // Uploads stream their own bodies, up to BEACON_UPLOAD_MAX_MB; every other route keeps
+        // axum's default limit.
+        .merge(
+            OpenApiRouter::new()
+                .routes(routes!(uploads::create))
+                .layer(DefaultBodyLimit::disable()),
+        )
+        .routes(routes!(uploads::delete))
+        .routes(routes!(media::get))
+        .routes(routes!(link_previews::preview))
         .routes(routes!(
             sample_data::status,
             sample_data::add,

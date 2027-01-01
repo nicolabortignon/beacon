@@ -233,8 +233,8 @@ fn fields_of(object: &Value, fields: &[&str]) -> Value {
         .collect()
 }
 
-/// A post's media as 0.0.4's contract skeleton answers it, until track A4b loads it: no
-/// attachments and no link preview.
+/// A post without media: no attachments and no link preview, as a post answers when it has
+/// neither (the test servers' link previews are off unless a test turns them on).
 pub fn assert_no_media(post: &Value) {
     assert_eq!(
         fields_of(post, &["attachments", "linkPreview"]),
@@ -265,8 +265,7 @@ pub fn assert_no_engagement(post: &Value) {
     );
 }
 
-/// Both of the above: a post without media that nobody has engaged with, as every post answers
-/// until track A4b loads media.
+/// Both of the above: a post without media that nobody has engaged with.
 pub fn assert_placeholders(post: &Value) {
     assert_no_media(post);
     assert_no_engagement(post);

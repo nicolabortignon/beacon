@@ -99,6 +99,11 @@ export interface Post {
   attachments: Attachment[];
   /** Null when there's no link, the author turned it off, it isn't fetched yet, or the post has attachments or a poll. */
   linkPreview: LinkPreview | null;
+  /**
+   * The author turned the link preview off (`linkPreview: false`). It stays off through edits until
+   * an edit sends `linkPreview: true`, so edit mode shows the switch from this, not from `linkPreview`.
+   */
+  linkPreviewOff: boolean;
   /** The body is the poll's question. */
   poll: Poll | null;
   reactions: ReactionSummary;
