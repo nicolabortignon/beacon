@@ -2,6 +2,7 @@ import type {Post, PostSettings} from '@beacon/core';
 import {useQuery} from '@tanstack/react-query';
 import {screen, waitFor, within} from '@testing-library/react';
 import {describe, expect, it} from 'vitest';
+import {notificationKeys} from '../lib/notifications';
 import {postQuery} from '../lib/posts';
 import {lastAnnouncement} from '../test/announcements';
 import {postFixture} from '../test/fixtures';
@@ -143,6 +144,85 @@ describe('the post menu’s own settings', () => {
     expect(labels(await openMenu(user))).toEqual(['Save post', 'Unfollow post', 'Mute post']);
     expect(api.calls('PUT /api/v1/posts/:id/mute')).toHaveLength(1);
     expect(api.calls('DELETE /api/v1/posts/:id/mute')).toHaveLength(1);
+  });
+
+  it('refreshes the notifications and their badges once muting or unmuting is made', async () => {
+    const mute = held();
+    const post = postFixture(1, {viewer: {following: true}});
+    const {queryClient, user} = renderPost(post, {
+      'PUT /api/v1/posts/:id/mute': mute.handler,
+      'DELETE /api/v1/posts/:id/mute': () => json(settings({following: true})),
+      'PUT /api/v1/posts/:id/save': () => json(settings({saved: true, following: true}))
+    });
+    const counts = notificationKeys.unreadCounts();
+    const list = notificationKeys.list();
+    const stale = () =>
+      [counts, list].map(key => queryClient.getQueryState(key)?.isInvalidated ?? false);
+    const fresh = () => {
+      queryClient.setQueryData(counts, {notifications: 3, chat: 0});
+      queryClient.setQueryData(list, {pages: [], pageParams: []});
+    };
+    fresh();
+
+    // Saving changes nothing about notifications.
+    await user.click(within(await openMenu(user)).getByRole('menuitem', {name: 'Save post'}));
+    await waitFor(() => expect(lastAnnouncement()).toBe('Post saved.'));
+    expect(stale()).toEqual([false, false]);
+
+    // Muting hides what the post told: only once the server has it.
+    await user.click(within(await openMenu(user)).getByRole('menuitem', {name: 'Mute post'}));
+    expect(stale()).toEqual([false, false]);
+    mute.answer(json(settings({saved: true, muted: true})));
+    await waitFor(() => expect(stale()).toEqual([true, true]));
+
+    // Unmuting shows it again.
+    fresh();
+    await user.click(within(await openMenu(user)).getByRole('menuitem', {name: 'Unmute post'}));
+    await waitFor(() => expect(stale()).toEqual([true, true]));
+  });
+
+  it('still explains a failure when a change to another setting follows it', async () => {
+    const save = held();
+    const post = postFixture(1);
+    const {user} = renderPost(post, {
+      'PUT /api/v1/posts/:id/save': save.handler,
+      'PUT /api/v1/posts/:id/follow': () => json(settings({following: true}))
+    });
+
+    await user.click(within(await openMenu(user)).getByRole('menuitem', {name: 'Save post'}));
+    await user.click(within(await openMenu(user)).getByRole('menuitem', {name: 'Follow post'}));
+    save.answer(problem(409, 'saved_limit'));
+
+    expect(
+      await screen.findByText(
+        'The post wasn’t saved. You’ve saved 5,000 posts, the most Beacon keeps. Remove some from Saved first.'
+      )
+    ).toBeDefined();
+    await waitFor(() =>
+      expect(lastAnnouncement()).toBe('Following this post. You’ll be notified about new comments.')
+    );
+    const card = screen.getByRole('article');
+    expect(within(card).queryByText('Saved')).toBeNull();
+    expect(labels(await openMenu(user))).toEqual(['Save post', 'Unfollow post', 'Mute post']);
+  });
+
+  it('says nothing of a failure the person already undid', async () => {
+    const save = held();
+    const post = postFixture(1);
+    const {user} = renderPost(post, {
+      'PUT /api/v1/posts/:id/save': save.handler,
+      'DELETE /api/v1/posts/:id/save': () => json(settings())
+    });
+
+    await user.click(within(await openMenu(user)).getByRole('menuitem', {name: 'Save post'}));
+    await user.click(
+      within(await openMenu(user)).getByRole('menuitem', {name: 'Remove from saved'})
+    );
+    save.answer(problem(409, 'saved_limit'));
+
+    await waitFor(() => expect(lastAnnouncement()).toBe('Removed from saved.'));
+    expect(screen.queryByText(/The post wasn’t saved/)).toBeNull();
+    expect(labels(await openMenu(user))[0]).toBe('Save post');
   });
 
   it('follows and unfollows, saying what still reaches the reader', async () => {

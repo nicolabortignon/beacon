@@ -14,6 +14,7 @@ import VolumeTwoIcon from '@react-spectrum/s2/icons/VolumeTwo';
 import {type QueryClient, useQueryClient} from '@tanstack/react-query';
 import {type Key, type ReactElement, useEffect, useRef} from 'react';
 import {errorMessage} from '../lib/errors';
+import {notificationKeys} from '../lib/notifications';
 import {feedKey} from '../lib/posts';
 import {postSettingsApi} from '../lib/postSettings';
 import {sendAsMutation} from '../lib/sendAsMutation';
@@ -115,6 +116,8 @@ interface Chain {
   tail: Promise<void>;
   /** The number of the last change made; only its answer is shown. */
   latest: number;
+  /** The setting the last change made is to. */
+  latestSetting: PostSetting;
   /** What the server last confirmed (or what was shown before the first change). */
   confirmed: PostSettings;
 }
@@ -132,7 +135,7 @@ function chainsOf(queryClient: QueryClient): Map<string, Chain> {
 }
 
 /** Shows `settings` in every cached copy of the post: its own, the feeds and Saved. */
-function show(queryClient: QueryClient, postId: string, settings: PostSettings): void {
+function show(queryClient: QueryClient, postId: string, settings: Partial<PostSettings>): void {
   void writeOverFetches(queryClient, postFilters(postId), () =>
     patchCachedPost(queryClient, postId, post => ({
       ...post,
@@ -152,8 +155,10 @@ function reason(error: unknown): string {
  * Makes one change to the reader's settings for `post`: shown at once everywhere the post is
  * cached, then sent. Quick changes go one after another; the last one's answer stays, and is
  * announced. If it fails, the settings go back to what the server last confirmed, and a toast
- * says why. Saving or removing a post marks the Saved list stale, so it's right when next opened
- * but doesn't move while it's open.
+ * says why; when a change to another setting has followed it, only its own setting goes back, and
+ * the toast still says why, as nothing else will. Saving or removing a post marks the Saved list
+ * stale, so it's right when next opened but doesn't move while it's open. Muting or unmuting
+ * refreshes the notifications and their badges: muting hides what the post told.
  */
 export function changePostSetting(
   queryClient: QueryClient,
@@ -165,16 +170,18 @@ export function changePostSetting(
   const shown = postSettingsOf(post.viewer);
   let chain = map.get(post.id);
   if (!chain) {
-    chain = {tail: Promise.resolve(), latest: 0, confirmed: shown};
+    chain = {tail: Promise.resolve(), latest: 0, latestSetting: setting, confirmed: shown};
     map.set(post.id, chain);
   }
   const entry = chain;
   const attempt = ++entry.latest;
+  entry.latestSetting = setting;
   show(queryClient, post.id, withSetting(shown, setting, on));
   entry.tail = entry.tail
     .then(() => sendAsMutation(queryClient, () => postSettingsApi.set(post.id, setting, on)))
     .then(
       answer => {
+        const wasMuted = entry.confirmed.muted;
         entry.confirmed = answer;
         if (setting === 'saved') {
           void queryClient.invalidateQueries({
@@ -182,15 +189,25 @@ export function changePostSetting(
             refetchType: 'none'
           });
         }
+        if (setting === 'muted' || answer.muted !== wasMuted) {
+          void queryClient.invalidateQueries({queryKey: notificationKeys.all});
+        }
         if (entry.latest !== attempt) return;
         map.delete(post.id);
         show(queryClient, post.id, answer);
         announce(done);
       },
       (error: unknown) => {
-        if (entry.latest !== attempt) return;
-        map.delete(post.id);
-        show(queryClient, post.id, entry.confirmed);
+        if (entry.latest === attempt) {
+          map.delete(post.id);
+          show(queryClient, post.id, entry.confirmed);
+        } else if (entry.latestSetting !== setting) {
+          // The change that followed shows the rest, and its answer all three.
+          show(queryClient, post.id, {[setting]: entry.confirmed[setting]});
+        } else {
+          // Undone or redone since: the person's latest choice speaks for it.
+          return;
+        }
         toast('negative', `${failed} ${reason(error)}`);
       }
     );
