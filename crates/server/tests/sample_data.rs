@@ -1469,3 +1469,156 @@ async fn the_removal_audit_names_up_to_500_real_posts_and_comments(db: PgPool) {
         );
     }
 }
+
+/// Every foreign key into a table removal deletes from or changes, and what removal does about
+/// it. A new one fails `removal_knows_every_foreign_key_into_what_it_removes` until it's here.
+const KNOWN_KEYS: &[(&str, &str)] = &[
+    // Into people. Removal deletes what sample people did, and refuses while real people report
+    // to them; the rest, sample people never do (they can't sign in) or never have.
+    (
+        "audit_log (actor_user_id) -> users",
+        "sample people never act",
+    ),
+    (
+        "comment_mentions (user_id) -> users",
+        "deleted; the text stays",
+    ),
+    ("comment_reactions (user_id) -> users", "deleted"),
+    (
+        "comment_revisions (edited_by) -> users",
+        "sample people never edit",
+    ),
+    ("comments (author_id) -> users", "deleted"),
+    (
+        "comments (deleted_by) -> users",
+        "sample people never delete",
+    ),
+    (
+        "feed_markers (user_id) -> users",
+        "sample people never read",
+    ),
+    (
+        "group_join_requests (decided_by) -> users",
+        "sample people never decide",
+    ),
+    ("group_join_requests (user_id) -> users", "deleted"),
+    ("group_members (user_id) -> users", "deleted"),
+    (
+        "groups (created_by) -> users",
+        "only sample groups, deleted first",
+    ),
+    ("identities (user_id) -> users", "sample people have none"),
+    (
+        "invites (invited_by) -> users",
+        "sample people never invite",
+    ),
+    ("media (owner_id) -> users", "sample people never upload"),
+    (
+        "password_credentials (user_id) -> users",
+        "sample people have none",
+    ),
+    ("poll_votes (user_id) -> users", "deleted"),
+    (
+        "polls (closed_by) -> users",
+        "only sample polls, deleted first",
+    ),
+    (
+        "post_mentions (user_id) -> users",
+        "deleted; the text stays",
+    ),
+    ("post_reactions (user_id) -> users", "deleted"),
+    (
+        "post_revisions (edited_by) -> users",
+        "sample people never edit",
+    ),
+    ("post_views (user_id) -> users", "deleted"),
+    ("posts (author_id) -> users", "deleted"),
+    ("posts (deleted_by) -> users", "sample people never delete"),
+    ("posts (pinned_by) -> users", "sample people never pin"),
+    ("sessions (user_id) -> users", "sample people have none"),
+    (
+        "users (manager_id) -> users",
+        "refused while real people report to sample people",
+    ),
+    // Into sample groups.
+    ("group_hashtag_counts (group_id) -> groups", "deleted"),
+    (
+        "group_join_requests (group_id) -> groups",
+        "deleted with the group",
+    ),
+    (
+        "group_members (group_id) -> groups",
+        "deleted with the group",
+    ),
+    ("posts (group_id) -> groups", "deleted"),
+    // Into the posts that go.
+    ("comments (post_id) -> posts", "deleted"),
+    ("polls (post_id) -> posts", "deleted"),
+    (
+        "post_attachments (post_id) -> posts",
+        "deleted; the media is detached",
+    ),
+    (
+        "post_hashtags (post_id) -> posts",
+        "deleted; counts in groups that stay go down",
+    ),
+    ("post_mentions (post_id) -> posts", "deleted"),
+    ("post_reactions (post_id) -> posts", "deleted"),
+    ("post_revisions (post_id) -> posts", "deleted"),
+    ("post_views (post_id) -> posts", "deleted"),
+    // Into the comments that go.
+    ("comment_mentions (comment_id) -> comments", "deleted"),
+    ("comment_reactions (comment_id) -> comments", "deleted"),
+    ("comment_revisions (comment_id) -> comments", "deleted"),
+    (
+        "comments (parent_id, post_id) -> comments",
+        "replies go with their parents",
+    ),
+    // Into the polls that go.
+    ("poll_options (post_id) -> polls", "deleted"),
+    ("poll_votes (option_id, post_id) -> poll_options", "deleted"),
+    ("poll_votes (post_id) -> polls", "deleted"),
+    // Into media, which removal only detaches.
+    ("link_previews (image_media_id) -> media", "media rows stay"),
+    (
+        "post_attachments (media_id) -> media",
+        "deleted with their posts",
+    ),
+];
+
+#[sqlx::test(migrator = "beacon_server::db::MIGRATOR")]
+#[cfg_attr(not(db_tests), ignore = "needs Postgres: set DATABASE_URL")]
+async fn removal_knows_every_foreign_key_into_what_it_removes(db: PgPool) {
+    let keys: Vec<String> = sqlx::query_scalar(
+        "select format('%s (%s) -> %s', c.conrelid::regclass, \
+                    (select string_agg(a.attname, ', ' order by k.n) \
+                     from unnest(c.conkey) with ordinality as k (attnum, n) \
+                     join pg_attribute a on a.attrelid = c.conrelid and a.attnum = k.attnum), \
+                    c.confrelid::regclass) \
+         from pg_constraint c \
+         where c.contype = 'f' and c.confrelid::regclass::text in \
+             ('users', 'groups', 'posts', 'comments', 'polls', 'poll_options', 'media') \
+         order by 1",
+    )
+    .fetch_all(&db)
+    .await
+    .unwrap();
+    let known: BTreeSet<&str> = KNOWN_KEYS.iter().map(|(key, _)| *key).collect();
+    let unknown: Vec<&String> = keys
+        .iter()
+        .filter(|key| !known.contains(key.as_str()))
+        .collect();
+    assert!(
+        unknown.is_empty(),
+        "removing sample data doesn't know about {unknown:?}: decide what it does with each \
+         (see crates/server/src/sample_data/remove.rs), then add it to KNOWN_KEYS"
+    );
+    let stale: Vec<&&str> = known
+        .iter()
+        .filter(|key| !keys.iter().any(|k| k == *key))
+        .collect();
+    assert!(
+        stale.is_empty(),
+        "KNOWN_KEYS lists keys that are gone: {stale:?}"
+    );
+}
