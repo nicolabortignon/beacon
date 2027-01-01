@@ -13,6 +13,19 @@ use uuid::Uuid;
 use super::{Progress, Requester, SampleDataCounts};
 use crate::audit::{self, Action};
 
+/// Why removing stopped before deleting anything: something real the owner has to put right
+/// first. Its text is the status message.
+#[derive(Debug)]
+pub(super) struct Refusal(String);
+
+impl std::fmt::Display for Refusal {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(&self.0)
+    }
+}
+
+impl std::error::Error for Refusal {}
+
 /// What removing found and deleted.
 struct Doomed {
     groups: Vec<Uuid>,
@@ -30,6 +43,7 @@ pub(super) async fn remove(
 ) -> anyhow::Result<()> {
     let mut tx = conn.begin().await?;
     let doomed = lock_what_goes(&mut tx).await?;
+    refuse_real_reports(&mut tx, &doomed).await?;
     progress.set(None, 10).await;
     let counts = delete_everything(&mut tx, &doomed, progress).await?;
     audit::record(
@@ -90,6 +104,32 @@ async fn lock_what_goes(tx: &mut Transaction<'_, Postgres>) -> anyhow::Result<Do
         comments,
         people,
     })
+}
+
+/// Refuses while real people report to sample people: deleting their managers would change
+/// their rows (the key sets `manager_id` to null). Nothing writes reporting lines yet, but a
+/// directory sync might. The sample people are locked, so no new line can point at them.
+async fn refuse_real_reports(
+    tx: &mut Transaction<'_, Postgres>,
+    doomed: &Doomed,
+) -> anyhow::Result<()> {
+    let reporting: i64 = sqlx::query_scalar(
+        "select count(*) from users where manager_id = any($1) and not is_sample",
+    )
+    .bind(&doomed.people)
+    .fetch_one(&mut **tx)
+    .await?;
+    let message = match reporting {
+        0 => return Ok(()),
+        1 => "Nothing was removed: 1 real person reports to a sample person. Give them another \
+              manager, then remove sample data again."
+            .to_owned(),
+        n => format!(
+            "Nothing was removed: {n} real people report to sample people. Give them other \
+             managers, then remove sample data again."
+        ),
+    };
+    Err(Refusal(message).into())
 }
 
 /// Runs `sql` with `$1` the comments, `$2` the posts and `$3` the people going, returning how

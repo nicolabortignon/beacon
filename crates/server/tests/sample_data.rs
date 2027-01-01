@@ -664,6 +664,13 @@ async fn removal_takes_everything_sample_and_leaves_every_real_row(db: PgPool) {
         assert_eq!(response.status(), StatusCode::OK);
     }
     app.deactivate(&gone_person).await;
+    // A real reporting line (nothing writes them yet, but a directory sync might one day).
+    sqlx::query("update users set manager_id = $1 where id = $2")
+        .bind(ada.id)
+        .bind(bo.id)
+        .execute(&app.db)
+        .await
+        .unwrap();
 
     let before = snapshot(&app.db).await;
 
@@ -886,6 +893,15 @@ async fn removal_takes_everything_sample_and_leaves_every_real_row(db: PgPool) {
     assert_eq!(mentioning(&after, &gone), Vec::<String>::new());
     // Every real group that had an active admin still has one, and only real people are left.
     assert_eq!(ids(&app.db, administered).await, administered_before);
+    // Real reporting lines stay: nobody real reported to a sample person, or nothing would
+    // have been removed.
+    let bos_manager: Option<Uuid> =
+        sqlx::query_scalar("select manager_id from users where id = $1")
+            .bind(bo.id)
+            .fetch_one(&app.db)
+            .await
+            .unwrap();
+    assert_eq!(bos_manager, Some(ada.id));
     for sql in [
         "select count(*) from users where is_sample",
         "select count(*) from groups where is_sample",
@@ -1321,4 +1337,49 @@ async fn a_failed_run_keeps_nothing_and_says_so(db: PgPool) {
         .await
         .unwrap();
     assert_eq!(email, taken);
+}
+
+#[sqlx::test(migrator = "beacon_server::db::MIGRATOR")]
+#[cfg_attr(not(db_tests), ignore = "needs Postgres: set DATABASE_URL")]
+async fn removal_refuses_while_real_people_report_to_sample_people(db: PgPool) {
+    let app = app(db);
+    let owner = app.organisation().await;
+    let bo = app.person("Bo Member", "member").await;
+    add(&app, &owner, 50).await;
+    // Nothing writes reporting lines yet, but a directory sync might one day.
+    let sample_manager: Uuid =
+        sqlx::query_scalar("select id from users where is_sample order by id limit 1")
+            .fetch_one(&app.db)
+            .await
+            .unwrap();
+    sqlx::query("update users set manager_id = $1 where id = $2")
+        .bind(sample_manager)
+        .bind(bo.id)
+        .execute(&app.db)
+        .await
+        .unwrap();
+    let before = snapshot(&app.db).await;
+
+    let (status, body) = answer(app.send(owner.delete(URI)).await).await;
+    assert_eq!(status, StatusCode::ACCEPTED, "{body}");
+    let status = settled(&app, &owner).await;
+
+    // Nothing is deleted, rather than leaving a real person without their manager.
+    assert_eq!(status["state"], "failed", "{status}");
+    assert_eq!(
+        status["message"],
+        "Nothing was removed: 1 real person reports to a sample person. Give them another \
+         manager, then remove sample data again."
+    );
+    assert_eq!(status["canRemove"], true);
+    assert_eq!(snapshot(&app.db).await, before, "nothing changed");
+    assert!(app.audit("sample_data.removed").await.is_empty());
+
+    // Once nobody real reports to a sample person, it goes.
+    sqlx::query("update users set manager_id = null where id = $1")
+        .bind(bo.id)
+        .execute(&app.db)
+        .await
+        .unwrap();
+    remove(&app, &owner).await;
 }

@@ -74,9 +74,11 @@ export interface paths {
          * @description Starts removing everything sample and answers straight away; follow it with `GET`. It
          *     deletes every sample person and sample group, everything sample people wrote or did anywhere,
          *     and everything attached to sample posts or inside sample groups, including what real people
-         *     added there (comments, reactions, votes, posts). Nothing else changes. With nothing to remove
-         *     it only clears a failed status. For owners; one run at a time. Answers 404 unless the server
-         *     runs with `BEACON_SAMPLE_DATA=on`.
+         *     added there (posts, comments, replies, reactions, votes). Real posts and comments that
+         *     mention a sample person stay as written. While real people report to sample people, nothing
+         *     is removed and the run fails saying so. With nothing to remove it only clears a failed
+         *     status. For owners; one run at a time. Answers 404 unless the server runs with
+         *     `BEACON_SAMPLE_DATA=on`.
          */
         delete: operations["removeSampleData"];
         options?: never;
