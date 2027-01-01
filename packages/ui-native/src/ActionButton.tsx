@@ -1,5 +1,6 @@
 import type { ReactNode } from 'react';
 import { ActivityIndicator, Pressable, type PressableProps, type StyleProp, type ViewStyle } from 'react-native';
+import { focusRingStyle, useFocusRing } from './focusRing';
 import { useTheme } from './theme';
 
 export interface ActionButtonProps extends Omit<PressableProps, 'children' | 'style'> {
@@ -10,14 +11,16 @@ export interface ActionButtonProps extends Omit<PressableProps, 'children' | 'st
   style?: StyleProp<ViewStyle>;
 }
 
-/** Spectrum 2 style quiet action button with only an icon, at the platform's touch target size. */
-export function ActionButton({ label, children, style, ...props }: ActionButtonProps) {
+/** Spectrum 2 style quiet action button with only an icon, at the platform's touch target size, with S2's keyboard focus ring. */
+export function ActionButton({ label, children, style, onFocus, onBlur, onPressIn, onPressOut, onKeyDown, onKeyUp, ...props }: ActionButtonProps) {
   const theme = useTheme();
   const size = theme.minTouchTarget;
+  const { focusVisible, focusProps } = useFocusRing({ onFocus, onBlur, onPressIn, onPressOut, onKeyDown, onKeyUp });
   return (
     <Pressable
       accessibilityRole="button"
       accessibilityLabel={label}
+      {...focusProps}
       style={({ pressed }) => [
         {
           width: size,
@@ -27,6 +30,7 @@ export function ActionButton({ label, children, style, ...props }: ActionButtonP
           justifyContent: 'center',
           backgroundColor: pressed ? theme.colors.gray[200] : 'transparent',
         },
+        focusRingStyle(theme.colors, focusVisible),
         style,
       ]}
       {...props}

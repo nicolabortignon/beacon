@@ -25,6 +25,7 @@ export function notificationItem(notification: ListedNotification): Notification
   return {
     id: notification.id,
     ...notificationSummary(notification),
+    actorId: notification.actor.id,
     excerpt: notification.excerpt ?? undefined,
     createdAt: notification.createdAt,
     isUnread: notification.readAt === null,

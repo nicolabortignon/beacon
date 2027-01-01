@@ -1,6 +1,6 @@
 import { colors, initialsColors, initialsHueFor } from '@beacon/tokens';
 import { describe, expect, it } from 'vitest';
-import { avatarColors, avatarFontSize, avatarGlyphSize, combinedLabel, initials, personInitials, statusColors } from './componentModel';
+import { avatarColors, avatarFontSize, avatarGlyphSize, combinedLabel, initials, personInitials, statusColors, statusGlyph, type StatusVariant } from './componentModel';
 
 describe('personInitials', () => {
   it('takes the first letters of the first and last words', () => {
@@ -75,6 +75,21 @@ describe('statusColors', () => {
       expect(statusColors(c, 'notice').content).toBe(c.noticeContent);
       expect(statusColors(c, 'neutral').subtleBackground).toBe(c.gray[100]);
     }
+  });
+});
+
+describe('statusGlyph', () => {
+  it('gives notice and negative different shapes, as S2 does (a diamond and a triangle), so colour isn\'t the only difference', () => {
+    expect(statusGlyph('notice')).toBe('notice');
+    expect(statusGlyph('negative')).toBe('alert');
+  });
+
+  it('gives every coloured variant its own icon, and neutral none', () => {
+    const coloured: StatusVariant[] = ['informative', 'positive', 'notice', 'negative'];
+    const glyphs = coloured.map(statusGlyph);
+    expect(glyphs).not.toContain(null);
+    expect(new Set(glyphs).size).toBe(coloured.length);
+    expect(statusGlyph('neutral')).toBeNull();
   });
 });
 

@@ -2,6 +2,7 @@
 // be unit-tested in Node).
 
 import { initialsColors, initialsHueFor, type ColorPalette, type ColorScheme, type InitialsColor } from '@beacon/tokens';
+import type { GlyphName } from './Glyph';
 
 /** Spectrum's semantic variants. `neutral` stays grey, so it never competes with the accent. */
 export type StatusVariant = 'neutral' | 'informative' | 'positive' | 'notice' | 'negative';
@@ -28,6 +29,22 @@ export function statusColors(c: ColorPalette, variant: StatusVariant): StatusCol
     case 'negative':
       return { visual: c.negativeVisual, subtleBackground: c.negativeSubtleBackground, content: c.negativeContent };
   }
+}
+
+const STATUS_GLYPHS: Readonly<Record<StatusVariant, GlyphName | null>> = {
+  neutral: null,
+  informative: 'info',
+  positive: 'checkCircle',
+  notice: 'notice',
+  negative: 'alert',
+};
+
+/**
+ * The icon an inline alert shows, as in S2's InlineAlert: an info circle, a check circle, a diamond
+ * for notice and a triangle for negative, so no two variants differ by colour alone. None for neutral.
+ */
+export function statusGlyph(variant: StatusVariant): GlyphName | null {
+  return STATUS_GLYPHS[variant];
 }
 
 /**

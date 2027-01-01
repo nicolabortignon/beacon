@@ -1,3 +1,4 @@
+import {initialsHueFor} from '@beacon/tokens';
 import {screen, within} from '@testing-library/react';
 import {RouterProvider} from 'react-aria-components';
 import {describe, expect, it, vi} from 'vitest';
@@ -68,6 +69,17 @@ describe('NotificationList', () => {
       'Maya Lindqvist posted an announcement, 2 days ago'
     ]);
     expect(screen.getByRole('row', {name: /^Unread, Ada Lovelace/})).toBe(rows()[0]);
+  });
+
+  it('sets the actor’s initials in their own colour, and grey without their ID', () => {
+    const actorId = '0190a5d2-0000-7000-8000-000000000001';
+    renderList([{...mention, actorId}, reply]);
+    const circleIn = (row: HTMLElement) => row.querySelector('[aria-hidden="true"]');
+
+    expect(circleIn(rows()[0]!)?.textContent).toBe('AL');
+    expect(circleIn(rows()[0]!)?.getAttribute('data-hue')).toBe(initialsHueFor(actorId));
+    expect(circleIn(rows()[1]!)?.textContent).toBe('TM');
+    expect(circleIn(rows()[1]!)?.hasAttribute('data-hue')).toBe(false);
   });
 
   it('shows the actor and the target in bold, the excerpt and the time', () => {
