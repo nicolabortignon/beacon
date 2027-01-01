@@ -25,6 +25,7 @@ futures-core.workspace = true
 getrandom.workspace = true
 memchr.workspace = true
 mimalloc.workspace = true
+rand.workspace = true
 rustix.workspace = true
 serde.workspace = true
 serde_json.workspace = true

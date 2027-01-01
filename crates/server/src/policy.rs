@@ -27,6 +27,12 @@ pub fn can_revoke_invite(actor: OrgRole, role: InviteRole) -> bool {
     can_invite_as(actor, role)
 }
 
+/// Whether `actor` may add and remove sample data, and see how it's going: owners only, since it
+/// adds and deletes people and content across the whole organisation.
+pub fn can_manage_sample_data(actor: OrgRole) -> bool {
+    actor == OrgRole::Owner
+}
+
 // Groups and posts.
 //
 // Each rule answers for one person and one group. Someone who can't see the group always gets
@@ -523,6 +529,16 @@ mod tests {
             }
         }
         assert!(!can_revoke_invite(OrgRole::Admin, InviteRole::Admin));
+    }
+
+    #[test]
+    fn only_owners_manage_sample_data() {
+        let allowed: Vec<OrgRole> = ROLES
+            .into_iter()
+            .filter(|role| can_manage_sample_data(*role))
+            .collect();
+
+        assert_eq!(allowed, [OrgRole::Owner]);
     }
 
     #[test]

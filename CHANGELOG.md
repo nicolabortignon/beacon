@@ -7,6 +7,14 @@ Each release opens with a one-line summary: a sentence under its heading, before
 
 ## [Unreleased]
 
+## [0.0.6] - 2027-01-01
+
+Sample data for trying Beacon out: owners fill a staging server with a made-up company, and remove it again.
+
+### Added
+- Sample data: owners can fill a staging server with a made-up company of 50, 300 or 3,000 people (reporting lines, groups, posts, comments, reactions, polls) and remove it again, from Admin › Sample data. Removing it also deletes what real people added inside sample groups or on sample posts. It's on only where `BEACON_SAMPLE_DATA` is `on`, which the NAS staging stack sets; it's off everywhere else.
+- Server setting: `BEACON_SAMPLE_DATA`, `on` or `off` (the default). The NAS Compose file sets it to `on` unless `.env` says `off`, and the self-hosting one leaves it off. The NAS gets it with its next `scripts/deploy-nas.sh`, which the auto-updater doesn't run.
+
 ## [0.0.5] - 2027-01-01
 
 0.0.4's comments, reactions, polls, seen-by, photos, files and link previews reach the server: its image builds again.
