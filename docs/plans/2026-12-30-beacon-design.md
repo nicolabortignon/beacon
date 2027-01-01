@@ -305,7 +305,7 @@ Details are finalised with `docs/research/deployment-release.md`.
 | 2 | **Achernar** | Mobile web tab bar and the Me page | web | `TabBar` | F31 | 0.0.10 |
 | 3 | **Acrux** | One shared screen-reader announcer for comments, reactions, polls and uploads (no visible change) | web | shared announcer | F35 | 0.0.9 |
 | 4 | **Kochab** | Org owners and admins join any group they can see directly, without asking | server, web, mobile | — | F04, F07 | 0.0.7 |
-| 5 | **Menkar** | People without a profile photo show their initials on a colour from the Spectrum 2 palette, picked from their account ID (the same colour everywhere) and readable in light and dark themes | web, mobile | initials avatar (web `Initials`, native `Avatar`) | F05, F35 | |
+| 5 | **Menkar** | People without a profile photo show their initials on a colour from the Spectrum 2 palette, picked from their account ID (the same colour everywhere) and readable in light and dark themes | web, mobile | initials avatar (web `Initials`, native `Avatar`) | F05, F35 | 0.0.11 |
 | 6 | **Adhara** | Link previews fetched by a byte-budgeted client (about 8 MiB a preview), replacing reqwest | server, dark | — | F13 | |
 | 7 | **Aldebaran** | Realtime event stream: a WebSocket with resume, synced across a person's devices | server, dark | — | F27 | |
 | 8 | **Alioth** | Live updates on web: a new-posts notice; comments, reactions and seen-by counts update live | web | — | F27 | |
