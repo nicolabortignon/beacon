@@ -346,7 +346,13 @@ export function PostEditor({post, onDone}: PostEditorProps) {
           <span id={hintId} className={hint}>{`${shortcut('Enter')} to save`}</span>
           <div className={style({display: 'flex', alignItems: 'center', gap: 8})}>
             <AttachButton media={media} />
-            <Button variant="secondary" onPress={onDone}>
+            <Button
+              variant="secondary"
+              onPress={() => {
+                // New uploads would otherwise wait a day on the server for a post.
+                media.attachments.abandon();
+                onDone();
+              }}>
               Cancel
             </Button>
             {/* Not accent: the composer above has the page's accent button. */}

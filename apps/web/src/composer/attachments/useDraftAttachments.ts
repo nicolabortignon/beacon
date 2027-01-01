@@ -60,6 +60,11 @@ export interface DraftAttachments {
   setAltText: (key: string, altText: string) => void;
   /** Empties the composer after posting: the uploads now belong to the post. */
   reset: () => void;
+  /**
+   * Gives the changes up (an edit cancelled): stops the uploads on their way and deletes the new
+   * ones from the server. The post's own attachments stay.
+   */
+  abandon: () => void;
   /** Why some files weren't added, until the next change. */
   notice: string | null;
   isUploading: boolean;
@@ -381,6 +386,13 @@ export function useDraftAttachments({
     setNotice(null);
   }, [commit]);
 
+  const abandon = useCallback(() => {
+    for (const item of current.current) {
+      if (item.attachment && !item.isExisting) discard(item.attachment.id);
+    }
+    reset();
+  }, [reset]);
+
   // When the composer goes: nothing more to upload, and the previews can go.
   useEffect(
     () => () => {
@@ -415,6 +427,7 @@ export function useDraftAttachments({
     retry,
     setAltText,
     reset,
+    abandon,
     notice,
     isUploading,
     hasFailed,

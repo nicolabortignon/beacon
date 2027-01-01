@@ -522,6 +522,49 @@ describe('editing a post’s attachments', () => {
     expect(api.calls(EDIT)).toHaveLength(0);
   });
 
+  it('deletes the files it uploaded when the edit is cancelled, and stops the others', async () => {
+    const {api, user, onDone, editor} = renderEditor();
+    await editor();
+    const added = localFile('terrace.jpg', 'image/jpeg');
+    const slow = localFile('plan.pdf', 'application/pdf');
+    await user.upload(filePicker(), [added, slow]);
+    answerUploads([added], 7);
+    await waitFor(() =>
+      expect(
+        screen.getByRole('button', {name: 'Add description to terrace.jpg, 3 of 4'})
+      ).toBeDefined()
+    );
+
+    await user.click(screen.getByRole('button', {name: 'Cancel'}));
+
+    expect(onDone).toHaveBeenCalledOnce();
+    expect(xhr.requests.find(request => request.file?.name === 'plan.pdf')?.aborted).toBe(true);
+    // Only the new upload: the post's own files are the post's.
+    await waitFor(() =>
+      expect(api.calls(DELETE).map(call => call.params.id)).toEqual([uploadOf(added, 7).id])
+    );
+    expect(api.calls(EDIT)).toHaveLength(0);
+  });
+
+  it('asks for a preview again when an edit changes the first link', async () => {
+    const {api, user, onDone, editor} = renderEditor({
+      body: 'See https://news.example/articles/office-move',
+      attachments: [],
+      linkPreview: null
+    });
+    const box = await editor();
+
+    await user.click(box);
+    await user.keyboard('{Control>}a{/Control}See https://other.example/b');
+    await user.click(screen.getByRole('button', {name: 'Save'}));
+
+    await waitFor(() => expect(onDone).toHaveBeenCalledOnce());
+    expect(api.calls(EDIT)[0]?.body).toEqual({
+      body: 'See https://other.example/b',
+      linkPreview: true
+    });
+  });
+
   it('shows the post’s link preview, and turns it off when it’s removed', async () => {
     const {api, user, onDone, editor} = renderEditor({
       body: 'See https://news.example/articles/office-move',
