@@ -1,7 +1,8 @@
 // The composer: a new post in a group (from the group, or from Home with a group picker), or an
 // edit. The TextInput shows mentions as a styled @Name, never Markdown; the segments behind it are
 // serialised to Beacon Markdown on send. A Markdown toolbar and mention and hashtag suggestions sit
-// above the keyboard, and "who can see this" is stated before posting.
+// above the keyboard, and "who can see this" is stated before posting. A new post can carry a poll
+// (components/engagement/PollBuilder.tsx); while it has one, it takes no attachments.
 
 import type { GroupRef, HashtagCount, Post, UserSummary } from '@beacon/core';
 import { ActionButton, Avatar, Button, InlineAlert, ListItem, MAX_CONTENT_WIDTH, ProgressCircle, Text, Tray, useTheme } from '@beacon/ui-native';
@@ -11,6 +12,7 @@ import { useCallback, useEffect, useMemo, useReducer, useRef, useState, type Com
 import { AccessibilityInfo, Alert, FlatList, KeyboardAvoidingView, Platform, Pressable, ScrollView, Text as NativeText, TextInput, View } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { ErrorNotice } from '@/components/ErrorNotice';
+import { AddPollButton, PollBuilder } from '@/components/engagement/PollBuilder';
 import { GroupAvatar } from '@/components/GroupAvatar';
 import { HeaderButton } from '@/components/HeaderButton';
 import { Icon, type IconName } from '@/components/Icon';
@@ -20,6 +22,7 @@ import { activeToken, canMention, mentionLabel, segmentsFromSource, serializeSeg
 import { composerReducer, initialComposerState } from '@/lib/composer/state';
 import { changedSinceUnclear, composerStatus, earlierTryWarning, postedDifferently, sendFailure, sendPost, type Attempt, type BodyRejection, type Draft } from '@/lib/composer/submission';
 import { useComposerTarget } from '@/lib/composer/useComposerTarget';
+import { checkPoll, newPollDraft, pollDraftHasContent, pollDraftReducer, pollToSend, type PollDraft, type SentPoll } from '@/lib/engagement/pollBuilder';
 import type { ToolbarFormat } from '@/lib/composer/toolbar';
 import { appEvents } from '@/lib/events';
 import { audienceLine, privacyLabel } from '@/lib/groups';
@@ -27,6 +30,7 @@ import { createPost, editPost, searchHashtags } from '@/lib/groupsApi';
 import { newIdempotencyKey } from '@/lib/idempotency';
 import type { ErrorMessage } from '@/lib/messages';
 import { useApi, useSession } from '@/lib/session';
+import { useNow } from '@/lib/useNow';
 
 /** Suggestions wait for a short pause in typing. */
 const SUGGESTION_DELAY_MS = 200;
@@ -75,6 +79,11 @@ export default function ComposeScreen() {
   // The last body the server refused, shown under the text like the composer's own checks.
   const [rejected, setRejected] = useState<BodyRejection | null>(null);
   const [choosing, setChoosing] = useState(false);
+  // A poll created with the post; new posts only. While there is one, the post takes no attachments:
+  // the attach control checks `poll !== null`.
+  const [poll, setPoll] = useState<PollDraft | null>(null);
+  const sentPoll = useRef<SentPoll | null>(null);
+  const now = useNow();
 
   // Where the post goes, and whether the person may post (or edit) there, as the server says.
   const onPostLoaded = useCallback((post: Post) => {
@@ -94,10 +103,11 @@ export default function ComposeScreen() {
   // Serialised and checked only when the text changes, not on every caret move.
   const source = useMemo(() => serializeSegments(model.segments), [model.segments]);
   const allowed = target.kind === 'ready' && target.allowed;
-  const { check, dirty, canSend } = useMemo(
-    () => composerStatus(source, { editing, initialBody, allowed, rejected }),
-    [source, editing, initialBody, allowed, rejected],
-  );
+  const status = useMemo(() => composerStatus(source, { editing, initialBody, allowed, rejected }), [source, editing, initialBody, allowed, rejected]);
+  const { check } = status;
+  const pollValid = poll === null || checkPoll(poll, now).valid;
+  const dirty = status.dirty || (poll !== null && pollDraftHasContent(poll));
+  const canSend = status.canSend && pollValid;
 
   // Also while sending: the send may still fail, and the draft would be gone. Never holds the
   // screen once the session has ended: signing out must always leave it.
@@ -130,7 +140,9 @@ export default function ComposeScreen() {
 
   const send = () => {
     if (!canSend || sending || target.kind !== 'ready') return;
-    const draft: Draft = { groupId: target.group.id, groupName: target.group.name, body: check.body };
+    // While the poll is as it was for an earlier try, the same poll goes again, so a retry is the same post.
+    if (poll !== null) sentPoll.current = pollToSend(poll, sentPoll.current, Date.now());
+    const draft: Draft = { groupId: target.group.id, groupName: target.group.name, body: check.body, poll: poll === null ? undefined : sentPoll.current?.input };
     // A changed draft after a send that may have been posted gets a new key, so both could end up
     // live: the person decides.
     const earlier = editing ? null : changedSinceUnclear(unclearAttempt.current, draft);
@@ -155,7 +167,12 @@ export default function ComposeScreen() {
     let result: ApiResult<Post>;
     if (editing && postId !== null) result = await editPost(api, postId, draft.body);
     else {
-      const outcome = await sendPost((groupId, body, key) => createPost(api, groupId, body, key), draft, unclearAttempt.current, newIdempotencyKey);
+      const outcome = await sendPost(
+        (groupId, body, key) => createPost(api, groupId, body, key, draft.poll == null ? {} : { poll: draft.poll }),
+        draft,
+        unclearAttempt.current,
+        newIdempotencyKey,
+      );
       unclearAttempt.current = outcome.unclear;
       result = outcome.result;
     }
@@ -298,16 +315,16 @@ export default function ComposeScreen() {
           multiline
           autoFocus={editing || fixedGroupId !== null}
           editable={target.kind !== 'ready' || target.allowed}
-          placeholder={editing ? 'Edit your post' : 'What would you like to share?'}
+          placeholder={editing ? 'Edit your post' : poll !== null ? 'Ask a question' : 'What would you like to share?'}
           placeholderTextColor={colors.detailText}
           selectionColor={colors.accentContent}
           keyboardAppearance={theme.colorScheme}
-          accessibilityLabel={editing ? 'Post' : 'New post'}
+          accessibilityLabel={editing ? 'Post' : poll !== null ? 'Poll question' : 'New post'}
           accessibilityHint="Type @ to mention someone and # for a hashtag. Formatting buttons are above the keyboard."
           onChangeText={(text) => dispatch({ type: 'text', text })}
           onSelectionChange={(event) => dispatch({ type: 'selection', selection: event.nativeEvent.selection })}
           textAlignVertical="top"
-          style={[bodyStyle, { flex: 1, minHeight: 120, color: colors.bodyText, paddingVertical: spacing[200], writingDirection: 'auto' }]}
+          style={[bodyStyle, { flex: 1, minHeight: poll !== null ? 72 : 120, color: colors.bodyText, paddingVertical: spacing[200], writingDirection: 'auto' }]}
         >
           {model.segments.map((segment, index) =>
             segment.kind === 'text' ? (
@@ -319,6 +336,17 @@ export default function ComposeScreen() {
             ),
           )}
         </TextInput>
+        {poll !== null ? (
+          // Shrinks and scrolls when the keyboard leaves little room.
+          <ScrollView style={{ flexGrow: 0, flexShrink: 1 }} keyboardShouldPersistTaps="handled">
+            <PollBuilder
+              draft={poll}
+              now={now}
+              onChange={(action) => setPoll((current) => (current === null ? null : pollDraftReducer(current, action)))}
+              onRemove={() => setPoll(null)}
+            />
+          </ScrollView>
+        ) : null}
         {check.problem !== null || check.counter !== null ? (
           <Text variant="meta" tone={check.problem !== null ? 'negative' : 'default'} accessibilityLiveRegion="polite">
             {check.problem ?? check.counter}
@@ -366,6 +394,7 @@ export default function ComposeScreen() {
               <Icon name={icon} color={colors.neutralContent} size={22} />
             </ActionButton>
           ))}
+          {!editing && poll === null ? <AddPollButton onPress={() => setPoll(newPollDraft())} /> : null}
         </ScrollView>
       </View>
       <Tray visible={choosing} onClose={() => setChoosing(false)} bottomInset={insets.bottom} accessibilityLabel="Choose a group" scrollable={false}>
