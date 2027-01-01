@@ -3989,7 +3989,7 @@ export interface operations {
                     "application/problem+json": components["schemas"]["ApiProblem"];
                 };
             };
-            /** @description `validation_failed` on `file`: not one part named `file` with a file name, an empty file, or an image that's too large or can't be read. */
+            /** @description `validation_failed` on `file`: not one part named `file` with a file name, an empty file, or an image that's too large, can't be read, takes over 15 seconds to process, or whose file is over 128 MiB. */
             422: {
                 headers: {
                     [name: string]: unknown;

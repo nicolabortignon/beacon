@@ -15,9 +15,10 @@ use tokio::io::AsyncWriteExt;
 use utoipa::ToSchema;
 use uuid::Uuid;
 
-use super::pipeline::{self, ImageFormat, ImageLimits, ProcessedImage, Sniffed, VariantName};
+use super::pipeline::{self, ProcessedImage, Sniffed, VariantName};
+use super::processing;
 use super::store::storage_key;
-use super::{Attachment, MIN_FREE_SPACE, Media, MediaRow, PROCESSING_BUDGET};
+use super::{Attachment, MIN_FREE_SPACE, Media, MediaRow};
 use crate::AppState;
 use crate::auth::rate_limit::{self, Limit};
 use crate::auth::session::AuthSession;
@@ -32,9 +33,6 @@ const IDLE_TIMEOUT: Duration = Duration::from_secs(60);
 pub const UPLOAD_DEADLINE: Duration = Duration::from_secs(30 * 60);
 /// The first bytes of a file that sniffing looks at.
 const SNIFF_BYTES: usize = 4096;
-/// How much of a JPEG, PNG or WebP is read to find its dimensions. GIFs are read whole: their
-/// frames have to be counted.
-const PROBE_BYTES: u64 = 1024 * 1024;
 
 /// `POST /uploads`: one part named `file`, with a file name.
 #[derive(Debug, Deserialize, ToSchema)]
@@ -66,7 +64,7 @@ pub struct UploadRequest {
         (status = 403, description = "`forbidden`: a cookie without `X-Beacon-Client: web`.", body = Problem, content_type = "application/problem+json"),
         (status = 413, description = "`upload_too_large`: over `BEACON_UPLOAD_MAX_MB`.", body = Problem, content_type = "application/problem+json"),
         (status = 415, description = "Not `multipart/form-data`.", body = Problem, content_type = "application/problem+json"),
-        (status = 422, description = "`validation_failed` on `file`: not one part named `file` with a file name, an empty file, or an image that's too large or can't be read.", body = Problem, content_type = "application/problem+json"),
+        (status = 422, description = "`validation_failed` on `file`: not one part named `file` with a file name, an empty file, or an image that's too large, can't be read, takes over 15 seconds to process, or whose file is over 128 MiB.", body = Problem, content_type = "application/problem+json"),
         (status = 429, description = "`rate_limited`.", body = Problem, content_type = "application/problem+json"),
         (status = 507, description = "`storage_full`: the server has less than 2 GiB free.", body = Problem, content_type = "application/problem+json"),
     ),
@@ -238,9 +236,9 @@ async fn store(
             MediaRow::file(id, Some(auth.user.id), name, content_type, size, key)
         }
         Sniffed::Image(format) => {
-            let processed = process(media, received.file, received.size, format).await?;
-            store_variants(media, &key, &processed, &VariantName::ALL).await?;
-            MediaRow::image(
+            let processed =
+                processing::clean_file(media, received.file, received.size, format).await?;
+            let row = MediaRow::image(
                 id,
                 Some(auth.user.id),
                 &name,
@@ -248,7 +246,9 @@ async fn store(
                 VariantName::Full,
                 &VariantName::ALL,
                 key,
-            )
+            );
+            store_variants(media, &row.storage_key, processed, &VariantName::ALL).await?;
+            row
         }
     };
     if let Err(error) = row.insert(&auth.db).await {
@@ -261,139 +261,23 @@ async fn store(
     Ok(row.into_attachment(String::new()))
 }
 
-/// Stores `variants` of a processed image under `key`.
+/// Stores `variants` of a processed image under `key`, handing their bytes over as they are.
 pub(crate) async fn store_variants(
     media: &Media,
     key: &str,
-    processed: &ProcessedImage,
+    processed: ProcessedImage,
     variants: &[VariantName],
 ) -> Result<(), ApiError> {
-    for variant in &processed.variants {
+    for variant in processed.variants {
         if variants.contains(&variant.name) {
             media
                 .store()
-                .put_bytes(
-                    &format!("{key}/{}", variant.name.as_str()),
-                    variant.bytes.clone(),
-                )
+                .put_bytes(&format!("{key}/{}", variant.name.as_str()), variant.bytes)
                 .await
                 .map_err(anyhow::Error::new)?;
         }
     }
     Ok(())
-}
-
-/// Cleans a spooled image: reads its header to refuse it early or budget its memory, then reads
-/// it whole, decodes it and encodes it again on a blocking thread, within [`PROCESSING_BUDGET`].
-async fn process(
-    media: &Media,
-    file: NamedTempFile,
-    size: u64,
-    format: ImageFormat,
-) -> Result<ProcessedImage, ApiError> {
-    let limits = ImageLimits::default();
-    let dimensions = dimensions(media, &file, size, format).await?;
-    limits.check(&dimensions).map_err(image_error)?;
-    let _permit = reserve(media, &dimensions, size).await?;
-    let bytes = tokio::fs::read(file.path())
-        .await
-        .map_err(anyhow::Error::new)?;
-    drop(file);
-    clean(bytes, format, limits).await
-}
-
-/// Cleans an image already in memory, such as a link preview's, within [`PROCESSING_BUDGET`].
-pub(crate) async fn process_bytes(
-    media: &Media,
-    bytes: Vec<u8>,
-    format: ImageFormat,
-) -> Result<ProcessedImage, ApiError> {
-    let limits = ImageLimits::default();
-    let dimensions = pipeline::probe(&bytes, format).map_err(image_error)?;
-    limits.check(&dimensions).map_err(image_error)?;
-    let _permit = reserve(media, &dimensions, bytes.len() as u64).await?;
-    clean(bytes, format, limits).await
-}
-
-/// Waits until the budget has room for an image of `dimensions` whose file is `size` bytes.
-async fn reserve<'a>(
-    media: &'a Media,
-    dimensions: &pipeline::Dimensions,
-    size: u64,
-) -> Result<tokio::sync::SemaphorePermit<'a>, ApiError> {
-    let weight = dimensions
-        .memory_estimate
-        .saturating_add(size)
-        .min(PROCESSING_BUDGET as u64);
-    Ok(media
-        .processing()
-        .acquire_many(u32::try_from(weight).unwrap_or(u32::MAX))
-        .await
-        .map_err(anyhow::Error::new)?)
-}
-
-/// Decodes and encodes an image again, on a blocking thread.
-async fn clean(
-    bytes: Vec<u8>,
-    format: ImageFormat,
-    limits: ImageLimits,
-) -> Result<ProcessedImage, ApiError> {
-    tokio::task::spawn_blocking(move || pipeline::process_image(&bytes, format, &limits))
-        .await
-        .map_err(anyhow::Error::new)?
-        .map_err(image_error)
-}
-
-/// The image's dimensions from its header. JPEG, PNG and WebP headers come first in the file;
-/// GIFs, and the odd file whose header is further in, are read whole, within the budget.
-async fn dimensions(
-    media: &Media,
-    file: &NamedTempFile,
-    size: u64,
-    format: ImageFormat,
-) -> Result<pipeline::Dimensions, ApiError> {
-    if format != ImageFormat::Gif {
-        let head = read_head(file, PROBE_BYTES.min(size)).await?;
-        if let Ok(dimensions) = pipeline::probe(&head, format) {
-            return Ok(dimensions);
-        }
-        if size <= PROBE_BYTES {
-            return pipeline::probe(&head, format).map_err(image_error);
-        }
-    }
-    let _permit = media
-        .processing()
-        .acquire_many(u32::try_from(size.min(PROCESSING_BUDGET as u64)).unwrap_or(u32::MAX))
-        .await
-        .map_err(anyhow::Error::new)?;
-    let bytes = tokio::fs::read(file.path())
-        .await
-        .map_err(anyhow::Error::new)?;
-    pipeline::probe(&bytes, format).map_err(image_error)
-}
-
-async fn read_head(file: &NamedTempFile, length: u64) -> Result<Vec<u8>, ApiError> {
-    use tokio::io::AsyncReadExt;
-
-    let mut head = Vec::with_capacity(usize::try_from(length).unwrap_or(0));
-    tokio::fs::File::open(file.path())
-        .await
-        .map_err(anyhow::Error::new)?
-        .take(length)
-        .read_to_end(&mut head)
-        .await
-        .map_err(anyhow::Error::new)?;
-    Ok(head)
-}
-
-/// An image the pipeline refused: the uploader's mistake (`validation_failed` on `file`, with
-/// the library's message), or a bug.
-fn image_error(error: pipeline::MediaError) -> ApiError {
-    if error.is_user_error() {
-        invalid_file(&error.to_string())
-    } else {
-        ApiError::Internal(anyhow::Error::new(error).context("the image pipeline failed"))
-    }
 }
 
 /// Delete an upload

@@ -6,6 +6,7 @@
 
 pub(crate) mod attach;
 pub mod pipeline;
+pub(crate) mod processing;
 pub(crate) mod serve;
 pub mod store;
 pub(crate) mod upload;
@@ -14,6 +15,7 @@ use std::collections::BTreeMap;
 use std::fmt;
 use std::io;
 use std::sync::Arc;
+use std::time::Duration;
 
 use axum::extract::FromRequestParts;
 use axum::http::StatusCode;
@@ -32,9 +34,17 @@ use store::MediaStore;
 
 /// Uploads are refused (`storage_full`) when the media volume has less than this free.
 pub const MIN_FREE_SPACE: u64 = 2 * 1024 * 1024 * 1024;
-/// Bytes that images being processed may take in memory at once, as `beacon-media` estimates
-/// them from their headers.
-pub const PROCESSING_BUDGET: usize = 512 * 1024 * 1024;
+/// Bytes that images being processed may take in memory at once: each one's decoded size as
+/// `beacon-media` estimates it from the header, plus its file. It covers the worst single image:
+/// a 250-megapixel GIF peaks at about 670 MiB, a 64-megapixel progressive JPEG at about 584 MiB.
+pub const PROCESSING_BUDGET: u64 = 768 * 1024 * 1024;
+/// Images processed at once, whatever their size.
+pub const IMAGES_AT_ONCE: usize = 2;
+/// How long processing one image may take before it's refused as too slow.
+pub const IMAGE_DEADLINE: Duration = Duration::from_secs(15);
+/// The largest image file processed: a bigger one is refused before it's read into memory. It
+/// matters only when `BEACON_UPLOAD_MAX_MB` is raised above it.
+pub const MAX_IMAGE_FILE: u64 = 128 * 1024 * 1024;
 /// Where media is served: `{MEDIA_PATH}/{id}/{variant}`.
 pub const MEDIA_PATH: &str = "/api/v1/media";
 
@@ -48,7 +58,12 @@ struct Inner {
     store: Arc<dyn MediaStore>,
     upload_max_bytes: u64,
     free_space: Box<dyn Fn() -> io::Result<u64> + Send + Sync>,
-    processing: Semaphore,
+    /// [`PROCESSING_BUDGET`], one permit a byte.
+    budget: Arc<Semaphore>,
+    /// [`IMAGES_AT_ONCE`].
+    image_slots: Arc<Semaphore>,
+    image_deadline: Duration,
+    max_image_file: u64,
 }
 
 impl Media {
@@ -61,7 +76,12 @@ impl Media {
                 store,
                 upload_max_bytes,
                 free_space: Box::new(move || measured.available_space()),
-                processing: Semaphore::new(PROCESSING_BUDGET),
+                budget: Arc::new(Semaphore::new(
+                    usize::try_from(PROCESSING_BUDGET).expect("the budget fits in memory"),
+                )),
+                image_slots: Arc::new(Semaphore::new(IMAGES_AT_ONCE)),
+                image_deadline: IMAGE_DEADLINE,
+                max_image_file: MAX_IMAGE_FILE,
             }),
         }
     }
@@ -72,10 +92,25 @@ impl Media {
         mut self,
         free_space: impl Fn() -> io::Result<u64> + Send + Sync + 'static,
     ) -> Self {
-        Arc::get_mut(&mut self.inner)
-            .expect("free space is measured differently only before sharing")
-            .free_space = Box::new(free_space);
+        self.inner_mut().free_space = Box::new(free_space);
         self
+    }
+
+    /// Replaces [`IMAGE_DEADLINE`], so tests can have images refused as too slow. Call before
+    /// sharing.
+    pub fn with_image_deadline(mut self, deadline: Duration) -> Self {
+        self.inner_mut().image_deadline = deadline;
+        self
+    }
+
+    /// Replaces [`MAX_IMAGE_FILE`], so tests can go past it cheaply. Call before sharing.
+    pub fn with_max_image_file(mut self, bytes: u64) -> Self {
+        self.inner_mut().max_image_file = bytes;
+        self
+    }
+
+    fn inner_mut(&mut self) -> &mut Inner {
+        Arc::get_mut(&mut self.inner).expect("media is configured only before it's shared")
     }
 
     pub fn store(&self) -> &dyn MediaStore {
@@ -92,9 +127,27 @@ impl Media {
         (self.inner.free_space)()
     }
 
-    /// Limits the memory that images being processed take at once to [`PROCESSING_BUDGET`].
-    pub(crate) fn processing(&self) -> &Semaphore {
-        &self.inner.processing
+    /// Bytes of the processing budget not in use right now, for tests and diagnostics.
+    pub fn budget_free(&self) -> u64 {
+        self.inner.budget.available_permits() as u64
+    }
+
+    /// The memory that images being processed take at once: [`PROCESSING_BUDGET`].
+    pub(crate) fn budget(&self) -> &Arc<Semaphore> {
+        &self.inner.budget
+    }
+
+    /// The images being processed: [`IMAGES_AT_ONCE`].
+    pub(crate) fn image_slots(&self) -> &Arc<Semaphore> {
+        &self.inner.image_slots
+    }
+
+    pub(crate) fn image_deadline(&self) -> Duration {
+        self.inner.image_deadline
+    }
+
+    pub(crate) fn max_image_file(&self) -> u64 {
+        self.inner.max_image_file
     }
 }
 

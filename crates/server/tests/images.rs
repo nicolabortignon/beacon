@@ -6,9 +6,15 @@
 
 mod common;
 
+use std::path::Path;
+use std::time::Duration;
+
 use axum::http::{StatusCode, header};
 use beacon_media::{ImageFormat, probe};
-use common::accounts::TestApp;
+use beacon_server::AppState;
+use beacon_server::media::store::LocalStore;
+use beacon_server::media::{Media, PROCESSING_BUDGET};
+use common::accounts::{TestApp, test_media};
 use common::body_bytes;
 use common::groups::{answer, group_uri};
 use common::media::{
@@ -21,8 +27,11 @@ const VARIANTS: [&str; 3] = ["full", "large", "thumb"];
 
 /// What's in the media directory's objects, every variant of every item.
 fn stored_files(app: &TestApp) -> usize {
-    let objects = app.media_root().join("objects");
-    let Ok(shards) = std::fs::read_dir(objects) else {
+    files_in(app.media_root())
+}
+
+fn files_in(media_root: &Path) -> usize {
+    let Ok(shards) = std::fs::read_dir(media_root.join("objects")) else {
         return 0;
     };
     shards
@@ -215,6 +224,106 @@ async fn images_too_large_or_unreadable_are_refused_and_nothing_is_kept(db: PgPo
         .await
         .unwrap();
     assert_eq!((rows, stored_files(&app)), (0, 0));
+}
+
+/// A server whose media, in `root`, is set up by `configure`.
+fn app_with_media(db: PgPool, root: &Path, configure: impl FnOnce(Media) -> Media) -> TestApp {
+    let media = configure(test_media(root));
+    TestApp::with_state(AppState::for_tests().with_media(media), db)
+}
+
+/// Waits, a little at a time, until `done` holds.
+async fn until(mut done: impl FnMut() -> bool) {
+    for _ in 0..3000 {
+        if done() {
+            return;
+        }
+        tokio::time::sleep(Duration::from_millis(10)).await;
+    }
+    panic!("it never happened");
+}
+
+async fn media_rows(app: &TestApp) -> i64 {
+    sqlx::query_scalar("select count(*) from media")
+        .fetch_one(&app.db)
+        .await
+        .unwrap()
+}
+
+#[sqlx::test(migrator = "beacon_server::db::MIGRATOR")]
+#[cfg_attr(not(db_tests), ignore = "needs Postgres: set DATABASE_URL")]
+async fn the_processing_budget_outlasts_an_upload_whose_client_went_away(db: PgPool) {
+    let root = tempfile::tempdir().unwrap();
+    let media = Media::new(LocalStore::open(root.path()).unwrap(), 16 * 1024 * 1024);
+    let app = TestApp::with_state(AppState::for_tests().with_media(media.clone()), db);
+    let _owner = app.organisation().await;
+    let ada = app.person("Ada", "member").await;
+    let upload = ada.upload("big.jpg", &phone_photo(2000, 2000, 1));
+
+    let request = tokio::spawn({
+        let app = app.clone();
+        async move { app.send(upload).await }
+    });
+    until(|| media.budget_free() < PROCESSING_BUDGET).await;
+    // The client goes away mid-decode, and the request's future is dropped.
+    request.abort();
+    assert!(request.await.unwrap_err().is_cancelled());
+
+    assert!(
+        media.budget_free() < PROCESSING_BUDGET,
+        "the decode still running still holds its budget"
+    );
+    until(|| media.budget_free() == PROCESSING_BUDGET).await;
+}
+
+#[sqlx::test(migrator = "beacon_server::db::MIGRATOR")]
+#[cfg_attr(not(db_tests), ignore = "needs Postgres: set DATABASE_URL")]
+async fn an_image_that_takes_too_long_to_process_is_refused(db: PgPool) {
+    let root = tempfile::tempdir().unwrap();
+    let app = app_with_media(db, root.path(), |media| {
+        media.with_image_deadline(Duration::ZERO)
+    });
+    let _owner = app.organisation().await;
+    let ada = app.person("Ada", "member").await;
+
+    let (status, problem) = answer(
+        app.send(ada.upload("slow.jpg", &phone_photo(64, 64, 1)))
+            .await,
+    )
+    .await;
+
+    assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY, "{problem}");
+    assert_eq!(
+        problem["errors"],
+        json!([{
+            "field": "file",
+            "message": "This image takes too long to process. Try a smaller one.",
+        }])
+    );
+    assert_eq!((media_rows(&app).await, files_in(root.path())), (0, 0));
+}
+
+#[sqlx::test(migrator = "beacon_server::db::MIGRATOR")]
+#[cfg_attr(not(db_tests), ignore = "needs Postgres: set DATABASE_URL")]
+async fn an_image_file_too_large_to_process_is_refused_not_kept_as_a_file(db: PgPool) {
+    let root = tempfile::tempdir().unwrap();
+    let app = app_with_media(db, root.path(), |media| media.with_max_image_file(1024));
+    let _owner = app.organisation().await;
+    let ada = app.person("Ada", "member").await;
+    let photo = phone_photo(64, 64, 1);
+    assert!(photo.len() > 1024);
+
+    let (status, problem) = answer(app.send(ada.upload("big.jpg", &photo)).await).await;
+
+    assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY, "{problem}");
+    assert_eq!(
+        problem["errors"],
+        json!([{
+            "field": "file",
+            "message": "This image file is too large to process. Save a smaller copy and try again.",
+        }])
+    );
+    assert_eq!((media_rows(&app).await, files_in(root.path())), (0, 0));
 }
 
 #[sqlx::test(migrator = "beacon_server::db::MIGRATOR")]

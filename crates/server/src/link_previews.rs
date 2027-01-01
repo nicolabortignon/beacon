@@ -31,14 +31,18 @@ use crate::config::IpNet;
 use crate::http::{ApiError, ApiJson, Problem};
 use crate::jobs::{self, LINK_PREVIEW_FETCH};
 use crate::media::pipeline::{self, Sniffed, VariantName};
+use crate::media::processing::{self, NotCleaned};
 use crate::media::store::storage_key;
-use crate::media::upload::{process_bytes, store_variants};
+use crate::media::upload::store_variants;
 use crate::media::{LinkPreview, LinkPreviewImage, MEDIA_PATH, Media, MediaRow};
 use crate::{AppState, VERSION};
 
 /// How long `POST /link-previews` waits for a fetch. A fetch that takes longer still fills the
 /// cache, for the post and the composer's next request.
 pub const FETCH_BUDGET: Duration = Duration::from_secs(6);
+/// How long a preview's image waits for room among the images being processed. Past that, the
+/// preview is kept without its image.
+pub const IMAGE_WAIT: Duration = Duration::from_secs(10);
 
 /// Whether link previews are on, and the fetcher when they are. Clones share the fetcher.
 #[derive(Debug, Clone, Default)]
@@ -313,19 +317,24 @@ async fn store_image(media: &Media, db: &PgPool, image: FetchedImage) -> Option<
     let Sniffed::Image(format) = pipeline::sniff(&image.bytes, &name) else {
         return None;
     };
-    let processed = match process_bytes(media, image.bytes, format).await {
-        Ok(processed) => processed,
-        Err(error) => {
-            tracing::info!(?error, "a link preview's image can't be used");
-            return None;
-        }
-    };
+    let processed =
+        match processing::clean_bytes(media, image.bytes, format, Some(IMAGE_WAIT)).await {
+            Ok(processed) => processed,
+            Err(NotCleaned::NoRoom) => {
+                tracing::info!("no room to clean a link preview's image: kept without it");
+                return None;
+            }
+            Err(error) => {
+                tracing::info!(?error, "a link preview's image can't be used");
+                return None;
+            }
+        };
     let id = Uuid::now_v7();
     let key = storage_key(id);
     let large = [VariantName::Large];
     let row = MediaRow::image(id, None, &name, &processed, VariantName::Large, &large, key);
     let stored = async {
-        store_variants(media, &row.storage_key, &processed, &large).await?;
+        store_variants(media, &row.storage_key, processed, &large).await?;
         row.insert(db).await?;
         Ok::<_, ApiError>(())
     };
