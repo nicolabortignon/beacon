@@ -19,7 +19,7 @@
 - **Owners only**, for every endpoint, reading included: `policy::manage_sample_data(org_role)`, unit-tested with the other rules. Admins and members get `403 forbidden`.
 - **Audit**, target type `instance`, written in the same transaction as the change, so an entry exists exactly when the change happened:
   - `sample_data.added`: actor = the owner who asked, with `{people, counts}`;
-  - `sample_data.removed`: actor = the owner who asked, with the counts removed.
+  - `sample_data.removed`: actor = the owner who asked, with the rows removed counted apart as `sample` (by sample people) and `real` (what real people added inside sample groups and on sample posts), and the real posts and comments named with their authors as `realPosts` and `realComments` (`{items: [{id, authorId}], more}`, the first 500 of each by ID, and how many more).
 
 ### API (`/api/v1`, in the OpenAPI contract)
 
@@ -76,12 +76,12 @@ Deterministic from a fixed seed (`rand`'s `Xoshiro256PlusPlus`, pure Rust), rela
 - **People** (`is_sample`, org role `member`, status `active`):
   - fictional, diverse names from lists in the code; emails `first.last@sample.invalid` (the reserved `.invalid` domain; a number is added for repeats);
   - job title, department, location and time zone (London, Manchester, Dublin, Lisbon, Berlin, New York, Singapore), pronouns for some, a short bio, a join date over the last two years;
-  - **no identity, password or session**: nobody can sign in as them.
+  - **no identity, password or session**: nobody can sign in as them. As defence in depth, the login query and the session lookup also skip sample people.
 - **Departments:** Engineering, Design, Product, Sales, Marketing, People, Finance, Operations, Support, Legal, sized by weight.
 - **Reporting lines** (only `users.manager_id`, as the directory uses; real people are never placed in it):
   - one tree: a sample CEO; 8 executives under the CEO; Design's head reports to the Chief Product Officer and Legal's to the Chief Financial Officer;
   - below them directors, managers and individual contributors, each manager with 4–9 direct reports where the headcount allows (small departments at 50 people have fewer); about 5–6 levels at 3,000 people.
-- **Groups** (`is_sample`, created by a sample person):
+- **Groups** (`is_sample`, created by a sample person; each description ends "This is a sample group. It and everything in it are deleted when the sample data is removed.", and closed ones add that their made-up admins won't answer requests to join):
   - a closed group per department, with its people; the head is admin, directors are moderators;
   - open interest groups (3 at 50 people, 6 at 3,000: Running club, Book club, Photography, …) with a random membership, admins and moderators from the org chart;
   - secret groups: "Leadership team" (the CEO, executives and department heads), and "Project Lighthouse" from 300 people;
@@ -113,6 +113,11 @@ What stays: every real account, group and membership outside sample groups, and 
 
 - Real people's comments, reactions and votes on sample posts go with those posts, and whatever real people posted inside sample groups goes with those groups. The admin page says so before anyone confirms.
 - Real posts removed with sample groups have their attachments detached (and the `post_attachments` rows deleted), as editing a post does: the hourly clean-up deletes the files after 30 days, so removal itself touches no file.
+- **Refused while real people report to sample people.** Deleting their managers would change real rows (the key sets `manager_id` to null). Nothing writes reporting lines yet, but a directory sync might: the run fails, deleting nothing, with "Nothing was removed: 1 real person reports to a sample person. Give them another manager, then remove sample data again."
+- **Real groups keep a real admin.** In a real group, sample admins don't count towards its last admin (as deactivated admins don't), so a real admin can't leave one with only sample admins, which removal would leave with none.
+- **View reports** lock the posts they name (`for key share`, in ID order) and record only those still there, so a batch naming a post removal has just deleted records the rest.
+- **Hashtag counts** of groups that stay are worked out before deleting (reading only) and changed last, just before the audit entry and the commit, as adding does, so Everyone's count rows are locked only for the final statements.
+- **Every foreign key** into people, groups, posts, comments, polls, poll options and media is listed in a test with what removal does about it; a new one fails the test until removal accounts for it.
 
 ### Web (`apps/web`, feature folders)
 - **`routes/admin-sample-data.tsx`** at `/admin/sample-data`, for owners only (others are told only owners can use it), linked from the admin area (`AdminLayout` in `routes/admin-people.tsx`, owners only). The side navigation belongs to Aston's app shell and isn't changed.
@@ -128,8 +133,14 @@ What stays: every real account, group and membership outside sample groups, and 
   - **Shape:** one tree with no cycles, rooted at the sample CEO; spans and depth; no real person in the tree or in sample groups; emails `@sample.invalid`; no identities, passwords or sessions; signing in as a sample person fails; people are in Everyone as members.
   - **Bodies:** every post and comment generated at every size passes the server's checks; hashtag counts match the posts.
   - **Engagement rules:** one level of replies on the same post; reactions and votes only by members who can read the post; single-choice polls have one vote per person; views never by the author; engagers have seen the post.
-  - **Exact removal:** a real organisation with real groups, posts, comments, replies, reactions, votes, views, revisions and mentions, plus real engagement on sample posts and a real post mentioning a sample person; every real table compared row by row before adding and after removing, except what the rules above say goes.
+  - **Exact removal:** a real organisation with real groups, posts, comments, replies, reactions, votes, views, revisions, mentions and a reporting line, plus real engagement on sample posts, a real post mentioning a sample person and a sample admin in a real group; every real table compared row by row before adding and after removing, except what the rules above say goes; every real group that had an admin still has one; the audit entry's sample and real counts and named real posts and comments are exact (and capped at 500 of each).
+  - **Refusals:** removal deletes nothing while a real person reports to a sample person; the last real admin of a real group can't leave it to a sample admin; a sample person with a password or a session can't sign in or use it.
+  - **Foreign keys:** every key into what removal deletes is accounted for.
   - **One run at a time:** 409 `sample_data_busy` while a run holds the lock; 409 `sample_data_exists` once added.
   - **Interrupted run:** a status left `adding` or `removing` with no lock holder shows `failed`; removing clears it; adding then works.
   - **Reproducible:** the same seed gives the same people, tree and bodies.
 - **Vitest:** the page's states (off, not an owner, none, adding with progress, ready with counts, removing, failed), both confirmations, polling, and errors.
+
+## Follow-ups
+- Expose `isSample` so the web and mobile apps can badge sample people, groups and posts.
+- Refuse requests to join sample groups (their admins can't answer them).
