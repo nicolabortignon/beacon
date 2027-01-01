@@ -27,7 +27,7 @@ use super::names::{
     pronouns,
 };
 use super::text::{self, Mention, Topic};
-use crate::{comments, posts};
+use crate::{comments, posts, search};
 
 /// The seed every run uses, so runs are reproducible.
 pub const SEED: u64 = 0x0BEA_C0DE_5A3F_1E01;
@@ -200,6 +200,8 @@ pub struct Post {
     pub author: usize,
     /// As stored: checked with `posts::check_body`.
     pub body: String,
+    /// Its reader's text, as posting stores it for search.
+    pub plain_text: String,
     pub created_at: OffsetDateTime,
     /// Who it mentions and the hashtags it uses, as posting extracts them.
     pub mentions: Vec<Uuid>,
@@ -226,6 +228,8 @@ pub struct Comment {
     pub author: usize,
     /// As stored: checked as comments are.
     pub body: String,
+    /// Its reader's text, as commenting stores it for search.
+    pub plain_text: String,
     pub created_at: OffsetDateTime,
     pub mentions: Vec<Uuid>,
 }
@@ -874,6 +878,7 @@ fn build_posts(
                 place,
                 author,
                 body,
+                plain_text: search::stored_text(&extracted.plain_text),
                 created_at,
                 mentions: extracted.mentions,
                 hashtags: extracted.hashtags,
@@ -1103,6 +1108,7 @@ fn push_comment(
         parent,
         author,
         body,
+        plain_text: search::stored_text(&extracted.plain_text),
         created_at: at,
         mentions: extracted.mentions,
     });

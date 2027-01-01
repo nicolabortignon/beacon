@@ -26,8 +26,8 @@ use crate::auth::rate_limit::{self, Limit};
 use crate::auth::session::AuthSession;
 use crate::http::{ApiError, ApiJson, ApiQuery, FieldError, Problem};
 use crate::page::{self, Cursor};
-use crate::policy::{self, Actor, GroupFacts};
-use crate::users::OrgRole;
+use crate::policy::{self, Actor, GroupFacts, sql_can_see_group};
+use crate::users::{OrgRole, User};
 use crate::{AppState, validate};
 
 /// Longest group name, in characters.
@@ -392,6 +392,30 @@ pub(crate) async fn load(
     };
     count_members(conn, std::slice::from_mut(&mut group)).await?;
     Ok(Some(group))
+}
+
+/// The groups `ids` that `viewer` can see, as listed, in no particular order. Search loads its
+/// results with it.
+pub(crate) async fn visible_summaries(
+    conn: &mut PgConnection,
+    viewer: &User,
+    ids: &[Uuid],
+) -> Result<Vec<GroupSummary>, ApiError> {
+    let mut rows: Vec<GroupRow> = sqlx::query_as(concat!(
+        "select ",
+        group_columns!(),
+        " from groups g left join group_members vm on vm.group_id = g.id and vm.user_id = $1 \
+         where g.id = any($2) and ",
+        sql_can_see_group!()
+    ))
+    .bind(viewer.id)
+    .bind(ids)
+    .fetch_all(&mut *conn)
+    .await?;
+    count_members(&mut *conn, &mut rows).await?;
+    rows.into_iter()
+        .map(|row| row.summary(viewer.org_role))
+        .collect()
 }
 
 /// Waits for the group's row lock and holds it until the transaction ends, so changes to one

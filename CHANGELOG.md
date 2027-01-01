@@ -15,6 +15,13 @@ Owners and admins can read the audit log: who changed what, and when.
 ### Fixed
 - A time past the year 9999 once in UTC, in a list's page cursor (who reacted, who has seen a post, who voted, announcements and who acknowledged them), is refused as an invalid cursor instead of causing a server error.
 
+## [0.0.18] - 2027-01-01
+
+Search: find people, groups, posts and comments, with suggestions as you type.
+
+### Added
+- Search, on web and mobile: people, groups, posts and comments, with matches highlighted. It finds only what you may see: active people, groups you can see (secret groups only if you're in them), and posts and comments in groups whose posts you can read now, never deleted ones. Words match in any form ("launches" finds "launch"), with "quoted phrases" and -word to leave a word out; #hashtags find posts that carry them. Suggestions of people and groups appear as you type. On web, search from the field at the top of every page; on mobile, the search button on Home.
+
 ## [0.0.17] - 2027-01-01
 
 An org chart under People: everyone arranged by reporting line, on web and mobile.

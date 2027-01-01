@@ -31,6 +31,7 @@ use crate::http::{API_PREFIX, documented_api_routes};
         (name = "posts", description = "Writing, editing, deleting and pinning posts."),
         (name = "feeds", description = "The home feed, group feeds and hashtag feeds."),
         (name = "hashtags", description = "Hashtags in use."),
+        (name = "search", description = "Searching people, groups, posts and comments, and typeahead."),
         (name = "comments", description = "Comments on posts, with one level of replies."),
         (name = "reactions", description = "Reactions to posts and comments, and who reacted."),
         (name = "views", description = "Who has seen posts."),
@@ -41,7 +42,10 @@ use crate::http::{API_PREFIX, documented_api_routes};
         (name = "admin", description = "Running the organisation: sample data, for owners, and the audit log, for owners and admins."),
     ),
     // Schemas only query parameters refer to, which utoipa doesn't collect by itself.
-    components(schemas(crate::announcements::AcknowledgementStatus)),
+    components(schemas(
+        crate::announcements::AcknowledgementStatus,
+        crate::search::SearchType
+    )),
     modifiers(&SecuritySchemes),
 )]
 struct ApiDoc;

@@ -24,8 +24,8 @@ use crate::groups::{self, members, requests};
 use crate::media::{serve as media, upload as uploads};
 use crate::{
     AppState, announcements, audit_log, comments, feed, hashtags, invites, link_previews,
-    notifications, openapi, org_chart, polls, posts, preferences, reactions, sample_data, setup,
-    users, views,
+    notifications, openapi, org_chart, polls, posts, preferences, reactions, sample_data, search,
+    setup, users, views,
 };
 
 /// Where the JSON API is mounted.
@@ -92,6 +92,8 @@ pub(crate) fn documented_api_routes() -> OpenApiRouter<AppState> {
         .routes(routes!(feed::seen))
         .routes(routes!(hashtags::list))
         .routes(routes!(feed::hashtag))
+        .routes(routes!(search::search))
+        .routes(routes!(search::typeahead))
         .routes(routes!(comments::list, comments::create))
         .routes(routes!(comments::replies))
         .routes(routes!(comments::update, comments::delete))
