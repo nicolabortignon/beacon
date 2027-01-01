@@ -7,6 +7,8 @@ Each release opens with a one-line summary: a sentence under its heading, before
 
 ## [Unreleased]
 
+## [0.0.10] - 2027-01-01
+
 On phones the web app has a tab bar along the bottom, and a Me page.
 
 ### Added
