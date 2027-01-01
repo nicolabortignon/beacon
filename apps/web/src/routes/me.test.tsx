@@ -1,3 +1,4 @@
+import {initialsHueFor} from '@beacon/tokens';
 import {screen, within} from '@testing-library/react';
 import {describe, expect, it} from 'vitest';
 import {askBeforeSigningOut, type SignOutQuestion} from '../lib/beforeSignOut';
@@ -46,6 +47,16 @@ describe('Me page', () => {
     await user.click(within(nav).getByRole('link', {name: 'Edit profile'}));
 
     expect(await screen.findByRole('heading', {level: 1, name: 'Edit profile'})).toBeDefined();
+  });
+
+  it('shows your initials on your own Spectrum colour', async () => {
+    renderApp('/me');
+
+    const main = await screen.findByRole('main');
+    await within(main).findByText('Maya Lindqvist');
+    const circle = main.querySelector('[data-hue]');
+    expect(circle?.textContent).toBe('ML');
+    expect(circle?.getAttribute('data-hue')).toBe(initialsHueFor(owner.id));
   });
 
   it('signs out and lands on the sign-in page', async () => {

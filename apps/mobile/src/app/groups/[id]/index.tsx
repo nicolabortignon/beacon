@@ -661,7 +661,7 @@ function MemberRow({ member, onPress }: { member: GroupMember; onPress: () => vo
       title={member.user.displayName}
       strong
       description={job}
-      leading={<Avatar name={member.user.displayName} size={44} />}
+      leading={<Avatar name={member.user.displayName} id={member.user.id} size={44} />}
       trailing={
         role !== null ? (
           <View accessibilityElementsHidden importantForAccessibility="no-hide-descendants">

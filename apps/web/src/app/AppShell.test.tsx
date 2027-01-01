@@ -1,3 +1,4 @@
+import {initialsHueFor} from '@beacon/tokens';
 import {act, screen, waitFor, within} from '@testing-library/react';
 import {describe, expect, it, vi} from 'vitest';
 import {personHref} from '../lib/links';
@@ -79,6 +80,16 @@ describe('AppShell', () => {
 
     const footer = await screen.findByRole('contentinfo');
     expect(footer.textContent).toBe('Beacon 0.0.2 · dev');
+  });
+
+  it('shows your initials on your own Spectrum colour as the account button', async () => {
+    renderApp('/');
+
+    const account = await screen.findByRole('button', {name: 'Account'});
+    await waitFor(() => expect(account.textContent).toBe('ML'));
+    expect(account.querySelector('[data-hue]')?.getAttribute('data-hue')).toBe(
+      initialsHueFor(owner.id)
+    );
   });
 
   it("opens the account menu with the person's name, Profile, Settings and Sign out", async () => {
