@@ -1,0 +1,54 @@
+import { Pressable, View, type StyleProp, type ViewStyle } from 'react-native';
+import { Glyph } from './Glyph';
+import { tagColors, tagHitSlop, tagRemoveLabel } from './tagModel';
+import { Text } from './Text';
+import { useTheme } from './theme';
+
+export interface TagProps {
+  /** What the tag stands for, e.g. a person chosen. */
+  children: string;
+  /** Pressing the tag removes it. */
+  onRemove: () => void;
+  style?: StyleProp<ViewStyle>;
+}
+
+/**
+ * Spectrum 2's removable tag, for things the person has chosen (people in a new chat): the label and
+ * a cross, in neutral grey. The whole tag is one button, "Remove Ada Lovelace", whose touch area
+ * reaches the platform's target. Lay several out in a wrapping row (S2's tag group).
+ */
+export function Tag({ children, onRemove, style }: TagProps) {
+  const theme = useTheme();
+  const { colors, spacing } = theme;
+  const height = theme.controlHeight.small;
+  const slop = tagHitSlop(height, theme.minTouchTarget);
+  return (
+    <Pressable
+      accessibilityRole="button"
+      accessibilityLabel={tagRemoveLabel(children)}
+      onPress={onRemove}
+      hitSlop={{ top: slop, bottom: slop, left: 0, right: 0 }}
+      style={({ pressed }) => [
+        {
+          flexDirection: 'row',
+          alignItems: 'center',
+          gap: spacing[75],
+          height,
+          paddingStart: spacing[200],
+          paddingEnd: spacing[100],
+          borderRadius: theme.cornerRadius.medium,
+          borderCurve: 'continuous',
+          backgroundColor: tagColors(colors, { pressed }).background,
+        },
+        style,
+      ]}
+    >
+      <Text variant="ui" numberOfLines={1} style={{ color: tagColors(colors, { pressed: false }).content, flexShrink: 1 }}>
+        {children}
+      </Text>
+      <View accessibilityElementsHidden importantForAccessibility="no-hide-descendants">
+        <Glyph name="clear" color={colors.neutralSubduedContent} size={16} />
+      </View>
+    </Pressable>
+  );
+}

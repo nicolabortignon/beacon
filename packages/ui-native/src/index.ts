@@ -41,4 +41,5 @@ export { Text, type TextProps, type TextTone } from './Text';
 export { TextField, type TextFieldProps } from './TextField';
 export { MIN_TOUCH_TARGET, ThemeProvider, createTheme, useTheme, type ThemeProviderProps } from './theme';
 export type { Theme } from './themeModel';
+export { Tag, type TagProps } from './Tag';
 export { Tray, type TrayProps } from './Tray';
