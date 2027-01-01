@@ -1,13 +1,18 @@
 import type {FeedPage, Post} from '@beacon/core';
 import {focusManager} from '@tanstack/react-query';
 import {act, fireEvent, screen, waitFor, within} from '@testing-library/react';
-import {afterEach, describe, expect, it} from 'vitest';
+import {afterEach, beforeEach, describe, expect, it, vi} from 'vitest';
+import {LIVE_FALLBACK_POLL_MS} from '../live';
+import {FEED_POLL_MS} from '../lib/posts';
+import {lastAnnouncement} from '../test/announcements';
 import {EDITOR_LOADS} from '../test/editorLoads';
+import {latestSocket} from '../test/fakeWebSocket';
 import {
   design,
   everyone,
   groupFixture,
   groupSummaryOf,
+  member,
   owner,
   postFixture,
   postId,
@@ -33,6 +38,9 @@ function renderHome(routes: MockRoutes) {
 }
 
 const homeFeed = () => screen.findByRole('feed', {name: 'Home feed'});
+
+/** The notice of new posts at the top of a feed, whatever its count. */
+const NEW_POSTS = /new posts?$/;
 
 afterEach(() => {
   focusManager.setFocused(undefined);
@@ -188,7 +196,7 @@ describe('home feed', () => {
 
     await waitFor(() => expect(api.calls('GET /api/v1/feed')).toHaveLength(2));
     await act(async () => {});
-    expect(screen.queryByRole('button', {name: 'New posts'})).toBeNull();
+    expect(screen.queryByRole('button', {name: NEW_POSTS})).toBeNull();
   });
 
   it('moves the marker to the newest post once it has been shown', async () => {
@@ -232,10 +240,8 @@ describe('home feed', () => {
       focusManager.setFocused(true);
     });
 
-    const button = await screen.findByRole('button', {name: 'New posts'});
-    expect(screen.getByRole('status', {hidden: false}).textContent).toBe(
-      'New posts are available.'
-    );
+    const button = await screen.findByRole('button', {name: '2 new posts'});
+    await waitFor(() => expect(lastAnnouncement()).toBe('2 new posts are available.'));
     expect(within(feed).getAllByRole('article')[0]?.getAttribute('data-post-id')).toBe(postId(3));
 
     await user.click(button);
@@ -248,10 +254,34 @@ describe('home feed', () => {
     await waitFor(() =>
       expect(document.activeElement).toBe(within(feed).getAllByRole('article')[0])
     );
-    expect(screen.queryByRole('button', {name: 'New posts'})).toBeNull();
+    expect(screen.queryByRole('button', {name: NEW_POSTS})).toBeNull();
     expect(within(feed).getAllByRole('article')[2]?.textContent).toContain(
       'New since you last looked'
     );
+  });
+
+  it('checks for new posts every five minutes while the realtime stream is live', async () => {
+    vi.useFakeTimers({shouldAdvanceTime: true});
+    try {
+      const {api} = renderHome({'GET /api/v1/feed': () => feedPage(postsFixture(3, 3))});
+      await homeFeed();
+      latestSocket().ready();
+      const checks = () => api.calls('GET /api/v1/feed').length;
+      const before = checks();
+      const stayLive = async (ms: number) => {
+        for (let left = ms; left > 0; left -= 20_000) {
+          await act(() => vi.advanceTimersByTimeAsync(Math.min(left, 20_000)));
+          latestSocket().send('heartbeat', {});
+        }
+      };
+
+      await stayLive(FEED_POLL_MS);
+      expect(checks()).toBe(before);
+      await stayLive(LIVE_FALLBACK_POLL_MS - FEED_POLL_MS);
+      await waitFor(() => expect(checks()).toBe(before + 1));
+    } finally {
+      vi.useRealTimers();
+    }
   });
 
   it('moves focus to the next post after deleting one', async () => {
@@ -274,7 +304,7 @@ describe('home feed', () => {
       expect(document.activeElement?.getAttribute('data-post-id')).toBe(postId(1))
     );
     // The background check still has the deleted post; it isn't a new one.
-    expect(screen.queryByRole('button', {name: 'New posts'})).toBeNull();
+    expect(screen.queryByRole('button', {name: NEW_POSTS})).toBeNull();
   });
 
   it('shows a post’s group and links to it', async () => {
@@ -340,5 +370,117 @@ describe('home feed', () => {
       expect(within(feed).getAllByRole('article')[0]?.getAttribute('data-post-id')).toBe(postId(3))
     );
     expect(within(feed).getAllByRole('article')).toHaveLength(3);
+  });
+});
+
+describe('home feed, live', () => {
+  // Tabs wait a random part of two seconds before checking for new posts, so that everyone's
+  // don't ask at once (live/routing.ts). Here they check at once.
+  beforeEach(() => {
+    vi.spyOn(Math, 'random').mockReturnValue(0);
+  });
+
+  /** The reader is in Design, where the posts are: its posts are for their home feed. */
+  const inDesign: MockRoutes = {
+    'GET /api/v1/groups': () => json({items: [groupSummaryOf(design)], nextCursor: null})
+  };
+
+  /** The home feed with posts up to `newest()`, and the realtime stream live. */
+  async function renderLive(newest: () => number) {
+    const rendered = renderHome({
+      ...inDesign,
+      'GET /api/v1/feed': () => feedPage(postsFixture(3, newest()), {seenPostId: postId(3)})
+    });
+    const feed = await homeFeed();
+    latestSocket().ready();
+    return {...rendered, feed};
+  }
+
+  const created = (n: number, authorId = member.id) =>
+    latestSocket().send('post.created', {postId: postId(n), groupId: design.id, authorId});
+
+  it('offers new posts as soon as they’re written, and announces them once', async () => {
+    let newest = 3;
+    const {feed} = await renderLive(() => newest);
+
+    newest = 4;
+    created(4);
+
+    expect(await screen.findByRole('button', {name: '1 new post'})).toBeDefined();
+    await waitFor(() => expect(lastAnnouncement()).toBe('1 new post is available.'));
+    expect(within(feed).getAllByRole('article')[0]?.getAttribute('data-post-id')).toBe(postId(3));
+
+    newest = 5;
+    created(5);
+
+    expect(await screen.findByRole('button', {name: '2 new posts'})).toBeDefined();
+    expect(lastAnnouncement()).toBe('1 new post is available.');
+    expect(within(feed).getAllByRole('article')[0]?.getAttribute('data-post-id')).toBe(postId(3));
+  });
+
+  it('shows the new posts and takes the reader to the first of them', async () => {
+    let newest = 3;
+    const {feed, user} = await renderLive(() => newest);
+    newest = 5;
+    created(5);
+
+    await user.click(await screen.findByRole('button', {name: '2 new posts'}));
+
+    await waitFor(() =>
+      expect(document.activeElement?.getAttribute('data-post-id')).toBe(postId(5))
+    );
+    expect(within(feed).getAllByRole('article')).toHaveLength(3);
+    expect(screen.queryByRole('button', {name: NEW_POSTS})).toBeNull();
+  });
+
+  it('says “20+” when there are more new posts than a page', async () => {
+    let newest = 3;
+    renderHome({
+      ...inDesign,
+      'GET /api/v1/feed': () =>
+        newest === 3
+          ? feedPage(postsFixture(3, 3))
+          : feedPage(postsFixture(20, newest), {nextCursor: 'older'})
+    });
+    await homeFeed();
+    latestSocket().ready();
+
+    newest = 40;
+    created(40);
+
+    expect(await screen.findByRole('button', {name: '20+ new posts'})).toBeDefined();
+    await waitFor(() => expect(lastAnnouncement()).toBe('20 or more new posts are available.'));
+  });
+
+  it('keeps counts up to date on the posts it shows, without moving them', async () => {
+    const {feed} = await renderLive(() => 3);
+    const third = () => within(feed).getAllByRole('article')[0]!;
+
+    latestSocket().send('comment.created', {
+      commentId: 'c1',
+      postId: postId(3),
+      groupId: design.id,
+      parentId: null,
+      authorId: member.id,
+      commentCount: 3
+    });
+    latestSocket().send('seen.changed', {postId: postId(3), groupId: design.id, seenCount: 4});
+
+    expect(await within(third()).findByRole('button', {name: '3 comments'})).toBeDefined();
+    expect(within(third()).getByText('Seen by 4')).toBeDefined();
+    expect(third().getAttribute('data-post-id')).toBe(postId(3));
+  });
+
+  it('takes away a post someone deleted, and focus goes to the next', async () => {
+    const {feed} = await renderLive(() => 3);
+    const second = within(feed).getAllByRole('article')[1]!;
+    act(() => second.focus());
+
+    latestSocket().send('post.deleted', {postId: postId(2), groupId: design.id});
+
+    await waitFor(() => expect(within(feed).getAllByRole('article')).toHaveLength(2));
+    await waitFor(() =>
+      expect(document.activeElement?.getAttribute('data-post-id')).toBe(postId(1))
+    );
   });
 });

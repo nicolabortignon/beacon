@@ -2,19 +2,22 @@ import type {Announcement} from '@beacon/core';
 import {useMutation, useMutationState, useQuery, useQueryClient} from '@tanstack/react-query';
 import {useMemo} from 'react';
 import {
+  ACKNOWLEDGE_MUTATION_KEY,
   announcementKeys,
   announcementsApi,
   bannerOf,
   dropPending,
+  PENDING_ANNOUNCEMENTS_REFRESH_MS,
   pendingAnnouncementsQuery,
   storeAnnouncement
 } from '../lib/announcements';
 import {errorMessage} from '../lib/errors';
 import {problemOf} from '../lib/http';
 import {toast} from '../lib/toast';
+import {useLivePollInterval} from '../live';
 import {AnnouncementStrip} from '../ui/AnnouncementBanner';
 
-const ACKNOWLEDGE_KEY = ['announcements', 'acknowledge'] as const;
+const ACKNOWLEDGE_KEY = ACKNOWLEDGE_MUTATION_KEY;
 
 /** Whether the announcement is gone for the reader anyway: ended, un-published or deleted. */
 function isGoneAnyway(error: unknown): boolean {
@@ -63,10 +66,12 @@ function useAcknowledge() {
 /**
  * The reader's pending announcements, pinned above the home feed (Aston's AnnouncementStrip),
  * newest published first, until they acknowledge or dismiss each one. Nothing shows when there
- * are none, or while they load.
+ * are none, or while they load. The realtime stream brings new and ended ones as they happen, and
+ * the regular check slows to every five minutes while it's live.
  */
 export function PinnedAnnouncements() {
-  const pending = useQuery(pendingAnnouncementsQuery);
+  const refetchInterval = useLivePollInterval(PENDING_ANNOUNCEMENTS_REFRESH_MS);
+  const pending = useQuery({...pendingAnnouncementsQuery, refetchInterval});
   const acknowledge = useAcknowledge();
   const inFlight = useMutationState({
     filters: {mutationKey: ACKNOWLEDGE_KEY, status: 'pending'},

@@ -17,11 +17,18 @@ import {errorMessage} from '../../../lib/errors';
 import {groupQuery} from '../../../lib/groups';
 import {groupHref} from '../../../lib/links';
 import {useCurrentUser} from '../../../lib/session';
+import {useLivePollInterval} from '../../../live';
 import {useNow} from '../useNow';
 import type {CommentEditorHandle} from './CommentEditor';
 import {CommentItem} from './CommentItem';
 import {commentAnchorId, commentAuthorId} from './anchors';
-import {commentsInOrder, commentsQuery, repliesInOrder, repliesQuery} from './commentsCache';
+import {
+  COMMENTS_POLL_MS,
+  commentsInOrder,
+  commentsQuery,
+  repliesInOrder,
+  repliesQuery
+} from './commentsCache';
 import {NewComment} from './NewComment';
 
 const section = style({
@@ -186,7 +193,9 @@ export interface CommentsProps {
  * can.
  */
 export function Comments({post, focusSignal = 0, target}: CommentsProps) {
-  const comments = useInfiniteQuery(commentsQuery(post.id));
+  // While the realtime stream is live, new comments are loaded as they're written.
+  const refetchInterval = useLivePollInterval(COMMENTS_POLL_MS);
+  const comments = useInfiniteQuery({...commentsQuery(post.id), refetchInterval});
   const now = useNow();
   const composer = useRef<CommentEditorHandle>(null);
   const listRef = useRef<HTMLUListElement>(null);
@@ -396,7 +405,8 @@ function Replies({
   /** The reply a link points to. */
   target?: string;
 }) {
-  const replies = useInfiniteQuery(repliesQuery(parent.id));
+  const refetchInterval = useLivePollInterval(COMMENTS_POLL_MS);
+  const replies = useInfiniteQuery({...repliesQuery(parent.id), refetchInterval});
   const listRef = useRef<HTMLUListElement>(null);
   const items = repliesInOrder(replies.data);
   const isMissing = useLoadUntilFound(replies, items, target);
