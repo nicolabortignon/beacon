@@ -139,6 +139,7 @@ function PublishForm({ postId }: { postId: string }) {
               value={draft.requiresAcknowledgement}
               onValueChange={(requiresAcknowledgement) => setDraft((current) => ({ ...current, requiresAcknowledgement }))}
               accessibilityLabel="Ask everyone to acknowledge"
+              accessibilityHint={acknowledgementChoiceDescription(draft.requiresAcknowledgement)}
             />
           </View>
           <Text variant="meta">{acknowledgementChoiceDescription(draft.requiresAcknowledgement)}</Text>

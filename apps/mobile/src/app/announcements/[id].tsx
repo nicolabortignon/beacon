@@ -5,9 +5,9 @@
 // has no admin area.
 
 import { acknowledgementWords, type AcknowledgementEntry, type AcknowledgementStatus, type Announcement, type AnnouncementReport } from '@beacon/core';
-import { Button, ListGroup, ListItem, ProgressCircle, SegmentedControl, Text, useTheme } from '@beacon/ui-native';
+import { Button, ListGroup, ListItem, Meter, ProgressCircle, SegmentedControl, Text, useTheme } from '@beacon/ui-native';
 import { useLocalSearchParams, useRouter } from 'expo-router';
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useEffect, useRef, useState, type ComponentRef, type RefObject } from 'react';
 import { AccessibilityInfo, Alert, View } from 'react-native';
 import { AnnouncementStatus } from '@/components/announcements/AnnouncementStatus';
 import { EmptyState } from '@/components/EmptyState';
@@ -15,7 +15,7 @@ import { PeopleList } from '@/components/engagement/PeopleList';
 import { ErrorNotice } from '@/components/ErrorNotice';
 import { Icon } from '@/components/Icon';
 import { StackScroll } from '@/components/Screen';
-import { ANNOUNCEMENT_GONE, actionFailureDialog, announcementsStore, reportEmptyState, reportSegments, reportSummary } from '@/lib/announcements';
+import { ANNOUNCEMENT_GONE, actionFailureDialog, announcementsStore, reportEmptyState, reportMeter, reportSegments } from '@/lib/announcements';
 import { endAnnouncement, getAnnouncement, listAcknowledgements, unpublishAnnouncement } from '@/lib/announcementsApi';
 import type { ApiError } from '@/lib/api';
 import { usePagedList } from '@/lib/engagement/usePagedList';
@@ -32,6 +32,37 @@ function showDialog(dialog: { readonly title: string; readonly message: string }
 
 const isGone = (error: ApiError) => error.kind === 'http' && error.status === 404;
 
+/** Long enough for the render that removes a button to land before focus moves. */
+const FOCUS_AFTER_CHANGE_MS = 100;
+
+type TitleRef = RefObject<ComponentRef<typeof View> | null>;
+
+/**
+ * Screen readers' focus on the announcement's title, then `message` read out after it: for actions
+ * that remove the button they were on (End). Nothing happens once the screen has gone.
+ */
+function useFocusTitle(title: TitleRef): (message: string) => void {
+  const timer = useRef<ReturnType<typeof setTimeout> | null>(null);
+  useEffect(
+    () => () => {
+      if (timer.current !== null) clearTimeout(timer.current);
+    },
+    [],
+  );
+  return useCallback(
+    (message: string) => {
+      if (timer.current !== null) clearTimeout(timer.current);
+      timer.current = setTimeout(() => {
+        timer.current = null;
+        if (title.current === null) return;
+        AccessibilityInfo.sendAccessibilityEvent(title.current, 'focus');
+        announce(message);
+      }, FOCUS_AFTER_CHANGE_MS);
+    },
+    [title],
+  );
+}
+
 type ScreenState =
   | { readonly status: 'loading' }
   | { readonly status: 'loaded'; readonly announcement: Announcement }
@@ -43,6 +74,8 @@ export default function AnnouncementScreen() {
   const { spacing } = useTheme();
   const [state, setState] = useState<ScreenState>({ status: 'loading' });
   const [refreshing, setRefreshing] = useState(false);
+  const title: TitleRef = useRef(null);
+  const focusTitle = useFocusTitle(title);
 
   const load = useCallback(
     async (signal?: AbortSignal) => {
@@ -71,16 +104,16 @@ export default function AnnouncementScreen() {
   const changed = useCallback((announcement: Announcement) => setState({ status: 'loaded', announcement }), []);
 
   if (state.status === 'loaded' && state.announcement.report !== null) {
-    return <Report announcement={state.announcement} report={state.announcement.report} onChanged={changed} reload={load} />;
+    return <Report announcement={state.announcement} report={state.announcement.report} onChanged={changed} reload={load} title={title} focusTitle={focusTitle} />;
   }
 
   return (
     <StackScroll refreshing={refreshing} onRefresh={refresh}>
       {state.status === 'loaded' ? (
         <>
-          <Summary announcement={state.announcement} />
+          <Summary announcement={state.announcement} title={title} />
           <Text>Only its author and your organisation’s owners and admins can see who has acknowledged it.</Text>
-          <Actions announcement={state.announcement} onChanged={changed} />
+          <Actions announcement={state.announcement} onChanged={changed} focusTitle={focusTitle} />
           <Links announcement={state.announcement} />
         </>
       ) : state.status === 'loading' ? (
@@ -99,7 +132,7 @@ export default function AnnouncementScreen() {
 }
 
 /** Its title, live or ended, who published it where, and when. */
-function Summary({ announcement }: { announcement: Announcement }) {
+function Summary({ announcement, title }: { announcement: Announcement; title: TitleRef }) {
   const { spacing } = useTheme();
   const { author, group, publishedAt, endedAt } = announcement;
   const published = parseTime(publishedAt);
@@ -107,7 +140,10 @@ function Summary({ announcement }: { announcement: Announcement }) {
   return (
     <View style={{ gap: spacing[200] }}>
       <AnnouncementStatus endedAt={endedAt} />
-      <Text variant="heading">{announcement.title}</Text>
+      {/* One header element, which screen readers' focus can be moved to (see useFocusTitle). */}
+      <View ref={title} accessible accessibilityRole="header">
+        <Text variant="heading">{announcement.title}</Text>
+      </View>
       <View style={{ gap: spacing[50] }}>
         <Text variant="meta">{`Published by ${author.displayName} in ${group.name}${published === null ? '' : `, ${formatDateTime(published)}`}`}</Text>
         {ended !== null ? <Text variant="meta">{`Ended ${formatDateTime(ended)}`}</Text> : null}
@@ -143,7 +179,16 @@ function Links({ announcement }: { announcement: Announcement }) {
 }
 
 /** Ending and unpublishing, as the server allows, each after asking. */
-function Actions({ announcement, onChanged }: { announcement: Announcement; onChanged: (announcement: Announcement) => void }) {
+function Actions({
+  announcement,
+  onChanged,
+  focusTitle,
+}: {
+  announcement: Announcement;
+  onChanged: (announcement: Announcement) => void;
+  /** Moves screen readers to the title, then says `message`: End removes the button they were on. */
+  focusTitle: (message: string) => void;
+}) {
   const api = useApi();
   const router = useRouter();
   const { spacing } = useTheme();
@@ -162,7 +207,7 @@ function Actions({ announcement, onChanged }: { announcement: Announcement; onCh
     onChanged(result.data);
     // It leaves everyone's Home, the reader's too if it was pinned there.
     announcementsStore.invalidate();
-    announce('Announcement ended.');
+    focusTitle('Announcement ended.');
   };
 
   const unpublish = async () => {
@@ -224,11 +269,15 @@ function Report({
   report,
   onChanged,
   reload,
+  title,
+  focusTitle,
 }: {
   announcement: Announcement;
   report: AnnouncementReport;
   onChanged: (announcement: Announcement) => void;
   reload: () => Promise<void>;
+  title: TitleRef;
+  focusTitle: (message: string) => void;
 }) {
   const api = useApi();
   const { spacing } = useTheme();
@@ -248,14 +297,12 @@ function Report({
 
   const header = (
     <View style={{ gap: spacing[400], paddingHorizontal: spacing[200], paddingBottom: spacing[300] }}>
-      <Summary announcement={announcement} />
-      <Text variant="title">{reportSummary(announcement, report)}</Text>
-      <Actions announcement={announcement} onChanged={onChanged} />
+      <Summary announcement={announcement} title={title} />
+      <Meter {...reportMeter(announcement, report)} />
+      <Actions announcement={announcement} onChanged={onChanged} focusTitle={focusTitle} />
       <Links announcement={announcement} />
-      <View style={{ gap: spacing[200] }}>
-        <Text variant="headingXs">{`Who has ${verb} it`}</Text>
-        <SegmentedControl label={`Who has ${verb} it`} options={reportSegments(announcement, report)} value={status} onChange={setStatus} />
-      </View>
+      {/* Its label names it for screen readers; the segments' words say the rest. */}
+      <SegmentedControl label={`Who has ${verb} it`} options={reportSegments(announcement, report)} value={status} onChange={setStatus} />
     </View>
   );
 
