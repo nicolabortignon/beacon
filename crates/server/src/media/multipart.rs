@@ -196,11 +196,14 @@ where
                 }
                 return Ok(at);
             }
-            if self.framing + self.buf.len() > FRAMING_LIMIT {
+            // The last few bytes might start the terminator, so they don't count yet: where the
+            // body's pieces end doesn't change when it's refused.
+            let before = self.buf.len().saturating_sub(terminator.needle().len() - 1);
+            if self.framing + before > FRAMING_LIMIT {
                 return Err(Refusal::TooMuchFraming.into());
             }
             // Search only the new bytes next time, and the few before that might start a match.
-            searched = self.buf.len().saturating_sub(terminator.needle().len() - 1);
+            searched = before;
             if !self.fill().await? {
                 return Err(Refusal::Malformed.into());
             }
@@ -628,6 +631,51 @@ mod tests {
             refusal(read(split(&over, 4096)).await),
             Refusal::TooMuchFraming
         );
+    }
+
+    #[tokio::test]
+    async fn framing_at_the_limit_is_read_the_same_wherever_a_piece_ends() {
+        // A part that isn't the file, whose headers take the framing exactly to the limit before
+        // the empty line that ends them: 16 bytes of boundary with the parser's line break, and
+        // the line break that ends the boundary's line.
+        let header = |name: &str| {
+            format!("Content-Disposition: form-data; name=\"other\"; filename=\"{name}\"")
+        };
+        let room = FRAMING_LIMIT - 18 - header("").len();
+        let not_the_file = body(&format!(
+            "--{{b}}\n{}\n\nx\n--{{b}}--\n",
+            header(&"n".repeat(room))
+        ));
+
+        for sent in [
+            framed(FRAMING_LIMIT),
+            framed(FRAMING_LIMIT + 1),
+            not_the_file,
+        ] {
+            let whole = format!("{:?}", parse(split(&sent, sent.len())).await);
+            // Two pieces, the first ending in or around a boundary or the headers' empty line.
+            let mut cuts = Vec::new();
+            for needle in [BOUNDARY.as_bytes(), &b"\r\n\r\n"[..]] {
+                for at in memchr::memmem::find_iter(&sent, needle) {
+                    cuts.extend(at.saturating_sub(6)..=(at + needle.len() + 2).min(sent.len()));
+                }
+            }
+            for cut in cuts {
+                let pieces = Pieces {
+                    left: [&sent[..cut], &sent[cut..]]
+                        .map(|piece| Ok(Bytes::copy_from_slice(piece)))
+                        .into(),
+                    ended: false,
+                };
+
+                let cut_read = format!("{:?}", parse(OneByOne::new(pieces)).await);
+
+                assert!(
+                    cut_read == whole,
+                    "cut at {cut}: {cut_read:.50}, not {whole:.50}"
+                );
+            }
+        }
     }
 
     #[tokio::test]
