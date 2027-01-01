@@ -16,6 +16,13 @@ Company announcements reach the server: owners and admins pin a post for everyon
 - Ending an announcement (`POST /api/v1/announcements/{id}/end`) unpins it for everyone and keeps its report; un-publishing it (`DELETE /api/v1/announcements/{id}`) takes it back. The post stays either way; deleting the post ends its announcement too. Publishing, ending and un-publishing are audited. `GET /api/v1/announcements` lists live and ended announcements.
 - New problem codes: `announcement_exists`, `announcement_limit` and `announcement_ended`.
 
+## [0.0.12] - 2027-01-01
+
+Your account button is back in the top-right corner.
+
+### Fixed
+- The account button sits at the far right of the header again; since 0.0.11 it had drifted next to the search field on wide screens.
+
 ## [0.0.11] - 2027-01-01
 
 Everyone's initials sit on their own colour from the Spectrum 2 palette, starting with your account button.
