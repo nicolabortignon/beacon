@@ -14,7 +14,7 @@ import type { IconName } from '@/components/Icon';
 import { PostCard, usePostMenu } from '@/components/PostCard';
 import type { ApiError } from '@/lib/api';
 import { usePostViewability } from '@/lib/engagement/useViewReporting';
-import { newPostsAnnouncement, pendingCount, type FeedRow } from '@/lib/feed';
+import { newPostsAnnouncement, pendingCount, pullToRefresh, type FeedRow } from '@/lib/feed';
 import type { Feed } from '@/lib/useFeed';
 import { useNow } from '@/lib/useNow';
 
@@ -35,6 +35,8 @@ export interface FeedListProps {
   loadingLabel: string;
   /** Space below the last post: tab screens sit above the tab bar, pushed screens above the home indicator. */
   bottomInset?: boolean;
+  /** Above the posts, scrolling with them: Home's pinned announcements. */
+  header?: ReactElement | null;
 }
 
 /**
@@ -49,13 +51,14 @@ export function feedRowPost(row: FeedRow): { id: string; authorId: string } | nu
   return row.kind === 'post' ? { id: row.post.id, authorId: row.post.author.id } : null;
 }
 
-export function FeedList({ feed, showGroup, empty, loadingLabel, bottomInset = false }: FeedListProps) {
+export function FeedList({ feed, showGroup, empty, loadingLabel, bottomInset = false, header }: FeedListProps) {
   const { spacing } = useTheme();
   const insets = useSafeAreaInsets();
   const now = useNow();
   const openMenu = usePostMenu();
   const list = useRef<FlatList<FeedRow>>(null);
   const { state, rows } = feed;
+  const pull = pullToRefresh(state);
 
   // FlatList needs the same callback for its whole life; it reads the latest feed through a ref.
   const shown = useRef(feed.postsShown);
@@ -84,12 +87,13 @@ export function FeedList({ feed, showGroup, empty, loadingLabel, bottomInset = f
         extraData={now}
         keyExtractor={(row) => row.key}
         renderItem={({ item }) => <FeedRowView row={item} showGroup={showGroup} now={now} onPressMore={openMenu} />}
+        ListHeaderComponent={header ?? undefined}
         ListEmptyComponent={feedEmpty(feed, { empty, loadingLabel, spacing })}
         ListFooterComponent={feedFooter(feed, spacing)}
         onEndReached={feed.loadMore}
         onEndReachedThreshold={0.5}
         refreshing={feedRefreshing(feed)}
-        onRefresh={state.loaded ? feed.refresh : undefined}
+        onRefresh={pull === 'refresh' ? feed.refresh : pull === 'retry' ? feed.retry : undefined}
         viewabilityConfigCallbackPairs={viewability}
         style={{ flex: 1 }}
         contentContainerStyle={{

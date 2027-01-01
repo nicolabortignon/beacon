@@ -150,6 +150,13 @@ describe('post actions', () => {
     // While muted, only Unmute speaks for notifications: following would unmute it too.
     expect(postMenuActions(post({ muted: true }))).toEqual(['save', 'unmute']);
   });
+
+  it('offer making it an announcement, before deleting, when the reader may publish it', () => {
+    const theirs = post({ canEdit: true, canDelete: true, canPin: true });
+    expect(postMenuActions(theirs, { mayAnnounce: true })).toEqual([...own, 'edit', 'pin', 'announce', 'delete']);
+    expect(postMenuActions(theirs, { mayAnnounce: false })).toEqual([...own, 'edit', 'pin', 'delete']);
+    expect(postMenuActions(post({}), { mayAnnounce: true })).toEqual([...own, 'announce']);
+  });
 });
 
 describe('removing members (the plan’s rules table)', () => {

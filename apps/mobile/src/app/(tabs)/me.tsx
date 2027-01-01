@@ -5,13 +5,18 @@ import { Alert, View } from 'react-native';
 import { Icon } from '@/components/Icon';
 import { ProfileFacts, ProfileHeader } from '@/components/Profile';
 import { ScrollScreen } from '@/components/Screen';
+import { mayListAnnouncements } from '@/lib/announcements';
 import { displayHost } from '@/lib/serverAddress';
 import { useSession } from '@/lib/session';
+import { useAnnouncementsSnapshot } from '@/lib/usePendingAnnouncements';
 
 export default function MeScreen() {
   const { user, check, server, signOut, refresh } = useSession();
   const { spacing, colors } = useTheme();
   const router = useRouter();
+  // Owners and admins (the server lets them publish) reach every announcement and its report here:
+  // the app has no admin area. Home keeps the store up to date.
+  const listsAnnouncements = mayListAnnouncements(useAnnouncementsSnapshot());
   // The spinner only follows a pull: checks that start on their own (launch, foreground) stay quiet.
   const [pulled, setPulled] = useState(false);
   const busy = check === 'due' || check === 'checking';
@@ -63,6 +68,15 @@ export default function MeScreen() {
           onPress={() => router.push('/people')}
           accessibilityHint="Opens your organisation's directory"
         />
+        {listsAnnouncements ? (
+          <ListItem
+            title="Announcements"
+            leading={<Icon name="pin" color={colors.neutralContent} />}
+            chevron
+            onPress={() => router.push('/announcements')}
+            accessibilityHint="Lists every announcement, live and ended, each with its report"
+          />
+        ) : null}
         <ListItem
           title="Signed-in devices"
           leading={<Icon name="devices" color={colors.neutralContent} />}

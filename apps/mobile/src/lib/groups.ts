@@ -188,20 +188,23 @@ export function removeMemberMessage(privacy: GroupPrivacy): string {
 
 // Posts
 
-export type PostMenuAction = PostSettingsAction | 'edit' | 'pin' | 'unpin' | 'delete';
+export type PostMenuAction = PostSettingsAction | 'edit' | 'pin' | 'unpin' | 'announce' | 'delete';
 
 /**
  * A post's "More" sheet, from its viewer flags: first the person's own settings, which everyone who
  * can read the post has (save, follow, mute, or their opposites; while it's muted only Unmute speaks
- * for notifications, since following would unmute it too), then what they may manage.
+ * for notifications, since following would unmute it too), then what they may manage, with "Make an
+ * announcement…" when the reader may publish it (`mayPublishAnnouncement`, in announcements.ts),
+ * before Delete as on the web.
  */
-export function postMenuActions(post: Pick<Post, 'viewer' | 'pinned'>): PostMenuAction[] {
+export function postMenuActions(post: Pick<Post, 'viewer' | 'pinned'>, { mayAnnounce = false }: { readonly mayAnnounce?: boolean } = {}): PostMenuAction[] {
   const { saved, following, muted } = post.viewer;
   const actions: PostMenuAction[] = [saved ? 'unsave' : 'save'];
   if (!muted) actions.push(following ? 'unfollow' : 'follow');
   actions.push(muted ? 'unmute' : 'mute');
   if (post.viewer.canEdit) actions.push('edit');
   if (post.viewer.canPin) actions.push(post.pinned ? 'unpin' : 'pin');
+  if (mayAnnounce) actions.push('announce');
   if (post.viewer.canDelete) actions.push('delete');
   return actions;
 }

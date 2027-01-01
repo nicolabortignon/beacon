@@ -1,4 +1,4 @@
-import type {Announcement} from '@beacon/core';
+import {type Announcement, acknowledgementWords} from '@beacon/core';
 import {
   Button,
   ButtonGroup,
@@ -14,7 +14,6 @@ import {useId, useRef} from 'react';
 import {Link} from 'react-aria-components';
 import {
   AnnouncementStatus,
-  acknowledgementWords,
   metadataLine,
   titleLink
 } from '../announcements/shared';
