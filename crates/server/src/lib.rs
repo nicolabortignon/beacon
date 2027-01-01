@@ -6,6 +6,7 @@ pub mod auth;
 pub mod config;
 pub mod content;
 pub mod db;
+pub mod engagement;
 pub mod feed;
 pub mod groups;
 pub mod hashtags;

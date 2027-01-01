@@ -411,6 +411,8 @@ export interface paths {
          *     returns that post with `200` instead of posting again; reusing the key for a different post
          *     is `validation_failed` on `Idempotency-Key`.
          *     Creating posts and groups shares one limit: 20 a minute per person.
+         *     Attachments and polls aren't available yet: asking for either is `validation_failed` on that
+         *     field. `linkPreview` is accepted and ignored.
          */
         post: operations["createPost"];
         delete?: never;
@@ -659,7 +661,9 @@ export interface paths {
         /**
          * Edit a post
          * @description Replaces a post's body; the earlier version is kept. For its author, unless the group is
-         *     archived (`group_archived`).
+         *     archived (`group_archived`). Send at least one field. Attachments aren't available yet:
+         *     anything but an empty list is `validation_failed` on `attachments`. `linkPreview` is accepted
+         *     and ignored.
          */
         patch: operations["updatePost"];
         trace?: never;
@@ -809,7 +813,7 @@ export interface components {
          * @description The kinds of problems clients handle, as the `code` member of a problem.
          * @enum {string}
          */
-        ApiErrorCode: "unauthorized" | "invalid_credentials" | "setup_required" | "setup_completed" | "invalid_setup_token" | "invite_invalid" | "invite_expired" | "weak_password" | "email_taken" | "forbidden" | "not_found" | "rate_limited" | "validation_failed" | "group_archived" | "last_admin" | "company_group" | "privacy_widening" | "pin_limit";
+        ApiErrorCode: "unauthorized" | "invalid_credentials" | "setup_required" | "setup_completed" | "invalid_setup_token" | "invite_invalid" | "invite_expired" | "weak_password" | "email_taken" | "forbidden" | "not_found" | "rate_limited" | "validation_failed" | "group_archived" | "last_admin" | "company_group" | "privacy_widening" | "pin_limit" | "poll_closed" | "upload_too_large" | "storage_full";
         /** @description An RFC 9457 problem details response. */
         ApiProblem: {
             /** @description What went wrong, for programs. */
@@ -835,6 +839,48 @@ export interface components {
              */
             type: string;
         };
+        /** @description A photo or file on a post, or an upload not attached yet. */
+        Attachment: {
+            /** @description The image's description; empty when there is none. Always empty for files. */
+            altText: string;
+            /** @description Animated GIF: `full` animates, `large` and `thumb` are stills. */
+            animated: boolean;
+            /** @description The type the server sniffed; never the one the client sent. */
+            contentType: string;
+            /** Format: int32 */
+            height: number | null;
+            /** Format: uuid */
+            id: string;
+            kind: components["schemas"]["AttachmentKind"];
+            /** @description The cleaned file name. */
+            name: string;
+            /** @description ThumbHash, base64, for a blurred placeholder while the image loads. */
+            placeholder: string | null;
+            /**
+             * Format: int64
+             * @description Bytes of the `full` variant.
+             */
+            size: number;
+            urls: components["schemas"]["MediaUrls"];
+            /** Format: int32 */
+            width: number | null;
+        };
+        /** @description One entry of a post's attachments: display order is array order. */
+        AttachmentInput: {
+            /** @description Images only: 0 to 1,000 characters after trimming, on one line. Files leave it empty. */
+            altText?: string;
+            /**
+             * Format: uuid
+             * @description An upload of the caller's that isn't attached yet, or one of the post's attachments.
+             */
+            id: string;
+        };
+        /**
+         * @description JPEG, PNG, GIF and WebP uploads become images; everything else is a file, served only as a
+         *     download.
+         * @enum {string}
+         */
+        AttachmentKind: "image" | "file";
         /**
          * @description Signed in: the account and, for mobile clients, the session token. Web clients get an
          *     HttpOnly `beacon_session` cookie instead.
@@ -881,6 +927,25 @@ export interface components {
              * @example https://beacon.example.com/invite/q3kX…
              */
             inviteUrl: string;
+        };
+        /** @description A new post. */
+        CreatePostRequest: {
+            /**
+             * @description Up to 10 uploads of the caller's, in display order; not with a poll. Not available yet:
+             *     anything but an empty list is `validation_failed`.
+             */
+            attachments?: components["schemas"]["AttachmentInput"][];
+            /**
+             * @description Beacon Markdown: 1 to 20,000 characters after trimming, at least one of them visible,
+             *     mentioning at most 50 people and using at most 30 hashtags. No control characters but tab
+             *     and newline. Lists and quotes nest at most 19 levels deep, and no line may be indented so
+             *     that the apps could show it as code where CommonMark continues a paragraph.
+             * @example Welcome, @[Ada Lovelace](user:0190f5a4-1c2d-7e3f-8a9b-0c1d2e3f4a5b)! #hello
+             */
+            body: string;
+            /** @description `false` turns off the preview of the body's first link. Accepted and ignored for now. */
+            linkPreview?: boolean;
+            poll?: components["schemas"]["PollInput"] | null;
         };
         /** @description A page of the home feed. */
         FeedPage: {
@@ -1145,6 +1210,29 @@ export interface components {
             /** @description Oldest first. */
             items: components["schemas"]["JoinRequest"][];
         };
+        /**
+         * @description A preview of a post's first link, fetched and stored by the server: clients never contact
+         *     the linked site. Render every field as plain text.
+         */
+        LinkPreview: {
+            description: string | null;
+            image: components["schemas"]["LinkPreviewImage"] | null;
+            siteName: string | null;
+            title: string | null;
+            /** @description The canonical URL of the link; the whole card links here. */
+            url: string;
+        };
+        /** @description A link preview's image, stored and served by Beacon: its `large` variant. */
+        LinkPreviewImage: {
+            /** Format: int32 */
+            height: number;
+            /** @description ThumbHash, base64. */
+            placeholder: string | null;
+            /** @description A path under the server's origin. */
+            url: string;
+            /** Format: int32 */
+            width: number;
+        };
         /** @description Sign in with an email address and password. */
         LoginRequest: {
             client: components["schemas"]["ClientKind"];
@@ -1152,6 +1240,16 @@ export interface components {
             email: string;
             /** Format: password */
             password: string;
+        };
+        /**
+         * @description Paths under the server's origin, such as `/api/v1/media/{id}/large`. Add `?download=1` to
+         *     download. `full`: long side up to 4,096 px; `large`: up to 1,600 px; `thumb`: up to 400 px.
+         *     Files have `full` only.
+         */
+        MediaUrls: {
+            full: string;
+            large: string | null;
+            thumb: string | null;
         };
         /** @description The server is running but can't serve requests yet. */
         NotReady: {
@@ -1169,14 +1267,80 @@ export interface components {
          * @enum {string}
          */
         OrgRole: "owner" | "admin" | "member";
+        /**
+         * @description A post's poll; the post's body is the question. Results and voters are visible to everyone
+         *     who can read the post.
+         */
+        Poll: {
+            /**
+             * Format: date-time
+             * @description When it closed (by hand, or `closesAt` once passed); `null` while open.
+             */
+            closedAt: string | null;
+            /**
+             * Format: date-time
+             * @description When the poll closes by itself, or `null` if it stays open until someone closes it.
+             */
+            closesAt: string | null;
+            multipleChoice: boolean;
+            options: components["schemas"]["PollOption"][];
+            viewer: components["schemas"]["PollViewer"];
+            /** @description Option IDs the caller voted for. */
+            viewerVotes: string[];
+            /**
+             * Format: int64
+             * @description People who voted.
+             */
+            voterCount: number;
+        };
+        /** @description A poll to create with its post. It can't be added, changed or removed later. */
+        PollInput: {
+            /**
+             * Format: date-time
+             * @description `null`, the default, keeps the poll open until someone closes it; otherwise a time 5
+             *     minutes to 90 days ahead.
+             */
+            closesAt?: string | null;
+            /** @description Defaults to false. */
+            multipleChoice?: boolean;
+            /**
+             * @description 2 to 10 options, each 1 to 100 characters after trimming, on one line, and distinct
+             *     (compared after NFC and lowercasing).
+             * @example [
+             *       "Yes",
+             *       "No"
+             *     ]
+             */
+            options: string[];
+        };
+        /** @description One of a poll's options. */
+        PollOption: {
+            /** Format: uuid */
+            id: string;
+            text: string;
+            /** Format: int64 */
+            voteCount: number;
+        };
+        /** @description What the caller may do with a poll. */
+        PollViewer: {
+            canClose: boolean;
+            canVote: boolean;
+        };
         /** @description A post. */
         Post: {
+            /** @description Photos and files, in display order. */
+            attachments: components["schemas"]["Attachment"][];
             author: components["schemas"]["UserSummary"];
             /**
              * @description Beacon Markdown source. Parse it with `parseBeaconMarkdown`; never render it as HTML.
              * @example Welcome, @[Ada Lovelace](user:0190f5a4-1c2d-7e3f-8a9b-0c1d2e3f4a5b)! #hello
              */
             body: string;
+            /**
+             * Format: int64
+             * @description Visible comments, replies included.
+             */
+            commentCount: number;
             /** Format: date-time */
             createdAt: string;
             /**
@@ -1187,25 +1351,28 @@ export interface components {
             group: components["schemas"]["GroupRef"];
             /** Format: uuid */
             id: string;
+            linkPreview: components["schemas"]["LinkPreview"] | null;
             pinned: boolean;
-            viewer: components["schemas"]["PostViewer"];
-        };
-        /** @description A post's body, from the request. */
-        PostBodyRequest: {
+            poll: components["schemas"]["Poll"] | null;
+            reactions: components["schemas"]["ReactionSummary"];
             /**
-             * @description Beacon Markdown: 1 to 20,000 characters after trimming, at least one of them visible,
-             *     mentioning at most 50 people and using at most 30 hashtags. No control characters but tab
-             *     and newline. Lists and quotes nest at most 19 levels deep, and no line may be indented so
-             *     that the apps could show it as code where CommonMark continues a paragraph.
-             * @example Welcome, @[Ada Lovelace](user:0190f5a4-1c2d-7e3f-8a9b-0c1d2e3f4a5b)! #hello
+             * Format: int64
+             * @description People other than the author who have seen the post, each counted once.
              */
-            body: string;
+            seenCount: number;
+            viewer: components["schemas"]["PostViewer"];
         };
         /** @description What the caller may do with a post. */
         PostViewer: {
+            /** @description Comment and reply: members of the group who can read the post, not in archived groups. */
+            canComment: boolean;
             canDelete: boolean;
             canEdit: boolean;
             canPin: boolean;
+            /** @description React: members of the group who can read the post, not in archived groups. */
+            canReact: boolean;
+            /** @description See who has seen the post: its author and the group's admins and moderators. */
+            canSeeSeenBy: boolean;
         };
         /**
          * @description Changes to the caller's profile. Fields left out stay as they are; `null` (or an empty
@@ -1229,6 +1396,39 @@ export interface components {
              */
             timeZone?: string | null;
         };
+        /** @description How many people reacted with each type: all seven, zeros included. */
+        ReactionCounts: {
+            /** Format: int64 */
+            celebrate: number;
+            /** Format: int64 */
+            funny: number;
+            /** Format: int64 */
+            insightful: number;
+            /** Format: int64 */
+            like: number;
+            /** Format: int64 */
+            love: number;
+            /** Format: int64 */
+            sad: number;
+            /** Format: int64 */
+            thanks: number;
+        };
+        /** @description Reactions on a post or comment. */
+        ReactionSummary: {
+            counts: components["schemas"]["ReactionCounts"];
+            /**
+             * Format: int64
+             * @description Everyone who reacted, whatever the type.
+             */
+            total: number;
+            viewerReaction: components["schemas"]["ReactionType"] | null;
+        };
+        /**
+         * @description Beacon's reaction set, in display order. Each person has at most one reaction on a post or
+         *     comment.
+         * @enum {string}
+         */
+        ReactionType: "like" | "love" | "celebrate" | "thanks" | "insightful" | "funny" | "sad";
         /** @description The server can serve requests. */
         Ready: {
             /** @enum {string} */
@@ -1305,6 +1505,27 @@ export interface components {
              * @example Example Ltd
              */
             orgName: string | null;
+        };
+        /**
+         * @description Changes to a post: at least one field. Fields left out stay as they are; a poll can't be
+         *     added, changed or removed.
+         */
+        UpdatePostRequest: {
+            /**
+             * @description The whole new list, in display order: keep, reorder, add, remove or describe. Not
+             *     available yet: anything but an empty list is `validation_failed`.
+             */
+            attachments?: components["schemas"]["AttachmentInput"][];
+            /**
+             * @description The new body, with the same rules as a new post's. The earlier version is kept.
+             * @example Welcome, @[Ada Lovelace](user:0190f5a4-1c2d-7e3f-8a9b-0c1d2e3f4a5b)! #hello
+             */
+            body?: string;
+            /**
+             * @description `false` turns the link preview off and `true` back on; the setting sticks through edits
+             *     until it's sent again. Accepted and ignored for now.
+             */
+            linkPreview?: boolean;
         };
         /** @description A person in the organisation. */
         User: {
@@ -2501,7 +2722,7 @@ export interface operations {
         };
         requestBody: {
             content: {
-                "application/json": components["schemas"]["PostBodyRequest"];
+                "application/json": components["schemas"]["CreatePostRequest"];
             };
         };
         responses: {
@@ -2559,7 +2780,7 @@ export interface operations {
                     "application/problem+json": components["schemas"]["ApiProblem"];
                 };
             };
-            /** @description `validation_failed`: the body, or an `Idempotency-Key` that's malformed or was used for a different post. */
+            /** @description `validation_failed`: the body, attachments or a poll (not available yet), or an `Idempotency-Key` that's malformed or was used for a different post. */
             422: {
                 headers: {
                     [name: string]: unknown;
@@ -3196,7 +3417,7 @@ export interface operations {
         };
         requestBody: {
             content: {
-                "application/json": components["schemas"]["PostBodyRequest"];
+                "application/json": components["schemas"]["UpdatePostRequest"];
             };
         };
         responses: {
@@ -3245,7 +3466,7 @@ export interface operations {
                     "application/problem+json": components["schemas"]["ApiProblem"];
                 };
             };
-            /** @description `validation_failed`. */
+            /** @description `validation_failed`: the body, attachments (not available yet), a `poll`, or no field at all. */
             422: {
                 headers: {
                     [name: string]: unknown;

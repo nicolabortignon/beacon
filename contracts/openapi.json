@@ -1624,7 +1624,7 @@
           "posts"
         ],
         "summary": "Write a post",
-        "description": "Posts to a group, for members (or only admins and moderators, when posting is limited to\nthem). Never in an archived group (`group_archived`). With an `Idempotency-Key`, repeating\nthe request (same group, and the body the post was first written with, even after edits)\nreturns that post with `200` instead of posting again; reusing the key for a different post\nis `validation_failed` on `Idempotency-Key`.\nCreating posts and groups shares one limit: 20 a minute per person.",
+        "description": "Posts to a group, for members (or only admins and moderators, when posting is limited to\nthem). Never in an archived group (`group_archived`). With an `Idempotency-Key`, repeating\nthe request (same group, and the body the post was first written with, even after edits)\nreturns that post with `200` instead of posting again; reusing the key for a different post\nis `validation_failed` on `Idempotency-Key`.\nCreating posts and groups shares one limit: 20 a minute per person.\nAttachments and polls aren't available yet: asking for either is `validation_failed` on that\nfield. `linkPreview` is accepted and ignored.",
         "operationId": "createPost",
         "parameters": [
           {
@@ -1654,7 +1654,7 @@
           "content": {
             "application/json": {
               "schema": {
-                "$ref": "#/components/schemas/PostBodyRequest"
+                "$ref": "#/components/schemas/CreatePostRequest"
               }
             }
           },
@@ -1722,7 +1722,7 @@
             }
           },
           "422": {
-            "description": "`validation_failed`: the body, or an `Idempotency-Key` that's malformed or was used for a different post.",
+            "description": "`validation_failed`: the body, attachments or a poll (not available yet), or an `Idempotency-Key` that's malformed or was used for a different post.",
             "content": {
               "application/problem+json": {
                 "schema": {
@@ -2603,7 +2603,7 @@
           "posts"
         ],
         "summary": "Edit a post",
-        "description": "Replaces a post's body; the earlier version is kept. For its author, unless the group is\narchived (`group_archived`).",
+        "description": "Replaces a post's body; the earlier version is kept. For its author, unless the group is\narchived (`group_archived`). Send at least one field. Attachments aren't available yet:\nanything but an empty list is `validation_failed` on `attachments`. `linkPreview` is accepted\nand ignored.",
         "operationId": "updatePost",
         "parameters": [
           {
@@ -2621,7 +2621,7 @@
           "content": {
             "application/json": {
               "schema": {
-                "$ref": "#/components/schemas/PostBodyRequest"
+                "$ref": "#/components/schemas/UpdatePostRequest"
               }
             }
           },
@@ -2679,7 +2679,7 @@
             }
           },
           "422": {
-            "description": "`validation_failed`.",
+            "description": "`validation_failed`: the body, attachments (not available yet), a `poll`, or no field at all.",
             "content": {
               "application/problem+json": {
                 "schema": {
@@ -3241,7 +3241,10 @@
           "last_admin",
           "company_group",
           "privacy_widening",
-          "pin_limit"
+          "pin_limit",
+          "poll_closed",
+          "upload_too_large",
+          "storage_full"
         ]
       },
       "ApiProblem": {
@@ -3286,6 +3289,104 @@
             "example": "about:blank"
           }
         }
+      },
+      "Attachment": {
+        "type": "object",
+        "description": "A photo or file on a post, or an upload not attached yet.",
+        "required": [
+          "id",
+          "kind",
+          "name",
+          "contentType",
+          "size",
+          "width",
+          "height",
+          "animated",
+          "placeholder",
+          "altText",
+          "urls"
+        ],
+        "properties": {
+          "altText": {
+            "type": "string",
+            "description": "The image's description; empty when there is none. Always empty for files."
+          },
+          "animated": {
+            "type": "boolean",
+            "description": "Animated GIF: `full` animates, `large` and `thumb` are stills."
+          },
+          "contentType": {
+            "type": "string",
+            "description": "The type the server sniffed; never the one the client sent."
+          },
+          "height": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int32"
+          },
+          "id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "kind": {
+            "$ref": "#/components/schemas/AttachmentKind"
+          },
+          "name": {
+            "type": "string",
+            "description": "The cleaned file name."
+          },
+          "placeholder": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "ThumbHash, base64, for a blurred placeholder while the image loads."
+          },
+          "size": {
+            "type": "integer",
+            "format": "int64",
+            "description": "Bytes of the `full` variant."
+          },
+          "urls": {
+            "$ref": "#/components/schemas/MediaUrls"
+          },
+          "width": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int32"
+          }
+        }
+      },
+      "AttachmentInput": {
+        "type": "object",
+        "description": "One entry of a post's attachments: display order is array order.",
+        "required": [
+          "id"
+        ],
+        "properties": {
+          "altText": {
+            "type": "string",
+            "description": "Images only: 0 to 1,000 characters after trimming, on one line. Files leave it empty."
+          },
+          "id": {
+            "type": "string",
+            "format": "uuid",
+            "description": "An upload of the caller's that isn't attached yet, or one of the post's attachments."
+          }
+        },
+        "additionalProperties": false
+      },
+      "AttachmentKind": {
+        "type": "string",
+        "description": "JPEG, PNG, GIF and WebP uploads become images; everything else is a file, served only as a\ndownload.",
+        "enum": [
+          "image",
+          "file"
+        ]
       },
       "AuthResponse": {
         "type": "object",
@@ -3386,6 +3487,43 @@
             "example": "https://beacon.example.com/invite/q3kX…"
           }
         }
+      },
+      "CreatePostRequest": {
+        "type": "object",
+        "description": "A new post.",
+        "required": [
+          "body"
+        ],
+        "properties": {
+          "attachments": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/AttachmentInput"
+            },
+            "description": "Up to 10 uploads of the caller's, in display order; not with a poll. Not available yet:\nanything but an empty list is `validation_failed`."
+          },
+          "body": {
+            "type": "string",
+            "description": "Beacon Markdown: 1 to 20,000 characters after trimming, at least one of them visible,\nmentioning at most 50 people and using at most 30 hashtags. No control characters but tab\nand newline. Lists and quotes nest at most 19 levels deep, and no line may be indented so\nthat the apps could show it as code where CommonMark continues a paragraph.",
+            "example": "Welcome, @[Ada Lovelace](user:0190f5a4-1c2d-7e3f-8a9b-0c1d2e3f4a5b)! #hello"
+          },
+          "linkPreview": {
+            "type": "boolean",
+            "description": "`false` turns off the preview of the body's first link. Accepted and ignored for now."
+          },
+          "poll": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/PollInput",
+                "description": "A poll whose question is the body. Not available yet: a poll is `validation_failed`."
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        },
+        "additionalProperties": false
       },
       "FeedPage": {
         "type": "object",
@@ -4025,6 +4163,82 @@
           }
         }
       },
+      "LinkPreview": {
+        "type": "object",
+        "description": "A preview of a post's first link, fetched and stored by the server: clients never contact\nthe linked site. Render every field as plain text.",
+        "required": [
+          "url",
+          "title",
+          "description",
+          "siteName",
+          "image"
+        ],
+        "properties": {
+          "description": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "image": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/LinkPreviewImage"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "siteName": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "title": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "url": {
+            "type": "string",
+            "description": "The canonical URL of the link; the whole card links here."
+          }
+        }
+      },
+      "LinkPreviewImage": {
+        "type": "object",
+        "description": "A link preview's image, stored and served by Beacon: its `large` variant.",
+        "required": [
+          "url",
+          "width",
+          "height",
+          "placeholder"
+        ],
+        "properties": {
+          "height": {
+            "type": "integer",
+            "format": "int32"
+          },
+          "placeholder": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "ThumbHash, base64."
+          },
+          "url": {
+            "type": "string",
+            "description": "A path under the server's origin."
+          },
+          "width": {
+            "type": "integer",
+            "format": "int32"
+          }
+        }
+      },
       "LoginRequest": {
         "type": "object",
         "description": "Sign in with an email address and password.",
@@ -4047,6 +4261,32 @@
           }
         },
         "additionalProperties": false
+      },
+      "MediaUrls": {
+        "type": "object",
+        "description": "Paths under the server's origin, such as `/api/v1/media/{id}/large`. Add `?download=1` to\ndownload. `full`: long side up to 4,096 px; `large`: up to 1,600 px; `thumb`: up to 400 px.\nFiles have `full` only.",
+        "required": [
+          "full",
+          "large",
+          "thumb"
+        ],
+        "properties": {
+          "full": {
+            "type": "string"
+          },
+          "large": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "thumb": {
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        }
       },
       "NotReady": {
         "type": "object",
@@ -4081,6 +4321,133 @@
           "member"
         ]
       },
+      "Poll": {
+        "type": "object",
+        "description": "A post's poll; the post's body is the question. Results and voters are visible to everyone\nwho can read the post.",
+        "required": [
+          "options",
+          "multipleChoice",
+          "closesAt",
+          "closedAt",
+          "voterCount",
+          "viewerVotes",
+          "viewer"
+        ],
+        "properties": {
+          "closedAt": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "date-time",
+            "description": "When it closed (by hand, or `closesAt` once passed); `null` while open."
+          },
+          "closesAt": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "date-time",
+            "description": "When the poll closes by itself, or `null` if it stays open until someone closes it."
+          },
+          "multipleChoice": {
+            "type": "boolean"
+          },
+          "options": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/PollOption"
+            }
+          },
+          "viewer": {
+            "$ref": "#/components/schemas/PollViewer"
+          },
+          "viewerVotes": {
+            "type": "array",
+            "items": {
+              "type": "string",
+              "format": "uuid"
+            },
+            "description": "Option IDs the caller voted for."
+          },
+          "voterCount": {
+            "type": "integer",
+            "format": "int64",
+            "description": "People who voted."
+          }
+        }
+      },
+      "PollInput": {
+        "type": "object",
+        "description": "A poll to create with its post. It can't be added, changed or removed later.",
+        "required": [
+          "options"
+        ],
+        "properties": {
+          "closesAt": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "date-time",
+            "description": "`null`, the default, keeps the poll open until someone closes it; otherwise a time 5\nminutes to 90 days ahead."
+          },
+          "multipleChoice": {
+            "type": "boolean",
+            "description": "Defaults to false."
+          },
+          "options": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "2 to 10 options, each 1 to 100 characters after trimming, on one line, and distinct\n(compared after NFC and lowercasing).",
+            "example": [
+              "Yes",
+              "No"
+            ]
+          }
+        },
+        "additionalProperties": false
+      },
+      "PollOption": {
+        "type": "object",
+        "description": "One of a poll's options.",
+        "required": [
+          "id",
+          "text",
+          "voteCount"
+        ],
+        "properties": {
+          "id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "text": {
+            "type": "string"
+          },
+          "voteCount": {
+            "type": "integer",
+            "format": "int64"
+          }
+        }
+      },
+      "PollViewer": {
+        "type": "object",
+        "description": "What the caller may do with a poll.",
+        "required": [
+          "canVote",
+          "canClose"
+        ],
+        "properties": {
+          "canClose": {
+            "type": "boolean"
+          },
+          "canVote": {
+            "type": "boolean"
+          }
+        }
+      },
       "Post": {
         "type": "object",
         "description": "A post.",
@@ -4092,9 +4459,22 @@
           "createdAt",
           "editedAt",
           "pinned",
+          "attachments",
+          "linkPreview",
+          "poll",
+          "reactions",
+          "commentCount",
+          "seenCount",
           "viewer"
         ],
         "properties": {
+          "attachments": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/Attachment"
+            },
+            "description": "Photos and files, in display order."
+          },
           "author": {
             "$ref": "#/components/schemas/UserSummary"
           },
@@ -4102,6 +4482,11 @@
             "type": "string",
             "description": "Beacon Markdown source. Parse it with `parseBeaconMarkdown`; never render it as HTML.",
             "example": "Welcome, @[Ada Lovelace](user:0190f5a4-1c2d-7e3f-8a9b-0c1d2e3f4a5b)! #hello"
+          },
+          "commentCount": {
+            "type": "integer",
+            "format": "int64",
+            "description": "Visible comments, replies included."
           },
           "createdAt": {
             "type": "string",
@@ -4122,28 +4507,43 @@
             "type": "string",
             "format": "uuid"
           },
+          "linkPreview": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/LinkPreview",
+                "description": "A preview of the body's first link, or `null`: there's none, it's turned off or not\nfetched yet, or the post has attachments or a poll."
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
           "pinned": {
             "type": "boolean"
+          },
+          "poll": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/Poll",
+                "description": "The post's poll, whose question is the body, or `null`."
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "reactions": {
+            "$ref": "#/components/schemas/ReactionSummary"
+          },
+          "seenCount": {
+            "type": "integer",
+            "format": "int64",
+            "description": "People other than the author who have seen the post, each counted once."
           },
           "viewer": {
             "$ref": "#/components/schemas/PostViewer"
           }
         }
-      },
-      "PostBodyRequest": {
-        "type": "object",
-        "description": "A post's body, from the request.",
-        "required": [
-          "body"
-        ],
-        "properties": {
-          "body": {
-            "type": "string",
-            "description": "Beacon Markdown: 1 to 20,000 characters after trimming, at least one of them visible,\nmentioning at most 50 people and using at most 30 hashtags. No control characters but tab\nand newline. Lists and quotes nest at most 19 levels deep, and no line may be indented so\nthat the apps could show it as code where CommonMark continues a paragraph.",
-            "example": "Welcome, @[Ada Lovelace](user:0190f5a4-1c2d-7e3f-8a9b-0c1d2e3f4a5b)! #hello"
-          }
-        },
-        "additionalProperties": false
       },
       "PostViewer": {
         "type": "object",
@@ -4151,9 +4551,16 @@
         "required": [
           "canEdit",
           "canDelete",
-          "canPin"
+          "canPin",
+          "canComment",
+          "canReact",
+          "canSeeSeenBy"
         ],
         "properties": {
+          "canComment": {
+            "type": "boolean",
+            "description": "Comment and reply: members of the group who can read the post, not in archived groups."
+          },
           "canDelete": {
             "type": "boolean"
           },
@@ -4162,6 +4569,14 @@
           },
           "canPin": {
             "type": "boolean"
+          },
+          "canReact": {
+            "type": "boolean",
+            "description": "React: members of the group who can read the post, not in archived groups."
+          },
+          "canSeeSeenBy": {
+            "type": "boolean",
+            "description": "See who has seen the post: its author and the group's admins and moderators."
           }
         }
       },
@@ -4217,6 +4632,92 @@
           }
         },
         "additionalProperties": false
+      },
+      "ReactionCounts": {
+        "type": "object",
+        "description": "How many people reacted with each type: all seven, zeros included.",
+        "required": [
+          "like",
+          "love",
+          "celebrate",
+          "thanks",
+          "insightful",
+          "funny",
+          "sad"
+        ],
+        "properties": {
+          "celebrate": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "funny": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "insightful": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "like": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "love": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "sad": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "thanks": {
+            "type": "integer",
+            "format": "int64"
+          }
+        }
+      },
+      "ReactionSummary": {
+        "type": "object",
+        "description": "Reactions on a post or comment.",
+        "required": [
+          "counts",
+          "total",
+          "viewerReaction"
+        ],
+        "properties": {
+          "counts": {
+            "$ref": "#/components/schemas/ReactionCounts"
+          },
+          "total": {
+            "type": "integer",
+            "format": "int64",
+            "description": "Everyone who reacted, whatever the type."
+          },
+          "viewerReaction": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/ReactionType",
+                "description": "The caller's reaction, or `null`."
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        }
+      },
+      "ReactionType": {
+        "type": "string",
+        "description": "Beacon's reaction set, in display order. Each person has at most one reaction on a post or\ncomment.",
+        "enum": [
+          "like",
+          "love",
+          "celebrate",
+          "thanks",
+          "insightful",
+          "funny",
+          "sad"
+        ]
       },
       "Ready": {
         "type": "object",
@@ -4407,6 +4908,29 @@
             "example": "Example Ltd"
           }
         }
+      },
+      "UpdatePostRequest": {
+        "type": "object",
+        "description": "Changes to a post: at least one field. Fields left out stay as they are; a poll can't be\nadded, changed or removed.",
+        "properties": {
+          "attachments": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/AttachmentInput"
+            },
+            "description": "The whole new list, in display order: keep, reorder, add, remove or describe. Not\navailable yet: anything but an empty list is `validation_failed`."
+          },
+          "body": {
+            "type": "string",
+            "description": "The new body, with the same rules as a new post's. The earlier version is kept.",
+            "example": "Welcome, @[Ada Lovelace](user:0190f5a4-1c2d-7e3f-8a9b-0c1d2e3f4a5b)! #hello"
+          },
+          "linkPreview": {
+            "type": "boolean",
+            "description": "`false` turns the link preview off and `true` back on; the setting sticks through edits\nuntil it's sent again. Accepted and ignored for now."
+          }
+        },
+        "additionalProperties": false
       },
       "User": {
         "type": "object",
