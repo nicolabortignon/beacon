@@ -231,8 +231,8 @@ UI copy follows Spectrum's writing guidelines: sentence case, short, and errors 
 
 **Mobile** (`packages/ui-native`, Spectrum 2 foundations and patterns)
 - Slice 1: the kit's `ListGroup` and `ListItem`, as the org chart's own "Reports to" uses. Breadcrumbs don't suit a narrow screen with long names, and Spectrum's mobile pattern for a hierarchy is a list.
-- Slice 2: a new kit `Picker`: a field-styled button showing the label and the chosen value, opening the kit's `Tray` with a radio list (the app's `ChoiceList` moves into the kit as its list), as Spectrum's mobile pickers open a tray. Small and tested in the kit, like `SegmentedControl` and `Tray`.
-- Slice 4: the kit's `Avatar` gains a photo (see above); the rest is existing kit pieces (`Button`, `InlineAlert`, `ProgressCircle`) and native alerts for confirmations.
+- Slice 2: a new kit `Picker` (the ui-native audit's item 2, `docs/ui/ui-native-spectrum-audit.md`): S2's Picker anatomy on the kit's `Tray`: label, value, chevron, options with descriptions, an "All" first option, an error. The app's `ChoiceList` is promoted into the kit as its list rather than written again. Model and tests in `pickerModel.ts`.
+- Slice 4, from the audit: **item 3**, the kit's `Avatar` gains a photo through `expo-image`, the coloured initials while it loads and when it fails, an `isOverBackground` outline for stacks and the disabled opacity; **item 4**, a kit `AvatarGroup` (overlap of a quarter of the size, each avatar outlined in the container colour, an optional label, one accessible name, and at 28 pt and below the initials become one letter in Geist Mono 11/12, as the 14 pt floor doesn't fit); **item 5**, S2's `ProgressCircle` (blue-900 arc on a gray-300 track, S/M/L, determinate), which shows the photo upload's progress. Confirmations are native alerts.
 
 ---
 
