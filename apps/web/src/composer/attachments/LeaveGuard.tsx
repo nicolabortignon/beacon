@@ -51,6 +51,7 @@ const everyPage = () => true;
 
 function Blocker({what, when, settling = false, hasFailed, onLeave}: LeaveGuardProps) {
   const copy = COPY[what];
+  const {history} = useRouter();
   const blocker = useBlocker({
     shouldBlockFn: everyPage,
     disabled: !when,
@@ -86,17 +87,21 @@ function Blocker({what, when, settling = false, hasFailed, onLeave}: LeaveGuardP
     if (signOut.current) takeSignOut();
   }, [when, settling, hasFailed, blocker, takeSignOut]);
 
-  // Gone while asking (saved, or the post deleted): nothing is left to lose, so on they go.
+  // Gone while asking. Saved, or the post deleted: nothing is left to lose, so on they go. Sent
+  // elsewhere meanwhile (to sign in, say): the old request no longer applies.
   const navigation = useRef(blocker);
   useEffect(() => {
     navigation.current = blocker;
   });
   useEffect(
     () => () => {
-      navigation.current.proceed?.();
       signOut.current = null;
+      const pending = navigation.current;
+      if (pending.status !== 'blocked') return;
+      if (history.location.pathname === pending.current.pathname) pending.proceed();
+      else pending.reset();
     },
-    []
+    [history]
   );
 
   return (

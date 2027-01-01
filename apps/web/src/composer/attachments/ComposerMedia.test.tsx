@@ -763,6 +763,22 @@ describe('leaving while files are on their way', () => {
     expect(xhr.latest().aborted).toBe(true);
   });
 
+  it('stays at sign in when the session ends while it asks, the old request dropped', async () => {
+    const {api, user, router, queryClient} = renderHome();
+    await postWaitingFor(user, [localFile('film.mov', 'video/quicktime')]);
+    await goToGroups(user);
+    await screen.findByRole('alertdialog', {name: 'Leave without posting?'});
+
+    api.setUser(null);
+    await act(() => queryClient.refetchQueries({queryKey: sessionQueryKey}));
+
+    expect(await screen.findByRole('heading', {level: 1, name: 'Sign in'})).toBeDefined();
+    // Time enough for the page asked for before to follow, if it were going to.
+    await act(() => new Promise(resolve => setTimeout(resolve, 100)));
+    expect(router.state.location.search).toEqual({redirect: '/'});
+    expect(router.history.length).toBe(1);
+  });
+
   it('asks before leaving a post that’s waiting for its files: stay, or leave without it', async () => {
     const {api, user, router} = renderHome();
     const box = await screen.findByRole('textbox', {name: 'Write a post'});
