@@ -158,8 +158,9 @@ impl VariantName {
 #[derive(Clone, PartialEq, Eq)]
 pub struct Variant {
     pub name: VariantName,
-    /// `image/jpeg` or `image/png`, or `image/gif` for an animation. The variants of one image can
-    /// differ: an animated GIF's `large` and `thumb` are stills of its first frame.
+    /// `image/jpeg` for an opaque image, `image/webp` (lossless) for one with transparency, or
+    /// `image/gif` for an animation. The variants of one image can differ: an animated GIF's
+    /// `large` and `thumb` are stills of its first frame.
     pub content_type: &'static str,
     pub width: u32,
     pub height: u32,

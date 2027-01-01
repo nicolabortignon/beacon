@@ -509,8 +509,22 @@ impl Decoded {
     }
 }
 
-/// Decodes a JPEG or PNG variant.
+/// Decodes a JPEG, WebP or PNG variant.
 pub fn decode(bytes: &[u8]) -> Decoded {
+    if bytes.starts_with(b"RIFF") {
+        let mut decoder = image_webp::WebPDecoder::new(Cursor::new(bytes)).unwrap();
+        let (width, height) = decoder.dimensions();
+        let channels = if decoder.has_alpha() { 4 } else { 3 };
+        let mut pixels = vec![0; decoder.output_buffer_size().unwrap()];
+        decoder.read_image(&mut pixels).unwrap();
+        return Decoded {
+            width,
+            height,
+            channels,
+            pixels,
+            icc: decoder.icc_profile().unwrap(),
+        };
+    }
     if bytes.starts_with(&[0xFF, 0xD8]) {
         let mut decoder =
             zune_jpeg::JpegDecoder::new(zune_jpeg::zune_core::bytestream::ZCursor::new(bytes));
@@ -559,6 +573,18 @@ pub fn png_chunks(bytes: &[u8]) -> Vec<String> {
         let length = u32::from_be_bytes(bytes[at..at + 4].try_into().unwrap()) as usize;
         chunks.push(String::from_utf8_lossy(&bytes[at + 4..at + 8]).into_owned());
         at += 12 + length;
+    }
+    chunks
+}
+
+/// The chunk types of a WebP, in order.
+pub fn webp_chunks(bytes: &[u8]) -> Vec<String> {
+    let mut chunks = Vec::new();
+    let mut at = 12;
+    while at + 8 <= bytes.len() {
+        let length = u32::from_le_bytes(bytes[at + 4..at + 8].try_into().unwrap()) as usize;
+        chunks.push(String::from_utf8_lossy(&bytes[at..at + 4]).into_owned());
+        at += 8 + length + length % 2;
     }
     chunks
 }

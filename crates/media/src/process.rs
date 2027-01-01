@@ -16,7 +16,7 @@ use crate::{
 /// - All metadata goes (EXIF with GPS, XMP, IPTC, comments, text chunks, anything appended after
 ///   the image), except the ICC colour profile.
 /// - Opaque images become JPEGs: `full` at quality 90 without chroma subsampling, so it looks
-///   lossless. Images with transparency become PNGs.
+///   lossless. Images with transparency become lossless WebPs.
 /// - Animated GIFs are rebuilt frame by frame; `large` and `thumb` are stills of the first frame.
 /// - Errors say why the image was refused. [`MediaError::Internal`] is a bug here instead.
 ///
@@ -100,31 +100,20 @@ pub(crate) fn still_variants(
 
     let mut variants: Vec<Variant> = Vec::with_capacity(names.len());
     for (i, &name) in names.iter().enumerate() {
-        // The next variant is scaled from this one before this one is encoded.
-        let next = match names.get(i + 1) {
-            Some(next) => {
-                let (width, height) = fit(current.width, current.height, next.max_side());
-                let smaller = (width, height) != (current.width, current.height);
-                smaller
-                    .then(|| resize(&current, width, height))
-                    .transpose()?
-            }
-            None => None,
-        };
         unpremultiply(&mut current)?;
         let same_as_previous = variants.last().filter(|previous| {
             (previous.width, previous.height) == (current.width, current.height)
         });
         let bytes = match (transparent, same_as_previous) {
-            // PNG is lossless: the same pixels give the same file.
+            // Lossless: the same pixels give the same file.
             (true, Some(previous)) => previous.bytes.clone(),
-            (true, None) => encode::png(&current, icc.as_deref())?,
+            (true, None) => encode::webp(&current, icc.as_deref())?,
             (false, _) => encode::jpeg(&current, name, icc.as_deref())?,
         };
         variants.push(Variant {
             name,
             content_type: if transparent {
-                "image/png"
+                "image/webp"
             } else {
                 "image/jpeg"
             },
@@ -132,8 +121,13 @@ pub(crate) fn still_variants(
             height: current.height,
             bytes,
         });
-        if let Some(next) = next {
-            current = next;
+        // The next variant is scaled from this one, premultiplied in place now that it's encoded.
+        if let Some(next) = names.get(i + 1) {
+            let (width, height) = fit(current.width, current.height, next.max_side());
+            if (width, height) != (current.width, current.height) {
+                premultiply(&mut current)?;
+                current = resize(&current, width, height)?;
+            }
         }
     }
     let placeholder = placeholder::thumbhash(&current)?;

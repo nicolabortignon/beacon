@@ -301,11 +301,12 @@ fn png_text_chunks_are_dropped_and_transparency_is_kept() {
     let original = png(64, 48, 4, &pixels, &extras);
     assert!(png_chunks(&original).iter().any(|chunk| chunk == "tEXt"));
     let image = process(&original, ImageFormat::Png);
-    assert_variants(&image, [(64, 48); 3], "image/png");
+    assert_variants(&image, [(64, 48); 3], "image/webp");
     for variant in &image.variants {
         assert_no_secrets(&variant.bytes, variant.name.as_str());
-        assert_eq!(png_chunks(&variant.bytes), ["IHDR", "iCCP", "IDAT", "IEND"]);
-        // Nothing was scaled, so nothing was lost: PNG is lossless.
+        // The extended header, the ICC profile and the lossless bitstream: no EXIF or XMP.
+        assert_eq!(webp_chunks(&variant.bytes), ["VP8X", "ICCP", "VP8L"]);
+        // Nothing was scaled, so nothing was lost: the WebP is lossless.
         let decoded = decode(&variant.bytes);
         assert_eq!(decoded.channels, 4);
         assert_eq!(decoded.pixels, pixels, "{:?}", variant.name);
@@ -319,7 +320,7 @@ fn transparency_survives_scaling() {
         &png(600, 300, 4, &pixels, &PngExtras::default()),
         ImageFormat::Png,
     );
-    assert_variants(&image, [(600, 300), (600, 300), (400, 200)], "image/png");
+    assert_variants(&image, [(600, 300), (600, 300), (400, 200)], "image/webp");
     let thumb = decode(&image.variant(VariantName::Thumb).bytes);
     // Opaque on the left, fading out on the right.
     assert_eq!(thumb.rgba(10, 100)[3], 255);
@@ -367,8 +368,9 @@ fn opaque_images_are_stored_as_jpeg() {
         &png(48, 32, 2, &gray_transparent, &PngExtras::default()),
         ImageFormat::Png,
     );
-    assert_variants(&image, [(48, 32); 3], "image/png");
-    assert_eq!(decode(&image.variant(VariantName::Full).bytes).channels, 2);
+    assert_variants(&image, [(48, 32); 3], "image/webp");
+    let full = decode(&image.variant(VariantName::Full).bytes);
+    assert_eq!(full.rgba(5, 0), [5, 5, 5, 5]);
 }
 
 #[test]
@@ -400,7 +402,7 @@ fn webp_exif_is_removed_and_orientation_applied() {
         &webp(64, 32, 4, &transparent, None, None),
         ImageFormat::WebP,
     );
-    assert_variants(&image, [(64, 32); 3], "image/png");
+    assert_variants(&image, [(64, 32); 3], "image/webp");
     assert_eq!(
         decode(&image.variant(VariantName::Full).bytes).pixels,
         transparent
@@ -494,7 +496,7 @@ fn single_frame_gifs_are_stills() {
     let mut transparent = GifFrame::stripes(40, 30, 0, 0);
     transparent.transparent = Some(0);
     let image = process(&gif(40, 30, &[transparent], None, false), ImageFormat::Gif);
-    assert_variants(&image, [(40, 30); 3], "image/png");
+    assert_variants(&image, [(40, 30); 3], "image/webp");
     assert_eq!(
         decode(&image.variant(VariantName::Full).bytes).rgba(1, 1)[3],
         0

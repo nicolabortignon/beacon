@@ -46,8 +46,8 @@ const OVERHEAD: u64 = 16 << 20;
 
 /// Peak memory for the common part of the pipeline, given the bytes decoding takes. The decoded
 /// image, the resizer's intermediate buffer and `full` coexist while `full` is made; after that
-/// the decoded image is gone, and `full`, its rotated copy, the encoder's coefficients and its
-/// output stay under four times `full`.
+/// the decoded image is gone, and `full`, its upright copy, `large` and the resizer's buffer for
+/// it stay under two and a half times `full`.
 fn pipeline_estimate(width: u32, height: u32, channels: u64, decoding: u64) -> u64 {
     let (full_width, full_height) = fit(width, height, VariantName::Full.max_side());
     let source = u64::from(width) * u64::from(height) * channels;
@@ -58,7 +58,7 @@ fn pipeline_estimate(width: u32, height: u32, channels: u64, decoding: u64) -> u
         (u64::from(full_width) * u64::from(height)).max(u64::from(width) * u64::from(full_height))
             * channels
     };
-    decoding.max(source + resizing + full).max(4 * full) + OVERHEAD
+    decoding.max(source + resizing + full).max(5 * full / 2) + OVERHEAD
 }
 
 fn be16(bytes: &[u8], at: usize) -> Option<u16> {

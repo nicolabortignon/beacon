@@ -1,8 +1,6 @@
 //! Encoding variants. Encoders write only what they're given: the pixels, and the ICC profile
 //! when there is one. No other metadata can reach the output.
 
-use std::borrow::Cow;
-
 use jpeg_encoder::{ColorType, Encoder, SamplingFactor};
 
 use crate::pixels::Pixels;
@@ -25,7 +23,9 @@ fn jpeg_settings(name: VariantName) -> (u8, SamplingFactor) {
     }
 }
 
-/// An opaque image as a baseline JPEG with optimised Huffman tables.
+/// An opaque image as a baseline JPEG. `large` and `thumb` get optimised Huffman tables, which
+/// save about a tenth of their size; `full` keeps the standard tables, because optimising them
+/// means holding every DCT coefficient of the image, twice the memory of its pixels.
 pub(crate) fn jpeg(
     pixels: &Pixels,
     name: VariantName,
@@ -44,7 +44,7 @@ pub(crate) fn jpeg(
     let mut out = Vec::with_capacity(pixels.data.len() / 8);
     let mut encoder = Encoder::new(&mut out, quality);
     encoder.set_sampling_factor(sampling);
-    encoder.set_optimized_huffman_tables(true);
+    encoder.set_optimized_huffman_tables(name != VariantName::Full);
     if let Some(icc) = icc {
         encoder.add_icc_profile(icc).map_err(internal)?;
     }
@@ -54,23 +54,23 @@ pub(crate) fn jpeg(
     Ok(out)
 }
 
-/// An image with transparency as a PNG.
-pub(crate) fn png(pixels: &Pixels, icc: Option<&[u8]>) -> Result<Vec<u8>, MediaError> {
-    let mut info = png::Info::with_size(pixels.width, pixels.height);
-    info.color_type = match pixels.channels {
-        1 => png::ColorType::Grayscale,
-        2 => png::ColorType::GrayscaleAlpha,
-        3 => png::ColorType::Rgb,
-        _ => png::ColorType::Rgba,
+/// An image with transparency as a lossless WebP. For a 12-megapixel RGBA image it's as small as
+/// a PNG at zlib's default level (within a tenth) and about thirty times faster to encode, and
+/// three times faster than zlib's level 2, which makes bigger files.
+pub(crate) fn webp(pixels: &Pixels, icc: Option<&[u8]>) -> Result<Vec<u8>, MediaError> {
+    let color = match pixels.channels {
+        1 => image_webp::ColorType::L8,
+        2 => image_webp::ColorType::La8,
+        3 => image_webp::ColorType::Rgb8,
+        _ => image_webp::ColorType::Rgba8,
     };
-    info.bit_depth = png::BitDepth::Eight;
-    info.icc_profile = icc.map(Cow::Borrowed);
     let mut out = Vec::with_capacity(pixels.data.len() / 2);
-    let mut encoder = png::Encoder::with_info(&mut out, info).map_err(internal)?;
-    encoder.set_compression(png::Compression::Balanced);
-    encoder.set_filter(png::Filter::Adaptive);
-    let mut writer = encoder.write_header().map_err(internal)?;
-    writer.write_image_data(&pixels.data).map_err(internal)?;
-    writer.finish().map_err(internal)?;
+    let mut encoder = image_webp::WebPEncoder::new(&mut out);
+    if let Some(icc) = icc {
+        encoder.set_icc_profile(icc.to_vec());
+    }
+    encoder
+        .encode(&pixels.data, pixels.width, pixels.height, color)
+        .map_err(internal)?;
     Ok(out)
 }
