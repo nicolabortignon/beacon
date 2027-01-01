@@ -44,7 +44,7 @@ Why count reads as well as bytes: a byte costs little, a read costs a system cal
 - **The meter.** The TCP stream is wrapped, below TLS, in a reader that counts every byte and every read against the preview's meter. A read is never offered more than the bytes left, so the preview never takes more than its budget off a socket; once bytes or reads run out, the next read fails, and the fetcher names the reason from the meter rather than from hyper's error text.
 - **HTTP/1.1.** `hyper::client::conn::http1` with `max_headers(100)` and `max_header_size(64 KiB)`, HTTP/0.9 responses refused, obsolete line folding refused. Requests are `GET` in origin form, with exactly three headers: `Host`, `User-Agent` and `Accept`. No `Accept-Encoding`, cookies, referrer or language, as before.
 - **Interim responses.** `hyper::ext::on_informational` counts them per request. Past 8, the connection's reader refuses further reads, and a final response that was already buffered is refused too.
-- **Encodings.** Nothing is decompressed, as before (reqwest was built without gzip, brotli, zstd and deflate, and `asks_for_no_compressed_bodies` checks no `Accept-Encoding` goes out). A response that is compressed anyway (`Content-Encoding` other than `identity`, or a `Transfer-Encoding` other than `chunked`) is refused as `UnsupportedEncoding` before its body is read, so a compression bomb is never inflated; with no decompression, the decompressed size is the size read, and the byte budget already covers it.
+- **Encodings.** Nothing is decompressed, as before (reqwest was built without gzip, brotli, zstd and deflate, and `asks_for_no_compressed_bodies` checks no `Accept-Encoding` goes out). A response that is compressed anyway (`Content-Encoding` or `Transfer-Encoding` naming gzip, x-gzip, deflate, br, zstd, compress, x-compress, dcb or dcz) is refused as `UnsupportedEncoding` before its body is read, so a compression bomb is never inflated; other codings, such as the `none` some servers send, are read as they come, as before. With no decompression, the decompressed size is the size read, and the byte budget already covers it.
 - **Errors.** New `PreviewError` variants: `TooMuchData`, `HeadersTooLarge`, `TooManyInterimResponses` and `UnsupportedEncoding`. `Request` now holds a boxed error instead of `reqwest::Error`. The server logs them and caches the failure for an hour, as for every error but `Busy`.
 
 ## Unchanged
@@ -75,3 +75,22 @@ New tests against a local server (`tests/support`), each measuring the CPU time 
 Every F4 test keeps passing, except one whose expectation the interim limit changes: `endless_interim_responses_time_out_early` now fails as `TooManyInterimResponses` instead of waiting for `Timeout`; slow interim responses still time out.
 
 CPU per hostile preview is measured in debug and release builds and reported in the track's summary. Baseline with reqwest, on the owner's Mac: a page drip 0.12–0.14 s (debug) and 0.07 s (release); an image drip 0.11 s and 0.07 s; endless `103`s 4.5 s and 1.0 s for a 1 s wait (3 s in production).
+
+## Measured
+
+Medians of 12 previews on the owner's Mac, CPU time of the fetcher's thread, with four other agents building at the same time (so runs vary by about ±30%):
+
+| Hostile server | reqwest, release | Adhara, release | Adhara, debug |
+|---|---|---|---|
+| Page sent a byte at a time | 72 ms | 47–62 ms | 100–175 ms |
+| Image sent a byte at a time | 60 ms | 48–62 ms | 95–178 ms |
+| Head sent a byte at a time | (3 s wait) | 36 ms | 80–126 ms |
+| Endless `103`s, production's 3 s wait | 3.0 s | 0.3 ms | 1.3 ms |
+| Endless headers | (hyper's ~400 KB) | 0.3 ms | 1.1 ms |
+| 1,000,000 one-byte chunks in bulk | | 1.5–1.8 ms | 18–23 ms |
+| 16 MiB gzip bomb | | 0.2–0.3 ms | 0.4–0.5 ms |
+| Slowloris on headers, a byte every 50 ms | | 0.4 ms over 1 s | 1.4 ms over 1 s |
+| An ordinary small page, for scale | 0.24 ms | 0.2 ms | 0.5 ms |
+
+A drip costs about what it did: its floor is the reads a legitimate preview needs (about 5,800 for 8 MiB in whole segments), at about 5 µs each, a system call and a wakeup. The win is everywhere else: nothing that arrives can cost more than 8,192 reads, 16,384 pieces of bodies and 8 MiB, whatever part of the response it's in.
+
