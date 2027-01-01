@@ -54,15 +54,3 @@ export function AnnouncementStatus({endedAt}: Pick<Announcement, 'endedAt'>) {
     </StatusLight>
   );
 }
-
-/**
- * The words for acknowledging, or for dismissing when it doesn't ask to be acknowledged:
- * "Acknowledged" and "acknowledged", or "Dismissed" and "dismissed".
- */
-export function acknowledgementWords({
-  requiresAcknowledgement
-}: Pick<Announcement, 'requiresAcknowledgement'>): {done: string; verb: string} {
-  return requiresAcknowledgement
-    ? {done: 'Acknowledged', verb: 'acknowledged'}
-    : {done: 'Dismissed', verb: 'dismissed'};
-}

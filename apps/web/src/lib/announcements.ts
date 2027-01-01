@@ -1,5 +1,4 @@
 import {
-  ANNOUNCEMENT_LIMITS,
   type AcknowledgementStatus,
   type Announcement,
   type AnnouncementPage,
@@ -151,26 +150,6 @@ export function bannerOf(announcement: Announcement): BannerAnnouncement {
     requiresAcknowledgement: announcement.requiresAcknowledgement,
     canAcknowledge: announcement.viewer.canAcknowledge
   };
-}
-
-// The server's rules for one-line names (crates/server/src/validate.rs, `required_line`).
-
-/** Zero-width space, direction marks, embeddings, overrides and isolates, byte order mark. */
-const INVISIBLE_FORMATTING = /[\u200b\u200e\u200f\u202a-\u202e\u2066-\u2069\ufeff]/u;
-/** The zero-width non-joiner and joiner, which draw nothing by themselves. */
-const JOINERS_AND_SPACES = /^[\u200c\u200d\s]*$/u;
-const CONTROL = /\p{Cc}/u;
-
-/** What's wrong with an announcement's title, or null: one line of 1 to 120 characters. */
-export function titleError(value: string): string | null {
-  if (INVISIBLE_FORMATTING.test(value)) return 'Remove invisible formatting characters.';
-  const title = value.trim();
-  if (CONTROL.test(title)) return 'Remove line breaks and other control characters.';
-  if (JOINERS_AND_SPACES.test(title)) return 'Enter a title.';
-  if ([...title].length > ANNOUNCEMENT_LIMITS.titleMaxLength) {
-    return `Use ${ANNOUNCEMENT_LIMITS.titleMaxLength} characters or fewer.`;
-  }
-  return null;
 }
 
 /** Removes announcement `id` from the cached pending list, returning it if it was there. */
