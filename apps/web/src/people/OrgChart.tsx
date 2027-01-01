@@ -75,7 +75,13 @@ function position(box: Box | undefined): CSSProperties {
   };
 }
 
-const section = style({display: 'flex', flexDirection: 'column', gap: 16, paddingTop: 16});
+const section = style({
+  display: 'flex',
+  flexDirection: 'column',
+  gap: 16,
+  paddingTop: 16,
+  minWidth: 0
+});
 
 const toolbar = style({display: 'flex', justifyContent: 'end'});
 

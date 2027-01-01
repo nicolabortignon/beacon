@@ -57,6 +57,8 @@ export function PeoplePage() {
       <PageHeading styles={heading}>People</PageHeading>
       <Tabs
         aria-label="People"
+        // The chart scrolls sideways inside its own area; nothing here may grow to fit it.
+        styles={style({minWidth: 0})}
         selectedKey={tab}
         onSelectionChange={key =>
           void navigate({
@@ -74,7 +76,7 @@ export function PeoplePage() {
         <TabPanel id="directory">
           <Directory q={q} />
         </TabPanel>
-        <TabPanel id="org-chart">
+        <TabPanel id="org-chart" styles={style({minWidth: 0})}>
           <OrgChart focus={focus} />
         </TabPanel>
       </Tabs>
