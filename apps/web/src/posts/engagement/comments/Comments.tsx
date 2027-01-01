@@ -10,9 +10,10 @@ import {
   Text
 } from '@react-spectrum/s2';
 import {style} from '@react-spectrum/s2/style' with {type: 'macro'};
-import {useInfiniteQuery} from '@tanstack/react-query';
+import {useInfiniteQuery, useQuery} from '@tanstack/react-query';
 import {type RefObject, useEffect, useRef, useState} from 'react';
 import {errorMessage} from '../../../lib/errors';
+import {groupQuery} from '../../../lib/groups';
 import {groupHref} from '../../../lib/links';
 import {useCurrentUser} from '../../../lib/session';
 import {useNow} from '../useNow';
@@ -163,13 +164,30 @@ export function Comments({post, focusSignal = 0}: CommentsProps) {
           handleRef={composer}
         />
       ) : (
-        <p className={note}>
-          {'Only members of '}
-          <Link href={groupHref(post.group.id)}>{post.group.name}</Link>
-          {' can comment.'}
-        </p>
+        <CommentsClosed post={post} />
       )}
     </section>
+  );
+}
+
+/**
+ * Why the reader can't comment, in place of the composer. The server says no for two reasons:
+ * they aren't a member, or the group is archived; the group says which. Nothing shows until it
+ * has loaded.
+ */
+function CommentsClosed({post}: {post: Post}) {
+  const group = useQuery(groupQuery(post.group.id));
+  if (group.isPending) return null;
+  if (group.isError) return <p className={note}>You can’t comment on this post.</p>;
+  if (group.data.archivedAt !== null) {
+    return <p className={note}>This group is archived, so nobody can comment.</p>;
+  }
+  return (
+    <p className={note}>
+      {'Only members of '}
+      <Link href={groupHref(post.group.id)}>{post.group.name}</Link>
+      {' can comment.'}
+    </p>
   );
 }
 

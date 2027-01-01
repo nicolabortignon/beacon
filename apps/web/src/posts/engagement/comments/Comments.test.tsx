@@ -16,7 +16,7 @@ import {
   commentsPageFixture,
   reactionsFixture
 } from '../../../test/engagementFixtures';
-import {admin, member, owner, postFixture, summaryOf} from '../../../test/fixtures';
+import {admin, design, member, owner, postFixture, summaryOf} from '../../../test/fixtures';
 import {json, type MockRequest, type MockRoutes, noContent, problem} from '../../../test/mockApi';
 import {renderComponent} from '../../../test/renderComponent';
 import {Comments} from './Comments';
@@ -363,16 +363,51 @@ describe('Comments', () => {
     expect(api.calls(CREATE)).toHaveLength(0);
   });
 
-  it('tells people who can’t comment who can, with a link to the group', async () => {
-    renderComments({}, {...post, viewer: {...post.viewer, canComment: false}});
+  describe('for people who can’t comment', () => {
+    const GROUP = 'GET /api/v1/groups/:id';
+    const readOnly: Post = {...post, viewer: {...post.viewer, canComment: false}};
 
-    await commentList();
-    const note = screen.getByText(/can comment\.$/);
-    expect(note.textContent).toBe('Only members of Design can comment.');
-    expect(within(note).getByRole('link', {name: 'Design'}).getAttribute('href')).toBe(
-      `/groups/${post.group.id}`
-    );
-    expect(screen.queryByRole('textbox')).toBeNull();
+    it('says who can, with a link to the group', async () => {
+      renderComments({[GROUP]: () => json(design)}, readOnly);
+
+      const note = await screen.findByText(/can comment\.$/);
+      expect(note.textContent).toBe('Only members of Design can comment.');
+      expect(within(note).getByRole('link', {name: 'Design'}).getAttribute('href')).toBe(
+        `/groups/${post.group.id}`
+      );
+      expect(screen.queryByRole('textbox')).toBeNull();
+    });
+
+    it('says nobody can once the group is archived', async () => {
+      renderComments(
+        {[GROUP]: () => json({...design, archivedAt: '2026-12-31T09:00:00Z'})},
+        readOnly
+      );
+
+      expect(
+        await screen.findByText('This group is archived, so nobody can comment.')
+      ).toBeDefined();
+      expect(screen.queryByText(/^Only members/)).toBeNull();
+    });
+
+    it('says nothing until it knows which, and only that they can’t if it can’t tell', async () => {
+      let answer: (response: Response) => void = () => {};
+      renderComments(
+        {
+          [GROUP]: () =>
+            new Promise<Response>(resolve => {
+              answer = resolve;
+            })
+        },
+        readOnly
+      );
+      await commentList();
+      expect(screen.queryByText(/can comment|can’t comment/)).toBeNull();
+
+      answer(problem(404, 'not_found'));
+
+      expect(await screen.findByText('You can’t comment on this post.')).toBeDefined();
+    });
   });
 
   it('offers only what the server allows on each comment', async () => {
