@@ -127,7 +127,8 @@ export type NotificationKind =
   | 'comment_mention'
   | 'post_comment'
   | 'comment_reply'
-  | 'poll_closed';
+  | 'poll_closed'
+  | 'followed_post_comment';
 
 /**
  * `notification.created`: you have a new notification. It carries nothing of its content:

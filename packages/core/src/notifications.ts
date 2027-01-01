@@ -1,8 +1,9 @@
 /**
- * Beacon notifications (Alnilam): mentions in posts and comments, comments on your posts,
- * replies to your comments and closed polls, with unread counts and marking read.
+ * Beacon notifications (Alnilam): mentions in posts and comments, comments on your posts and on
+ * posts you follow, replies to your comments and closed polls, with unread counts and marking read.
  *
- * Mirrors the contract in docs/plans/2027-01-01-alnilam-notifications.md.
+ * Mirrors the contract in docs/plans/2027-01-01-alnilam-notifications.md, with following and
+ * muting from docs/plans/2027-01-01-alpheratz-save-follow.md.
  * notifications.contract.ts checks that these are exactly the types generated from the server's
  * OpenAPI contract (@beacon/api). All timestamps are RFC 3339 strings; all IDs are UUIDv7
  * strings, in time order.
@@ -17,7 +18,9 @@ export type NotificationKind =
   | 'comment_mention'
   | 'post_comment'
   | 'comment_reply'
-  | 'poll_closed';
+  | 'poll_closed'
+  // Alpheratz: a comment on a post the recipient follows (at most one unread per post).
+  | 'followed_post_comment';
 
 /** Every kind. `NOTIFICATION_ACTIONS` words each one. */
 export const NOTIFICATION_KINDS: readonly NotificationKind[] = [
@@ -26,6 +29,7 @@ export const NOTIFICATION_KINDS: readonly NotificationKind[] = [
   'post_comment',
   'comment_reply',
   'poll_closed',
+  'followed_post_comment',
 ];
 
 /**
@@ -39,6 +43,7 @@ export const NOTIFICATION_ACTIONS: Readonly<Record<NotificationKind, string>> = 
   post_comment: 'commented on your post in',
   comment_reply: 'replied to your comment in',
   poll_closed: 'closed a poll you voted in, in',
+  followed_post_comment: 'commented on a post you follow in',
 };
 
 /**

@@ -190,7 +190,9 @@ export type ApiErrorCode =
   // Altair: company announcements
   | 'announcement_exists'
   | 'announcement_limit'
-  | 'announcement_ended';
+  | 'announcement_ended'
+  // Alpheratz: saved posts
+  | 'saved_limit';
 
 /** RFC 9457 problem details with Beacon's `code` extension. */
 export interface ApiProblem {

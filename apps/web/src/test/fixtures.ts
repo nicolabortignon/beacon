@@ -284,6 +284,9 @@ export function postViewerFixture(flags: Partial<PostViewer> = {}): PostViewer {
     canComment: false,
     canReact: false,
     canSeeSeenBy: false,
+    saved: false,
+    following: false,
+    muted: false,
     ...flags
   };
 }

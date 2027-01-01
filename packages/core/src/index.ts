@@ -19,5 +19,6 @@ export * from './media';
 export * from './orgChart';
 export * from './sampleData';
 export * from './notifications';
+export * from './postSettings';
 export * from './announcements';
 export * from './search';
