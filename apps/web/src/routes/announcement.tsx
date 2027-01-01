@@ -113,7 +113,12 @@ export function AnnouncementPage() {
 
   const data = announcement.data;
   return (
-    <PageLayout title={data.title} actions={<Actions announcement={data} />} isNarrow>
+    <PageLayout
+      title={data.title}
+      // A long word in a title breaks rather than widening the page.
+      heading={<span className={style({overflowWrap: 'anywhere'})}>{data.title}</span>}
+      actions={<Actions announcement={data} />}
+      isNarrow>
       <Summary announcement={data} />
       {data.report ? (
         <Report announcement={data} report={data.report} />
