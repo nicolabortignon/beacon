@@ -163,6 +163,15 @@ describe('usePendingAnnouncementsUpdates', () => {
     hook.unmount();
     expect(store.snapshot().pending).toBeNull();
   });
+
+  it('calls off looking for the company group when Home goes, so the next person doesn’t inherit it', async () => {
+    const { pending, store, hook, to } = setup();
+    await pending()[0]!.answer(200, pendingFixture([], true));
+    const lookup = to('/groups')[0]!;
+    hook.unmount();
+    expect(lookup.signal.aborted).toBe(true);
+    expect(store.snapshot().companyGroupId).toBeNull();
+  });
 });
 
 describe('acknowledging', () => {

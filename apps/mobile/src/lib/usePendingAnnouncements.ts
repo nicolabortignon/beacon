@@ -30,18 +30,20 @@ export function useAnnouncementsSnapshot(store: AnnouncementsStore = announcemen
  */
 export function usePendingAnnouncementsUpdates(api: ApiClient, store: AnnouncementsStore = announcementsStore): void {
   const inFlight = useRef<AbortController | null>(null);
-  const findingCompany = useRef(false);
+  const findingCompany = useRef<AbortController | null>(null);
 
   /**
    * Readers who may publish are offered "Make an announcement…" on their own posts in the company
    * group; if no announcement has named that group yet, it's looked up once (it comes first in their
-   * groups). Failures are quiet: it's tried again after the next check.
+   * groups). Failures are quiet: it's tried again after the next check. Called off when Home goes,
+   * so a late answer can't reach the next person's store.
    */
   const findCompanyGroup = useCallback(async () => {
-    if (findingCompany.current) return;
-    findingCompany.current = true;
-    const result = await listMyGroups(api);
-    findingCompany.current = false;
+    if (findingCompany.current !== null) return;
+    const controller = new AbortController();
+    findingCompany.current = controller;
+    const result = await listMyGroups(api, controller.signal);
+    if (findingCompany.current === controller) findingCompany.current = null;
     const company = result.ok ? result.data.items.find((group) => group.isCompany) : undefined;
     if (company !== undefined) store.learnCompanyGroup(company.id);
   }, [api, store]);
@@ -66,6 +68,8 @@ export function usePendingAnnouncementsUpdates(api: ApiClient, store: Announceme
     return () => {
       stopListening();
       inFlight.current?.abort();
+      findingCompany.current?.abort();
+      findingCompany.current = null;
     };
   }, [fetchPending, store]);
 
