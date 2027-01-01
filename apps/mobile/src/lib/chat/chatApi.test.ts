@@ -1,0 +1,139 @@
+import { describe, expect, it, vi } from 'vitest';
+import { ada, directConversation, groupConversation, member, message, withLastMessage } from '../../test/chatFixtures';
+import { createApiClient, type ApiFetch } from '../api';
+import {
+  CONVERSATIONS_PAGE_SIZE,
+  MESSAGES_PAGE_SIZE,
+  createConversation,
+  getConversation,
+  leaveConversation,
+  listConversationMembers,
+  listConversations,
+  listMessages,
+  markConversationRead,
+  parseConversation,
+  sendMessage,
+  startDirectConversation,
+} from './chatApi';
+
+const ORIGIN = 'https://beacon.example.com';
+
+function clientAnswering(status: number, body?: unknown) {
+  const fetch = vi.fn<ApiFetch>(async () => ({
+    status,
+    headers: { get: () => null },
+    text: async () => (body === undefined ? '' : JSON.stringify(body)),
+  }));
+  return { fetch, api: createApiClient({ baseUrl: ORIGIN, token: 'tok', fetch }) };
+}
+
+function sent(fetch: ReturnType<typeof clientAnswering>['fetch']) {
+  const [url, init] = fetch.mock.calls[0]!;
+  return { url, method: init.method, headers: init.headers, body: init.body === undefined ? undefined : JSON.parse(init.body) };
+}
+
+describe('listConversations', () => {
+  it('asks for the latest conversations, 20 at a time, and the next page by cursor', async () => {
+    const conversation = withLastMessage(directConversation(), message(1), 1);
+    const { fetch, api } = clientAnswering(200, { items: [conversation], nextCursor: 'c2' });
+    expect(await listConversations(api, {})).toEqual({ ok: true, data: { items: [conversation], nextCursor: 'c2' } });
+    expect(CONVERSATIONS_PAGE_SIZE).toBe(20);
+    expect(sent(fetch).url).toBe(`${ORIGIN}/api/v1/conversations?limit=20`);
+
+    const next = clientAnswering(200, { items: [], nextCursor: null });
+    await listConversations(next.api, { cursor: 'c2' });
+    expect(sent(next.fetch).url).toBe(`${ORIGIN}/api/v1/conversations?cursor=c2&limit=20`);
+  });
+
+  it('drops a malformed conversation rather than hiding the rest', async () => {
+    const { api } = clientAnswering(200, { items: [{ id: 'broken' }, groupConversation()], nextCursor: null });
+    expect(await listConversations(api, {})).toEqual({ ok: true, data: { items: [groupConversation()], nextCursor: null } });
+  });
+
+  it('refuses a page that isn’t one', async () => {
+    const { api } = clientAnswering(200, { items: 'nope' });
+    expect(await listConversations(api, {})).toEqual({ ok: false, error: { kind: 'invalid-response', status: 200 } });
+  });
+});
+
+describe('conversations', () => {
+  it('gets one by its id', async () => {
+    const { fetch, api } = clientAnswering(200, groupConversation());
+    expect(await getConversation(api, 'k-2')).toEqual({ ok: true, data: groupConversation() });
+    expect(sent(fetch)).toMatchObject({ url: `${ORIGIN}/api/v1/conversations/k-2`, method: 'GET' });
+  });
+
+  it('starts or opens a one-to-one, whichever the server answers', async () => {
+    for (const status of [200, 201]) {
+      const { fetch, api } = clientAnswering(status, directConversation());
+      expect(await startDirectConversation(api, 'u-ada')).toEqual({ ok: true, data: directConversation() });
+      expect(sent(fetch)).toMatchObject({ url: `${ORIGIN}/api/v1/conversations/direct`, method: 'POST', body: { userId: 'u-ada' } });
+    }
+  });
+
+  it('creates a group, leaving a blank name out', async () => {
+    const named = clientAnswering(201, groupConversation());
+    await createConversation(named.api, ['u-ada', 'u-bo'], '  Design team ');
+    expect(sent(named.fetch)).toMatchObject({ url: `${ORIGIN}/api/v1/conversations`, method: 'POST', body: { memberIds: ['u-ada', 'u-bo'], name: 'Design team' } });
+
+    const unnamed = clientAnswering(201, groupConversation({ name: null }));
+    await createConversation(unnamed.api, ['u-ada', 'u-bo'], '   ');
+    expect(sent(unnamed.fetch).body).toEqual({ memberIds: ['u-ada', 'u-bo'], name: null });
+  });
+
+  it('lists the people in one, and leaves one', async () => {
+    const list = clientAnswering(200, { items: [member(ada, { role: 'admin' }), { user: null }] });
+    expect(await listConversationMembers(list.api, 'k-2')).toEqual({ ok: true, data: { items: [member(ada, { role: 'admin' })] } });
+    expect(sent(list.fetch).url).toBe(`${ORIGIN}/api/v1/conversations/k-2/members`);
+
+    const leave = clientAnswering(204);
+    expect(await leaveConversation(leave.api, 'k-2', 'u-me')).toEqual({ ok: true, data: undefined });
+    expect(sent(leave.fetch)).toMatchObject({ url: `${ORIGIN}/api/v1/conversations/k-2/members/u-me`, method: 'DELETE' });
+  });
+});
+
+describe('messages', () => {
+  it('asks for the newest page, then older ones', async () => {
+    const page = { items: [message(1), message(2)], olderCursor: 'm1' };
+    const newest = clientAnswering(200, page);
+    expect(await listMessages(newest.api, 'k-1', {})).toEqual({ ok: true, data: page });
+    expect(MESSAGES_PAGE_SIZE).toBe(20);
+    expect(sent(newest.fetch).url).toBe(`${ORIGIN}/api/v1/conversations/k-1/messages?limit=20`);
+
+    const older = clientAnswering(200, { items: [], olderCursor: null });
+    await listMessages(older.api, 'k-1', { before: 'm1' });
+    expect(sent(older.fetch).url).toBe(`${ORIGIN}/api/v1/conversations/k-1/messages?before=m1&limit=20`);
+  });
+
+  it('drops a malformed message', async () => {
+    const { api } = clientAnswering(200, { items: [message(1), { id: 'm', body: 3 }], olderCursor: null });
+    expect(await listMessages(api, 'k-1', {})).toEqual({ ok: true, data: { items: [message(1)], olderCursor: null } });
+  });
+
+  it('sends with an Idempotency-Key', async () => {
+    const { fetch, api } = clientAnswering(201, message(3));
+    expect(await sendMessage(api, 'k-1', 'Hello', 'key-1')).toEqual({ ok: true, data: message(3) });
+    const request = sent(fetch);
+    expect(request).toMatchObject({ url: `${ORIGIN}/api/v1/conversations/k-1/messages`, method: 'POST', body: { body: 'Hello' } });
+    expect(request.headers['Idempotency-Key']).toBe('key-1');
+  });
+
+  it('marks read up to a message, answering with the counts', async () => {
+    const { fetch, api } = clientAnswering(200, { notifications: 2, chat: 1 });
+    expect(await markConversationRead(api, 'k-1', 'm9')).toEqual({ ok: true, data: { notifications: 2, chat: 1 } });
+    expect(sent(fetch)).toMatchObject({ url: `${ORIGIN}/api/v1/conversations/k-1/read`, method: 'POST', body: { upTo: 'm9' } });
+  });
+});
+
+describe('parseConversation', () => {
+  it('reads a whole conversation, its preview included', () => {
+    const conversation = withLastMessage(groupConversation(), message(4), 2);
+    expect(parseConversation(JSON.parse(JSON.stringify(conversation)))).toEqual(conversation);
+  });
+
+  it('refuses an unknown kind, a missing viewer or a bad count', () => {
+    expect(parseConversation({ ...groupConversation(), kind: 'channel' })).toBeUndefined();
+    expect(parseConversation({ ...groupConversation(), viewer: null })).toBeUndefined();
+    expect(parseConversation({ ...groupConversation(), unreadCount: -1 })).toBeUndefined();
+  });
+});
