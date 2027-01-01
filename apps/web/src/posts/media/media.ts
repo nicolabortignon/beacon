@@ -48,28 +48,42 @@ export interface GridCell {
   variant: Extract<MediaVariant, 'large' | 'thumb'>;
   /** On the last cell, how many images there are beyond it (0 when none). */
   more: number;
+  /** The cell's size, as shares of the grid's width (gaps aside); none for an image on its own. */
+  box: {width: number; height: number} | null;
 }
 
 /** Which images show, where and at what size, for `count` images. */
 export function gridLayout(count: number): {kind: GridKind; cells: GridCell[]} {
-  const cell = (index: number, variant: GridCell['variant'], more = 0): GridCell => ({
-    index,
-    variant,
-    more
-  });
+  const cell = (
+    index: number,
+    variant: GridCell['variant'],
+    box: GridCell['box'],
+    more = 0
+  ): GridCell => ({index, variant, more, box});
+  const half = {width: 1 / 2, height: 1 / 2};
+  const third = {width: 1 / 3, height: 1 / 3};
   switch (count) {
     case 0:
       return {kind: 'none', cells: []};
     case 1:
-      return {kind: 'single', cells: [cell(0, 'large')]};
+      return {kind: 'single', cells: [cell(0, 'large', null)]};
     case 2:
-      return {kind: 'pair', cells: [cell(0, 'large'), cell(1, 'large')]};
+      return {kind: 'pair', cells: [cell(0, 'large', half), cell(1, 'large', half)]};
     case 3:
-      return {kind: 'triple', cells: [cell(0, 'large'), cell(1, 'thumb'), cell(2, 'thumb')]};
+      return {
+        kind: 'triple',
+        cells: [
+          cell(0, 'large', {width: 2 / 3, height: 2 / 3}),
+          cell(1, 'thumb', third),
+          cell(2, 'thumb', third)
+        ]
+      };
     default:
       return {
         kind: 'quad',
-        cells: [0, 1, 2, 3].map(index => cell(index, 'thumb', index === 3 ? count - 4 : 0))
+        cells: [0, 1, 2, 3].map(index =>
+          cell(index, 'thumb', {width: 1 / 2, height: 1 / 3}, index === 3 ? count - 4 : 0)
+        )
       };
   }
 }
@@ -92,6 +106,43 @@ export function variantHeight(
   variant: MediaVariant
 ): number {
   return Math.round(size.height * variantScale(size, variant));
+}
+
+/** The widest a post's media shows: the feed's 720 pixels, less the card's padding and border. */
+export const MEDIA_MAX_WIDTH = 686;
+
+/** From this window width, the feed is at its widest, beside the navigation. */
+const MEDIA_WIDEST_FROM = 1008;
+
+/**
+ * The variants of an image the browser may choose from (`srcset`): the thumbnail and the large
+ * one, by their true widths. Nothing when there's no choice: no size known, or one variant (or
+ * two of the same size, for an image no bigger than its thumbnail).
+ */
+export function imageSrcSet(
+  image: Pick<Attachment, 'urls' | 'width' | 'height'>
+): string | undefined {
+  if (!image.width || !image.height) return undefined;
+  const size = {width: image.width, height: image.height};
+  const candidates: string[] = [];
+  let widest = 0;
+  for (const variant of ['thumb', 'large'] as const) {
+    const url = image.urls[variant];
+    const width = variantWidth(size, variant);
+    // A space or comma would end the address early in a `srcset`.
+    if (!url || /[\s,]/.test(url) || !isLocalSource(url) || width <= widest) continue;
+    candidates.push(`${url} ${width}w`);
+    widest = width;
+  }
+  return candidates.length > 1 ? candidates.join(', ') : undefined;
+}
+
+/**
+ * How wide an image shows (`sizes`), for the browser to choose a variant: `width` pixels once the
+ * feed is at its widest, and before that `share` of the window's width (a little more than it is).
+ */
+export function imageSizes(width: number, share: number): string {
+  return `(min-width: ${MEDIA_WIDEST_FROM}px) ${Math.ceil(width)}px, ${Math.ceil(share * 100)}vw`;
 }
 
 /** The URL of `variant` of an image, falling back to a larger one the server has. */

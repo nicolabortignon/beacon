@@ -116,6 +116,41 @@ describe('ImageGrid', () => {
     expect(within(cells()[1]!).queryByText('GIF')).toBeNull();
   });
 
+  it('lets the browser choose the thumbnail or the large image, for the width each shows at', () => {
+    const photo = imageFixture(1, {width: 4000, height: 3000});
+    const panorama = imageFixture(2, {width: 4000, height: 1000});
+    const images = () => within(grid()).getAllByRole('presentation');
+
+    const {unmount} = renderComponent(<ImageGrid images={[photo]} onOpen={() => {}} />);
+    // At most 480 pixels tall, so 640 wide; on a narrow window, the window's width.
+    expect(images()[0]!.getAttribute('srcset')).toBe(
+      `${photo.urls.thumb} 400w, ${photo.urls.large} 1600w`
+    );
+    expect(images()[0]!.getAttribute('sizes')).toBe('(min-width: 1008px) 640px, 100vw');
+    unmount();
+
+    renderComponent(<ImageGrid images={[photo, panorama]} onOpen={() => {}} />);
+    // Each fills half the column, as tall as it's wide, cropped at the sides: the photo shows
+    // at 4:3 of its cell's height, the panorama at four times.
+    expect(images().map(img => img.getAttribute('sizes'))).toEqual([
+      '(min-width: 1008px) 458px, 67vw',
+      '(min-width: 1008px) 1372px, 200vw'
+    ]);
+    expect(images()[1]!.getAttribute('srcset')).toBe(
+      `${panorama.urls.thumb} 400w, ${panorama.urls.large} 1600w`
+    );
+  });
+
+  it('has nothing to choose between for an image no bigger than its thumbnail', () => {
+    renderComponent(
+      <ImageGrid images={[imageFixture(1, {width: 300, height: 200})]} onOpen={() => {}} />
+    );
+
+    const [img] = within(grid()).getAllByRole('presentation');
+    expect(img!.hasAttribute('srcset')).toBe(false);
+    expect(img!.hasAttribute('sizes')).toBe(false);
+  });
+
   it('sets each image’s size and keeps its blurred placeholder until it loads', () => {
     const image = imageFixture(1, {width: 4000, height: 3000, placeholder: thumbHash()});
     renderComponent(<ImageGrid images={[image, imageFixture(2)]} onOpen={() => {}} />);

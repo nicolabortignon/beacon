@@ -4,6 +4,7 @@ import {
   fileIconName,
   formatFileSize,
   gridLayout,
+  imageSrcSet,
   isLocalSource,
   placeholderUrl,
   variantWidth
@@ -103,6 +104,21 @@ describe('variantWidth', () => {
     expect(variantWidth({width: 4000, height: 3000}, 'thumb')).toBe(400);
     expect(variantWidth({width: 300, height: 200}, 'large')).toBe(300);
     expect(variantWidth({width: 5000, height: 2500}, 'full')).toBe(4096);
+  });
+});
+
+describe('imageSrcSet', () => {
+  const urls = {full: '/m/1/full', large: '/m/1/large', thumb: '/m/1/thumb'};
+
+  it('offers the thumbnail and the large image by their true widths', () => {
+    expect(imageSrcSet({width: 1000, height: 2000, urls})).toBe('/m/1/thumb 200w, /m/1/large 800w');
+  });
+
+  it('offers nothing from another site, or an address a srcset would misread', () => {
+    const elsewhere = {...urls, large: 'https://elsewhere.example/x'};
+    expect(imageSrcSet({width: 4000, height: 3000, urls: elsewhere})).toBeUndefined();
+    const misread = {...urls, large: '/m/1/a,b'};
+    expect(imageSrcSet({width: 4000, height: 3000, urls: misread})).toBeUndefined();
   });
 });
 

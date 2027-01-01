@@ -2,7 +2,16 @@ import type {Attachment} from '@beacon/core';
 import {style} from '@react-spectrum/s2/style' with {type: 'macro'};
 import type {CSSProperties} from 'react';
 import {Button} from 'react-aria-components';
-import {type GridCell, gridLayout, imageSrc, variantHeight, variantWidth} from './media';
+import {
+  type GridCell,
+  gridLayout,
+  imageSizes,
+  imageSrc,
+  imageSrcSet,
+  MEDIA_MAX_WIDTH,
+  variantHeight,
+  variantWidth
+} from './media';
 import {MediaImage} from './MediaImage';
 
 /** The tallest a post's only image is shown, in pixels. */
@@ -171,12 +180,26 @@ export function ImageGrid({images, onOpen, onReach}: ImageGridProps) {
   );
 }
 
+/**
+ * How wide `cell`'s image shows, for the browser to choose its variant: on its own, at its shape
+ * up to 480 pixels tall; in the grid, filling its cell, so wider than the cell when it's wider
+ * than the cell's shape (the sides are cropped).
+ */
+function sizesOf(cell: GridCell, size: {width: number; height: number}): string {
+  const ratio = size.width / size.height;
+  if (!cell.box) return imageSizes(Math.min(MEDIA_MAX_WIDTH, SINGLE_MAX_HEIGHT * ratio), 1);
+  const share = Math.max(cell.box.width, cell.box.height * ratio);
+  return imageSizes(share * MEDIA_MAX_WIDTH, share);
+}
+
 function CellContent({image, cell}: {image: Attachment; cell: GridCell}) {
   const size = image.width && image.height ? {width: image.width, height: image.height} : null;
   return (
     <>
       <MediaImage
         src={imageSrc(image, cell.variant)}
+        srcSet={imageSrcSet(image)}
+        sizes={size ? sizesOf(cell, size) : undefined}
         alt=""
         width={size ? variantWidth(size, cell.variant) : undefined}
         height={size ? variantHeight(size, cell.variant) : undefined}

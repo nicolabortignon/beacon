@@ -22,6 +22,9 @@ const picture = style<{fit: 'cover' | 'contain'}>({
 
 export interface MediaImageProps {
   src: string;
+  /** Other sizes of the image, for the browser to choose from by `sizes` (see media.ts). */
+  srcSet?: string;
+  sizes?: string;
   /** '' when something around the image names it (a button, or a link's text). */
   alt: string;
   /** The size of the image as it will load, so the page keeps its place for it. */
@@ -40,6 +43,8 @@ export interface MediaImageProps {
  */
 export function MediaImage({
   src,
+  srcSet,
+  sizes,
   alt,
   width,
   height,
@@ -55,6 +60,8 @@ export function MediaImage({
       className={frame({fit})}
       style={showPlaceholder ? {backgroundImage: `url("${blurred}")`} : undefined}>
       <img
+        srcSet={srcSet}
+        sizes={srcSet ? sizes : undefined}
         src={isLocalSource(src) ? src : undefined}
         alt={alt}
         width={width}
