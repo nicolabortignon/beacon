@@ -101,7 +101,6 @@ export function ReactionPicker({value, onChange, autoFocus = false}: ReactionPic
 export interface ChooseReactionButtonProps {
   value: ReactionType | null;
   onChange: (type: ReactionType | null) => void;
-  size?: 'S' | 'M';
 }
 
 /**
@@ -110,7 +109,7 @@ export interface ChooseReactionButtonProps {
  * without taking focus; it stays while the pointer is on the button or the picker, and Escape
  * closes it wherever focus is.
  */
-export function ChooseReactionButton({value, onChange, size = 'M'}: ChooseReactionButtonProps) {
+export function ChooseReactionButton({value, onChange}: ChooseReactionButtonProps) {
   const anchorRef = useRef<HTMLSpanElement>(null);
   const [openedBy, setOpenedBy] = useState<'press' | 'hover' | null>(null);
   const openTimer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
@@ -169,7 +168,6 @@ export function ChooseReactionButton({value, onChange, size = 'M'}: ChooseReacti
         onPointerLeave={pointerLeave}>
         <ActionButton
           isQuiet
-          size={size}
           aria-label="Choose reaction"
           aria-haspopup="dialog"
           aria-expanded={openedBy !== null}

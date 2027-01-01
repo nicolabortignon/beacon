@@ -1,4 +1,4 @@
-import {Provider, TextField} from '@react-spectrum/s2';
+import {ActionButton, Provider, TextField, Tooltip, TooltipTrigger} from '@react-spectrum/s2';
 import {render} from '@testing-library/react';
 import {describe, expect, it} from 'vitest';
 
@@ -17,5 +17,21 @@ describe('slot attributes that global.css targets', () => {
       'Use your work email address'
     );
     expect(container.querySelector('[slot="errorMessage"]')?.textContent).toBe('Enter your name');
+  });
+});
+
+// global.css sets S2 tooltips (12px text) in Geist Mono by targeting their ARIA role.
+describe('the role that global.css targets on tooltips', () => {
+  it('is rendered on S2 tooltips', () => {
+    render(
+      <Provider>
+        <TooltipTrigger isOpen>
+          <ActionButton>Like</ActionButton>
+          <Tooltip>Like this post</Tooltip>
+        </TooltipTrigger>
+      </Provider>
+    );
+
+    expect(document.querySelector('[role="tooltip"]')?.textContent).toBe('Like this post');
   });
 });
