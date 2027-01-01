@@ -8,13 +8,27 @@ import {
 import {engagementApi} from '../../../lib/engagementApi';
 import {patchCachedPost, postFilters} from '../postCache';
 
-/** Open comments are checked again this often, and when the window regains focus (realtime is 0.0.5). */
+/**
+ * Open comments are checked again this often while the realtime stream isn't live, and when the
+ * window regains focus. While it is, its events have them loaded again and this is a fallback (see
+ * live/).
+ */
 export const COMMENTS_POLL_MS = 60_000;
 
 export const commentKeys = {
   list: (postId: string) => ['comments', postId] as const,
   replies: (commentId: string) => ['comment-replies', commentId] as const
 };
+
+/** Keys of the mutations that change comments, for telling whether one is on its way. */
+export const commentMutationKeys = {
+  delete: (commentId: string) => ['delete-comment', commentId] as const
+};
+
+/** Whether the reader is deleting this comment here, and it isn't all done yet. */
+export function isDeletingComment(queryClient: QueryClient, commentId: string): boolean {
+  return queryClient.isMutating({mutationKey: commentMutationKeys.delete(commentId)}) > 0;
+}
 
 /** Top-level comments: the newest page first, each page oldest first. */
 export type CommentsData = InfiniteData<CommentsPage, string | null>;
@@ -115,6 +129,27 @@ function updateList(
   }
 }
 
+/** A post's comment or reply as cached, wherever it's listed, or undefined. */
+export function findCachedComment(
+  queryClient: QueryClient,
+  postId: string,
+  commentId: string
+): Comment | undefined {
+  const lists: ({pages: {items: Comment[]}[]} | undefined)[] = [
+    queryClient.getQueryData<CommentsData>(commentKeys.list(postId)),
+    ...queryClient
+      .getQueriesData<RepliesData>({queryKey: ['comment-replies']})
+      .map(([, data]) => data)
+  ];
+  for (const data of lists) {
+    for (const page of data?.pages ?? []) {
+      const found = page.items.find(item => item.id === commentId && item.postId === postId);
+      if (found) return found;
+    }
+  }
+  return undefined;
+}
+
 /** Applies `change` to a comment where it's cached. */
 export function patchComment(
   queryClient: QueryClient,
@@ -192,12 +227,19 @@ export function commentAdded(queryClient: QueryClient, comment: Comment): void {
   }
 }
 
-/** Uncounts a deleted comment: a top-level one takes its replies with it. */
-export function commentRemoved(queryClient: QueryClient, comment: Comment): void {
+/**
+ * Uncounts a deleted comment: a top-level one takes its replies with it. `commentCount`, when the
+ * server has said what the post's count is now, is used as it is.
+ */
+export function commentRemoved(
+  queryClient: QueryClient,
+  comment: Comment,
+  {commentCount}: {commentCount?: number} = {}
+): void {
   const gone = comment.parentId === null ? 1 + comment.replyCount : 1;
   patchCachedPost(queryClient, comment.postId, post => ({
     ...post,
-    commentCount: Math.max(0, post.commentCount - gone)
+    commentCount: commentCount ?? Math.max(0, post.commentCount - gone)
   }));
   if (comment.parentId === null) {
     changeTotal(queryClient, comment.postId, -1);

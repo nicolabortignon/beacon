@@ -1,10 +1,11 @@
 import type {Announcement} from '@beacon/core';
 import {focusManager, onlineManager, type QueryClient} from '@tanstack/react-query';
 import {act, screen, waitFor, within} from '@testing-library/react';
-import {afterEach, describe, expect, it} from 'vitest';
+import {afterEach, beforeEach, describe, expect, it, vi} from 'vitest';
 import {lastAnnouncement} from '../test/announcements';
 import {announcementFixture, pendingFixture} from '../test/announcementFixtures';
-import {member, postFixture, postId} from '../test/fixtures';
+import {latestSocket} from '../test/fakeWebSocket';
+import {everyone, member, postFixture, postId} from '../test/fixtures';
 import {announcementKeys} from '../lib/announcements';
 import {json, type MockApi, type MockRoutes, noContent, problem} from '../test/mockApi';
 import {renderApp} from '../test/renderApp';
@@ -353,5 +354,60 @@ describe('announcements on the home feed', () => {
 
     const region = await strip();
     expect(within(region).queryByRole('button')).toBeNull();
+  });
+});
+
+describe('announcements on the home feed, live', () => {
+  // Tabs wait a random part of a few seconds before checking, so that everyone's don't ask at
+  // once (live/routing.ts). Here they check at once.
+  beforeEach(() => {
+    vi.spyOn(Math, 'random').mockReturnValue(0);
+  });
+
+  it('pins an announcement as soon as it’s published', async () => {
+    let published = [announcementFixture(2)];
+    const {api} = renderHome([], {
+      routes: {[PENDING]: () => json(pendingFixture(published))}
+    });
+    await screen.findByRole('feed', {name: 'Home feed'});
+    await waitFor(() => expect(api.calls(PENDING)).toHaveLength(1));
+    latestSocket().ready();
+
+    published = [announcementFixture(3), announcementFixture(2)];
+    latestSocket().send('announcement.published', {
+      announcementId: announcementFixture(3).id,
+      postId: postId(3),
+      groupId: everyone.id
+    });
+
+    const region = await strip();
+    await waitFor(() =>
+      expect(bannerTitles(region)).toEqual(['Announcement number 3', 'Announcement number 2'])
+    );
+    expect(api.calls(PENDING)).toHaveLength(2);
+  });
+
+  it('keeps a banner being acknowledged, with progress, when the stream says it’s done', async () => {
+    const answer = held();
+    const {api, user} = renderHome([announcementFixture(3), announcementFixture(2)], {
+      hold: () => answer.until
+    });
+    const region = await strip();
+    latestSocket().ready();
+    const [first] = within(region).getAllByRole('article');
+    await user.click(within(first!).getByRole('button', {name: 'Acknowledge'}));
+    const checks = api.calls(PENDING).length;
+
+    // This tab's own acknowledgement, heard back from the server before its answer.
+    latestSocket().send('announcement.acknowledged', {announcementId: announcementFixture(3).id});
+    await act(() => new Promise(resolve => setTimeout(resolve, 20)));
+
+    expect(api.calls(PENDING)).toHaveLength(checks);
+    expect(acknowledgeButton(first!).hasAttribute('data-pending')).toBe(true);
+    expect(bannerTitles(region)).toEqual(['Announcement number 3', 'Announcement number 2']);
+
+    answer.release();
+
+    await waitFor(() => expect(bannerTitles(region)).toEqual(['Announcement number 2']));
   });
 });
