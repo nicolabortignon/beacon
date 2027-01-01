@@ -1,6 +1,7 @@
 import {IDEMPOTENCY_KEY_HEADER, type LinkPreview, type Poll, type Post} from '@beacon/core';
 import {act, fireEvent, screen, waitFor, within} from '@testing-library/react';
 import {beforeEach, describe, expect, it, vi} from 'vitest';
+import {lastAnnouncement} from '../../test/announcements';
 import {
   design,
   groupRefOf,
@@ -79,9 +80,8 @@ function filePicker(): HTMLInputElement {
   return input;
 }
 
-const liveRegion = () => document.querySelector('[data-live-region="attachments"]')?.textContent;
-/** Waits for the live region to say `message`: a new region stays quiet for its first moment. */
-const announced = (message: string) => waitFor(() => expect(liveRegion()).toBe(message));
+/** Waits for the announcer to say `message`: a new region stays quiet for its first moment. */
+const announced = (message: string) => waitFor(() => expect(lastAnnouncement()).toBe(message));
 const tray = () => screen.getByRole('list', {name: 'Attachments'});
 const postButton = () => screen.getByRole('button', {name: 'Post'});
 
