@@ -1,8 +1,9 @@
 //! Comments on posts, in Beacon Markdown, with one level of replies: writing them (safe to retry
 //! with an `Idempotency-Key`), reading them in pages, editing (keeping each earlier version) and
-//! deleting. Mentions are extracted on every write and kept in step with the body, for
-//! notifications in 0.0.5. Hashtags render as links but aren't stored: comments stay out of
-//! hashtag feeds and counts.
+//! deleting. Mentions are extracted on every write and kept in step with the body. Writing a
+//! comment tells the people it replies to or mentions and the post's author, and an edit tells
+//! anyone newly mentioned (see [`crate::notifications`]). Hashtags render as links but aren't
+//! stored: comments stay out of hashtag feeds and counts.
 //!
 //! Comments follow their post: whoever can read the post reads its comments, and who may write
 //! them is decided in [`crate::policy`].
@@ -27,6 +28,7 @@ use crate::auth::session::AuthSession;
 use crate::content::Extracted;
 use crate::engagement::{self, CommentLock, PostTarget, ReactionSummary};
 use crate::http::{ApiError, ApiJson, ApiQuery, Problem};
+use crate::notifications::{self, NewComment};
 use crate::page::{self, Cursor};
 use crate::policy;
 use crate::posts;
@@ -555,6 +557,19 @@ pub(crate) async fn create(
         };
     };
     save_mentions(&mut tx, comment_id, &extracted.mentions).await?;
+    notifications::comment_written(
+        &mut tx,
+        &NewComment {
+            id: comment_id,
+            post: post.id,
+            post_author: post.author_id,
+            author: auth.user.id,
+            thread,
+            answered: request.parent_id,
+            mentions: &extracted.mentions,
+        },
+    )
+    .await?;
     let comment = load(&mut tx, comment_id, &post, &auth.user).await?;
     tx.commit().await?;
     Ok((StatusCode::CREATED, Json(comment)).into_response())
@@ -662,6 +677,14 @@ pub(crate) async fn update(
             .execute(&mut *tx)
             .await?;
         save_mentions(&mut tx, current.id, &extracted.mentions).await?;
+        notifications::comment_mentioned(
+            &mut tx,
+            current.id,
+            current.post.id,
+            auth.user.id,
+            &extracted.mentions,
+        )
+        .await?;
     }
     let comment = load(&mut tx, current.id, &current.post, &auth.user).await?;
     tx.commit().await?;

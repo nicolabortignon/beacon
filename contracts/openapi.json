@@ -3187,6 +3187,221 @@
         ]
       }
     },
+    "/api/v1/me/notifications": {
+      "get": {
+        "tags": [
+          "notifications"
+        ],
+        "summary": "Notifications",
+        "description": "The caller's notifications, newest first, paginated with `cursor` and `limit`: mentions in\nposts and comments, comments on their posts, replies to their comments, and polls they voted\nin closing. Only those they can still read show: one about a deleted post or comment, or in a\ngroup they can no longer read, is left out (and not counted as unread).",
+        "operationId": "listNotifications",
+        "parameters": [
+          {
+            "name": "cursor",
+            "in": "query",
+            "description": "The `nextCursor` of the previous page.",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "limit",
+            "in": "query",
+            "description": "Page size, 1 to 50 (default 20).",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "format": "int32",
+              "maximum": 50,
+              "minimum": 1
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "A page of notifications.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/NotificationsPage"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "`unauthorized`.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiProblem"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "`validation_failed`: a bad `limit` or `cursor`.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiProblem"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "session": []
+          },
+          {
+            "bearer": []
+          }
+        ]
+      }
+    },
+    "/api/v1/me/notifications/read": {
+      "post": {
+        "tags": [
+          "notifications"
+        ],
+        "summary": "Mark notifications read",
+        "description": "Marks the caller's unread notifications read: all of them, or with `upTo` only those up to\nand including that one, so notifications that arrived after the list was loaded stay unread.\nAnswers with the caller's unread counts. Marking read, one or all, shares one limit: 120 a\nminute per person.",
+        "operationId": "markNotificationsRead",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/MarkNotificationsReadRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "Marked read: the caller's unread counts now.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/UnreadCounts"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "`unauthorized`.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiProblem"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "`validation_failed`: `upTo` isn't an ID.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiProblem"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "`rate_limited`.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiProblem"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "session": []
+          },
+          {
+            "bearer": []
+          }
+        ]
+      }
+    },
+    "/api/v1/me/notifications/{id}/read": {
+      "post": {
+        "tags": [
+          "notifications"
+        ],
+        "summary": "Mark a notification read",
+        "description": "Marks one of the caller's notifications read, keeping the time it was first read, and answers\nwith the caller's unread counts. Someone else's notification, or one that doesn't exist, is\n`not_found`. Marking read, one or all, shares one limit: 120 a minute per person.",
+        "operationId": "markNotificationRead",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "description": "The notification's ID.",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Marked read: the caller's unread counts now.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/UnreadCounts"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "`unauthorized`.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiProblem"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "`not_found`: no such notification of the caller's.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiProblem"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "`rate_limited`.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiProblem"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "session": []
+          },
+          {
+            "bearer": []
+          }
+        ]
+      }
+    },
     "/api/v1/me/sessions": {
       "get": {
         "tags": [
@@ -3303,6 +3518,46 @@
           },
           "404": {
             "description": "`not_found`: no such active session of the caller's.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiProblem"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "session": []
+          },
+          {
+            "bearer": []
+          }
+        ]
+      }
+    },
+    "/api/v1/me/unread-counts": {
+      "get": {
+        "tags": [
+          "notifications"
+        ],
+        "summary": "Unread counts",
+        "description": "How many notifications (and, once chat arrives, chats) the caller hasn't read, for the badges\nin the navigation. Notifications that don't show (see `GET /me/notifications`) aren't\ncounted. `chat` is 0 for now.",
+        "operationId": "getUnreadCounts",
+        "responses": {
+          "200": {
+            "description": "The caller's unread counts.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/UnreadCounts"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "`unauthorized`.",
             "content": {
               "application/problem+json": {
                 "schema": {
@@ -6753,6 +7008,18 @@
         },
         "additionalProperties": false
       },
+      "MarkNotificationsReadRequest": {
+        "type": "object",
+        "description": "Mark the caller's notifications read.",
+        "properties": {
+          "upTo": {
+            "type": "string",
+            "format": "uuid",
+            "description": "Only notifications up to and including this one (IDs are in time order): pass the newest\nnotification shown, so any that arrived since stay unread. Left out: all of them."
+          }
+        },
+        "additionalProperties": false
+      },
       "MediaUrls": {
         "type": "object",
         "description": "Paths under the server's origin, such as `/api/v1/media/{id}/large`. Add `?download=1` to\ndownload. `full`: long side up to 4,096 px; `large`: up to 1,600 px; `thumb`: up to 400 px.\nFiles have `full` only.",
@@ -6800,6 +7067,114 @@
             "enum": [
               "unavailable"
             ]
+          }
+        }
+      },
+      "Notification": {
+        "type": "object",
+        "description": "Something someone did that the caller is told about.",
+        "required": [
+          "id",
+          "kind",
+          "actor",
+          "group",
+          "postId",
+          "commentId",
+          "commentParentId",
+          "excerpt",
+          "createdAt",
+          "readAt"
+        ],
+        "properties": {
+          "actor": {
+            "$ref": "#/components/schemas/UserSummary",
+            "description": "Who did it: the author of the post or comment, or whoever closed the poll (its author\nwhen it closed by itself)."
+          },
+          "commentId": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "uuid",
+            "description": "The comment it's about (`comment_mention`, `post_comment`, `comment_reply`); `null` for\nthe others."
+          },
+          "commentParentId": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "uuid",
+            "description": "For a reply, the top-level comment whose thread it's in, so clients can open it; `null`\notherwise."
+          },
+          "createdAt": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "excerpt": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Plain text from the comment (comment kinds) or the post (a poll's is its question), as it\nis now: at most 140 characters, never Markdown or HTML. `null` when there's no text.",
+            "example": "Thanks @Ada Lovelace for the notes!"
+          },
+          "group": {
+            "$ref": "#/components/schemas/GroupRef",
+            "description": "The group of the post it's about."
+          },
+          "id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "kind": {
+            "$ref": "#/components/schemas/NotificationKind"
+          },
+          "postId": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "readAt": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "date-time",
+            "description": "When the caller first marked it read; `null` while it's unread."
+          }
+        }
+      },
+      "NotificationKind": {
+        "type": "string",
+        "description": "What a notification is about.",
+        "enum": [
+          "post_mention",
+          "comment_mention",
+          "post_comment",
+          "comment_reply",
+          "poll_closed"
+        ]
+      },
+      "NotificationsPage": {
+        "type": "object",
+        "description": "A page of the caller's notifications.",
+        "required": [
+          "items",
+          "nextCursor"
+        ],
+        "properties": {
+          "items": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/Notification"
+            },
+            "description": "Newest first."
+          },
+          "nextCursor": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Pass as `cursor` for the next page; `null` on the last page."
           }
         }
       },
@@ -7732,6 +8107,26 @@
           }
         }
       },
+      "UnreadCounts": {
+        "type": "object",
+        "description": "How many notifications and chats the caller hasn't read yet, for badges.",
+        "required": [
+          "notifications",
+          "chat"
+        ],
+        "properties": {
+          "chat": {
+            "type": "integer",
+            "format": "int64",
+            "description": "Unread chats: 0 until chat arrives."
+          },
+          "notifications": {
+            "type": "integer",
+            "format": "int64",
+            "description": "Unread notifications the caller can see."
+          }
+        }
+      },
       "UpdateCommentRequest": {
         "type": "object",
         "description": "Change a comment's body.",
@@ -8101,6 +8496,10 @@
     {
       "name": "media",
       "description": "Uploads, the images and files attached to posts, and link previews."
+    },
+    {
+      "name": "notifications",
+      "description": "The caller's notifications, and their unread counts."
     },
     {
       "name": "admin",

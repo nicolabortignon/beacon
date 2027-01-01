@@ -27,6 +27,7 @@ use crate::http::{ApiError, ApiJson, Problem};
 use crate::link_previews;
 use crate::media::attach::{self, Wanted};
 use crate::media::{Attachment, AttachmentInput, LinkPreview};
+use crate::notifications;
 use crate::policy::{self, Actor, GroupFacts};
 use crate::polls;
 use crate::users::{User, UserSummary};
@@ -603,15 +604,16 @@ pub(crate) fn idempotency_key(headers: &HeaderMap) -> Result<Option<String>, Api
         })
 }
 
-/// Replaces the mentions and hashtags of `post`, an undeleted post in `group`, with
-/// `extracted`'s, and keeps the group's hashtag counts in step. Mentions of IDs that aren't
-/// people are dropped, and so are mentions of people deleted meanwhile (removing sample data
-/// deletes sample people): the people mentioned are locked, in ID order, and only those still
-/// there are kept.
+/// Replaces the mentions and hashtags of `post`, an undeleted post in `group` written by
+/// `author`, with `extracted`'s, keeps the group's hashtag counts in step, and tells the people
+/// mentioned who haven't been told yet. Mentions of IDs that aren't people are dropped, and so
+/// are mentions of people deleted meanwhile (removing sample data deletes sample people): the
+/// people mentioned are locked, in ID order, and only those still there are kept.
 async fn save_extracted(
     conn: &mut PgConnection,
     post: Uuid,
     group: Uuid,
+    author: Uuid,
     extracted: &Extracted,
 ) -> Result<(), sqlx::Error> {
     sqlx::query("delete from post_mentions where post_id = $1")
@@ -641,7 +643,8 @@ async fn save_extracted(
     .bind(&extracted.hashtags)
     .fetch_all(&mut *conn)
     .await?;
-    count_hashtags(conn, group, &added, &removed).await
+    count_hashtags(&mut *conn, group, &added, &removed).await?;
+    notifications::post_mentioned(conn, post, author, &extracted.mentions).await
 }
 
 /// Counts one more post in `group` for each `added` tag and one fewer for each `removed` one
@@ -901,7 +904,7 @@ pub(crate) async fn create(
     };
     attach::replace(&mut tx, post_id, &wanted).await?;
     polls::create(&mut tx, post_id, poll.as_ref()).await?;
-    save_extracted(&mut tx, post_id, group.id, &extracted).await?;
+    save_extracted(&mut tx, post_id, group.id, auth.user.id, &extracted).await?;
     let fetching = match &preview_url {
         Some(url) => {
             link_previews::request_fetch(&mut tx, &state, url, auth.user.id, post_id).await?
@@ -1055,7 +1058,14 @@ pub(crate) async fn update(
             .bind(body)
             .execute(&mut *tx)
             .await?;
-        save_extracted(&mut tx, current.id, current.group_id, extracted).await?;
+        save_extracted(
+            &mut tx,
+            current.id,
+            current.group_id,
+            auth.user.id,
+            extracted,
+        )
+        .await?;
         edited = true;
     }
     if let Some(wanted) = &wanted {

@@ -1,6 +1,6 @@
 //! In-memory rate limits for the public endpoints that check secrets (sign-in, setup and invite
 //! acceptance), for creating posts, comments and groups, for editing posts, for reactions and
-//! votes, for view reports, and for uploads and link previews. An attempt counts against every
+//! votes, for view reports, for uploads and link previews, and for marking notifications read. An attempt counts against every
 //! (limit, key) it carries, each over its own sliding window. Limits are per server process,
 //! which is fine for one replica.
 //!
@@ -47,6 +47,8 @@ pub enum Limit {
     Upload,
     /// Link previews one person asks for: 30 a minute.
     LinkPreview,
+    /// Requests marking one person's notifications read, one or all: 120 a minute.
+    MarkRead,
 }
 
 impl Limit {
@@ -57,7 +59,7 @@ impl Limit {
             Self::LoginFailedHere => usize::MAX,
             Self::Setup => 5,
             Self::Create => 20,
-            Self::React => 120,
+            Self::React | Self::MarkRead => 120,
             Self::ViewReport => 60,
             Self::Edit | Self::Upload | Self::LinkPreview => 30,
         }

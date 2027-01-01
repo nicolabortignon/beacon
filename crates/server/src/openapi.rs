@@ -35,6 +35,7 @@ use crate::http::{API_PREFIX, documented_api_routes};
         (name = "views", description = "Who has seen posts."),
         (name = "polls", description = "Voting in polls, closing them, and who voted."),
         (name = "media", description = "Uploads, the images and files attached to posts, and link previews."),
+        (name = "notifications", description = "The caller's notifications, and their unread counts."),
         (name = "admin", description = "Running the organisation: sample data, for owners."),
     ),
     modifiers(&SecuritySchemes),

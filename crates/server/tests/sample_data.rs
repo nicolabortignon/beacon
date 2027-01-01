@@ -1537,6 +1537,14 @@ const KNOWN_KEYS: &[(&str, &str)] = &[
         "sample people never upload",
     ),
     (
+        "notifications (actor_id) -> users, on delete cascade",
+        "deleted with the people",
+    ),
+    (
+        "notifications (recipient_id) -> users, on delete cascade",
+        "deleted with the people",
+    ),
+    (
         "password_credentials (user_id) -> users, on delete cascade",
         "sample people have none",
     ),
@@ -1597,6 +1605,10 @@ const KNOWN_KEYS: &[(&str, &str)] = &[
     ("posts (group_id) -> groups, on delete no action", "deleted"),
     // Into the posts that go.
     (
+        "notifications (post_id) -> posts, on delete cascade",
+        "deleted with the posts",
+    ),
+    (
         "comments (post_id) -> posts, on delete no action",
         "deleted",
     ),
@@ -1641,6 +1653,10 @@ const KNOWN_KEYS: &[(&str, &str)] = &[
     (
         "comments (parent_id, post_id) -> comments, on delete no action",
         "replies go with their parents",
+    ),
+    (
+        "notifications (comment_id, post_id) -> comments, on delete cascade",
+        "deleted with the comments",
     ),
     // Into the polls that go.
     (

@@ -7,6 +7,7 @@
 //! - link-preview rows that expired over 30 days ago, and preview images no preview uses any
 //!   more (older than an hour, so an image being stored isn't taken before its preview);
 //! - failed jobs older than 7 days;
+//! - notifications older than 90 days, read or not;
 //! - spooled upload files older than an hour, left by uploads cut off by a crash (uploads give up
 //!   after 30 minutes).
 //!
@@ -18,6 +19,7 @@ use std::time::Duration;
 use sqlx::PgPool;
 
 use crate::media::Media;
+use crate::notifications;
 
 /// How often the clean-up runs.
 pub const INTERVAL: Duration = Duration::from_secs(60 * 60);
@@ -35,6 +37,7 @@ pub struct Report {
     pub unused_preview_images: u64,
     pub failed_jobs: u64,
     pub stale_spools: u64,
+    pub old_notifications: u64,
 }
 
 /// Cleans up, unless another replica is already doing it: then returns `None`.
@@ -111,6 +114,7 @@ async fn clean_up(db: &PgPool, media: &Media) -> anyhow::Result<Report> {
         .execute(db)
         .await?
         .rows_affected();
+    let old_notifications = notifications::delete_old(db).await?;
 
     for key in unattached.iter().chain(&detached).chain(&unused_images) {
         if let Err(error) = media.store().delete_prefix(key).await {
@@ -126,5 +130,6 @@ async fn clean_up(db: &PgPool, media: &Media) -> anyhow::Result<Report> {
         unused_preview_images: unused_images.len() as u64,
         failed_jobs,
         stale_spools: stale_spools as u64,
+        old_notifications,
     })
 }
