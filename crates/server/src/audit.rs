@@ -27,6 +27,10 @@ pub enum Action {
     GroupUnarchived,
     /// An admin or moderator added someone (joining by oneself isn't logged).
     GroupMemberAdded,
+    /// An organisation owner or admin joined a closed group without asking, the one way of
+    /// joining by oneself that is logged (with their organisation role, and the pending request
+    /// it closed, if any).
+    GroupJoinedAsOrgAdmin,
     /// An admin or moderator removed someone (leaving isn't logged).
     GroupMemberRemoved,
     GroupRoleChanged,
@@ -60,6 +64,7 @@ impl Action {
             Self::GroupArchived => "group.archived",
             Self::GroupUnarchived => "group.unarchived",
             Self::GroupMemberAdded => "group.member_added",
+            Self::GroupJoinedAsOrgAdmin => "group.joined_as_org_admin",
             Self::GroupMemberRemoved => "group.member_removed",
             Self::GroupRoleChanged => "group.role_changed",
             Self::GroupRequestApproved => "group.request_approved",

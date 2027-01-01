@@ -7,6 +7,13 @@ Each release opens with a one-line summary: a sentence under its heading, before
 
 ## [Unreleased]
 
+## [0.0.7] - 2027-01-01
+
+Organisation owners and admins join closed groups straight away, without asking.
+
+### Changed
+- Organisation owners and admins join closed groups straight away instead of asking, on web and mobile: they see Join group, not Ask to join, also beside a request they'd already made, which joining closes. They join as members, and each such join is audited. Secret groups stay hidden from them, and archived groups still can't be joined.
+
 ## [0.0.6] - 2027-01-01
 
 Sample data for trying Beacon out: owners fill a staging server with a made-up company, and remove it again.

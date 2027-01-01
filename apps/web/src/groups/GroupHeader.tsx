@@ -21,7 +21,7 @@ import {errorMessage} from '../lib/errors';
 import {plural} from '../lib/format';
 import {groupKeys, groupsApi, storeGroup} from '../lib/groups';
 import {feedKey, forgetGroupPosts} from '../lib/posts';
-import {useCurrentUser} from '../lib/session';
+import {isAdminRole, useCurrentUser} from '../lib/session';
 import {toast} from '../lib/toast';
 import {metadata} from '../posts/RelativeTime';
 import {GroupSettingsDialog} from './GroupDialogs';
@@ -45,19 +45,24 @@ const facts = style({
   marginTop: 8
 });
 
-const actions = style({display: 'flex', alignItems: 'center', gap: 8});
+const actions = style({display: 'flex', flexWrap: 'wrap', alignItems: 'center', gap: 8});
 
 type OpenDialog = 'settings' | 'archive' | 'unarchive' | 'leave';
 
 /**
  * The top of a group's page: its name, privacy and size, and what the reader can do there. Every
- * action shown comes from the server's `group.viewer` flags.
+ * action shown comes from the server's `group.viewer` flags. Organisation owners and admins may
+ * join closed groups without asking, so for them Join replaces Ask to join, and it shows beside a
+ * request they made before.
  */
 export function GroupHeader({group}: {group: Group}) {
   const queryClient = useQueryClient();
   const me = useCurrentUser();
   const [dialog, setDialog] = useState<OpenDialog | null>(null);
   const {viewer} = group;
+  // Coming back after leaving: the flags only say what a member may do now, but organisation
+  // owners and admins will be able to join this closed group again without asking.
+  const rejoinsWithoutAsking = group.privacy === 'closed' && isAdminRole(me?.orgRole);
 
   /** After joining or leaving: the group's posts, members and feeds look different now. */
   function refreshMembership() {
@@ -191,7 +196,7 @@ export function GroupHeader({group}: {group: Group}) {
               </Button>
             </>
           )}
-          {!viewer.pendingRequest && viewer.canJoin && (
+          {viewer.canJoin && (
             <Button variant="accent" isPending={join.isPending} onPress={() => join.mutate()}>
               Join group
             </Button>
@@ -231,7 +236,9 @@ export function GroupHeader({group}: {group: Group}) {
             onPrimaryAction={() => leave.mutate()}>
             {group.privacy === 'open'
               ? 'Its posts will stop appearing in your feed. You can join again at any time.'
-              : 'You’ll stop seeing its posts. To come back, ask to join or be added again.'}
+              : rejoinsWithoutAsking
+                ? 'You’ll stop seeing its posts. You can join again at any time.'
+                : 'You’ll stop seeing its posts. To come back, ask to join or be added again.'}
           </AlertDialog>
         ) : dialog === 'archive' ? (
           <AlertDialog
