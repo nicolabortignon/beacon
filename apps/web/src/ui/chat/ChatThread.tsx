@@ -57,7 +57,8 @@ export interface ChatThreadProps {
   now?: number;
 }
 
-// Fills the height its parent gives it; the "New messages" button floats over its foot.
+// Fills the height its parent gives it. Progress loading older messages floats over its top, and
+// the "New messages" button over its foot.
 const frame = style({
   position: 'relative',
   display: 'flex',
@@ -85,7 +86,16 @@ const content = style({
   padding: 16
 });
 
-const olderProgress = style({display: 'flex', justifyContent: 'center'});
+// Floats over the top of the thread rather than pushing its messages down as it comes and goes.
+const olderProgress = style({
+  position: 'absolute',
+  top: 8,
+  insetX: 0,
+  zIndex: 1,
+  display: 'flex',
+  justifyContent: 'center',
+  pointerEvents: 'none'
+});
 
 const day = style({display: 'flex', flexDirection: 'column', gap: 12});
 
@@ -314,6 +324,11 @@ export function ChatThread({
 
   return (
     <div className={frame}>
+      {isLoadingOlder && (
+        <div className={olderProgress}>
+          <ProgressCircle size="S" isIndeterminate aria-label="Loading older messages" />
+        </div>
+      )}
       <section
         ref={scroller}
         aria-label={label}
@@ -322,11 +337,6 @@ export function ChatThread({
         onScroll={onScroll}
         className={scrollArea}>
         <div ref={inner} className={content}>
-          {isLoadingOlder && (
-            <div className={olderProgress}>
-              <ProgressCircle size="S" isIndeterminate aria-label="Loading older messages" />
-            </div>
-          )}
           {days.map(chatDay => (
             <div key={chatDay.key} className={day}>
               <Heading level={headingLevel} className={separator}>
