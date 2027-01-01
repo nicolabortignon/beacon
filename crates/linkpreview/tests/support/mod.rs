@@ -1,14 +1,19 @@
-//! A raw HTTP/1.1 server on 127.0.0.1 for the fetcher tests. Responses are written by hand, so a
-//! test can send anything, including bodies that never end and servers that never answer.
+//! A raw HTTP/1.1 server on 127.0.0.1 for the fetcher tests, over plain TCP or TLS. Responses are
+//! written by hand, so a test can send anything, including bodies that never end, heads that never
+//! end and servers that never answer.
+
+#![allow(dead_code, reason = "each test file uses some of the replies")]
 
 use std::net::SocketAddr;
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
-use tokio::io::{AsyncReadExt, AsyncWriteExt};
-use tokio::net::{TcpListener, TcpStream};
+use tokio::io::{AsyncRead, AsyncReadExt, AsyncWrite, AsyncWriteExt};
+use tokio::net::TcpListener;
 use tokio::sync::oneshot;
+use tokio_rustls::TlsAcceptor;
+use tokio_rustls::rustls;
 use url::Url;
 
 /// A request the server received.
@@ -19,6 +24,8 @@ pub struct Request {
     pub headers: Vec<(String, String)>,
     /// The server's own address, for absolute redirects back to it.
     pub local: SocketAddr,
+    /// The server name the client asked for in its TLS handshake (SNI), if it sent one.
+    pub sni: Option<String>,
 }
 
 impl Request {
@@ -50,6 +57,27 @@ pub enum Reply {
     },
     /// `103 Early Hints` responses, one after another, until the client goes away.
     EarlyHints,
+    /// `hints` `103 Early Hints` responses, each after `pause`, then `then`.
+    Interim {
+        hints: usize,
+        pause: Duration,
+        then: Box<Reply>,
+    },
+    /// Exactly these bytes, then the connection closes.
+    Raw(Vec<u8>),
+    /// A status line, then header fields until the client goes away.
+    EndlessHeaders,
+    /// A status line, then header bytes written one at a time, each on its own, until the client
+    /// goes away.
+    HeaderDrip,
+    /// A status line, then a header byte every `every`, for a minute.
+    SlowHeaders { every: Duration },
+    /// A chunked body: `prefix`, then `chunks` chunks of one byte, written in bulk.
+    TinyChunks {
+        content_type: String,
+        prefix: Vec<u8>,
+        chunks: usize,
+    },
     /// Another reply, after a pause.
     After(Duration, Box<Reply>),
     /// The headers and `prefix`, then nothing more for a minute.
@@ -98,6 +126,25 @@ impl Reply {
             body: body.into(),
         }
     }
+
+    /// A 200 response with extra header fields.
+    pub fn with_headers(
+        content_type: &str,
+        headers: &[(&str, &str)],
+        body: impl Into<Vec<u8>>,
+    ) -> Reply {
+        let mut all = vec![("Content-Type".to_owned(), content_type.to_owned())];
+        all.extend(
+            headers
+                .iter()
+                .map(|&(name, value)| (name.to_owned(), value.to_owned())),
+        );
+        Reply::Full {
+            status: 200,
+            headers: all,
+            body: body.into(),
+        }
+    }
 }
 
 pub struct Server {
@@ -116,7 +163,16 @@ impl Server {
     /// A server on the test's own runtime.
     pub async fn start(handler: impl Fn(&Request) -> Reply + Send + Sync + 'static) -> Server {
         let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
-        let (server, accepting) = Server::new(listener, Arc::new(handler));
+        let (server, accepting) = Server::new(listener, Arc::new(handler), None);
+        tokio::spawn(accepting);
+        server
+    }
+
+    /// A server that speaks TLS, with the certificate in `tls/` (for `site.test` and 127.0.0.1,
+    /// signed by the test CA, [`test_ca`]).
+    pub async fn start_tls(handler: impl Fn(&Request) -> Reply + Send + Sync + 'static) -> Server {
+        let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let (server, accepting) = Server::new(listener, Arc::new(handler), Some(tls_acceptor()));
         tokio::spawn(accepting);
         server
     }
@@ -136,7 +192,7 @@ impl Server {
                 .build()
                 .unwrap();
             let listener = runtime.block_on(async { TcpListener::from_std(listener).unwrap() });
-            let (server, accepting) = Server::new(listener, Arc::new(handler));
+            let (server, accepting) = Server::new(listener, Arc::new(handler), None);
             ready.send(server).unwrap();
             runtime.block_on(accepting);
         });
@@ -144,7 +200,11 @@ impl Server {
     }
 
     /// The server, and the future that accepts its connections until the server is dropped.
-    fn new(listener: TcpListener, handler: Handler) -> (Server, impl Future<Output = ()>) {
+    fn new(
+        listener: TcpListener,
+        handler: Handler,
+        tls: Option<TlsAcceptor>,
+    ) -> (Server, impl Future<Output = ()>) {
         let addr = listener.local_addr().unwrap();
         let requests = Arc::new(Mutex::new(Vec::new()));
         let endless_bytes = Arc::new(AtomicUsize::new(0));
@@ -155,13 +215,27 @@ impl Server {
             async move {
                 let accept = async {
                     while let Ok((stream, _)) = listener.accept().await {
-                        tokio::spawn(serve(
-                            stream,
-                            addr,
-                            handler.clone(),
-                            requests.clone(),
-                            endless_bytes.clone(),
-                        ));
+                        // Each write leaves as a packet of its own, for the drips.
+                        let _ = stream.set_nodelay(true);
+                        let (handler, requests, endless_bytes) =
+                            (handler.clone(), requests.clone(), endless_bytes.clone());
+                        let tls = tls.clone();
+                        tokio::spawn(async move {
+                            match tls {
+                                None => {
+                                    serve(stream, addr, None, handler, requests, endless_bytes)
+                                        .await
+                                }
+                                Some(tls) => {
+                                    let Ok(stream) = tls.accept(stream).await else {
+                                        return;
+                                    };
+                                    let sni = stream.get_ref().1.server_name().map(str::to_owned);
+                                    serve(stream, addr, sni, handler, requests, endless_bytes)
+                                        .await;
+                                }
+                            }
+                        });
                     }
                 };
                 tokio::select! {
@@ -183,6 +257,11 @@ impl Server {
         Url::parse(&format!("http://{}{path}", self.addr)).unwrap()
     }
 
+    /// `https://<host>:<port><path>`, for a TLS server.
+    pub fn https(&self, host: &str, path: &str) -> Url {
+        Url::parse(&format!("https://{host}:{}{path}", self.addr.port())).unwrap()
+    }
+
     pub fn requests(&self) -> Vec<Request> {
         self.requests.lock().unwrap().clone()
     }
@@ -195,21 +274,27 @@ impl Server {
     }
 }
 
+/// Either side of a test connection: plain TCP or TLS.
+trait Stream: AsyncRead + AsyncWrite + Send + Unpin {}
+
+impl<S: AsyncRead + AsyncWrite + Send + Unpin> Stream for S {}
+
 async fn serve(
-    mut stream: TcpStream,
+    mut stream: impl Stream,
     local: SocketAddr,
+    sni: Option<String>,
     handler: Handler,
     requests: Arc<Mutex<Vec<Request>>>,
     endless_bytes: Arc<AtomicUsize>,
 ) {
-    let Some(request) = read_request(&mut stream, local).await else {
+    let Some(request) = read_request(&mut stream, local, sni).await else {
         return;
     };
     requests.lock().unwrap().push(request.clone());
     respond(&mut stream, handler(&request), &endless_bytes).await;
 }
 
-async fn respond(stream: &mut TcpStream, reply: Reply, endless_bytes: &AtomicUsize) {
+async fn respond(stream: &mut impl Stream, reply: Reply, endless_bytes: &AtomicUsize) {
     match reply {
         Reply::Full {
             status,
@@ -248,8 +333,6 @@ async fn respond(stream: &mut TcpStream, reply: Reply, endless_bytes: &AtomicUsi
             content_type,
             prefix,
         } => {
-            // Each write leaves as a packet of its own.
-            let _ = stream.set_nodelay(true);
             if write_chunked_head(stream, &content_type, &prefix)
                 .await
                 .is_err()
@@ -266,6 +349,89 @@ async fn respond(stream: &mut TcpStream, reply: Reply, endless_bytes: &AtomicUsi
                 endless_bytes.fetch_add(hints.len(), Ordering::Relaxed);
             }
         }
+        Reply::Interim { hints, pause, then } => {
+            for _ in 0..hints {
+                tokio::time::sleep(pause).await;
+                if stream
+                    .write_all(
+                        b"HTTP/1.1 103 Early Hints\r\nLink: </style.css>; rel=preload\r\n\r\n",
+                    )
+                    .await
+                    .is_err()
+                {
+                    return;
+                }
+            }
+            Box::pin(respond(stream, *then, endless_bytes)).await;
+        }
+        Reply::Raw(bytes) => {
+            let _ = stream.write_all(&bytes).await;
+            let _ = stream.shutdown().await;
+        }
+        Reply::EndlessHeaders => {
+            if stream.write_all(b"HTTP/1.1 200 OK\r\n").await.is_err() {
+                return;
+            }
+            let fields: Vec<u8> = (0..256)
+                .flat_map(|n| format!("X-Filler-{n}: {}\r\n", "x".repeat(40)).into_bytes())
+                .collect();
+            while stream.write_all(&fields).await.is_ok() {
+                endless_bytes.fetch_add(fields.len(), Ordering::Relaxed);
+            }
+        }
+        Reply::HeaderDrip => {
+            if stream
+                .write_all(b"HTTP/1.1 200 OK\r\nX-Drip: ")
+                .await
+                .is_err()
+            {
+                return;
+            }
+            while stream.write_all(b"x").await.is_ok() && stream.flush().await.is_ok() {
+                endless_bytes.fetch_add(1, Ordering::Relaxed);
+            }
+        }
+        Reply::SlowHeaders { every } => {
+            if stream
+                .write_all(b"HTTP/1.1 200 OK\r\nX-Slow: ")
+                .await
+                .is_err()
+            {
+                return;
+            }
+            let started = tokio::time::Instant::now();
+            while started.elapsed() < Duration::from_secs(60) {
+                tokio::time::sleep(every).await;
+                if stream.write_all(b"x").await.is_err() || stream.flush().await.is_err() {
+                    return;
+                }
+                endless_bytes.fetch_add(1, Ordering::Relaxed);
+            }
+        }
+        Reply::TinyChunks {
+            content_type,
+            prefix,
+            chunks,
+        } => {
+            if write_chunked_head(stream, &content_type, &prefix)
+                .await
+                .is_err()
+            {
+                return;
+            }
+            let bulk = b"1\r\n \r\n".repeat(10_000);
+            let mut left = chunks;
+            while left > 0 {
+                let now = left.min(10_000);
+                if stream.write_all(&bulk[..now * 6]).await.is_err() {
+                    return;
+                }
+                endless_bytes.fetch_add(now, Ordering::Relaxed);
+                left -= now;
+            }
+            let _ = stream.write_all(b"0\r\n\r\n").await;
+            let _ = stream.shutdown().await;
+        }
         Reply::After(pause, reply) => {
             tokio::time::sleep(pause).await;
             Box::pin(respond(stream, *reply, endless_bytes)).await;
@@ -281,7 +447,11 @@ async fn respond(stream: &mut TcpStream, reply: Reply, endless_bytes: &AtomicUsi
     }
 }
 
-async fn read_request(stream: &mut TcpStream, local: SocketAddr) -> Option<Request> {
+async fn read_request(
+    stream: &mut impl Stream,
+    local: SocketAddr,
+    sni: Option<String>,
+) -> Option<Request> {
     let mut buffer = Vec::new();
     let mut chunk = [0; 4096];
     while !buffer.windows(4).any(|window| window == b"\r\n\r\n") {
@@ -303,11 +473,12 @@ async fn read_request(stream: &mut TcpStream, local: SocketAddr) -> Option<Reque
         path,
         headers,
         local,
+        sni,
     })
 }
 
 async fn write_chunked_head(
-    stream: &mut TcpStream,
+    stream: &mut impl Stream,
     content_type: &str,
     prefix: &[u8],
 ) -> std::io::Result<()> {
@@ -318,7 +489,7 @@ async fn write_chunked_head(
     write_chunk(stream, prefix).await
 }
 
-async fn write_chunk(stream: &mut TcpStream, data: &[u8]) -> std::io::Result<()> {
+async fn write_chunk(stream: &mut impl Stream, data: &[u8]) -> std::io::Result<()> {
     stream
         .write_all(format!("{:x}\r\n", data.len()).as_bytes())
         .await?;
@@ -353,6 +524,30 @@ pub fn gif(size: usize) -> Vec<u8> {
 
 pub fn webp(size: usize) -> Vec<u8> {
     padded(b"RIFF\x24\x00\x00\x00WEBPVP8 ", size)
+}
+
+/// The test CA's certificate, which signed the TLS server's.
+pub fn test_ca() -> Vec<u8> {
+    include_bytes!("tls/ca.der").to_vec()
+}
+
+fn tls_acceptor() -> TlsAcceptor {
+    let certificates = vec![
+        rustls::pki_types::CertificateDer::from(include_bytes!("tls/server.der").to_vec()),
+        rustls::pki_types::CertificateDer::from(test_ca()),
+    ];
+    let key = rustls::pki_types::PrivateKeyDer::Pkcs8(
+        include_bytes!("tls/server.key.der").to_vec().into(),
+    );
+    #[expect(deprecated, reason = "the workspace keeps ring, as the fetcher does")]
+    let provider = Arc::new(rustls::crypto::ring::default_provider());
+    let config = rustls::ServerConfig::builder_with_provider(provider)
+        .with_safe_default_protocol_versions()
+        .unwrap()
+        .with_no_client_auth()
+        .with_single_cert(certificates, key)
+        .unwrap();
+    TlsAcceptor::from(Arc::new(config))
 }
 
 fn padded(magic: &[u8], size: usize) -> Vec<u8> {

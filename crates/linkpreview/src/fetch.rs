@@ -9,18 +9,24 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::Duration;
 
 use encoding_rs::Encoding;
-use reqwest::header::{ACCEPT, CONTENT_TYPE, HeaderValue, LOCATION};
-use reqwest::{Client, Response, StatusCode};
+use hyper::StatusCode;
+use hyper::header::{
+    CONTENT_ENCODING, CONTENT_TYPE, HeaderMap, HeaderName, HeaderValue, LOCATION, TRANSFER_ENCODING,
+};
+use rustls::pki_types::CertificateDer;
 use tokio::sync::Semaphore;
 use tokio::time::{Instant, timeout, timeout_at};
+use tokio_rustls::TlsConnector;
 use url::Url;
 
 use crate::canonical::canonicalise;
-use crate::guard::{GuardedResolver, Names, Policy, ResolveError};
+use crate::client::{Client, Meter, Response};
+use crate::guard::{GuardedResolver, Names, Policy};
 use crate::head::{Head, may_end_head, parse_head};
 use crate::sniff::{self, Kind, MAGIC_BYTES, file_name, is_image};
 
-const MIB: usize = 1024 * 1024;
+const KIB: usize = 1024;
+const MIB: usize = 1024 * KIB;
 
 /// For pages: HTML first, and images, since a link may lead straight to one.
 const ACCEPT_PAGE: &str = "text/html,application/xhtml+xml;q=0.9,image/webp,image/png,image/jpeg,image/gif;q=0.8,*/*;q=0.1";
@@ -42,10 +48,6 @@ const PARSE_BUDGET: Duration = Duration::from_millis(250);
 
 /// Image URLs tried, at most, when the first ones fail.
 const MAX_IMAGE_ATTEMPTS: usize = 3;
-
-/// Long enough to reuse the page's connection for its image; previews are rare enough that
-/// keeping connections longer would only hold sockets open.
-const POOL_IDLE_TIMEOUT: Duration = Duration::from_secs(10);
 
 /// Time and size limits. Production always uses [`Limits::DEFAULT`]; only the test seam can pass
 /// others.
@@ -74,10 +76,23 @@ pub struct Limits {
     /// Previews fetched at once by a fetcher and its clones. Others wait for a turn until only
     /// `headers_timeout` of their `total_timeout` is left, then fail as [`PreviewError::Busy`].
     pub max_concurrent: usize,
+    /// Bytes a whole preview reads from the network, at most: everything taken off its sockets,
+    /// TLS, status lines, headers, interim responses and chunk framing included.
+    pub max_bytes: usize,
+    /// Reads from the network a whole preview makes, at most, counting those that returned
+    /// bytes. Each costs a system call and a wakeup, however few bytes it brings.
+    pub max_reads: usize,
+    /// The largest response head (status line and header fields), for each response, interim
+    /// ones included, and for chunked trailers.
+    pub max_header_bytes: usize,
+    /// Header fields a response head, or chunked trailers, may have.
+    pub max_headers: usize,
+    /// Interim (`1xx`) responses a request may receive before its final response.
+    pub max_interim_responses: usize,
 }
 
 impl Limits {
-    /// The v0.0.4 plan's limits.
+    /// The v0.0.4 plan's limits, and Adhara's byte budget.
     pub const DEFAULT: Limits = Limits {
         connect_timeout: Duration::from_secs(3),
         total_timeout: Duration::from_secs(6),
@@ -88,6 +103,11 @@ impl Limits {
         max_body_frames: 16 * 1024,
         headers_timeout: Duration::from_secs(3),
         max_concurrent: 2,
+        max_bytes: 8 * MIB,
+        max_reads: 16 * 1024,
+        max_header_bytes: 64 * KIB,
+        max_headers: 100,
+        max_interim_responses: 8,
     };
 }
 
@@ -169,9 +189,26 @@ pub enum PreviewError {
     /// A link straight to something whose bytes aren't a JPEG, PNG, GIF or WebP image.
     #[error("the file isn't a JPEG, PNG, GIF or WebP image")]
     NotAnImage,
-    /// A link straight to an image that came in too many pieces: over 16,384 for the preview.
-    #[error("the file came in too many small pieces")]
+    /// The response came in too many pieces: over 16,384 reads from the network for the
+    /// preview, or, for a link straight to an image, over 16,384 pieces of bodies. A page keeps
+    /// the metadata that arrived before.
+    #[error("the response came in too many small pieces")]
     Fragmented,
+    /// The preview read its 8 MiB from the network, everything included. A page keeps the
+    /// metadata that arrived before.
+    #[error("the site sent more than a link preview may read")]
+    TooMuchData,
+    /// A response head was over 64 KiB, or had over 100 header fields.
+    #[error("the response's headers are too large")]
+    HeadersTooLarge,
+    /// Over 8 interim (`1xx`) responses came before the final one.
+    #[error("the site sent too many interim responses")]
+    TooManyInterimResponses,
+    /// The response was compressed anyway, though the fetcher asks for no compression and
+    /// decompresses nothing: the compression its `Content-Encoding` or `Transfer-Encoding` names,
+    /// lowercased. Its body isn't read.
+    #[error("the response is encoded as {0}, which link previews don't read")]
+    UnsupportedEncoding(String),
     /// The page gave no title, description or usable image.
     #[error("the page has no title, description or image")]
     Empty,
@@ -183,8 +220,8 @@ pub enum PreviewError {
     #[error("too many previews are being fetched")]
     Busy,
     /// Connecting, TLS or HTTP failed. The message includes every cause.
-    #[error("the request failed: {}", causes(.0))]
-    Request(reqwest::Error),
+    #[error("the request failed: {}", causes(&**.0))]
+    Request(Box<dyn Error + Send + Sync>),
 }
 
 /// An error and all its causes, for logs that show only `Display`.
@@ -229,11 +266,11 @@ impl fmt::Debug for FetchedImage {
     }
 }
 
-/// Fetches link previews, two at a time. Cheap to clone: clones share one connection pool and
-/// take turns with each other.
+/// Fetches link previews, two at a time. Cheap to clone: clones share their settings and take
+/// turns with each other.
 #[derive(Clone)]
 pub struct Fetcher {
-    client: Client,
+    client: Arc<Client>,
     policy: Arc<Policy>,
     limits: Limits,
     /// Turns to fetch a preview: however many previews are asked for, only this many cost CPU
@@ -257,14 +294,18 @@ impl Fetcher {
             Policy::production(),
             Names::System,
             Limits::DEFAULT,
+            Vec::new(),
         )
     }
 
+    /// `extra_roots` are certificates to trust besides Mozilla's roots: always none, except for
+    /// the test seam's.
     pub(crate) fn build(
         config: &FetchConfig,
         policy: Policy,
         names: Names,
         limits: Limits,
+        extra_roots: Vec<CertificateDer<'static>>,
     ) -> Result<Fetcher, ConfigError> {
         let user_agent = user_agent(&config.version)?;
         let mut deny = Vec::with_capacity(config.deny.len());
@@ -275,31 +316,21 @@ impl Fetcher {
             deny.push(unmapped(net, len));
         }
         let policy = Arc::new(policy.denying(deny));
-        let client = Client::builder()
-            .tls_backend_preconfigured(tls_config()?)
-            // Stated outright, so another crate enabling reqwest's features can't change them:
-            // no compressed bodies, whose size the limits couldn't see, and HTTP/1.1 only.
-            .no_gzip()
-            .no_brotli()
-            .no_zstd()
-            .no_deflate()
-            .http1_only()
-            // No HTTP(S)_PROXY or system proxy: a proxy would connect where the policy can't see.
-            .no_proxy()
-            .redirect(reqwest::redirect::Policy::none())
-            .referer(false)
-            .retry(reqwest::retry::never())
-            .connect_timeout(limits.connect_timeout)
-            .pool_idle_timeout(POOL_IDLE_TIMEOUT)
-            .user_agent(user_agent)
-            .dns_resolver(GuardedResolver {
+        // HTTP/1.1 only, with no proxy (it would connect where the policy can't see), no cookies,
+        // no compression, and redirects followed by hand: the client does none of these.
+        let client = Client {
+            tls: TlsConnector::from(Arc::new(tls_config(extra_roots)?)),
+            user_agent: HeaderValue::try_from(user_agent)
+                .map_err(|error| ConfigError::Client(error.to_string()))?,
+            policy: policy.clone(),
+            resolver: GuardedResolver {
                 policy: policy.clone(),
                 names,
-            })
-            .build()
-            .map_err(|error| ConfigError::Client(causes(&error)))?;
+            },
+            limits,
+        };
         Ok(Fetcher {
-            client,
+            client: Arc::new(client),
             policy,
             limits,
             turns: Arc::new(Semaphore::new(limits.max_concurrent)),
@@ -331,6 +362,7 @@ impl Fetcher {
             requests: self.limits.max_requests,
             frames: self.limits.max_body_frames,
             headers: self.limits.headers_timeout,
+            network: Meter::new(&self.limits),
         };
         let page = timeout_at(deadline, self.page(url, &mut budget))
             .await
@@ -367,7 +399,7 @@ impl Fetcher {
         let (final_url, response) = self.get(url, ACCEPT_PAGE, budget).await?;
         let kind = sniff::kind(
             response
-                .headers()
+                .headers
                 .get(CONTENT_TYPE)
                 .map(HeaderValue::as_bytes),
         );
@@ -450,14 +482,12 @@ impl Fetcher {
             let started = Instant::now();
             let sent = timeout(
                 budget.headers,
-                self.client.get(url.clone()).header(ACCEPT, accept).send(),
+                self.client.get(&url, accept, &budget.network),
             )
             .await;
             budget.headers = budget.headers.saturating_sub(started.elapsed());
-            let response = sent
-                .map_err(|_| PreviewError::Timeout)?
-                .map_err(request_error)?;
-            let status = response.status();
+            let response = sent.map_err(|_| PreviewError::Timeout)??;
+            let status = response.status;
             let is_redirect = matches!(
                 status,
                 StatusCode::MOVED_PERMANENTLY
@@ -466,10 +496,13 @@ impl Fetcher {
                     | StatusCode::TEMPORARY_REDIRECT
                     | StatusCode::PERMANENT_REDIRECT
             );
-            let location = response.headers().get(LOCATION).filter(|_| is_redirect);
+            let location = response.headers.get(LOCATION).filter(|_| is_redirect);
             let Some(location) = location else {
                 if !status.is_success() {
                     return Err(PreviewError::Status(status.as_u16()));
+                }
+                if let Some(compression) = compression(&response.headers) {
+                    return Err(PreviewError::UnsupportedEncoding(compression));
                 }
                 return Ok((url, response));
             };
@@ -505,9 +538,10 @@ impl Fetcher {
             let chunk = match response.chunk().await {
                 Ok(Some(chunk)) => chunk,
                 Ok(None) => break,
-                // A page cut short still has the metadata that arrived.
+                // A page cut short, by the site or the budget, still has the metadata that
+                // arrived.
                 Err(_) if !bytes.is_empty() => break,
-                Err(error) => return Err(request_error(error)),
+                Err(error) => return Err(error),
             };
             budget.frames -= 1;
             let searched_from = bytes.len().saturating_sub(HEAD_END_OVERLAP);
@@ -526,20 +560,24 @@ impl Fetcher {
     }
 
     /// Reads an image, refusing it as soon as it's too large, its first bytes aren't an image, or
-    /// the preview's pieces run out.
+    /// the preview's pieces or bytes run out.
     async fn read_image(
         &self,
         mut response: Response,
         budget: &mut Budget,
     ) -> Result<Vec<u8>, PreviewError> {
         let limit = self.limits.max_image_bytes;
-        let declared = response.content_length().unwrap_or(0);
+        let declared = response.declared_length().unwrap_or(0);
         if declared > limit as u64 {
             return Err(PreviewError::ImageTooLarge);
         }
+        // Don't start on an image the preview can't afford to finish.
+        if declared > budget.network.bytes_left() as u64 {
+            return Err(PreviewError::TooMuchData);
+        }
         let mut bytes = Vec::with_capacity(declared as usize);
         let mut recognised = false;
-        while let Some(chunk) = response.chunk().await.map_err(request_error)? {
+        while let Some(chunk) = response.chunk().await? {
             budget.frames = budget
                 .frames
                 .checked_sub(1)
@@ -567,9 +605,8 @@ enum Page {
     Image(FetchedImage),
 }
 
-/// What a preview may still spend. Bytes alone don't measure its cost: every request and every
-/// piece of a body costs CPU time, however small, and so can waiting for headers, since the HTTP
-/// client skips `1xx` responses however many come.
+/// What a preview may still spend. Bytes alone don't measure its cost: every request, every read
+/// and every piece of a body costs CPU time, however small, and so does waiting for headers.
 struct Budget {
     /// Requests, redirects included.
     requests: usize,
@@ -577,6 +614,8 @@ struct Budget {
     frames: usize,
     /// Time to wait for responses to start, connecting included.
     headers: Duration,
+    /// Bytes and reads from the network, across every connection.
+    network: Arc<Meter>,
 }
 
 impl Budget {
@@ -589,7 +628,7 @@ impl Budget {
     }
 
     fn is_spent(&self) -> bool {
-        self.requests == 0 || self.frames == 0 || self.headers.is_zero()
+        self.requests == 0 || self.frames == 0 || self.headers.is_zero() || self.network.is_spent()
     }
 }
 
@@ -651,21 +690,32 @@ impl Drop for StopWhenDropped {
     }
 }
 
-/// Maps reqwest's errors, finding the resolver's refusals among their causes.
-fn request_error(error: reqwest::Error) -> PreviewError {
-    let mut cause: Option<&(dyn Error + 'static)> = Some(&error);
-    while let Some(current) = cause {
-        match current.downcast_ref::<ResolveError>() {
-            Some(ResolveError::Blocked) => return PreviewError::AddressNotAllowed,
-            Some(ResolveError::Unresolved(_)) => return PreviewError::Unresolved,
-            None => cause = current.source(),
-        }
-    }
-    if error.is_timeout() {
-        PreviewError::Timeout
-    } else {
-        PreviewError::Request(error)
-    }
+/// Codings that compress: registered with IANA as content or transfer codings, or used anyway.
+const COMPRESSIONS: &[&str] = &[
+    "gzip",
+    "x-gzip",
+    "deflate",
+    "br",
+    "zstd",
+    "compress",
+    "x-compress",
+    "dcb",
+    "dcz",
+];
+
+/// The first compression a response names in `Content-Encoding` or `Transfer-Encoding`,
+/// lowercased. Previews decompress nothing, so such a body is never read. Other codings, such as
+/// the `none` some servers send, are read as they come, as before.
+fn compression(headers: &HeaderMap) -> Option<String> {
+    let named_in = |name: HeaderName| {
+        headers.get_all(name).iter().find_map(|value| {
+            String::from_utf8_lossy(value.as_bytes())
+                .split(',')
+                .map(|coding| coding.trim().to_ascii_lowercase())
+                .find(|coding| COMPRESSIONS.contains(&coding.as_str()))
+        })
+    };
+    named_in(CONTENT_ENCODING).or_else(|| named_in(TRANSFER_ENCODING))
 }
 
 /// An IPv4-mapped network, such as `::ffff:203.0.113.7/128`, as the IPv4 network it stands for,
@@ -691,10 +741,10 @@ fn user_agent(version: &str) -> Result<String, ConfigError> {
     ))
 }
 
-/// rustls with ring and Mozilla's roots, as sqlx uses, and HTTP/1.1 only. Handing reqwest a
-/// finished config also means its platform verifier, which reqwest 0.13 always compiles in, is
-/// never used.
-fn tls_config() -> Result<rustls::ClientConfig, ConfigError> {
+/// rustls with ring and Mozilla's roots, as sqlx uses, and HTTP/1.1 only.
+fn tls_config(
+    extra_roots: Vec<CertificateDer<'static>>,
+) -> Result<rustls::ClientConfig, ConfigError> {
     #[expect(
         deprecated,
         reason = "rustls 0.23.48 deprecated ring's provider for lacking post-quantum key exchange, \
@@ -702,7 +752,13 @@ fn tls_config() -> Result<rustls::ClientConfig, ConfigError> {
                   stay out of the cross-compiled musl image; these fetches are of public pages"
     )]
     let provider = Arc::new(rustls::crypto::ring::default_provider());
-    let roots = rustls::RootCertStore::from_iter(webpki_roots::TLS_SERVER_ROOTS.iter().cloned());
+    let mut roots =
+        rustls::RootCertStore::from_iter(webpki_roots::TLS_SERVER_ROOTS.iter().cloned());
+    for root in extra_roots {
+        roots
+            .add(root)
+            .map_err(|error| ConfigError::Client(error.to_string()))?;
+    }
     let mut config = rustls::ClientConfig::builder_with_provider(provider)
         .with_safe_default_protocol_versions()
         .map_err(|error| ConfigError::Client(error.to_string()))?
