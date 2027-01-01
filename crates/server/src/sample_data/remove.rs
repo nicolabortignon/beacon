@@ -1,0 +1,275 @@
+//! Removing sample data, exactly: everything sample goes, and no real row changes but for the
+//! ones the rules name (see the plan's "Removing").
+//!
+//! One transaction. It first locks what's going in the order other writers take rows (groups,
+//! then posts, then comments, then people), so a request adding to a sample post or group either
+//! commits first, and its row is removed too, or waits and then finds the post or group gone.
+
+use anyhow::Context;
+use serde_json::json;
+use sqlx::{Connection, PgConnection, Postgres, Transaction};
+use uuid::Uuid;
+
+use super::{Progress, Requester, SampleDataCounts};
+use crate::audit::{self, Action};
+
+/// What removing found and deleted.
+struct Doomed {
+    groups: Vec<Uuid>,
+    posts: Vec<Uuid>,
+    comments: Vec<Uuid>,
+    people: Vec<Uuid>,
+}
+
+/// Removes everything sample, audits it as `requester`'s, and clears the status, all in one
+/// transaction on `conn` (the run's connection).
+pub(super) async fn remove(
+    conn: &mut PgConnection,
+    progress: &mut Progress,
+    requester: Requester,
+) -> anyhow::Result<()> {
+    let mut tx = conn.begin().await?;
+    let doomed = lock_what_goes(&mut tx).await?;
+    progress.set(None, 10).await?;
+    let counts = delete_everything(&mut tx, &doomed, progress).await?;
+    audit::record(
+        &mut tx,
+        audit::Entry {
+            actor: Some(requester.user),
+            action: Action::SampleDataRemoved,
+            target_type: "instance",
+            target_id: None,
+            details: json!({ "counts": counts }),
+            ip: requester.ip,
+        },
+    )
+    .await?;
+    sqlx::query("delete from sample_data")
+        .execute(&mut *tx)
+        .await?;
+    tx.commit().await.context("committing the removal")?;
+    Ok(())
+}
+
+/// Locks, and lists, what's going: sample groups; posts written by sample people anywhere or
+/// inside sample groups; comments on those posts, comments by sample people anywhere and their
+/// replies; and the sample people.
+async fn lock_what_goes(tx: &mut Transaction<'_, Postgres>) -> anyhow::Result<Doomed> {
+    let groups: Vec<Uuid> =
+        sqlx::query_scalar("select id from groups where is_sample order by id for update")
+            .fetch_all(&mut **tx)
+            .await?;
+    let posts: Vec<Uuid> = sqlx::query_scalar(
+        "select p.id from posts p \
+         where p.group_id = any($1) \
+            or p.author_id in (select id from users where is_sample) \
+         order by p.id for update",
+    )
+    .bind(&groups)
+    .fetch_all(&mut **tx)
+    .await?;
+    let comments: Vec<Uuid> = sqlx::query_scalar(
+        "select c.id from comments c \
+         where c.post_id = any($1) \
+            or c.author_id in (select id from users where is_sample) \
+            or c.parent_id in ( \
+                select s.id from comments s \
+                where s.author_id in (select id from users where is_sample)) \
+         order by c.id for update",
+    )
+    .bind(&posts)
+    .fetch_all(&mut **tx)
+    .await?;
+    let people: Vec<Uuid> =
+        sqlx::query_scalar("select id from users where is_sample order by id for update")
+            .fetch_all(&mut **tx)
+            .await?;
+    Ok(Doomed {
+        groups,
+        posts,
+        comments,
+        people,
+    })
+}
+
+/// Runs `sql` with `$1` the comments, `$2` the posts and `$3` the people going, returning how
+/// many rows it deleted.
+async fn delete(
+    tx: &mut Transaction<'_, Postgres>,
+    doomed: &Doomed,
+    sql: &'static str,
+) -> Result<i64, sqlx::Error> {
+    let result = sqlx::query(sql)
+        .bind(&doomed.comments)
+        .bind(&doomed.posts)
+        .bind(&doomed.people)
+        .execute(&mut **tx)
+        .await?;
+    Ok(i64::try_from(result.rows_affected()).unwrap_or(i64::MAX))
+}
+
+async fn delete_everything(
+    tx: &mut Transaction<'_, Postgres>,
+    doomed: &Doomed,
+    progress: &mut Progress,
+) -> anyhow::Result<SampleDataCounts> {
+    let mut counts = SampleDataCounts::default();
+
+    // What's attached to the comments going, and what sample people did to other comments.
+    counts.reactions += delete(
+        tx,
+        doomed,
+        "delete from comment_reactions where comment_id = any($1) or user_id = any($3)",
+    )
+    .await?;
+    // Mentions of sample people in real comments go too (the rows only; the text stays).
+    delete(
+        tx,
+        doomed,
+        "delete from comment_mentions where comment_id = any($1) or user_id = any($3)",
+    )
+    .await?;
+    delete(
+        tx,
+        doomed,
+        "delete from comment_revisions where comment_id = any($1)",
+    )
+    .await?;
+    // Replies and their parents in one statement: the foreign key is checked at its end.
+    counts.comments = delete(tx, doomed, "delete from comments where id = any($1)").await?;
+    progress.set(None, 35).await?;
+
+    // What's attached to the posts going, and what sample people did to other posts.
+    counts.reactions += delete(
+        tx,
+        doomed,
+        "delete from post_reactions where post_id = any($2) or user_id = any($3)",
+    )
+    .await?;
+    counts.views = delete(
+        tx,
+        doomed,
+        "delete from post_views where post_id = any($2) or user_id = any($3)",
+    )
+    .await?;
+    progress.set(None, 60).await?;
+    counts.votes = delete(
+        tx,
+        doomed,
+        "delete from poll_votes where post_id = any($2) or user_id = any($3)",
+    )
+    .await?;
+    delete(
+        tx,
+        doomed,
+        "delete from poll_options where post_id = any($2)",
+    )
+    .await?;
+    counts.polls = delete(tx, doomed, "delete from polls where post_id = any($2)").await?;
+    delete(
+        tx,
+        doomed,
+        "delete from post_revisions where post_id = any($2)",
+    )
+    .await?;
+    // Mentions of sample people in real posts go too (the rows only; the text stays).
+    delete(
+        tx,
+        doomed,
+        "delete from post_mentions where post_id = any($2) or user_id = any($3)",
+    )
+    .await?;
+    uncount_hashtags(tx, doomed).await?;
+    delete(
+        tx,
+        doomed,
+        "delete from post_hashtags where post_id = any($2)",
+    )
+    .await?;
+    counts.posts = delete(tx, doomed, "delete from posts where id = any($2)").await?;
+    progress.set(None, 80).await?;
+
+    // Sample people's requests to join real groups, and their memberships of them (the company
+    // group among them); requests and memberships of sample groups, real people's included, go
+    // with the groups.
+    delete(
+        tx,
+        doomed,
+        "delete from group_join_requests where user_id = any($3) \
+         and group_id not in (select id from groups where is_sample)",
+    )
+    .await?;
+    delete(
+        tx,
+        doomed,
+        "delete from group_members where user_id = any($3) \
+         and group_id not in (select id from groups where is_sample)",
+    )
+    .await?;
+    sqlx::query("delete from group_hashtag_counts where group_id = any($1)")
+        .bind(&doomed.groups)
+        .execute(&mut **tx)
+        .await?;
+    let groups = sqlx::query("delete from groups where id = any($1)")
+        .bind(&doomed.groups)
+        .execute(&mut **tx)
+        .await?;
+    counts.groups = i64::try_from(groups.rows_affected()).unwrap_or(i64::MAX);
+    counts.people = delete(tx, doomed, "delete from users where id = any($3)").await?;
+    progress.set(None, 95).await?;
+    Ok(counts)
+}
+
+/// Takes the posts going out of the hashtag counts of the groups that stay, as deleting them one
+/// by one would have: one fewer per undeleted post and tag (deleted posts already stopped
+/// counting), rows in tag order as every writer takes them, and counts that reach zero deleted.
+/// The counts of sample groups go with the groups.
+async fn uncount_hashtags(
+    tx: &mut Transaction<'_, Postgres>,
+    doomed: &Doomed,
+) -> Result<(), sqlx::Error> {
+    let changes: Vec<(Uuid, String, i32)> = sqlx::query_as(
+        "select p.group_id, h.tag, -count(*)::int4 from post_hashtags h \
+         join posts p on p.id = h.post_id \
+         where h.post_id = any($1) and p.deleted_at is null and p.group_id <> all($2) \
+         group by p.group_id, h.tag order by p.group_id, h.tag",
+    )
+    .bind(&doomed.posts)
+    .bind(&doomed.groups)
+    .fetch_all(&mut **tx)
+    .await?;
+    if changes.is_empty() {
+        return Ok(());
+    }
+    let mut groups = Vec::with_capacity(changes.len());
+    let mut tags = Vec::with_capacity(changes.len());
+    let mut deltas = Vec::with_capacity(changes.len());
+    for (group, tag, delta) in changes {
+        groups.push(group);
+        tags.push(tag);
+        deltas.push(delta);
+    }
+    sqlx::query(
+        "insert into group_hashtag_counts (group_id, tag, post_count) \
+         select c.group_id, c.tag, c.change \
+         from unnest($1::uuid[], $2::text[], $3::int4[]) with ordinality as c (group_id, tag, change, n) \
+         order by c.n \
+         on conflict (group_id, tag) \
+         do update set post_count = group_hashtag_counts.post_count + excluded.post_count",
+    )
+    .bind(&groups)
+    .bind(&tags)
+    .bind(&deltas)
+    .execute(&mut **tx)
+    .await?;
+    sqlx::query(
+        "delete from group_hashtag_counts c \
+         using unnest($1::uuid[], $2::text[]) as t (group_id, tag) \
+         where c.group_id = t.group_id and c.tag = t.tag and c.post_count <= 0",
+    )
+    .bind(&groups)
+    .bind(&tags)
+    .execute(&mut **tx)
+    .await?;
+    Ok(())
+}

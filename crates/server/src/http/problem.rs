@@ -85,6 +85,10 @@ pub enum ErrorCode {
     UploadTooLarge,
     /// The server's media storage is nearly full, so it takes no uploads.
     StorageFull,
+    /// Sample data is being added or removed: wait for that to finish.
+    SampleDataBusy,
+    /// Sample data is already there: remove it before adding more.
+    SampleDataExists,
 }
 
 /// One rejected field of a request.
@@ -222,6 +226,10 @@ pub enum ApiError {
     UploadTooLarge,
     #[error("storage full")]
     StorageFull,
+    #[error("sample data busy")]
+    SampleDataBusy,
+    #[error("sample data exists")]
+    SampleDataExists,
     #[error("unsupported media type")]
     UnsupportedMediaType,
     /// The request couldn't be read, such as a body over the size limit.
@@ -320,6 +328,11 @@ impl ApiError {
                     "The server is running out of space, so it can't take uploads right now. \
                      Try again later, or tell an administrator.",
                 ),
+            Self::SampleDataBusy => problem(StatusCode::CONFLICT, C::SampleDataBusy).with_detail(
+                "Sample data is being added or removed. Wait for that to finish, then try again.",
+            ),
+            Self::SampleDataExists => problem(StatusCode::CONFLICT, C::SampleDataExists)
+                .with_detail("Sample data is already there. Remove it before adding more."),
             Self::UnsupportedMediaType => Problem::from_status(StatusCode::UNSUPPORTED_MEDIA_TYPE)
                 .with_detail(
                     "Send the request body as JSON, with `Content-Type: application/json`.",

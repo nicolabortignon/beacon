@@ -46,6 +46,9 @@ pub struct Config {
     /// - Behind a reverse proxy such as Caddy, set the proxy's address. Otherwise every client
     ///   appears to come from the proxy and shares its rate limits.
     pub trusted_proxies: TrustedProxies,
+    /// Whether owners may add and remove sample data (`BEACON_SAMPLE_DATA`: `on` or `off`, the
+    /// default). Off, the sample-data endpoints answer 404. Meant for staging and demos only.
+    pub sample_data: bool,
 }
 
 /// Reverse proxies allowed to report the client's address and scheme. See
@@ -230,6 +233,8 @@ pub enum ConfigError {
          as 172.18.0.2 or 10.0.0.0/8 (got {0:?})"
     )]
     InvalidTrustedProxy(String),
+    #[error("BEACON_SAMPLE_DATA must be \"on\" or \"off\" (got {0:?})")]
+    InvalidSampleData(String),
 }
 
 impl Config {
@@ -262,6 +267,12 @@ impl Config {
             .map(|value| value.parse())
             .transpose()?
             .unwrap_or_default();
+        let sample_data = match var("BEACON_SAMPLE_DATA") {
+            Some(value) if value.eq_ignore_ascii_case("on") => true,
+            Some(value) if value.eq_ignore_ascii_case("off") => false,
+            Some(value) => return Err(ConfigError::InvalidSampleData(value)),
+            None => false,
+        };
 
         Ok(Self {
             bind,
@@ -272,6 +283,7 @@ impl Config {
             git_sha: var("BEACON_GIT_SHA").unwrap_or_else(|| DEFAULT_GIT_SHA.to_owned()),
             public_url,
             trusted_proxies,
+            sample_data,
         })
     }
 }
@@ -308,6 +320,7 @@ impl fmt::Debug for Config {
                 &self.public_url.as_ref().map(PublicUrl::origin),
             )
             .field("trusted_proxies", &self.trusted_proxies)
+            .field("sample_data", &self.sample_data)
             .finish()
     }
 }
@@ -335,6 +348,7 @@ mod tests {
         assert_eq!(config.git_sha, "dev");
         assert_eq!(config.public_url, None);
         assert!(config.trusted_proxies.is_empty());
+        assert!(!config.sample_data);
     }
 
     #[test]
@@ -351,6 +365,7 @@ mod tests {
             ("BEACON_GIT_SHA", "548b888"),
             ("BEACON_PUBLIC_URL", "https://beacon.example.com"),
             ("BEACON_TRUSTED_PROXIES", "172.18.0.2"),
+            ("BEACON_SAMPLE_DATA", "on"),
         ])
         .unwrap();
 
@@ -365,8 +380,27 @@ mod tests {
                 git_sha: "548b888".to_owned(),
                 public_url: Some("https://beacon.example.com".parse().unwrap()),
                 trusted_proxies: "172.18.0.2".parse().unwrap(),
+                sample_data: true,
             }
         );
+    }
+
+    #[test]
+    fn sample_data_is_on_or_off_and_off_by_default() {
+        let sample_data = |value: &str| config_from(&[("BEACON_SAMPLE_DATA", value)]);
+
+        assert!(sample_data("on").unwrap().sample_data);
+        assert!(sample_data(" ON ").unwrap().sample_data);
+        assert!(!sample_data("off").unwrap().sample_data);
+        assert!(!sample_data("Off").unwrap().sample_data);
+        assert!(!sample_data("").unwrap().sample_data, "blank is unset");
+        for bad in ["true", "1", "yes", "enabled"] {
+            assert_eq!(
+                sample_data(bad),
+                Err(ConfigError::InvalidSampleData(bad.to_owned())),
+                "{bad}"
+            );
+        }
     }
 
     #[test]

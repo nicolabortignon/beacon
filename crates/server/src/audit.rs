@@ -40,6 +40,10 @@ pub enum Action {
     CommentRemoved,
     /// Someone other than the post's author closed its poll.
     PollClosed,
+    /// An owner added sample data (written when it's all there, with what was added).
+    SampleDataAdded,
+    /// An owner removed sample data (with what was removed).
+    SampleDataRemoved,
 }
 
 impl Action {
@@ -65,6 +69,8 @@ impl Action {
             Self::PostUnpinned => "post.unpinned",
             Self::CommentRemoved => "comment.removed",
             Self::PollClosed => "poll.closed",
+            Self::SampleDataAdded => "sample_data.added",
+            Self::SampleDataRemoved => "sample_data.removed",
         }
     }
 }
@@ -75,7 +81,7 @@ pub struct Entry {
     pub actor: Option<Uuid>,
     pub action: Action,
     /// The kind of thing acted on: `instance`, `invite`, `session`, `user`, `group`, `post` or
-    /// `comment`.
+    /// `comment`. Sample data is about the `instance`.
     pub target_type: &'static str,
     pub target_id: Option<Uuid>,
     /// Facts about the change. Never secrets, and for profile edits only field names.
