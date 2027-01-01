@@ -9,6 +9,7 @@ import { AccessibilityInfo, Alert, Linking, Pressable, View } from 'react-native
 import { useActionSheet } from '@/components/ActionSheetHost';
 import { BeaconMarkdown } from '@/components/BeaconMarkdown';
 import { Icon } from '@/components/Icon';
+import { PostMedia } from '@/components/media/PostMedia';
 import type { ApiError } from '@/lib/api';
 import { appEvents } from '@/lib/events';
 import { postMenuActions, type PostMenuAction } from '@/lib/groups';
@@ -203,7 +204,9 @@ export const PostCard = memo(function PostCard({ post, showGroup, now, onPressMo
           </ActionButton>
         ) : null}
       </View>
-      <BeaconMarkdown blocks={blocks} onPressLink={openLink} onPressMention={openPerson} onPressHashtag={openHashtag} />
+      {/* A post of photos or files alone has no body. */}
+      {blocks.length > 0 ? <BeaconMarkdown blocks={blocks} onPressLink={openLink} onPressMention={openPerson} onPressHashtag={openHashtag} /> : null}
+      <PostMedia post={post} />
     </View>
   );
 });
