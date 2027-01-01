@@ -18,7 +18,8 @@
         "NSAppTransportSecurity": {
           "NSAllowsLocalNetworking": true
         },
-        "NSLocalNetworkUsageDescription": "Beacon connects to your organisation's server on your local network."
+        "NSLocalNetworkUsageDescription": "Beacon connects to your organisation's server on your local network.",
+        "ITSAppUsesNonExemptEncryption": false
       },
       "buildNumber": "13"
     },
