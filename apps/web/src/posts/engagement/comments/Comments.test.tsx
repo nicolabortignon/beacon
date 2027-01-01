@@ -1,0 +1,454 @@
+import {
+  type Comment,
+  type CreateCommentRequest,
+  IDEMPOTENCY_KEY_HEADER,
+  type Post,
+  serializeMention
+} from '@beacon/core';
+import {fireEvent, screen, waitFor, within} from '@testing-library/react';
+import {describe, expect, it, vi} from 'vitest';
+import {postKeys} from '../../../lib/posts';
+import {EDITOR_LOADS} from '../../../test/editorLoads';
+import {
+  commentFixture,
+  commentId,
+  commentsPageFixture,
+  reactionsFixture
+} from '../../../test/engagementFixtures';
+import {admin, member, owner, postFixture, summaryOf} from '../../../test/fixtures';
+import {json, type MockRequest, type MockRoutes, noContent, problem} from '../../../test/mockApi';
+import {renderComponent} from '../../../test/renderComponent';
+import {Comments} from './Comments';
+import {preloadCommentEditor} from './LazyCommentEditor';
+
+await preloadCommentEditor();
+
+const LIST = 'GET /api/v1/posts/:id/comments';
+const CREATE = 'POST /api/v1/posts/:id/comments';
+const REPLIES = 'GET /api/v1/comments/:id/replies';
+
+const post = postFixture(1, {commentCount: 2, viewer: {canComment: true, canReact: true}});
+
+/** The server's answer to a new comment: the reader's, numbered 90. */
+function created({body}: MockRequest): Response {
+  const {body: text, parentId = null} = body as CreateCommentRequest;
+  return json(
+    commentFixture(90, {
+      body: text,
+      parentId,
+      author: summaryOf(owner),
+      viewer: {canEdit: true, canDelete: true, canReply: true, canReact: true}
+    }),
+    {status: 201}
+  );
+}
+
+function renderComments(routes: MockRoutes = {}, shown: Post = post) {
+  const rendered = renderComponent(<Comments post={shown} />, {
+    routes: {
+      [LIST]: () => json(commentsPageFixture([commentFixture(1), commentFixture(2)])),
+      [CREATE]: created,
+      ...routes
+    }
+  });
+  rendered.queryClient.setQueryData(postKeys.detail(shown.id), shown);
+  return {
+    ...rendered,
+    composer: () => screen.findByRole('textbox', {name: 'Write a comment'}, EDITOR_LOADS),
+    commentCount: () => rendered.queryClient.getQueryData<Post>(postKeys.detail(shown.id))?.commentCount
+  };
+}
+
+const commentList = () => screen.findByRole('list', {name: 'Comments'});
+const bodies = (list: HTMLElement) =>
+  within(list)
+    .getAllByRole('listitem')
+    .map(item => item.querySelector('p[dir="auto"]')?.textContent);
+
+describe('Comments', () => {
+  it('shows the latest comments oldest first, with earlier ones on request above them', async () => {
+    const {api, user} = renderComments({
+      [LIST]: ({url}) =>
+        url.searchParams.get('before') === 'older'
+          ? json(commentsPageFixture([commentFixture(1)], {total: 3}))
+          : json(
+              commentsPageFixture([commentFixture(2), commentFixture(3)], {
+                olderCursor: 'older',
+                total: 3
+              })
+            )
+    });
+
+    const list = await commentList();
+    expect(bodies(list)).toEqual(['Comment number 2', 'Comment number 3']);
+    await user.click(screen.getByRole('button', {name: 'View earlier comments'}));
+
+    await waitFor(() =>
+      expect(bodies(list)).toEqual(['Comment number 1', 'Comment number 2', 'Comment number 3'])
+    );
+    expect(screen.queryByRole('button', {name: 'View earlier comments'})).toBeNull();
+    expect(api.calls(LIST)[1]?.url.searchParams.get('before')).toBe('older');
+  });
+
+  it('shows who wrote each comment, when in Geist Mono, and its text as Beacon Markdown', async () => {
+    renderComments({
+      [LIST]: () =>
+        json(
+          commentsPageFixture([
+            commentFixture(1, {
+              author: summaryOf(admin),
+              body: 'Well done, **everyone**!',
+              createdAt: new Date(Date.now() - 5 * 60_000).toISOString(),
+              editedAt: new Date().toISOString()
+            })
+          ])
+        )
+    });
+
+    const item = within(await commentList()).getByRole('listitem');
+    expect(within(item).getByRole('link', {name: 'Priya Raman'}).getAttribute('href')).toBe(
+      `/people/${admin.id}`
+    );
+    const time = within(item).getByText('5 minutes ago');
+    expect(time.tagName).toBe('TIME');
+    expect(within(item).getByText('Edited')).toBeDefined();
+    expect(within(item).getByText('everyone').tagName).toBe('STRONG');
+  });
+
+  it('shows a new comment at once, then as the server kept it', async () => {
+    let answer: (response: Response) => void = () => {};
+    const {api, user, composer, commentCount} = renderComments({
+      [CREATE]: () =>
+        new Promise<Response>(resolve => {
+          answer = resolve;
+        })
+    });
+    const box = await composer();
+
+    await user.click(box);
+    await user.keyboard('Congratulations!{Enter}');
+
+    const list = await commentList();
+    await waitFor(() =>
+      expect(bodies(list)).toEqual(['Comment number 1', 'Comment number 2', 'Congratulations!'])
+    );
+    expect(within(list).getByText('Posting…')).toBeDefined();
+    expect(box.textContent).toBe('');
+    expect(commentCount()).toBe(3);
+    const [request] = api.calls(CREATE);
+    expect(request?.body).toEqual({body: 'Congratulations!', parentId: null});
+    expect(request?.headers.get(IDEMPOTENCY_KEY_HEADER)).toMatch(/^[0-9a-f]{32}$/);
+
+    answer(created(request!));
+
+    await waitFor(() => expect(within(list).queryByText('Posting…')).toBeNull());
+    expect(bodies(list)).toEqual(['Comment number 1', 'Comment number 2', 'Congratulations!']);
+    expect(
+      within(list).getByRole('button', {name: 'Actions for the comment by Maya Lindqvist'})
+    ).toBeDefined();
+  });
+
+  it('takes a refused comment away again, and gives its text back with the reason', async () => {
+    const {user, composer, commentCount} = renderComments({
+      [CREATE]: () => problem(409, 'group_archived')
+    });
+    const box = await composer();
+
+    await user.click(box);
+    await user.keyboard('Congratulations!{Enter}');
+
+    expect(
+      await screen.findByText(
+        'Your comment wasn’t posted. The group has been archived, so nobody can comment in it.'
+      )
+    ).toBeDefined();
+    expect(bodies(await commentList())).toEqual(['Comment number 1', 'Comment number 2']);
+    expect(box.textContent).toBe('Congratulations!');
+    expect(commentCount()).toBe(2);
+  });
+
+  it('sends the same text again with the same key when the last try may have been posted', async () => {
+    let fail = true;
+    const {api, user, composer} = renderComments({
+      [CREATE]: request => (fail ? new Response(null, {status: 503}) : created(request))
+    });
+    const box = await composer();
+
+    await user.click(box);
+    await user.keyboard('Congratulations!{Enter}');
+    await screen.findByText(/^Your comment wasn’t posted\./);
+    fail = false;
+    await user.keyboard('{Enter}');
+
+    await waitFor(() => expect(api.calls(CREATE)).toHaveLength(2));
+    const [first, second] = api.calls(CREATE);
+    expect(second?.body).toEqual(first?.body);
+    expect(second?.headers.get(IDEMPOTENCY_KEY_HEADER)).toBe(
+      first?.headers.get(IDEMPOTENCY_KEY_HEADER)
+    );
+    await waitFor(() => expect(screen.queryByText(/^Your comment wasn’t posted\./)).toBeNull());
+  });
+
+  it('starts a new line with Shift+Enter, and sends with Enter', async () => {
+    const {api, user, composer} = renderComments();
+
+    await user.click(await composer());
+    await user.keyboard('First line{Shift>}{Enter}{/Shift}second line{Enter}');
+
+    await waitFor(() =>
+      expect(api.calls(CREATE)[0]?.body).toEqual({body: 'First line\nsecond line', parentId: null})
+    );
+  });
+
+  it('says what’s wrong before sending, as the post composer does', async () => {
+    // Lexical tells pastes and drops apart by their classes, which jsdom lacks.
+    vi.stubGlobal('ClipboardEvent', class ClipboardEvent extends Event {});
+    vi.stubGlobal('DragEvent', class DragEvent extends Event {});
+    const {api, user, composer} = renderComments();
+    const box = await composer();
+
+    await user.click(box);
+    await user.keyboard('   {Enter}');
+    expect(await screen.findByText('Write something first.')).toBeDefined();
+
+    fireEvent.paste(box, {
+      clipboardData: {
+        types: ['text/plain'],
+        files: [],
+        getData: (type: string) => (type === 'text/plain' ? 'x'.repeat(8_001) : '')
+      }
+    });
+    await waitFor(() => expect(box.textContent?.length).toBeGreaterThan(8_000));
+    await user.keyboard('{Enter}');
+
+    expect(
+      await screen.findByText('Comments can be up to 8,000 characters; this one has 8,001.')
+    ).toBeDefined();
+    expect(api.calls(CREATE)).toHaveLength(0);
+  });
+
+  it('tells people who can’t comment who can, with a link to the group', async () => {
+    renderComments({}, {...post, viewer: {...post.viewer, canComment: false}});
+
+    await commentList();
+    const note = screen.getByText(/can comment\.$/);
+    expect(note.textContent).toBe('Only members of Design can comment.');
+    expect(within(note).getByRole('link', {name: 'Design'}).getAttribute('href')).toBe(
+      `/groups/${post.group.id}`
+    );
+    expect(screen.queryByRole('textbox')).toBeNull();
+  });
+
+  it('offers only what the server allows on each comment', async () => {
+    const {user} = renderComments({
+      [LIST]: () =>
+        json(
+          commentsPageFixture([
+            commentFixture(1, {
+              viewer: {canEdit: true, canDelete: true, canReply: true, canReact: true}
+            }),
+            commentFixture(2, {author: summaryOf(admin), viewer: {canDelete: true}}),
+            commentFixture(3, {author: summaryOf(owner)})
+          ])
+        )
+    });
+    const [mine, moderated, readOnly] = within(await commentList()).getAllByRole('listitem');
+
+    await user.click(within(mine!).getByRole('button', {name: 'Actions for the comment by Theo Mensah'}));
+    let menu = await screen.findByRole('menu');
+    expect(within(menu).getAllByRole('menuitem').map(item => item.textContent)).toEqual([
+      'Edit',
+      'Delete…'
+    ]);
+    await user.keyboard('{Escape}');
+    await waitFor(() => expect(screen.queryByRole('menu')).toBeNull());
+    expect(within(mine!).getByRole('button', {name: 'Reply to Theo Mensah'})).toBeDefined();
+    expect(within(mine!).getByRole('button', {name: 'Like'})).toBeDefined();
+
+    await user.click(
+      within(moderated!).getByRole('button', {name: 'Actions for the comment by Priya Raman'})
+    );
+    menu = await screen.findByRole('menu');
+    expect(within(menu).getAllByRole('menuitem').map(item => item.textContent)).toEqual([
+      'Delete…'
+    ]);
+    await user.keyboard('{Escape}');
+    expect(within(moderated!).queryByRole('button', {name: /^Reply/})).toBeNull();
+    expect(within(moderated!).queryByRole('button', {name: 'Like'})).toBeNull();
+
+    expect(within(readOnly!).queryByRole('button')).toBeNull();
+  });
+
+  it('deletes a comment only after the reader confirms, with its replies', async () => {
+    const {api, user, commentCount} = renderComments({
+      [LIST]: () =>
+        json(
+          commentsPageFixture([
+            commentFixture(1, {replyCount: 1, viewer: {canDelete: true}}),
+            commentFixture(2)
+          ])
+        ),
+      'DELETE /api/v1/comments/:id': () => noContent()
+    });
+    const list = await commentList();
+
+    await user.click(within(list).getByRole('button', {name: /^Actions for the comment/}));
+    await user.click(await screen.findByRole('menuitem', {name: 'Delete…'}));
+    const dialog = await screen.findByRole('alertdialog', {name: 'Delete this comment?'});
+    expect(dialog.textContent).toContain('Its replies will be deleted too. You can’t undo this.');
+    expect(api.calls('DELETE /api/v1/comments/:id')).toHaveLength(0);
+    await user.click(within(dialog).getByRole('button', {name: 'Delete'}));
+
+    await waitFor(() => expect(bodies(list)).toEqual(['Comment number 2']));
+    expect(api.calls('DELETE /api/v1/comments/:id')[0]?.params.id).toBe(commentId(1));
+    expect(commentCount()).toBe(0);
+    expect(await screen.findByText('Comment deleted.')).toBeDefined();
+  });
+
+  it('edits a comment in place', async () => {
+    const {api, user} = renderComments({
+      [LIST]: () =>
+        json(commentsPageFixture([commentFixture(1, {body: 'Hello', viewer: {canEdit: true}})])),
+      'PATCH /api/v1/comments/:id': ({body}) =>
+        json(
+          commentFixture(1, {
+            ...(body as {body: string}),
+            editedAt: new Date().toISOString(),
+            viewer: {canEdit: true}
+          })
+        )
+    });
+    const list = await commentList();
+
+    await user.click(within(list).getByRole('button', {name: /^Actions for the comment/}));
+    await user.click(await screen.findByRole('menuitem', {name: 'Edit'}));
+    const editor = await within(list).findByRole('textbox', {name: 'Edit comment'}, EDITOR_LOADS);
+    await waitFor(() => expect(document.activeElement).toBe(editor));
+    await user.keyboard(' again{Enter}');
+
+    await waitFor(() =>
+      expect(within(list).queryByRole('textbox', {name: 'Edit comment'})).toBeNull()
+    );
+    expect(api.calls('PATCH /api/v1/comments/:id')[0]?.body).toEqual({body: 'Hello again'});
+    expect(bodies(list)).toEqual(['Hello again']);
+    expect(within(list).getByText('Edited')).toBeDefined();
+  });
+
+  it('opens a thread’s replies, and replies to the comment', async () => {
+    const top = commentFixture(1, {replyCount: 2, viewer: {canReply: true}});
+    const {api, user} = renderComments({
+      [LIST]: () => json(commentsPageFixture([top])),
+      [REPLIES]: () =>
+        json({
+          items: [
+            commentFixture(2, {parentId: top.id, author: summaryOf(admin)}),
+            commentFixture(3, {parentId: top.id})
+          ],
+          nextCursor: null
+        })
+    });
+    const list = await commentList();
+
+    await user.click(within(list).getByRole('button', {name: 'View 2 replies'}));
+    const replies = await screen.findByRole('list', {name: 'Replies to Theo Mensah'});
+    expect(bodies(replies)).toEqual(['Comment number 2', 'Comment number 3']);
+    expect(api.calls(REPLIES)[0]?.params.id).toBe(top.id);
+
+    await user.click(within(list).getAllByRole('button', {name: 'Reply to Theo Mensah'})[0]!);
+    const box = await screen.findByRole('textbox', {name: 'Write a reply'}, EDITOR_LOADS);
+    await waitFor(() => expect(document.activeElement).toBe(box));
+    expect(box.textContent).toBe('');
+    await user.keyboard('Agreed{Enter}');
+
+    await waitFor(() =>
+      expect(api.calls(CREATE)[0]?.body).toEqual({body: 'Agreed', parentId: top.id})
+    );
+    await waitFor(() =>
+      expect(bodies(replies)).toEqual(['Comment number 2', 'Comment number 3', 'Agreed'])
+    );
+  });
+
+  it('answers a reply in its thread, mentioning the person answered', async () => {
+    const top = commentFixture(1, {replyCount: 1, viewer: {canReply: true}});
+    const reply = commentFixture(2, {
+      parentId: top.id,
+      author: summaryOf(admin),
+      viewer: {canReply: true}
+    });
+    const {api, user} = renderComments({
+      [LIST]: () => json(commentsPageFixture([top])),
+      [REPLIES]: () => json({items: [reply], nextCursor: null})
+    });
+
+    await user.click(await screen.findByRole('button', {name: 'View 1 reply'}));
+    await user.click(await screen.findByRole('button', {name: 'Reply to Priya Raman'}));
+
+    const box = await screen.findByRole('textbox', {name: 'Write a reply'}, EDITOR_LOADS);
+    await waitFor(() => expect(box.textContent).toBe('@Priya Raman '));
+    await waitFor(() => expect(document.activeElement).toBe(box));
+    await user.keyboard('thanks!{Enter}');
+
+    await waitFor(() =>
+      expect(api.calls(CREATE)[0]?.body).toEqual({
+        body: `${serializeMention('Priya Raman', admin.id)} thanks!`,
+        parentId: top.id
+      })
+    );
+  });
+
+  it('adds the mention to a reply already being written', async () => {
+    const top = commentFixture(1, {replyCount: 2, viewer: {canReply: true}});
+    const replies: Comment[] = [
+      commentFixture(2, {parentId: top.id, author: summaryOf(admin), viewer: {canReply: true}}),
+      commentFixture(3, {parentId: top.id, author: summaryOf(member), viewer: {canReply: true}})
+    ];
+    const {api, user} = renderComments({
+      [LIST]: () => json(commentsPageFixture([top])),
+      [REPLIES]: () => json({items: replies, nextCursor: null})
+    });
+
+    await user.click(await screen.findByRole('button', {name: 'View 2 replies'}));
+    await user.click(await screen.findByRole('button', {name: 'Reply to Priya Raman'}));
+    const box = await screen.findByRole('textbox', {name: 'Write a reply'}, EDITOR_LOADS);
+    await waitFor(() => expect(document.activeElement).toBe(box));
+    await user.keyboard('Both of you:');
+    const thread = await screen.findByRole('list', {name: 'Replies to Theo Mensah'});
+    await user.click(within(thread).getByRole('button', {name: 'Reply to Theo Mensah'}));
+
+    await waitFor(() => expect(box.textContent).toBe('@Priya Raman Both of you: @Theo Mensah '));
+    await waitFor(() => expect(document.activeElement).toBe(box));
+    await user.keyboard('{Enter}');
+    await waitFor(() =>
+      expect(api.calls(CREATE)[0]?.body).toEqual({
+        body: `${serializeMention('Priya Raman', admin.id)} Both of you: ${serializeMention(
+          'Theo Mensah',
+          member.id
+        )}`,
+        parentId: top.id
+      })
+    );
+  });
+
+  it('reacts to a comment at once', async () => {
+    const {api, user} = renderComments({
+      [LIST]: () =>
+        json(
+          commentsPageFixture([
+            commentFixture(1, {reactions: reactionsFixture({love: 1}), viewer: {canReact: true}})
+          ])
+        ),
+      'PUT /api/v1/comments/:id/reaction': () =>
+        json(reactionsFixture({love: 1, like: 1}, 'like'))
+    });
+    const item = within(await commentList()).getByRole('listitem');
+
+    await user.click(within(item).getByRole('button', {name: 'Like'}));
+
+    expect(
+      within(item).getByRole('button', {name: '2 reactions: Like and Love'})
+    ).toBeDefined();
+    await waitFor(() =>
+      expect(api.calls('PUT /api/v1/comments/:id/reaction')[0]?.params.id).toBe(commentId(1))
+    );
+  });
+});

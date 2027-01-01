@@ -65,7 +65,7 @@ import {TypeaheadPlugin} from './TypeaheadPlugin';
 
 
 /** Bare URLs become links as they're typed, the way readers will see them. */
-const URL_MATCHERS = [
+export const URL_MATCHERS = [
   (text: string) => {
     const match = /\bhttps?:\/\/[^\s<]+[^\s<.,:;"')\]!?]/i.exec(text);
     return match
@@ -463,7 +463,7 @@ function EditorFrame({
  * Keeps only links Beacon renders (http, https and mailto), however they arrive: typed as
  * Markdown, pasted, or in a post being edited. Any other link gives way to its text.
  */
-function SafeLinksPlugin() {
+export function SafeLinksPlugin() {
   const [editor] = useLexicalComposerContext();
   useEffect(
     () =>
@@ -499,7 +499,7 @@ const OTHER_FORMATS: readonly TextFormatType[] = [
  * and the like do nothing, pasted underline, highlight, subscript and superscript go, and pasted
  * headings below level 3 become level 3.
  */
-function FormatGuardPlugin() {
+export function FormatGuardPlugin() {
   const [editor] = useLexicalComposerContext();
   useEffect(
     () =>
