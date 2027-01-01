@@ -43,6 +43,12 @@ export interface UseFeedOptions {
    * the screen can update the rest: a group screen reloads the group for its header.
    */
   readonly onUnreadable?: () => void;
+  /**
+   * Whether to check for new posts in the background (on focus, every minute). Off for Saved, which
+   * is in saving order, not post order, so the checks can't tell what's new: it's loaded when
+   * opened and pulled.
+   */
+  readonly backgroundChecks?: boolean;
 }
 
 export interface Feed {
@@ -74,7 +80,7 @@ export interface Feed {
 /** How long screen readers' move to the first new post waits for its card before giving up. */
 export const FOCUS_TARGET_MS = 3_000;
 
-export function useFeed({ scope, load, pinnedSection = false, markSeen, enabled = true, onUnreadable }: UseFeedOptions): Feed {
+export function useFeed({ scope, load, pinnedSection = false, markSeen, enabled = true, onUnreadable, backgroundChecks = true }: UseFeedOptions): Feed {
   const [state, setState] = useState(() => initialFeedState({ pinnedSection }));
   const requestCount = useRef(0);
   const inFlight = useRef<AbortController | null>(null);
@@ -164,7 +170,7 @@ export function useFeed({ scope, load, pinnedSection = false, markSeen, enabled 
    * hears about it.
    */
   const check = useCallback(async () => {
-    if (!enabled || !latest.current.loaded) return;
+    if (!enabled || !backgroundChecks || !latest.current.loaded) return;
     if (latest.current.status === 'loading') {
       // A first page loading answers for it; a next page doesn't.
       if (latest.current.request === 'load-more') checkWanted.current = true;
@@ -186,7 +192,7 @@ export function useFeed({ scope, load, pinnedSection = false, markSeen, enabled 
       run('initial', null);
       unreadable.current?.();
     }
-  }, [dispatch, enabled, load, run, collect]);
+  }, [dispatch, enabled, backgroundChecks, load, run, collect]);
   useEffect(() => {
     checkAgain.current = () => void check();
   });
@@ -221,7 +227,7 @@ export function useFeed({ scope, load, pinnedSection = false, markSeen, enabled 
   );
 
   // Changes the person makes elsewhere: new, edited, pinned and deleted posts, left groups.
-  const scopeKey = scope.kind === 'home' ? 'home' : scope.kind === 'group' ? `group:${scope.groupId}` : `tag:${scope.tag}`;
+  const scopeKey = scope.kind === 'group' ? `group:${scope.groupId}` : scope.kind === 'hashtag' ? `tag:${scope.tag}` : scope.kind;
   const scopeRef = useRef(scope);
   useEffect(() => {
     scopeRef.current = scope;

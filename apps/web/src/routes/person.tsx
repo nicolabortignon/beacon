@@ -11,6 +11,7 @@ import {
   ProgressCircle,
   Text
 } from '@react-spectrum/s2';
+import BookmarkIcon from '@react-spectrum/s2/icons/Bookmark';
 import EditIcon from '@react-spectrum/s2/icons/Edit';
 import {style} from '@react-spectrum/s2/style' with {type: 'macro'};
 import {useQuery} from '@tanstack/react-query';
@@ -149,10 +150,17 @@ function Profile({person}: {person: UserProfile}) {
           )}
         </div>
         {isMe && (
-          <LinkButton href="/settings/profile" variant="secondary">
-            <EditIcon />
-            <Text>Edit profile</Text>
-          </LinkButton>
+          <div className={style({display: 'flex', flexWrap: 'wrap', gap: 8})}>
+            <LinkButton href="/settings/profile" variant="secondary">
+              <EditIcon />
+              <Text>Edit profile</Text>
+            </LinkButton>
+            {/* Only they see it: their saved posts are theirs alone. */}
+            <LinkButton href="/saved" variant="secondary">
+              <BookmarkIcon />
+              <Text>Saved posts</Text>
+            </LinkButton>
+          </div>
         )}
       </div>
 
