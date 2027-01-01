@@ -7,6 +7,13 @@ Each release opens with a one-line summary: a sentence under its heading, before
 
 ## [Unreleased]
 
+Photos and link-preview images are now read in a separate, locked-down process, so a broken or hostile image can't harm the server.
+
+### Changed
+- Every image is now read and decoded by `beacon-media-worker`, a small program the server starts for each image: uploaded photos, GIFs and link-preview images alike, their headers included. It gets no settings or secrets, can't write files or start other programs, and has limits on memory, CPU time and how long it runs. If an image makes it crash, hang or go over a limit, the upload is refused with "This image couldn't be processed. Try another file." (or "This image takes too long to process" when it ran out of time), the preview goes without its image, and the server carries on. Nothing else changes for people.
+- The server checks the worker before it starts and refuses to start without it. It lives next to the server (`/app/beacon-media-worker` in the image); `BEACON_MEDIA_WORKER` points elsewhere and `BEACON_MEDIA_WORKER_MEMORY_MB` caps its memory (1024 by default).
+- Uploaded photos are no longer read into the server's memory: the worker reads the file itself.
+
 ## [0.0.27] - 2027-01-01
 
 Chat arrives on the server: one-to-one and group conversations, live over the event stream, ready for the web and mobile apps.

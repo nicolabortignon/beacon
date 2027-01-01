@@ -25,7 +25,7 @@ Uploads and link-preview images both go through `media/processing.rs` (`clean_fi
 1. **A dedicated binary, not the server re-executed.** `beacon-media-worker` is a second `[[bin]]` of `beacon-server` (`crates/server/src/bin/beacon-media-worker.rs`), a thin `main` over `beacon_media::worker`, where the protocol and the worker's logic live and are unit-tested.
    - In `beacon-server` because its integration tests need `env!("CARGO_BIN_EXE_beacon-media-worker")`, which cargo sets only for bins of the same package, and because the Docker builder's `cargo zigbuild -p beacon-server` then builds it with no new build step.
    - Not `beacon-server media-worker`: the server's global allocator is mimalloc, which reserves large address ranges up front, so an address-space limit would have to be far looser; and the child would map sqlx, axum, rustls and the rest of the server for nothing. The worker uses the system allocator (musl's in the image), whose weakness under concurrency doesn't matter in a single-threaded process.
-   - Found next to the server's executable (`/app/beacon-media-worker` in the image), or at `BEACON_MEDIA_WORKER`.
+   - Found next to the server's executable (`/app/beacon-media-worker` in the image), or at `BEACON_MEDIA_WORKER`. A relative path is made absolute when the server starts (the worker runs in `/`), and the worker is never looked for on a `PATH`.
 2. **The worker limits itself, first thing, before it reads a byte of input**, with rustix's safe `setrlimit` (and on Linux `prctl(PR_SET_NO_NEW_PRIVS)`), not in a `pre_exec` hook:
    - `pre_exec` needs `unsafe`, which the workspace forbids (`unsafe_code = "forbid"`), and it stops std from using `posix_spawn`, so every spawn would fork the server's large address space.
    - The threat is hostile bytes, not a hostile binary: the worker's own code up to its first read is ours and trusted. Input is only read once the limits are in place.
@@ -86,7 +86,7 @@ Aston's `feature/canopus-photos-server` adds `beacon_media::process_photo` (the 
 
 ## TDD tasks
 
-1. **Protocol** (`crates/media/src/worker/protocol.rs`, unit tests): every response round-trips; truncation at every offset, trailing bytes, unknown tags and kinds, wrong or missing variants, oversize dimensions, bytes that don't sniff as their type, long or non-UTF-8 strings and a bad placeholder are refused; command lines round-trip and bad ones are refused.
+1. **Protocol** (`crates/media/src/worker/protocol.rs` for answers, `job.rs` for the command line, unit tests): every response round-trips; truncation at every offset, trailing bytes, unknown tags and kinds, wrong or missing variants, oversize dimensions, bytes that don't sniff as their type, long or non-UTF-8 strings and a bad placeholder are refused; command lines round-trip and bad ones are refused.
 2. **Worker logic** (`crates/media/src/worker/mod.rs`, unit tests, in process): `probe` and `image` of fixtures give what `probe` and `process_image` give; short input exits 4; refusals are answered as tag 3.
 3. **Limits** (`crates/media/src/worker/limits.rs`): what's asked for is clamped to the hard limit; the check report reads them back.
 4. **Supervisor** (`crates/server/src/media/sandbox.rs`, unit tests with shell-script workers): a worker that crashes (`kill -SEGV $$`), hangs, writes 100 MB, writes garbage, exits 1 after a valid response, floods stderr, or reads no input; each gives the right failure within its time limit, and the child is gone afterwards. File and piped input both arrive whole.
@@ -105,4 +105,13 @@ Aston's `feature/canopus-photos-server` adds `beacon_media::process_photo` (the 
 
 ## Measured
 
-(Filled in after the build: spawn and exit of the worker, a probe and a 12 MP decode through the worker against in-process, release build, on the owner's Mac.)
+`cargo run --release -p beacon-media --example perf -- worker target/release/beacon-media-worker` (a new mode of the existing perf example): medians on the owner's Mac, release build, a 4000 × 3000 phone-style JPEG of 3.2 MiB, with other agents building at the same time (load average about 20), three runs:
+
+| | Through the worker | In process |
+|---|---|---|
+| Spawning and reaping `/usr/bin/true`, for scale | 3.4–4.9 ms | |
+| Spawning the worker for a check | 4.7–5.1 ms | |
+| Reading the header (the first MiB, from the file) | 5.8–6.8 ms | 0.35–0.38 ms |
+| Cleaning the photo (decode, orient, three variants, ThumbHash) | 239–246 ms | 222–234 ms |
+
+An upload takes two workers (its header, then its decode): about 15–20 ms more per photo here, 6–8% of a 12 MP photo's processing, most of it macOS's cost of starting any process (the `/usr/bin/true` row). Linux starts a small static binary faster, and the NAS's decodes are slower, so the share there should be smaller. That's cheap enough for one fresh process per job: a pool of warm workers would save a few milliseconds per image and keep a process alive from one hostile image to the next, so there's no pool.
