@@ -13,7 +13,9 @@ import { IDEMPOTENCY_KEY_HEADER, type Page } from '@beacon/core';
 import { parseUserSummary } from './accountsApi';
 import { isRecord, type ApiClient, type ApiResult } from './api';
 import { contractPath, type QueryParams, type RequestJson, type ResponseJson } from './contract';
-import { nullableText, parseList } from './parsing';
+import { noReactions, parsePoll, parseReactionSummary } from './engagementApi';
+import { parseAttachment, parseLinkPreview } from './mediaApi';
+import { nullableText, parseEvery, parseList } from './parsing';
 
 type Schemas = components['schemas'];
 type GroupPrivacy = Schemas['GroupPrivacy'];
@@ -374,17 +376,35 @@ export function parseJoinRequest(data: unknown): Schemas['JoinRequest'] | undefi
   return { id: data.id, user, createdAt: typeof data.createdAt === 'string' ? data.createdAt : '' };
 }
 
+/** Only flags that are exactly `true` count. */
 export function parsePostViewer(data: unknown): Schemas['PostViewer'] {
   const flags = isRecord(data) ? data : {};
-  return { canEdit: flags.canEdit === true, canDelete: flags.canDelete === true, canPin: flags.canPin === true };
+  return {
+    canEdit: flags.canEdit === true,
+    canDelete: flags.canDelete === true,
+    canPin: flags.canPin === true,
+    canComment: flags.canComment === true,
+    canReact: flags.canReact === true,
+    canSeeSeenBy: flags.canSeeSeenBy === true,
+  };
 }
 
+/**
+ * A post. Of the parts v0.0.4 adds, one that a server older than 0.0.4 leaves out reads as empty, but
+ * one that is there must be well-formed: a malformed attachment, poll or reaction summary makes the
+ * post malformed, since showing it without them would misrepresent it. A link preview that can't be
+ * read only costs the card.
+ */
 export function parsePost(data: unknown): Schemas['Post'] | undefined {
   if (!isRecord(data) || typeof data.id !== 'string' || typeof data.body !== 'string') return undefined;
   const group = parseGroupRef(data.group);
   const author = parseUserSummary(data.author);
   const editedAt = nullableText(data.editedAt);
   if (group === undefined || author === undefined || editedAt === undefined) return undefined;
+  const attachments = data.attachments === undefined ? [] : parseEvery(data.attachments, parseAttachment);
+  const poll = data.poll === undefined || data.poll === null ? null : parsePoll(data.poll);
+  const reactions = data.reactions === undefined ? noReactions() : parseReactionSummary(data.reactions);
+  if (attachments === undefined || poll === undefined || reactions === undefined) return undefined;
   return {
     id: data.id,
     group,
@@ -393,6 +413,12 @@ export function parsePost(data: unknown): Schemas['Post'] | undefined {
     createdAt: typeof data.createdAt === 'string' ? data.createdAt : '',
     editedAt,
     pinned: data.pinned === true,
+    attachments,
+    linkPreview: parseLinkPreview(data.linkPreview) ?? null,
+    poll,
+    reactions,
+    commentCount: count(data.commentCount),
+    seenCount: count(data.seenCount),
     viewer: parsePostViewer(data.viewer),
   };
 }

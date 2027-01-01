@@ -1,5 +1,6 @@
 import type { Post } from '@beacon/core';
 import type { ApiError } from './api';
+import { postPlaceholders, postViewer } from '../test/fixtures';
 import { describe, expect, it } from 'vitest';
 import {
   canLoadMore,
@@ -28,7 +29,8 @@ const post = (n: number, overrides: Partial<Post> = {}): Post => ({
   createdAt: '2026-12-31T09:00:00Z',
   editedAt: null,
   pinned: false,
-  viewer: { canEdit: false, canDelete: false, canPin: false },
+  ...postPlaceholders(),
+  viewer: postViewer(),
   ...overrides,
 });
 
