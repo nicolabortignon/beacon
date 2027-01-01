@@ -199,8 +199,14 @@ pub struct Call {
     method: Method,
     uri: String,
     headers: Vec<(header::HeaderName, String)>,
-    body: Option<Value>,
+    body: CallBody,
     peer: SocketAddr,
+}
+
+enum CallBody {
+    Empty,
+    Json(Value),
+    Raw(Body),
 }
 
 impl Call {
@@ -209,7 +215,7 @@ impl Call {
             method,
             uri: uri.to_owned(),
             headers: vec![(header::HOST, HOST.to_owned())],
-            body: None,
+            body: CallBody::Empty,
             peer: SocketAddr::new(CLIENT_IP.parse().unwrap(), 40_000),
         }
     }
@@ -231,7 +237,21 @@ impl Call {
     }
 
     pub fn json(mut self, body: Value) -> Self {
-        self.body = Some(body);
+        self.body = CallBody::Json(body);
+        self
+    }
+
+    /// Sends `bytes` as the body, with its `Content-Type` and `Content-Length`, as clients do.
+    pub fn bytes(self, content_type: &str, bytes: Vec<u8>) -> Self {
+        let length = bytes.len().to_string();
+        self.header(header::CONTENT_TYPE, content_type)
+            .header(header::CONTENT_LENGTH, &length)
+            .body(Body::from(bytes))
+    }
+
+    /// Sends `body` as it is: headers such as `Content-Type` are up to the caller.
+    pub fn body(mut self, body: Body) -> Self {
+        self.body = CallBody::Raw(body);
         self
     }
 
@@ -269,11 +289,12 @@ impl Call {
             request = request.header(name, value);
         }
         let body = match self.body {
-            Some(body) => {
+            CallBody::Json(body) => {
                 request = request.header(header::CONTENT_TYPE, "application/json");
                 Body::from(body.to_string())
             }
-            None => Body::empty(),
+            CallBody::Raw(body) => body,
+            CallBody::Empty => Body::empty(),
         };
         request
             .extension(ConnectInfo(self.peer))

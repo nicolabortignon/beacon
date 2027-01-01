@@ -30,6 +30,7 @@ use crate::http::{API_PREFIX, documented_api_routes};
         (name = "posts", description = "Writing, editing, deleting and pinning posts."),
         (name = "feeds", description = "The home feed, group feeds and hashtag feeds."),
         (name = "hashtags", description = "Hashtags in use."),
+        (name = "media", description = "Uploads, the images and files attached to posts, and link previews."),
     ),
     modifiers(&SecuritySchemes),
 )]

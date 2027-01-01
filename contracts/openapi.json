@@ -2464,6 +2464,131 @@
         ]
       }
     },
+    "/api/v1/media/{id}/{variant}": {
+      "get": {
+        "tags": [
+          "media"
+        ],
+        "summary": "An image or file",
+        "description": "The bytes of one variant of an upload, attachment or link-preview image. Images have `full`,\n`large` and `thumb` (link-preview images only `large`); files have `full` only. Attachments\nare for anyone who can read their post, unattached uploads for their uploader, and link-preview\nimages for anyone signed in; everything else is `not_found`. Files are always downloads, and\n`?download=1` downloads an image too. Supports `Range`, `If-Range` and `If-None-Match`.",
+        "operationId": "getMedia",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "description": "The upload's or attachment's ID.",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          },
+          {
+            "name": "variant",
+            "in": "path",
+            "description": "`full`, `large` or `thumb`.",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "download",
+            "in": "query",
+            "description": "`1` to download the item instead of showing it.",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "Range",
+            "in": "header",
+            "description": "One range of bytes, such as `bytes=0-1023`.",
+            "required": false,
+            "schema": {
+              "type": [
+                "string",
+                "null"
+              ]
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "The bytes, with the sniffed `Content-Type`.",
+            "content": {
+              "application/octet-stream": {
+                "schema": {
+                  "type": "array",
+                  "items": {
+                    "type": "integer",
+                    "format": "int32",
+                    "minimum": 0
+                  }
+                }
+              }
+            }
+          },
+          "206": {
+            "description": "The range asked for.",
+            "content": {
+              "application/octet-stream": {
+                "schema": {
+                  "type": "array",
+                  "items": {
+                    "type": "integer",
+                    "format": "int32",
+                    "minimum": 0
+                  }
+                }
+              }
+            }
+          },
+          "304": {
+            "description": "Not modified: the `If-None-Match` ETag still holds."
+          },
+          "401": {
+            "description": "`unauthorized`.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiProblem"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "`not_found`: no such item or variant, or the caller can't read it.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiProblem"
+                }
+              }
+            }
+          },
+          "416": {
+            "description": "The range is past the end.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiProblem"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "session": []
+          },
+          {
+            "bearer": []
+          }
+        ]
+      }
+    },
     "/api/v1/posts/{id}": {
       "get": {
         "tags": [
@@ -2951,6 +3076,171 @@
             }
           }
         }
+      }
+    },
+    "/api/v1/uploads": {
+      "post": {
+        "tags": [
+          "media"
+        ],
+        "summary": "Upload a file",
+        "description": "Stores one image or file as an unattached upload, for the caller's next post or edit. Send\n`multipart/form-data` with one part, named `file`, with a file name. Images are cleaned (no\nmetadata but the colour profile, orientation applied) and stored in three sizes; other files\nare kept as they are. Unattached uploads are deleted after 24 hours. Up to\n`BEACON_UPLOAD_MAX_MB` (100 MB unless configured); 30 a minute per person.",
+        "operationId": "createUpload",
+        "requestBody": {
+          "content": {
+            "multipart/form-data": {
+              "schema": {
+                "$ref": "#/components/schemas/UploadRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "201": {
+            "description": "Uploaded: an attachment that no post has yet, with an empty `altText`.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Attachment"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "`unauthorized`.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiProblem"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "`forbidden`: a cookie without `X-Beacon-Client: web`.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiProblem"
+                }
+              }
+            }
+          },
+          "413": {
+            "description": "`upload_too_large`: over `BEACON_UPLOAD_MAX_MB`.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiProblem"
+                }
+              }
+            }
+          },
+          "415": {
+            "description": "Not `multipart/form-data`.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiProblem"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "`validation_failed` on `file`: not one part named `file` with a file name, an empty file, or an image that's too large or can't be read.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiProblem"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "`rate_limited`.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiProblem"
+                }
+              }
+            }
+          },
+          "507": {
+            "description": "`storage_full`: the server has less than 2 GiB free.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiProblem"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "session": []
+          },
+          {
+            "bearer": []
+          }
+        ]
+      }
+    },
+    "/api/v1/uploads/{id}": {
+      "delete": {
+        "tags": [
+          "media"
+        ],
+        "summary": "Delete an upload",
+        "description": "Deletes one of the caller's uploads that no post has, files included. Anything else (someone\nelse's upload, an attachment, an unknown ID) is `not_found`.",
+        "operationId": "deleteUpload",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "description": "The upload's ID.",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": "Deleted."
+          },
+          "401": {
+            "description": "`unauthorized`.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiProblem"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "`not_found`.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiProblem"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "session": []
+          },
+          {
+            "bearer": []
+          }
+        ]
       }
     },
     "/api/v1/users": {
@@ -4932,6 +5222,20 @@
         },
         "additionalProperties": false
       },
+      "UploadRequest": {
+        "type": "object",
+        "description": "`POST /uploads`: one part named `file`, with a file name.",
+        "required": [
+          "file"
+        ],
+        "properties": {
+          "file": {
+            "type": "string",
+            "format": "binary",
+            "description": "The file. Its bytes decide what it is, never the type the client sends: JPEG, PNG, GIF\nand WebP become images; everything else is a file, served only as a download."
+          }
+        }
+      },
       "User": {
         "type": "object",
         "description": "A person in the organisation.",
@@ -5171,6 +5475,10 @@
     {
       "name": "hashtags",
       "description": "Hashtags in use."
+    },
+    {
+      "name": "media",
+      "description": "Uploads, the images and files attached to posts, and link previews."
     }
   ]
 }

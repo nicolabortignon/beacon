@@ -16,6 +16,7 @@ argon2.workspace = true
 axum.workspace = true
 base64.workspace = true
 beacon-content = { path = "../content" }
+beacon-media = { path = "../media" }
 clap.workspace = true
 form_urlencoded.workspace = true
 getrandom.workspace = true

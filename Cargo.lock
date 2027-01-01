@@ -248,6 +248,7 @@ dependencies = [
  "axum",
  "base64",
  "beacon-content",
+ "beacon-media",
  "clap",
  "form_urlencoded",
  "getrandom 0.4.4",

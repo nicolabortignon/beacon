@@ -1,0 +1,363 @@
+//! Uploads: `POST /uploads` and `DELETE /uploads/{id}`. What's stored, sniffing that ignores the
+//! client's content type, the size limit (early on `Content-Length`, and while reading), the
+//! free-space guard, the multipart shape, the rate limit and deleting an upload.
+//!
+//! Needs Postgres: set `DATABASE_URL` (see `deploy/compose.dev.yaml`).
+
+mod common;
+
+use std::time::Duration;
+
+use axum::body::Body;
+use axum::http::{StatusCode, header};
+use beacon_server::AppState;
+use common::accounts::{Call, TestApp, UPLOAD_MAX_BYTES, test_media};
+use common::groups::{answer, code};
+use common::media::{HTML, PDF, Part, SVG, multipart_body, multipart_content_type};
+use serde_json::{Value, json};
+use sqlx::PgPool;
+use uuid::Uuid;
+
+fn upload_id(upload: &Value) -> Uuid {
+    upload["id"].as_str().unwrap().parse().unwrap()
+}
+
+/// The files stored for an upload, by variant.
+fn stored_variants(app: &TestApp, upload: &Value) -> Vec<String> {
+    let id = upload["id"].as_str().unwrap();
+    let dir = app
+        .media_root()
+        .join("objects")
+        .join(&id[id.len() - 2..])
+        .join(id);
+    let Ok(entries) = std::fs::read_dir(dir) else {
+        return Vec::new();
+    };
+    let mut names: Vec<String> = entries
+        .map(|entry| entry.unwrap().file_name().into_string().unwrap())
+        .collect();
+    names.sort();
+    names
+}
+
+#[sqlx::test(migrator = "beacon_server::db::MIGRATOR")]
+#[cfg_attr(not(db_tests), ignore = "needs Postgres: set DATABASE_URL")]
+async fn files_are_stored_as_uploaded_and_typed_by_their_bytes(db: PgPool) {
+    let app = TestApp::new(db);
+    let _owner = app.organisation().await;
+    let ada = app.person("Ada", "member").await;
+    let call = ada.post("/api/v1/uploads").multipart(&[Part {
+        name: "file",
+        file_name: Some("Q3 report.pdf"),
+        content_type: Some("image/png"),
+        bytes: PDF,
+    }]);
+
+    let (status, upload) = answer(app.send(call).await).await;
+
+    assert_eq!(status, StatusCode::CREATED, "{upload}");
+    let id = upload_id(&upload);
+    assert_eq!(
+        upload,
+        json!({
+            "id": id,
+            "kind": "file",
+            "name": "Q3 report.pdf",
+            "contentType": "application/pdf",
+            "size": PDF.len(),
+            "width": null,
+            "height": null,
+            "animated": false,
+            "placeholder": null,
+            "altText": "",
+            "urls": {"full": format!("/api/v1/media/{id}/full"), "large": null, "thumb": null},
+        })
+    );
+    assert_eq!(stored_variants(&app, &upload), ["full"]);
+    let root = app.media_root().join("objects");
+    let stored = std::fs::read(
+        root.join(&id.to_string()[34..])
+            .join(id.to_string())
+            .join("full"),
+    )
+    .unwrap();
+    assert_eq!(stored, PDF, "files are stored exactly as uploaded");
+    let (owner, attached): (Uuid, Option<time::OffsetDateTime>) =
+        sqlx::query_as("select owner_id, attached_at from media where id = $1")
+            .bind(id)
+            .fetch_one(&app.db)
+            .await
+            .unwrap();
+    assert_eq!((owner, attached), (ada.id, None));
+}
+
+#[sqlx::test(migrator = "beacon_server::db::MIGRATOR")]
+#[cfg_attr(not(db_tests), ignore = "needs Postgres: set DATABASE_URL")]
+async fn svg_and_html_are_files_whatever_they_are_called(db: PgPool) {
+    let app = TestApp::new(db);
+    let _owner = app.organisation().await;
+    let ada = app.person("Ada", "member").await;
+
+    for (name, bytes) in [
+        ("drawing.svg", SVG),
+        ("page.html", HTML),
+        ("disguised.png", HTML),
+    ] {
+        let upload = app.upload(&ada, name, bytes).await;
+
+        assert_eq!(upload["kind"], "file", "{name}");
+        assert_eq!(upload["urls"]["large"], Value::Null, "{name}");
+        assert_eq!(upload["width"], Value::Null, "{name}");
+        assert_ne!(upload["contentType"], "image/png", "{name}");
+    }
+}
+
+#[sqlx::test(migrator = "beacon_server::db::MIGRATOR")]
+#[cfg_attr(not(db_tests), ignore = "needs Postgres: set DATABASE_URL")]
+async fn file_names_are_cleaned(db: PgPool) {
+    let app = TestApp::new(db);
+    let _owner = app.organisation().await;
+    let ada = app.person("Ada", "member").await;
+
+    for (sent, kept) in [
+        ("C:\\Users\\ada\\notes.pdf", "notes.pdf"),
+        ("../../etc/passwd.pdf", "passwd.pdf"),
+        ("evil\u{202E}fdp.exe", "evilfdp.exe"),
+        ("   ", "file"),
+    ] {
+        let upload = app.upload(&ada, sent, PDF).await;
+
+        assert_eq!(upload["name"], kept, "{sent:?}");
+    }
+}
+
+#[sqlx::test(migrator = "beacon_server::db::MIGRATOR")]
+#[cfg_attr(not(db_tests), ignore = "needs Postgres: set DATABASE_URL")]
+async fn an_upload_is_one_non_empty_part_named_file_with_a_file_name(db: PgPool) {
+    let app = TestApp::new(db);
+    let _owner = app.organisation().await;
+    let ada = app.person("Ada", "member").await;
+    let file = Part::file("a.pdf", PDF);
+    let unnamed = Part {
+        file_name: None,
+        ..file
+    };
+    let other = Part {
+        name: "attachment",
+        ..file
+    };
+
+    for parts in [
+        vec![],
+        vec![Part::file("empty.pdf", b"")],
+        vec![unnamed],
+        vec![other],
+        vec![file, file],
+    ] {
+        let call = ada.post("/api/v1/uploads").multipart(&parts);
+
+        let (status, problem) = answer(app.send(call).await).await;
+
+        assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY, "{parts:?}");
+        assert_eq!(problem["code"], "validation_failed", "{parts:?}");
+        assert_eq!(
+            problem["errors"][0]["field"], "file",
+            "{parts:?}: {problem}"
+        );
+    }
+    let truncated = multipart_body(&[file]);
+    let truncated = truncated[..truncated.len() - 20].to_vec();
+    let (status, problem) = answer(
+        app.send(
+            ada.post("/api/v1/uploads")
+                .bytes(&multipart_content_type(), truncated),
+        )
+        .await,
+    )
+    .await;
+    assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY, "{problem}");
+    assert_eq!(problem["errors"][0]["field"], "file");
+    let stored: i64 = sqlx::query_scalar("select count(*) from media")
+        .fetch_one(&app.db)
+        .await
+        .unwrap();
+    assert_eq!(stored, 0);
+}
+
+#[sqlx::test(migrator = "beacon_server::db::MIGRATOR")]
+#[cfg_attr(not(db_tests), ignore = "needs Postgres: set DATABASE_URL")]
+async fn uploads_must_be_multipart(db: PgPool) {
+    let app = TestApp::new(db);
+    let _owner = app.organisation().await;
+    let ada = app.person("Ada", "member").await;
+
+    for call in [
+        ada.post("/api/v1/uploads").json(json!({"file": "x"})),
+        ada.post("/api/v1/uploads").bytes(
+            "multipart/form-data",
+            multipart_body(&[Part::file("a.pdf", PDF)]),
+        ),
+        ada.post("/api/v1/uploads")
+            .bytes("application/pdf", PDF.to_vec()),
+    ] {
+        let response = app.send(call).await;
+
+        assert_eq!(response.status(), StatusCode::UNSUPPORTED_MEDIA_TYPE);
+    }
+}
+
+#[sqlx::test(migrator = "beacon_server::db::MIGRATOR")]
+#[cfg_attr(not(db_tests), ignore = "needs Postgres: set DATABASE_URL")]
+async fn files_over_the_limit_are_refused_while_reading(db: PgPool) {
+    let app = TestApp::new(db);
+    let _owner = app.organisation().await;
+    let ada = app.person("Ada", "member").await;
+    let limit = usize::try_from(UPLOAD_MAX_BYTES).unwrap();
+    let at_limit = vec![b'a'; limit];
+    let over = vec![b'a'; limit + 1];
+
+    let fits = app.send(ada.upload("big.txt", &at_limit)).await;
+    assert_eq!(fits.status(), StatusCode::CREATED);
+
+    // Without a Content-Length, as with chunked encoding: only reading finds out.
+    let streamed = ada
+        .post("/api/v1/uploads")
+        .header(header::CONTENT_TYPE, &multipart_content_type())
+        .body(Body::from(multipart_body(&[Part::file("big.txt", &over)])));
+    let (status, problem) = answer(app.send(streamed).await).await;
+    assert_eq!(status, StatusCode::PAYLOAD_TOO_LARGE);
+    assert_eq!(problem["code"], "upload_too_large");
+    let stored: i64 = sqlx::query_scalar("select count(*) from media")
+        .fetch_one(&app.db)
+        .await
+        .unwrap();
+    assert_eq!(stored, 1);
+    let spooled = std::fs::read_dir(app.media_root().join("tmp"))
+        .unwrap()
+        .count();
+    assert_eq!(spooled, 0, "the refused upload's spooled file is gone");
+}
+
+#[sqlx::test(migrator = "beacon_server::db::MIGRATOR")]
+#[cfg_attr(not(db_tests), ignore = "needs Postgres: set DATABASE_URL")]
+async fn a_content_length_over_the_limit_is_refused_before_reading(db: PgPool) {
+    let app = TestApp::new(db);
+    let _owner = app.organisation().await;
+    let ada = app.person("Ada", "member").await;
+    // A body that never arrives: reading it would hang.
+    let (_writer, reader) = tokio::io::duplex(64);
+    let body = Body::from_stream(tokio_util::io::ReaderStream::new(reader));
+    let call = ada
+        .post("/api/v1/uploads")
+        .header(header::CONTENT_TYPE, &multipart_content_type())
+        .header(header::CONTENT_LENGTH, &(10 * UPLOAD_MAX_BYTES).to_string())
+        .body(body);
+
+    let response = tokio::time::timeout(Duration::from_secs(5), app.send(call))
+        .await
+        .expect("answered without reading the body");
+
+    assert_eq!(
+        code(response).await,
+        (StatusCode::PAYLOAD_TOO_LARGE, json!("upload_too_large"))
+    );
+}
+
+#[sqlx::test(migrator = "beacon_server::db::MIGRATOR")]
+#[cfg_attr(not(db_tests), ignore = "needs Postgres: set DATABASE_URL")]
+async fn a_nearly_full_disk_takes_no_uploads(db: PgPool) {
+    let media = tempfile::tempdir().unwrap();
+    let nearly_full = test_media(media.path()).with_free_space(|| Ok(2 * 1024 * 1024 * 1024 - 1));
+    let app = TestApp::with_state(AppState::for_tests().with_media(nearly_full), db);
+    let _owner = app.organisation().await;
+    let ada = app.person("Ada", "member").await;
+
+    let response = app.send(ada.upload("a.pdf", PDF)).await;
+
+    assert_eq!(
+        code(response).await,
+        (StatusCode::INSUFFICIENT_STORAGE, json!("storage_full"))
+    );
+    let stored: i64 = sqlx::query_scalar("select count(*) from media")
+        .fetch_one(&app.db)
+        .await
+        .unwrap();
+    assert_eq!(stored, 0);
+}
+
+#[sqlx::test(migrator = "beacon_server::db::MIGRATOR")]
+#[cfg_attr(not(db_tests), ignore = "needs Postgres: set DATABASE_URL")]
+async fn uploads_need_a_session_and_the_web_apps_header(db: PgPool) {
+    let app = TestApp::new(db);
+    let _owner = app.organisation().await;
+    app.create_user("ada@example.com", "Ada", "member").await;
+    let cookie = app.sign_in_web("ada@example.com").await;
+    let upload = |call: Call| call.multipart(&[Part::file("a.pdf", PDF)]);
+
+    let anonymous = app.send(upload(Call::post("/api/v1/uploads"))).await;
+    let forged = app
+        .send(upload(Call::post("/api/v1/uploads").raw_cookie(&cookie)))
+        .await;
+    let web = app
+        .send(upload(Call::post("/api/v1/uploads").cookie(&cookie)))
+        .await;
+
+    assert_eq!(anonymous.status(), StatusCode::UNAUTHORIZED);
+    assert_eq!(forged.status(), StatusCode::FORBIDDEN);
+    assert_eq!(web.status(), StatusCode::CREATED);
+}
+
+#[sqlx::test(migrator = "beacon_server::db::MIGRATOR")]
+#[cfg_attr(not(db_tests), ignore = "needs Postgres: set DATABASE_URL")]
+async fn each_person_uploads_at_most_30_files_a_minute(db: PgPool) {
+    let app = TestApp::new(db);
+    let _owner = app.organisation().await;
+    let ada = app.person("Ada", "member").await;
+    let grace = app.person("Grace", "member").await;
+
+    for n in 0..30 {
+        let response = app.send(ada.upload(&format!("{n}.pdf"), PDF)).await;
+        assert_eq!(response.status(), StatusCode::CREATED, "upload {n}");
+    }
+    let refused = app.send(ada.upload("31.pdf", PDF)).await;
+
+    assert_eq!(refused.status(), StatusCode::TOO_MANY_REQUESTS);
+    assert!(refused.headers().contains_key(header::RETRY_AFTER));
+    let others = app.send(grace.upload("a.pdf", PDF)).await;
+    assert_eq!(others.status(), StatusCode::CREATED);
+}
+
+#[sqlx::test(migrator = "beacon_server::db::MIGRATOR")]
+#[cfg_attr(not(db_tests), ignore = "needs Postgres: set DATABASE_URL")]
+async fn uploaders_delete_their_unattached_uploads(db: PgPool) {
+    let app = TestApp::new(db);
+    let _owner = app.organisation().await;
+    let ada = app.person("Ada", "member").await;
+    let grace = app.person("Grace", "member").await;
+    let upload = app.upload(&ada, "a.pdf", PDF).await;
+    let uri = format!("/api/v1/uploads/{}", upload["id"].as_str().unwrap());
+
+    let by_grace = app.send(grace.delete(&uri)).await;
+    assert_eq!(
+        code(by_grace).await,
+        (StatusCode::NOT_FOUND, json!("not_found"))
+    );
+    assert_eq!(stored_variants(&app, &upload), ["full"]);
+
+    let by_ada = app.send(ada.delete(&uri)).await;
+    assert_eq!(by_ada.status(), StatusCode::NO_CONTENT);
+    assert!(stored_variants(&app, &upload).is_empty());
+    let rows: i64 = sqlx::query_scalar("select count(*) from media")
+        .fetch_one(&app.db)
+        .await
+        .unwrap();
+    assert_eq!(rows, 0);
+
+    for uri in [uri.as_str(), "/api/v1/uploads/not-an-id"] {
+        let again = app.send(ada.delete(uri)).await;
+        assert_eq!(
+            code(again).await,
+            (StatusCode::NOT_FOUND, json!("not_found"))
+        );
+    }
+}

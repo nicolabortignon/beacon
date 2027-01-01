@@ -25,8 +25,10 @@ use uuid::Uuid;
 use super::problem::Problem;
 
 /// How long a handler may take to start its response. WebSocket upgrades answer at once, so
-/// long-lived sockets aren't affected.
+/// long-lived sockets aren't affected. Uploads have longer: see [`upload_timeout`].
 const REQUEST_TIMEOUT: Duration = Duration::from_secs(30);
+/// Where files are uploaded.
+const UPLOAD_PATH: &str = "/api/v1/uploads";
 /// Cheap enough for on-the-fly compression; brotli's default level (11) is far too slow.
 const COMPRESSION_LEVEL: CompressionLevel = CompressionLevel::Precise(4);
 /// Longest request ID accepted from a client or reverse proxy.
@@ -71,13 +73,26 @@ pub(super) fn wrap<S: Clone + Send + Sync + 'static>(router: Router<S>) -> Route
             .layer(
                 CompressionLayer::new()
                     .quality(COMPRESSION_LEVEL)
-                    // Fonts (woff2) are compressed already.
+                    // Fonts (woff2) are compressed already. Media is served as stored, so its
+                    // ranges and ETags describe the bytes sent.
                     .compress_when(
-                        DefaultPredicate::new().and(NotForContentType::const_new("font/")),
+                        DefaultPredicate::new()
+                            .and(NotForContentType::const_new("font/"))
+                            .and(not_served_by_range),
                     ),
             )
             .layer(middleware::from_fn(time_out_slow_requests)),
     )
+}
+
+/// Whether a response isn't one that can be fetched by range (media): those are never compressed.
+fn not_served_by_range(
+    _: StatusCode,
+    _: axum::http::Version,
+    headers: &axum::http::HeaderMap,
+    _: &axum::http::Extensions,
+) -> bool {
+    !headers.contains_key(header::ACCEPT_RANGES)
 }
 
 /// Adds a security header to every response that doesn't set its own.
@@ -90,13 +105,14 @@ fn security_header(name: HeaderName, value: &'static str) -> SetResponseHeaderLa
 async fn time_out_slow_requests(request: Request<Body>, next: Next) -> Response<Body> {
     let path = request.uri().path();
     let api = path == "/api" || path.starts_with("/api/");
-    match tokio::time::timeout(REQUEST_TIMEOUT, next.run(request)).await {
+    let limit = upload_timeout(&request).unwrap_or(REQUEST_TIMEOUT);
+    match tokio::time::timeout(limit, next.run(request)).await {
         Ok(response) => response,
         Err(_) if api => Problem::from_status(StatusCode::SERVICE_UNAVAILABLE)
             .with_title("Request timed out")
             .with_detail(format!(
                 "The server didn't respond within {} seconds. Try again.",
-                REQUEST_TIMEOUT.as_secs()
+                limit.as_secs()
             ))
             .into_response(),
         Err(_) => (
@@ -105,6 +121,13 @@ async fn time_out_slow_requests(request: Request<Body>, next: Next) -> Response<
         )
             .into_response(),
     }
+}
+
+/// An upload's body arrives while its handler runs, so it gets the upload deadline rather than
+/// [`REQUEST_TIMEOUT`]; the handler also gives up on a client that stalls.
+fn upload_timeout(request: &Request<Body>) -> Option<Duration> {
+    (request.method() == axum::http::Method::POST && request.uri().path() == UPLOAD_PATH)
+        .then_some(crate::media::upload::UPLOAD_DEADLINE)
 }
 
 /// Drops an `x-request-id` that is too long or contains spaces or control characters, so a

@@ -4,7 +4,10 @@
 //! `media` table describes each item and who may read it. The API types mirror
 //! `packages/core/src/media.ts`.
 
+pub mod pipeline;
+pub(crate) mod serve;
 pub mod store;
+pub(crate) mod upload;
 
 use std::fmt;
 use std::io;
@@ -14,15 +17,24 @@ use axum::extract::FromRequestParts;
 use axum::http::StatusCode;
 use axum::http::request::Parts;
 use serde::{Deserialize, Serialize};
+use sqlx::PgExecutor;
+use time::OffsetDateTime;
+use tokio::sync::Semaphore;
 use utoipa::ToSchema;
 use uuid::Uuid;
 
 use crate::AppState;
 use crate::http::ApiError;
+use pipeline::{ProcessedImage, VariantName};
 use store::MediaStore;
 
 /// Uploads are refused (`storage_full`) when the media volume has less than this free.
 pub const MIN_FREE_SPACE: u64 = 2 * 1024 * 1024 * 1024;
+/// Bytes that images being processed may take in memory at once, as `beacon-media` estimates
+/// them from their headers.
+pub const PROCESSING_BUDGET: usize = 512 * 1024 * 1024;
+/// Where media is served: `{MEDIA_PATH}/{id}/{variant}`.
+pub const MEDIA_PATH: &str = "/api/v1/media";
 
 /// How the server stores and processes media. Clones share the same store and budget.
 #[derive(Clone)]
@@ -34,6 +46,7 @@ struct Inner {
     store: Arc<dyn MediaStore>,
     upload_max_bytes: u64,
     free_space: Box<dyn Fn() -> io::Result<u64> + Send + Sync>,
+    processing: Semaphore,
 }
 
 impl Media {
@@ -46,6 +59,7 @@ impl Media {
                 store,
                 upload_max_bytes,
                 free_space: Box::new(move || measured.available_space()),
+                processing: Semaphore::new(PROCESSING_BUDGET),
             }),
         }
     }
@@ -75,6 +89,11 @@ impl Media {
     pub fn free_space(&self) -> io::Result<u64> {
         (self.inner.free_space)()
     }
+
+    /// Limits the memory that images being processed take at once to [`PROCESSING_BUDGET`].
+    pub(crate) fn processing(&self) -> &Semaphore {
+        &self.inner.processing
+    }
 }
 
 impl fmt::Debug for Media {
@@ -99,6 +118,177 @@ impl FromRequestParts<AppState> for Media {
     }
 }
 
+/// A row of `media`: an upload, attachment or link-preview image.
+#[derive(Debug, Clone, sqlx::FromRow)]
+pub(crate) struct MediaRow {
+    pub id: Uuid,
+    /// `None` for link-preview images.
+    pub owner_id: Option<Uuid>,
+    #[sqlx(try_from = "String")]
+    pub kind: AttachmentKind,
+    pub name: String,
+    pub content_type: String,
+    pub size: i64,
+    pub width: Option<i32>,
+    pub height: Option<i32>,
+    pub animated: bool,
+    pub placeholder: Option<String>,
+    pub storage_key: String,
+    pub attached_at: Option<OffsetDateTime>,
+    pub detached_at: Option<OffsetDateTime>,
+}
+
+/// The columns of [`MediaRow`] on `media m`, as a literal for `concat!`.
+macro_rules! media_columns {
+    () => {
+        "m.id, m.owner_id, m.kind, m.name, m.content_type, m.size, m.width, m.height, \
+         m.animated, m.placeholder, m.storage_key, m.attached_at, m.detached_at"
+    };
+}
+pub(crate) use media_columns;
+
+impl MediaRow {
+    /// A file, stored as uploaded.
+    pub fn file(
+        id: Uuid,
+        owner_id: Option<Uuid>,
+        name: String,
+        content_type: String,
+        size: u64,
+        storage_key: String,
+    ) -> Self {
+        Self {
+            id,
+            owner_id,
+            kind: AttachmentKind::File,
+            name,
+            content_type,
+            size: i64::try_from(size).unwrap_or(i64::MAX),
+            width: None,
+            height: None,
+            animated: false,
+            placeholder: None,
+            storage_key,
+            attached_at: None,
+            detached_at: None,
+        }
+    }
+
+    /// A processed image, described by its `described` variant: `full` for uploads, `large` for
+    /// link-preview images, which keep only that one.
+    pub fn image(
+        id: Uuid,
+        owner_id: Option<Uuid>,
+        name: &str,
+        processed: &ProcessedImage,
+        described: VariantName,
+        storage_key: String,
+    ) -> Self {
+        let variant = processed.variant(described);
+        let dimension = |pixels: u32| Some(i32::try_from(pixels).unwrap_or(i32::MAX));
+        Self {
+            id,
+            owner_id,
+            kind: AttachmentKind::Image,
+            name: name_for_type(name, variant.content_type),
+            content_type: variant.content_type.to_owned(),
+            size: i64::try_from(variant.bytes.len()).unwrap_or(i64::MAX),
+            width: dimension(variant.width),
+            height: dimension(variant.height),
+            animated: processed.animated && described == VariantName::Full,
+            placeholder: Some(processed.placeholder.clone()),
+            storage_key,
+            attached_at: None,
+            detached_at: None,
+        }
+    }
+
+    /// Records the item.
+    pub async fn insert<'e>(&self, db: impl PgExecutor<'e>) -> Result<(), sqlx::Error> {
+        sqlx::query(
+            "insert into media (id, owner_id, kind, name, content_type, size, width, height, \
+                                animated, placeholder, storage_key) \
+             values ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11)",
+        )
+        .bind(self.id)
+        .bind(self.owner_id)
+        .bind(self.kind.as_str())
+        .bind(&self.name)
+        .bind(&self.content_type)
+        .bind(self.size)
+        .bind(self.width)
+        .bind(self.height)
+        .bind(self.animated)
+        .bind(&self.placeholder)
+        .bind(&self.storage_key)
+        .execute(db)
+        .await
+        .map(drop)
+    }
+
+    /// The item as an attachment with `alt_text`.
+    pub fn into_attachment(self, alt_text: String) -> Attachment {
+        Attachment {
+            urls: media_urls(self.id, self.kind),
+            id: self.id,
+            kind: self.kind,
+            name: self.name,
+            content_type: self.content_type,
+            size: self.size,
+            width: self.width,
+            height: self.height,
+            animated: self.animated,
+            placeholder: self.placeholder,
+            alt_text,
+        }
+    }
+}
+
+/// Where an item's variants are served.
+pub fn media_urls(id: Uuid, kind: AttachmentKind) -> MediaUrls {
+    let url = |variant: VariantName| format!("{MEDIA_PATH}/{id}/{}", variant.as_str());
+    let image = kind == AttachmentKind::Image;
+    MediaUrls {
+        full: url(VariantName::Full),
+        large: image.then(|| url(VariantName::Large)),
+        thumb: image.then(|| url(VariantName::Thumb)),
+    }
+}
+
+/// The file extensions of the image types Beacon stores, as downloads are named.
+fn image_extension(content_type: &str) -> Option<&'static str> {
+    match content_type {
+        "image/jpeg" => Some("jpg"),
+        "image/png" => Some("png"),
+        "image/gif" => Some("gif"),
+        "image/webp" => Some("webp"),
+        _ => None,
+    }
+}
+
+/// `name` with the extension of the image type it's stored as: a WebP stored as a JPEG is
+/// downloaded as `photo.jpg`, not `photo.webp`. Names stay within 200 characters.
+pub(crate) fn name_for_type(name: &str, content_type: &str) -> String {
+    const MAX_CHARS: usize = 200;
+    let Some(extension) = image_extension(content_type) else {
+        return name.to_owned();
+    };
+    let stem = match name.rsplit_once('.') {
+        Some((stem, current))
+            if !stem.is_empty()
+                && ["jpg", "jpeg", "jpe", "jfif", "png", "gif", "webp"]
+                    .iter()
+                    .any(|known| current.eq_ignore_ascii_case(known)) =>
+        {
+            stem
+        }
+        _ => name,
+    };
+    let room = MAX_CHARS - extension.len() - 1;
+    let stem: String = stem.chars().take(room).collect();
+    format!("{stem}.{extension}")
+}
+
 /// JPEG, PNG, GIF and WebP uploads become images; everything else is a file, served only as a
 /// download.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, ToSchema)]
@@ -106,6 +296,27 @@ impl FromRequestParts<AppState> for Media {
 pub enum AttachmentKind {
     Image,
     File,
+}
+
+impl AttachmentKind {
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::Image => "image",
+            Self::File => "file",
+        }
+    }
+}
+
+impl TryFrom<String> for AttachmentKind {
+    type Error = String;
+
+    fn try_from(value: String) -> Result<Self, String> {
+        match value.as_str() {
+            "image" => Ok(Self::Image),
+            "file" => Ok(Self::File),
+            _ => Err(format!("unknown media kind {value:?}")),
+        }
+    }
 }
 
 /// Paths under the server's origin, such as `/api/v1/media/{id}/large`. Add `?download=1` to
@@ -186,4 +397,46 @@ pub struct LinkPreview {
     pub site_name: Option<String>,
     #[schema(required = true)]
     pub image: Option<LinkPreviewImage>,
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn stored_images_are_named_for_their_type() {
+        for (name, content_type, named) in [
+            ("photo.webp", "image/jpeg", "photo.jpg"),
+            ("photo.JPEG", "image/jpeg", "photo.jpg"),
+            ("scan.png", "image/png", "scan.png"),
+            ("IMG_0001", "image/jpeg", "IMG_0001.jpg"),
+            ("notes.txt", "image/png", "notes.txt.png"),
+            (".jpg", "image/jpeg", ".jpg.jpg"),
+            ("report.pdf", "application/pdf", "report.pdf"),
+        ] {
+            assert_eq!(name_for_type(name, content_type), named, "{name}");
+        }
+        let long = format!("{}.webp", "é".repeat(198));
+        let renamed = name_for_type(&long, "image/jpeg");
+        assert_eq!(renamed.chars().count(), 200);
+        assert!(renamed.ends_with("é.jpg"), "{renamed}");
+    }
+
+    #[test]
+    fn files_have_full_only() {
+        let id: Uuid = "0192f3a4-1c2d-7e3f-8a9b-0c1d2e3f4a5b".parse().unwrap();
+
+        assert_eq!(
+            media_urls(id, AttachmentKind::File),
+            MediaUrls {
+                full: format!("/api/v1/media/{id}/full"),
+                large: None,
+                thumb: None,
+            }
+        );
+        assert_eq!(
+            media_urls(id, AttachmentKind::Image).thumb,
+            Some(format!("/api/v1/media/{id}/thumb"))
+        );
+    }
 }

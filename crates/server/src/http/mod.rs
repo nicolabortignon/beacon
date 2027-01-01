@@ -9,7 +9,7 @@ mod static_files;
 use std::sync::LazyLock;
 
 use axum::Router;
-use axum::extract::{OriginalUri, Request};
+use axum::extract::{DefaultBodyLimit, OriginalUri, Request};
 use axum::http::{HeaderValue, header};
 use axum::middleware::{Next, from_fn, from_fn_with_state};
 use axum::response::{IntoResponse, Response};
@@ -21,6 +21,7 @@ use utoipa_axum::routes;
 
 use crate::auth::{csrf, handlers as auth, session};
 use crate::groups::{self, members, requests};
+use crate::media::{serve as media, upload as uploads};
 use crate::{AppState, feed, hashtags, invites, openapi, posts, setup, users};
 
 /// Where the JSON API is mounted.
@@ -83,6 +84,15 @@ pub(crate) fn documented_api_routes() -> OpenApiRouter<AppState> {
         .routes(routes!(feed::seen))
         .routes(routes!(hashtags::list))
         .routes(routes!(feed::hashtag))
+        // Uploads stream their own bodies, up to BEACON_UPLOAD_MAX_MB; every other route keeps
+        // axum's default limit.
+        .merge(
+            OpenApiRouter::new()
+                .routes(routes!(uploads::create))
+                .layer(DefaultBodyLimit::disable()),
+        )
+        .routes(routes!(uploads::delete))
+        .routes(routes!(media::get))
 }
 
 async fn openapi_json() -> impl IntoResponse {
