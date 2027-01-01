@@ -11,7 +11,7 @@ import {COMPOSER_NODES} from './nodes';
 
 /**
  * Posts the editor can't hold exactly, and why. For these, what readers see stays the same: the
- * same text, mentions and hashtags.
+ * same text, mentions, hashtags and links.
  */
 const HELD_LOOSELY: Readonly<Record<string, string>> = {
   'formatting nested more than 64 deep adds no structure, so text joins the level above':
@@ -68,8 +68,8 @@ function throughTheEditor(blocks: Block[]): string {
 
 /** What a reader sees, without regard to how it's spaced or broken into lines. */
 function seen(source: string) {
-  const {mentions, hashtags, plainText} = extractBeaconMarkdown(source);
-  return {mentions, hashtags, plainText: plainText.replace(/\s+/g, ' ')};
+  const {mentions, hashtags, links, plainText} = extractBeaconMarkdown(source);
+  return {mentions, hashtags, links, plainText: plainText.replace(/\s+/g, ' ')};
 }
 
 describe.each(beaconMarkdownFixtures)('the composer: $name', fixture => {

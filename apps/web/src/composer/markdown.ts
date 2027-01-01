@@ -45,9 +45,11 @@ import {$createMentionNode, $isMentionNode, MentionNode} from './MentionNode';
 
 // The composer writes Beacon Markdown with @lexical/markdown, plus these rules:
 // - mentions are MentionNodes, written as `@[Name](user:<id>)`;
-// - text is escaped with Beacon's syntax in mind: hashtags and bare URLs are written as they were
-//   typed, formatted or not (escaping a `_` in them would end the hashtag or break the link), and
-//   everything else that Markdown would read as syntax is escaped;
+// - text is escaped with Beacon's syntax in mind: hashtags, and the bare URLs the editor holds as
+//   links, are written as they were typed, formatted or not (escaping a `_` in them would end the
+//   hashtag or break the link), and everything else that Markdown would read as syntax is escaped;
+// - a URL in text that isn't a link (readers saw it as text) gets its colon escaped, `https\://`,
+//   so it stays text rather than becoming a link when the post is saved;
 // - a `#` that was escaped in the post being edited stays escaped (LiteralHashNode);
 // - a line of a paragraph, quote or list item that would start a block (`# `, `> `, `- `, `1. `,
 //   a rule or a setext underline) is escaped, so text typed as text stays text;
@@ -90,15 +92,22 @@ export function hashtagsIn(text: string): HashtagMatch[] {
   }
 }
 
-/** A bare URL, which the parser turns into a link. Written as typed. */
+/** A bare URL, which the parser turns into a link. Written as typed when it's a link. */
 const BARE_URL = /https?:\/\/[^\s<]+/giu;
+
+/** The colon of every `http://` or `https://` in text, which the parser would make a link. */
+const URL_COLON = /(https?):(?=\/\/)/giu;
 
 /** Characters plain text escapes so Markdown reads them literally. */
 const SPECIAL = /[\\*_~`[\]<&]/g;
 
-/** Applies `outside` and `inside` to the parts of `text` outside and inside hashtags and URLs. */
+/**
+ * Applies `outside` and `inside` to the parts of `text` outside and inside hashtags, and URLs when
+ * `keepUrls` (the text of a link the editor found).
+ */
 function mapAroundKept(
   text: string,
+  keepUrls: boolean,
   outside: (part: string) => string,
   inside: (part: string) => string
 ): string {
@@ -106,8 +115,10 @@ function mapAroundKept(
     hashtag.index,
     hashtag.index + 1 + hashtag.text.length
   ]);
-  for (const match of text.matchAll(BARE_URL)) {
-    keep.push([match.index, match.index + match[0].length]);
+  if (keepUrls) {
+    for (const match of text.matchAll(BARE_URL)) {
+      keep.push([match.index, match.index + match[0].length]);
+    }
   }
   keep.sort((a, b) => a[0] - b[0]);
   let output = '';
@@ -120,13 +131,19 @@ function mapAroundKept(
   return output + outside(text.slice(position));
 }
 
-/** Escapes plain text, leaving hashtags and bare URLs as typed. */
-export function escapeText(text: string): string {
-  return mapAroundKept(
-    text,
-    part => part.replace(SPECIAL, '\\$&'),
-    part => part
-  );
+/**
+ * Escapes plain text, leaving hashtags as typed. Bare URLs are written as typed in the text of a
+ * link the editor found (`inLink`); anywhere else a URL is text, so its colon is escaped.
+ */
+export function escapeText(text: string, inLink = false): string {
+  const escaped = mapAroundKept(text, inLink, part => part.replace(SPECIAL, '\\$&'), part => part);
+  // On the whole text: a hashtag can end right before the colon (`#https://…`).
+  return inLink ? escaped : escaped.replace(URL_COLON, '$1\\:');
+}
+
+/** Whether `node` is in a link the editor found in the text, written bare where it reads back. */
+function $isInFoundLink(node: LexicalNode): boolean {
+  return $findMatchingParent(node, $isAutoLinkNode) !== null;
 }
 
 /** Whether the export under way is writing the label of a link found in the text. */
@@ -151,9 +168,12 @@ const STAND_INS = new Map(
   [...'\\*_~`[]<&'].map((character, index) => [character, String.fromCharCode(0xfdd0 + index)])
 );
 const LITERAL_HASH_STAND_IN = String.fromCharCode(0xfdd0 + STAND_INS.size);
+/** The escaped colon of a URL in formatted text that isn't a link. */
+const URL_COLON_STAND_IN = String.fromCharCode(0xfdd0 + STAND_INS.size + 1);
 const RESTORED = new Map([
   ...[...STAND_INS].map(([character, standIn]): [string, string] => [standIn, character]),
-  [LITERAL_HASH_STAND_IN, '\\#']
+  [LITERAL_HASH_STAND_IN, '\\#'],
+  [URL_COLON_STAND_IN, '\\:']
 ]);
 const ANY_STAND_IN = /[\uFDD0-\uFDEF]/;
 const STAND_IN = /[\uFDD0-\uFDEF]/g;
@@ -191,25 +211,31 @@ const PLAIN_TEXT: TextMatchTransformer = {
   export: node => {
     if (!$isTextNode(node) || node.getType() !== 'text' || node.getFormat() !== 0) return null;
     const text = node.getTextContent();
-    return $isInLabel(node) ? text.replace(SPECIAL, '\\$&') : escapeText(text);
+    return $isInLabel(node) ? text.replace(SPECIAL, '\\$&') : escapeText(text, $isInFoundLink(node));
   },
   regExp: NEVER,
   type: 'text-match'
 };
 
-/** Formatted text, where hashtags and bare URLs are kept as typed through stand-ins. */
+/**
+ * Formatted text, where hashtags and the bare URLs of links are kept as typed through stand-ins,
+ * and a URL that isn't a link gets an escaped colon the same way.
+ */
 const FORMATTED_TEXT: TextMatchTransformer = {
   dependencies: [],
   export: (node, _exportChildren, exportFormat) => {
     if (!usingStandIns || !$isTextNode(node) || node.getType() !== 'text') return null;
     if (node.getFormat() === 0 || node.hasFormat('code') || $isInLabel(node)) return null;
     const text = node.getTextContent();
+    const inLink = $isInFoundLink(node);
     const kept = mapAroundKept(
       text,
+      inLink,
       part => part,
       part => part.replace(SPECIAL, character => STAND_INS.get(character) ?? character)
     );
-    return kept === text ? null : exportFormat(node, kept);
+    const written = inLink ? kept : kept.replace(URL_COLON, `$1${URL_COLON_STAND_IN}`);
+    return written === text ? null : exportFormat(node, written);
   },
   regExp: NEVER,
   type: 'text-match'

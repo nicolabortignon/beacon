@@ -1,4 +1,4 @@
-import {type Block, parseBeaconMarkdown} from '@beacon/core';
+import {type Block, extractBeaconMarkdown, parseBeaconMarkdown} from '@beacon/core';
 import {$createCodeNode} from '@lexical/code-core';
 import {$createAutoLinkNode, $createLinkNode} from '@lexical/link';
 import {$createListItemNode, $createListNode} from '@lexical/list';
@@ -82,23 +82,45 @@ describe('composer Markdown', () => {
     );
   });
 
-  it('writes hashtags and bare URLs as typed, so the parser still finds them', () => {
-    const typed = '#release_notes, see https://wiki.example/Release_notes_2*';
-    expect(exported(paragraphs(() => [text(typed)]))).toBe(typed);
-  });
-
-  it('writes hashtags and bare URLs in formatted text as typed too', () => {
+  it('writes hashtags, and the bare URLs the editor holds as links, as typed', () => {
+    const url = 'https://wiki.example/Release_notes_2';
     expect(
       exported(
         paragraphs(() => [
-          text('see https://wiki.example/Release_notes_2', 'bold'),
+          text('#release_notes, see '),
+          $createAutoLinkNode(url).append(text(url))
+        ])
+      )
+    ).toBe(`#release_notes, see ${url}`);
+  });
+
+  it('writes hashtags and the bare URLs of links in formatted text as typed too', () => {
+    const url = 'https://wiki.example/Release_notes_2';
+    expect(
+      exported(
+        paragraphs(() => [
+          $createAutoLinkNode(url).append(text(url, 'bold')),
           text(' and '),
           text('#release_notes', 'italic'),
           text(' but '),
           text('snake_case', 'bold')
         ])
       )
-    ).toBe('**see https://wiki.example/Release_notes_2** and *#release_notes* but **snake\\_case**');
+    ).toBe(`**${url}** and *#release_notes* but **snake\\_case**`);
+  });
+
+  it('escapes the colon of a URL that is text, formatted or not, so it stays text', () => {
+    const body = exported(
+      paragraphs(() => [
+        text('see https://x.test/a_b and #tag:'),
+        text('HTTP://y.test', 'bold'),
+        text(' or #https://z.test')
+      ])
+    );
+    expect(body).toBe(
+      'see https\\://x.test/a\\_b and #tag:**HTTP\\://y.test** or #https\\://z.test'
+    );
+    expect(extractBeaconMarkdown(body).links).toEqual([]);
   });
 
   it('escapes what only looks like a hashtag', () => {
@@ -259,6 +281,19 @@ describe('editing a post’s Markdown', () => {
     expect(edited('**all **of** it** and *every *single* word*')).toBe(
       '**all of it** and *every single word*'
     );
+  });
+
+  it.each([
+    ['Example: https\\://example.com (not a link)', 'Example: https\\://example.com (not a link)'],
+    ['[https://x.test/shown](javascript:x)', 'https\\://x.test/shown'],
+    ['Old site: [https://old.example](/archive)', 'Old site: https\\://old.example'],
+    ['https:\\//example.com', 'https\\://example.com']
+  ])('keeps a URL that readers see as text as text: %s', (body, written) => {
+    expect(edited(body)).toBe(written);
+    const before = extractBeaconMarkdown(body);
+    const after = extractBeaconMarkdown(written);
+    expect(after.links).toEqual([]);
+    expect(after.plainText).toBe(before.plainText);
   });
 
   it('keeps the formatting around mentions', () => {

@@ -6149,7 +6149,7 @@
   },
   {
     "name": "a URL inside link text is part of that link",
-    "input": "[see https://x.test/inner](https://x.test/outer) and [https://x.test/a](https://x.test/b)",
+    "input": "[see https://x.test/inner](https://x.test/outer) and [https://x.test/shown](javascript:x)",
     "ast": [
       {
         "type": "paragraph",
@@ -6166,8 +6166,25 @@
           },
           {
             "type": "text",
-            "text": " and "
-          },
+            "text": " and https://x.test/shown"
+          }
+        ]
+      }
+    ],
+    "mentions": [],
+    "hashtags": [],
+    "links": [
+      "https://x.test/outer"
+    ],
+    "plainText": "see https://x.test/inner and https://x.test/shown"
+  },
+  {
+    "name": "a link whose text is another URL keeps its own destination",
+    "input": "[https://x.test/a](https://x.test/b)",
+    "ast": [
+      {
+        "type": "paragraph",
+        "children": [
           {
             "type": "link",
             "href": "https://x.test/b",
@@ -6184,10 +6201,9 @@
     "mentions": [],
     "hashtags": [],
     "links": [
-      "https://x.test/outer",
       "https://x.test/b"
     ],
-    "plainText": "see https://x.test/inner and https://x.test/a"
+    "plainText": "https://x.test/a"
   },
   {
     "name": "URLs in HTML shown as text are links",
