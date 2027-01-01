@@ -8,6 +8,8 @@ import {
   INDENT,
   layoutChart,
   type LayoutMode,
+  MIN_CARD_WIDTH,
+  MIN_INDENT,
   PADDING,
   ROW_HEIGHT
 } from './orgChartLayout';
@@ -158,7 +160,7 @@ describe('layoutChart', () => {
   it('gives "Show more", loading and error rows a shorter box', () => {
     const nodes: ChartNode[] = [
       p('a', 1, [{kind: 'loading', key: 'a/~loading', level: 2, managerId: 'a'}]),
-      {kind: 'more', key: '~more', level: 1, managerId: null, cursor: 'c', remaining: null}
+      {kind: 'more', key: '~more', level: 1, managerId: null, cursor: 'c', shown: 0, total: null}
     ];
     for (const mode of ['chart', 'list'] as LayoutMode[]) {
       const layout = layoutChart(nodes, mode);
@@ -178,5 +180,112 @@ describe('layoutChart', () => {
     expectSound(nodes, list);
     // The list is never wider than its deepest level needs.
     expect(list.width).toBe(4 * INDENT + CARD_WIDTH + 2 * PADDING);
+  });
+
+  it('grows rows to their measured heights, pushing the rows after them down', () => {
+    const nodes = [p('a', 1, [p('a/b', 2), p('a/c', 2)]), p('d', 1)];
+    const heights = new Map([
+      ['a/b', 150],
+      ['d', 120]
+    ]);
+    for (const mode of ['chart', 'list'] as LayoutMode[]) {
+      const estimated = layoutChart(nodes, mode);
+      const measured = layoutChart(nodes, mode, {heights});
+
+      expect(box(measured, 'a/b').height).toBe(150);
+      expect(box(measured, 'a/c').y - box(estimated, 'a/c').y).toBe(150 - CARD_HEIGHT);
+      // Rows not measured yet keep their estimate.
+      expect(box(measured, 'a').height).toBe(CARD_HEIGHT);
+      expectSound(nodes, measured);
+    }
+    // In the list, everything under a taller row moves down with it.
+    const list = layoutChart(nodes, 'list', {heights});
+    expect(box(list, 'd').y - box(layoutChart(nodes, 'list'), 'd').y).toBe(150 - CARD_HEIGHT);
+    expect(box(list, 'd').height).toBe(120);
+  });
+
+  it('never makes a row shorter than its minimum', () => {
+    const layout = layoutChart([p('a', 1)], 'list', {heights: new Map([['a', 40]])});
+    expect(box(layout, 'a').height).toBe(CARD_HEIGHT);
+  });
+});
+
+/** A chain of open branches `depth` levels deep, with a colleague at each level. */
+function deepTree(depth: number, prefix = '', level = 1): ChartNode[] {
+  const key = `${prefix}${level}`;
+  const children = level < depth ? deepTree(depth, `${key}/`, level + 1) : [];
+  return [p(key, level, children), p(`${key}-peer`, level)];
+}
+
+describe('the list layout on narrow screens', () => {
+  /** Screen widths less the page's margins, in CSS pixels, at S2's medium and large scales. */
+  const widths = [288, 358, 700];
+  const scales = [1, 1.25];
+
+  it('fits the width it has at every screen size and scale, without scrolling sideways', () => {
+    for (const pixels of widths) {
+      for (const scale of scales) {
+        const available = pixels / scale;
+        for (const depth of [1, 2, 3, 4, 6, 8]) {
+          const nodes = deepTree(depth);
+          const layout = layoutChart(nodes, 'list', {available});
+          const label = `${pixels}px at ${scale}, ${depth} levels`;
+
+          expect(layout.width, label).toBeLessThanOrEqual(available);
+          expectSound(nodes, layout);
+          for (const node of rows(nodes)) {
+            const {width} = box(layout, node.key);
+            expect(width, label).toBeLessThanOrEqual(CARD_WIDTH);
+            expect(width, label).toBeGreaterThanOrEqual(MIN_CARD_WIDTH);
+          }
+        }
+      }
+    }
+  });
+
+  it('keeps full-width cards and the full indent when there is room', () => {
+    for (const scale of scales) {
+      const nodes = deepTree(4);
+      const layout = layoutChart(nodes, 'list', {available: 700 / scale});
+      expect(layout).toEqual(layoutChart(nodes, 'list'));
+    }
+  });
+
+  it('narrows cards to the width left at their level, keeping the indent step', () => {
+    // 358px at the medium scale: 342 inside the padding.
+    const at358 = layoutChart(deepTree(4), 'list', {available: 358});
+    expect(['1', '1/2', '1/2/3', '1/2/3/4'].map(key => box(at358, key).width)).toEqual([
+      240, 240, 240, 222
+    ]);
+    expect(box(at358, '1/2/3/4').x).toBe(PADDING + 3 * INDENT);
+    expect(at358.width).toBe(358);
+
+    // 288px at the large (touch) scale: 230.4 units, 214.4 inside the padding. Even the top
+    // level's cards are narrower than usual.
+    const at288 = layoutChart(deepTree(2), 'list', {available: 288 / 1.25});
+    expect(box(at288, '1').width).toBe(214);
+    expect(box(at288, '1/2').width).toBe(174);
+    expect(box(at288, '1/2').x).toBe(PADDING + INDENT);
+  });
+
+  it('shrinks the indent step for deep levels, but not below its minimum', () => {
+    const available = 288 / 1.25;
+    const indentOf = (layout: ChartLayout) => box(layout, '1/2').x - box(layout, '1').x;
+
+    const four = layoutChart(deepTree(4), 'list', {available});
+    expect(indentOf(four)).toBeLessThan(INDENT);
+    expect(indentOf(four)).toBeGreaterThan(MIN_INDENT);
+    expect(box(four, '1/2/3/4').x).toBe(PADDING + 3 * indentOf(four));
+
+    // Past what fits even at the smallest step, cards keep their minimum width and the list
+    // scrolls sideways.
+    const twelve = layoutChart(deepTree(12), 'list', {available});
+    expect(indentOf(twelve)).toBe(MIN_INDENT);
+    expect(twelve.width).toBeGreaterThan(available);
+  });
+
+  it('leaves the chart layout as wide as it needs, scrolling sideways', () => {
+    const nodes = bigTree(4, 4);
+    expect(layoutChart(nodes, 'chart', {available: 288})).toEqual(layoutChart(nodes, 'chart'));
   });
 });

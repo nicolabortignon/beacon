@@ -1,9 +1,10 @@
 import type {OrgChartPage, OrgChartPerson} from '@beacon/core';
 import {act, screen, waitFor, within} from '@testing-library/react';
-import {describe, expect, it} from 'vitest';
+import {describe, expect, it, vi} from 'vitest';
 import {member, owner, profileOf, summaryOf} from '../test/fixtures';
 import {json, type MockRoutes, problem} from '../test/mockApi';
 import {renderApp} from '../test/renderApp';
+import {setScreenWidth} from '../test/screenWidth';
 import {ORG_CHART_PAGE_SIZE} from './orgChartApi';
 
 function idOf(n: number): string {
@@ -55,6 +56,49 @@ function focus(row: HTMLElement) {
   expect(document.activeElement).toBe(row);
 }
 
+/** A layout length, as the chart writes it: layout units times S2's scale. */
+function scaled(value: number): string {
+  return `calc(${value}px * var(--s2-scale, 1))`;
+}
+
+/**
+ * Stands in for the browser's ResizeObserver, which jsdom lacks: `resizeAll` reports every
+ * element being watched as resized, as the browser does once it has laid them out.
+ */
+function fakeResizeObservers() {
+  const observers = new Set<{callback: ResizeObserverCallback; targets: Set<Element>}>();
+  vi.stubGlobal(
+    'ResizeObserver',
+    class {
+      private readonly watching: {callback: ResizeObserverCallback; targets: Set<Element>};
+      constructor(callback: ResizeObserverCallback) {
+        this.watching = {callback, targets: new Set()};
+        observers.add(this.watching);
+      }
+      observe(target: Element) {
+        this.watching.targets.add(target);
+      }
+      unobserve(target: Element) {
+        this.watching.targets.delete(target);
+      }
+      disconnect() {
+        this.watching.targets.clear();
+        observers.delete(this.watching);
+      }
+    }
+  );
+  return {
+    resizeAll() {
+      act(() => {
+        for (const {callback, targets} of observers) {
+          const entries = [...targets].map(target => ({target}) as ResizeObserverEntry);
+          callback(entries, {} as ResizeObserver);
+        }
+      });
+    }
+  };
+}
+
 describe('People tabs', () => {
   it('switches between the directory and the org chart, each with its own address', async () => {
     const {user, router} = renderApp('/people', {
@@ -85,15 +129,19 @@ describe('org chart', () => {
     const tree = await chart();
 
     const zara = await within(tree).findByRole('row', {name: /^Zara Chief/});
-    expect(zara.getAttribute('aria-label')).toBe('Zara Chief, Job 1 · Finance, 2 reports');
+    expect(zara.getAttribute('aria-label')).toBe('Zara Chief, Job 1, Finance, 2 reports');
     expect(zara.getAttribute('aria-level')).toBe('1');
     expect(zara.getAttribute('aria-posinset')).toBe('1');
     expect(zara.getAttribute('aria-setsize')).toBe('2');
     expect(zara.getAttribute('aria-expanded')).toBe('false');
     expect(zara.getAttribute('data-href')).toBe(`/people/${ceo.id}`);
     expect(zara.textContent).toContain('2 reports');
+    // The dot between job and department is for the eye only.
+    expect(zara.textContent).toContain('Job 1 · Finance');
+    const dot = within(zara).getByText('·');
+    expect(dot.getAttribute('aria-hidden')).toBe('true');
     const lou = rowFor(tree, 'Lou Loner');
-    expect(lou.getAttribute('aria-label')).toBe('Lou Loner, Job 6 · Finance');
+    expect(lou.getAttribute('aria-label')).toBe('Lou Loner, Job 6, Finance');
     expect(lou.hasAttribute('aria-expanded')).toBe(false);
     expect(api.calls('GET /api/v1/org-chart')[0]?.url.searchParams.get('limit')).toBe(
       String(ORG_CHART_PAGE_SIZE)
@@ -179,7 +227,9 @@ describe('org chart', () => {
     const tree = await chart();
     focus(await within(tree).findByRole('row', {name: /^Zara Chief/}));
     await user.keyboard('{ArrowRight}');
-    const more = await within(tree).findByRole('row', {name: 'Show 2 more'});
+    const more = await within(tree).findByRole('row', {name: 'Show 2 more of 5'});
+    // React Aria counts the tail row in the set size, so its label gives the level's real size.
+    expect(more.getAttribute('aria-setsize')).toBe('4');
 
     focus(more);
     await user.keyboard('{Enter}');
@@ -188,7 +238,7 @@ describe('org chart', () => {
     const report3 = await within(tree).findByRole('row', {name: /^Report 3/});
     await waitFor(() => expect(document.activeElement).toBe(report3));
     expect(rowFor(tree, 'Report 4')).toBeDefined();
-    expect(within(tree).queryByRole('row', {name: 'Show 2 more'})).toBeNull();
+    expect(within(tree).queryByRole('row', {name: /^Show/})).toBeNull();
     const calls = api.calls('GET /api/v1/org-chart/:id/reports');
     expect(calls.map(call => call.url.searchParams.get('cursor'))).toEqual([null, 'more']);
     expect(rowFor(tree, 'Report 3').getAttribute('aria-posinset')).toBe('4');
@@ -237,6 +287,93 @@ describe('org chart', () => {
     });
 
     expect(await screen.findByRole('heading', {name: 'No reporting lines yet'})).toBeDefined();
+  });
+
+  it('says so when nobody has a manager, even with more at the top than a page holds', async () => {
+    renderApp('/people?tab=org-chart', {
+      routes: {'GET /api/v1/org-chart': () => page([cto, loner], 'next')}
+    });
+
+    expect(await screen.findByRole('heading', {name: 'No reporting lines yet'})).toBeDefined();
+  });
+
+  it('has no flat-organisation note when the top has a manager', async () => {
+    renderApp('/people?tab=org-chart', {routes: organisation()});
+    await within(await chart()).findByRole('row', {name: /^Zara Chief/});
+
+    expect(screen.queryByRole('heading', {name: 'No reporting lines yet'})).toBeNull();
+  });
+
+  it('finds people by name as you type, never "Show more"', async () => {
+    const reports = [0, 1, 2].map(index => chartPerson(10 + index, `Report ${index}`));
+    const shira = chartPerson(7, 'Shira Solo');
+    const {user} = renderApp('/people?tab=org-chart', {
+      routes: {
+        'GET /api/v1/org-chart': () => page([{...ceo, reportCount: 5}, shira]),
+        'GET /api/v1/org-chart/:id/reports': () => page(reports, 'more')
+      }
+    });
+    const tree = await chart();
+    focus(await within(tree).findByRole('row', {name: /^Zara Chief/}));
+    await user.keyboard('{ArrowRight}');
+    await within(tree).findByRole('row', {name: 'Show 2 more of 5'});
+    focus(rowFor(tree, 'Report 2'));
+
+    await user.keyboard('sh');
+
+    expect(document.activeElement).toBe(rowFor(tree, 'Shira Solo'));
+  });
+
+  it('stops loading open branches while a branch above them is closed', async () => {
+    const {user, api, queryClient} = renderApp('/people?tab=org-chart', {routes: organisation()});
+    const tree = await chart();
+    focus(await within(tree).findByRole('row', {name: /^Zara Chief/}));
+    await user.keyboard('{ArrowRight}');
+    focus(await within(tree).findByRole('row', {name: /^Victor Vice/}));
+    await user.keyboard('{ArrowRight}');
+    await within(tree).findByRole('row', {name: /^Ivy Engineer/});
+    focus(rowFor(tree, 'Zara Chief'));
+    await user.keyboard('{ArrowLeft}');
+    await waitFor(() => expect(within(tree).queryByRole('row', {name: /^Victor Vice/})).toBeNull());
+    const reportsOf = (id: string) =>
+      api.calls('GET /api/v1/org-chart/:id/reports').filter(call => call.params.id === id).length;
+    const before = [reportsOf(ceo.id), reportsOf(vp.id)];
+
+    await act(() => queryClient.invalidateQueries({queryKey: ['org-chart']}));
+
+    // Victor's branch is still open, under Zara's closed one: neither loads again.
+    expect([reportsOf(ceo.id), reportsOf(vp.id)]).toEqual(before);
+    expect(api.calls('GET /api/v1/org-chart').length).toBeGreaterThan(1);
+  });
+
+  it('fits the list to a narrow screen, and grows cards to fit their text', async () => {
+    setScreenWidth(320);
+    const observers = fakeResizeObservers();
+    // 320px less the page's margins is 288px: at the touch scale, 230 layout units.
+    vi.spyOn(HTMLElement.prototype, 'clientWidth', 'get').mockReturnValue(230);
+    renderApp('/people?tab=org-chart', {routes: organisation()});
+    const tree = await chart();
+    const zara = await within(tree).findByRole('row', {name: /^Zara Chief/});
+
+    // The list is the default on a narrow screen; its cards narrow to the width less the padding.
+    expect(screen.getByRole('radio', {name: 'List'}).getAttribute('aria-checked')).toBe('true');
+    expect(zara.style.width).toBe(scaled(214));
+    expect(zara.style.height).toBe('');
+    expect(zara.style.minHeight).toBe(scaled(96));
+    expect(rowFor(tree, 'Lou Loner').style.top).toBe(scaled(8 + 96 + 12));
+
+    // Zara's name and job wrap, and her card grows: Lou moves down to make room.
+    const measure = HTMLElement.prototype.getBoundingClientRect;
+    vi.spyOn(HTMLElement.prototype, 'getBoundingClientRect').mockImplementation(function (
+      this: HTMLElement
+    ) {
+      return this.dataset.key === ceo.id ? ({height: 150} as DOMRect) : measure.call(this);
+    });
+    observers.resizeAll();
+
+    await waitFor(() =>
+      expect(rowFor(tree, 'Lou Loner').style.top).toBe(scaled(8 + 150 + 12))
+    );
   });
 
   it('switches between the chart and list layouts, keeping the same tree', async () => {
@@ -299,6 +436,66 @@ describe('showing a person in the org chart', () => {
       'Una Under',
       'Show more people'
     ]);
+    expect(within(tree).getByRole('row', {name: 'Show more people, 2 shown'})).toBeDefined();
+  });
+
+  it('shows them however far down their managers\' levels they are', async () => {
+    // Zara has 150 reports and Vera 150: the first page of each holds three people, and neither
+    // Vera nor Yuri is among them.
+    const zara = {...ceo, reportCount: 150};
+    const vera = chartPerson(40, 'Vera Far', 150);
+    const yuri = chartPerson(41, 'Yuri Target', 0);
+    const firstPage = (prefix: string, from: number) =>
+      page(
+        Array.from({length: 3}, (_, index) => chartPerson(from + index, `${prefix} ${index}`)),
+        'more'
+      );
+    const {api} = renderApp(`/people?tab=org-chart&focus=${yuri.id}`, {
+      routes: {
+        'GET /api/v1/org-chart': () => page([zara]),
+        'GET /api/v1/org-chart/:id/reports': ({params}) =>
+          params.id === zara.id ? firstPage('Report', 50) : firstPage('Team', 60),
+        ...chainRoute([zara, vera, yuri])
+      }
+    });
+    const tree = await chart();
+
+    const yuriRow = await within(tree).findByRole('row', {name: /^Yuri Target/});
+    await waitFor(() => expect(document.activeElement).toBe(yuriRow));
+    expect(yuriRow.getAttribute('aria-level')).toBe('3');
+    expect(rowNames(tree).map(label => label.split(',')[0])).toEqual([
+      'Zara Chief',
+      'Report 0',
+      'Report 1',
+      'Report 2',
+      'Vera Far',
+      'Team 0',
+      'Team 1',
+      'Team 2',
+      'Yuri Target',
+      'Show 146 more of 150',
+      'Show 146 more of 150'
+    ]);
+    expect(screen.queryByRole('heading', {name: /couldn’t be found/})).toBeNull();
+    // Yuri has no reports, so nothing asks for them.
+    const asked = api.calls('GET /api/v1/org-chart/:id/reports').map(call => call.params.id);
+    expect(new Set(asked)).toEqual(new Set([zara.id, vera.id]));
+  });
+
+  it('says so when their levels have arrived without them', async () => {
+    // The top says Zara has no reports, though the chain says Victor reports to her.
+    renderApp(`/people?tab=org-chart&focus=${vp.id}`, {
+      routes: {
+        'GET /api/v1/org-chart': () => page([{...ceo, reportCount: 0}]),
+        'GET /api/v1/org-chart/:id/reports': () => page([vp]),
+        ...chainRoute([ceo, vp])
+      }
+    });
+
+    expect(
+      await screen.findByRole('heading', {name: 'This person couldn’t be found in the chart'})
+    ).toBeDefined();
+    expect(within(await chart()).queryByRole('row', {name: /^Victor Vice/})).toBeNull();
   });
 
   it('says so when the person is not in the chart', async () => {

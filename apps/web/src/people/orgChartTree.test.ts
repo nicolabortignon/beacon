@@ -3,7 +3,9 @@ import {describe, expect, it} from 'vitest';
 import {
   buildChart,
   type ChartNode,
+  chainExtras,
   chainKeys,
+  chainLevelsReady,
   expandedManagers,
   type LevelState,
   levelFromPages,
@@ -107,7 +109,8 @@ describe('buildChart', () => {
       level: 2,
       managerId: 'a',
       cursor: 'a-2',
-      remaining: 3
+      shown: 2,
+      total: 5
     });
     expect(chart[1]).toEqual({
       kind: 'more',
@@ -115,22 +118,82 @@ describe('buildChart', () => {
       level: 1,
       managerId: null,
       cursor: 'top-2',
-      remaining: null
+      shown: 1,
+      total: null
     });
   });
 
   it('adds the person a chain starts from at the top when the top has not listed them', () => {
     const top = ready([person('a', 1)], 'top-2');
     const levelOf = (manager: string | null) => (manager === null ? top : undefined);
+    const build = (chain: OrgChartPerson[]) =>
+      buildChart({levelOf, expanded: new Set(), extras: chainExtras(chain)});
 
-    expect(outline(buildChart({levelOf, expanded: new Set(), extraRoot: person('z')}))).toEqual([
-      'a',
-      'z',
-      '~tail (more)'
+    expect(outline(build([person('z')]))).toEqual(['a', 'z', '~tail (more)']);
+    expect(build([person('z')]).at(-1)).toMatchObject({shown: 2});
+    expect(outline(build([person('a', 1)]))).toEqual(['a', '~tail (more)']);
+  });
+
+  it('places everyone on a chain in their level, however far down its pages they are', () => {
+    // Nobody on the chain is on the first page of their level: Vera is past the first page of
+    // Zara's 150 reports, and Yuri past the first page of Vera's 150.
+    const zara = person('zara', 150);
+    const vera = person('vera', 150);
+    const yuri = person('yuri');
+    const levels: Record<string, LevelState> = {
+      top: ready([zara]),
+      zara: ready([person('r0'), person('r1'), person('r2')], 'zara-2'),
+      vera: ready([person('t0'), person('t1'), person('t2')], 'vera-2')
+    };
+    const chain = [zara, vera, yuri];
+
+    const chart = buildChart({
+      levelOf: manager => levels[manager ?? 'top'],
+      expanded: new Set(chainKeys(chain)),
+      extras: chainExtras(chain)
+    });
+
+    expect(outline(chart)).toEqual([
+      'zara',
+      '  zara/r0',
+      '  zara/r1',
+      '  zara/r2',
+      '  zara/vera',
+      '    zara/vera/t0',
+      '    zara/vera/t1',
+      '    zara/vera/t2',
+      '    zara/vera/yuri',
+      '    zara/vera/~tail (more)',
+      '  zara/~tail (more)'
     ]);
-    expect(outline(buildChart({levelOf, expanded: new Set(), extraRoot: person('a', 1)}))).toEqual(
-      ['a', '~tail (more)']
-    );
+    // The tail counts the extra row among those shown: 146 of Vera's 150 are still to come.
+    const veraRow = chart[0]?.kind === 'person' ? chart[0].children[3] : undefined;
+    expect(veraRow?.kind === 'person' && veraRow.children.at(-1)).toMatchObject({
+      kind: 'more',
+      shown: 4,
+      total: 150
+    });
+  });
+
+  it('shows someone from a chain once, in their place, when their page arrives', () => {
+    const zara = person('zara', 5);
+    const vera = person('vera');
+    const levelOf = (manager: string | null) =>
+      manager === null ? ready([zara]) : ready([person('a'), vera, person('z')], 'next');
+
+    const chart = buildChart({
+      levelOf,
+      expanded: new Set(['zara']),
+      extras: chainExtras([zara, vera])
+    });
+
+    expect(outline(chart)).toEqual([
+      'zara',
+      '  zara/a',
+      '  zara/vera',
+      '  zara/z',
+      '  zara/~tail (more)'
+    ]);
   });
 
   it('keeps keys apart in a reporting loop, one level per opening', () => {
@@ -189,14 +252,64 @@ describe('keys', () => {
     expect(siblingKey('~tail', 'c')).toBe('c');
   });
 
-  it('opens every step of a chain, down to the person', () => {
+  it('keys every step of a chain, down to the person', () => {
     expect(chainKeys([person('a'), person('b'), person('c')])).toEqual(['a', 'a/b', 'a/b/c']);
     expect(chainKeys([])).toEqual([]);
   });
 
-  it('finds the person a key ends with, and whose reports the expanded keys need', () => {
+  it('puts each person on a chain in the level of the one above them', () => {
+    const [a, b, c] = [person('a', 1), person('b', 1), person('c')];
+    expect(chainExtras([a, b, c])).toEqual(
+      new Map([
+        [null, a],
+        ['a', b],
+        ['b', c]
+      ])
+    );
+    expect(chainExtras([])).toEqual(new Map());
+  });
+
+  it('finds the person a key ends with', () => {
     expect(personIdOf('a/b/c')).toBe('c');
     expect(personIdOf('a')).toBe('a');
+  });
+
+  it('asks for the reports of open branches in view only, each manager once', () => {
     expect(expandedManagers(['a', 'a/b', 'x/b', 'a/b/c'])).toEqual(['a', 'b', 'c']);
+    // Under a closed branch, open ones are out of view: nothing loads for them.
+    expect(expandedManagers(['a/b', 'a/b/c', 'd'])).toEqual(['d']);
+    expect(expandedManagers([])).toEqual([]);
+  });
+});
+
+describe('chainLevelsReady', () => {
+  const chain = [person('a', 1), person('b', 1), person('c')];
+  const levels: Record<string, LevelState> = {
+    top: ready([person('a', 1)]),
+    a: ready([person('b', 1)]),
+    b: ready([person('c')])
+  };
+  const levelOf = (manager: string | null) => levels[manager ?? 'top'];
+
+  it('is true once the top and every level down to the person have arrived and are open', () => {
+    expect(chainLevelsReady(chain, levelOf, new Set(['a', 'a/b']))).toBe(true);
+    // The person's own reports don't matter.
+    expect(chainLevelsReady(chain, levelOf, new Set(['a', 'a/b', 'a/b/c']))).toBe(true);
+  });
+
+  it('is false while a level is loading or failed, or when a branch on the way is closed', () => {
+    const empty = (status: 'loading' | 'error'): LevelState => ({
+      people: [],
+      nextCursor: null,
+      status
+    });
+    const loading = (manager: string | null) =>
+      manager === 'b' ? empty('loading') : levelOf(manager);
+    const failed = (manager: string | null) =>
+      manager === null ? empty('error') : levelOf(manager);
+    expect(chainLevelsReady(chain, loading, new Set(['a', 'a/b']))).toBe(false);
+    expect(chainLevelsReady(chain, failed, new Set(['a', 'a/b']))).toBe(false);
+    expect(chainLevelsReady(chain, levelOf, new Set(['a/b']))).toBe(false);
+    expect(chainLevelsReady(chain, () => undefined, new Set(['a', 'a/b']))).toBe(false);
   });
 });

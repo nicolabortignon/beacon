@@ -41,8 +41,10 @@ export interface MoreNode extends NodeBase {
   /** Whose level: a manager's ID, or null for the top. */
   managerId: string | null;
   cursor: string;
-  /** How many people are still to come, when known (the manager's count says). */
-  remaining: number | null;
+  /** How many people the level shows so far. */
+  shown: number;
+  /** How many people the level has in all, when known (the manager's count says). */
+  total: number | null;
 }
 
 /** A level still loading, or that couldn't be loaded. */
@@ -75,16 +77,56 @@ export function personIdOf(key: string): string {
   return key.slice(key.lastIndexOf(SEPARATOR) + 1);
 }
 
-/** The people whose reports the open branches need, each once. */
+/**
+ * The people whose reports the open branches in view need, each once. A branch is in view when
+ * every branch above it is open too: one left open under a closed one loads nothing.
+ */
 export function expandedManagers(expanded: Iterable<string>): string[] {
-  return [...new Set([...expanded].map(personIdOf))];
+  const open = new Set(expanded);
+  const inView = (key: string): boolean => {
+    const cut = key.lastIndexOf(SEPARATOR);
+    return cut < 0 || (open.has(key.slice(0, cut)) && inView(key.slice(0, cut)));
+  };
+  return [...new Set([...open].filter(inView).map(personIdOf))];
 }
 
-/** The keys that open a chain (from the top down to a person) all the way to that person. */
+/** The keys of a chain's rows (from the top down to a person), one per step. */
 export function chainKeys(chain: readonly OrgChartPerson[]): string[] {
   const keys: string[] = [];
   for (const person of chain) keys.push(keyIn(keys.at(-1) ?? null, person.id));
   return keys;
+}
+
+/**
+ * Who to add to which level so a chain shows in full even where its people aren't on the pages
+ * loaded so far: its first person at the top (`null`), and each of the others among the reports
+ * of the one above them.
+ */
+export function chainExtras(
+  chain: readonly OrgChartPerson[]
+): Map<string | null, OrgChartPerson> {
+  return new Map(chain.map((person, index) => [index === 0 ? null : chain[index - 1]!.id, person]));
+}
+
+/**
+ * Whether everything that places the last person of a chain has arrived: the top, and the reports
+ * of each person above them, each branch open. If they aren't in the chart by then, they can't be
+ * found.
+ */
+export function chainLevelsReady(
+  chain: readonly OrgChartPerson[],
+  levelOf: (managerId: string | null) => LevelState | undefined,
+  expanded: ReadonlySet<string>
+): boolean {
+  const keys = chainKeys(chain);
+  return (
+    levelOf(null)?.status === 'ready' &&
+    chain
+      .slice(0, -1)
+      .every(
+        (person, index) => expanded.has(keys[index]!) && levelOf(person.id)?.status === 'ready'
+      )
+  );
 }
 
 interface BuildOptions {
@@ -93,14 +135,15 @@ interface BuildOptions {
   /** Keys of the open branches. */
   expanded: ReadonlySet<string>;
   /**
-   * Someone to show at the top even if the top hasn't listed them (yet): where the chain of the
-   * person being shown starts, which may be on a later page, or not at the top at all.
+   * Someone to show in a level (by manager, or `null` for the top) even if its pages haven't
+   * listed them (yet): the people on the chain of the person being shown, who may be on a later
+   * page, or, for the chain's first person, not at the top at all. See `chainExtras`.
    */
-  extraRoot?: OrgChartPerson | null;
+  extras?: ReadonlyMap<string | null, OrgChartPerson>;
 }
 
 /** The rows of the chart, top level first, each open branch holding its own rows. */
-export function buildChart({levelOf, expanded, extraRoot = null}: BuildOptions): ChartNode[] {
+export function buildChart({levelOf, expanded, extras = new Map()}: BuildOptions): ChartNode[] {
   function levelRows(
     managerId: string | null,
     parentKey: string | null,
@@ -124,7 +167,8 @@ export function buildChart({levelOf, expanded, extraRoot = null}: BuildOptions):
         level,
         managerId,
         cursor: state.nextCursor,
-        remaining: reportCount === null ? null : Math.max(0, reportCount - state.people.length)
+        shown: people.length,
+        total: reportCount
       });
     }
     return rows;
@@ -139,11 +183,13 @@ export function buildChart({levelOf, expanded, extraRoot = null}: BuildOptions):
       level,
       person,
       expanded: isExpanded,
-      children: isExpanded ? levelRows(person.id, key, level + 1, person.reportCount, null) : []
+      children: isExpanded
+        ? levelRows(person.id, key, level + 1, person.reportCount, extras.get(person.id) ?? null)
+        : []
     };
   }
 
-  return levelRows(null, null, 1, null, extraRoot);
+  return levelRows(null, null, 1, null, extras.get(null) ?? null);
 }
 
 /** The result of one page's query, as TanStack Query reports it. */

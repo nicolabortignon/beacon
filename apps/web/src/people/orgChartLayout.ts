@@ -9,8 +9,14 @@ import type {ChartNode} from './orgChartTree';
  * branch, then the next colleague) running left to right and top to bottom:
  * - **chart:** managers above their reports. Open branches sit side by side; runs of colleagues
  *   without an open branch stack in a column, so a level of twenty doesn't make the chart twenty
- *   cards wide.
- * - **list:** an indented tree, as narrow as its deepest level.
+ *   cards wide. It's as wide as it needs, and scrolls sideways in its own area.
+ * - **list:** an indented tree, as narrow as its deepest level. Given the width it has, its cards
+ *   narrow to fit (down to `MIN_CARD_WIDTH`), and deep trees take a smaller indent step, so it
+ *   doesn't scroll sideways on a phone.
+ *
+ * Rows are as tall as their text needs (it wraps, and grows with text-only zoom and text spacing),
+ * so the chart measures them once drawn and lays them out again; until then, rows get their
+ * minimum heights.
  */
 
 export type LayoutMode = 'chart' | 'list';
@@ -31,17 +37,21 @@ export interface ChartLayout {
   height: number;
 }
 
-/** A person's card. */
+/** A person's card: its width, and its minimum height. */
 export const CARD_WIDTH = 240;
 export const CARD_HEIGHT = 96;
-/** "Show more", loading and error rows. */
+/** The narrowest a card gets in the list layout, where it narrows to fit the screen. */
+export const MIN_CARD_WIDTH = 128;
+/** Cards narrower than this leave out the initials, so the name and job get the room. */
+export const AVATAR_MIN_WIDTH = 200;
+/** The minimum height of "Show more", loading and error rows. */
 export const ROW_HEIGHT = 44;
 /** Around the whole chart, so focus rings at its edges aren't cut off. */
 export const PADDING = 8;
 /** How far a stacked column sits to the right of the line that feeds it. */
 export const INDENT = 40;
-/** Where the line feeding a stacked column runs, from the column's left edge. */
-const TRUNK = 20;
+/** The smallest indent step the list layout takes, for deep trees on narrow screens. */
+export const MIN_INDENT = 12;
 /** Between a manager and their reports set side by side (the connecting bus runs halfway). */
 const LEVEL_GAP = 40;
 /** Between rows in a column, and between a manager and the column under them. */
@@ -49,8 +59,55 @@ const STACK_GAP = 12;
 /** Between columns side by side. */
 const COLUMN_GAP = 24;
 
-function heightOf(node: ChartNode): number {
+export interface LayoutOptions {
+  /**
+   * The width the chart has, in layout units (CSS pixels over `--s2-scale`). The list layout
+   * fits its cards to it; the chart layout ignores it. Without it, cards are `CARD_WIDTH` wide.
+   */
+  available?: number;
+  /** Rows' measured heights, by key, in layout units. Rows not measured get their minimum. */
+  heights?: ReadonlyMap<string, number>;
+}
+
+/** What a layout needs to know to place rows. */
+interface Sizes {
+  heightOf(node: ChartNode): number;
+  /** A card's width at a level (1 at the top). */
+  widthAt(level: number): number;
+  /** How far a stacked column sits to the right of the line that feeds it. */
+  indent: number;
+  /** Where the line feeding a stacked column runs, from the column's left edge. */
+  trunk: number;
+}
+
+function minimumHeight(node: ChartNode): number {
   return node.kind === 'person' ? CARD_HEIGHT : ROW_HEIGHT;
+}
+
+function deepestLevel(nodes: readonly ChartNode[]): number {
+  return Math.max(0, ...nodes.map(node => Math.max(node.level, deepestLevel(childrenOf(node)))));
+}
+
+function sizesFor(nodes: ChartNode[], mode: LayoutMode, options: LayoutOptions): Sizes {
+  const {available, heights} = options;
+  const heightOf = (node: ChartNode) =>
+    Math.max(minimumHeight(node), heights?.get(node.key) ?? 0);
+  if (mode === 'chart' || available === undefined) {
+    return {heightOf, widthAt: () => CARD_WIDTH, indent: INDENT, trunk: INDENT / 2};
+  }
+  // One indent step for the whole list, as big as lets its deepest level keep the minimum card
+  // width, within bounds; each card then takes the width left at its level, up to the usual.
+  const room = available - 2 * PADDING;
+  const depth = deepestLevel(nodes);
+  const fit = depth > 1 ? Math.floor((room - MIN_CARD_WIDTH) / (depth - 1)) : INDENT;
+  const indent = Math.min(INDENT, Math.max(MIN_INDENT, fit));
+  return {
+    heightOf,
+    widthAt: level =>
+      Math.min(CARD_WIDTH, Math.max(MIN_CARD_WIDTH, Math.floor(room - (level - 1) * indent))),
+    indent,
+    trunk: indent / 2
+  };
 }
 
 function childrenOf(node: ChartNode): ChartNode[] {
@@ -71,19 +128,19 @@ interface Block {
   place(x: number, y: number, out: ChartLayout): void;
 }
 
-/** Rows one under another, INDENT px in from `x`, where the line that feeds them runs. */
-function column(nodes: ChartNode[], measure: (node: ChartNode) => Block): Block {
+/** Rows one under another, an indent in from `x`, where the line that feeds them runs. */
+function column(nodes: ChartNode[], measure: (node: ChartNode) => Block, sizes: Sizes): Block {
   const blocks = nodes.map(measure);
   const height =
     blocks.reduce((sum, block) => sum + block.height, 0) + STACK_GAP * (nodes.length - 1);
   return {
-    width: INDENT + Math.max(...blocks.map(block => block.width)),
+    width: sizes.indent + Math.max(...blocks.map(block => block.width)),
     height,
-    cardX: INDENT,
+    cardX: sizes.indent,
     place(x, y, out) {
       let top = y;
       for (const block of blocks) {
-        block.place(x + INDENT, top, out);
+        block.place(x + sizes.indent, top, out);
         top += block.height + STACK_GAP;
       }
     }
@@ -105,43 +162,48 @@ function boxesOf(nodes: ChartNode[], out: ChartLayout): Box[] {
 }
 
 /** The list layout of a row and its open branch. */
-function measureList(node: ChartNode): Block {
-  const height = heightOf(node);
+function measureList(node: ChartNode, sizes: Sizes): Block {
+  const height = sizes.heightOf(node);
+  const width = sizes.widthAt(node.level);
   const children = childrenOf(node);
-  if (children.length === 0) return leaf(node);
-  const stack = column(children, measureList);
+  if (children.length === 0) return leaf(node, sizes);
+  const stack = column(children, child => measureList(child, sizes), sizes);
   return {
-    width: Math.max(CARD_WIDTH, stack.width),
+    width: Math.max(width, stack.width),
     height: height + STACK_GAP + stack.height,
     cardX: 0,
     place(x, y, out) {
-      out.boxes.set(node.key, {x, y, width: CARD_WIDTH, height});
+      out.boxes.set(node.key, {x, y, width, height});
       stack.place(x, y + height + STACK_GAP, out);
-      out.connectors.push(elbows(x + TRUNK, y + height, boxesOf(children, out)));
+      out.connectors.push(elbows(x + sizes.trunk, y + height, boxesOf(children, out)));
     }
   };
 }
 
-function leaf(node: ChartNode): Block {
-  const height = heightOf(node);
+function leaf(node: ChartNode, sizes: Sizes): Block {
+  const height = sizes.heightOf(node);
+  const width = sizes.widthAt(node.level);
   return {
-    width: CARD_WIDTH,
+    width,
     height,
     cardX: 0,
     place(x, y, out) {
-      out.boxes.set(node.key, {x, y, width: CARD_WIDTH, height});
+      out.boxes.set(node.key, {x, y, width, height});
     }
   };
 }
 
 /** Columns for a level in the chart layout: each open branch alone, closed runs stacked. */
-function chartColumns(nodes: ChartNode[]): {blocks: Block[]; stacked: (ChartNode[] | null)[]} {
+function chartColumns(
+  nodes: ChartNode[],
+  sizes: Sizes
+): {blocks: Block[]; stacked: (ChartNode[] | null)[]} {
   const blocks: Block[] = [];
   const stacked: (ChartNode[] | null)[] = [];
   let run: ChartNode[] = [];
   const endRun = () => {
     if (run.length === 0) return;
-    blocks.push(column(run, leaf));
+    blocks.push(column(run, node => leaf(node, sizes), sizes));
     stacked.push(run);
     run = [];
   };
@@ -150,7 +212,7 @@ function chartColumns(nodes: ChartNode[]): {blocks: Block[]; stacked: (ChartNode
       run.push(node);
     } else {
       endRun();
-      blocks.push(measureChart(node));
+      blocks.push(measureChart(node, sizes));
       stacked.push(null);
     }
   }
@@ -159,14 +221,14 @@ function chartColumns(nodes: ChartNode[]): {blocks: Block[]; stacked: (ChartNode
 }
 
 /** The chart layout of a row and its open branch. */
-function measureChart(node: ChartNode): Block {
-  const height = heightOf(node);
+function measureChart(node: ChartNode, sizes: Sizes): Block {
+  const height = sizes.heightOf(node);
   const children = childrenOf(node);
-  if (children.length === 0) return leaf(node);
+  if (children.length === 0) return leaf(node, sizes);
 
   // Only closed reports: one column, straight under the manager.
   if (children.every(isClosed)) {
-    const stack = column(children, leaf);
+    const stack = column(children, child => leaf(child, sizes), sizes);
     return {
       width: Math.max(CARD_WIDTH, stack.width),
       height: height + STACK_GAP + stack.height,
@@ -174,13 +236,13 @@ function measureChart(node: ChartNode): Block {
       place(x, y, out) {
         out.boxes.set(node.key, {x, y, width: CARD_WIDTH, height});
         stack.place(x, y + height + STACK_GAP, out);
-        out.connectors.push(elbows(x + TRUNK, y + height, boxesOf(children, out)));
+        out.connectors.push(elbows(x + sizes.trunk, y + height, boxesOf(children, out)));
       }
     };
   }
 
   // Columns side by side, joined to the manager by a bus halfway between them.
-  const {blocks, stacked} = chartColumns(children);
+  const {blocks, stacked} = chartColumns(children, sizes);
   const lefts: number[] = [];
   let right = 0;
   for (const block of blocks) {
@@ -192,7 +254,9 @@ function measureChart(node: ChartNode): Block {
   const offset = (width - columnsWidth) / 2;
   // Where each column joins the bus: a stacked column's line, or a branch's card centre.
   const joins = blocks.map((block, index) =>
-    stacked[index] ? offset + lefts[index]! + TRUNK : offset + lefts[index]! + block.cardX + CARD_WIDTH / 2
+    stacked[index]
+      ? offset + lefts[index]! + sizes.trunk
+      : offset + lefts[index]! + block.cardX + CARD_WIDTH / 2
   );
   const centre = (joins[0]! + joins.at(-1)!) / 2;
   const cardX = Math.min(Math.max(centre - CARD_WIDTH / 2, 0), width - CARD_WIDTH);
@@ -211,7 +275,7 @@ function measureChart(node: ChartNode): Block {
         block.place(left, top, out);
         const run = stacked[index];
         if (run) {
-          // The column's own line starts at the bus; stacked rows start INDENT in.
+          // The column's own line starts at the bus; stacked rows start an indent in.
           parts.push(elbows(x + joins[index]!, bus, boxesOf(run, out)));
         } else {
           parts.push(`M${x + joins[index]!} ${bus}V${top}`);
@@ -223,14 +287,19 @@ function measureChart(node: ChartNode): Block {
 }
 
 /** Lays out the chart's rows (the top level, with open branches nested in them). */
-export function layoutChart(nodes: ChartNode[], mode: LayoutMode): ChartLayout {
+export function layoutChart(
+  nodes: ChartNode[],
+  mode: LayoutMode,
+  options: LayoutOptions = {}
+): ChartLayout {
   const out: ChartLayout = {boxes: new Map(), connectors: [], width: 0, height: 0};
   if (nodes.length === 0) return {...out, width: 2 * PADDING, height: 2 * PADDING};
+  const sizes = sizesFor(nodes, mode, options);
 
   let width: number;
   let height: number;
   if (mode === 'list') {
-    const blocks = nodes.map(measureList);
+    const blocks = nodes.map(node => measureList(node, sizes));
     let top = PADDING;
     for (const block of blocks) {
       block.place(PADDING, top, out);
@@ -241,10 +310,10 @@ export function layoutChart(nodes: ChartNode[], mode: LayoutMode): ChartLayout {
   } else {
     // The top level has no manager to hang from: its columns sit side by side, with no lines,
     // and stacked columns start at their left edge.
-    const {blocks, stacked} = chartColumns(nodes);
+    const {blocks, stacked} = chartColumns(nodes, sizes);
     let left = PADDING;
     for (const [index, block] of blocks.entries()) {
-      const shift = stacked[index] ? -INDENT : 0;
+      const shift = stacked[index] ? -sizes.indent : 0;
       block.place(left + shift, PADDING, out);
       left += block.width + shift + COLUMN_GAP;
     }

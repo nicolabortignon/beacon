@@ -13,12 +13,14 @@ import {
 import ChevronDown from '@react-spectrum/s2/icons/ChevronDown';
 import ChevronRight from '@react-spectrum/s2/icons/ChevronRight';
 import {focusRing, iconStyle, style} from '@react-spectrum/s2/style' with {type: 'macro'};
-import {useQueries, useQuery} from '@tanstack/react-query';
+import {useQueries, useQuery, useQueryClient} from '@tanstack/react-query';
 import {
   type CSSProperties,
   type ReactElement,
   type RefObject,
+  useCallback,
   useEffect,
+  useLayoutEffect,
   useMemo,
   useRef,
   useState
@@ -38,14 +40,23 @@ import {errorMessage} from '../lib/errors';
 import {plural} from '../lib/format';
 import {problemOf} from '../lib/http';
 import {personHref} from '../lib/links';
-import {roleLine} from '../lib/people';
 import {useMediaQuery} from '../ui/useMediaQuery';
 import {orgChartChainQuery, orgChartLevelQuery} from './orgChartApi';
-import {type Box, type ChartLayout, layoutChart, type LayoutMode} from './orgChartLayout';
+import {
+  AVATAR_MIN_WIDTH,
+  type Box,
+  CARD_HEIGHT,
+  type ChartLayout,
+  layoutChart,
+  type LayoutMode,
+  ROW_HEIGHT
+} from './orgChartLayout';
 import {
   buildChart,
   type ChartNode,
+  chainExtras,
   chainKeys,
+  chainLevelsReady,
   expandedManagers,
   type LevelState,
   levelFromPages,
@@ -64,14 +75,19 @@ function scaled(value: number): string {
   return `calc(${value}px * var(--s2-scale, 1))`;
 }
 
-function position(box: Box | undefined): CSSProperties {
+/**
+ * A row's place. Its height is its content's, from `minHeight` up: the chart measures it once
+ * drawn and lays the rows out again, so text that wraps or grows (text-only zoom, text spacing)
+ * is never cut off.
+ */
+function position(box: Box | undefined, minHeight: number): CSSProperties {
   if (!box) return {display: 'none'};
   return {
     position: 'absolute',
     left: scaled(box.x),
     top: scaled(box.y),
     width: scaled(box.width),
-    height: scaled(box.height)
+    minHeight: scaled(minHeight)
   };
 }
 
@@ -107,7 +123,6 @@ const card = style<TreeItemRenderProps & {isTarget: boolean}>({
   gap: 12,
   padding: 12,
   boxSizing: 'border-box',
-  overflow: 'hidden',
   borderRadius: 'lg',
   borderStyle: 'solid',
   borderWidth: {default: 1, isTarget: 2},
@@ -132,9 +147,16 @@ const cardText = style({
   flexGrow: 1
 });
 
-const name = style({font: 'ui', fontWeight: 'bold', color: 'neutral', truncate: true, maxWidth: 'full'});
+// Names and jobs wrap rather than truncate, so all of them shows; the card grows to fit.
+const name = style({
+  font: 'ui',
+  fontWeight: 'bold',
+  color: 'neutral',
+  overflowWrap: 'anywhere',
+  maxWidth: 'full'
+});
 
-const roleText = style({font: 'ui', color: 'gray-700', truncate: true, maxWidth: 'full'});
+const roleText = style({font: 'ui', color: 'gray-700', overflowWrap: 'anywhere', maxWidth: 'full'});
 
 // The number of reports is a value: Geist Mono at 12px.
 const reportsButton = style({
@@ -143,7 +165,7 @@ const reportsButton = style({
   alignItems: 'center',
   gap: 4,
   marginTop: 4,
-  height: 24,
+  minHeight: 24,
   paddingStart: 4,
   paddingEnd: 8,
   borderWidth: 0,
@@ -162,6 +184,7 @@ const statusRow = style<TreeItemRenderProps & {isAction: boolean}>({
   alignItems: 'center',
   gap: 8,
   paddingX: 12,
+  paddingY: 8,
   boxSizing: 'border-box',
   borderRadius: 'lg',
   borderStyle: 'dashed',
@@ -178,19 +201,36 @@ const statusRow = style<TreeItemRenderProps & {isAction: boolean}>({
 
 const negative = style({font: 'ui', color: 'negative'});
 
-/** "Ada Lovelace, Analyst · Engines, 4 reports": what the card says, in one label. */
+/** "Ada Lovelace, Analyst, Engines, 4 reports": what the card says, in one label. */
 function personLabel(person: OrgChartPerson): string {
   return [
     person.displayName,
-    roleLine(person),
+    person.jobTitle,
+    person.department,
     person.reportCount > 0 ? plural(person.reportCount, 'report', 'reports') : null
   ]
     .filter(Boolean)
     .join(', ');
 }
 
-function moreLabel(node: MoreNode): string {
-  return node.remaining ? `Show ${node.remaining} more` : 'Show more people';
+/**
+ * "Show 147 more of 150". React Aria counts this row in its level's set size ("4 of 4" for three
+ * people and it), so it says how many people the level really has; at the top, where that isn't
+ * known, how many are shown.
+ */
+function moreLabel({shown, total}: MoreNode): string {
+  return total !== null && total > shown
+    ? `Show ${total - shown} more of ${total}`
+    : `Show more people, ${shown} shown`;
+}
+
+/**
+ * Type-ahead finds rows by the start of their `textValue`. Rows that aren't people get one no
+ * name starts with, so typing "sh" finds Shira, not "Show more"; their `aria-label` is what
+ * screen readers hear.
+ */
+function notAName(label: string): string {
+  return `\u2026 ${label}`;
 }
 
 interface LevelRequest {
@@ -228,18 +268,23 @@ export function OrgChart({focus}: OrgChartProps) {
   const [expanded, setExpanded] = useState<Set<string>>(() => new Set());
   // Cursors of the pages asked for after each level's first, by manager (or TOP).
   const [morePages, setMorePages] = useState<Record<string, string[]>>({});
+  const queryClient = useQueryClient();
 
-  // Where the person to show sits; their chain opens once it arrives.
+  // Where the person to show sits; their chain opens once it arrives, down to them, and their own
+  // branch if they have reports. Each person on it is added to their level until its pages list
+  // them, so the chain shows however far down a big level they are.
   const chain = useQuery({...orgChartChainQuery(focus ?? ''), enabled: Boolean(focus)});
   const chainPeople = focus ? chain.data?.people : undefined;
-  const [openedFor, setOpenedFor] = useState<string | null>(null);
-  if (focus && chainPeople && openedFor !== focus) {
-    setOpenedFor(focus);
-    setExpanded(previous => new Set([...previous, ...chainKeys(chainPeople)]));
-  }
   const targetKey = chainPeople ? (chainKeys(chainPeople).at(-1) ?? null) : null;
+  const [openedFor, setOpenedFor] = useState<string | null>(null);
+  if (chainPeople && targetKey !== null && openedFor !== targetKey) {
+    setOpenedFor(targetKey);
+    const keys = chainKeys(chainPeople).filter((_, index) => chainPeople[index]!.reportCount > 0);
+    setExpanded(previous => new Set([...previous, ...keys]));
+  }
+  const extras = useMemo(() => chainExtras(chainPeople ?? []), [chainPeople]);
 
-  // One query per page of every level in view: the top, and each open branch.
+  // One query per page of every level in view: the top, and each open branch under open ones.
   const requests = [null, ...expandedManagers(expanded)].flatMap(managerId =>
     [null, ...(morePages[managerId ?? TOP] ?? [])].map(cursor => ({managerId, cursor}))
   );
@@ -259,15 +304,21 @@ export function OrgChart({focus}: OrgChartProps) {
     [signature]
   );
   const nodes = useMemo(
-    () =>
-      buildChart({
-        levelOf: managerId => levels.get(managerId ?? TOP),
-        expanded,
-        extraRoot: chainPeople?.[0] ?? null
-      }),
-    [levels, expanded, chainPeople]
+    () => buildChart({levelOf: managerId => levels.get(managerId ?? TOP), expanded, extras}),
+    [levels, expanded, extras]
   );
-  const layout = useMemo(() => layoutChart(nodes, mode), [nodes, mode]);
+
+  const chartArea = useRef<HTMLDivElement | null>(null);
+  const [areaElement, setAreaElement] = useState<HTMLDivElement | null>(null);
+  const chartAreaRef = useCallback((element: HTMLDivElement | null) => {
+    chartArea.current = element;
+    setAreaElement(element);
+  }, []);
+  const {available, heights} = useChartMeasurements(areaElement);
+  const layout = useMemo(
+    () => layoutChart(nodes, mode, {available: mode === 'list' ? available : undefined, heights}),
+    [nodes, mode, available, heights]
+  );
 
   /** Loads a level's failed pages again. */
   function retry(key: string) {
@@ -286,8 +337,15 @@ export function OrgChart({focus}: OrgChartProps) {
     });
   }
 
-  const chartArea = useRef<HTMLDivElement>(null);
   useRevealTarget(chartArea, targetKey, layout);
+  // Everything that should place the person has arrived, and they still aren't in the chart (their
+  // place changed since the chain loaded, say).
+  const isLost =
+    chainPeople !== undefined &&
+    !chain.isError &&
+    targetKey !== null &&
+    !layout.boxes.has(targetKey) &&
+    chainLevelsReady(chainPeople, managerId => levels.get(managerId ?? TOP), expanded);
 
   // After "Show more", focus moves to the first person the page added, as long as it's still on
   // the level's last row (which shows "Loading people…" meanwhile) or went with it. If the page
@@ -331,11 +389,8 @@ export function OrgChart({focus}: OrgChartProps) {
       </div>
     );
   }
-  const isFlat =
-    top?.status === 'ready' &&
-    top.nextCursor === null &&
-    top.people.length > 0 &&
-    top.people.every(person => person.reportCount === 0);
+  // Managers come first at the top, so when the first person there has no reports, nobody has.
+  const isFlat = top?.people[0]?.reportCount === 0;
 
   function renderNode(node: ChartNode): ReactElement {
     switch (node.kind) {
@@ -355,9 +410,10 @@ export function OrgChart({focus}: OrgChartProps) {
           <TreeItem
             key={node.key}
             id={node.key}
-            textValue={moreLabel(node)}
+            textValue={notAName(moreLabel(node))}
+            aria-label={moreLabel(node)}
             onAction={() => showMore(node)}
-            style={position(layout.boxes.get(node.key))}
+            style={position(layout.boxes.get(node.key), ROW_HEIGHT)}
             className={renderProps => statusRow({...renderProps, isAction: true})}>
             <TreeItemContent>{moreLabel(node)}</TreeItemContent>
           </TreeItem>
@@ -386,6 +442,12 @@ export function OrgChart({focus}: OrgChartProps) {
         </SegmentedControl>
       </div>
       {focus && chain.isError && <FocusNotFound error={chain.error} retry={() => void chain.refetch()} />}
+      {isLost && (
+        <FocusNotFound
+          error={null}
+          retry={() => void queryClient.invalidateQueries({queryKey: ['org-chart']})}
+        />
+      )}
       {isFlat && (
         <InlineAlert variant="informative">
           <Heading>No reporting lines yet</Heading>
@@ -395,7 +457,7 @@ export function OrgChart({focus}: OrgChartProps) {
           </Content>
         </InlineAlert>
       )}
-      <div className={scroller} ref={chartArea}>
+      <div className={scroller} ref={chartAreaRef}>
         <svg
           aria-hidden="true"
           focusable="false"
@@ -439,7 +501,8 @@ interface PersonRowProps {
 /** A person's card: a link to their profile, and a button that opens or closes their branch. */
 function PersonRow({node, box, isTarget, renderChild, layout}: PersonRowProps) {
   const {person} = node;
-  const role = roleLine(person);
+  // Narrow cards (the list on a small screen) give the initials' room to the name and job.
+  const showInitials = (box?.width ?? Infinity) >= AVATAR_MIN_WIDTH;
   return (
     <TreeItem
       id={node.key}
@@ -447,15 +510,15 @@ function PersonRow({node, box, isTarget, renderChild, layout}: PersonRowProps) {
       aria-label={personLabel(person)}
       href={personHref(person.id)}
       hasChildItems={person.reportCount > 0}
-      style={position(box)}
+      style={position(box, CARD_HEIGHT)}
       className={renderProps => card({...renderProps, isTarget})}>
       <TreeItemContent>
         {({isExpanded}) => (
           <>
-            <Initials name={person.displayName} id={person.id} />
+            {showInitials && <Initials name={person.displayName} id={person.id} />}
             <div className={cardText}>
               <span className={name}>{person.displayName}</span>
-              {role && <span className={roleText}>{role}</span>}
+              <RoleText person={person} />
               {person.reportCount > 0 && (
                 <Button slot="chevron" className={reportsButton}>
                   {isExpanded ? (
@@ -479,6 +542,25 @@ function PersonRow({node, box, isTarget, renderChild, layout}: PersonRowProps) {
   );
 }
 
+/**
+ * "Analyst · Engines". The dot is for the eye only: the card's label, which screen readers hear,
+ * separates them with a comma.
+ */
+function RoleText({person: {jobTitle, department}}: {person: OrgChartPerson}) {
+  if (!jobTitle && !department) return null;
+  return (
+    <span className={roleText}>
+      {jobTitle}
+      {jobTitle && department && (
+        <>
+          <span aria-hidden="true"> ·</span>{' '}
+        </>
+      )}
+      {department}
+    </span>
+  );
+}
+
 /** A level still loading, or one that couldn't be loaded (which "Try again" loads again). */
 function StatusRow({node, box, retry}: {node: StatusNode; box: Box | undefined; retry?: () => void}) {
   const failed = node.kind === 'error';
@@ -486,9 +568,10 @@ function StatusRow({node, box, retry}: {node: StatusNode; box: Box | undefined; 
   return (
     <TreeItem
       id={node.key}
-      textValue={label}
+      textValue={notAName(label)}
+      aria-label={label}
       onAction={failed ? retry : undefined}
-      style={position(box)}
+      style={position(box, ROW_HEIGHT)}
       className={renderProps => statusRow({...renderProps, isAction: failed})}>
       <TreeItemContent>
         {failed ? (
@@ -504,15 +587,23 @@ function StatusRow({node, box, retry}: {node: StatusNode; box: Box | undefined; 
   );
 }
 
-function FocusNotFound({error, retry}: {error: Error; retry: () => void}) {
-  const notFound = problemOf(error)?.status === 404;
+/**
+ * The person to show isn't in the chart: they've left or the link is wrong (404), their chain
+ * couldn't be loaded (`error`), or, with no error, the chart's levels arrived without them.
+ */
+function FocusNotFound({error, retry}: {error: Error | null; retry: () => void}) {
+  const notFound = error !== null && problemOf(error)?.status === 404;
   return (
     <InlineAlert variant="notice">
       <Heading>
         {notFound ? 'This person isn’t in the org chart' : 'This person couldn’t be found in the chart'}
       </Heading>
       <Content>
-        {notFound ? 'They may have left the organisation, or the link is wrong.' : errorMessage(error)}
+        {notFound
+          ? 'They may have left the organisation, or the link is wrong.'
+          : error
+            ? errorMessage(error)
+            : 'Their place in the organisation may have changed since the chart loaded.'}
         {!notFound && (
           <>
             {' '}
@@ -524,6 +615,70 @@ function FocusNotFound({error, retry}: {error: Error; retry: () => void}) {
       </Content>
     </InlineAlert>
   );
+}
+
+/**
+ * Measures the chart area once it's drawn: the width it has, and each row's height, in layout
+ * units (CSS pixels over `--s2-scale`). The list layout fits its cards to the width, and both
+ * layouts place rows by their real heights. Before anything is measured (and in tests, where
+ * nothing has a size), `available` is undefined and `heights` empty.
+ */
+function useChartMeasurements(area: HTMLElement | null) {
+  const [available, setAvailable] = useState<number | undefined>(undefined);
+  const [heights, setHeights] = useState<ReadonlyMap<string, number>>(() => new Map());
+  useLayoutEffect(() => {
+    if (!area || typeof ResizeObserver === 'undefined') return;
+    const scale = () =>
+      Number.parseFloat(getComputedStyle(area).getPropertyValue('--s2-scale')) || 1;
+    const measureWidth = () => {
+      if (area.clientWidth > 0) setAvailable(area.clientWidth / scale());
+    };
+    const measureRows = (rows: readonly Element[]) => {
+      if (rows.length === 0) return;
+      const factor = scale();
+      setHeights(previous => {
+        let next: Map<string, number> | null = null;
+        for (const row of rows) {
+          const key = row instanceof HTMLElement ? row.dataset.key : undefined;
+          const height = row.getBoundingClientRect().height / factor;
+          if (!key || !row.isConnected || height <= 0) continue;
+          if (Math.abs((previous.get(key) ?? 0) - height) < 0.5) continue;
+          next ??= new Map(previous);
+          next.set(key, height);
+        }
+        return next ?? previous;
+      });
+    };
+    const observer = new ResizeObserver(entries => {
+      if (entries.some(entry => entry.target === area)) measureWidth();
+      measureRows(entries.map(entry => entry.target).filter(target => target !== area));
+    });
+    observer.observe(area);
+    // Rows come and go as branches open and levels load: watch each one while it's there.
+    const watched = new Set<Element>();
+    const watchRows = () => {
+      const rows = new Set(area.querySelectorAll('[role="row"]'));
+      for (const row of watched) {
+        if (rows.has(row)) continue;
+        observer.unobserve(row);
+        watched.delete(row);
+      }
+      for (const row of rows) {
+        if (watched.has(row)) continue;
+        observer.observe(row);
+        watched.add(row);
+      }
+    };
+    watchRows();
+    const mutations = new MutationObserver(watchRows);
+    mutations.observe(area, {childList: true, subtree: true});
+    measureWidth();
+    return () => {
+      mutations.disconnect();
+      observer.disconnect();
+    };
+  }, [area]);
+  return {available, heights};
 }
 
 interface FocusRowOptions {
