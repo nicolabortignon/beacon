@@ -38,6 +38,7 @@ import {
 } from '@/lib/composer/submission';
 import { useComposerMedia } from '@/lib/composer/useComposerMedia';
 import { useComposerTarget } from '@/lib/composer/useComposerTarget';
+import { useUploadWait } from '@/lib/composer/useUploadWait';
 import type { ToolbarFormat } from '@/lib/composer/toolbar';
 import { appEvents } from '@/lib/events';
 import { audienceLine, privacyLabel } from '@/lib/groups';
@@ -93,8 +94,6 @@ export default function ComposeScreen() {
   // The last body the server refused, shown under the text like the composer's own checks.
   const [rejected, setRejected] = useState<BodyRejection | null>(null);
   const [choosing, setChoosing] = useState(false);
-  // Post was pressed while attachments were still uploading: it goes once they have.
-  const [waitingForUploads, setWaitingForUploads] = useState(false);
   // Editing a poll post: it can't gain attachments.
   const [postHasPoll, setPostHasPoll] = useState(false);
 
@@ -132,6 +131,11 @@ export default function ComposeScreen() {
   const { check, dirty } = status;
   // An upload that failed holds the post back until it's retried or removed.
   const canSend = status.canSend && !media.blocked;
+  // The latest send, for the header and for the wait for uploads.
+  const sendLatest = useRef<() => void>(() => undefined);
+  // Post pressed while attachments upload: the post waits, and goes by itself once they have.
+  const uploadWait = useUploadWait({ uploadsLeft: media.waitingFor, uploadFailed: media.blocked, send: () => sendLatest.current(), announce });
+  const waitingForUploads = uploadWait.waiting;
 
   // Also while sending: the send may still fail, and the draft would be gone. Never holds the
   // screen once the session has ended: signing out must always leave it.
@@ -164,16 +168,11 @@ export default function ComposeScreen() {
 
   const send = () => {
     if (!canSend || sending || target.kind !== 'ready') {
-      setWaitingForUploads(false);
+      uploadWait.stop();
       return;
     }
-    // Posting waits for uploads: it goes as soon as the last one has finished.
-    if (media.waitingFor > 0) {
-      if (!waitingForUploads) announce('Your post will be sent once the uploads finish.');
-      setWaitingForUploads(true);
-      return;
-    }
-    setWaitingForUploads(false);
+    // Posting waits for uploads: it goes by itself once the last one has finished.
+    if (!uploadWait.readyToSend()) return;
     const draft: Draft = { groupId: target.group.id, groupName: target.group.name, body: check.body, ...media.draft };
     // A changed draft after a send that may have been posted gets a new key, so both could end up
     // live: the person decides.
@@ -235,18 +234,9 @@ export default function ComposeScreen() {
   };
 
   // The header changes only when what it shows does, not on every keystroke; it calls the latest send.
-  const sendLatest = useRef(send);
   useEffect(() => {
     sendLatest.current = send;
   });
-  // Waiting for uploads: send once the last one is done; a failed one stops the wait (its tile says why).
-  const uploadsLeft = media.waitingFor;
-  const uploadFailed = media.blocked;
-  useEffect(() => {
-    if (!waitingForUploads) return;
-    if (uploadFailed) setWaitingForUploads(false);
-    else if (uploadsLeft === 0) sendLatest.current();
-  }, [waitingForUploads, uploadsLeft, uploadFailed]);
   const sendHint = editing ? 'Saves your changes' : target.kind === 'ready' ? `Posts in ${target.group.name}` : undefined;
   const screenOptions = useMemo(
     () => ({
