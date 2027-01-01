@@ -30,7 +30,8 @@ import {
 import {json, type MockRequest, type MockRoutes, noContent, problem} from '../../../test/mockApi';
 import {renderComponent} from '../../../test/renderComponent';
 import {writeOverFetches} from '../cacheWrites';
-import {type CommentTarget, Comments, commentAnchorId} from './Comments';
+import {commentAnchorId} from './anchors';
+import {type CommentTarget, Comments} from './Comments';
 import {commentKeys} from './commentsCache';
 import {preloadCommentEditor} from './LazyCommentEditor';
 import {type UnsentComment, unsentCommentKey} from './unsentComments';
@@ -897,6 +898,17 @@ describe('Comments', () => {
 });
 
 describe('a comment a link points to', () => {
+  const MISSING = 'That comment was deleted or is further back in the conversation.';
+
+  /** Resolves when `release` is called: an answer still on its way. */
+  function held() {
+    let release: () => void = () => {};
+    const until = new Promise<void>(resolve => {
+      release = resolve;
+    });
+    return {until, release};
+  }
+
   /** Comments a page at a time: `comments[0]` is the latest page, each after it an earlier one. */
   function pagesOf(comments: Comment[][]) {
     return ({url}: MockRequest) => {
@@ -917,10 +929,10 @@ describe('a comment a link points to', () => {
       {target: {commentId: target.id}}
     );
 
-    await waitFor(() =>
-      expect(document.activeElement?.id).toBe(commentAnchorId(target.id))
-    );
+    await waitFor(() => expect(document.activeElement?.id).toBe(commentAnchorId(target.id)));
     expect(document.activeElement?.textContent).toContain('Comment number 1');
+    // Named for screen readers by who wrote it.
+    expect(screen.getByRole('listitem', {name: 'Theo Mensah'})).toBe(document.activeElement);
     expect(api.calls(LIST)).toHaveLength(2);
   });
 
@@ -949,16 +961,58 @@ describe('a comment a link points to', () => {
     expect(api.calls(REPLIES)).toHaveLength(2);
   });
 
-  it('stops looking after ten more pages', async () => {
+  it('stops looking after ten more pages, and says so', async () => {
     const pages = Array.from({length: 15}, (_, page) => [commentFixture(100 - page)]);
     const {api} = renderComments({[LIST]: pagesOf(pages)}, post, {
       target: {commentId: commentId(1)}
     });
 
-    await waitFor(() => expect(api.calls(LIST)).toHaveLength(11));
+    const note = await screen.findByText(MISSING);
+    expect(api.calls(LIST)).toHaveLength(11);
     await new Promise(resolve => setTimeout(resolve, 50));
     expect(api.calls(LIST)).toHaveLength(11);
     expect(screen.getByRole('button', {name: 'View earlier comments'})).toBeDefined();
+    // Focus goes to the note instead, so screen readers hear why.
+    await waitFor(() => expect(document.activeElement).toBe(note));
+  });
+
+  it('says so when a reply isn’t in its thread', async () => {
+    const top = commentFixture(1, {replyCount: 1});
+    renderComments(
+      {
+        [LIST]: () => json(commentsPageFixture([top])),
+        [REPLIES]: () => json({items: [commentFixture(2, {parentId: top.id})], nextCursor: null})
+      },
+      post,
+      {target: {commentId: top.id, replyId: commentId(9)}}
+    );
+
+    expect(await screen.findByText(MISSING)).toBeDefined();
+    expect(screen.getByRole('list', {name: 'Replies to Theo Mensah'})).toBeDefined();
+  });
+
+  it('leaves focus alone if the reader has moved on before the comment arrives', async () => {
+    const target = commentFixture(1);
+    const comments = held();
+    const {user} = renderComments(
+      {
+        [LIST]: async () => {
+          await comments.until;
+          return json(commentsPageFixture([target]));
+        }
+      },
+      post,
+      {target: {commentId: target.id}}
+    );
+    const box = await screen.findByRole('textbox', {name: 'Write a comment'}, EDITOR_LOADS);
+    await user.click(box);
+
+    comments.release();
+
+    await screen.findByRole('list', {name: 'Comments'});
+    await new Promise(resolve => requestAnimationFrame(resolve));
+    await new Promise(resolve => setTimeout(resolve, 20));
+    expect(document.activeElement).toBe(box);
   });
 
   it('focuses it only once, however often the comments are refreshed', async () => {
