@@ -30,6 +30,8 @@ const KNOWN_CODES: Readonly<Record<ApiErrorCode, true>> = {
   poll_closed: true,
   upload_too_large: true,
   storage_full: true,
+  sample_data_busy: true,
+  sample_data_exists: true,
 };
 const ERROR_CODES: ReadonlySet<string> = new Set(Object.keys(KNOWN_CODES));
 
