@@ -46,7 +46,7 @@ export function ReportingLine({person}: {person: UserProfile}) {
         ))}
       </Breadcrumbs>
       {failed && (
-        <InlineAlert variant="notice">
+        <InlineAlert variant="negative">
           <Heading>The rest of the reporting line couldn’t be loaded</Heading>
           <Content>
             {errorMessage(chain.error)}{' '}
