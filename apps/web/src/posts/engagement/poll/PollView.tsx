@@ -23,7 +23,8 @@ import {errorMessage} from '../../../lib/errors';
 import {formatRelativeTime, plural} from '../../../lib/format';
 import {problemOf} from '../../../lib/http';
 import {PeopleList} from '../PeopleList';
-import {patchCachedPost} from '../postCache';
+import {writeOverFetches} from '../cacheWrites';
+import {patchCachedPost, postFilters} from '../postCache';
 import {metadataButton, metadataText, visuallyHidden} from '../styles';
 import {useNow} from '../useNow';
 import {isPollClosed, pollSummary, votePercent} from './pollFormat';
@@ -113,15 +114,18 @@ export function PollView({post, poll: current, questionId}: PollViewProps) {
     (target ?? root).focus();
   }, [focusTo, showForm, changeId]);
 
+  // A refresh of the post already on its way would bring the poll back as it was.
   const store = (next: Poll) =>
-    patchCachedPost(queryClient, post.id, cached => ({...cached, poll: next}));
+    writeOverFetches(queryClient, postFilters(post.id), () =>
+      patchCachedPost(queryClient, post.id, cached => ({...cached, poll: next}))
+    );
 
   function refused(reason: unknown) {
     if (problemOf(reason)?.code === 'poll_closed') {
       setChanging(false);
       setFocusTo('results');
       setError('This poll has closed, so votes can’t change.');
-      store({...current, closedAt: current.closedAt ?? new Date().toISOString()});
+      void store({...current, closedAt: current.closedAt ?? new Date().toISOString()});
       return;
     }
     setError(
@@ -135,8 +139,8 @@ export function PollView({post, poll: current, questionId}: PollViewProps) {
 
   const vote = useMutation({
     mutationFn: (optionIds: string[]) => engagementApi.vote(post.id, optionIds),
-    onSuccess: next => {
-      store(next);
+    onSuccess: async next => {
+      await store(next);
       setChanging(false);
       setFocusTo('results');
       setError(null);
@@ -145,8 +149,8 @@ export function PollView({post, poll: current, questionId}: PollViewProps) {
   });
   const withdraw = useMutation({
     mutationFn: () => engagementApi.withdrawVote(post.id),
-    onSuccess: next => {
-      store(next);
+    onSuccess: async next => {
+      await store(next);
       setFocusTo('form');
       setError(null);
     },

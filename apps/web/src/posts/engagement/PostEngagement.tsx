@@ -8,7 +8,8 @@ import {Button} from 'react-aria-components';
 import {plural} from '../../lib/format';
 import {Comments} from './comments/Comments';
 import {PollView} from './poll/PollView';
-import {patchCachedPost} from './postCache';
+import {writeOverFetches} from './cacheWrites';
+import {patchCachedPost, postFilters} from './postCache';
 import {ReactionControls} from './ReactionControls';
 import {ReactionSummaryButton} from './ReactionSummary';
 import {SeenBy} from './SeenBy';
@@ -67,7 +68,9 @@ export function PostEngagement({post, showComments = false, questionId}: PostEng
   const postId = post.id;
   const writeReactions = useCallback(
     (reactions: ReactionSummary) =>
-      patchCachedPost(queryClient, postId, current => ({...current, reactions})),
+      void writeOverFetches(queryClient, postFilters(postId), () =>
+        patchCachedPost(queryClient, postId, current => ({...current, reactions}))
+      ),
     [queryClient, postId]
   );
 

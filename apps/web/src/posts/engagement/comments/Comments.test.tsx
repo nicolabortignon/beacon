@@ -20,6 +20,7 @@ import {admin, member, owner, postFixture, summaryOf} from '../../../test/fixtur
 import {json, type MockRequest, type MockRoutes, noContent, problem} from '../../../test/mockApi';
 import {renderComponent} from '../../../test/renderComponent';
 import {Comments} from './Comments';
+import {commentKeys} from './commentsCache';
 import {preloadCommentEditor} from './LazyCommentEditor';
 
 await preloadCommentEditor();
@@ -198,6 +199,35 @@ describe('Comments', () => {
     expect(box.textContent).toBe('Congratulations!');
     expect(commentCount()).toBe(2);
     expect(descriptionOf(box)).toContain('Your comment wasn’t posted.');
+  });
+
+  it('keeps a new comment when a refresh that began before it lands', async () => {
+    let gets = 0;
+    let release: () => void = () => {};
+    const page = () => json(commentsPageFixture([commentFixture(1), commentFixture(2)]));
+    const {user, composer, queryClient, commentCount} = renderComments({
+      [LIST]: () => {
+        gets += 1;
+        if (gets === 1) return page();
+        return new Promise<Response>(resolve => {
+          release = () => resolve(page());
+        });
+      }
+    });
+    const box = await composer();
+    const list = await commentList();
+    // The comments' regular refresh starts, and the server is slow to answer it.
+    void queryClient.refetchQueries({queryKey: commentKeys.list(post.id)});
+    await waitFor(() => expect(gets).toBe(2));
+
+    await user.click(box);
+    await user.keyboard('Congratulations!{Enter}');
+    await waitFor(() => expect(within(list).queryByText('Posting…')).toBeNull());
+    release();
+    await new Promise(resolve => setTimeout(resolve, 20));
+
+    expect(bodies(list)).toEqual(['Comment number 1', 'Comment number 2', 'Congratulations!']);
+    expect(commentCount()).toBe(3);
   });
 
   it('keeps a comment refused after its composer closed, and gives it back when it opens', async () => {

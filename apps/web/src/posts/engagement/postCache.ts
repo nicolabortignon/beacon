@@ -1,5 +1,5 @@
 import type {Post} from '@beacon/core';
-import type {QueryClient} from '@tanstack/react-query';
+import type {QueryClient, QueryFilters} from '@tanstack/react-query';
 import {type FeedData, type FeedPageData, postKeys} from '../../lib/posts';
 
 /** `posts` with `change` applied to the one with `id`, or the same array if it isn't there. */
@@ -14,6 +14,32 @@ function patchPage(page: FeedPageData, id: string, change: (post: Post) => Post)
   const pinned = page.pinned && patchIn(page.pinned, id, change);
   if (items === page.items && pinned === page.pinned) return page;
   return {...page, items, ...(pinned ? {pinned} : {})};
+}
+
+function listsPost(page: FeedPageData | undefined, id: string): boolean {
+  return Boolean(
+    page && (page.items.some(post => post.id === id) || page.pinned?.some(post => post.id === id))
+  );
+}
+
+/**
+ * The queries with a cached copy of a post, for cancelling their fetches before it changes (see
+ * writeOverFetches): its own query, and the feeds and background checks that list it.
+ */
+export function postFilters(postId: string): QueryFilters[] {
+  return [
+    {queryKey: postKeys.detail(postId), exact: true},
+    {
+      queryKey: ['feed'],
+      predicate: query =>
+        (query.state.data as FeedData | undefined)?.pages.some(page => listsPost(page, postId)) ??
+        false
+    },
+    {
+      queryKey: ['feed-latest'],
+      predicate: query => listsPost(query.state.data as FeedPageData | undefined, postId)
+    }
+  ];
 }
 
 /**

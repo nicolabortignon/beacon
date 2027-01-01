@@ -2,7 +2,7 @@ import type {Post} from '@beacon/core';
 import {useQuery} from '@tanstack/react-query';
 import {act, screen, waitFor, within} from '@testing-library/react';
 import {describe, expect, it, vi} from 'vitest';
-import {postQuery} from '../../lib/posts';
+import {postKeys, postQuery} from '../../lib/posts';
 import {clearAccountData, sessionQueryKey} from '../../lib/session';
 import {EDITOR_LOADS} from '../../test/editorLoads';
 import {
@@ -121,6 +121,37 @@ describe('post engagement', () => {
     expect(screen.getByRole('button', {name: '2 reactions: Like and Love'})).toBeDefined();
     expect(screen.getByRole('button', {name: 'Like'}).getAttribute('aria-pressed')).toBe('true');
     await waitFor(() => expect(api.calls('PUT /api/v1/posts/:id/reaction')).toHaveLength(1));
+  });
+
+  it('keeps a reaction when a refresh of the post that began before it lands', async () => {
+    const post = postFixture(1, {viewer: member, reactions: reactionsFixture({love: 1})});
+    let gets = 0;
+    let release: () => void = () => {};
+    const {user, queryClient} = renderCard(post, {
+      'GET /api/v1/posts/:id': () => {
+        gets += 1;
+        if (gets === 1) return json(post);
+        return new Promise<Response>(resolve => {
+          release = () => resolve(json(post));
+        });
+      },
+      'PUT /api/v1/posts/:id/reaction': () => json(reactionsFixture({love: 1, like: 1}, 'like'))
+    });
+    const like = await screen.findByRole('button', {name: 'Like'});
+    void queryClient.refetchQueries({queryKey: postKeys.detail(post.id)});
+    await waitFor(() => expect(gets).toBe(2));
+
+    await user.click(like);
+    await waitFor(() =>
+      expect(queryClient.getQueryData<Post>(postKeys.detail(post.id))?.reactions.total).toBe(2)
+    );
+    release();
+    await new Promise(resolve => setTimeout(resolve, 20));
+
+    expect(queryClient.getQueryData<Post>(postKeys.detail(post.id))?.reactions.viewerReaction).toBe(
+      'like'
+    );
+    expect(screen.getByRole('button', {name: 'Like'}).getAttribute('aria-pressed')).toBe('true');
   });
 
   it('puts the post’s reactions back when the server refuses', async () => {

@@ -6,10 +6,12 @@ import {errorMessage} from '../../../lib/errors';
 import {formatWait} from '../../../lib/format';
 import {problemOf} from '../../../lib/http';
 import {newIdempotencyKey} from '../../../lib/posts';
+import {writeOverFetches} from '../cacheWrites';
 import {noReactions} from '../reactions';
 import {
   appendComment,
   commentAdded,
+  commentFilters,
   commentKeys,
   commentRemoved,
   pendingCommentId,
@@ -63,29 +65,31 @@ export async function sendComment(
     reactions: noReactions(),
     viewer: {canEdit: false, canDelete: false, canReply: false, canReact: false}
   };
-  appendComment(queryClient, pending);
-  commentAdded(queryClient, pending);
+  // Refreshes already on their way would bring the lists back without it.
+  const filters = commentFilters({postId, parentId});
+  await writeOverFetches(queryClient, filters, () => {
+    appendComment(queryClient, pending);
+    commentAdded(queryClient, pending);
+  });
   let key = idempotencyKey;
-  try {
-    let comment: Comment;
+  const create = async () => {
     try {
-      comment = await engagementApi.createComment(postId, {body, parentId}, key);
+      return await engagementApi.createComment(postId, {body, parentId}, key);
     } catch (error) {
       if (!isReusedKey(error)) throw error;
       // Once, with a key of its own.
       key = newIdempotencyKey();
-      comment = await engagementApi.createComment(postId, {body, parentId}, key);
+      return engagementApi.createComment(postId, {body, parentId}, key);
     }
-    if (!replaceComment(queryClient, pending, comment) && !appendComment(queryClient, comment)) {
-      // Its thread wasn't loaded yet: load it with the new reply in it.
-      if (parentId !== null) {
-        void queryClient.invalidateQueries({queryKey: commentKeys.replies(parentId)});
-      }
-    }
-    return {ok: true, comment};
+  };
+  let comment: Comment;
+  try {
+    comment = await create();
   } catch (error) {
-    removeComment(queryClient, pending);
-    commentRemoved(queryClient, pending);
+    await writeOverFetches(queryClient, filters, () => {
+      removeComment(queryClient, pending);
+      commentRemoved(queryClient, pending);
+    });
     return {
       ok: false,
       error,
@@ -93,6 +97,15 @@ export async function sendComment(
       idempotencyKey: key
     };
   }
+  await writeOverFetches(queryClient, filters, () => {
+    if (!replaceComment(queryClient, pending, comment) && !appendComment(queryClient, comment)) {
+      // Its thread wasn't loaded yet: load it with the new reply in it.
+      if (parentId !== null) {
+        void queryClient.invalidateQueries({queryKey: commentKeys.replies(parentId)});
+      }
+    }
+  });
+  return {ok: true, comment};
 }
 
 /** Why the server refused a comment, for the reader. */

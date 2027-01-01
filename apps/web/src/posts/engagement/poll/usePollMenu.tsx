@@ -6,7 +6,8 @@ import {type Key, type ReactElement, type ReactNode, useState} from 'react';
 import {engagementApi} from '../../../lib/engagementApi';
 import {errorMessage} from '../../../lib/errors';
 import {toast} from '../../../lib/toast';
-import {patchCachedPost} from '../postCache';
+import {writeOverFetches} from '../cacheWrites';
+import {patchCachedPost, postFilters} from '../postCache';
 import {isPollClosed} from './pollFormat';
 
 const CLOSE_POLL = 'close-poll';
@@ -30,8 +31,10 @@ export function usePollMenu(post: Post): PollMenu {
   const [isConfirming, setConfirming] = useState(false);
   const close = useMutation({
     mutationFn: () => engagementApi.closePoll(post.id),
-    onSuccess: poll => {
-      patchCachedPost(queryClient, post.id, current => ({...current, poll}));
+    onSuccess: async poll => {
+      await writeOverFetches(queryClient, postFilters(post.id), () =>
+        patchCachedPost(queryClient, post.id, current => ({...current, poll}))
+      );
       toast('positive', 'Poll closed.');
     },
     onError: error =>

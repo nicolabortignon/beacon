@@ -24,7 +24,15 @@ import {BeaconMarkdown} from '../../BeaconMarkdown';
 import {ReactionControls} from '../ReactionControls';
 import {ReactionSummaryButton} from '../ReactionSummary';
 import {metadataText} from '../styles';
-import {commentRemoved, isPendingComment, patchComment, removeComment} from './commentsCache';
+import {writeOverFetches} from '../cacheWrites';
+import {
+  commentFilters,
+  commentRemoved,
+  isPendingComment,
+  listFilter,
+  patchComment,
+  removeComment
+} from './commentsCache';
 import {LazyCommentEditor} from './LazyCommentEditor';
 
 const row = style({display: 'flex', alignItems: 'start', gap: 8});
@@ -116,7 +124,9 @@ export function CommentItem({comment, onReply, now}: CommentItemProps) {
   const {id, postId, parentId} = comment;
   const writeReactions = useCallback(
     (reactions: ReactionSummary) =>
-      patchComment(queryClient, {id, postId, parentId}, current => ({...current, reactions})),
+      void writeOverFetches(queryClient, [listFilter({postId, parentId})], () =>
+        patchComment(queryClient, {id, postId, parentId}, current => ({...current, reactions}))
+      ),
     [queryClient, id, postId, parentId]
   );
 
@@ -128,8 +138,10 @@ export function CommentItem({comment, onReply, now}: CommentItemProps) {
 
   const save = useMutation({
     mutationFn: (body: string) => engagementApi.editComment(comment.id, {body}),
-    onSuccess: updated => {
-      patchComment(queryClient, comment, () => updated);
+    onSuccess: async updated => {
+      await writeOverFetches(queryClient, [listFilter(comment)], () =>
+        patchComment(queryClient, comment, () => updated)
+      );
       toast('positive', isReply ? 'Reply updated.' : 'Comment updated.');
       stopEditing();
     },
@@ -138,10 +150,12 @@ export function CommentItem({comment, onReply, now}: CommentItemProps) {
 
   const remove = useMutation({
     mutationFn: () => engagementApi.deleteComment(comment.id),
-    onSuccess: () => {
+    onSuccess: async () => {
       const next = focusAfterRemoving(rootRef.current);
-      removeComment(queryClient, comment);
-      commentRemoved(queryClient, comment);
+      await writeOverFetches(queryClient, commentFilters(comment), () => {
+        removeComment(queryClient, comment);
+        commentRemoved(queryClient, comment);
+      });
       toast('positive', isReply ? 'Reply deleted.' : 'Comment deleted.');
       requestAnimationFrame(() => next?.focus());
     },

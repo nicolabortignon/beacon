@@ -1,7 +1,12 @@
 import type {Comment, CommentsPage, RepliesPage} from '@beacon/core';
-import {type InfiniteData, infiniteQueryOptions, type QueryClient} from '@tanstack/react-query';
+import {
+  type InfiniteData,
+  infiniteQueryOptions,
+  type QueryClient,
+  type QueryFilters
+} from '@tanstack/react-query';
 import {engagementApi} from '../../../lib/engagementApi';
-import {patchCachedPost} from '../postCache';
+import {patchCachedPost, postFilters} from '../postCache';
 
 /** Open comments are checked again this often, and when the window regains focus (realtime is 0.0.5). */
 export const COMMENTS_POLL_MS = 60_000;
@@ -70,6 +75,23 @@ export function isPendingComment(comment: Pick<Comment, 'id'>): boolean {
 
 /** Where a comment is listed: among the post's comments, or in its thread. */
 type Place = Pick<Comment, 'postId' | 'parentId'>;
+
+/** The list a comment is in, for cancelling its fetches before it changes (see writeOverFetches). */
+export function listFilter({postId, parentId}: Place): QueryFilters {
+  return {
+    queryKey: parentId === null ? commentKeys.list(postId) : commentKeys.replies(parentId),
+    exact: true
+  };
+}
+
+/** What adding or deleting a comment changes: its list, the post's comments (counts) and the post. */
+export function commentFilters(place: Place): QueryFilters[] {
+  return [
+    ...postFilters(place.postId),
+    {queryKey: commentKeys.list(place.postId), exact: true},
+    ...(place.parentId === null ? [] : [listFilter(place)])
+  ];
+}
 
 /** Changes the list a comment belongs in, page by page, if it's cached. */
 function updateList(

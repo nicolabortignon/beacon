@@ -2,7 +2,7 @@ import type {Poll, Post} from '@beacon/core';
 import {useQuery} from '@tanstack/react-query';
 import {screen, waitFor, within} from '@testing-library/react';
 import {describe, expect, it} from 'vitest';
-import {postQuery} from '../../../lib/posts';
+import {postKeys, postQuery} from '../../../lib/posts';
 import {pollFixture, pollOptionId, pollOptionsFixture} from '../../../test/engagementFixtures';
 import {admin, postFixture, summaryOf} from '../../../test/fixtures';
 import {json, type MockRoutes, problem} from '../../../test/mockApi';
@@ -87,6 +87,34 @@ describe('PollView', () => {
     await waitFor(() =>
       expect(document.activeElement).toBe(screen.getByRole('button', {name: 'Change vote'}))
     );
+  });
+
+  it('keeps the server’s answer to a vote when a refresh that began before it lands', async () => {
+    const poll = pollFixture({options, closesAt: inDays(2)});
+    const post: Post = postFixture(1, {body: 'Where should the summer party be?', poll});
+    let gets = 0;
+    let release: () => void = () => {};
+    const {user, queryClient} = renderPoll(poll, {
+      'GET /api/v1/posts/:id': () => {
+        gets += 1;
+        if (gets === 1) return json(post);
+        return new Promise<Response>(resolve => {
+          release = () => resolve(json(post));
+        });
+      },
+      [VOTE]: ({body}) => json(votedFor(poll, (body as {optionIds: string[]}).optionIds))
+    });
+    await user.click(await screen.findByRole('radio', {name: 'Rooftop'}));
+    void queryClient.refetchQueries({queryKey: postKeys.detail(post.id)});
+    await waitFor(() => expect(gets).toBe(2));
+
+    await user.click(screen.getByRole('button', {name: 'Vote'}));
+    await waitFor(() => expect(screen.queryByRole('radiogroup')).toBeNull());
+    release();
+    await new Promise(resolve => setTimeout(resolve, 20));
+
+    expect(screen.queryByRole('radiogroup')).toBeNull();
+    expect(resultRows()[1]).toBe('Rooftop, your vote50%2 votes');
   });
 
   it('offers checkboxes when several answers may be chosen', async () => {
