@@ -7,7 +7,9 @@ import {PostMedia} from './PostMedia';
 
 // In a file of its own: the lightbox's chunk is loaded once per page, so it starts unloaded here.
 
-const FAILED = 'The image viewer couldn’t load. Check your connection, then try again.';
+const FAILED =
+  'The image viewer couldn’t load. Check your connection, then try again. If it keeps ' +
+  'happening, reload the page.';
 
 describe('PostMedia: loading the lightbox', () => {
   it('says so when the viewer can’t load, keeps the page, and loads it when asked again', async () => {

@@ -60,7 +60,8 @@ export const PostMedia = memo(function PostMedia({
           {viewerFailed && (
             <InlineAlert variant="negative">
               <Content>
-                The image viewer couldn’t load. Check your connection, then try again.
+                The image viewer couldn’t load. Check your connection, then try again. If it keeps
+                happening, reload the page.
               </Content>
             </InlineAlert>
           )}

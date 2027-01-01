@@ -175,6 +175,8 @@ describe('PostComposer', () => {
     await user.keyboard('Draft');
 
     expect(await screen.findByRole('heading', {name: 'The editor couldn’t load'})).toBeDefined();
+    // After a new release, only a reload brings the editor.
+    expect(screen.getByText(/try again\. If it keeps happening, reload the page\./)).toBeDefined();
     expect(screen.getByRole('button', {name: 'Elsewhere'})).toBeDefined();
     expect(writeBox()).toHaveProperty('value', 'Draft');
 

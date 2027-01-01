@@ -46,7 +46,7 @@ function LoadFailure({onRetry, children}: {onRetry: () => void; children?: React
     <InlineAlert variant="negative">
       <Heading>The editor couldn’t load</Heading>
       <Content>
-        Check your connection, then try again.{' '}
+        Check your connection, then try again. If it keeps happening, reload the page.{' '}
         <span className={style({display: 'inline-flex', gap: 8})}>
           <Button variant="secondary" onPress={onRetry}>
             Try again
