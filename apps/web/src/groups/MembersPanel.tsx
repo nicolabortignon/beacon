@@ -158,7 +158,7 @@ function RequestRow({
   });
   return (
     <li className={row}>
-      <Initials name={name} />
+      <Initials name={name} id={request.user.id} />
       <div className={who}>
         <Link href={personHref(request.user.id)} isStandalone isQuiet>
           {name}
@@ -331,7 +331,7 @@ function MemberRow({
 
   return (
     <li className={row}>
-      <Initials name={name} />
+      <Initials name={name} id={member.user.id} />
       <div className={who}>
         <Link href={personHref(member.user.id)} isStandalone isQuiet>
           {isMe ? `${name} (you)` : name}
