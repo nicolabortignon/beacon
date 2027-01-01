@@ -70,3 +70,27 @@ Built to the v0.0.3 contract (`docs/plans/2026-12-31-v0.0.3-groups-posts.md`). A
   - Groups: Yours and Discover with search, and a create-group screen.
   - A group: Posts, About and Members, join, ask to join or leave, editing and archiving for admins, join requests and adding people for admins and moderators. All three tabs are one `FlatList` under one header, so switching tabs keeps the tabs (and screen reader focus) in place.
   - Also a hashtag's posts, a single post, and the composer.
+
+## Comments, reactions, seen by and polls
+
+Built to the v0.0.4 contract (`docs/plans/2026-12-31-v0.0.4-engagement-media.md`). The rules are pure modules under `src/lib/engagement/` with Vitest tests; the UI is in `src/components/engagement/`, and `PostCard`, the post screen and the composer only mount it.
+
+- **API calls** are in `engagementApi.ts`, with strict parsers: a malformed reaction summary or poll drops the post, a malformed comment drops only that comment, and a reaction type from a newer server is ignored. The engagement endpoints aren't in the generated contract yet, so this module is the one place that knows their paths; it switches to `contractPath` once `@beacon/api` has them.
+- **What people may do** follows the `viewer` flags on posts, comments and polls: React and Comment on the card, each comment's actions (React, Reply, Copy text, Edit, Delete), and voting and closing a poll. When comments are closed, the post screen says why ("Only members of ‘Design’ can comment.", or that the group is archived).
+- **Reactions** (`reactions.ts`, run by `useReaction.ts`):
+  - A tap reacts with Like, or takes back whatever reaction the person gave. A long press opens a tray with all seven, with a haptic; screen readers get it as the "Choose a reaction" action.
+  - A choice shows at once. One request goes at a time and the latest choice follows it, so quick taps can't arrive out of order; a failure goes back to what the server last confirmed.
+  - The summary opens "Who reacted", with a segmented control by reaction.
+- **The post screen** shows the post, then its comments (oldest first, with "View earlier comments") and one level of replies behind "View N replies".
+  - The comment bar stays above the keyboard. It reuses the composer's segments, so mentions read as a styled `@Name`, serialise with `serializeMention`, and come from `activeTokenAt` suggestions. Problems (length, too many mentions or hashtags) show before sending, with the composer's checks and the comment limits.
+  - Reply shows "Replying to {name}" with a cancel button, and starts the reply with a mention of the person, never of yourself.
+  - A comment appears straight away as "Sending…". Each attempt has its own `Idempotency-Key`, reused only when retrying the same text after a failure that leaves it unclear whether it was sent (`commentSubmission.ts`). A comment that fails stays in the thread with Try again and Edit, so the text is never lost.
+  - Comments are checked for changes when the screen comes back into view and every minute. Sending and deleting comments update the post's comment count on every screen through the event bus.
+- **Seen by:** the card shows "Seen by N", which opens the list for the author and the group's admins and moderators (`canSeeSeenBy`).
+  - `views.ts` and `useViewReporting.ts` report what the person has seen: a post counts once half of it has been on screen for a second (FlatList viewability pairs), or when its page opens. Reports go in batches of up to 50 every 5 seconds, and straight away when the app goes to the background. The person's own posts are never reported, and each post is reported once per session.
+- **Polls** (`polls.ts`, drawn by `PollView.tsx`):
+  - Single-choice polls vote with radio buttons, multiple-choice ones with checkboxes. People can change or withdraw their vote while the poll is open, and see the results first.
+  - Results show each option's share, under a line such as "12 votes · closes in 2 days". Percentages of a single-choice poll add up to 100; those of a multiple-choice poll are shares of the people who voted. An option's votes open its voters.
+  - "Close poll" asks first, and appears only for those the server allows.
+- **Poll builder** (`pollBuilder.ts`, `PollBuilder.tsx`): "Add poll" in the composer's toolbar turns the post into a question with 2 to 10 options, "Allow multiple answers", and a closing time (Never, 1 day, 3 days, 1 week, or a chosen date and time between 5 minutes and 90 days away). Duplicate and over-long options are flagged before sending. The poll goes out as `poll` in `CreatePostRequest`, and a retry of the same draft sends the same poll under the same key. A poll post can't have attachments: `AddPollButton` takes a `disabledReason` to say why it's unavailable, and the composer's `poll` state is `null` when there's no poll.
+- **Screens:** who reacted (to a post or a comment), seen by, and a poll option's voters.
