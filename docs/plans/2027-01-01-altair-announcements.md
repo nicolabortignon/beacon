@@ -129,7 +129,7 @@ export const ANNOUNCEMENT_LIMITS = { titleMaxLength: 120, excerptMaxLength: 280,
 - Web `Announcement` props: `{id, title, authorName: author.displayName, groupName: group.name, publishedAt, excerpt, href: '/posts/' + postId, requiresAcknowledgement, canAcknowledge: viewer.canAcknowledge}`. `AnnouncementStrip.announcements` is `PendingAnnouncements.items` in order, and `onAcknowledge(id)` calls `POST /announcements/{id}/acknowledge`, dropping the item once it succeeds (or answers `409 announcement_ended` or `404`: it's gone either way).
 - Native `AnnouncementBanner`: the same fields, with `time` formatted from `publishedAt`, `onOpen` going to the post, and `announcementDoneMessage(requiresAcknowledgement)` announced once the acknowledgement succeeds.
 
-### Migration `0010_announcements.sql`
+### Migration `0008_announcements.sql`
 
 | Table | Columns |
 |---|---|
