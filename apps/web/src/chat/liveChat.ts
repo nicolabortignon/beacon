@@ -1,0 +1,110 @@
+import type {RealtimeClient} from '@beacon/realtime';
+import {notifyManager, type QueryClient, type QueryKey} from '@tanstack/react-query';
+import {chatKeys} from '../lib/chat';
+import {notificationKeys} from '../lib/notifications';
+import {LIVE_REFETCH_SPREAD_MS} from '../live/routing';
+import {writeOverFetches} from '../posts/engagement/cacheWrites';
+import {addMessage, forgetConversation, isConversationShown, messageArrived} from './chatCache';
+
+export interface ChatRoutingOptions {
+  /** The signed-in person: their own messages (from any device) mean read, not unread. */
+  readerId: string;
+  /** Random numbers in [0, 1), for spreading refetches. `Math.random` by default. */
+  random?: () => number;
+}
+
+/**
+ * Keeps the chat caches in step with the realtime stream (Arcturus's three events), alongside
+ * live/routing.ts. A new message, which the event carries whole, joins its conversation's cached
+ * messages and moves it to the top of the cached list with its unread count: one more for someone
+ * else's message while the conversation isn't on screen. The Chat badge's counts are asked for
+ * again only when that can change them. Changes to a group, and being added, have what they're
+ * about loaded again; leaving or being removed drops the conversation. After a `resync`, all of
+ * chat is loaded again.
+ *
+ * Returns a function that stops routing.
+ */
+export function routeChatEvents(
+  client: RealtimeClient,
+  queryClient: QueryClient,
+  {readerId, random = Math.random}: ChatRoutingOptions
+): () => void {
+  const timers = new Map<string, ReturnType<typeof setTimeout>>();
+
+  /** Invalidates `queryKey` once after a random wait up to `spreadMs`, however often it's asked. */
+  function invalidateSoon(queryKey: QueryKey, spreadMs: number) {
+    const key = JSON.stringify(queryKey);
+    if (timers.has(key)) return;
+    timers.set(
+      key,
+      setTimeout(
+        () => {
+          timers.delete(key);
+          void queryClient.invalidateQueries({queryKey, exact: true});
+        },
+        Math.floor(random() * spreadMs)
+      )
+    );
+  }
+
+  const checkBadge = () =>
+    invalidateSoon(notificationKeys.unreadCounts(), LIVE_REFETCH_SPREAD_MS.personal);
+
+  const stops = [
+    client.on('message.created', ({conversationId, message}) => {
+      const isOwn = message.author.id === readerId;
+      const filters = [
+        {queryKey: chatKeys.messages(conversationId), exact: true},
+        {queryKey: chatKeys.list(), exact: true}
+      ];
+      void writeOverFetches(
+        queryClient,
+        filters,
+        () => {
+          let badgeMayChange = false;
+          notifyManager.batch(() => {
+            addMessage(queryClient, message);
+            badgeMayChange = messageArrived(queryClient, message, {
+              isOwn,
+              isShown: isConversationShown(queryClient, conversationId)
+            });
+          });
+          if (badgeMayChange) checkBadge();
+        },
+        {redoRefetches: true}
+      );
+    }),
+
+    client.on('conversation.updated', ({conversationId}) => {
+      // Every member's tabs hear it: those showing the conversation or the list load it again,
+      // spread out; the rest when they next show it.
+      const spread = LIVE_REFETCH_SPREAD_MS.content;
+      invalidateSoon(chatKeys.conversation(conversationId), spread);
+      invalidateSoon(chatKeys.members(conversationId), spread);
+      invalidateSoon(chatKeys.list(), spread);
+    }),
+
+    client.on('conversation.membership.changed', ({conversationId, role}) => {
+      if (role === null) {
+        forgetConversation(queryClient, conversationId);
+        checkBadge();
+        return;
+      }
+      const spread = LIVE_REFETCH_SPREAD_MS.personal;
+      invalidateSoon(chatKeys.list(), spread);
+      invalidateSoon(chatKeys.conversation(conversationId), spread);
+      invalidateSoon(chatKeys.members(conversationId), spread);
+    }),
+
+    client.onResync(() => {
+      // What was missed can't be replayed. (Alioth's routing refreshes the unread counts.)
+      void queryClient.invalidateQueries({queryKey: chatKeys.all});
+    })
+  ];
+
+  return () => {
+    for (const stop of stops) stop();
+    for (const timer of timers.values()) clearTimeout(timer);
+    timers.clear();
+  };
+}

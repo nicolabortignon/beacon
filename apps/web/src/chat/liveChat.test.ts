@@ -1,0 +1,271 @@
+import {createRealtimeClient} from '@beacon/realtime';
+import {
+  InfiniteQueryObserver,
+  type QueryClient,
+  type QueryKey,
+  QueryObserver
+} from '@tanstack/react-query';
+import {afterEach, describe, expect, it, vi} from 'vitest';
+import {
+  chatKeys,
+  conversationQuery,
+  type ConversationsData,
+  conversationsQuery,
+  listedConversations,
+  type MessagesData,
+  messagesInOrder,
+  messagesQuery
+} from '../lib/chat';
+import {notificationKeys, unreadCountsQuery} from '../lib/notifications';
+import {createQueryClient} from '../lib/queryClient';
+import {
+  conversationId,
+  conversationsPageFixture,
+  directFixture,
+  groupChatFixture,
+  messageFixture,
+  messageId,
+  messagesPageFixture,
+  owner
+} from '../test/chatFixtures';
+import {latestSocket} from '../test/fakeWebSocket';
+import {summaryOf} from '../test/fixtures';
+import {json, mockApi} from '../test/mockApi';
+import {routeChatEvents} from './liveChat';
+
+const direct = conversationId(1);
+const group = conversationId(2);
+
+let cleanUp: (() => void)[] = [];
+
+afterEach(() => {
+  for (const clean of cleanUp) clean();
+  cleanUp = [];
+  setVisibility('visible');
+});
+
+function setVisibility(state: DocumentVisibilityState) {
+  Object.defineProperty(document, 'visibilityState', {value: state, configurable: true});
+}
+
+/** A live connection whose chat events are routed into a query client holding the list. */
+async function setUp(conversations = [groupChatFixture(), directFixture()]) {
+  const api = mockApi({
+    routes: {
+      'GET /api/v1/conversations': () => json(conversationsPageFixture(conversations)),
+      'GET /api/v1/conversations/:id': ({params}) =>
+        json(params.id === group ? groupChatFixture() : directFixture()),
+      'GET /api/v1/conversations/:id/messages': () =>
+        json(messagesPageFixture([messageFixture(1)])),
+      'GET /api/v1/me/unread-counts': () => json({notifications: 0, chat: 1})
+    }
+  });
+  const queryClient = createQueryClient({maxRetries: 0});
+  queryClient.setQueryData<ConversationsData>(chatKeys.list(), {
+    pages: [conversationsPageFixture(conversations)],
+    pageParams: [null]
+  });
+  // The app frame always shows the badge's counts (LiveUnreadCounts).
+  const counts = new QueryObserver(queryClient, unreadCountsQuery);
+  cleanUp.push(counts.subscribe(() => {}));
+  const client = createRealtimeClient({baseUrl: 'http://localhost:3000', auth: {kind: 'cookie'}});
+  const stop = routeChatEvents(client, queryClient, {readerId: owner.id, random: () => 0});
+  client.start();
+  const socket = latestSocket();
+  socket.ready();
+  await vi.waitFor(() => expect(counts.getCurrentResult().isSuccess).toBe(true));
+  cleanUp.push(() => {
+    stop();
+    client.stop();
+    queryClient.clear();
+  });
+  return {api, queryClient, socket, countsAsked: () => countCalls(api) - 1};
+}
+
+/** Requests for the badge's counts. */
+const countCalls = (api: ReturnType<typeof mockApi>) =>
+  api.calls('GET /api/v1/me/unread-counts').length;
+
+/** Opens a conversation's page, as far as the caches go: its messages are loaded and observed. */
+async function showConversation(queryClient: QueryClient, id: string) {
+  const observer = new InfiniteQueryObserver(queryClient, messagesQuery(id));
+  cleanUp.push(observer.subscribe(() => {}));
+  await vi.waitFor(() => expect(observer.getCurrentResult().isSuccess).toBe(true));
+}
+
+const listed = (queryClient: QueryClient) =>
+  listedConversations(queryClient.getQueryData<ConversationsData>(chatKeys.list()));
+const messageIds = (queryClient: QueryClient, id: string) =>
+  messagesInOrder(queryClient.getQueryData<MessagesData>(chatKeys.messages(id))).map(m => m.id);
+const isInvalidated = (queryClient: QueryClient, key: QueryKey) =>
+  queryClient.getQueryState(key)?.isInvalidated ?? false;
+
+describe('message.created', () => {
+  it('counts someone else’s message as unread where it isn’t shown, and moves it to the top', async () => {
+    const {queryClient, socket, countsAsked} = await setUp();
+
+    const message = messageFixture(5, {conversationId: direct, body: 'Are you *free*?'});
+    socket.send('message.created', {conversationId: direct, message});
+
+    await vi.waitFor(() => expect(listed(queryClient)[0]?.id).toBe(direct));
+    expect(listed(queryClient)[0]).toMatchObject({
+      unreadCount: 1,
+      lastActivityAt: message.createdAt,
+      lastMessage: {id: messageId(5), excerpt: 'Are you free?', author: message.author}
+    });
+    expect(listed(queryClient)[1]?.id).toBe(group);
+    // Nothing was unread there: the badge may have changed.
+    await vi.waitFor(() => expect(countsAsked()).toBe(1));
+  });
+
+  it('stops counting at 100, which stands for "99+"', async () => {
+    const {queryClient, socket} = await setUp([directFixture(1, {unreadCount: 100})]);
+
+    socket.send('message.created', {
+      conversationId: direct,
+      message: messageFixture(5, {conversationId: direct})
+    });
+
+    await vi.waitFor(() => expect(listed(queryClient)[0]?.lastMessage?.id).toBe(messageId(5)));
+    expect(listed(queryClient)[0]?.unreadCount).toBe(100);
+  });
+
+  it('leaves the badge alone where something was unread already', async () => {
+    const {queryClient, socket, countsAsked} = await setUp([directFixture(1, {unreadCount: 2})]);
+
+    socket.send('message.created', {
+      conversationId: direct,
+      message: messageFixture(5, {conversationId: direct})
+    });
+
+    await vi.waitFor(() => expect(listed(queryClient)[0]?.unreadCount).toBe(3));
+    expect(isInvalidated(queryClient, notificationKeys.unreadCounts())).toBe(false);
+    expect(countsAsked()).toBe(0);
+  });
+
+  it('adds the message to an open conversation, once, without counting it', async () => {
+    const {queryClient, socket, countsAsked} = await setUp();
+    await showConversation(queryClient, direct);
+
+    const message = messageFixture(5, {conversationId: direct});
+    socket.send('message.created', {conversationId: direct, message});
+    socket.send('message.created', {conversationId: direct, message});
+
+    await vi.waitFor(() =>
+      expect(messageIds(queryClient, direct)).toEqual([messageId(1), messageId(5)])
+    );
+    expect(listed(queryClient)[0]).toMatchObject({id: direct, unreadCount: 0});
+    expect(countsAsked()).toBe(0);
+  });
+
+  it('counts a message in an open conversation in a hidden tab', async () => {
+    const {queryClient, socket} = await setUp();
+    await showConversation(queryClient, direct);
+    setVisibility('hidden');
+
+    socket.send('message.created', {
+      conversationId: direct,
+      message: messageFixture(5, {conversationId: direct})
+    });
+
+    await vi.waitFor(() => expect(listed(queryClient)[0]?.unreadCount).toBe(1));
+    expect(messageIds(queryClient, direct)).toEqual([messageId(1), messageId(5)]);
+  });
+
+  it('counts the reader’s own message, from another device, as reading the conversation', async () => {
+    const {queryClient, socket, countsAsked} = await setUp([directFixture(1, {unreadCount: 4})]);
+
+    socket.send('message.created', {
+      conversationId: direct,
+      message: messageFixture(5, {conversationId: direct, author: summaryOf(owner)})
+    });
+
+    await vi.waitFor(() => expect(listed(queryClient)[0]?.unreadCount).toBe(0));
+    expect(listed(queryClient)[0]?.lastReadMessageId).toBe(messageId(5));
+    await vi.waitFor(() => expect(countsAsked()).toBe(1));
+  });
+
+  it('loads the list again for a conversation it doesn’t have', async () => {
+    const {queryClient, socket} = await setUp([groupChatFixture()]);
+
+    socket.send('message.created', {
+      conversationId: direct,
+      message: messageFixture(5, {conversationId: direct})
+    });
+
+    await vi.waitFor(() => expect(isInvalidated(queryClient, chatKeys.list())).toBe(true));
+  });
+});
+
+describe('conversation.updated', () => {
+  it('loads the conversation, its people and the list again', async () => {
+    const {queryClient, socket} = await setUp();
+    queryClient.setQueryData(chatKeys.conversation(group), groupChatFixture());
+    queryClient.setQueryData(chatKeys.members(group), {items: []});
+
+    socket.send('conversation.updated', {conversationId: group});
+
+    await vi.waitFor(() => {
+      expect(isInvalidated(queryClient, chatKeys.conversation(group))).toBe(true);
+      expect(isInvalidated(queryClient, chatKeys.members(group))).toBe(true);
+      expect(isInvalidated(queryClient, chatKeys.list())).toBe(true);
+    });
+  });
+});
+
+describe('conversation.membership.changed', () => {
+  it('loads the list and the conversation again when the reader is added', async () => {
+    const {queryClient, socket} = await setUp();
+    queryClient.setQueryData(chatKeys.conversation(group), groupChatFixture());
+
+    socket.send('conversation.membership.changed', {conversationId: group, role: 'admin'});
+
+    await vi.waitFor(() => {
+      expect(isInvalidated(queryClient, chatKeys.list())).toBe(true);
+      expect(isInvalidated(queryClient, chatKeys.conversation(group))).toBe(true);
+    });
+  });
+
+  it('drops a conversation the reader left or was removed from', async () => {
+    const {queryClient, socket, countsAsked} = await setUp();
+    queryClient.setQueryData(chatKeys.conversation(group), groupChatFixture());
+    queryClient.setQueryData<MessagesData>(chatKeys.messages(group), {
+      pages: [messagesPageFixture([messageFixture(1, {conversationId: group})])],
+      pageParams: [null]
+    });
+
+    socket.send('conversation.membership.changed', {conversationId: group, role: null});
+
+    expect(listed(queryClient).map(conversation => conversation.id)).toEqual([direct]);
+    expect(queryClient.getQueryData(chatKeys.conversation(group))).toBeUndefined();
+    expect(queryClient.getQueryData(chatKeys.messages(group))).toBeUndefined();
+    await vi.waitFor(() => expect(countsAsked()).toBe(1));
+  });
+
+  it('has an open conversation load again, to find it isn’t available', async () => {
+    const {api, queryClient, socket} = await setUp();
+    const observer = new QueryObserver(queryClient, conversationQuery(group));
+    cleanUp.push(observer.subscribe(() => {}));
+    await vi.waitFor(() => expect(observer.getCurrentResult().isSuccess).toBe(true));
+    api.on('GET /api/v1/conversations/:id', () => json({}, {status: 404}));
+
+    socket.send('conversation.membership.changed', {conversationId: group, role: null});
+
+    await vi.waitFor(() => expect(observer.getCurrentResult().isError).toBe(true));
+  });
+});
+
+describe('resync', () => {
+  it('loads all of chat again', async () => {
+    const {queryClient, socket} = await setUp();
+    const list = new InfiniteQueryObserver(queryClient, conversationsQuery);
+    cleanUp.push(list.subscribe(() => {}));
+    queryClient.setQueryData(chatKeys.conversation(group), groupChatFixture());
+
+    socket.send('resync', {});
+
+    await vi.waitFor(() =>
+      expect(isInvalidated(queryClient, chatKeys.conversation(group))).toBe(true)
+    );
+  });
+});
