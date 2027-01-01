@@ -4,6 +4,7 @@ import {
   IDEMPOTENCY_KEY_HEADER,
   type PollInput,
   type Post,
+  type SessionResponse,
   type UserSummary
 } from '@beacon/core';
 import {notifyManager, type QueryClient, useQuery, useQueryClient} from '@tanstack/react-query';
@@ -17,6 +18,8 @@ import {errorMessage} from './errors';
 import {formatWait} from './format';
 import {problemOf} from './http';
 import {type FeedSource, newIdempotencyKey, postsApi, showNewPost} from './posts';
+import {sendAsMutation} from './sendAsMutation';
+import {sessionQueryKey} from './session';
 import {toast} from './toast';
 
 /**
@@ -171,30 +174,38 @@ function refusal(error: unknown): string {
 }
 
 /**
+ * Whether its author is still the one signed in. If not (they signed out, or someone else signed
+ * in while it was being sent), nothing of the post may reach the query cache or a toast: they're
+ * someone else's now.
+ */
+function isStillTheirs(queryClient: QueryClient, unsent: UnsentPost): boolean {
+  return queryClient.getQueryData<SessionResponse>(sessionQueryKey)?.user.id === unsent.author.id;
+}
+
+/**
  * Sends `unsent` and settles it: once published, the post replaces it in the feeds; otherwise it
  * stays, marked as failed, with the reason. A toast says which, either way. Resolves with the
- * published post, or null.
+ * published post, or null. It's sent as a mutation of the query client, so a 401 signs out.
  */
 async function deliver(queryClient: QueryClient, unsent: UnsentPost): Promise<Post | null> {
   let key = unsent.idempotencyKey;
   const poll = pollRequest(unsent);
+  const create = (request: {body: string; poll?: PollInput}, withKey: string) =>
+    sendAsMutation(queryClient, () => postsApi.create(unsent.group.id, request, withKey));
   try {
     let post: Post;
     try {
-      post = await postsApi.create(unsent.group.id, {body: unsent.body, ...(poll ? {poll} : {})}, key);
+      post = await create({body: unsent.body, ...(poll ? {poll} : {})}, key);
     } catch (error) {
-      if (!isReusedKey(error)) throw error;
+      if (!isReusedKey(error) || !isStillTheirs(queryClient, unsent)) throw error;
       // Once, with a fresh key, which this text keeps from now on; a preset closing time counts
       // from now with it.
       key = newIdempotencyKey();
       const fresh = unsent.poll ? pollInputAt(unsent.poll) : undefined;
       patchUnsent(queryClient, unsent.id, {idempotencyKey: key, pollClosesAt: fresh?.closesAt ?? null});
-      post = await postsApi.create(
-        unsent.group.id,
-        {body: unsent.body, ...(fresh ? {poll: fresh} : {})},
-        key
-      );
+      post = await create({body: unsent.body, ...(fresh ? {poll: fresh} : {})}, key);
     }
+    if (!isStillTheirs(queryClient, unsent)) return null;
     if (post.group.id !== unsent.group.id || stored(post.body) !== stored(unsent.body)) {
       // The server answered with a post this key was used for before. That post exists, so it's
       // shown; this one keeps its text, and gets a key of its own.
@@ -221,6 +232,7 @@ async function deliver(queryClient: QueryClient, unsent: UnsentPost): Promise<Po
     toast('positive', `Posted in ${unsent.group.name}.`);
     return post;
   } catch (error) {
+    if (!isStillTheirs(queryClient, unsent)) return null;
     const reason = refusal(error);
     patchUnsent(queryClient, unsent.id, {
       status: 'failed',

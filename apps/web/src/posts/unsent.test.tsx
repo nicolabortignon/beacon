@@ -104,6 +104,29 @@ describe('a post whose earlier try may have been posted', () => {
     expect(await screen.findByRole('alertdialog', {name: /Send this version\?$/})).toBeDefined();
     expect(api.calls(CREATE)).toHaveLength(2);
   });
+
+  it('keeps its key through a session that ended, for the same person', async () => {
+    sessionStorage.clear();
+    const {api, user} = renderHome(scripted([unclear, () => problem(401, 'unauthorized')]));
+    const feed = await homeFeed();
+    await user.click(await composer());
+    await user.keyboard(`Launch day!${sendShortcut}`);
+    api.setUser(null);
+    await user.click(await within(feed).findByRole('button', {name: 'Retry'}));
+    expect(await screen.findByRole('heading', {level: 1, name: 'Sign in'})).toBeDefined();
+
+    api.on('POST /api/v1/auth/login', () => {
+      api.setUser(owner);
+      return json({user: owner});
+    });
+    await user.type(await screen.findByRole('textbox', {name: 'Email'}), owner.email);
+    await user.type(screen.getByLabelText('Password'), 'correct horse battery staple');
+    await user.click(screen.getByRole('button', {name: 'Sign in'}));
+    await user.click(await within(await homeFeed()).findByRole('button', {name: 'Retry'}));
+
+    await waitFor(() => expect(api.calls(CREATE)).toHaveLength(3));
+    expect(new Set(keysSent(api)).size).toBe(1);
+  });
 });
 
 describe('a post the server refused', () => {
