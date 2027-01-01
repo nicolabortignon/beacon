@@ -12,6 +12,7 @@ import {
   type RouterHistory
 } from '@tanstack/react-router';
 import {AppRoot, AppShell} from './app/AppShell';
+import {announcementQuery} from './lib/announcements';
 import {groupQuery} from './lib/groups';
 import {profileQuery} from './lib/people';
 import {
@@ -60,6 +61,8 @@ const pages = {
     'AdminSampleDataPage'
   ),
   notifications: lazyRouteComponent(() => import('./routes/notifications'), 'NotificationsPage'),
+  announcements: lazyRouteComponent(() => import('./routes/announcements'), 'AnnouncementsPage'),
+  announcement: lazyRouteComponent(() => import('./routes/announcement'), 'AnnouncementPage'),
   changelog: lazyRouteComponent(() => import('./routes/changelog'), 'ChangelogPage'),
   signIn: lazyRouteComponent(() => import('./routes/sign-in'), 'SignInPage'),
   setup: lazyRouteComponent(() => import('./routes/setup'), 'SetupPage'),
@@ -219,6 +222,24 @@ const notificationsRoute = createRoute({
   component: pages.notifications
 });
 
+/** Company announcements, live and ended, for their authors, owners and admins. */
+const announcementsRoute = createRoute({
+  getParentRoute: () => shellRoute,
+  path: 'announcements',
+  component: pages.announcements
+});
+
+/** One announcement: who has acknowledged it and who hasn't, and ending or un-publishing it. */
+const announcementRoute = createRoute({
+  getParentRoute: () => shellRoute,
+  path: 'announcements/$id',
+  // Loaded before the page shows, so its heading (the focus target) is there on arrival. Errors
+  // are left to the page, which explains them.
+  loader: ({context: {queryClient}, params: {id}}) =>
+    queryClient.prefetchQuery(announcementQuery(id)),
+  component: pages.announcement
+});
+
 // The Me tab on narrow screens: your profile, People, settings, Admin and signing out.
 const meRoute = createRoute({
   getParentRoute: () => shellRoute,
@@ -374,6 +395,8 @@ const routeTree = rootRoute.addChildren([
     groupRoute,
     chatRoute,
     notificationsRoute,
+    announcementsRoute,
+    announcementRoute,
     meRoute,
     peopleRoute,
     personRoute,

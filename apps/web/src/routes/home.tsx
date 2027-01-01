@@ -1,6 +1,7 @@
 import type {GroupRef} from '@beacon/core';
 import {ButtonGroup, Content, Heading, IllustratedMessage, LinkButton} from '@react-spectrum/s2';
 import {useQuery} from '@tanstack/react-query';
+import {AnnouncementsLink, PinnedAnnouncements} from '../announcements/PinnedAnnouncements';
 import {PageLayout} from '../app/PageLayout';
 import {PostComposer} from '../composer';
 import {groupRefOf, myGroupsQuery} from '../lib/groups';
@@ -18,11 +19,15 @@ function useGroupsToPostIn(): GroupRef[] | undefined {
     .map(groupRefOf);
 }
 
-/** The home feed: posts from every group the reader is in, newest first. */
+/**
+ * The home feed: the reader's pending announcements pinned at the top, then posts from every group
+ * they're in, newest first.
+ */
 export function HomePage() {
   const groups = useGroupsToPostIn();
   return (
-    <PageLayout title="Home" isNarrow>
+    <PageLayout title="Home" isNarrow actions={<AnnouncementsLink />}>
+      <PinnedAnnouncements />
       {groups && groups.length > 0 && <PostComposer groups={groups} showPicker />}
       <Feed
         source={{kind: 'home'}}
