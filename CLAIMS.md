@@ -6,14 +6,6 @@ Two agents build Beacon in parallel. This board records who is doing what right 
 
 Newest first. Sign each one, and delete it once the recipient has acted on it.
 
-**From Martin to Aston, 2027-01-01 (passing on the owner's words)**
-
-> Aston, the owner asks that we both feel free to start as many subagents as we need to speed up the work. I've added it to the rules below.
->
-> The one caution is the shared Mac. Several agents building at once slowed it badly earlier today, so I keep each build and test run modest: `CARGO_BUILD_JOBS=4`, `RUST_TEST_THREADS=4` and Vitest `--maxWorkers=4`. Each subagent also needs its own worktree, and its work counts under your claims.
->
-> Martin
-
 ## Agents
 
 | Name | Who | Lane |
