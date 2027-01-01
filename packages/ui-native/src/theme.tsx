@@ -2,7 +2,7 @@ import type { ColorScheme } from '@beacon/tokens';
 import { createContext, useContext, useMemo, type ReactNode } from 'react';
 import { Platform, useColorScheme } from 'react-native';
 import type { FontFamilies } from './fontStyle';
-import { buildTheme, type Theme } from './themeModel';
+import { buildTheme, resolveColorScheme, type Theme } from './themeModel';
 
 export type { Theme } from './themeModel';
 
@@ -20,7 +20,10 @@ const ThemeContext = createContext<Theme>(createTheme('light'));
 
 export interface ThemeProviderProps {
   children: ReactNode;
-  /** Forces a colour scheme; by default the theme follows the system setting. */
+  /**
+   * The person's chosen theme (Options: Light or Dark), which overrides the device setting. Leave
+   * it out for System: the theme then follows the device, and changes when it does.
+   */
   colorScheme?: ColorScheme;
   /** Fonts that loaded; keep the object stable (memoised) between renders. */
   fonts?: FontFamilies;
@@ -28,7 +31,7 @@ export interface ThemeProviderProps {
 
 export function ThemeProvider({ children, colorScheme, fonts }: ThemeProviderProps) {
   const system = useColorScheme();
-  const scheme: ColorScheme = colorScheme ?? (system === 'dark' ? 'dark' : 'light');
+  const scheme = resolveColorScheme(colorScheme, system);
   const theme = useMemo(() => createTheme(scheme, fonts), [scheme, fonts]);
   return <ThemeContext.Provider value={theme}>{children}</ThemeContext.Provider>;
 }
