@@ -298,7 +298,6 @@ async fn decide(
             } else {
                 Action::GroupRequestDeclined
             },
-            target_type: "group",
             target_id: Some(group.id),
             details: json!({"requestId": request_id, "userId": user}),
             ip: auth.meta.ip,

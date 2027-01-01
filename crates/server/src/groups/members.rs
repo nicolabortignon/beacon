@@ -171,7 +171,6 @@ pub(crate) async fn join(
                 audit::Entry {
                     actor: Some(auth.user.id),
                     action: Action::GroupJoinedAsOrgAdmin,
-                    target_type: "group",
                     target_id: Some(group.id),
                     details: json!({
                         "orgRole": auth.user.org_role.as_str(),
@@ -398,7 +397,6 @@ pub(crate) async fn add(
             audit::Entry {
                 actor: Some(auth.user.id),
                 action: Action::GroupMemberAdded,
-                target_type: "group",
                 target_id: Some(group.id),
                 details: json!({"userId": id, "role": role.as_str()}),
                 ip: auth.meta.ip,
@@ -467,7 +465,6 @@ pub(crate) async fn change_role(
             audit::Entry {
                 actor: Some(auth.user.id),
                 action: Action::GroupRoleChanged,
-                target_type: "group",
                 target_id: Some(group.id),
                 details: json!({
                     "userId": user, "from": from.as_str(), "to": request.role.as_str(),
@@ -546,7 +543,6 @@ pub(crate) async fn remove(
             audit::Entry {
                 actor: Some(auth.user.id),
                 action: Action::GroupMemberRemoved,
-                target_type: "group",
                 target_id: Some(group.id),
                 details: json!({"userId": user, "role": role.as_str()}),
                 ip: auth.meta.ip,

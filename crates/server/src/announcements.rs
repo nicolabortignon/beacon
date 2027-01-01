@@ -660,7 +660,6 @@ pub(crate) async fn end_with_post(
         audit::Entry {
             actor: Some(by),
             action: Action::AnnouncementEnded,
-            target_type: "announcement",
             target_id: Some(id),
             details: json!({
                 "postId": post,
@@ -766,7 +765,6 @@ pub(crate) async fn publish(
         audit::Entry {
             actor: Some(auth.user.id),
             action: Action::AnnouncementPublished,
-            target_type: "announcement",
             target_id: Some(id),
             details: json!({
                 "postId": post.id,
@@ -1023,7 +1021,6 @@ pub(crate) async fn end(
                 audit::Entry {
                     actor: Some(auth.user.id),
                     action: Action::AnnouncementEnded,
-                    target_type: "announcement",
                     target_id: Some(row.id),
                     details: json!({
                         "postId": post_id,
@@ -1103,7 +1100,6 @@ pub(crate) async fn unpublish(
         audit::Entry {
             actor: Some(auth.user.id),
             action: Action::AnnouncementUnpublished,
-            target_type: "announcement",
             target_id: Some(row.id),
             details: json!({
                 "postId": post_id,

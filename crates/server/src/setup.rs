@@ -206,7 +206,6 @@ pub(crate) async fn complete(
         audit::Entry {
             actor: Some(owner.id),
             action: Action::SetupCompleted,
-            target_type: "instance",
             target_id: None,
             details: json!({"orgName": org_name}),
             ip: meta.ip,

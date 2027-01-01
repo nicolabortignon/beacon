@@ -610,7 +610,6 @@ pub(crate) async fn close(
                 audit::Entry {
                     actor: Some(auth.user.id),
                     action: Action::PollClosed,
-                    target_type: "post",
                     target_id: Some(post.id),
                     details: json!({"groupId": post.group_id, "authorId": post.author_id}),
                     ip: auth.meta.ip,

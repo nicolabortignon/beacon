@@ -53,7 +53,6 @@ pub(super) async fn add(
         audit::Entry {
             actor: Some(requester.user),
             action: Action::SampleDataAdded,
-            target_type: "instance",
             target_id: None,
             details: json!({ "people": people, "counts": counts }),
             ip: requester.ip,

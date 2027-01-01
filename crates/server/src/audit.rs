@@ -97,7 +97,9 @@ impl Action {
         Self::ALL.into_iter().find(|action| action.as_str() == name)
     }
 
-    /// What the action's entries are about: their `target_type`.
+    /// What the action's entries are about, their `target_type`: `instance` (the organisation
+    /// itself, for setup and sample data), `invite`, `session`, `user`, `group`, `post`,
+    /// `comment` or `announcement`.
     pub fn target_type(self) -> &'static str {
         match self {
             Self::SetupCompleted | Self::SampleDataAdded | Self::SampleDataRemoved => "instance",
@@ -212,10 +214,6 @@ impl ToSchema for TargetType {
 pub struct Entry {
     pub actor: Option<Uuid>,
     pub action: Action,
-    /// The kind of thing acted on: `instance`, `invite`, `session`, `user`, `group`, `post`,
-    /// `comment` or `announcement`. Sample data is about the `instance`. Always the action's
-    /// [`Action::target_type`].
-    pub target_type: &'static str,
     pub target_id: Option<Uuid>,
     /// Facts about the change. Never secrets, and for profile edits only field names.
     pub details: Value,
@@ -229,13 +227,6 @@ pub async fn record(conn: &mut PgConnection, entry: Entry) -> Result<(), sqlx::E
         "add {:?} to audit::Action::ALL",
         entry.action
     );
-    debug_assert_eq!(
-        entry.target_type,
-        entry.action.target_type(),
-        "{:?} is about a {}",
-        entry.action,
-        entry.action.target_type()
-    );
     sqlx::query(
         "insert into audit_log (id, actor_user_id, action, target_type, target_id, details, ip) \
          values ($1, $2, $3, $4, $5, $6, $7::inet)",
@@ -243,7 +234,7 @@ pub async fn record(conn: &mut PgConnection, entry: Entry) -> Result<(), sqlx::E
     .bind(Uuid::now_v7())
     .bind(entry.actor)
     .bind(entry.action.as_str())
-    .bind(entry.target_type)
+    .bind(entry.action.target_type())
     .bind(entry.target_id)
     .bind(entry.details)
     .bind(entry.ip.map(|ip| ip.to_string()))

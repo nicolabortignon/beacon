@@ -367,7 +367,6 @@ pub(crate) async fn update_me(
         audit::Entry {
             actor: Some(auth.user.id),
             action: Action::UserUpdated,
-            target_type: "user",
             target_id: Some(auth.user.id),
             details: json!({"fields": changed}),
             ip: auth.meta.ip,

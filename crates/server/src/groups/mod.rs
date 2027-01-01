@@ -497,7 +497,6 @@ pub(crate) async fn create_company_group(
         audit::Entry {
             actor: Some(owner),
             action: Action::GroupCreated,
-            target_type: "group",
             target_id: Some(id),
             details: json!({
                 "name": COMPANY_NAME, "privacy": "open", "posting": "admins", "isCompany": true,
@@ -780,7 +779,6 @@ pub(crate) async fn create(
         audit::Entry {
             actor: Some(auth.user.id),
             action: Action::GroupCreated,
-            target_type: "group",
             target_id: Some(id),
             details: json!({
                 "name": name, "privacy": request.privacy.as_str(), "posting": posting.as_str(),
@@ -959,7 +957,6 @@ pub(crate) async fn update(
             audit::Entry {
                 actor: Some(auth.user.id),
                 action: Action::GroupUpdated,
-                target_type: "group",
                 target_id: Some(current.id),
                 details: json!({"fields": changed}),
                 ip: auth.meta.ip,
@@ -1054,7 +1051,6 @@ async fn set_archived(auth: AuthSession, id: &str, archive: bool) -> Result<Json
                 } else {
                     Action::GroupUnarchived
                 },
-                target_type: "group",
                 target_id: Some(current.id),
                 details: json!({}),
                 ip: auth.meta.ip,

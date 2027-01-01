@@ -244,7 +244,6 @@ pub(crate) async fn revoke_session(
         audit::Entry {
             actor: Some(auth.user.id),
             action: Action::SessionRevoked,
-            target_type: "session",
             target_id: Some(id),
             details: json!({"client": client, "via": "revoke_one"}),
             ip: auth.meta.ip,
@@ -293,7 +292,6 @@ pub(crate) async fn revoke_other_sessions(
             audit::Entry {
                 actor: Some(auth.user.id),
                 action: Action::SessionRevoked,
-                target_type: "session",
                 target_id: Some(*id),
                 details: json!({"client": client, "via": "revoke_others"}),
                 ip: auth.meta.ip,
