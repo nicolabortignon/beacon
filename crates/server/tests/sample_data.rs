@@ -14,7 +14,9 @@ use beacon_server::AppState;
 use beacon_server::sample_data::{LOCK_CLASS, LOCK_KEY};
 use common::accounts::{Call, PASSWORD, TestApp};
 use common::engagement::comment_uri;
-use common::groups::{Person, answer, code, group_uri, id_of, post_uri, send_in_background};
+use common::groups::{
+    Person, answer, code, group_uri, id_of, post_uri, send_in_background, until_waiting_for_locks,
+};
 use serde_json::{Value, json};
 use sqlx::postgres::{PgConnectOptions, PgPoolOptions};
 use sqlx::{AssertSqlSafe, Connection, PgConnection, PgPool};
@@ -1857,4 +1859,66 @@ async fn a_refused_removal_lets_go_of_its_rows_before_it_waits_for_anything(
             .is_some_and(|message| message.starts_with("Nothing was removed: 1 real person")),
         "{status}"
     );
+}
+
+#[sqlx::test(migrator = "beacon_server::db::MIGRATOR")]
+#[cfg_attr(not(db_tests), ignore = "needs Postgres: set DATABASE_URL")]
+async fn a_mention_of_someone_deleted_meanwhile_is_dropped_not_refused(db: PgPool) {
+    let app = app(db);
+    let owner = app.organisation().await;
+    let company = app.company_group(&owner).await;
+    let kay = app.person("Kay Kept", "member").await;
+    let post = app.write(&owner, &company, "Hello").await;
+
+    for (kind, table, column) in [
+        ("post", "post_mentions", "post_id"),
+        ("comment", "comment_mentions", "comment_id"),
+    ] {
+        // Someone deleted outright, as removing sample data deletes sample people, just as a
+        // post or comment mentioning them arrives.
+        let gone = Uuid::now_v7();
+        sqlx::query(
+            "insert into users (id, email, display_name, org_role) \
+             values ($1, $2, 'Gone Person', 'member')",
+        )
+        .bind(gone)
+        .bind(format!("gone.{kind}@sample.invalid"))
+        .execute(&app.db)
+        .await
+        .unwrap();
+        let body = format!(
+            "Thanks @[Kay Kept](user:{}) and @[Gone Person](user:{gone})",
+            kay.id
+        );
+        let mut removal = app.db.begin().await.unwrap();
+        sqlx::query("delete from users where id = $1")
+            .bind(gone)
+            .execute(&mut *removal)
+            .await
+            .unwrap();
+        let call = if kind == "post" {
+            owner
+                .post(&group_uri(&company, "/posts"))
+                .json(json!({"body": body}))
+        } else {
+            owner
+                .post(&post_uri(&post, "/comments"))
+                .json(json!({"body": body}))
+        };
+        let sent = send_in_background(&app, call);
+        until_waiting_for_locks(&app, 1).await;
+        removal.commit().await.unwrap();
+
+        // It's written, mentioning whoever is still there, as a mention of no one is dropped.
+        let (status, written) = sent.await.unwrap();
+        assert_eq!(status, StatusCode::CREATED, "{kind}: {written}");
+        let mentioned: Vec<Uuid> = sqlx::query_scalar(AssertSqlSafe(format!(
+            "select user_id from {table} where {column} = $1"
+        )))
+        .bind(id_of(&written))
+        .fetch_all(&app.db)
+        .await
+        .unwrap();
+        assert_eq!(mentioned, [kay.id], "{kind}");
+    }
 }
