@@ -424,6 +424,29 @@ async fn an_image_that_takes_too_long_to_process_is_refused(db: PgPool) {
     assert_eq!((media_rows(&app).await, files_in(root.path())), (0, 0));
 }
 
+/// The deadline is processing time: it starts once the image holds its slot and budget, inside
+/// the blocking task, so waiting its turn doesn't use it up.
+#[sqlx::test(migrator = "beacon_server::db::MIGRATOR")]
+#[cfg_attr(not(db_tests), ignore = "needs Postgres: set DATABASE_URL")]
+async fn waiting_for_a_turn_takes_nothing_from_an_images_deadline(db: PgPool) {
+    let root = tempfile::tempdir().unwrap();
+    let deadline = Duration::from_secs(2);
+    let media = test_media(root.path()).with_image_deadline(deadline);
+    let app = TestApp::with_state(AppState::for_tests().with_media(media.clone()), db);
+    let _owner = app.organisation().await;
+    let ada = app.person("Ada", "member").await;
+    let slots = media.hold_image_slots().await;
+    let waiting = send_in_background(&app, ada.upload("photo.jpg", &phone_photo(32, 32, 1)));
+    until(|| media.images_queued() == 1).await;
+
+    // It waits its turn for longer than it may take to process.
+    tokio::time::sleep(deadline + Duration::from_millis(500)).await;
+    drop(slots);
+
+    let (status, body) = waiting.await.unwrap();
+    assert_eq!(status, StatusCode::CREATED, "{body}");
+}
+
 #[sqlx::test(migrator = "beacon_server::db::MIGRATOR")]
 #[cfg_attr(not(db_tests), ignore = "needs Postgres: set DATABASE_URL")]
 async fn an_image_file_too_large_to_process_is_refused_not_kept_as_a_file(db: PgPool) {
