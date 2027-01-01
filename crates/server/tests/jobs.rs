@@ -1,6 +1,6 @@
-//! The job queue: de-duplication, claiming with `SKIP LOCKED`, retries with backoff, failure
-//! after the last attempt, jobs put off without using an attempt, and a worker that wakes when
-//! its own process adds a job.
+//! The job queue: de-duplication, jobs replaced by a newer one with the same key, claiming with
+//! `SKIP LOCKED`, retries with backoff, failure after the last attempt, jobs put off without
+//! using an attempt, and a worker that wakes when its own process adds a job.
 //!
 //! Needs Postgres: set `DATABASE_URL` (see `deploy/compose.dev.yaml`).
 
@@ -55,7 +55,22 @@ async fn failing(_: Job) -> Result<Ran, String> {
 }
 
 async fn deferring(_: Job) -> Result<Ran, String> {
-    Ok(Ran::Deferred("its author has fetched enough".to_owned()))
+    Ok(Ran::Deferred {
+        reason: "its author has fetched enough".to_owned(),
+        wait: Duration::from_secs(90),
+    })
+}
+
+/// The payloads of the jobs of `kind`, with their attempts and whether they're locked.
+async fn payloads(db: &PgPool, kind: &str) -> Vec<(Value, i32, bool)> {
+    sqlx::query_as(
+        "select payload, attempts, locked_until is not null from jobs \
+         where kind = $1 order by created_at, id",
+    )
+    .bind(kind)
+    .fetch_all(db)
+    .await
+    .unwrap()
 }
 
 #[sqlx::test(migrator = "beacon_server::db::MIGRATOR")]
@@ -156,7 +171,7 @@ async fn failures_are_retried_later_and_later(db: PgPool) {
 
 #[sqlx::test(migrator = "beacon_server::db::MIGRATOR")]
 #[cfg_attr(not(db_tests), ignore = "needs Postgres: set DATABASE_URL")]
-async fn a_job_put_off_waits_as_after_a_failure_without_using_an_attempt(db: PgPool) {
+async fn a_job_put_off_waits_as_long_as_it_asks_without_using_an_attempt(db: PgPool) {
     jobs::enqueue(&db, "test.kind", &Value::Null, Some("key"))
         .await
         .unwrap();
@@ -170,33 +185,101 @@ async fn a_job_put_off_waits_as_after_a_failure_without_using_an_attempt(db: PgP
     );
     assert_eq!((put_off.locked_for, put_off.failed_at), (None, None));
     let wait = put_off.run_in;
-    assert!((55.0..=60.0).contains(&wait), "30 s × 2¹, got {wait}");
+    assert!((85.0..=90.0).contains(&wait), "as asked, got {wait}");
     assert!(
         !jobs::run_next(&db, succeeding).await.unwrap(),
         "not due until then"
     );
 
-    // However often it's put off, it never fails for good.
+    // However often it's put off, it never fails for good, and failed attempts still count.
     for _ in 0..10 {
         make_due(&db).await;
         assert!(jobs::run_next(&db, deferring).await.unwrap());
     }
-    let still = &stored(&db, "test.kind").await[0];
-    assert_eq!((still.attempts, still.failed_at), (0, None));
-
-    // Failed attempts still count, and set the wait.
     make_due(&db).await;
     assert!(jobs::run_next(&db, failing).await.unwrap());
     make_due(&db).await;
     assert!(jobs::run_next(&db, deferring).await.unwrap());
-    let after_failing = &stored(&db, "test.kind").await[0];
-    assert_eq!(after_failing.attempts, 1);
-    let wait = after_failing.run_in;
-    assert!((115.0..=120.0).contains(&wait), "30 s × 2², got {wait}");
+    let still = &stored(&db, "test.kind").await[0];
+    assert_eq!((still.attempts, still.failed_at), (1, None));
 
     make_due(&db).await;
     assert!(jobs::run_next(&db, succeeding).await.unwrap());
     assert!(stored(&db, "test.kind").await.is_empty());
+}
+
+#[sqlx::test(migrator = "beacon_server::db::MIGRATOR")]
+#[cfg_attr(not(db_tests), ignore = "needs Postgres: set DATABASE_URL")]
+async fn a_newer_job_with_the_same_key_replaces_the_one_waiting(db: PgPool) {
+    let first = json!({"url": "https://a.test/"});
+    let newer = json!({"url": "https://b.test/"});
+    jobs::enqueue_replacing(&db, "test.kind", &first, "post:1")
+        .await
+        .unwrap();
+    jobs::enqueue_replacing(&db, "test.kind", &json!({"other": true}), "post:2")
+        .await
+        .unwrap();
+    make_due(&db).await;
+    assert!(jobs::run_next(&db, failing).await.unwrap());
+    assert!(jobs::run_next(&db, deferring).await.unwrap());
+
+    jobs::enqueue_replacing(&db, "test.kind", &newer, "post:1")
+        .await
+        .unwrap();
+
+    let jobs = payloads(&db, "test.kind").await;
+    assert_eq!(jobs.len(), 2, "one per key: {jobs:?}");
+    assert!(
+        jobs.contains(&(newer, 0, false)),
+        "replaced, with its attempts started over: {jobs:?}"
+    );
+    let waits: Vec<f64> = stored(&db, "test.kind")
+        .await
+        .iter()
+        .map(|job| job.run_in)
+        .collect();
+    assert!(
+        waits.iter().all(|wait| *wait > 50.0),
+        "a replaced job waits as long as the one it replaced: {waits:?}"
+    );
+}
+
+#[sqlx::test(migrator = "beacon_server::db::MIGRATOR")]
+#[cfg_attr(not(db_tests), ignore = "needs Postgres: set DATABASE_URL")]
+async fn a_job_replaced_while_it_runs_comes_back_with_its_new_payload(db: PgPool) {
+    let first = json!({"url": "https://a.test/"});
+    let newer = json!({"url": "https://b.test/"});
+    jobs::enqueue_replacing(&db, "test.kind", &first, "post:1")
+        .await
+        .unwrap();
+
+    let (replacing, payload) = (db.clone(), newer.clone());
+    let ran = jobs::run_next(&db, move |_| async move {
+        jobs::enqueue_replacing(&replacing, "test.kind", &payload, "post:1")
+            .await
+            .unwrap();
+        Ok(Ran::Done)
+    })
+    .await
+    .unwrap();
+
+    assert!(ran);
+    assert_eq!(
+        payloads(&db, "test.kind").await,
+        [(newer.clone(), 0, false)],
+        "the old run's success didn't take the new job with it"
+    );
+    let seen = Arc::new(Mutex::new(None));
+    let saw = seen.clone();
+    assert!(
+        jobs::run_next(&db, move |job| async move {
+            *saw.lock().unwrap() = Some(job.payload);
+            Ok(Ran::Done)
+        })
+        .await
+        .unwrap()
+    );
+    assert_eq!(*seen.lock().unwrap(), Some(newer));
 }
 
 #[sqlx::test(migrator = "beacon_server::db::MIGRATOR")]

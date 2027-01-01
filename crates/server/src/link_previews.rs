@@ -24,14 +24,18 @@
 //!   is charged to whoever asked for it with `POST /link-previews`, and a post's fetch job to the
 //!   post's author. Past either limit, `POST /link-previews` answers from the cache, expired or
 //!   not, fetches nothing and caches nothing, and a fetch job is put off, without using one of
-//!   its attempts, until the author is within them again. What's cached is always served,
+//!   its attempts, until the author will be within them again. What's cached is always served,
 //!   within the 30 requests a minute everyone gets.
+//! - A post has one fetch job at most, for its latest link, and a job whose post no longer
+//!   previews that link (edited, deleted, or its preview turned off) is done without fetching.
+//!   Edits are limited to 30 a minute.
 //!
 //! The rations are kept in memory, which is right while Beacon runs as a single instance; each
 //! instance would ration separately.
 
 use std::collections::{HashMap, VecDeque};
 use std::fmt;
+use std::hash::{BuildHasher, RandomState};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::time::{Duration, Instant};
 
@@ -69,6 +73,8 @@ pub const IMAGE_WAIT: Duration = Duration::from_secs(10);
 pub const FETCH_TIME_PER_ACCOUNT: Duration = Duration::from_secs(30);
 /// The rolling window [`FETCH_TIME_PER_ACCOUNT`] is counted over.
 pub const FETCH_TIME_WINDOW: Duration = Duration::from_secs(10 * 60);
+/// How soon a post's fetch job tries again while its author has a fetch running.
+pub const RUNNING_FETCH_RETRY: Duration = Duration::from_secs(10);
 
 /// Whether link previews are on, and the fetcher when they are, with the rations it's shared
 /// by. Clones share both.
@@ -251,6 +257,30 @@ impl Rations {
         true
     }
 
+    /// How long from `now` until `account` may start a fetch again, as far as can be told: until
+    /// enough of their fetching has left the window, and at least [`RUNNING_FETCH_RETRY`] while
+    /// a fetch of theirs is running.
+    fn wait_for(&self, account: Uuid, now: Instant) -> Duration {
+        let accounts = lock(&self.accounts);
+        let Some(person) = accounts.get(&account) else {
+            return Duration::ZERO;
+        };
+        let mut spent: Duration = person.spent.iter().map(|(_, took)| *took).sum();
+        let mut wait = Duration::ZERO;
+        for (ended, took) in &person.spent {
+            if spent < self.per_account {
+                break;
+            }
+            spent = spent.saturating_sub(*took);
+            wait = (*ended + self.window).saturating_duration_since(now);
+        }
+        if person.fetching {
+            wait.max(RUNNING_FETCH_RETRY)
+        } else {
+            wait
+        }
+    }
+
     /// Counts a fetch `account` started, which ended at `now` after `took`.
     fn finished(&self, account: Uuid, took: Duration, now: Instant) {
         let mut accounts = lock(&self.accounts);
@@ -275,6 +305,14 @@ impl Drop for Ration {
         self.rations
             .finished(self.account, self.started.elapsed(), Instant::now());
     }
+}
+
+/// Up to a tenth of `wait`, or of a second if that's more, at random: jobs put off together
+/// don't all come due at once.
+fn jitter(wait: Duration) -> Duration {
+    let most = (wait / 10).max(Duration::from_secs(1));
+    let random = RandomState::new().hash_one(Instant::now()) % 1000;
+    most * u32::try_from(random).expect("under 1000") / 1000
 }
 
 fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
@@ -385,14 +423,16 @@ pub(crate) fn preview_url(
     canonicalise(links.first()?).map(String::from)
 }
 
-/// Makes sure the cache will have `url`: when nothing fresh is there and previews are on, adds a
-/// fetch job, in the caller's transaction, charged to `author`, whose post needs it. Returns
-/// whether it did; wake the worker once it's committed.
+/// Makes sure the cache will have `url`, the preview URL of `post` by `author`: when nothing fresh
+/// is there and previews are on, gives the post a fetch job, in the caller's transaction,
+/// charged to `author`. It replaces the post's earlier job, if one is waiting. Returns whether
+/// it did; wake the worker once it's committed.
 pub(crate) async fn request_fetch(
     conn: &mut PgConnection,
     state: &AppState,
     url: &str,
     author: Uuid,
+    post: Uuid,
 ) -> Result<bool, sqlx::Error> {
     if !state.link_previews().enabled() {
         return Ok(false);
@@ -406,29 +446,32 @@ pub(crate) async fn request_fetch(
     if fresh {
         return Ok(false);
     }
-    // One job per link and author: another author's job for the same link, charged to them,
-    // isn't held up when this one is put off.
-    jobs::enqueue(
+    // One job per post: editing a post again and again leaves one job, for its latest link.
+    jobs::enqueue_replacing(
         &mut *conn,
         LINK_PREVIEW_FETCH,
-        &json!({"url": url, "account": author}),
-        Some(&format!("{author} {url}")),
+        &json!({"url": url, "account": author, "post": post}),
+        &format!("post:{post}"),
     )
-    .await
+    .await?;
+    Ok(true)
 }
 
 /// Runs a `link_preview.fetch` job. A site that fails is a result like any other (cached for an
-/// hour), so only a busy fetcher and the server's own failures make the job fail and retry. It's
-/// put off while the author it's charged to is past their rations.
+/// hour), so only a busy fetcher and the server's own failures make the job fail and retry. A
+/// job whose post no longer previews its link is done without fetching it, and one whose author
+/// is past their rations is put off until they'd be within them again.
 pub(crate) async fn run_fetch_job(state: &AppState, payload: &Value) -> Result<Ran, String> {
     let Some(url) = payload["url"].as_str().and_then(canonicalise) else {
         return Err(format!("not a link that can have a preview: {payload}"));
     };
-    let Some(author) = payload["account"]
-        .as_str()
-        .and_then(|id| Uuid::parse_str(id).ok())
-    else {
-        return Err(format!("no account to charge the fetch to: {payload}"));
+    let uuid = |field: &str| {
+        payload[field]
+            .as_str()
+            .and_then(|id| Uuid::parse_str(id).ok())
+    };
+    let (Some(author), Some(post)) = (uuid("account"), uuid("post")) else {
+        return Err(format!("no post and author to fetch for: {payload}"));
     };
     let previews = state.link_previews();
     if !previews.enabled() {
@@ -439,6 +482,20 @@ pub(crate) async fn run_fetch_job(state: &AppState, payload: &Value) -> Result<R
         .cloned()
         .ok_or_else(|| "no database".to_owned())?;
     let url = url.to_string();
+    let wanted: bool = sqlx::query_scalar(
+        "select exists (select 1 from posts \
+             where id = $1 and author_id = $2 and link_preview_url = $3 and deleted_at is null)",
+    )
+    .bind(post)
+    .bind(author)
+    .bind(&url)
+    .fetch_one(&db)
+    .await
+    .map_err(|error| error.to_string())?;
+    if !wanted {
+        // Edited, deleted, or its preview turned off since.
+        return Ok(Ran::Done);
+    }
     let cached = cached(&db, std::slice::from_ref(&url))
         .await
         .map_err(|error| error.to_string())?;
@@ -446,9 +503,12 @@ pub(crate) async fn run_fetch_job(state: &AppState, payload: &Value) -> Result<R
         return Ok(Ran::Done);
     }
     let Some(fetching) = previews.fetch(state, &db, &url, author) else {
-        return Ok(Ran::Deferred(
-            "its author has had their share of fetching previews: trying again later".into(),
-        ));
+        let wait = previews.rations.wait_for(author, Instant::now());
+        return Ok(Ran::Deferred {
+            reason: "its author has had their share of fetching previews: trying again later"
+                .into(),
+            wait: wait + jitter(wait),
+        });
     };
     // The worker's time limit bounds the wait.
     match outcome(fetching, None).await {

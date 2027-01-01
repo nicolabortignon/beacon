@@ -1,16 +1,17 @@
 //! Background jobs: a queue in Postgres, worked in-process by every replica.
 //!
 //! - [`enqueue`] adds a job, unless one that hasn't failed already has the same kind and
-//!   de-duplication key.
+//!   de-duplication key. [`enqueue_replacing`] replaces that one instead: at most one job per key
+//!   is ever waiting, and it's the newest.
 //! - The worker ([`work`]) looks for due jobs every second, and at once when its own process adds
 //!   one ([`JobSignal`]). It claims one job at a time with `FOR UPDATE SKIP LOCKED`, locking it
 //!   for 5 minutes and counting the attempt.
 //! - Success deletes the job. Failure records the error and retries it 30 s × 2^attempts later
 //!   (at most an hour); after `max_attempts` the job is marked failed, and the clean-up job
 //!   deletes it a week later.
-//! - A job that can't run yet is put off ([`Ran::Deferred`]): it waits as long as a failure
-//!   would have made it wait, with the reason as its last error, but the attempt isn't counted,
-//!   so being put off never makes it fail for good.
+//! - A job that can't run yet is put off ([`Ran::Deferred`]) for as long as it says, with the
+//!   reason as its last error. The attempt isn't counted, so being put off never makes it fail
+//!   for good.
 //! - Each job runs in a task of its own: one that panics or runs past [`RUN_LIMIT`] is stopped and
 //!   counted as a failed attempt, and the worker goes on.
 //! - A job whose worker stopped mid-run is claimed again once its lock expires.
@@ -27,8 +28,9 @@ use uuid::Uuid;
 
 use crate::{AppState, link_previews};
 
-/// Fetches a link preview into the cache: `{url, account}`, charged to the fetching ration of
-/// `account`, whose post needs it, and de-duplicated on both.
+/// Fetches a link preview into the cache for a post: `{url, account, post}`, charged to the
+/// fetching ration of `account`, the post's author. One per post, replaced when the post's link
+/// changes.
 pub const LINK_PREVIEW_FETCH: &str = "link_preview.fetch";
 /// How often the worker looks for due jobs when nothing wakes it.
 pub const POLL_INTERVAL: Duration = Duration::from_secs(1);
@@ -73,14 +75,40 @@ pub async fn enqueue<'e>(
     Ok(added == 1)
 }
 
+/// Adds a job, due now, or replaces the one with the same `kind` and `key` that hasn't failed:
+/// it gets `payload`, and starts over as a new job with no attempts, though no sooner than the
+/// one it replaces was due. A run of the old payload still going on can't delete or reschedule
+/// the new one. Call [`JobSignal::wake`] once it's committed.
+pub async fn enqueue_replacing<'e>(
+    db: impl PgExecutor<'e>,
+    kind: &str,
+    payload: &Value,
+    key: &str,
+) -> Result<(), sqlx::Error> {
+    // A new ID, because a run in progress finishes its job by ID.
+    sqlx::query(
+        "insert into jobs (id, kind, payload, dedupe_key) values ($1, $2, $3, $4) \
+         on conflict (kind, dedupe_key) where failed_at is null do update set \
+             id = excluded.id, payload = excluded.payload, attempts = 0, last_error = null, \
+             locked_until = null",
+    )
+    .bind(Uuid::now_v7())
+    .bind(kind)
+    .bind(payload)
+    .bind(key)
+    .execute(db)
+    .await
+    .map(drop)
+}
+
 /// How a job's run went, short of failing.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Ran {
     /// It's done: the job is deleted.
     Done,
-    /// It can't run yet, for the reason given: it's tried again later, without counting this
-    /// attempt.
-    Deferred(String),
+    /// It can't run yet, for `reason`: it's tried again `wait` from now, and this attempt isn't
+    /// counted.
+    Deferred { reason: String, wait: Duration },
 }
 
 /// A job claimed by this worker.
@@ -137,17 +165,16 @@ async fn fail(db: &PgPool, job: &Job, error: &str) -> Result<(), sqlx::Error> {
     .map(drop)
 }
 
-/// A job put off: tried again as long from now as a failure would have made it wait, without
-/// counting the attempt it was claimed for.
-async fn defer(db: &PgPool, job: &Job, reason: &str) -> Result<(), sqlx::Error> {
+/// A job put off: tried again `wait` from now, without counting the attempt it was claimed for.
+async fn defer(db: &PgPool, job: &Job, reason: &str, wait: Duration) -> Result<(), sqlx::Error> {
     sqlx::query(
         "update jobs set attempts = attempts - 1, locked_until = null, last_error = $2, \
-                run_at = now() + least(interval '1 hour', \
-                                       interval '30 seconds' * power(2, attempts)) \
+                run_at = now() + make_interval(secs => $3) \
          where id = $1",
     )
     .bind(job.id)
     .bind(reason)
+    .bind(wait.as_secs_f64())
     .execute(db)
     .await
     .map(drop)
@@ -199,9 +226,14 @@ where
     drop(running);
     match outcome {
         Ok(Ran::Done) => succeed(db, &job).await?,
-        Ok(Ran::Deferred(reason)) => {
-            tracing::info!(kind = job.kind, reason, "job put off");
-            defer(db, &job, &reason).await?;
+        Ok(Ran::Deferred { reason, wait }) => {
+            tracing::info!(
+                kind = job.kind,
+                reason,
+                wait_s = wait.as_secs(),
+                "job put off"
+            );
+            defer(db, &job, &reason, wait).await?;
         }
         Err(error) => {
             tracing::warn!(kind = job.kind, attempts = job.attempts, %error, "job failed");

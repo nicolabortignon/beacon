@@ -852,7 +852,9 @@ pub(crate) async fn create(
     attach::replace(&mut tx, post_id, &wanted).await?;
     save_extracted(&mut tx, post_id, group.id, &extracted).await?;
     let fetching = match &preview_url {
-        Some(url) => link_previews::request_fetch(&mut tx, &state, url, auth.user.id).await?,
+        Some(url) => {
+            link_previews::request_fetch(&mut tx, &state, url, auth.user.id, post_id).await?
+        }
         None => false,
     };
     sqlx::query("update groups set last_post_at = now() where id = $1")
@@ -1024,7 +1026,9 @@ pub(crate) async fn update(
             .await?;
     }
     let fetching = match &preview_url {
-        Some(url) => link_previews::request_fetch(&mut tx, &state, url, auth.user.id).await?,
+        Some(url) => {
+            link_previews::request_fetch(&mut tx, &state, url, auth.user.id, current.id).await?
+        }
         None => false,
     };
     let row = load(&mut *tx, current.id, auth.user.id)

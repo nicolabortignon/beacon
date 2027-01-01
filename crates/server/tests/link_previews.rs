@@ -462,10 +462,12 @@ async fn posts_get_their_first_links_preview_from_a_background_fetch(db: PgPool)
     );
     assert_eq!(
         fetch_jobs(&app).await,
-        [json!({"url": url, "account": ada.id})],
-        "one job per link, charged to its author"
+        [post["id"].clone(), again["id"].clone()].map(|id| json!({
+            "url": url, "account": ada.id, "post": id,
+        })),
+        "one job per post, charged to its author"
     );
-    assert!(jobs::run_next_job(&app.state, &app.db).await.unwrap());
+    while jobs::run_next_job(&app.state, &app.db).await.unwrap() {}
     assert!(fetch_jobs(&app).await.is_empty());
     for post in [&post, &again] {
         let (_, loaded) = answer(app.send(ada.get(&post_uri(post, ""))).await).await;
@@ -735,19 +737,17 @@ async fn repeated_edits_with_new_links_stay_within_the_authors_ration(db: PgPool
     let grace = app.person("Grace", "member").await;
     let group = app.group(&ada, "Engines", "open").await;
     app.make_member(&group, &grace, "member").await;
-    let post = write(
-        &app,
-        &ada,
-        &group,
-        json!({"body": format!("See {}", site.url("/slow"))}),
-    )
-    .await;
-    let edits = ["/plain", "/article", "/empty"];
-    for path in edits {
-        let edit = json!({"body": format!("See {}", site.url(path))});
+    let slow = site.url("/slow");
+    let post = write(&app, &ada, &group, json!({"body": format!("See {slow}")})).await;
+    // Fetching that link uses up Ada's fetching time.
+    while jobs::run_next_job(&app.state, &app.db).await.unwrap() {}
+
+    for n in 0..25 {
+        let edit = json!({"body": format!("See {}?v={n}", site.url("/plain"))});
         let (status, _) = answer(app.send(ada.patch(&post_uri(&post, ""), edit)).await).await;
-        assert_eq!(status, StatusCode::OK, "{path}");
+        assert_eq!(status, StatusCode::OK, "edit {n}");
     }
+    let last = format!("{}?v=24", site.url("/plain"));
     write(
         &app,
         &grace,
@@ -755,36 +755,84 @@ async fn repeated_edits_with_new_links_stay_within_the_authors_ration(db: PgPool
         json!({"body": format!("Also {}", site.url("/broken"))}),
     )
     .await;
-
     while jobs::run_next_job(&app.state, &app.db).await.unwrap() {}
 
-    assert_eq!(site.hits(), 2, "Ada's first link, then Grace's");
-    let waiting: Vec<(Value, i32, bool, Option<String>)> = sqlx::query_as(
-        "select payload, attempts, failed_at is null and run_at > now(), last_error \
-         from jobs order by id",
+    assert_eq!(site.hits(), 2, "Ada's first link, then Grace's at once");
+    let waiting: Vec<(Value, i32, f64, Option<String>)> = sqlx::query_as(
+        "select payload, attempts, extract(epoch from run_at - now())::float8, last_error \
+         from jobs where failed_at is null",
     )
     .fetch_all(&app.db)
     .await
     .unwrap();
-    let payloads: Vec<&Value> = waiting.iter().map(|(payload, ..)| payload).collect();
-    let later: Vec<Value> = edits
-        .iter()
-        .map(|path| json!({"url": site.url(path), "account": ada.id}))
-        .collect();
-    assert_eq!(payloads, later.iter().collect::<Vec<_>>());
-    for (payload, attempts, due_later, last_error) in &waiting {
-        assert_eq!(
-            (*attempts, *due_later),
-            (0, true),
-            "{payload}: put off, not failed"
-        );
-        assert!(
-            last_error
-                .as_deref()
-                .is_some_and(|error| error.contains("share of fetching")),
-            "{last_error:?}"
-        );
-    }
+    assert_eq!(waiting.len(), 1, "one job for Ada's post: {waiting:?}");
+    let (payload, attempts, due_in, last_error) = &waiting[0];
+    assert_eq!(
+        payload,
+        &json!({"url": last, "account": ada.id, "post": post["id"]}),
+        "the post's latest link"
+    );
+    assert_eq!(*attempts, 0, "put off, not failed");
+    assert!(
+        (560.0..=661.0).contains(due_in),
+        "due once her fetching leaves the 10-minute window: {due_in}"
+    );
+    assert!(
+        last_error
+            .as_deref()
+            .is_some_and(|error| error.contains("share of fetching")),
+        "{last_error:?}"
+    );
+}
+
+#[sqlx::test(migrator = "beacon_server::db::MIGRATOR")]
+#[cfg_attr(not(db_tests), ignore = "needs Postgres: set DATABASE_URL")]
+async fn a_fetch_job_whose_post_no_longer_has_the_link_fetches_nothing(db: PgPool) {
+    let site = Site::start().await;
+    let app = app_with(db, site.previews());
+    let _owner = app.organisation().await;
+    let ada = app.person("Ada", "member").await;
+    let group = app.group(&ada, "Engines", "open").await;
+    let edited = write(
+        &app,
+        &ada,
+        &group,
+        json!({"body": format!("See {}", site.url("/plain"))}),
+    )
+    .await;
+    let deleted = write(
+        &app,
+        &ada,
+        &group,
+        json!({"body": format!("See {}", site.url("/article"))}),
+    )
+    .await;
+    let turned_off = write(
+        &app,
+        &ada,
+        &group,
+        json!({"body": format!("See {}", site.url("/empty"))}),
+    )
+    .await;
+
+    let (status, _) = answer(
+        app.send(ada.patch(&post_uri(&edited, ""), json!({"body": "No link after all"})))
+            .await,
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK);
+    let removed = app.send(ada.delete(&post_uri(&deleted, ""))).await;
+    assert_eq!(removed.status(), StatusCode::NO_CONTENT);
+    let (status, _) = answer(
+        app.send(ada.patch(&post_uri(&turned_off, ""), json!({"linkPreview": false})))
+            .await,
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK);
+    while jobs::run_next_job(&app.state, &app.db).await.unwrap() {}
+
+    assert_eq!(site.hits(), 0);
+    assert!(fetch_jobs(&app).await.is_empty(), "each job is done");
 }
 
 #[sqlx::test(migrator = "beacon_server::db::MIGRATOR")]
