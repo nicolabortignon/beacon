@@ -13,6 +13,7 @@ export { FieldHelpText, type FieldHelpTextProps } from './FieldHelpText';
 export type { FontFamilies } from './fontStyle';
 export { InlineAlert, type InlineAlertProps } from './InlineAlert';
 export { MAX_CONTENT_WIDTH } from './layout';
+export { EASE_IN_OUT, ENTER_MOTION, EXIT_MOTION, useReduceMotion } from './motion';
 export { ListGroup, ListItem, type ListGroupProps, type ListItemProps } from './ListItem';
 export { Meter, type MeterProps } from './Meter';
 export type { MeterSize, MeterVariant } from './meterModel';
