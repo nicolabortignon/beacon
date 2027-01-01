@@ -1,0 +1,340 @@
+// Pure ChatThread logic (no React Native runtime imports, so it can be unit-tested in Node). The
+// web chat thread follows the same rules: grouping, day labels, receipts, typing text, labels and
+// announcements read the same on every platform.
+
+import type { ColorPalette } from '@beacon/tokens';
+import { combinedLabel } from './componentModel';
+
+export type ChatMessageStatus = 'sending' | 'sent' | 'seen' | 'failed';
+
+export interface ChatMessage {
+  id: string;
+  authorId: string;
+  authorName: string;
+  /** Plain text of the message: for accessible labels and previews. */
+  text: string;
+  /** ISO 8601. */
+  sentAt: string;
+  /** Sent by the signed-in person. */
+  isOwn: boolean;
+  /** Own messages only. */
+  status?: ChatMessageStatus;
+}
+
+/** Messages from one author in a row, each at most this long after the one before it. */
+export const GROUP_WINDOW_MS = 5 * 60 * 1000;
+
+/** New messages are read out cut to about this many characters, plus "…". */
+export const ANNOUNCEMENT_MAX_LENGTH = 100;
+
+/** The action under a message that wasn't sent. */
+export const RETRY_LABEL = 'Try again';
+
+function toDate(value: Date | string | number): Date {
+  return value instanceof Date ? value : new Date(value);
+}
+
+function isValid(date: Date): boolean {
+  return !Number.isNaN(date.getTime());
+}
+
+/** Whole local calendar days from `a` to `b`, counted on the calendar so clock changes don't matter. */
+function calendarDaysBetween(a: Date, b: Date): number {
+  const dayA = Date.UTC(a.getFullYear(), a.getMonth(), a.getDate());
+  const dayB = Date.UTC(b.getFullYear(), b.getMonth(), b.getDate());
+  return Math.round((dayB - dayA) / 86_400_000);
+}
+
+function isSameLocalDay(a: Date, b: Date): boolean {
+  return isValid(a) && isValid(b) && calendarDaysBetween(a, b) === 0;
+}
+
+// Formatters are slow to make on Hermes, so each is made once, when first needed.
+let dateFormat: Intl.DateTimeFormat | undefined;
+let weekdayFormat: Intl.DateTimeFormat | undefined;
+let timeFormat: Intl.DateTimeFormat | undefined;
+
+/**
+ * The day separator's label for the local day `date` falls on, seen from `now`: "Today",
+ * "Yesterday", the weekday ("Monday") for 2 to 6 days ago, otherwise the date in en-GB
+ * ("5 Jan 2027"), which days ahead of a skewed clock also get. Empty for an unreadable time.
+ */
+export function dayLabel(date: Date | string | number, now: Date | number): string {
+  const day = toDate(date);
+  const today = toDate(now);
+  if (!isValid(day) || !isValid(today)) return '';
+  const daysAgo = calendarDaysBetween(day, today);
+  if (daysAgo === 0) return 'Today';
+  if (daysAgo === 1) return 'Yesterday';
+  if (daysAgo >= 2 && daysAgo <= 6) {
+    weekdayFormat ??= new Intl.DateTimeFormat('en-GB', { weekday: 'long' });
+    return weekdayFormat.format(day);
+  }
+  dateFormat ??= new Intl.DateTimeFormat('en-GB', { day: 'numeric', month: 'short', year: 'numeric' });
+  return dateFormat.format(day);
+}
+
+/** The local time of day on the 24-hour clock, as in en-GB ("14:05"). Empty for an unreadable time. */
+export function formatMessageTime(date: Date | string | number): string {
+  const time = toDate(date);
+  if (!isValid(time)) return '';
+  timeFormat ??= new Intl.DateTimeFormat('en-GB', { hour: '2-digit', minute: '2-digit', hourCycle: 'h23' });
+  return timeFormat.format(time);
+}
+
+export interface ChatMessageGroup {
+  /** The first message's id, which stays the same as newer messages join the group. */
+  readonly key: string;
+  readonly authorId: string;
+  readonly authorName: string;
+  readonly isOwn: boolean;
+  readonly messages: readonly ChatMessage[];
+}
+
+/** Whether `next` continues the group `previous` is in: same author, same local day, at most 5 minutes later. */
+function continuesGroup(previous: ChatMessage, next: ChatMessage): boolean {
+  if (previous.authorId !== next.authorId) return false;
+  const a = new Date(previous.sentAt);
+  const b = new Date(next.sentAt);
+  return isSameLocalDay(a, b) && b.getTime() - a.getTime() <= GROUP_WINDOW_MS;
+}
+
+/**
+ * Consecutive messages (oldest first) grouped by author: a message joins the group before it when it
+ * has the same `authorId`, falls on the same local day and is at most 5 minutes (inclusive) after the
+ * message before it. A message whose time can't be read starts a group of its own.
+ */
+export function groupMessages(messages: readonly ChatMessage[]): ChatMessageGroup[] {
+  const groups: { key: string; authorId: string; authorName: string; isOwn: boolean; messages: ChatMessage[] }[] = [];
+  let previous: ChatMessage | undefined;
+  for (const message of messages) {
+    const current = groups[groups.length - 1];
+    if (current !== undefined && previous !== undefined && continuesGroup(previous, message)) {
+      current.messages.push(message);
+    } else {
+      groups.push({ key: message.id, authorId: message.authorId, authorName: message.authorName, isOwn: message.isOwn, messages: [message] });
+    }
+    previous = message;
+  }
+  return groups;
+}
+
+/** What the receipt under an own message says. */
+export function receiptText(status: ChatMessageStatus | undefined): string | null {
+  switch (status) {
+    case 'sending':
+      return 'Sending…';
+    case 'sent':
+      return 'Sent';
+    case 'seen':
+      return 'Seen';
+    case 'failed':
+      return 'Not sent';
+    case undefined:
+      return null;
+  }
+}
+
+/** Who's typing, for the line under the last message; null when nobody is. */
+export function typingText(names: readonly string[]): string | null {
+  const [first, second] = names;
+  if (first === undefined) return null;
+  if (second === undefined) return `${first} is typing…`;
+  if (names.length === 2) return `${first} and ${second} are typing…`;
+  return 'Several people are typing…';
+}
+
+/** A message's accessible label: "Ada Lovelace, 14:05: text"; own ones are "You, …", plus ", Not sent" when sending failed. */
+export function messageLabel(message: ChatMessage): string {
+  const who = message.isOwn ? 'You' : message.authorName;
+  const label = `${who}, ${formatMessageTime(message.sentAt)}: ${message.text}`;
+  return message.isOwn && message.status === 'failed' ? combinedLabel([label, receiptText('failed')]) : label;
+}
+
+export interface ChatReceipt {
+  readonly text: string;
+  /** "Not sent": the row offers "Try again". */
+  readonly failed: boolean;
+}
+
+export interface ChatDayRow {
+  readonly kind: 'day';
+  readonly key: string;
+  readonly label: string;
+}
+
+export interface ChatMessageRow {
+  readonly kind: 'message';
+  /** The message's id. */
+  readonly key: string;
+  readonly message: ChatMessage;
+  /** The first message of its group: it shows the author's initials, name and time (own ones just the time). */
+  readonly groupStart: boolean;
+  /** The last message of its group: the next group starts further down. */
+  readonly groupEnd: boolean;
+  /** "14:05". */
+  readonly time: string;
+  /** The accessible label of the message. */
+  readonly label: string;
+  readonly receipt: ChatReceipt | null;
+}
+
+export type ChatThreadRow = ChatDayRow | ChatMessageRow;
+
+/**
+ * The rows of a thread, oldest first: a day separator before the first message of each local day
+ * (labelled against `now`), then the messages with where their group starts and ends. The receipt
+ * shows only under the last own message in the thread, except that every failed message keeps its
+ * "Not sent".
+ */
+export function threadRows(messages: readonly ChatMessage[], now: Date | number): ChatThreadRow[] {
+  let lastOwnId: string | undefined;
+  for (let index = messages.length - 1; index >= 0; index -= 1) {
+    const message = messages[index];
+    if (message?.isOwn === true) {
+      lastOwnId = message.id;
+      break;
+    }
+  }
+
+  const rows: ChatThreadRow[] = [];
+  let previousDay: Date | undefined;
+  for (const group of groupMessages(messages)) {
+    const first = group.messages[0];
+    if (first === undefined) continue;
+    const day = new Date(first.sentAt);
+    if (previousDay === undefined || !isSameLocalDay(previousDay, day)) {
+      // Keyed by the first message of the day, so the key is unique and stable as the day fills up.
+      rows.push({ kind: 'day', key: `day:${first.id}`, label: dayLabel(day, now) });
+    }
+    previousDay = day;
+    group.messages.forEach((message, index) => {
+      let receipt: ChatReceipt | null = null;
+      if (message.isOwn && message.status === 'failed') receipt = { text: receiptText('failed') ?? '', failed: true };
+      else if (message.isOwn && message.id === lastOwnId) {
+        const text = receiptText(message.status);
+        receipt = text === null ? null : { text, failed: false };
+      }
+      rows.push({
+        kind: 'message',
+        key: message.id,
+        message,
+        groupStart: index === 0,
+        groupEnd: index === group.messages.length - 1,
+        time: formatMessageTime(message.sentAt),
+        label: messageLabel(message),
+        receipt,
+      });
+    });
+  }
+  return rows;
+}
+
+/**
+ * The messages added at the end of the thread between two renders (oldest first): those after the
+ * newest message both lists share. Older messages loaded at the top, and changes to messages already
+ * shown, aren't new. When the lists share nothing (another conversation), nothing is new. An empty
+ * thread has nothing to compare with: one message arriving counts as new, a whole page as a load.
+ */
+function appendedMessages(previous: readonly ChatMessage[], next: readonly ChatMessage[]): readonly ChatMessage[] {
+  if (previous.length === 0) return next.length === 1 ? next : [];
+  const nextIndex = new Map(next.map((message, index) => [message.id, index]));
+  // The newest message still in the thread; an own message whose temporary id the server replaced isn't.
+  for (let index = previous.length - 1; index >= 0; index -= 1) {
+    const id = previous[index]?.id;
+    const found = id === undefined ? undefined : nextIndex.get(id);
+    if (found !== undefined) {
+      const shown = new Set(previous.map((message) => message.id));
+      return next.slice(found + 1).filter((message) => !shown.has(message.id));
+    }
+  }
+  return [];
+}
+
+/** Whitespace read as single spaces, cut to about 100 characters (whole code points) plus "…". */
+function announcementBody(text: string): string {
+  const flat = text.replace(/\s+/g, ' ').trim();
+  const characters = Array.from(flat);
+  if (characters.length <= ANNOUNCEMENT_MAX_LENGTH) return flat;
+  return `${characters.slice(0, ANNOUNCEMENT_MAX_LENGTH).join('').trimEnd()}…`;
+}
+
+/**
+ * What to announce, in order, when the thread's messages change while it's mounted: each message from
+ * someone else appended at the end, as "Ada Lovelace: text". Nothing on the first render (`previous`
+ * is null), for own messages, or for older messages loaded at the top. Announce each one queued.
+ */
+export function newMessageAnnouncements(previous: readonly ChatMessage[] | null, next: readonly ChatMessage[]): string[] {
+  if (previous === null) return [];
+  return appendedMessages(previous, next)
+    .filter((message) => !message.isOwn)
+    .map((message) => `${message.authorName}: ${announcementBody(message.text)}`);
+}
+
+export interface ChatBubbleColors {
+  readonly background: string;
+  readonly text: string;
+}
+
+/**
+ * Bubble colours: other people's messages on gray-100, own ones on the subtle informative tint, both
+ * with the normal body text. The tint isn't the accent: the Send button is the view's one accent
+ * element (design decision 6).
+ */
+export function bubbleColors(c: ColorPalette, isOwn: boolean): ChatBubbleColors {
+  return { background: isOwn ? c.informativeSubtleBackground : c.gray[100], text: c.bodyText };
+}
+
+export interface ChatThreadColors {
+  /** Behind the thread: the base layer. */
+  readonly background: string;
+  /** Times, receipts, day labels and the typing line (Geist Mono `meta`). */
+  readonly meta: string;
+  /** "Not sent". */
+  readonly failed: string;
+  /** "Try again": neutral, never the accent. */
+  readonly action: string;
+}
+
+export function threadColors(c: ColorPalette): ChatThreadColors {
+  return { background: c.backgroundBase, meta: c.detailText, failed: c.negativeContent, action: c.neutralContent };
+}
+
+/** How close to the latest message, in points, still counts as being at it. */
+export const NEAR_END_DISTANCE = 48;
+
+export interface ScrollMetrics {
+  readonly contentOffset: { readonly y: number };
+  readonly contentSize: { readonly height: number };
+  readonly layoutMeasurement: { readonly height: number };
+}
+
+/**
+ * Whether a scroll position (a ScrollView scroll event's `nativeEvent`) is at the latest message, or
+ * close enough that the thread should keep following new ones.
+ */
+export function isNearEnd({ contentOffset, contentSize, layoutMeasurement }: ScrollMetrics, distance = NEAR_END_DISTANCE): boolean {
+  return contentSize.height - layoutMeasurement.height - contentOffset.y <= distance;
+}
+
+export interface LoadOlderState {
+  /** Older messages remain to load. */
+  readonly hasOlder: boolean;
+  /** A page of older messages is on its way. */
+  readonly isLoadingOlder: boolean;
+  /**
+   * The thread has scrolled since it opened at the top and jumped to the latest message, so being at
+   * the top now means the person went there.
+   */
+  readonly hasScrolled: boolean;
+  /** The loaded messages don't fill the screen, so there's no scrolling to do first. */
+  readonly fitsViewport: boolean;
+}
+
+/**
+ * Whether reaching the top of the thread should load older messages. The list starts at the top for
+ * a moment before it jumps to the latest message; that moment doesn't count.
+ */
+export function shouldLoadOlder({ hasOlder, isLoadingOlder, hasScrolled, fitsViewport }: LoadOlderState): boolean {
+  return hasOlder && !isLoadingOlder && (hasScrolled || fitsViewport);
+}

@@ -1,0 +1,405 @@
+import { colors } from '@beacon/tokens';
+import { describe, expect, it } from 'vitest';
+import {
+  ANNOUNCEMENT_MAX_LENGTH,
+  bubbleColors,
+  dayLabel,
+  formatMessageTime,
+  groupMessages,
+  isNearEnd,
+  messageLabel,
+  newMessageAnnouncements,
+  receiptText,
+  shouldLoadOlder,
+  threadColors,
+  threadRows,
+  typingText,
+  type ChatMessage,
+  type ChatMessageRow,
+  type ChatThreadRow,
+} from './chatThreadModel';
+
+const schemes = ['light', 'dark'] as const;
+
+/** An ISO timestamp for a local date and time, so the tests pass in any time zone. */
+function at(year: number, month: number, day: number, hour: number, minute: number, second = 0): string {
+  return new Date(year, month - 1, day, hour, minute, second).toISOString();
+}
+
+function msg(id: string, sentAt: string, overrides: Partial<ChatMessage> = {}): ChatMessage {
+  return { id, authorId: 'ada', authorName: 'Ada Lovelace', text: `Message ${id}`, sentAt, isOwn: false, ...overrides };
+}
+
+const own = { authorId: 'me', authorName: 'Grace Hopper', isOwn: true } as const;
+const ben = { authorId: 'ben', authorName: 'Ben Carter' } as const;
+
+function messageRows(rows: readonly ChatThreadRow[]): ChatMessageRow[] {
+  return rows.filter((row): row is ChatMessageRow => row.kind === 'message');
+}
+
+// WCAG 2.x contrast ratio of two `rgb(r, g, b)` colours.
+function luminance(rgb: string): number {
+  const [r, g, b] = (rgb.match(/\d+/g) ?? []).map((part) => {
+    const s = Number(part) / 255;
+    return s <= 0.04045 ? s / 12.92 : ((s + 0.055) / 1.055) ** 2.4;
+  });
+  return 0.2126 * (r ?? 0) + 0.7152 * (g ?? 0) + 0.0722 * (b ?? 0);
+}
+function contrast(a: string, b: string): number {
+  const [light, dark] = [luminance(a), luminance(b)].sort((x, y) => y - x);
+  return ((light ?? 0) + 0.05) / ((dark ?? 0) + 0.05);
+}
+
+describe('groupMessages', () => {
+  it('groups consecutive messages from the same author', () => {
+    const groups = groupMessages([msg('1', at(2027, 1, 5, 14, 0)), msg('2', at(2027, 1, 5, 14, 1)), msg('3', at(2027, 1, 5, 14, 2))]);
+    expect(groups).toHaveLength(1);
+    expect(groups[0]).toMatchObject({ key: '1', authorId: 'ada', authorName: 'Ada Lovelace', isOwn: false });
+    expect(groups[0]?.messages.map((m) => m.id)).toEqual(['1', '2', '3']);
+  });
+
+  it('keeps a message exactly 5 minutes after the one before it in the group, and starts a new one a second later', () => {
+    const inclusive = groupMessages([msg('1', at(2027, 1, 5, 14, 0)), msg('2', at(2027, 1, 5, 14, 5, 0))]);
+    expect(inclusive.map((group) => group.messages.length)).toEqual([2]);
+    const over = groupMessages([msg('1', at(2027, 1, 5, 14, 0)), msg('2', at(2027, 1, 5, 14, 5, 1))]);
+    expect(over.map((group) => group.messages.length)).toEqual([1, 1]);
+  });
+
+  it('measures each gap from the message before, not from the start of the group', () => {
+    const groups = groupMessages([msg('1', at(2027, 1, 5, 14, 0)), msg('2', at(2027, 1, 5, 14, 4)), msg('3', at(2027, 1, 5, 14, 8))]);
+    expect(groups.map((group) => group.messages.length)).toEqual([3]);
+  });
+
+  it('starts a new group when someone else writes in between', () => {
+    const groups = groupMessages([
+      msg('1', at(2027, 1, 5, 14, 0)),
+      msg('2', at(2027, 1, 5, 14, 1), ben),
+      msg('3', at(2027, 1, 5, 14, 2)),
+      msg('4', at(2027, 1, 5, 14, 3), own),
+    ]);
+    expect(groups.map((group) => [group.authorId, group.messages.length])).toEqual([
+      ['ada', 1],
+      ['ben', 1],
+      ['ada', 1],
+      ['me', 1],
+    ]);
+    expect(groups[3]?.isOwn).toBe(true);
+  });
+
+  it('splits a group at local midnight, even within 5 minutes', () => {
+    const groups = groupMessages([msg('1', at(2027, 1, 5, 23, 58)), msg('2', at(2027, 1, 6, 0, 1))]);
+    expect(groups.map((group) => group.key)).toEqual(['1', '2']);
+  });
+
+  it('never groups messages whose time is unreadable', () => {
+    const groups = groupMessages([msg('1', at(2027, 1, 5, 14, 0)), msg('2', 'not a date'), msg('3', 'not a date')]);
+    expect(groups).toHaveLength(3);
+  });
+
+  it('has no groups for no messages', () => {
+    expect(groupMessages([])).toEqual([]);
+  });
+});
+
+describe('dayLabel', () => {
+  const now = new Date(2027, 0, 13, 0, 10); // Wednesday 13 January 2027, ten past midnight
+
+  it('says "Today" for any time on the same local day, earlier or later', () => {
+    expect(dayLabel(at(2027, 1, 13, 0, 0), now)).toBe('Today');
+    expect(dayLabel(at(2027, 1, 13, 23, 59), now)).toBe('Today');
+  });
+
+  it('says "Yesterday" for the local day before, however many hours ago', () => {
+    expect(dayLabel(at(2027, 1, 12, 23, 50), now)).toBe('Yesterday');
+    expect(dayLabel(at(2027, 1, 12, 0, 0), now.getTime())).toBe('Yesterday');
+  });
+
+  it('names the weekday for 2 to 6 days ago', () => {
+    expect(dayLabel(at(2027, 1, 11, 9, 0), now)).toBe('Monday');
+    expect(dayLabel(at(2027, 1, 7, 9, 0), now)).toBe('Thursday');
+  });
+
+  it('gives the date in en-GB from 7 days ago, and for days ahead of a skewed clock', () => {
+    expect(dayLabel(at(2027, 1, 6, 9, 0), now)).toBe('6 Jan 2027');
+    expect(dayLabel(at(2027, 1, 5, 9, 0), now)).toBe('5 Jan 2027');
+    expect(dayLabel(at(2027, 1, 14, 9, 0), now)).toBe('14 Jan 2027');
+    const september = new Date(2026, 8, 15, 9, 0);
+    const expected = new Intl.DateTimeFormat('en-GB', { day: 'numeric', month: 'short', year: 'numeric' }).format(september);
+    expect(dayLabel(september, now)).toBe(expected);
+  });
+
+  it('is empty for an unreadable time', () => {
+    expect(dayLabel('not a date', now)).toBe('');
+  });
+});
+
+describe('formatMessageTime', () => {
+  it('gives the local time of day on the 24-hour clock', () => {
+    expect(formatMessageTime(at(2027, 1, 5, 14, 5))).toBe('14:05');
+    expect(formatMessageTime(at(2027, 1, 5, 9, 5))).toBe('09:05');
+    expect(formatMessageTime(new Date(2027, 0, 5, 0, 0))).toBe('00:00');
+  });
+
+  it('is empty for an unreadable time', () => {
+    expect(formatMessageTime('not a date')).toBe('');
+  });
+});
+
+describe('receiptText', () => {
+  it('says where an own message has got to', () => {
+    expect(receiptText('sending')).toBe('Sending…');
+    expect(receiptText('sent')).toBe('Sent');
+    expect(receiptText('seen')).toBe('Seen');
+    expect(receiptText('failed')).toBe('Not sent');
+    expect(receiptText(undefined)).toBeNull();
+  });
+});
+
+describe('typingText', () => {
+  it('names one or two people, and stops naming at three', () => {
+    expect(typingText(['Ada Lovelace'])).toBe('Ada Lovelace is typing…');
+    expect(typingText(['Ada Lovelace', 'Ben Carter'])).toBe('Ada Lovelace and Ben Carter are typing…');
+    expect(typingText(['Ada Lovelace', 'Ben Carter', 'Chen Wei'])).toBe('Several people are typing…');
+  });
+
+  it('is nothing when nobody is typing', () => {
+    expect(typingText([])).toBeNull();
+  });
+});
+
+describe('messageLabel', () => {
+  it('reads the author, the time and the text', () => {
+    expect(messageLabel(msg('1', at(2027, 1, 5, 14, 5), { text: 'Lunch at one?' }))).toBe('Ada Lovelace, 14:05: Lunch at one?');
+  });
+
+  it('says "You" for own messages, and adds "Not sent" when sending failed', () => {
+    const mine = msg('1', at(2027, 1, 5, 14, 5), { ...own, text: 'Yes', status: 'seen' });
+    expect(messageLabel(mine)).toBe('You, 14:05: Yes');
+    expect(messageLabel({ ...mine, status: 'sending' })).toBe('You, 14:05: Yes');
+    expect(messageLabel({ ...mine, status: 'failed' })).toBe('You, 14:05: Yes, Not sent');
+  });
+});
+
+describe('threadRows', () => {
+  const now = new Date(2027, 0, 13, 15, 0);
+
+  it('puts a day separator before the first message of each local day', () => {
+    const rows = threadRows(
+      [msg('1', at(2027, 1, 12, 9, 0)), msg('2', at(2027, 1, 12, 17, 0)), msg('3', at(2027, 1, 13, 8, 0)), msg('4', at(2027, 1, 13, 8, 1))],
+      now,
+    );
+    expect(rows.map((row) => (row.kind === 'day' ? row.label : row.key))).toEqual(['Yesterday', '1', '2', 'Today', '3', '4']);
+    const keys = rows.map((row) => row.key);
+    expect(new Set(keys).size).toBe(keys.length);
+  });
+
+  it('marks where each group starts and ends, and gives every message its time and label', () => {
+    const rows = messageRows(
+      threadRows(
+        [msg('1', at(2027, 1, 13, 9, 0)), msg('2', at(2027, 1, 13, 9, 1)), msg('3', at(2027, 1, 13, 9, 2), ben), msg('4', at(2027, 1, 13, 9, 30), ben)],
+        now,
+      ),
+    );
+    expect(rows.map((row) => [row.key, row.groupStart, row.groupEnd])).toEqual([
+      ['1', true, false],
+      ['2', false, true],
+      ['3', true, true],
+      ['4', true, true],
+    ]);
+    expect(rows[2]).toMatchObject({ time: '09:02', label: 'Ben Carter, 09:02: Message 3' });
+  });
+
+  it('shows the receipt only under the last own message, even when others wrote after it', () => {
+    const rows = messageRows(
+      threadRows(
+        [
+          msg('1', at(2027, 1, 13, 9, 0), { ...own, status: 'seen' }),
+          msg('2', at(2027, 1, 13, 9, 1), { ...own, status: 'seen' }),
+          msg('3', at(2027, 1, 13, 9, 2)),
+          msg('4', at(2027, 1, 13, 9, 3), { ...own, status: 'sent' }),
+          msg('5', at(2027, 1, 13, 9, 4), { ...ben, status: 'sent' }),
+        ],
+        now,
+      ),
+    );
+    expect(rows.map((row) => row.receipt)).toEqual([null, null, null, { text: 'Sent', failed: false }, null]);
+  });
+
+  it('keeps "Not sent" on every failed message, wherever it is', () => {
+    const rows = messageRows(
+      threadRows(
+        [
+          msg('1', at(2027, 1, 13, 9, 0), { ...own, status: 'failed' }),
+          msg('2', at(2027, 1, 13, 9, 1), { ...own, status: 'sending' }),
+          msg('3', at(2027, 1, 13, 9, 2), { ...own, status: 'failed' }),
+        ],
+        now,
+      ),
+    );
+    expect(rows.map((row) => row.receipt)).toEqual([
+      { text: 'Not sent', failed: true },
+      null,
+      { text: 'Not sent', failed: true },
+    ]);
+  });
+
+  it('shows no receipt when the last own message has no status', () => {
+    const rows = messageRows(threadRows([msg('1', at(2027, 1, 13, 9, 0), { ...own, status: 'seen' }), msg('2', at(2027, 1, 13, 9, 1), own)], now));
+    expect(rows.map((row) => row.receipt)).toEqual([null, null]);
+  });
+
+  it('accepts the time now as a number', () => {
+    const rows = threadRows([msg('1', at(2027, 1, 13, 9, 0))], now.getTime());
+    expect(rows[0]).toEqual({ kind: 'day', key: expect.any(String), label: 'Today' });
+  });
+});
+
+describe('newMessageAnnouncements', () => {
+  const base = [msg('1', at(2027, 1, 13, 9, 0)), msg('2', at(2027, 1, 13, 9, 1), own)];
+
+  it('announces nothing on the first render', () => {
+    expect(newMessageAnnouncements(null, base)).toEqual([]);
+  });
+
+  it('announces messages from others appended at the end, with the author first', () => {
+    const next = [...base, msg('3', at(2027, 1, 13, 9, 2), { ...ben, text: 'On my way' }), msg('4', at(2027, 1, 13, 9, 3), { text: 'Great' })];
+    expect(newMessageAnnouncements(base, next)).toEqual(['Ben Carter: On my way', 'Ada Lovelace: Great']);
+  });
+
+  it('never announces own messages', () => {
+    expect(newMessageAnnouncements(base, [...base, msg('3', at(2027, 1, 13, 9, 2), own)])).toEqual([]);
+  });
+
+  it('ignores older messages loaded at the top, but not a new one at the end in the same update', () => {
+    const older = [msg('0a', at(2027, 1, 12, 9, 0)), msg('0b', at(2027, 1, 12, 9, 1), ben)];
+    expect(newMessageAnnouncements(base, [...older, ...base])).toEqual([]);
+    const both = [...older, ...base, msg('3', at(2027, 1, 13, 9, 2), { ...ben, text: 'Hi' })];
+    expect(newMessageAnnouncements(base, both)).toEqual(['Ben Carter: Hi']);
+  });
+
+  it('ignores changes to messages already shown, such as a receipt', () => {
+    const next = [base[0] as ChatMessage, { ...(base[1] as ChatMessage), status: 'seen' as const }];
+    expect(newMessageAnnouncements(base, next)).toEqual([]);
+  });
+
+  it("finds the new messages when the server replaces an own message's temporary id", () => {
+    const previous = [...base, msg('tmp-1', at(2027, 1, 13, 9, 2), { ...own, status: 'sending' })];
+    const next = [...base, msg('server-9', at(2027, 1, 13, 9, 2), { ...own, status: 'sent' }), msg('10', at(2027, 1, 13, 9, 3), { text: 'Thanks' })];
+    expect(newMessageAnnouncements(previous, next)).toEqual(['Ada Lovelace: Thanks']);
+  });
+
+  it('announces nothing when the list is replaced by another conversation', () => {
+    const other = [msg('x', at(2027, 1, 13, 9, 0), ben), msg('y', at(2027, 1, 13, 9, 1), ben)];
+    expect(newMessageAnnouncements(base, other)).toEqual([]);
+  });
+
+  it('treats one message in an empty thread as new, and a whole page as a load', () => {
+    expect(newMessageAnnouncements([], [msg('1', at(2027, 1, 13, 9, 0), { text: 'Hello' })])).toEqual(['Ada Lovelace: Hello']);
+    expect(newMessageAnnouncements([], base)).toEqual([]);
+  });
+
+  it('cuts long text to about 100 characters, and reads line breaks as spaces', () => {
+    const long = 'word '.repeat(40).trim();
+    const [announcement] = newMessageAnnouncements(base, [...base, msg('3', at(2027, 1, 13, 9, 2), { text: long })]);
+    const text = announcement?.slice('Ada Lovelace: '.length) ?? '';
+    expect(text.endsWith('…')).toBe(true);
+    expect(Array.from(text).length).toBeLessThanOrEqual(ANNOUNCEMENT_MAX_LENGTH + 1);
+    expect(long.startsWith(text.slice(0, -1))).toBe(true);
+
+    const exact = 'a'.repeat(ANNOUNCEMENT_MAX_LENGTH);
+    expect(newMessageAnnouncements(base, [...base, msg('3', at(2027, 1, 13, 9, 2), { text: `${exact}\n` })])).toEqual([`Ada Lovelace: ${exact}`]);
+    expect(newMessageAnnouncements(base, [...base, msg('3', at(2027, 1, 13, 9, 2), { text: 'Line one\n\nLine two' })])).toEqual([
+      'Ada Lovelace: Line one Line two',
+    ]);
+  });
+
+  it('keeps emoji whole when it cuts', () => {
+    const emoji = '😀'.repeat(ANNOUNCEMENT_MAX_LENGTH + 5);
+    const [announcement] = newMessageAnnouncements(base, [...base, msg('3', at(2027, 1, 13, 9, 2), { text: emoji })]);
+    expect(announcement).toBe(`Ada Lovelace: ${'😀'.repeat(ANNOUNCEMENT_MAX_LENGTH)}…`);
+  });
+});
+
+describe('bubbleColors', () => {
+  it("puts other people's messages on gray-100 and own ones on the informative tint, both with body text", () => {
+    for (const scheme of schemes) {
+      const c = colors[scheme];
+      expect(bubbleColors(c, false)).toEqual({ background: c.gray[100], text: c.bodyText });
+      expect(bubbleColors(c, true)).toEqual({ background: c.informativeSubtleBackground, text: c.bodyText });
+    }
+  });
+
+  it('keeps message text at least 4.5:1 against both bubbles in both schemes', () => {
+    for (const scheme of schemes) {
+      for (const isOwn of [false, true]) {
+        const { background, text } = bubbleColors(colors[scheme], isOwn);
+        expect(contrast(text, background), `${scheme}, ${isOwn ? 'own' : 'others'}`).toBeGreaterThanOrEqual(4.5);
+      }
+    }
+  });
+
+  it('sets the two bubbles apart from each other and from the thread background', () => {
+    for (const scheme of schemes) {
+      const c = colors[scheme];
+      const { background } = threadColors(c);
+      expect(new Set([background, bubbleColors(c, false).background, bubbleColors(c, true).background]).size).toBe(3);
+    }
+  });
+});
+
+describe('threadColors', () => {
+  it('keeps times, receipts, day labels and "Not sent" at least 4.5:1 against the thread in both schemes', () => {
+    for (const scheme of schemes) {
+      const { background, meta, failed } = threadColors(colors[scheme]);
+      expect(contrast(meta, background), scheme).toBeGreaterThanOrEqual(4.5);
+      expect(contrast(failed, background), scheme).toBeGreaterThanOrEqual(4.5);
+    }
+  });
+
+  it('leaves the accent to the Send button: nothing in the thread uses a high-emphasis accent colour', () => {
+    for (const scheme of schemes) {
+      const c = colors[scheme];
+      const used = [...Object.values(threadColors(c)), ...Object.values(bubbleColors(c, true)), ...Object.values(bubbleColors(c, false))];
+      for (const accent of [c.accentBackground, c.accentContent, c.accentVisual]) expect(used).not.toContain(accent);
+    }
+  });
+});
+
+describe('isNearEnd', () => {
+  const metrics = (offset: number, content = 2000, viewport = 600) => ({
+    contentOffset: { y: offset },
+    contentSize: { height: content },
+    layoutMeasurement: { height: viewport },
+  });
+
+  it('is true at the latest message and within the threshold of it', () => {
+    expect(isNearEnd(metrics(1400))).toBe(true);
+    expect(isNearEnd(metrics(1400 - 40))).toBe(true);
+  });
+
+  it('is false once the person has scrolled up', () => {
+    expect(isNearEnd(metrics(1000))).toBe(false);
+  });
+
+  it('is true when everything fits on screen', () => {
+    expect(isNearEnd(metrics(0, 400, 600))).toBe(true);
+  });
+});
+
+describe('shouldLoadOlder', () => {
+  const ready = { hasOlder: true, isLoadingOlder: false, hasScrolled: true, fitsViewport: false };
+
+  it('loads older messages once the person has scrolled to the top', () => {
+    expect(shouldLoadOlder(ready)).toBe(true);
+  });
+
+  it('waits while a page is loading, and stops when there is nothing older', () => {
+    expect(shouldLoadOlder({ ...ready, isLoadingOlder: true })).toBe(false);
+    expect(shouldLoadOlder({ ...ready, hasOlder: false })).toBe(false);
+  });
+
+  it('ignores the top before the thread has jumped to the latest message, unless the messages fit on screen', () => {
+    expect(shouldLoadOlder({ ...ready, hasScrolled: false })).toBe(false);
+    expect(shouldLoadOlder({ ...ready, hasScrolled: false, fitsViewport: true })).toBe(true);
+  });
+});
