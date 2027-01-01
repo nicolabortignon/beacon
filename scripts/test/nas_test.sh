@@ -333,6 +333,47 @@ assert_eq 1 "$(rc deploy beacon-staging:0.0.3-3333333)" "a failed first deploy e
 assert_ok "...removing the broken version's container" test ! -e "$FAKE/beacon"
 assert_ok "...without NEEDS_ATTENTION" test ! -e "$STACK/NEEDS_ATTENTION"
 
+section "beaconctl restore: a DROP that went through, though psql failed"
+# psql can fail after the server dropped the database (the reply was lost): only a database
+# that's still there proves that nothing was dropped.
+new_stack
+ATTENTION="$STACK/NEEDS_ATTENTION"
+image 0.0.1-1111111 "$R1"
+image 0.0.2-2222222 "$R2"
+image 0.0.3-3333333 "$R3" never-ready
+ctl deploy beacon-staging:0.0.1-1111111 && ctl deploy beacon-staging:0.0.2-2222222 || { fail "set-up deploys"; show_output; }
+dump="$(ls -1 "$STACK/backups" | grep '\.sql\.gz$' | grep -v pre-restore | tail -n 1)"
+touch "$FAKE/lose-drop-reply"
+assert_eq 2 "$(rc restore "backups/$dump" --yes)" "a restore whose DROP went through though psql failed exits 2"
+rm -f "$FAKE/lose-drop-reply"
+assert_eq "<missing>" "$(db)" "(the database is gone)"
+assert_ok "...keeping RESTORING, since the database is gone" test -f "$STACK/RESTORING"
+assert_fails "...and NEEDS_ATTENTION doesn't say it's unchanged" grep -q "unchanged" "$ATTENTION"
+assert_ok "...but how to put it back from the safety dump" grep -q "pre-restore" "$ATTENTION"
+assert_eq 3 "$(rc deploy beacon-staging:0.0.2-2222222)" "deploys refuse meanwhile"
+if ctl restore "backups/$dump" --yes; then pass; else fail "loading the dump again repairs it"; show_output; fi
+assert_ok "...removing RESTORING" test ! -e "$STACK/RESTORING"
+assert_eq "data+$R1+$R2" "$(db)" "...with the data back"
+rm -f "$ATTENTION"
+touch "$FAKE/lose-drop-reply"
+assert_eq 2 "$(rc deploy beacon-staging:0.0.3-3333333)" "a rollback whose DROP went through though psql failed exits 2"
+rm -f "$FAKE/lose-drop-reply"
+assert_ok "...keeping RESTORING" test -f "$STACK/RESTORING"
+assert_fails "...and NEEDS_ATTENTION doesn't say the database still holds what the failed version left" grep -q "still holds" "$ATTENTION"
+assert_ok "...but to load the dump taken before the deploy" grep -q "load the dump taken before the deploy" "$ATTENTION"
+dump="$(sed -n 's/^ *beaconctl restore \(backups\/[^ ]*\) --yes$/\1/p' "$ATTENTION")"
+if ctl restore "$dump" --yes; then pass; else fail "...which works"; show_output; fi
+assert_eq "sha256:$R2" "$(running)" "...and starts the previous version"
+rm -f "$ATTENTION"
+# If PostgreSQL then can't be asked whether the database is still there, that's unknown too.
+touch "$FAKE/fail-drop" "$FAKE/fail-query"
+assert_eq 2 "$(rc restore "backups/$dump" --yes)" "a failed DROP, when PostgreSQL can't say whether the database is still there, exits 2"
+rm -f "$FAKE/fail-drop" "$FAKE/fail-query"
+assert_ok "...keeping RESTORING" test -f "$STACK/RESTORING"
+assert_fails "...and NEEDS_ATTENTION doesn't say the database is unchanged" grep -q "unchanged" "$ATTENTION"
+if ctl restore "backups/$dump" --yes; then pass; else fail "...and loading the dump again works"; show_output; fi
+rm -f "$ATTENTION"
+
 section "beaconctl deploy: recovery when beaconctl stops halfway"
 new_stack
 image 0.0.1-1111111 "$R1"

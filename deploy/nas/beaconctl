@@ -49,8 +49,8 @@
 # restore, status and logs still work.
 #
 # RESTORING: written before a restore drops the database, removed once the dump is loaded (or
-# when the database couldn't be dropped). If it's still there, a restore was interrupted (a kill,
-# a reboot) and the database may be empty or gone:
+# when the database couldn't be dropped and is still there). If it's still there, a restore was
+# interrupted (a kill, a reboot) or failed, and the database may be empty or gone:
 # deploys refuse to run, as with NEEDS_ATTENTION, and so does backup, until `beaconctl restore`
 # loads a dump.
 #
@@ -511,7 +511,8 @@ prune_backups() {
 
 # restore_db <file>: replace the database with a dump, in a fresh database (so tables created
 # by newer migrations don't linger). Beacon must be stopped. Returns 3 if it failed before the
-# database was touched (this restore didn't change it), 1 if it failed after it was dropped.
+# database was touched (this restore didn't change it), 1 if it failed after it was dropped, or
+# may have been.
 restore_db() {
   local file="$1" dump="${1#"$STACK_DIR"/}" tag had_marker=0
   check_dump "$file" || return 3
@@ -528,10 +529,16 @@ restore_db() {
   fi
   if ! compose exec -T postgres psql --username=beacon --dbname=postgres --quiet --set ON_ERROR_STOP=1 \
     --command 'DROP DATABASE IF EXISTS beacon WITH (FORCE)' > /dev/null; then
-    # Nothing was dropped, so RESTORING goes again (unless an earlier, interrupted restore left it).
-    [ "$had_marker" = 1 ] || rm -f "$RESTORING_FILE" 2> /dev/null || true
-    err "Couldn't drop the database to load $dump, so this restore didn't change it"
-    return 3
+    # psql also fails when the server dropped the database but its reply was lost: only a
+    # database that's still there proves nothing was dropped. Then RESTORING goes again (unless an
+    # earlier, interrupted restore left it). If it's gone, or PostgreSQL can't say, it stays.
+    if [ "$(psql_value postgres "SELECT count(*) FROM pg_database WHERE datname = 'beacon'")" = 1 ]; then
+      [ "$had_marker" = 1 ] || rm -f "$RESTORING_FILE" 2> /dev/null || true
+      err "Couldn't drop the database to load $dump, so this restore didn't change it"
+      return 3
+    fi
+    err "Dropping the database to load $dump failed, and it may be gone (PostgreSQL doesn't list it, or can't be asked): RESTORING stays"
+    return 1
   fi
   compose exec -T postgres psql --username=beacon --dbname=postgres --quiet --set ON_ERROR_STOP=1 \
     --command 'CREATE DATABASE beacon OWNER beacon' > /dev/null || return 1

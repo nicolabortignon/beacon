@@ -19,6 +19,7 @@
 #   behaviour-<rev>     how that version runs: ok (default), never-ready, down
 #   fail-<operation>    makes that operation fail (see fail_if calls below); fail-query makes
 #                       psql queries fail as when PostgreSQL can't be reached
+#   lose-drop-reply     DROP DATABASE goes through, but psql fails anyway (its reply was lost)
 #   readonly-after-dump, readonly-after-start, readonly-after-restore
 #                       hold a directory to make read-only at that moment (a full disk)
 #   truncate-after-dump holds a file to empty right after the next pg_dump
@@ -289,6 +290,10 @@ fake_psql() {
           fail_if drop
           echo "<missing>" > "$F/db"
           echo "dropped" >> "$F/events"
+          if [ -e "$F/lose-drop-reply" ]; then
+            echo "psql: error: server closed the connection unexpectedly" >&2
+            exit 2
+          fi
           ;;
       esac
       case "$commands" in
