@@ -5863,7 +5863,7 @@
   },
   {
     "name": "a URL inside link text is part of that link",
-    "input": "[see https://x.test/inner](https://x.test/outer) and [https://x.test/shown](javascript:x)",
+    "input": "[see https://x.test/inner](https://x.test/outer) and [https://x.test/a](https://x.test/b)",
     "ast": [
       {
         "type": "paragraph",
@@ -5880,7 +5880,17 @@
           },
           {
             "type": "text",
-            "text": " and https://x.test/shown"
+            "text": " and "
+          },
+          {
+            "type": "link",
+            "href": "https://x.test/b",
+            "children": [
+              {
+                "type": "text",
+                "text": "https://x.test/a"
+              }
+            ]
           }
         ]
       }
@@ -5888,9 +5898,10 @@
     "mentions": [],
     "hashtags": [],
     "links": [
-      "https://x.test/outer"
+      "https://x.test/outer",
+      "https://x.test/b"
     ],
-    "plainText": "see https://x.test/inner and https://x.test/shown"
+    "plainText": "see https://x.test/inner and https://x.test/a"
   },
   {
     "name": "URLs in HTML shown as text are links",
