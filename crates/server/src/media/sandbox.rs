@@ -301,7 +301,18 @@ impl Worker {
                 .map(|_| answer)
         };
         let outcome = tokio::time::timeout(time, async {
-            let ((), answer) = tokio::join!(feeding, reading);
+            // Fed while the answer is read, and no longer once it's all there (or too much):
+            // a worker that writes without reading isn't waited for.
+            let (mut feeding, mut reading) = (Box::pin(feeding), Box::pin(reading));
+            let mut fed = false;
+            let answer = loop {
+                tokio::select! {
+                    () = &mut feeding, if !fed => fed = true,
+                    answer = &mut reading => break answer,
+                }
+            };
+            // Closes stdin if it's still open.
+            drop(feeding);
             let answer = answer.map_err(WorkerError::Pipe)?;
             if answer.len() as u64 > answer_cap {
                 return Ok(Ended::TooMuch);
@@ -506,8 +517,14 @@ mod tests {
             Self { dir }
         }
 
+        /// The script as a worker, with time to spare on a busy machine.
         fn worker(&self) -> Worker {
             Worker::new(self.dir.path().join(WORKER_NAME))
+        }
+
+        /// The script as a worker that gets half a second.
+        fn impatient_worker(&self) -> Worker {
+            self.worker()
                 .with_times(Duration::from_millis(500), Duration::from_millis(500))
         }
     }
@@ -561,7 +578,9 @@ mod tests {
     async fn a_worker_that_hangs_is_killed_in_time() {
         let script = Script::new("echo $$ >&2\nexec /bin/sleep 60");
         let started = Instant::now();
-        let error = probe(&script.worker(), bytes(10)).await.unwrap_err();
+        let error = probe(&script.impatient_worker(), bytes(10))
+            .await
+            .unwrap_err();
         assert!(matches!(error, WorkerError::TimedOut { .. }), "{error:?}");
         assert!(error.is_too_slow());
         assert!(
@@ -574,11 +593,12 @@ mod tests {
 
     #[tokio::test]
     async fn a_worker_that_writes_too_much_is_killed() {
-        // It would write forever, ignoring the pipe closing.
+        // It would write forever, ignoring the pipe closing, and never reads its input, which is
+        // more than a pipe holds.
         let script = Script::new(
             "echo $$ >&2\ntrap '' PIPE\nwhile :; do echo 0123456789abcdef0123456789abcdef; done",
         );
-        let error = probe(&script.worker(), bytes(10)).await.unwrap_err();
+        let error = probe(&script.worker(), bytes(8 << 20)).await.unwrap_err();
         assert!(
             matches!(
                 error,

@@ -89,7 +89,8 @@ fn script(dir: &Path, body: &str) -> Worker {
     let path = dir.join(WORKER_NAME);
     std::fs::write(&path, format!("#!/bin/sh\n{body}\n")).unwrap();
     std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o755)).unwrap();
-    Worker::new(path).with_times(Duration::from_secs(2), Duration::from_millis(500))
+    // Headers get time to spare on a busy machine; a decode gets its deadline and half a second.
+    Worker::new(path).with_times(Duration::from_secs(10), Duration::from_millis(500))
 }
 
 /// A `printf` that writes `bytes`, in octal escapes.

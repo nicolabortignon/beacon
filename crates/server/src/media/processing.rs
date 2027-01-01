@@ -342,7 +342,7 @@ mod tests {
         let path = dir.path().join(WORKER_NAME);
         std::fs::write(&path, format!("#!/bin/sh\n{body}\n")).unwrap();
         std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o755)).unwrap();
-        Worker::new(path).with_times(Duration::from_millis(500), Duration::from_millis(500))
+        Worker::new(path)
     }
 
     /// A `printf` that writes `bytes`, in octal escapes.
@@ -499,8 +499,9 @@ mod tests {
     async fn at_most_two_headers_are_read_at_once() {
         let root = tempfile::tempdir().unwrap();
         let workers = tempfile::tempdir().unwrap();
-        // Each probe hangs until it's killed at its time limit.
-        let worker = script(&workers, "exec /bin/sleep 60");
+        // Each probe hangs until it's killed at its time limit, half a second.
+        let worker = script(&workers, "exec /bin/sleep 60")
+            .with_times(Duration::from_millis(500), Duration::from_millis(500));
         let media = media(&root).with_worker(worker);
         let probes: Vec<_> = (0..3)
             .map(|_| {
