@@ -270,6 +270,7 @@ describe('admin: audit log', () => {
     await waitFor(() => expect(lastQuery(api.calls(AUDIT))).toEqual({limit: '50'}));
     expect(screen.getByRole<HTMLInputElement>('combobox', {name: 'Person'}).value).toBe('');
     expect(screen.queryByRole('button', {name: 'Clear filters'})).toBeNull();
+    expect(document.activeElement).toBe(screen.getByRole('button', {name: /Action/}));
   });
 
   it('shows more entries when asked, moving focus to the first new one', async () => {

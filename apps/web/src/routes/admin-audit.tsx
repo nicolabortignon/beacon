@@ -128,19 +128,22 @@ export function AdminAuditPage() {
   const {showMore, controls} = useShowMore(log, entries, area);
   const [open, setOpen] = useState<AuditEntry | null>(null);
   const isFiltered = Object.values(filters).some(value => value !== undefined);
+  const filterArea = useRef<HTMLElement>(null);
 
   function filter(changes: Partial<AuditFilters>) {
     void navigate({search: current => ({...current, ...changes}), replace: true});
   }
+  /** Clears every filter. The button goes with them, so focus moves to the first filter. */
   function clearFilters() {
     void navigate({search: {}, replace: true});
+    filterArea.current?.querySelector<HTMLElement>('button, input')?.focus();
   }
 
   return (
     <PageLayout
       title="Audit log"
       description="Who changed what, newest first. Entries can’t be changed or deleted, and reading them isn’t recorded.">
-      <search aria-label="Audit log" className={filterBar}>
+      <search ref={filterArea} aria-label="Audit log" className={filterBar}>
         <ActionFilter value={filters.action} onChange={action => filter({action})} />
         <PersonFilter value={filters.actor} onChange={actor => filter({actor})} />
         <DateRangePicker
