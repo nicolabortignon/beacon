@@ -20,3 +20,14 @@ export function parseEvery<T>(value: unknown, parseItem: (item: unknown) => T | 
   const parsed = parseList(value, parseItem);
   return parsed !== undefined && Array.isArray(value) && parsed.length === value.length ? parsed : undefined;
 }
+
+/** A whole number of at least 0, such as a count or a size; anything else is malformed (undefined). */
+export function wholeNumber(value: unknown): number | undefined {
+  return typeof value === 'number' && Number.isSafeInteger(value) && value >= 0 ? value : undefined;
+}
+
+/** Missing or null is null; a whole number of at least 0 is itself; anything else is malformed (undefined). */
+export function nullableWholeNumber(value: unknown): number | null | undefined {
+  if (value === null || value === undefined) return null;
+  return wholeNumber(value);
+}

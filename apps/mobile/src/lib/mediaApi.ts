@@ -1,22 +1,113 @@
-// Typed calls for uploads and link previews (v0.0.4): `POST /uploads`, `DELETE /uploads/{id}` and
-// `POST /link-previews`. Uploads are multipart and go through the file system (see
-// attachments/native.ts), so they take an injected transport; the client's own headers go with them
-// and their answers are read as every other answer is (api.ts). Every answer is parsed strictly
-// before screens see it: anything malformed is refused, and media URLs must be paths to the server's
-// own media (media/urls.ts), so nothing can point the app at another host.
+// The media a post carries (v0.0.4), and the calls that make it: attachments and link previews,
+// `POST /uploads`, `DELETE /uploads/{id}` and `POST /link-previews`.
 //
-// These paths aren't in the generated contract yet (the media server track adds them), so they're
-// written out here instead of going through contractPath.
+// Parsing is strict, in the style of groupsApi.ts: a part that is there must be well-formed, or it
+// reads as malformed (undefined). Media paths must stay on the Beacon server, because the app sends
+// its session token with them.
+//
+// Uploads are multipart and go through the file system (attachments/native.ts), so they take an
+// injected transport; the client's own headers go with them, and their answers are read as every
+// other answer is (api.ts). The upload and link-preview paths aren't in the generated contract yet
+// (the media server track adds them), so they're written out here instead of going through
+// contractPath.
 
-import type { Attachment, AttachmentKind, LinkPreview, LinkPreviewImage, LinkPreviewRequest, LinkPreviewResponse, MediaUrls, Upload } from '@beacon/core';
+import type { components } from '@beacon/api';
+import type { LinkPreviewRequest, LinkPreviewResponse, Upload } from '@beacon/core';
 import { API_PREFIX, isRecord, type ApiClient, type ApiResult } from './api';
-import { isMediaPath } from './media/urls';
-import { nullableText } from './parsing';
+import { nullableText, nullableWholeNumber, wholeNumber } from './parsing';
+
+type Schemas = components['schemas'];
+
+/**
+ * A path on the Beacon server itself, such as `/api/v1/media/{id}/large`. Never an address on another
+ * host, nor anything a URL parser could read as one (`//host`, `/\host`, or `/` with a tab or newline
+ * before the next `/`), because media requests carry the session token.
+ */
+export function serverPath(value: unknown): string | undefined {
+  if (typeof value !== 'string' || !value.startsWith('/') || value.startsWith('//')) return undefined;
+  return /[\s\\]/.test(value) ? undefined : value;
+}
+
+function nullableServerPath(value: unknown): string | null | undefined {
+  return value === null || value === undefined ? null : serverPath(value);
+}
+
+/** An `http` or `https` address: the only kind a link preview opens. */
+function webAddress(value: unknown): string | undefined {
+  return typeof value === 'string' && /^https?:\/\/\S+$/i.test(value) ? value : undefined;
+}
+
+/** A kind from a newer server reads as a file: files are only ever downloaded, never shown inline. */
+export function parseAttachmentKind(value: unknown): Schemas['AttachmentKind'] {
+  return value === 'image' ? 'image' : 'file';
+}
+
+export function parseMediaUrls(data: unknown): Schemas['MediaUrls'] | undefined {
+  if (!isRecord(data)) return undefined;
+  const full = serverPath(data.full);
+  const large = nullableServerPath(data.large);
+  const thumb = nullableServerPath(data.thumb);
+  return full === undefined || large === undefined || thumb === undefined ? undefined : { full, large, thumb };
+}
+
+export function parseAttachment(data: unknown): Schemas['Attachment'] | undefined {
+  if (!isRecord(data) || typeof data.id !== 'string' || typeof data.name !== 'string') return undefined;
+  if (typeof data.contentType !== 'string' || typeof data.altText !== 'string') return undefined;
+  const size = wholeNumber(data.size);
+  const width = nullableWholeNumber(data.width);
+  const height = nullableWholeNumber(data.height);
+  const placeholder = nullableText(data.placeholder);
+  const urls = parseMediaUrls(data.urls);
+  if (size === undefined || width === undefined || height === undefined || placeholder === undefined || urls === undefined) return undefined;
+  return {
+    id: data.id,
+    kind: parseAttachmentKind(data.kind),
+    name: data.name,
+    contentType: data.contentType,
+    size,
+    width,
+    height,
+    animated: data.animated === true,
+    placeholder,
+    altText: data.altText,
+    urls,
+  };
+}
+
+export function parseLinkPreviewImage(data: unknown): Schemas['LinkPreviewImage'] | undefined {
+  if (!isRecord(data)) return undefined;
+  const url = serverPath(data.url);
+  const width = wholeNumber(data.width);
+  const height = wholeNumber(data.height);
+  const placeholder = nullableText(data.placeholder);
+  if (url === undefined || width === undefined || height === undefined || placeholder === undefined) return undefined;
+  return { url, width, height, placeholder };
+}
+
+/** A link preview: an http(s) link, its text as text or null, and an image stored on the server, or null. */
+export function parseLinkPreview(data: unknown): Schemas['LinkPreview'] | undefined {
+  if (!isRecord(data)) return undefined;
+  const url = webAddress(data.url);
+  const title = nullableText(data.title);
+  const description = nullableText(data.description);
+  const siteName = nullableText(data.siteName);
+  const image = data.image === null || data.image === undefined ? null : parseLinkPreviewImage(data.image);
+  if (url === undefined || title === undefined || description === undefined || siteName === undefined || image === undefined) return undefined;
+  return { url, title, description, siteName, image };
+}
+
+/** The answer to `POST /link-previews`, where `preview: null` means the server has none to offer. */
+export function parseLinkPreviewResponse(data: unknown): LinkPreviewResponse | undefined {
+  if (!isRecord(data) || !('preview' in data)) return undefined;
+  if (data.preview === null) return { preview: null };
+  const preview = parseLinkPreview(data.preview);
+  return preview === undefined ? undefined : { preview };
+}
+
+// Uploads
 
 export const UPLOADS_PATH = '/uploads';
 export const LINK_PREVIEWS_PATH = '/link-previews';
-
-// Uploads
 
 /** A file on the device, ready to send: the transport names the part after its file name. */
 export interface UploadSource {
@@ -88,80 +179,4 @@ export function deleteUpload(api: ApiClient, uploadId: string): Promise<ApiResul
 export function requestLinkPreview(api: ApiClient, url: string, signal?: AbortSignal): Promise<ApiResult<LinkPreviewResponse>> {
   const body: LinkPreviewRequest = { url };
   return api.request('POST', LINK_PREVIEWS_PATH, { body, signal, parse: parseLinkPreviewResponse });
-}
-
-// Parsing: strict, so a malformed record is refused instead of shown half-right.
-
-const KINDS: readonly string[] = ['image', 'file'] satisfies AttachmentKind[];
-
-const isCount = (value: unknown): value is number => typeof value === 'number' && Number.isInteger(value) && value >= 0;
-const isDimension = (value: unknown): value is number => typeof value === 'number' && Number.isFinite(value) && value > 0;
-
-function nullableDimension(value: unknown): number | null | undefined {
-  if (value === null) return null;
-  return isDimension(value) ? value : undefined;
-}
-
-function nullableMediaPath(value: unknown): string | null | undefined {
-  if (value === null) return null;
-  return typeof value === 'string' && isMediaPath(value) ? value : undefined;
-}
-
-function parseMediaUrls(data: unknown): MediaUrls | undefined {
-  if (!isRecord(data) || typeof data.full !== 'string' || !isMediaPath(data.full)) return undefined;
-  const large = nullableMediaPath(data.large);
-  const thumb = nullableMediaPath(data.thumb);
-  if (large === undefined || thumb === undefined) return undefined;
-  return { full: data.full, large, thumb };
-}
-
-/** An attachment or upload exactly as the contract describes it, or undefined. */
-export function parseAttachment(data: unknown): Attachment | undefined {
-  if (!isRecord(data)) return undefined;
-  const { id, kind, name, contentType, size, animated, altText } = data;
-  if (typeof id !== 'string' || id === '' || typeof kind !== 'string' || !KINDS.includes(kind)) return undefined;
-  if (typeof name !== 'string' || typeof contentType !== 'string' || !isCount(size)) return undefined;
-  if (typeof animated !== 'boolean' || typeof altText !== 'string') return undefined;
-  const width = nullableDimension(data.width);
-  const height = nullableDimension(data.height);
-  const placeholder = data.placeholder === null ? null : typeof data.placeholder === 'string' ? data.placeholder : undefined;
-  const urls = parseMediaUrls(data.urls);
-  if (width === undefined || height === undefined || placeholder === undefined || urls === undefined) return undefined;
-  return { id, kind: kind as AttachmentKind, name, contentType, size, width, height, animated, placeholder, altText, urls };
-}
-
-/** Whitespace and control or format characters, which browsers drop or which disguise a link. */
-const UNSAFE_CHARACTER = /[\s\p{Cc}\p{Cf}]/u;
-
-/** True for an absolute http(s) URL with nothing hidden in it: the only links a preview card opens. */
-export function isWebUrl(value: string): boolean {
-  return /^https?:\/\/[^/?#]/i.test(value) && !UNSAFE_CHARACTER.test(value);
-}
-
-function parseLinkPreviewImage(data: unknown): LinkPreviewImage | null | undefined {
-  if (data === null) return null;
-  if (!isRecord(data) || typeof data.url !== 'string' || !isMediaPath(data.url)) return undefined;
-  if (!isDimension(data.width) || !isDimension(data.height)) return undefined;
-  const placeholder = data.placeholder === null ? null : typeof data.placeholder === 'string' ? data.placeholder : undefined;
-  if (placeholder === undefined) return undefined;
-  return { url: data.url, width: data.width, height: data.height, placeholder };
-}
-
-/** A link preview as the contract describes it, linking only to an http(s) address; or undefined. */
-export function parseLinkPreview(data: unknown): LinkPreview | undefined {
-  if (!isRecord(data) || typeof data.url !== 'string' || !isWebUrl(data.url)) return undefined;
-  const title = nullableText(data.title);
-  const description = nullableText(data.description);
-  const siteName = nullableText(data.siteName);
-  const image = parseLinkPreviewImage(data.image ?? null);
-  if (title === undefined || description === undefined || siteName === undefined || image === undefined) return undefined;
-  return { url: data.url, title, description, siteName, image };
-}
-
-/** `{preview}`, where null means the server has no preview to offer. */
-export function parseLinkPreviewResponse(data: unknown): LinkPreviewResponse | undefined {
-  if (!isRecord(data) || !('preview' in data)) return undefined;
-  if (data.preview === null) return { preview: null };
-  const preview = parseLinkPreview(data.preview);
-  return preview === undefined ? undefined : { preview };
 }
