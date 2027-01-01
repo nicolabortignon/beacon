@@ -1,0 +1,116 @@
+import {describe, expect, it} from 'vitest';
+import {
+  admin,
+  directFixture,
+  groupChatFixture,
+  member,
+  memberOf,
+  messageId,
+  messageTime,
+  owner
+} from '../test/chatFixtures';
+import {summaryOf} from '../test/fixtures';
+import {excerptOf, parsedBody} from './body';
+import {conversationItem, conversationSubtitle, excerptLine} from './conversationItem';
+
+const lastBy = (author: typeof owner, excerpt: string | null = 'See you at ten') => ({
+  id: messageId(9),
+  author: summaryOf(author),
+  excerpt,
+  createdAt: messageTime(9)
+});
+
+describe('conversationItem', () => {
+  it('names a one-to-one after the other person, in their colour, linking to it', () => {
+    const item = conversationItem(directFixture(1, {unreadCount: 3}), owner.id);
+    expect(item).toEqual({
+      id: directFixture().id,
+      name: 'Theo Mensah',
+      avatarId: member.id,
+      excerpt: 'Message number 1',
+      lastActivityAt: messageTime(1),
+      unreadCount: 3,
+      href: `/chat/${directFixture().id}`
+    });
+  });
+
+  it('names a group by its name, or its people, in grey', () => {
+    expect(conversationItem(groupChatFixture(), owner.id)).toMatchObject({
+      name: 'Design team',
+      avatarId: undefined
+    });
+    expect(conversationItem(groupChatFixture(2, {name: null}), owner.id).name).toBe(
+      'Priya Raman and Theo Mensah'
+    );
+  });
+});
+
+describe('excerptLine', () => {
+  it('says "You" for the reader’s own last message', () => {
+    expect(excerptLine(directFixture(1, {lastMessage: lastBy(owner)}), owner.id)).toBe(
+      'You: See you at ten'
+    );
+  });
+
+  it('names the author in a group, not in a one-to-one', () => {
+    expect(excerptLine(groupChatFixture(2, {lastMessage: lastBy(admin)}), owner.id)).toBe(
+      'Priya Raman: See you at ten'
+    );
+    expect(excerptLine(directFixture(1, {lastMessage: lastBy(member)}), owner.id)).toBe(
+      'See you at ten'
+    );
+  });
+
+  it('is nothing without a message, or without text', () => {
+    expect(excerptLine(groupChatFixture(2, {lastMessage: null}), owner.id)).toBeUndefined();
+    expect(
+      excerptLine(groupChatFixture(2, {lastMessage: lastBy(admin, null)}), owner.id)
+    ).toBeUndefined();
+  });
+});
+
+describe('conversationSubtitle', () => {
+  it('gives a one-to-one’s job line, or says the account is deactivated', () => {
+    expect(conversationSubtitle(directFixture())).toBe('Software Engineer · Engineering');
+    expect(
+      conversationSubtitle(directFixture(1, {members: [memberOf(member, {active: false})]}))
+    ).toBe('Account deactivated');
+  });
+
+  it('counts a group’s people', () => {
+    expect(conversationSubtitle(groupChatFixture())).toBe('3 people');
+  });
+});
+
+describe('parsedBody', () => {
+  it('parses each message once, and gives its plain text', () => {
+    const message = {body: 'Hi **@[Theo Mensah](user:x)**, see <b>this</b>'};
+    const first = parsedBody(message);
+    expect(parsedBody(message)).toBe(first);
+    expect(first.text).toBe('Hi @Theo Mensah, see <b>this</b>');
+  });
+});
+
+describe('excerptOf', () => {
+  it('is the plain text on one line, as the server makes it', () => {
+    expect(excerptOf({body: '# Plan\n\nThanks for **this**\n\n- one\n- two <i>raw</i>'})).toBe(
+      'Plan Thanks for this one two <i>raw</i>'
+    );
+  });
+
+  it('drops bidi overrides and isolates, and keeps marks', () => {
+    expect(excerptOf({body: 'a \u202Eb\u202C \u2066c\u2069 \u200Fd'})).toBe('a b c \u200Fd');
+  });
+
+  it('cuts at 140 characters, the last being "…"', () => {
+    const excerpt = excerptOf({body: `${'a'.repeat(138)} bcd`});
+    expect(excerpt).toBe(`${'a'.repeat(138)}…`);
+    expect(Array.from(excerpt ?? '')).toHaveLength(139);
+    expect(excerptOf({body: 'x'.repeat(140)})).toBe('x'.repeat(140));
+    expect(Array.from(excerptOf({body: '😀'.repeat(200)}) ?? '')).toHaveLength(140);
+  });
+
+  it('is null when there’s no text', () => {
+    expect(excerptOf({body: '---'})).toBeNull();
+  });
+});
