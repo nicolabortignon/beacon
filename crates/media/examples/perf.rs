@@ -3,6 +3,7 @@
 //! ```sh
 //! cargo run --release -p beacon-media --example perf              # 12 and 48 megapixels
 //! cargo run --release -p beacon-media --example perf -- 12        # one size
+//! cargo run --release -p beacon-media --example perf -- 48p       # progressive
 //! cargo run --release -p beacon-media --example perf -- png       # a 12 MP PNG with alpha
 //! ```
 //!
@@ -46,14 +47,20 @@ fn main() {
             }
             (path, 3)
         } else {
-            let megapixels: u32 = case.parse().expect("megapixels, or png");
+            let progressive = case.ends_with('p');
+            let megapixels: u32 = case
+                .trim_end_matches('p')
+                .parse()
+                .expect("megapixels, with p for progressive, or png");
             // 4:3, like a phone's main camera: 4000 × 3000 and 8000 × 6000.
             let width = ((megapixels as f64 * 1e6 * 4.0 / 3.0).sqrt() as u32) & !7;
             let height = width * 3 / 4;
-            let path = std::env::temp_dir().join(format!("beacon-perf-{width}x{height}.jpg"));
+            let kind = if progressive { "-progressive" } else { "" };
+            let path = std::env::temp_dir().join(format!("beacon-perf-{width}x{height}{kind}.jpg"));
             if !path.exists() {
                 eprintln!("generating {width} × {height}…");
-                std::fs::write(&path, photo(width, height)).expect("the photo is written");
+                let jpeg = photo(width, height, progressive);
+                std::fs::write(&path, jpeg).expect("the photo is written");
             }
             (path, if megapixels > 24 { 3 } else { 5 })
         };
@@ -118,7 +125,7 @@ fn measure(path: &Path, runs: usize) {
 
 /// A photo-like JPEG: smooth light, coloured regions and fine texture, with the metadata a phone
 /// writes.
-fn photo(width: u32, height: u32) -> Vec<u8> {
+fn photo(width: u32, height: u32, progressive: bool) -> Vec<u8> {
     let mut pixels = Vec::with_capacity(width as usize * height as usize * 3);
     let mut noise = 0x9E37_79B9_u32;
     for y in 0..height {
@@ -145,6 +152,7 @@ fn photo(width: u32, height: u32) -> Vec<u8> {
     let mut out = Vec::new();
     let mut encoder = jpeg_encoder::Encoder::new(&mut out, 92);
     encoder.set_sampling_factor(jpeg_encoder::SamplingFactor::F_2_2);
+    encoder.set_progressive(progressive);
     encoder.add_exif_metadata(&exif_orientation(6)).unwrap();
     encoder.add_icc_profile(&icc_profile()).unwrap();
     encoder
