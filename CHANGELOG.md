@@ -7,6 +7,8 @@ Each release opens with a one-line summary: a sentence under its heading, before
 
 ## [Unreleased]
 
+## [0.0.7] - 2027-01-01
+
 Organisation owners and admins join closed groups straight away, without asking.
 
 ### Changed
