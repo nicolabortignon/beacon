@@ -6,6 +6,8 @@ mod canonical;
 #[cfg_attr(not(test), allow(dead_code))]
 mod head;
 #[cfg_attr(not(test), allow(dead_code))]
+mod sniff;
+#[cfg_attr(not(test), allow(dead_code))]
 mod text;
 
 pub use address::is_public;

@@ -224,6 +224,7 @@ version = "0.0.2"
 dependencies = [
  "encoding_rs",
  "html5ever",
+ "percent-encoding",
  "url",
 ]
 

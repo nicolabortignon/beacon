@@ -24,6 +24,8 @@ getrandom = "0.4.4"
 # Link previews: Servo's spec-compliant HTML tokenizer, without the tree builder.
 html5ever = "0.40.1"
 mimalloc = "3.7.3"
+# Link previews: decodes file names in image URLs (the url crate already depends on it).
+percent-encoding = "2.3.2"
 serde = { version = "1.0.230", features = ["derive"] }
 serde_json = "1.0.158"
 # JSON request bodies: reports which field failed to deserialize.
