@@ -21,8 +21,13 @@ const COPY = {
 export interface LeaveGuardProps {
   /** What's waiting: a new post, or changes to one. */
   what: keyof typeof COPY;
-  /** Whether it's waiting: going to another page, or signing out, would lose it. */
+  /** Whether it's waiting for files: going to another page, or signing out, would lose it. */
   when: boolean;
+  /**
+   * The wait is over and what was waiting is being saved: nothing new is asked (the files are
+   * there), and a question already open waits, out of sight, for how the save ends.
+   */
+  settling?: boolean;
   /** When the wait is over: whether it failed (a file wasn't uploaded, or saving didn't work). */
   hasFailed: boolean;
   /** Once the reader has chosen to go without it: gives it up. */
@@ -44,7 +49,7 @@ export function LeaveGuard(props: LeaveGuardProps) {
 
 const everyPage = () => true;
 
-function Blocker({what, when, hasFailed, onLeave}: LeaveGuardProps) {
+function Blocker({what, when, settling = false, hasFailed, onLeave}: LeaveGuardProps) {
   const copy = COPY[what];
   const blocker = useBlocker({
     shouldBlockFn: everyPage,
@@ -70,16 +75,16 @@ function Blocker({what, when, hasFailed, onLeave}: LeaveGuardProps) {
     });
   }, [when]);
 
-  // The wait is over while asking: to another page if what was waiting has gone, or stay if it
-  // failed. No sign-out.
+  // The wait (and any save after it) is over while asking: to another page if what was waiting
+  // has gone, or stay if it failed. No sign-out.
   useEffect(() => {
-    if (when) return;
+    if (when || settling) return;
     if (blocker.status === 'blocked') {
       if (hasFailed) blocker.reset();
       else blocker.proceed();
     }
     if (signOut.current) takeSignOut();
-  }, [when, hasFailed, blocker, takeSignOut]);
+  }, [when, settling, hasFailed, blocker, takeSignOut]);
 
   // Gone while asking (saved, or the post deleted): nothing is left to lose, so on they go.
   const navigation = useRef(blocker);
@@ -104,7 +109,7 @@ function Blocker({what, when, hasFailed, onLeave}: LeaveGuardProps) {
           if (blocker.status !== 'blocked') takeSignOut();
         })
       }>
-      {blocker.status === 'blocked' ? (
+      {settling ? null : blocker.status === 'blocked' ? (
         <AlertDialog
           title={copy.leave}
           variant="destructive"

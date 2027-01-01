@@ -646,6 +646,29 @@ describe('leaving while files are on their way', () => {
     await user.click(await screen.findByRole('menuitem', {name: 'Sign out'}));
   }
 
+  /** A post of the reader's, in the feed. */
+  const ownPost = () =>
+    postFixture(1, {
+      body: 'Offsite',
+      author: summaryOf(owner),
+      group: groupRefOf(design),
+      attachments: [],
+      viewer: {canEdit: true}
+    });
+
+  /** Edits the feed's first post, attaches `file` and saves: the changes wait for it. */
+  async function editWaitingFor(user: User, file: File) {
+    const [article] = within(await screen.findByRole('feed', {name: 'Home feed'})).getAllByRole(
+      'article'
+    );
+    await user.click(within(article!).getByRole('button', {name: /Actions/}));
+    await user.click(await screen.findByRole('menuitem', {name: 'Edit'}));
+    await within(article!).findByRole('textbox', {name: 'Edit post'});
+    await user.upload(article!.querySelector<HTMLInputElement>('input[type="file"]')!, [file]);
+    await user.click(within(article!).getByRole('button', {name: 'Save'}));
+    return article!;
+  }
+
   it('goes on to the page asked for once the waiting post has gone, and stays if a file fails', async () => {
     const {api, user, router} = renderHome();
     const photo = localFile('beach.jpg', 'image/jpeg');
@@ -786,23 +809,8 @@ describe('leaving while files are on their way', () => {
   });
 
   it('asks before leaving changes that are waiting for their files', async () => {
-    const post = postFixture(1, {
-      body: 'Offsite',
-      author: summaryOf(owner),
-      group: groupRefOf(design),
-      attachments: [],
-      viewer: {canEdit: true}
-    });
-    const {api, user, router} = renderHome([post]);
-    const [article] = within(await screen.findByRole('feed', {name: 'Home feed'})).getAllByRole(
-      'article'
-    );
-    await user.click(within(article!).getByRole('button', {name: /Actions/}));
-    await user.click(await screen.findByRole('menuitem', {name: 'Edit'}));
-    await within(article!).findByRole('textbox', {name: 'Edit post'});
-    const picker = article!.querySelector<HTMLInputElement>('input[type="file"]')!;
-    await user.upload(picker, [localFile('film.mov', 'video/quicktime')]);
-    await user.click(within(article!).getByRole('button', {name: 'Save'}));
+    const {api, user, router} = renderHome([ownPost()]);
+    await editWaitingFor(user, localFile('film.mov', 'video/quicktime'));
 
     await goToGroups(user);
     await user.click(
@@ -817,23 +825,9 @@ describe('leaving while files are on their way', () => {
   });
 
   it('goes on to the page asked for once waiting changes are saved', async () => {
-    const post = postFixture(1, {
-      body: 'Offsite',
-      author: summaryOf(owner),
-      group: groupRefOf(design),
-      attachments: [],
-      viewer: {canEdit: true}
-    });
-    const {api, user, router} = renderHome([post]);
-    const [article] = within(await screen.findByRole('feed', {name: 'Home feed'})).getAllByRole(
-      'article'
-    );
-    await user.click(within(article!).getByRole('button', {name: /Actions/}));
-    await user.click(await screen.findByRole('menuitem', {name: 'Edit'}));
-    await within(article!).findByRole('textbox', {name: 'Edit post'});
+    const {api, user, router} = renderHome([ownPost()]);
     const film = localFile('film.mov', 'video/quicktime');
-    await user.upload(article!.querySelector<HTMLInputElement>('input[type="file"]')!, [film]);
-    await user.click(within(article!).getByRole('button', {name: 'Save'}));
+    await editWaitingFor(user, film);
     await goToGroups(user);
     await screen.findByRole('alertdialog', {name: 'Leave without saving?'});
 
@@ -841,6 +835,37 @@ describe('leaving while files are on their way', () => {
 
     await waitFor(() => expect(router.state.location.pathname).toBe('/groups'));
     expect(api.calls(EDIT)[0]?.body).toEqual({attachments: [{id: uploadOf(film, 1).id}]});
+  });
+
+  it('stays, and says so, when saving fails after the wait while it asks', async () => {
+    const {api, user, router} = renderHome([ownPost()]);
+    api.on(EDIT, () => new Response(null, {status: 503}));
+    const film = localFile('film.mov', 'video/quicktime');
+    await editWaitingFor(user, film);
+    await goToGroups(user);
+    await screen.findByRole('alertdialog', {name: 'Leave without saving?'});
+
+    answerUploads([film]);
+
+    expect(await screen.findByText(/^Your changes weren’t saved\./)).toBeDefined();
+    expect(router.state.location.pathname).toBe('/');
+    expect(openQuestion()).toBeNull();
+  });
+
+  it('lets the reader go while the changes are saving, the files being there', async () => {
+    const {api, user, router} = renderHome([ownPost()]);
+    api.on(EDIT, () => new Promise<Response>(() => {}));
+    const film = localFile('film.mov', 'video/quicktime');
+    await editWaitingFor(user, film);
+    answerUploads([film]);
+    await waitFor(() => expect(api.calls(EDIT)).toHaveLength(1));
+
+    await goToGroups(user);
+
+    await waitFor(() => expect(router.state.location.pathname).toBe('/groups'));
+    expect(openQuestion()).toBeNull();
+    // The save is attaching the upload: it stays.
+    expect(api.calls(DELETE)).toHaveLength(0);
   });
 });
 

@@ -294,7 +294,7 @@ export function PostEditor({post, onDone}: PostEditorProps) {
     edit: {body: post.body, attachments: post.attachments, linkPreview: post.linkPreview}
   });
   const [waitingToSave, setWaitingToSave] = useState(false);
-  // Saving once a wait for files is over: the changes are still at stake until it's done.
+  // Saving once a wait for files is over: a question asked during the wait waits for the save.
   const [savingAfterWait, setSavingAfterWait] = useState(false);
   const hintId = useId();
   const save = useMutation({
@@ -398,12 +398,14 @@ export function PostEditor({post, onDone}: PostEditorProps) {
       )}
       <LeaveGuard
         what="changes"
-        when={waitingToSave || savingAfterWait}
+        when={waitingToSave}
+        settling={savingAfterWait}
         hasFailed={error !== null}
         onLeave={() => {
           // Together, so the changes aren't saved once nothing is uploading.
           setWaitingToSave(false);
-          media.attachments.abandon();
+          // A save under way is attaching the uploads: they stay.
+          if (!save.isPending) media.attachments.abandon();
         }}
       />
     </div>
