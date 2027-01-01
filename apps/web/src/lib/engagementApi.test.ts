@@ -135,11 +135,11 @@ describe('engagementApi', () => {
 
     await engagementApi.reportViews([POST], {keepalive: true});
 
-    const [input, init] = fetch.mock.calls[0] as unknown as [URL, RequestInit];
-    expect(String(input)).toBe(`${window.location.origin}/api/v1/post-views`);
-    expect(init.keepalive).toBe(true);
-    expect(init.method).toBe('POST');
-    expect(new Headers(init.headers).get(CLIENT_HEADER)).toBe('web');
+    const [request] = fetch.mock.calls[0] as unknown as [Request];
+    expect(request.url).toBe(`${window.location.origin}/api/v1/post-views`);
+    expect(request.keepalive).toBe(true);
+    expect(request.method).toBe('POST');
+    expect(request.headers.get(CLIENT_HEADER)).toBe('web');
   });
 
   it('votes, withdraws, closes polls and lists voters', async () => {
