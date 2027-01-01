@@ -13,7 +13,9 @@ import {
   ListView,
   ListViewItem,
   MenuItem,
-  Text
+  Text,
+  Tooltip,
+  TooltipTrigger
 } from '@react-spectrum/s2';
 import ChevronLeftIcon from '@react-spectrum/s2/icons/ChevronLeft';
 import LeaveIcon from '@react-spectrum/s2/icons/Leave';
@@ -67,9 +69,17 @@ export function ConversationHeader({conversation}: {conversation: Conversation})
   const [dialog, setDialog] = useState<OpenDialog>(null);
   return (
     <div className={row}>
-      <LinkButton href="/chat" variant="secondary" fillStyle="outline" aria-label="All conversations">
-        <ChevronLeftIcon />
-      </LinkButton>
+      {/* Icon-only, as a back control at the start of the row: named, with a tooltip. */}
+      <TooltipTrigger>
+        <LinkButton
+          href="/chat"
+          variant="secondary"
+          fillStyle="outline"
+          aria-label="All conversations">
+          <ChevronLeftIcon />
+        </LinkButton>
+        <Tooltip>All conversations</Tooltip>
+      </TooltipTrigger>
       <Initials name={title} id={other?.user.id} />
       <div className={titles}>
         <PageHeading styles={heading}>{title}</PageHeading>

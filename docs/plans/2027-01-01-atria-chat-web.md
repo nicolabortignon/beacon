@@ -30,7 +30,7 @@
 
 ### Entry points
 
-- **New chat** (button on `/chat`): a dialog, modelled on groups' `AddMembersDialog`. "Find people" (a search field over the directory's matches, the signed-in person left out), the people chosen as removable tags, and, once two or more are chosen, **Group name (optional)** (up to `CHAT_LIMITS.nameMaxLength`).
+- **New chat** (button on `/chat`): a dialog composed of S2 parts. **Find people** (an S2 `SearchField`; Enter chooses the first match), the matches in an S2 `ListView` ("Matching people": name and job line; pressing one chooses them; the signed-in person and anyone chosen are left out), the people chosen as removable tags (S2 `TagGroup`, "People to chat with (N)"), and, once two or more are chosen, **Group name** (S2 `TextField`, optional, up to `CHAT_LIMITS.nameMaxLength`).
   - One person: **Start chat** → `POST /conversations/direct` → their conversation (new or existing).
   - Two or more: **Start group chat** → `POST /conversations {memberIds, name}` → the new group. At most `CHAT_LIMITS.maxMembers - 1` people besides you; the field says so once reached.
   - Refusals show in the dialog (an `InlineAlert`); it stays open.
@@ -39,8 +39,8 @@
 
 ### The conversation page
 
-- **Header row:** back link, the conversation's initials (a one-to-one's person in their colour, a group grey), the title as the page's `h1` (`conversationTitle` from `@beacon/core`), and under it, in Geist Mono: a one-to-one's job line (`roleLine`) or "Account deactivated"; a group's "N people". A **More actions** menu (S2 `ActionMenu`): **View profile** (one-to-ones), **People** (groups: a dialog listing everyone from `GET /conversations/{id}/members`, admins marked "Admin", deactivated people "Deactivated") and **Leave conversation** (groups, `viewer.canLeave`).
-- **Leaving:** an `AlertDialog` ("Leave this conversation?" / "You'll stop getting its messages, and you can only come back if someone adds you again." / Leave, Cancel) → `DELETE /conversations/{id}/members/{me}` → the conversation leaves every cache, the list opens, and a toast says "You left {title}."
+- **Header row:** a back link (icon only, named "All conversations", with a tooltip), the conversation's initials through Beacon's `Initials` (a one-to-one's person in their colour, a group grey; Canopus's shared person avatar replaces it in one place), the title as the page's `h1` (`conversationTitle` from `@beacon/core`), and under it, in Geist Mono: a one-to-one's job line (`roleLine`) or "Account deactivated"; a group's "N people". A **More actions** menu (S2 `ActionMenu`): **View profile** (one-to-ones), **People** (groups: a dialog, "People (N)", listing everyone from `GET /conversations/{id}/members` in an S2 `ListView`, each linking to their profile, with "Admin", "Deactivated" and their job line) and **Leave conversation…** (groups, `viewer.canLeave`).
+- **Leaving:** an S2 `AlertDialog` ("Leave {title}?" / "You'll stop getting its messages, and you can only come back if someone adds you again." / Leave, Cancel), as groups ask → `DELETE /conversations/{id}/members/{me}` → the list opens, the conversation leaves every cache, the badge is checked, and a toast says "You left {title}."
 - **Thread:** `ChatThread`, keyed by conversation, `aria-label` "Messages in {title}", `headingLevel` 2; `lastReadMessageId` as below; `onLoadOlder` while the oldest page's `olderCursor` isn't null; `onRetry` for failed messages.
 - **Composer:** `ChatComposer`, `aria-label` "Message {title}", `maxLength` `CHAT_LIMITS.messageMaxLength`, `isDisabled` `!viewer.canSend`, `disabledReason` `cannotSendReason(conversation)` from `@beacon/core` (today: a one-to-one whose other person is deactivated: "{Name}'s account is deactivated, so they can't receive messages.").
 - **Not available** (404: never a member, left or removed, or a wrong link): "This conversation isn't available" / "You may have left it or been removed, or the link is wrong." / **Go to Chat**. Other failures: "This conversation couldn't be loaded", the reason, **Try again**. Messages that can't be loaded: an inline alert in the thread's place with **Try again**; older messages: an inline alert above the thread with **Try again**.
@@ -107,7 +107,23 @@ The Chat tab and side navigation item already show `UnreadCounts.chat` (Aston's 
 
 ### Copy (shared with Avior where it applies)
 
-Every user-facing string is listed in the branch's report, so Aston can reconcile web and mobile.
+Every user-facing string is listed in the branch's report, so Aston can reconcile web and mobile. Sentence case, no "please", errors say what happened and what to do (Spectrum's writing guidelines, `docs/ui/spectrum-playbook.md` §2.8). The composer's disabled reason and conversation titles come from `@beacon/core`, so both apps say the same.
+
+### Spectrum (S2 first)
+
+**S2 components used:** `Button` (New chat, Message, Show more, Try again), `LinkButton` (back, Go to Chat), `Tooltip`/`TooltipTrigger` (the back link), `ActionMenu` and `MenuItem` (More actions), `Dialog`, `DialogContainer`, `AlertDialog` (leaving), `SearchField`, `ListView`/`ListViewItem` (matching people; a group's people), `TagGroup`/`Tag` (people chosen), `TextField` (group name), `InlineAlert`, `IllustratedMessage`, `ProgressCircle`, `Toast` (through `lib/toast.ts`), `Heading`, `Text`; S2 workflow icons (`New`, `Chat`, `ChevronLeft`, `User`, `UserGroup`, `Leave`). The list is Aston's `ConversationList`, on S2's `ListView`.
+
+**Custom pieces, and the S2 they don't fit:**
+
+| Piece | S2 considered | Why it doesn't fit |
+|---|---|---|
+| The conversation page's column (`routes/chat-conversation.tsx`) | `PageLayout`-style pages, S2 `page` styles | S2 has no layout for a page that fills the window; it's a flex column (style macro) sharing the window's height between the header, the thread and the composer. |
+| The conversation header row (`chat/ConversationHeader.tsx`) | `Breadcrumbs`, `Header` | Breadcrumbs would repeat the title that the `h1` already is; it's a row of S2 parts (`LinkButton`, `Heading`, `ActionMenu`) and `Initials`, laid out with the macro. |
+| The people picker (`chat/NewChatDialog.tsx`) | `ComboBox`, `Picker` | Both pick one value; `ComboBox` also reopens its (empty) list whenever its text changes, which hides the dialog from screen readers after each choice. Composed instead of `SearchField` + `ListView` + `TagGroup`, all S2. |
+| The thread and composer | (Aston's blocks) | Their S2 gaps are documented in `apps/web/src/ui/chat/`: no chat message list or growing message field in S2. |
+| Message bodies | — | The posts' `BeaconMarkdown` renderer (S2 `Link` for links and mentions). |
+
+Avatars: every initials circle goes through `Initials` (the header) or the blocks (`ConversationList`, `ChatThread`), so Canopus's shared person avatar can replace them at once.
 
 ---
 
@@ -119,7 +135,7 @@ Every user-facing string is listed in the branch's report, so Aston can reconcil
 - **`chat/outbox.test.ts`:** optimistic entry, order within a conversation, sent (joins the messages once, even after the event), failed (kept, toast with the reason, 429's wait), retry with the same key, a reused key once with a new one, a 401 signing out.
 - **`chat/liveChat.test.ts`:** each event's cache changes; unread counting only for conversations not shown (hidden tab counts as not shown); the badge asked only when it can change; membership loss drops caches; resync.
 - **`chat/useMarkRead.test.tsx`:** once a second per conversation, the newest ID, flushed on leaving, nothing while hidden, nothing for the reader's own newest message, counts written.
-- **`routes/chat.test.tsx`:** the list (rows, order, unread, "99+"), empty and error states, Show more, the Chat badge; New chat: one person opens their one-to-one, two or more make a group with or without a name, the signed-in person isn't offered, refusals show in the dialog.
+- **`routes/chat.test.tsx`:** the list (rows, order, unread, "99+"), empty and error states, Show more, the Chat badge; New chat: one person opens their one-to-one, two or more make a group with a name, Enter chooses the first match, the signed-in person and those chosen aren't offered, refusals show in the dialog.
 - **`routes/chat-conversation.test.tsx`:** messages with Markdown (and no raw HTML), the unread line, older pages, sending (Sending…, then Sent), failure and retry, a live message appears and is announced, marking read, the deactivated person's composer, the not-available state, People and Leave.
 - **`routes/person.test.tsx`:** Message opens the one-to-one; not on your own or a deactivated person's profile.
 - **`app/AppShell.test.tsx` / `router.test.tsx`:** the conversation page fills the window (`data-fills-window`), other pages don't.
