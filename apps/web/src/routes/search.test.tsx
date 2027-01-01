@@ -18,6 +18,7 @@ import {
   postId,
   summaryOf
 } from '../test/fixtures';
+import {lastAnnouncement} from '../test/announcements';
 import {json, type MockRequest, type MockRoutes, problem} from '../test/mockApi';
 import {renderApp} from '../test/renderApp';
 
@@ -100,11 +101,9 @@ function renderSearch(path: string, answer: (request: MockRequest) => Response) 
   return renderApp(path, {routes});
 }
 
-/** The live region that announces how the search went. */
+/** Waits for the page's one announcer (ui/announce.ts) to say how the search went. */
 async function announced(text: string) {
-  await waitFor(() =>
-    expect(screen.getAllByRole('status').some(region => region.textContent === text)).toBe(true)
-  );
+  await waitFor(() => expect(lastAnnouncement()).toBe(text));
 }
 
 function link(name: string | RegExp) {
@@ -224,6 +223,24 @@ describe('search page', () => {
 
     await user.click(screen.getByRole('tab', {name: 'All'}));
     expect(router.state.location.search).toEqual({q: 'launch'});
+  });
+
+  it('says how each search went through the page’s one announcer, tab after tab', async () => {
+    const {user} = renderSearch('/search?q=launch', ({url}) =>
+      url.searchParams.get('type') === 'people'
+        ? json(results({items: [ada, theo]}))
+        : json(results({items: [postResult(1)]}))
+    );
+    await announced('1 result for “launch”.');
+
+    await user.click(screen.getByRole('tab', {name: 'People'}));
+
+    await announced('2 results for “launch”.');
+    // No live region of the panel's own: each tab's panel is new, and Safari misses what a
+    // region new to the page says first.
+    const panel = screen.getByRole('tabpanel');
+    expect(within(panel).queryAllByRole('status')).toEqual([]);
+    expect(panel.querySelector('[aria-live]')).toBeNull();
   });
 
   it('opens the People tab from "See all people", with focus on the tab', async () => {

@@ -24,7 +24,7 @@ import {
 import {style} from '@react-spectrum/s2/style' with {type: 'macro'};
 import {useInfiniteQuery} from '@tanstack/react-query';
 import {useNavigate, useSearch} from '@tanstack/react-router';
-import {Fragment, type ReactNode, useId, useRef, useState} from 'react';
+import {Fragment, type ReactNode, useEffect, useId, useRef, useState} from 'react';
 import {PageLayout} from '../app/PageLayout';
 import {errorMessage} from '../lib/errors';
 import {plural} from '../lib/format';
@@ -32,6 +32,7 @@ import {problemOf} from '../lib/http';
 import {hashtagHref} from '../lib/links';
 import {resultList, SearchResultItem} from '../search/SearchResultItem';
 import {searchQuery} from '../search/searchApi';
+import {announce} from '../ui/announce';
 
 export const SEARCH_TYPE_LABELS: Record<SearchType, string> = {
   all: 'All',
@@ -40,15 +41,6 @@ export const SEARCH_TYPE_LABELS: Record<SearchType, string> = {
   posts: 'Posts',
   comments: 'Comments'
 };
-
-const visuallyHidden = style({
-  position: 'absolute',
-  width: 1,
-  height: 1,
-  overflow: 'hidden',
-  clipPath: 'inset(50%)',
-  whiteSpace: 'nowrap'
-});
 
 const panel = style({display: 'flex', flexDirection: 'column', gap: 24, paddingTop: 16});
 
@@ -198,6 +190,9 @@ function Results({
     }
   };
 
+  // What screen readers hear about the search: said through the page's one announcer when it
+  // changes, and when a tab's panel opens. A live region in each panel would be new to the page
+  // each time, and Safari misses what a new region says first.
   let status = '';
   let body: ReactNode;
   if (search.isPending) {
@@ -297,11 +292,12 @@ function Results({
     );
   }
 
+  useEffect(() => {
+    if (status) announce(status);
+  }, [status]);
+
   return (
     <>
-      <div role="status" className={visuallyHidden}>
-        {status}
-      </div>
       {hashtags.length > 0 && <HashtagNote hashtags={hashtags} />}
       {body}
     </>
