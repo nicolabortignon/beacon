@@ -1,5 +1,11 @@
 import {ApiError} from '@beacon/api';
-import {type GroupRef, IDEMPOTENCY_KEY_HEADER, type Post, type UserSummary} from '@beacon/core';
+import {
+  type GroupRef,
+  IDEMPOTENCY_KEY_HEADER,
+  type PollInput,
+  type Post,
+  type UserSummary
+} from '@beacon/core';
 import {notifyManager, type QueryClient, useQuery, useQueryClient} from '@tanstack/react-query';
 import {errorMessage} from './errors';
 import {formatWait} from './format';
@@ -33,6 +39,8 @@ export interface UnsentPost {
    * could then make a second post.
    */
   maybePosted: boolean;
+  /** The post's poll, with its closing time fixed when it was first sent, or none. */
+  poll?: PollInput | null;
 }
 
 /** Where unsent posts are cached. The query client keeps them until sign-out (`gcTime`). */
@@ -117,6 +125,10 @@ function refusal(error: unknown): string {
   }
   const body = problem?.fieldErrors.body;
   if (problem?.code === 'validation_failed' && body) return body;
+  const poll = Object.entries(problem?.fieldErrors ?? {}).find(([field]) =>
+    field.startsWith('poll')
+  )?.[1];
+  if (problem?.code === 'validation_failed' && poll) return poll;
   return errorMessage(error, {
     group_archived: 'The group has been archived, so nobody can post in it.',
     forbidden: 'You can’t post in this group.',
@@ -131,16 +143,17 @@ function refusal(error: unknown): string {
  */
 async function deliver(queryClient: QueryClient, unsent: UnsentPost): Promise<Post | null> {
   let key = unsent.idempotencyKey;
+  const request = {body: unsent.body, ...(unsent.poll ? {poll: unsent.poll} : {})};
   try {
     let post: Post;
     try {
-      post = await postsApi.create(unsent.group.id, {body: unsent.body}, key);
+      post = await postsApi.create(unsent.group.id, request, key);
     } catch (error) {
       if (!isReusedKey(error)) throw error;
       // Once, with a fresh key, which this text keeps from now on.
       key = newIdempotencyKey();
       patchUnsent(queryClient, unsent.id, {idempotencyKey: key});
-      post = await postsApi.create(unsent.group.id, {body: unsent.body}, key);
+      post = await postsApi.create(unsent.group.id, request, key);
     }
     if (post.group.id !== unsent.group.id || stored(post.body) !== stored(unsent.body)) {
       // The server answered with a post this key was used for before. That post exists, so it's
@@ -185,7 +198,12 @@ async function deliver(queryClient: QueryClient, unsent: UnsentPost): Promise<Po
  */
 export function sendNewPost(
   queryClient: QueryClient,
-  {group, author, body}: {group: GroupRef; author: UserSummary; body: string}
+  {
+    group,
+    author,
+    body,
+    poll = null
+  }: {group: GroupRef; author: UserSummary; body: string; poll?: PollInput | null}
 ): Promise<Post | null> {
   const unsent: UnsentPost = {
     id: `unsent:${newIdempotencyKey()}`,
@@ -196,7 +214,8 @@ export function sendNewPost(
     idempotencyKey: newIdempotencyKey(),
     status: 'sending',
     error: null,
-    maybePosted: false
+    maybePosted: false,
+    poll
   };
   updateUnsent(queryClient, posts => [unsent, ...posts]);
   return deliver(queryClient, unsent);
@@ -245,6 +264,17 @@ function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === 'object' && value !== null;
 }
 
+/** Whether `value`, read back from storage, is a poll as a new post sends it. */
+function isPollInput(value: unknown): value is PollInput {
+  return (
+    isRecord(value) &&
+    Array.isArray(value.options) &&
+    value.options.every(option => typeof option === 'string') &&
+    (value.multipleChoice === undefined || typeof value.multipleChoice === 'boolean') &&
+    (value.closesAt === undefined || value.closesAt === null || typeof value.closesAt === 'string')
+  );
+}
+
 /** Whether `value`, read back from storage, is an unsent post as this module writes them. */
 function isUnsentPost(value: unknown): value is UnsentPost {
   if (!isRecord(value) || !isRecord(value.group) || !isRecord(value.author)) return false;
@@ -262,7 +292,8 @@ function isUnsentPost(value: unknown): value is UnsentPost {
     IDEMPOTENCY_KEY.test(value.idempotencyKey) &&
     value.status === 'failed' &&
     typeof value.error === 'string' &&
-    (value.maybePosted === undefined || typeof value.maybePosted === 'boolean')
+    (value.maybePosted === undefined || typeof value.maybePosted === 'boolean') &&
+    (value.poll === undefined || value.poll === null || isPollInput(value.poll))
   );
 }
 

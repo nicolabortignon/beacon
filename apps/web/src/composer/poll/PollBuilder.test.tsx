@@ -1,0 +1,258 @@
+import type {CreatePostRequest} from '@beacon/core';
+import {screen, waitFor, within} from '@testing-library/react';
+import {describe, expect, it} from 'vitest';
+import {EDITOR_LOADS} from '../../test/editorLoads';
+import {
+  design,
+  groupRefOf,
+  groupSummaryOf,
+  owner,
+  postFixture,
+  summaryOf
+} from '../../test/fixtures';
+import {json, type MockRequest, type MockRoutes, problem} from '../../test/mockApi';
+import {renderApp} from '../../test/renderApp';
+import {renderComponent} from '../../test/renderComponent';
+import {PostComposer, preloadComposer} from '../index';
+import {usePollComposer} from './PollBuilder';
+
+await preloadComposer();
+
+const CREATE = 'POST /api/v1/groups/:id/posts';
+const DAY = 86_400_000;
+
+function created({body}: MockRequest): Response {
+  return json(
+    postFixture(50, {body: (body as CreatePostRequest).body, author: summaryOf(owner)}),
+    {status: 201}
+  );
+}
+
+function renderComposer(routes: MockRoutes = {}) {
+  const rendered = renderComponent(<PostComposer groups={[groupRefOf(design)]} />, {
+    routes: {[CREATE]: created, ...routes}
+  });
+  return {...rendered, editor: () => screen.findByRole('textbox', {name: 'Write a post'})};
+}
+
+const poll = () => screen.getByRole('group', {name: 'Poll'});
+const optionFields = () => within(poll()).getAllByRole('textbox', {name: /^Option \d+$/});
+
+describe('the poll builder', () => {
+  it('adds a poll with two options, starting on the first', async () => {
+    const {user, editor} = renderComposer();
+    await editor();
+
+    await user.click(screen.getByRole('button', {name: 'Add poll'}));
+
+    expect(optionFields()).toHaveLength(2);
+    expect(within(poll()).getByRole('textbox', {name: 'Option 1'})).toBeDefined();
+    await waitFor(() =>
+      expect(document.activeElement).toBe(within(poll()).getByRole('textbox', {name: 'Option 1'}))
+    );
+    expect(within(poll()).queryByRole('button', {name: /^Remove option/})).toBeNull();
+    expect(within(poll()).getByRole('switch', {name: 'Allow multiple answers'})).toBeDefined();
+  });
+
+  it('adds options up to ten, each past the second removable', async () => {
+    const {user, editor} = renderComposer();
+    await editor();
+    await user.click(screen.getByRole('button', {name: 'Add poll'}));
+
+    for (let count = 3; count <= 10; count++) {
+      await user.click(within(poll()).getByRole('button', {name: 'Add option'}));
+      await waitFor(() =>
+        expect(document.activeElement).toBe(
+          within(poll()).getByRole('textbox', {name: `Option ${count}`})
+        )
+      );
+    }
+
+    expect(optionFields()).toHaveLength(10);
+    expect(within(poll()).queryByRole('button', {name: 'Add option'})).toBeNull();
+    await user.click(within(poll()).getByRole('button', {name: 'Remove option 10'}));
+    expect(optionFields()).toHaveLength(9);
+    expect(within(poll()).getByRole('button', {name: 'Add option'})).toBeDefined();
+  });
+
+  it('sends the poll with the post, whose text is its question', async () => {
+    const {api, user, editor} = renderComposer();
+    await user.click(await editor());
+    await user.keyboard('Where should the summer party be?');
+
+    await user.click(screen.getByRole('button', {name: 'Add poll'}));
+    await user.type(within(poll()).getByRole('textbox', {name: 'Option 1'}), 'Park');
+    await user.type(within(poll()).getByRole('textbox', {name: 'Option 2'}), 'Rooftop');
+    await user.click(within(poll()).getByRole('switch', {name: 'Allow multiple answers'}));
+    await user.click(screen.getByRole('button', {name: 'Post'}));
+
+    await waitFor(() => expect(api.calls(CREATE)).toHaveLength(1));
+    expect(api.calls(CREATE)[0]?.body).toEqual({
+      body: 'Where should the summer party be?',
+      poll: {options: ['Park', 'Rooftop'], multipleChoice: true, closesAt: null}
+    });
+    // The composer is ready for the next post, without a poll.
+    expect(screen.queryByRole('group', {name: 'Poll'})).toBeNull();
+    expect(screen.getByRole('button', {name: 'Add poll'})).toBeDefined();
+  });
+
+  it('says what’s wrong with the options, and sends nothing until it’s fixed', async () => {
+    const {api, user, editor} = renderComposer();
+    await user.click(await editor());
+    await user.keyboard('Lunch?');
+    await user.click(screen.getByRole('button', {name: 'Add poll'}));
+    await user.click(within(poll()).getByRole('button', {name: 'Add option'}));
+    await user.type(within(poll()).getByRole('textbox', {name: 'Option 1'}), 'Pizza');
+    await user.type(within(poll()).getByRole('textbox', {name: 'Option 2'}), ' pizza');
+
+    await user.click(screen.getByRole('button', {name: 'Post'}));
+
+    const second = within(poll()).getByRole('textbox', {name: 'Option 2'});
+    expect(second.getAttribute('aria-invalid')).toBe('true');
+    expect(within(poll()).getByText('This is the same as option 1.')).toBeDefined();
+    expect(within(poll()).getByText('Write an option, or remove it.')).toBeDefined();
+    expect(api.calls(CREATE)).toHaveLength(0);
+
+    // Fixing an option clears its message at once.
+    await user.clear(second);
+    await user.type(second, 'Salad');
+    expect(within(poll()).queryByText('This is the same as option 1.')).toBeNull();
+    await user.click(within(poll()).getByRole('button', {name: 'Remove option 3'}));
+    await user.click(screen.getByRole('button', {name: 'Post'}));
+
+    await waitFor(() =>
+      expect((api.calls(CREATE)[0]?.body as CreatePostRequest).poll?.options).toEqual([
+        'Pizza',
+        'Salad'
+      ])
+    );
+  });
+
+  it('closes after a day, three days or a week, counted from posting', async () => {
+    const {api, user, editor} = renderComposer();
+    await user.click(await editor());
+    await user.keyboard('Lunch?');
+    await user.click(screen.getByRole('button', {name: 'Add poll'}));
+    await user.type(within(poll()).getByRole('textbox', {name: 'Option 1'}), 'Pizza');
+    await user.type(within(poll()).getByRole('textbox', {name: 'Option 2'}), 'Salad');
+
+    await user.click(within(poll()).getByRole('button', {name: /Poll closes/}));
+    const choices = await screen.findByRole('listbox');
+    expect(within(choices).getAllByRole('option').map(option => option.textContent)).toEqual([
+      'Never',
+      'In 1 day',
+      'In 3 days',
+      'In 1 week',
+      'On a date and time'
+    ]);
+    await user.click(within(choices).getByRole('option', {name: 'In 3 days'}));
+    const before = Date.now();
+    await user.click(screen.getByRole('button', {name: 'Post'}));
+
+    await waitFor(() => expect(api.calls(CREATE)).toHaveLength(1));
+    const closesAt = Date.parse(
+      (api.calls(CREATE)[0]?.body as CreatePostRequest).poll?.closesAt ?? ''
+    );
+    expect(closesAt).toBeGreaterThanOrEqual(before + 3 * DAY);
+    expect(closesAt).toBeLessThan(Date.now() + 3 * DAY + 1000);
+  });
+
+  it('closes at a chosen date and time, tomorrow on the hour to begin with', async () => {
+    const {api, user, editor} = renderComposer();
+    await user.click(await editor());
+    await user.keyboard('Lunch?');
+    await user.click(screen.getByRole('button', {name: 'Add poll'}));
+    await user.type(within(poll()).getByRole('textbox', {name: 'Option 1'}), 'Pizza');
+    await user.type(within(poll()).getByRole('textbox', {name: 'Option 2'}), 'Salad');
+
+    await user.click(within(poll()).getByRole('button', {name: /Poll closes/}));
+    await user.click(await screen.findByRole('option', {name: 'On a date and time'}));
+    expect(within(poll()).getByRole('spinbutton', {name: /^hour, Closes on$/})).toBeDefined();
+    await user.click(screen.getByRole('button', {name: 'Post'}));
+
+    await waitFor(() => expect(api.calls(CREATE)).toHaveLength(1));
+    const closesAt = new Date(
+      (api.calls(CREATE)[0]?.body as CreatePostRequest).poll?.closesAt ?? ''
+    );
+    expect(closesAt.getMinutes()).toBe(0);
+    expect(closesAt.getTime() - Date.now()).toBeGreaterThan(DAY);
+    expect(closesAt.getTime() - Date.now()).toBeLessThanOrEqual(DAY + 2 * 3_600_000);
+  });
+
+  it('removes the poll, and returns to Add poll', async () => {
+    const {api, user, editor} = renderComposer();
+    await user.click(await editor());
+    await user.keyboard('Lunch?');
+    await user.click(screen.getByRole('button', {name: 'Add poll'}));
+
+    await user.click(within(poll()).getByRole('button', {name: 'Remove poll'}));
+
+    expect(screen.queryByRole('group', {name: 'Poll'})).toBeNull();
+    await waitFor(() =>
+      expect(document.activeElement).toBe(screen.getByRole('button', {name: 'Add poll'}))
+    );
+    await user.click(screen.getByRole('button', {name: 'Post'}));
+    await waitFor(() => expect(api.calls(CREATE)[0]?.body).toEqual({body: 'Lunch?'}));
+  });
+
+  it('keeps the poll with a post that wasn’t published, to send again', async () => {
+    let fail = true;
+    const {api, user} = renderApp('/', {
+      routes: {
+        'GET /api/v1/groups': () => json({items: [groupSummaryOf(design)], nextCursor: null}),
+        'GET /api/v1/feed': () => json({items: [], nextCursor: null, seenPostId: null}),
+        [CREATE]: request => (fail ? problem(429, 'rate_limited') : created(request))
+      }
+    });
+    await user.click(await screen.findByRole('textbox', {name: 'Write a post'}, EDITOR_LOADS));
+    await user.keyboard('Lunch?');
+    await user.click(screen.getByRole('button', {name: 'Add poll'}));
+    await user.type(within(poll()).getByRole('textbox', {name: 'Option 1'}), 'Pizza');
+    await user.type(within(poll()).getByRole('textbox', {name: 'Option 2'}), 'Salad');
+    await user.click(screen.getByRole('button', {name: 'Post'}));
+
+    const options = await screen.findByRole('list', {name: 'Poll options'});
+    expect(within(options).getAllByRole('listitem').map(item => item.textContent)).toEqual([
+      'Pizza',
+      'Salad'
+    ]);
+    fail = false;
+    await user.click(await screen.findByRole('button', {name: 'Retry'}));
+
+    await waitFor(() => expect(api.calls(CREATE)).toHaveLength(2));
+    expect(api.calls(CREATE)[1]?.body).toEqual(api.calls(CREATE)[0]?.body);
+  });
+
+  it('says what the server refused about a poll', async () => {
+    const {user, editor} = renderComposer({
+      [CREATE]: () =>
+        problem(422, 'validation_failed', {
+          errors: [{field: 'poll.closesAt', message: 'Polls close 5 minutes to 90 days ahead.'}]
+        })
+    });
+    await user.click(await editor());
+    await user.keyboard('Lunch?');
+    await user.click(screen.getByRole('button', {name: 'Add poll'}));
+    await user.type(within(poll()).getByRole('textbox', {name: 'Option 1'}), 'Pizza');
+    await user.type(within(poll()).getByRole('textbox', {name: 'Option 2'}), 'Salad');
+    await user.click(screen.getByRole('button', {name: 'Post'}));
+
+    expect(
+      await screen.findByText(
+        'Your post in Design wasn’t published. Polls close 5 minutes to 90 days ahead.'
+      )
+    ).toBeDefined();
+  });
+});
+
+function AddPollOnly({isAddDisabled}: {isAddDisabled: boolean}) {
+  return <>{usePollComposer({isAddDisabled}).builder}</>;
+}
+
+describe('usePollComposer', () => {
+  it('keeps Add poll off when asked, e.g. while the post has attachments', () => {
+    renderComponent(<AddPollOnly isAddDisabled />);
+
+    expect(screen.getByRole('button', {name: 'Add poll'}).hasAttribute('disabled')).toBe(true);
+  });
+});

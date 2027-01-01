@@ -59,6 +59,7 @@ import {
 import {$importBeaconAst} from './importAst';
 import {$countMentionsAndHashtags, $exportBody, BEACON_TRANSFORMERS} from './markdown';
 import {COMPOSER_NODES} from './nodes';
+import {usePollComposer} from './poll/PollBuilder';
 import {composerTheme} from './theme';
 import {isAllowedUrl, refocus, Toolbar} from './Toolbar';
 import {TypeaheadPlugin} from './TypeaheadPlugin';
@@ -171,6 +172,8 @@ export function NewPostFrame({group, initialText, autoFocus}: NewPostFrameProps)
   const [error, setError] = useState<string | null>(null);
   const audienceId = useId();
   const hintId = useId();
+  // The post's poll, if it has one (`poll.draft !== null`): then it takes no attachments.
+  const poll = usePollComposer();
   // Choosing another group answers "Choose a group to post in."
   const groupId = group?.id;
   useEffect(() => setError(null), [groupId]);
@@ -188,9 +191,11 @@ export function NewPostFrame({group, initialText, autoFocus}: NewPostFrameProps)
       setError('Choose a group to post in.');
       return;
     }
+    if (!poll.check()) return;
     setError(null);
     editor.update(() => $getRoot().clear().append($createParagraphNode()));
-    void sendNewPost(queryClient, {group, author: userSummaryOf(me), body});
+    void sendNewPost(queryClient, {group, author: userSummaryOf(me), body, poll: poll.input()});
+    poll.reset();
   }
 
   return (
@@ -203,6 +208,7 @@ export function NewPostFrame({group, initialText, autoFocus}: NewPostFrameProps)
         autoFocus={autoFocus}
         onSubmit={submit}
         onEmptyChange={setEmpty}>
+        {poll.builder}
         <NewPostFooter
           group={group}
           orgName={orgName}

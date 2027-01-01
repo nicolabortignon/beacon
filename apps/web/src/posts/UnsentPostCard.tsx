@@ -19,6 +19,7 @@ import {
   type UnsentPost
 } from '../lib/unsent';
 import {BeaconMarkdown} from './BeaconMarkdown';
+import {UnsentPollPreview} from './engagement/poll/UnsentPollPreview';
 import {Byline, byline, card, header, metaRow} from './PostCard';
 import {metadata} from './RelativeTime';
 
@@ -142,6 +143,7 @@ export function UnsentPostCard({
           <BeaconMarkdown blocks={blocks} />
         )}
       </div>
+      {unsent.poll && <UnsentPollPreview poll={unsent.poll} />}
       {failed && !isEditing && (
         <ButtonGroup>
           <Button variant="secondary" onPress={() => void send()}>
