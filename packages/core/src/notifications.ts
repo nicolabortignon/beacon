@@ -19,7 +19,7 @@ export type NotificationKind =
   | 'comment_reply'
   | 'poll_closed';
 
-/** Every kind. Clients word each one themselves ("mentioned you in a post in", …). */
+/** Every kind. `NOTIFICATION_ACTIONS` words each one. */
 export const NOTIFICATION_KINDS: readonly NotificationKind[] = [
   'post_mention',
   'comment_mention',
@@ -27,6 +27,60 @@ export const NOTIFICATION_KINDS: readonly NotificationKind[] = [
   'comment_reply',
   'poll_closed',
 ];
+
+/**
+ * What each kind says between the actor's name and the group's: "Ana mentioned you in Marketing".
+ * The web and mobile apps word notifications the same way. A closed poll's actor is whoever closed
+ * it, or its author when it closed by itself at the time they set.
+ */
+export const NOTIFICATION_ACTIONS: Readonly<Record<NotificationKind, string>> = {
+  post_mention: 'mentioned you in',
+  comment_mention: 'mentioned you in a comment in',
+  post_comment: 'commented on your post in',
+  comment_reply: 'replied to your comment in',
+  poll_closed: 'closed a poll you voted in, in',
+};
+
+/**
+ * A notification's sentence in the parts the list rows take, the names in bold around the action:
+ * "**Ana** mentioned you in **Marketing**".
+ */
+export interface NotificationSummary {
+  actorName: string;
+  action: string;
+  /** The group's name. */
+  target: string;
+}
+
+export function notificationSummary(
+  notification: Pick<Notification, 'kind' | 'actor' | 'group'>,
+): NotificationSummary {
+  return {
+    actorName: notification.actor.displayName,
+    action: NOTIFICATION_ACTIONS[notification.kind],
+    target: notification.group.name,
+  };
+}
+
+/**
+ * Where a notification leads: its post, or a comment shown in place on the post's page.
+ * `commentId` is a top-level comment; `replyId`, when set, is a reply in that comment's thread.
+ */
+export interface NotificationDestination {
+  postId: string;
+  commentId: string | null;
+  replyId: string | null;
+}
+
+export function notificationDestination(
+  notification: Pick<Notification, 'postId' | 'commentId' | 'commentParentId'>,
+): NotificationDestination {
+  const { postId, commentId, commentParentId } = notification;
+  if (commentId === null) return { postId, commentId: null, replyId: null };
+  return commentParentId === null
+    ? { postId, commentId, replyId: null }
+    : { postId, commentId: commentParentId, replyId: commentId };
+}
 
 /**
  * Something someone did that the caller is told about. Only notifications the caller can still
