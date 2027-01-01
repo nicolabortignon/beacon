@@ -66,8 +66,12 @@ pub(super) async fn remove(
     refuse_real_reports(&mut tx, &doomed).await?;
     let real_posts = real_ones(&mut tx, "posts", &doomed.posts).await?;
     let real_comments = real_ones(&mut tx, "comments", &doomed.comments).await?;
+    let hashtag_changes = hashtag_changes(&mut tx, &doomed).await?;
     progress.set(None, 10).await;
     let removed = delete_everything(&mut tx, &doomed, progress).await?;
+    // Last, as adding does, so the count rows of groups that stay (Everyone's, say) are locked
+    // only for the moment before the commit.
+    uncount_hashtags(&mut tx, hashtag_changes).await?;
     // Real people's posts and comments go too (inside sample groups, and on sample posts): the
     // entry counts them apart and names them, so what went can be told to whoever wrote it.
     let more_posts = removed.real.posts - len(&real_posts);
@@ -328,7 +332,6 @@ async fn delete_everything(
         "delete from post_attachments where post_id = any($2)",
     )
     .await?;
-    uncount_hashtags(tx, doomed).await?;
     delete(
         tx,
         doomed,
@@ -374,15 +377,16 @@ async fn delete_everything(
     Ok(removed)
 }
 
-/// Takes the posts going out of the hashtag counts of the groups that stay, as deleting them one
-/// by one would have: one fewer per undeleted post and tag (deleted posts already stopped
-/// counting), rows in tag order as every writer takes them, and counts that reach zero deleted.
-/// The counts of sample groups go with the groups.
-async fn uncount_hashtags(
+/// How the hashtag counts of the groups that stay change as the posts going are taken out of
+/// them, as deleting them one by one would have: one fewer per undeleted post and tag (deleted
+/// posts already stopped counting), by group and tag in the order every writer takes the rows.
+/// The counts of sample groups go with the groups. Only reads: the doomed posts are locked, so
+/// this holds until the changes are made.
+async fn hashtag_changes(
     tx: &mut Transaction<'_, Postgres>,
     doomed: &Doomed,
-) -> Result<(), sqlx::Error> {
-    let changes: Vec<(Uuid, String, i32)> = sqlx::query_as(
+) -> Result<Vec<(Uuid, String, i32)>, sqlx::Error> {
+    sqlx::query_as(
         "select p.group_id, h.tag, -count(*)::int4 from post_hashtags h \
          join posts p on p.id = h.post_id \
          where h.post_id = any($1) and p.deleted_at is null and p.group_id <> all($2) \
@@ -391,7 +395,14 @@ async fn uncount_hashtags(
     .bind(&doomed.posts)
     .bind(&doomed.groups)
     .fetch_all(&mut **tx)
-    .await?;
+    .await
+}
+
+/// Makes the `changes` to hashtag counts, in their order, deleting counts that reach zero.
+async fn uncount_hashtags(
+    tx: &mut Transaction<'_, Postgres>,
+    changes: Vec<(Uuid, String, i32)>,
+) -> Result<(), sqlx::Error> {
     if changes.is_empty() {
         return Ok(());
     }
