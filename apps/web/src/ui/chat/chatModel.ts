@@ -31,6 +31,8 @@ export interface ChatMessageGroup {
   /** When the first message was sent, for the header. */
   sentAt: string;
   messages: ChatMessage[];
+  /** It starts at the first unread message: the "Unread messages" line goes before it. */
+  startsUnread: boolean;
 }
 
 /** One local calendar day of a thread, under its day separator. */
@@ -74,14 +76,19 @@ function joinsGroup(previous: ChatMessage, next: ChatMessage): boolean {
 
 /**
  * Groups `messages` (oldest first): consecutive messages join one group when they're by the same
- * person, on the same local day, and each comes at most five minutes after the one before it.
+ * person, on the same local day, and each comes at most five minutes after the one before it. The
+ * first unread message (`firstUnreadId`) always starts a group of its own.
  */
-export function groupMessages(messages: readonly ChatMessage[]): ChatMessageGroup[] {
+export function groupMessages(
+  messages: readonly ChatMessage[],
+  firstUnreadId?: string
+): ChatMessageGroup[] {
   const groups: ChatMessageGroup[] = [];
   let previous: ChatMessage | undefined;
   for (const message of messages) {
     const current = groups.at(-1);
-    if (current && previous && joinsGroup(previous, message)) {
+    const startsUnread = message.id === firstUnreadId;
+    if (current && previous && !startsUnread && joinsGroup(previous, message)) {
       current.messages.push(message);
     } else {
       groups.push({
@@ -90,7 +97,8 @@ export function groupMessages(messages: readonly ChatMessage[]): ChatMessageGrou
         authorName: message.authorName,
         isOwn: message.isOwn,
         sentAt: message.sentAt,
-        messages: [message]
+        messages: [message],
+        startsUnread
       });
     }
     previous = message;
@@ -98,10 +106,25 @@ export function groupMessages(messages: readonly ChatMessage[]): ChatMessageGrou
   return groups;
 }
 
+/**
+ * Where the "Unread messages" line goes: before the first message from someone else after
+ * `lastReadMessageId`. Nothing when that message isn't loaded (it may be older than what is, or
+ * deleted: a guess would draw the line in the wrong place) or nobody else wrote after it.
+ */
+export function firstUnreadMessageId(
+  messages: readonly ChatMessage[],
+  lastReadMessageId: string | undefined
+): string | undefined {
+  if (lastReadMessageId === undefined) return undefined;
+  const read = messages.findIndex(message => message.id === lastReadMessageId);
+  if (read === -1) return undefined;
+  return messages.slice(read + 1).find(message => !message.isOwn)?.id;
+}
+
 /** The thread's groups (oldest first), split by local calendar day for the day separators. */
-export function threadDays(messages: readonly ChatMessage[]): ChatDay[] {
+export function threadDays(messages: readonly ChatMessage[], firstUnreadId?: string): ChatDay[] {
   const days: ChatDay[] = [];
-  for (const group of groupMessages(messages)) {
+  for (const group of groupMessages(messages, firstUnreadId)) {
     const current = days.at(-1);
     if (current && sameLocalDay(current.sentAt, group.sentAt)) current.groups.push(group);
     else days.push({key: group.key, sentAt: group.sentAt, groups: [group]});
@@ -258,6 +281,22 @@ export function keepPlaceScrollTop(
   scrollHeight: number
 ): number {
   return before.scrollTop + (scrollHeight - before.scrollHeight);
+}
+
+/** The unread line sits this far below the top of the view when the thread opens at it. */
+const UNREAD_LINE_OFFSET_PX = 12;
+
+/**
+ * Where the thread opens when it has an unread line `lineTop` pixels down its content: the line
+ * just below the top of the view, so the reader starts at what they haven't read; or the latest
+ * message, when everything from the line down fits in the view.
+ */
+export function openingScrollTop(
+  lineTop: number,
+  {scrollHeight, clientHeight}: Pick<ScrollMetrics, 'scrollHeight' | 'clientHeight'>
+): number {
+  const bottom = Math.max(0, scrollHeight - clientHeight);
+  return Math.max(0, Math.min(lineTop - UNREAD_LINE_OFFSET_PX, bottom));
 }
 
 export interface ScrollDecision {

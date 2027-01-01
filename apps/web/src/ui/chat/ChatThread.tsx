@@ -2,6 +2,7 @@ import {ActionButton, Button, ProgressCircle, Text} from '@react-spectrum/s2';
 import ChevronDownIcon from '@react-spectrum/s2/icons/ChevronDown';
 import {style} from '@react-spectrum/s2/style' with {type: 'macro'};
 import {
+  Fragment,
   type ReactNode,
   type UIEvent,
   useEffect,
@@ -17,13 +18,16 @@ import {announce} from '../announce';
 import {
   announcementFor,
   type ChatMessage,
+  type ChatMessageGroup,
   type ChatReceipt,
   dayLabel,
+  firstUnreadMessageId,
   formatMessageTime,
   isNearBottom,
   keepPlaceScrollTop,
   lastOwnMessageId,
   messagesChange,
+  openingScrollTop,
   receiptFor,
   type ScrollMetrics,
   scrollDecision,
@@ -51,7 +55,13 @@ export interface ChatThreadProps {
    * Never raw HTML.
    */
   renderBody?: (message: ChatMessage) => ReactNode;
-  /** The level of the day separators' headings. */
+  /**
+   * The reader's last read message as it was when the conversation opened: an "Unread messages"
+   * line goes before the first message from someone else after it, and the thread opens there.
+   * Keep passing that same id while marking messages read, so the line stays put.
+   */
+  lastReadMessageId?: string;
+  /** The level of the day separators' and the unread line's headings. */
   headingLevel?: 2 | 3 | 4 | 5 | 6;
   /** The time day labels count from; by default the clock, updated every minute. */
   now?: number;
@@ -109,6 +119,32 @@ const separator = style({
   fontWeight: 'normal',
   color: 'neutral-subdued'
 });
+
+// The unread line: its words between two rules, in the accent colour so it stands out from the day
+// separators. Metadata, so Geist Mono at a fixed 12px.
+const unreadLine = style({
+  display: 'flex',
+  alignItems: 'center',
+  gap: 8,
+  margin: 0,
+  fontFamily: '--beacon-font-mono',
+  fontSize: '[12px]',
+  lineHeight: '[16px]',
+  fontWeight: 'normal',
+  color: {default: 'accent', forcedColors: 'ButtonText'}
+});
+
+const unreadRule = style({
+  flexGrow: 1,
+  height: '[1px]',
+  backgroundColor: {default: 'accent', forcedColors: 'ButtonText'}
+});
+
+/** A day's groups, split where the unread line goes: it comes before the second part. */
+function splitAtUnread(groups: readonly ChatMessageGroup[]): ChatMessageGroup[][] {
+  const at = groups.findIndex(group => group.startsUnread);
+  return at <= 0 ? [[...groups]] : [groups.slice(0, at), groups.slice(at)];
+}
 
 // Bubbles in a group stack tightly; groups are set further apart.
 const list = style({
@@ -218,8 +254,9 @@ function metricsOf(element: HTMLElement): ScrollMetrics {
  * author's initials, name and time once per group, the receipt under the reader's last message,
  * and who is typing. Plain props: the thread knows nothing of the API.
  *
- * It scrolls itself, filling the height its parent gives it. It starts at the latest message and
- * stays there as messages arrive while the reader is there; a reader who scrolled up gets a "New
+ * It scrolls itself, filling the height its parent gives it. It starts at the latest message, or at
+ * the "Unread messages" line (see `lastReadMessageId`), and stays at the latest as messages arrive
+ * while the reader is there; a reader who scrolled up gets a "New
  * messages" button instead. Near the top it calls `onLoadOlder`, and keeps the reader's place
  * when older messages arrive. Messages from others are announced to screen readers through the
  * shared announcer; the typing line isn't. Give it a `key` per conversation.
@@ -232,17 +269,23 @@ export function ChatThread({
   onLoadOlder,
   isLoadingOlder = false,
   renderBody,
+  lastReadMessageId,
   headingLevel = 2,
   now
 }: ChatThreadProps) {
   const clock = useNow();
   const today = now ?? clock;
-  const days = useMemo(() => threadDays(messages), [messages]);
+  const firstUnreadId = useMemo(
+    () => firstUnreadMessageId(messages, lastReadMessageId),
+    [messages, lastReadMessageId]
+  );
+  const days = useMemo(() => threadDays(messages, firstUnreadId), [messages, firstUnreadId]);
   const lastOwnId = useMemo(() => lastOwnMessageId(messages), [messages]);
   const typingLine = typingText(typingNames);
 
   const scroller = useRef<HTMLElement>(null);
   const inner = useRef<HTMLDivElement>(null);
+  const unreadHeading = useRef<HTMLHeadingElement>(null);
   // The messages as last rendered, null before the first render.
   const previous = useRef<readonly ChatMessage[] | null>(null);
   // Whether the reader is at the latest message, as of their last scroll.
@@ -277,7 +320,14 @@ export function ChatThread({
     previous.current = messages;
     const change = before === null ? null : messagesChange(before, messages);
     const decision = scrollDecision(change, atBottom.current);
-    if (decision.scroll === 'to-bottom') scrollToBottom(element);
+    const line = unreadHeading.current;
+    if (before === null && line) {
+      // Opening at what the reader hasn't read.
+      const lineTop =
+        line.getBoundingClientRect().top - element.getBoundingClientRect().top + element.scrollTop;
+      element.scrollTop = openingScrollTop(lineTop, element);
+      atBottom.current = isNearBottom(metricsOf(element));
+    } else if (decision.scroll === 'to-bottom') scrollToBottom(element);
     else if (decision.scroll === 'keep-place' && lastMetrics.current) {
       element.scrollTop = keepPlaceScrollTop(lastMetrics.current, element.scrollHeight);
     }
@@ -342,21 +392,32 @@ export function ChatThread({
               <Heading level={headingLevel} className={separator}>
                 {dayLabel(chatDay.sentAt, today)}
               </Heading>
-              <ol className={list}>
-                {chatDay.groups.flatMap((group, groupIndex) =>
-                  group.messages.map((message, index) => (
-                    <MessageItem
-                      key={message.id}
-                      message={message}
-                      isGroupStart={index === 0}
-                      isFirstInDay={groupIndex === 0 && index === 0}
-                      receipt={receiptFor(message, lastOwnId)}
-                      onRetry={onRetry}
-                      renderBody={renderBody}
-                    />
-                  ))
-                )}
-              </ol>
+              {splitAtUnread(chatDay.groups).map(part => (
+                <Fragment key={part[0]?.key}>
+                  {part[0]?.startsUnread && (
+                    <Heading level={headingLevel} ref={unreadHeading} className={unreadLine}>
+                      <span aria-hidden className={unreadRule} />
+                      Unread messages
+                      <span aria-hidden className={unreadRule} />
+                    </Heading>
+                  )}
+                  <ol className={list}>
+                    {part.flatMap((group, groupIndex) =>
+                      group.messages.map((message, index) => (
+                        <MessageItem
+                          key={message.id}
+                          message={message}
+                          isGroupStart={index === 0}
+                          isFirstInDay={groupIndex === 0 && index === 0}
+                          receipt={receiptFor(message, lastOwnId)}
+                          onRetry={onRetry}
+                          renderBody={renderBody}
+                        />
+                      ))
+                    )}
+                  </ol>
+                </Fragment>
+              ))}
             </div>
           ))}
           {typingLine && <p className={typing}>{typingLine}</p>}

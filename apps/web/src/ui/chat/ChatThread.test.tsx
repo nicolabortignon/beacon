@@ -132,6 +132,25 @@ describe('ChatThread', () => {
     expect(within(noon!).queryByText('AL')).toBeNull();
   });
 
+  it('marks where unread messages start with a heading, and shows their author again', () => {
+    renderThread({lastReadMessageId: 'm2'});
+    const [, lunch, noon] = items();
+
+    const line = screen.getByRole('heading', {level: 2, name: 'Unread messages'});
+    expect(lunch!.compareDocumentPosition(line) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+    expect(line.compareDocumentPosition(noon!) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+    expect(within(noon!).getByText('Ada Lovelace')).toBeDefined();
+    expect(items()).toHaveLength(4);
+  });
+
+  it('draws no unread line when only the reader wrote since, or the last read isn’t loaded', () => {
+    const {rerender} = renderThread({lastReadMessageId: 'm3'});
+    expect(screen.queryByRole('heading', {name: 'Unread messages'})).toBeNull();
+
+    rerender({lastReadMessageId: 'older'});
+    expect(screen.queryByRole('heading', {name: 'Unread messages'})).toBeNull();
+  });
+
   it('shows no name or initials on the reader’s own messages', () => {
     renderThread();
     const own = items()[3]!;
@@ -246,6 +265,24 @@ describe('ChatThread scrolling', () => {
     renderThread();
 
     expect(thread().scrollTop).toBe(2000);
+  });
+
+  it('opens at the unread line when what follows it doesn’t fit, then follows as usual', () => {
+    // The line is 900px down the content; everything else sits at the top.
+    vi.spyOn(Element.prototype, 'getBoundingClientRect').mockImplementation(function (
+      this: Element
+    ) {
+      const isLine = this.tagName === 'H2' && this.textContent === 'Unread messages';
+      return DOMRect.fromRect({y: isLine ? 900 : 0});
+    });
+    const {rerender} = renderThread({lastReadMessageId: 'm2'});
+
+    expect(thread().scrollTop).toBe(888);
+    expect(screen.queryByRole('button', {name: 'New messages'})).toBeNull();
+
+    rerender({messages: [...conversation, newMessage], lastReadMessageId: 'm2'});
+    expect(thread().scrollTop).toBe(888);
+    expect(screen.getByRole('button', {name: 'New messages'})).toBeDefined();
   });
 
   it('stays at the bottom when new messages arrive and the reader is there', () => {

@@ -5,6 +5,7 @@ import {
   charactersLeftText,
   composerKeyAction,
   dayLabel,
+  firstUnreadMessageId,
   formatMessageTime,
   groupMessages,
   isNearBottom,
@@ -12,6 +13,7 @@ import {
   lastOwnMessageId,
   messageLabel,
   messagesChange,
+  openingScrollTop,
   receiptFor,
   scrollDecision,
   shortenForAnnouncement,
@@ -124,6 +126,58 @@ describe('threadDays', () => {
     ]);
     expect(days.map(day => day.sentAt)).toEqual([a.sentAt, c.sentAt]);
     expect(new Set(days.map(day => day.key)).size).toBe(2);
+  });
+});
+
+describe('firstUnreadMessageId', () => {
+  const read = ada(at(8, 9, 0));
+  const own = mine(at(8, 9, 1));
+  const reply = ben(at(8, 9, 2));
+
+  it('is the first message from someone else after the last one read', () => {
+    expect(firstUnreadMessageId([read, own, reply], read.id)).toBe(reply.id);
+  });
+
+  it('is nothing when nobody else wrote after it', () => {
+    expect(firstUnreadMessageId([read, own], read.id)).toBeUndefined();
+    expect(firstUnreadMessageId([own, read], read.id)).toBeUndefined();
+  });
+
+  it('is nothing without a last read message, or when it isn’t loaded (older, or deleted)', () => {
+    expect(firstUnreadMessageId([read, reply], undefined)).toBeUndefined();
+    expect(firstUnreadMessageId([read, reply], 'elsewhere')).toBeUndefined();
+  });
+});
+
+describe('threadDays with an unread line', () => {
+  it('starts a group at the first unread message, marked, so its author shows again', () => {
+    const a = ada(at(8, 10, 0));
+    const b = ada(at(8, 10, 1));
+    const c = ada(at(8, 10, 2));
+
+    const [day] = threadDays([a, b, c], b.id);
+
+    expect(day!.groups.map(group => ids(group.messages))).toEqual([[a.id], [b.id, c.id]]);
+    expect(day!.groups.map(group => group.startsUnread)).toEqual([false, true]);
+  });
+
+  it('marks nothing without one', () => {
+    const [day] = threadDays([ada(at(8, 10, 0)), ben(at(8, 10, 1))]);
+    expect(day!.groups.every(group => !group.startsUnread)).toBe(true);
+  });
+});
+
+describe('openingScrollTop', () => {
+  it('opens with the unread line just below the top of the view', () => {
+    expect(openingScrollTop(900, {scrollHeight: 2000, clientHeight: 500})).toBe(888);
+  });
+
+  it('opens at the latest message when everything from the line down fits', () => {
+    expect(openingScrollTop(1800, {scrollHeight: 2000, clientHeight: 500})).toBe(1500);
+  });
+
+  it('never scrolls above the top', () => {
+    expect(openingScrollTop(4, {scrollHeight: 2000, clientHeight: 500})).toBe(0);
   });
 });
 
