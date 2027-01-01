@@ -1,0 +1,25 @@
+// Test data shared by the app's tests. Only tests import this file, so none of it ships.
+
+import type { Post, PostViewer, ReactionSummary } from '@beacon/core';
+
+/** No reactions: all seven counts zero, and none of the person's own. */
+export function noReactionsFixture(): ReactionSummary {
+  return {
+    counts: { like: 0, love: 0, celebrate: 0, thanks: 0, insightful: 0, funny: 0, sad: 0 },
+    total: 0,
+    viewerReaction: null,
+  };
+}
+
+/**
+ * The parts v0.0.4 adds to a post, as the server answers until engagement and media arrive: no
+ * attachments, link preview or poll, and no reactions, comments or views.
+ */
+export function postPlaceholders(): Pick<Post, 'attachments' | 'linkPreview' | 'poll' | 'reactions' | 'commentCount' | 'seenCount'> {
+  return { attachments: [], linkPreview: null, poll: null, reactions: noReactionsFixture(), commentCount: 0, seenCount: 0 };
+}
+
+/** A post's viewer flags: all off, apart from those `flags` turns on. */
+export function postViewer(flags: Partial<PostViewer> = {}): PostViewer {
+  return { canEdit: false, canDelete: false, canPin: false, canComment: false, canReact: false, canSeeSeenBy: false, ...flags };
+}

@@ -7,6 +7,7 @@ import { act, cleanup, renderHook } from '@testing-library/react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import type { ApiClient, ApiResult } from '../api';
 import { getGroup, getPost, listMyGroups } from '../groupsApi';
+import { postPlaceholders, postViewer } from '../../test/fixtures';
 import { useComposerTarget } from './useComposerTarget';
 
 vi.mock('../groupsApi', () => ({ getGroup: vi.fn(), getPost: vi.fn(), listMyGroups: vi.fn() }));
@@ -111,7 +112,8 @@ describe('useComposerTarget', () => {
       createdAt: '',
       editedAt: null,
       pinned: false,
-      viewer: { canEdit: true, canDelete: true, canPin: false },
+      ...postPlaceholders(),
+      viewer: postViewer({ canEdit: true, canDelete: true }),
     };
     vi.mocked(getPost).mockResolvedValue({ ok: true, data: post });
     const onPostLoaded = vi.fn();

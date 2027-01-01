@@ -109,6 +109,17 @@ describe('createApiClient', () => {
     }
   });
 
+  it('knows the codes polls and uploads answer with', async () => {
+    for (const [status, code] of [
+      [409, 'poll_closed'],
+      [413, 'upload_too_large'],
+      [507, 'storage_full'],
+    ] as const) {
+      const api = createApiClient({ baseUrl: BASE, fetch: fakeFetch({ status, body: { code, title: 'Refused' } }) });
+      expect(await api.request('POST', '/uploads')).toMatchObject({ ok: false, error: { kind: 'http', status, code } });
+    }
+  });
+
   it('keeps the status but no code for unknown codes and non-JSON error pages', async () => {
     const unknown = createApiClient({ baseUrl: BASE, fetch: fakeFetch({ status: 400, body: { code: 'something_new', title: 'New' } }) });
     expect(await unknown.request('GET', '/users')).toMatchObject({ ok: false, error: { kind: 'http', status: 400, code: null, title: 'New' } });
