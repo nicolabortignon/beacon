@@ -95,7 +95,13 @@ describe('attaching files to a new post', () => {
     const photo = localFile('beach.jpg', 'image/jpeg', 4000);
     const agenda = localFile('agenda.pdf', 'application/pdf', 2000);
 
-    expect(screen.getByRole('button', {name: 'Attach images or files'})).toBeDefined();
+    // The attach button opens the file picker, for several files of any kind.
+    const opened = vi.spyOn(filePicker(), 'click').mockImplementation(() => {});
+    await user.click(screen.getByRole('button', {name: 'Attach images or files'}));
+    expect(opened).toHaveBeenCalledOnce();
+    expect(filePicker().multiple).toBe(true);
+    expect(filePicker().accept).toBe('');
+    opened.mockRestore();
     await user.upload(filePicker(), [photo, agenda]);
 
     expect(xhr.requests.map(request => request.file?.name)).toEqual(['beach.jpg', 'agenda.pdf']);
