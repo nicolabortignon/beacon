@@ -1,0 +1,134 @@
+# Beacon sample data: implementation plan
+
+> **For Claude:** one track (`feature/sample-data`, from `feature/integrate-0.0.4`), test-first (superpowers:test-driven-development). The server and the web page can run in parallel once the contract is pushed. Ships with v0.0.4.
+
+**Goal:** the owner asked to "populate the current org with fake users, reporting lines, etc." The staging org on the NAS is real, and agents can't run database commands there, so this is a server feature that an org owner starts from the web admin area: it adds a realistic, clearly marked sample organisation (people, a reporting tree, groups, posts, comments, reactions, polls and views) and removes it again exactly.
+
+**Not in scope:** media (no files are written or read), notifications, chat, and anything that changes real accounts or real content.
+
+---
+
+## Contracts
+
+### The gate
+- **`BEACON_SAMPLE_DATA`:** `on` or `off`, default `off`. Any other value refuses startup, like `BEACON_LINK_PREVIEWS`.
+- **Off:** every sample-data endpoint answers `404 not_found`, whoever asks (as if it didn't exist), and the admin page says sample data is turned off.
+- **On** only on the NAS staging stack (`deploy/nas/`). Documented in `README.md` and the deploy docs.
+
+### Permissions and audit
+- **Owners only**, for every endpoint, reading included: `policy::manage_sample_data(org_role)`, unit-tested with the other rules. Admins and members get `403 forbidden`.
+- **Audit**, target type `instance`, written in the same transaction as the change, so an entry exists exactly when the change happened:
+  - `sample_data.added`: actor = the owner who asked, with `{people, counts}`;
+  - `sample_data.removed`: actor = the owner who asked, with the counts removed.
+
+### API (`/api/v1`, in the OpenAPI contract)
+
+| Method and path | Request | Response |
+|---|---|---|
+| `GET /admin/sample-data` | — | `200 SampleDataStatus` |
+| `POST /admin/sample-data` | `AddSampleDataRequest {people: 50 \| 300 \| 3000}` | `202 SampleDataStatus` (state `adding`); the work runs in the background |
+| `DELETE /admin/sample-data` | — | `202 SampleDataStatus` (state `removing`); the work runs in the background |
+
+- **One run at a time.** `409 sample_data_busy` while sample data is being added or removed. `POST` answers `409 sample_data_exists` while sample data is there (remove it first). `DELETE` with nothing to remove still succeeds, and clears a failed status.
+- **`people`** other than 50, 300 or 3,000 is `422 validation_failed` on `people`.
+- **New error codes:** `sample_data_busy` (409), `sample_data_exists` (409).
+
+```ts
+// packages/core/src/sampleData.ts
+export type SampleDataSize = 50 | 300 | 3000;
+export const SAMPLE_DATA_SIZES: readonly SampleDataSize[]; // [50, 300, 3000]
+export type SampleDataState = 'none' | 'adding' | 'ready' | 'removing' | 'failed';
+export type SampleDataStep = 'people' | 'groups' | 'posts' | 'engagement' | 'views' | 'finishing';
+export interface SampleDataCounts {
+  people: number; groups: number; posts: number; polls: number;
+  comments: number; reactions: number; votes: number; views: number;
+}
+export interface SampleDataStatus {
+  state: SampleDataState;
+  people: SampleDataSize | null;     // the size asked for: adding, ready, and a failed add
+  progress: number | null;           // 0–100 while adding or removing
+  step: SampleDataStep | null;       // while adding
+  counts: SampleDataCounts | null;   // ready: what was added
+  message: string | null;            // failed: what went wrong, for people
+  startedAt: string | null;          // the current or last run
+  finishedAt: string | null;         // ready and failed
+  canAdd: boolean;                   // nothing running and no sample data there
+  canRemove: boolean;                // nothing running, and sample data there or a failed run
+}
+export interface AddSampleDataRequest { people: SampleDataSize }
+```
+
+### Running in the background
+- `POST` and `DELETE` check everything, record the new state and answer `202`; a spawned task does the work.
+- **Liveness.** The task holds a Postgres advisory lock on its own connection for the whole run. `GET` checks `pg_locks` (it never takes the lock), so a run whose server restarted or crashed (its connection, and lock, gone) shows as `failed`, with "The server stopped before sample data was added. Remove it and try again." That works with several replicas too.
+- **Atomic.** Adding is one transaction, and so is removing. Progress goes to the status table through other connections, so `GET` sees it. The final status and the audit entry commit with the data.
+- **Status table** (`sample_data`, one row; no row means `none`): state, people, progress, step, counts, message, started_at, finished_at.
+
+### Migration `0007_sample_data.sql`
+- `users.is_sample boolean not null default false`, `groups.is_sample boolean not null default false`, each with a partial index where true.
+- The `sample_data` status table.
+- 0006 (media) lands later in the integration; the gap is fine.
+
+### What's generated
+Deterministic from a fixed seed (`rand`'s `Xoshiro256PlusPlus`, pure Rust), relative to the time of the run.
+
+- **People** (`is_sample`, org role `member`, status `active`):
+  - fictional, diverse names from lists in the code; emails `first.last@sample.invalid` (the reserved `.invalid` domain; a number is added for repeats);
+  - job title, department, location and time zone (London, Manchester, Dublin, Lisbon, Berlin, New York, Singapore), pronouns for some, a short bio, a join date over the last two years;
+  - **no identity, password or session**: nobody can sign in as them.
+- **Departments:** Engineering, Design, Product, Sales, Marketing, People, Finance, Operations, Support, Legal, sized by weight.
+- **Reporting lines** (only `users.manager_id`, as the directory uses; real people are never placed in it):
+  - one tree: a sample CEO; 8 executives under the CEO; Design's head reports to the Chief Product Officer and Legal's to the Chief Financial Officer;
+  - below them directors, managers and individual contributors, each manager with 4–9 direct reports where the headcount allows (small departments at 50 people have fewer); about 5–6 levels at 3,000 people.
+- **Groups** (`is_sample`, created by a sample person):
+  - a closed group per department, with its people; the head is admin, directors are moderators;
+  - open interest groups (3 at 50 people, 6 at 3,000: Running club, Book club, Photography, …) with a random membership, admins and moderators from the org chart;
+  - secret groups: "Leadership team" (the CEO, executives and department heads), and "Project Lighthouse" from 300 people;
+  - sample people join the company group ("Everyone") the way invited members do: as members.
+- **Posts:** about one per two people, over the last 30 days, on weekdays and in working hours (by the author's city).
+  - Beacon Markdown: headings, lists, bold, quotes, @mentions of sample people and #hashtags. Every body passes `posts::check_body`, and every comment `check_markdown` for comments, which the generator itself runs (a failure stops the run, so nothing invalid is stored).
+  - Links only to `.invalid` and `.test` hosts, and every sample post has its link preview turned off once 0006's column exists, so nothing is fetched.
+  - In sample groups and in Everyone (company-wide announcements from the sample leadership; Everyone's "admins only" posting applies to people posting through the API, not to data written directly).
+  - Mentions and hashtags are saved as posting does, hashtag counts included.
+  - IDs are UUIDv7 built from the backdated times, because feeds and comments are ordered by ID.
+- **Engagement**, following the v0.0.4 rules, by members of the post's group only, and only on sample posts:
+  - views by a share of the group's members (never the author); everyone who comments, reacts or votes has seen the post;
+  - comments with one level of replies (a reply to someone starts with a mention of them), their mentions stored;
+  - reactions of all 7 types, weighted, at most one per person on a post or comment;
+  - a few polls (2–5 options, some multiple choice, some closed) with votes that follow the poll's rules.
+- **Nothing else changes:** no real account, group, post or row is written, except the count rows of hashtags used by sample posts in Everyone (as posting does).
+- **Speed:** batched inserts (`unnest`). 3,000 people must finish within a couple of minutes on an Intel N100; the timings for 50, 300 and 3,000 measured on the Mac go in the report.
+
+### Removing
+One transaction, locking in the order other writers do (sample groups, then the posts and comments going, then sample people), so concurrent writes either finish first or wait and then find the rows gone.
+
+What goes:
+1. every post written by a sample person, anywhere, and every post in a sample group;
+2. everything attached to those posts, whoever wrote it: comments (with their replies, revisions, mentions and reactions), reactions, views, polls, options and votes, revisions, mentions and hashtags; hashtag counts in groups that stay are decremented by exactly the undeleted posts removed;
+3. everything sample people did anywhere else: comments (with what's attached to them), reactions, views, votes and group memberships; mentions of sample people in real posts and comments (the rows only: the text is never changed);
+4. the sample groups (with their memberships and join requests), then the sample people.
+
+What stays: every real account, group and membership outside sample groups, and every real post and comment outside sample groups and not attached to a sample post, with its reactions, votes, views, revisions and mentions (but those of sample people).
+
+- Real people's comments, reactions and votes on sample posts go with those posts, and whatever real people posted inside sample groups goes with those groups. The admin page says so before anyone confirms.
+- Once 0006 is merged, posts removed with sample groups detach their attachments (the hourly clean-up deletes the files after 30 days), as editing a post does.
+
+### Web (`apps/web`, feature folders)
+- **`routes/admin-sample-data.tsx`** at `/admin/sample-data`, for owners only (others are told only owners can use it), linked from the admin area (`AdminLayout` in `routes/admin-people.tsx`, owners only). The side navigation belongs to Aston's app shell and isn't changed.
+- Explains what sample data is and what removing it deletes; a size choice (50, 300 or 3,000 people); "Add sample data" behind an S2 AlertDialog; progress while adding, polling `GET` every second; the counts when ready; "Remove sample data" behind a destructive AlertDialog; a failed run's message, with Remove.
+- A 404 from `GET` means the feature is off: "Sample data is turned off on this server", with the variable to set.
+- British English, sentence case, S2 components and the style macro, Geist Mono for numbers and metadata, keyboard and screen reader friendly (progress and results announced).
+
+## Tests
+- **Rust** (`#[sqlx::test]` over HTTP):
+  - **Gate:** off answers 404 to every method and caller; on works. Config parsing (`on`, `off`, anything else refused).
+  - **Permissions:** admins and members get 403 on every method; unauthenticated 401.
+  - **Audit:** `sample_data.added` and `sample_data.removed` with the owner as actor.
+  - **Shape:** one tree with no cycles, rooted at the sample CEO; spans and depth; no real person in the tree or in sample groups; emails `@sample.invalid`; no identities, passwords or sessions; signing in as a sample person fails; people are in Everyone as members.
+  - **Bodies:** every post and comment generated at every size passes the server's checks; hashtag counts match the posts.
+  - **Engagement rules:** one level of replies on the same post; reactions and votes only by members who can read the post; single-choice polls have one vote per person; views never by the author; engagers have seen the post.
+  - **Exact removal:** a real organisation with real groups, posts, comments, replies, reactions, votes, views, revisions and mentions, plus real engagement on sample posts and a real post mentioning a sample person; every real table compared row by row before adding and after removing, except what the rules above say goes.
+  - **One run at a time:** 409 `sample_data_busy` while a run holds the lock; 409 `sample_data_exists` once added.
+  - **Interrupted run:** a status left `adding` or `removing` with no lock holder shows `failed`; removing clears it; adding then works.
+  - **Reproducible:** the same seed gives the same people, tree and bodies.
+- **Vitest:** the page's states (off, not an owner, none, adding with progress, ready with counts, removing, failed), both confirmations, polling, and errors.
