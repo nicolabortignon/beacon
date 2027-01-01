@@ -59,6 +59,11 @@ pub struct Config {
     /// Whether Beacon fetches link previews (`BEACON_LINK_PREVIEWS`: `on`, the default, or
     /// `off`). Off, nothing is fetched and no previews are shown.
     pub link_previews: bool,
+    /// Addresses link previews never fetch from (`BEACON_LINK_PREVIEW_DENY`), on top of the
+    /// built-in rules, which it can only narrow: a comma-separated list of addresses or CIDR
+    /// ranges. List the organisation's own public address, so a preview can't come back into the
+    /// LAN through the router. Empty by default.
+    pub link_preview_deny: Vec<IpNet>,
 }
 
 /// Reverse proxies allowed to report the client's address and scheme. See
@@ -82,18 +87,19 @@ impl FromStr for TrustedProxies {
 
     /// `10.0.0.0/8, 192.168.1.10, ::1`: addresses and CIDR ranges, separated by commas.
     fn from_str(value: &str) -> Result<Self, Self::Err> {
-        value
-            .split(',')
-            .map(str::trim)
-            .filter(|entry| !entry.is_empty())
-            .map(|entry| {
-                entry
-                    .parse()
-                    .map_err(|()| ConfigError::InvalidTrustedProxy(entry.to_owned()))
-            })
-            .collect::<Result<_, _>>()
-            .map(Self)
+        networks(value, ConfigError::InvalidTrustedProxy).map(Self)
     }
+}
+
+/// `10.0.0.0/8, 192.168.1.10, ::1`: addresses and CIDR ranges, separated by commas. The first
+/// entry that isn't one is reported with `invalid`.
+fn networks(value: &str, invalid: fn(String) -> ConfigError) -> Result<Vec<IpNet>, ConfigError> {
+    value
+        .split(',')
+        .map(str::trim)
+        .filter(|entry| !entry.is_empty())
+        .map(|entry| entry.parse().map_err(|()| invalid(entry.to_owned())))
+        .collect()
 }
 
 impl fmt::Debug for TrustedProxies {
@@ -111,6 +117,16 @@ pub struct IpNet {
 }
 
 impl IpNet {
+    /// The network's first address: the one given, with the bits after the prefix cleared.
+    pub fn network(&self) -> IpAddr {
+        self.network
+    }
+
+    /// The prefix length: 32 or 128 for a single address.
+    pub fn prefix(&self) -> u8 {
+        self.prefix
+    }
+
     pub fn contains(&self, ip: IpAddr) -> bool {
         match (self.network, ip.to_canonical()) {
             (IpAddr::V4(network), IpAddr::V4(ip)) => {
@@ -247,6 +263,11 @@ pub enum ConfigError {
     InvalidUploadMax(String),
     #[error("BEACON_LINK_PREVIEWS must be \"on\" or \"off\" (got {0:?})")]
     InvalidLinkPreviews(String),
+    #[error(
+        "BEACON_LINK_PREVIEW_DENY must list IP addresses or CIDR ranges separated by commas, such \
+         as 203.0.113.7 or 198.51.100.0/24 (got {0:?})"
+    )]
+    InvalidLinkPreviewDeny(String),
 }
 
 impl Config {
@@ -293,6 +314,10 @@ impl Config {
             Some(value) => return Err(ConfigError::InvalidLinkPreviews(value)),
             None => true,
         };
+        let link_preview_deny = var("BEACON_LINK_PREVIEW_DENY")
+            .map(|value| networks(&value, ConfigError::InvalidLinkPreviewDeny))
+            .transpose()?
+            .unwrap_or_default();
 
         Ok(Self {
             bind,
@@ -306,6 +331,7 @@ impl Config {
             media_dir: var("BEACON_MEDIA_DIR").map(PathBuf::from),
             upload_max_mb,
             link_previews,
+            link_preview_deny,
         })
     }
 
@@ -350,6 +376,7 @@ impl fmt::Debug for Config {
             .field("media_dir", &self.media_dir)
             .field("upload_max_mb", &self.upload_max_mb)
             .field("link_previews", &self.link_previews)
+            .field("link_preview_deny", &self.link_preview_deny)
             .finish()
     }
 }
@@ -381,6 +408,7 @@ mod tests {
         assert_eq!(config.upload_max_mb, 100);
         assert_eq!(config.upload_max_bytes(), 100 * 1024 * 1024);
         assert!(config.link_previews);
+        assert!(config.link_preview_deny.is_empty());
     }
 
     #[test]
@@ -400,6 +428,7 @@ mod tests {
             ("BEACON_MEDIA_DIR", "/var/lib/beacon/media"),
             ("BEACON_UPLOAD_MAX_MB", "250"),
             ("BEACON_LINK_PREVIEWS", "off"),
+            ("BEACON_LINK_PREVIEW_DENY", "203.0.113.7"),
         ])
         .unwrap();
 
@@ -417,6 +446,7 @@ mod tests {
                 media_dir: Some(PathBuf::from("/var/lib/beacon/media")),
                 upload_max_mb: 250,
                 link_previews: false,
+                link_preview_deny: vec!["203.0.113.7".parse().unwrap()],
             }
         );
     }
@@ -448,6 +478,50 @@ mod tests {
             previews("false"),
             Err(ConfigError::InvalidLinkPreviews("false".to_owned()))
         );
+    }
+
+    #[test]
+    fn the_link_preview_deny_list_holds_addresses_and_ranges() {
+        let config = config_from(&[(
+            "BEACON_LINK_PREVIEW_DENY",
+            "203.0.113.7, 198.51.100.0/24,2001:db8::/32, ::ffff:192.0.2.1,",
+        )])
+        .unwrap();
+
+        assert_eq!(
+            format!("{:?}", config.link_preview_deny),
+            "[203.0.113.7/32, 198.51.100.0/24, 2001:db8::/32, 192.0.2.1/32]"
+        );
+        let first = config.link_preview_deny[1];
+        assert_eq!(
+            (first.network(), first.prefix()),
+            ("198.51.100.0".parse().unwrap(), 24)
+        );
+    }
+
+    #[test]
+    fn an_unusable_link_preview_deny_entry_is_refused_by_name() {
+        for (value, entry) in [
+            ("nope", "nope"),
+            ("203.0.113.0/33", "203.0.113.0/33"),
+            ("198.51.100.1, example.com", "example.com"),
+            ("2001:db8::/129", "2001:db8::/129"),
+            ("203.0.113.0/", "203.0.113.0/"),
+        ] {
+            let error = config_from(&[("BEACON_LINK_PREVIEW_DENY", value)]).unwrap_err();
+
+            assert_eq!(
+                error,
+                ConfigError::InvalidLinkPreviewDeny(entry.to_owned()),
+                "{value}"
+            );
+            assert!(
+                error
+                    .to_string()
+                    .starts_with("BEACON_LINK_PREVIEW_DENY must list IP addresses or CIDR ranges"),
+                "{error}"
+            );
+        }
     }
 
     #[test]
