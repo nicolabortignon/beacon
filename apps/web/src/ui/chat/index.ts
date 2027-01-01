@@ -1,0 +1,6 @@
+// Chat building blocks for the web (Atria): the conversation thread, the composer, and the pure
+// decisions behind them, which the native blocks share in behaviour.
+
+export {ChatComposer, type ChatComposerProps} from './ChatComposer';
+export {ChatThread, type ChatThreadProps} from './ChatThread';
+export * from './chatModel';
