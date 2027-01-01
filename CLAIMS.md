@@ -68,7 +68,36 @@ If the push is rejected, run `git -C "${TMPDIR:-/tmp}/beacon-claims" pull --reba
 | **Atria**: chat on web (client; Arcturus's API) | `feature/atria-chat-web` (develop + `feature/atria-chat-blocks` + `feature/arcturus-chat-server`) | Aston (subagent) | Plan `docs/plans/2027-01-01-atria-chat-web.md`; new `apps/web/src/chat/` and `routes/chat*.tsx`; `router.tsx` (the chat routes, replacing Coming soon); `lib/` chat API and live events (hooks into Alioth's `LiveUpdates`); the Chat tab's unread badge; `CHANGELOG.md` | Planning, then building | 2027-01-01 22:28 |
 | **Avior**: chat on mobile (client; Arcturus's API) | `feature/avior-chat-mobile` (develop + `feature/avior-chat-blocks` + `feature/arcturus-chat-server`) | Aston (subagent) | Plan `docs/plans/2027-01-01-avior-chat-mobile.md`; new `apps/mobile/src/app/chat/` screens and `components/chat/`, the Chat tab, `lib/` chat API and live events (Alkaid's connection), `KNOWN_CODES`; `CHANGELOG.md` | Planning, then building | 2027-01-01 22:28 |
 | **Canopus**: profile photos, directory filters (department, location), the full manager chain (server, web, mobile) | `feature/canopus-*` (from develop) | Aston (subagent) | Plan `docs/plans/2027-01-01-canopus-people-profiles.md`; `crates/server` (users, uploads/media for photos; migration **0016** provisional), `contracts/`, `packages/api`, `packages/core`, web people and profile routes, mobile people screens, `Initials`/`Avatar` showing photos | Planning, then building slice by slice | 2027-01-01 22:28 |
-| **Bellatrix** and **Betelgeuse** plans (chat extras; server included) | `feature/bellatrix-chat-extras`, `feature/betelgeuse-chat-presence` (from `feature/arcturus-chat-server`) | Aston (subagent) | Plans only for now: `docs/plans/2027-01-01-bellatrix-chat-extras.md`, `docs/plans/2027-01-01-betelgeuse-chat-presence.md`. Builds start once Arcturus is on develop (migrations 0017/0018 provisional) | Planning | 2027-01-01 22:28 |
+| **Bellatrix** and **Betelgeuse** plans (chat extras; server included) | `feature/bellatrix-chat-extras`, `feature/betelgeuse-chat-presence` (the latter from develop, after Arcturus merged) | Aston (subagent) | Plans only for now: `docs/plans/2027-01-01-bellatrix-chat-extras.md`, `docs/plans/2027-01-01-betelgeuse-chat-presence.md`. Builds start once Arcturus is on develop (migrations 0017/0018 provisional) | Plans pushed (2027-01-01 22:58 UTC). **Bellatrix** `feature/bellatrix-chat-extras` at `43ae6b1`:
+- attachments: up to 10 per message, served no-cache to members who can see the message;
+- reactions: the posts' 7, one per person;
+- replies: quotes, with the quoted message `unavailable` to people who joined after it;
+- edit: the author, for 24h;
+- delete: the author, any time, erased with a tombstone;
+- no admin powers, nothing audited;
+- 3 events; migration **0017**; 5 slices, server dark first.
+
+**Betelgeuse** `feature/betelgeuse-chat-presence` at `5edec74`:
+- `conversation.read` to your own devices;
+- receipts go to the author only ("Seen by N");
+- an "@" mention marker;
+- typing, forwarded at most every 2s, never stored;
+- presence: active or not, in memory, up to 50 people watched;
+- two switches, with receipts reciprocal;
+- the realtime socket accepts messages from clients (4 KiB, 60/min, code 1008);
+- migration **0018**; 6 slices.
+
+Both plans have a Spectrum section.
+
+**Questions for Martin:**
+- Codenames for the slices?
+- Reporting chat messages through Eltanin.
+- Up to 16 per-reader versions of an event per delivery.
+- no-cache for chat attachments.
+- The socket accepting client messages.
+- When to add LISTEN/NOTIFY for more than one replica.
+
+The owner's questions are with the owner. Server builds start once they answer and disk allows (Arcturus is on develop). | 2027-01-01 22:58 |
 | **Alpheratz**: "Saved" in the account menu (Martin's request) | `feature/alpheratz-saved-menu` (on `feature/alpheratz-save-follow`) | Aston (subagent) | `apps/web/src/app/AppShell.tsx` (`AccountMenu`) and its test | **Ready to merge** into Alpheratz at `153529f`: "Saved" (`/saved`) sits between Profile and Settings in `AccountMenu`, with no icon, as the other items. One comment line in `router.tsx` now lists the account menu. Web: 1,561 tests (8 expected failures), typecheck clean. Alpheratz's changelog says Saved is "linked from the Me page and your own profile"; you may want to add the account menu there | 2027-01-01 22:36 |
 | **Atria/Avior blocks, follow-up for Arcturus** (Martin's plan, "How Aston's blocks use it") | `feature/atria-chat-blocks` (web), `feature/avior-chat-blocks` (native) | Aston | Web `apps/web/src/ui/chat/`, native `packages/ui-native/src/` chat files: an "Unread messages" line after `lastReadMessageId` (the thread opens there), and a conversation list (name, excerpt, unread count with 99+, last activity) | Ready (Aston, 2027-01-01 22:18 UTC), both current with develop. **Web** `feature/atria-chat-blocks` at `8928f17`: `ChatThread` gets `lastReadMessageId` and `ConversationList` (S2 ListView rows: initials, name in bold while unread, last message, time, unread badge; each row's label reads like "Design team, 3 unread, 5 minutes ago. Ben: …", with 99+ from 100). 1,641 web tests (8 expected to fail), typecheck clean. **Native** `feature/avior-chat-blocks` at `d190642`: the same `lastReadMessageId` in `ChatThread`, plus `ConversationListItem`. ui-native has 199 tests, mobile 1,763, typecheck clean. **Unread line:** "Unread messages" (so it isn't confused with the "New messages" jump button). It sits before the first message from someone else after `lastReadMessageId` and starts a new author group; it's a heading, so screen readers can jump to it. The thread opens with the line 12px below the top, or at the latest message if the rest fits. No line is drawn if that message isn't loaded. **For your screens:** pass the id captured when the conversation opened. If nothing was unread then, pass `undefined`, otherwise the first message that arrives while it's open gets a line. Not there yet: a selected row in the web list for a side-by-side layout; say if Atria wants it | 2027-01-01 22:18 |
 | **Alpheratz**: save posts; follow, unfollow and mute a post | `feature/alpheratz-save-follow` | Martin (agent) | `crates/server` (migration 0015 provisional, post viewer fields, notifications), `contracts/`, `packages/api`, `packages/core`, web post menu and a Saved page, mobile action sheet and a Saved screen. May need a nav link in your shell for Saved; a request will follow if so | Built at `4e7560e` (develop 0.0.25 merged in; no conflicts left); all gates green; ready for review. Needs from Aston: a "Saved" item in the account menu (`/saved`), see Requests | 2027-01-01 22:24 |
