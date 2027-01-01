@@ -267,10 +267,10 @@ export interface ScrollDecision {
 }
 
 /**
- * Where the thread scrolls after its messages change (`change` is null on the first render): to
- * the bottom at first, and for new messages when the reader was there or sent one; otherwise it
- * stays put, offering "New messages" for others', and keeps the reader's place when older
- * messages arrive at the top.
+ * Where the thread scrolls after its messages change (`change` is null on the first render). It
+ * starts at the bottom, goes there when the reader sends a message, and stays pinned there while
+ * the reader is there. Older messages arriving at the top keep the reader's place. Otherwise it
+ * stays put, and offers "New messages" when others' arrive out of view.
  */
 export function scrollDecision(
   change: MessagesChange | null,
@@ -278,13 +278,12 @@ export function scrollDecision(
 ): ScrollDecision {
   if (change === null || change.replaced) return {scroll: 'to-bottom', newMessagesBelow: false};
   const {appended, prepended} = change;
-  if (appended.length > 0 && (wasAtBottom || appended.some(message => message.isOwn))) {
+  if (appended.some(message => message.isOwn)) {
     return {scroll: 'to-bottom', newMessagesBelow: false};
   }
-  return {
-    scroll: prepended ? 'keep-place' : 'stay',
-    newMessagesBelow: appended.some(message => !message.isOwn)
-  };
+  if (prepended) return {scroll: 'keep-place', newMessagesBelow: appended.length > 0};
+  if (wasAtBottom) return {scroll: 'to-bottom', newMessagesBelow: false};
+  return {scroll: 'stay', newMessagesBelow: appended.length > 0};
 }
 
 /** A key press in the composer, as far as sending goes. */

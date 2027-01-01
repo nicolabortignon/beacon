@@ -396,11 +396,13 @@ describe('scrolling', () => {
     });
   });
 
-  it('does nothing when only a message changed in place', () => {
+  it('stays put when only a message changed in place, or pinned if the reader was there', () => {
     const sending = mine(at(8, 9, 2), {status: 'sending'});
-    const change = messagesChange([a, sending], [a, {...sending, status: 'sent'}]);
+    const change = messagesChange([a, sending], [a, {...sending, status: 'failed'}]);
 
     expect(scrollDecision(change, false)).toEqual({scroll: 'stay', newMessagesBelow: false});
+    // "Not sent" and its button make the last message taller: the reader still sees them.
+    expect(scrollDecision(change, true)).toEqual({scroll: 'to-bottom', newMessagesBelow: false});
   });
 });
 
