@@ -34,10 +34,12 @@ import {
 } from '@tanstack/react-router';
 import {useEffect, useState} from 'react';
 import {RouterProvider} from 'react-aria-components';
+import {signOutWhenReady} from '../lib/beforeSignOut';
 import {
   type ExternalHref,
   type GroupHref,
   type HashtagHref,
+  type MediaHref,
   type PersonHref,
   type PostHref,
   personHref
@@ -48,9 +50,10 @@ import {PAGE_HEADING_ID} from './PageHeading';
 import {VersionFooter} from './VersionFooter';
 
 // S2 and React Aria links take app paths as `href`: route paths (type-checked against the route
-// tree), the addresses of people, groups, posts and hashtags, mailto: links, or (in posts) links
-// to other sites. App paths navigate through the router's RouterProvider in AppRoot; anything on
-// another origin, or opening in a new tab, is left to the browser.
+// tree), the addresses of people, groups, posts and hashtags, mailto: links, (in posts) links to
+// other sites, or attachments to download. App paths navigate through the router's RouterProvider
+// in AppRoot; anything on another origin, opening in a new tab or downloading is left to the
+// browser.
 declare module 'react-aria-components' {
   interface RouterConfig {
     href:
@@ -60,6 +63,7 @@ declare module 'react-aria-components' {
       | PostHref
       | HashtagHref
       | ExternalHref
+      | MediaHref
       | `mailto:${string}`;
     routerOptions: Omit<NavigateOptions, keyof ToOptions | 'href'>;
   }
@@ -289,7 +293,8 @@ function AccountMenu() {
       </ActionButton>
       <Menu
         onAction={key => {
-          if (key === 'sign-out') signOut.mutate();
+          // A post waiting for its files asks first.
+          if (key === 'sign-out') signOutWhenReady(() => signOut.mutate());
         }}>
         <MenuSection>
           {user && (

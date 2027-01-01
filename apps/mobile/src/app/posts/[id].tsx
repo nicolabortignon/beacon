@@ -5,10 +5,11 @@ import { useCallback, useEffect, useState } from 'react';
 import { View } from 'react-native';
 import { EmptyState } from '@/components/EmptyState';
 import { ErrorNotice } from '@/components/ErrorNotice';
-import { PostCard, usePostMenu } from '@/components/PostCard';
+import { PostThread } from '@/components/engagement/PostThread';
+import { usePostMenu } from '@/components/PostCard';
 import { StackScroll } from '@/components/Screen';
 import { isProblem, type ApiError } from '@/lib/api';
-import { appEvents, postScreenActionFor } from '@/lib/events';
+import { appEvents, patchPost, postScreenActionFor } from '@/lib/events';
 import { isUnreadable } from '@/lib/feed';
 import { getPost } from '@/lib/groupsApi';
 import { useApi } from '@/lib/session';
@@ -20,9 +21,9 @@ type PostState =
   | { readonly status: 'error'; readonly error: ApiError }
   | { readonly status: 'deleted' };
 
-/** One post (`GET /posts/{id}`), for links to a post. */
+/** One post (`GET /posts/{id}`) and its comments, for links to a post. `comment=1` opens it to comment. */
 export default function PostScreen() {
-  const { id } = useLocalSearchParams<{ id: string }>();
+  const { id, comment } = useLocalSearchParams<{ id: string; comment?: string }>();
   const api = useApi();
   const router = useRouter();
   const navigation = useNavigation();
@@ -64,6 +65,9 @@ export default function PostScreen() {
           case 'replace':
             setState({ status: 'loaded', post: action.post });
             return;
+          case 'patch':
+            setState((current) => (current.status === 'loaded' ? { status: 'loaded', post: patchPost(current.post, action.patch) } : current));
+            return;
           case 'deleted':
             if (navigation.isFocused() && router.canGoBack()) router.back();
             else setState({ status: 'deleted' });
@@ -82,6 +86,10 @@ export default function PostScreen() {
     setRefreshing(false);
   };
 
+  if (state.status === 'loaded') {
+    return <PostThread post={state.post} now={now} onPressMore={openMenu} onReloadPost={refresh} reloadingPost={refreshing} focusComment={comment === '1'} />;
+  }
+
   return (
     <StackScroll refreshing={refreshing} onRefresh={refresh}>
       {state.status === 'loading' ? (
@@ -92,20 +100,16 @@ export default function PostScreen() {
         <View style={{ minHeight: 320 }}>
           <EmptyState icon="compose" title="This post was deleted" description="It’s no longer available." />
         </View>
-      ) : state.status === 'error' ? (
-        isProblem(state.error, 'not_found') ? (
-          <View style={{ minHeight: 320 }}>
-            <EmptyState icon="compose" title="This post isn’t available" description="It may have been deleted, or it’s in a group you can’t see." />
-          </View>
-        ) : isProblem(state.error, 'forbidden') ? (
-          <View style={{ minHeight: 320 }}>
-            <EmptyState icon="lock" title="Only members can read this post" description="It’s in a group whose posts are for members only." />
-          </View>
-        ) : (
-          <ErrorNotice error={state.error} onRetry={refresh} />
-        )
+      ) : isProblem(state.error, 'not_found') ? (
+        <View style={{ minHeight: 320 }}>
+          <EmptyState icon="compose" title="This post isn’t available" description="It may have been deleted, or it’s in a group you can’t see." />
+        </View>
+      ) : isProblem(state.error, 'forbidden') ? (
+        <View style={{ minHeight: 320 }}>
+          <EmptyState icon="lock" title="Only members can read this post" description="It’s in a group whose posts are for members only." />
+        </View>
       ) : (
-        <PostCard post={state.post} showGroup now={now} onPressMore={openMenu} />
+        <ErrorNotice error={state.error} onRetry={refresh} />
       )}
     </StackScroll>
   );

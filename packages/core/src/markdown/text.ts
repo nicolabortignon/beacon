@@ -65,7 +65,7 @@ export function codePointLength(text: string): number {
 
 /** The length of a list marker at `index` (`-`, `*`, `+`, or 1–9 digits and `.` or `)`) followed by
  * a space, a tab or the end of the line, or 0. */
-function listMarkerLength(text: string, index: number, end: number): number {
+export function listMarkerLength(text: string, index: number, end: number): number {
   let length = 0;
   const first = text.charCodeAt(index);
   if (first === 0x2d || first === 0x2a || first === 0x2b) {
@@ -78,22 +78,6 @@ function listMarkerLength(text: string, index: number, end: number): number {
   }
   const next = index + length;
   return next >= end || text.charCodeAt(next) === 0x20 || text.charCodeAt(next) === 0x09 ? length : 0;
-}
-
-/** Whether `line` holds nothing but spaces, tabs, `>` and list markers. */
-export function isBlankAfterMarkers(line: string): boolean {
-  let index = 0;
-  while (index < line.length) {
-    const unit = line.charCodeAt(index);
-    if (unit === 0x20 || unit === 0x09 || unit === 0x3e) {
-      index++;
-      continue;
-    }
-    const marker = listMarkerLength(line, index, line.length);
-    if (marker === 0) return false;
-    index += marker;
-  }
-  return true;
 }
 
 function isAsciiDigit(unit: number): boolean {

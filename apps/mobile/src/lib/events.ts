@@ -6,9 +6,18 @@
 import type { Group, Post } from '@beacon/core';
 import type { FeedAction } from './feed';
 
+/** Part of a post's engagement, changed here: each screen changes only these fields in its own copy. */
+export type PostPatch = Partial<Pick<Post, 'reactions' | 'commentCount' | 'poll'>>;
+
+export function patchPost(post: Post, patch: PostPatch): Post {
+  return { ...post, ...patch };
+}
+
 export type AppEvent =
   | { readonly type: 'post-created'; readonly post: Post }
   | { readonly type: 'post-updated'; readonly post: Post }
+  /** Only part of the post's engagement changed, so screens keep the rest of their copy, which may be fresher. */
+  | { readonly type: 'post-patched'; readonly postId: string; readonly patch: PostPatch }
   | { readonly type: 'post-removed'; readonly postId: string }
   /** Joined, asked to join, cancelled a request, or the group's details changed. */
   | { readonly type: 'group-changed'; readonly group: Group }
@@ -56,6 +65,8 @@ export function feedActionFor(scope: FeedScope, event: AppEvent): FeedAction | n
       return null;
     case 'post-updated':
       return { type: 'post-updated', post: event.post };
+    case 'post-patched':
+      return { type: 'post-patched', postId: event.postId, patch: event.patch };
     case 'post-removed':
       return { type: 'post-removed', postId: event.postId };
     case 'group-left':
@@ -66,7 +77,11 @@ export function feedActionFor(scope: FeedScope, event: AppEvent): FeedAction | n
   }
 }
 
-export type PostScreenAction = { readonly kind: 'replace'; readonly post: Post } | { readonly kind: 'deleted' } | { readonly kind: 'reload' };
+export type PostScreenAction =
+  | { readonly kind: 'replace'; readonly post: Post }
+  | { readonly kind: 'patch'; readonly patch: PostPatch }
+  | { readonly kind: 'deleted' }
+  | { readonly kind: 'reload' };
 
 /**
  * What a screen showing one post does with an event: show the edit, say it was deleted, or load it
@@ -76,6 +91,8 @@ export function postScreenActionFor(postId: string, groupId: string | null, even
   switch (event.type) {
     case 'post-updated':
       return event.post.id === postId ? { kind: 'replace', post: event.post } : null;
+    case 'post-patched':
+      return event.postId === postId ? { kind: 'patch', patch: event.patch } : null;
     case 'post-removed':
       return event.postId === postId ? { kind: 'deleted' } : null;
     case 'group-left':

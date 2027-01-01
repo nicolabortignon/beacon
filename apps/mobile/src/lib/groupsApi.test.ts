@@ -32,6 +32,7 @@ import {
   unpinPost,
   updateGroup,
 } from './groupsApi';
+import { noReactionsFixture, postPlaceholders, postViewer } from '../test/fixtures';
 
 const BASE = 'https://beacon.example.com';
 const ada: UserSummary = { id: 'u-ada', displayName: 'Ada Lovelace', jobTitle: 'Engineer', department: null };
@@ -70,7 +71,8 @@ const post = (id: string, overrides: Partial<Post> = {}): Post => ({
   createdAt: '2026-12-31T09:00:00Z',
   editedAt: null,
   pinned: false,
-  viewer: { canEdit: true, canDelete: true, canPin: false },
+  ...postPlaceholders(),
+  viewer: postViewer({ canEdit: true, canDelete: true }),
   ...overrides,
 });
 
@@ -134,7 +136,13 @@ describe('requests', () => {
       { method: 'GET', url: '/groups/g-1/posts?cursor=c3&limit=20' },
     ],
     ['a post', (api) => getPost(api, 'p-1'), post('p-1'), { method: 'GET', url: '/posts/p-1' }],
-    ['edit a post', (api) => editPost(api, 'p-1', 'New text'), post('p-1'), { method: 'PATCH', url: '/posts/p-1', body: { body: 'New text' } }],
+    ['edit a post', (api) => editPost(api, 'p-1', { body: 'New text' }), post('p-1'), { method: 'PATCH', url: '/posts/p-1', body: { body: 'New text' } }],
+    [
+      'change a post’s attachments and turn its link preview off',
+      (api) => editPost(api, 'p-1', { attachments: [{ id: 'm-1', altText: 'Whiteboard' }], linkPreview: false }),
+      post('p-1'),
+      { method: 'PATCH', url: '/posts/p-1', body: { attachments: [{ id: 'm-1', altText: 'Whiteboard' }], linkPreview: false } },
+    ],
     ['delete a post', (api) => deletePost(api, 'p-1'), undefined, { method: 'DELETE', url: '/posts/p-1' }],
     ['pin', (api) => pinPost(api, 'p-1'), post('p-1'), { method: 'POST', url: '/posts/p-1/pin' }],
     ['unpin', (api) => unpinPost(api, 'p-1'), post('p-1'), { method: 'DELETE', url: '/posts/p-1/pin' }],
@@ -158,13 +166,26 @@ describe('requests', () => {
 
   it("sends the composer's Idempotency-Key with a new post, and none when there isn't one", async () => {
     const first = answering(201, post('p-1'));
-    expect(await createPost(first.api, 'g-1', 'Hello', 'key-123')).toEqual({ ok: true, data: post('p-1') });
+    expect(await createPost(first.api, 'g-1', { body: 'Hello' }, 'key-123')).toEqual({ ok: true, data: post('p-1') });
     expect(first.fetch.mock.calls[0]![1].headers['Idempotency-Key']).toBe('key-123');
     expect(sent(first.fetch)).toEqual({ method: 'POST', url: '/groups/g-1/posts', body: { body: 'Hello' } });
 
     const second = answering(201, post('p-2'));
-    await createPost(second.api, 'g-1', 'Hello');
+    await createPost(second.api, 'g-1', { body: 'Hello' });
     expect(second.fetch.mock.calls[0]![1].headers).not.toHaveProperty('Idempotency-Key');
+  });
+
+  it('sends a new post’s poll with its body', async () => {
+    const { fetch, api } = answering(201, post('p-3'));
+    const poll = { options: ['Tea', 'Coffee'], multipleChoice: true, closesAt: null };
+    await createPost(api, 'g-1', { body: 'Which?', poll }, 'key-9');
+    expect(sent(fetch)).toEqual({ method: 'POST', url: '/groups/g-1/posts', body: { body: 'Which?', poll } });
+  });
+
+  it('sends a new post’s attachments and link preview setting', async () => {
+    const { fetch, api } = answering(201, post('p-1'));
+    await createPost(api, 'g-1', { body: '', attachments: [{ id: 'm-1', altText: '' }, { id: 'm-2' }], linkPreview: false });
+    expect(sent(fetch).body).toEqual({ body: '', attachments: [{ id: 'm-1', altText: '' }, { id: 'm-2' }], linkPreview: false });
   });
 });
 
@@ -187,7 +208,10 @@ describe('parsing', () => {
       canLeave: true,
     });
     expect(parseGroup({ ...group, viewer: undefined })?.viewer.canPost).toBe(false);
-    expect(parsePost({ ...post('p-1'), viewer: null })?.viewer).toEqual({ canEdit: false, canDelete: false, canPin: false });
+    expect(parsePost({ ...post('p-1'), viewer: null })?.viewer).toEqual(postViewer());
+    expect(parsePost({ ...post('p-1'), viewer: { canComment: true, canReact: 'yes', canSeeSeenBy: 1 } })?.viewer).toEqual(
+      postViewer({ canComment: true }),
+    );
   });
 
   it('reads viewerCanPost on groups and lists, where only true counts', async () => {
@@ -215,6 +239,73 @@ describe('parsing', () => {
     expect(parsePost({ ...post('p-1'), body: null })).toBeUndefined();
     expect(parsePost({ ...post('p-1'), author: { id: 'u' } })).toBeUndefined();
     expect(parsePost({ ...post('p-1'), group: null })).toBeUndefined();
+  });
+
+  it("reads a post's attachments, link preview, poll, reactions and counts", () => {
+    const full: Post = post('p-1', {
+      body: 'Which one?',
+      attachments: [
+        {
+          id: 'm-1',
+          kind: 'image',
+          name: 'plan.png',
+          contentType: 'image/png',
+          size: 2048,
+          width: 800,
+          height: 600,
+          animated: false,
+          placeholder: 'YJqGPQw7sFlslqhFafSE+Q6oJ1h2iHB2Rw',
+          altText: 'The floor plan',
+          urls: { full: '/api/v1/media/m-1/full', large: '/api/v1/media/m-1/large', thumb: '/api/v1/media/m-1/thumb' },
+        },
+      ],
+      linkPreview: { url: 'https://example.com/a', title: 'A', description: null, siteName: 'Example', image: null },
+      poll: {
+        options: [
+          { id: 'o-1', text: 'Left', voteCount: 2 },
+          { id: 'o-2', text: 'Right', voteCount: 1 },
+        ],
+        multipleChoice: false,
+        closesAt: '2027-01-02T09:00:00Z',
+        closedAt: null,
+        voterCount: 3,
+        viewerVotes: ['o-2'],
+        viewer: { canVote: true, canClose: false },
+      },
+      reactions: { ...noReactionsFixture(), counts: { ...noReactionsFixture().counts, like: 2, thanks: 1 }, total: 3, viewerReaction: 'like' },
+      commentCount: 4,
+      seenCount: 9,
+      viewer: postViewer({ canComment: true, canReact: true, canSeeSeenBy: true }),
+    });
+    expect(parsePost(full)).toEqual(full);
+  });
+
+  it('reads a post from a server older than 0.0.4 as having none of its parts', () => {
+    const {
+      attachments: _a,
+      linkPreview: _l,
+      linkPreviewOff: _o,
+      poll: _p,
+      reactions: _r,
+      commentCount: _c,
+      seenCount: _s,
+      ...older
+    } = post('p-1');
+    expect(parsePost(older)).toEqual(post('p-1'));
+  });
+
+  it('reads whether the author turned the link preview off, where anything but true is on', () => {
+    expect(parsePost({ ...post('p-1'), linkPreviewOff: true })?.linkPreviewOff).toBe(true);
+    expect(parsePost({ ...post('p-1'), linkPreviewOff: 'yes' })?.linkPreviewOff).toBe(false);
+  });
+
+  it("rejects posts whose attachments, poll or reactions are malformed, but only drops a preview it can't read", () => {
+    expect(parsePost({ ...post('p-1'), attachments: null })).toBeUndefined();
+    expect(parsePost({ ...post('p-1'), attachments: [{ id: 'm-1' }] })).toBeUndefined();
+    expect(parsePost({ ...post('p-1'), poll: { options: 'Left, Right' } })).toBeUndefined();
+    expect(parsePost({ ...post('p-1'), reactions: { counts: {}, total: 0, viewerReaction: null } })).toBeUndefined();
+    expect(parsePost({ ...post('p-1'), linkPreview: { url: 'javascript:alert(1)' } })).toEqual(post('p-1'));
+    expect(parsePost({ ...post('p-1'), commentCount: 'many', seenCount: -1 })).toMatchObject({ commentCount: 0, seenCount: 0 });
   });
 
   it('drops malformed posts but keeps the rest of the page', async () => {

@@ -78,6 +78,6 @@ fn the_document_describes_health_and_ready_in_openapi_3_1() {
     );
     assert_eq!(
         schemas["NotReady"]["properties"]["reason"]["enum"],
-        json!(["database"])
+        json!(["database", "media"])
     );
 }

@@ -7,6 +7,7 @@ import type {
   Invite,
   Post,
   PostViewer,
+  ReactionSummary,
   Session,
   SessionResponse,
   User,
@@ -246,6 +247,47 @@ export function postId(n: number): string {
   return `0190a5d3-0000-7000-c000-${String(n).padStart(12, '0')}`;
 }
 
+/** No reactions: all seven counts zero, and none of the caller's own. */
+export function noReactionsFixture(): ReactionSummary {
+  return {
+    counts: {like: 0, love: 0, celebrate: 0, thanks: 0, insightful: 0, funny: 0, sad: 0},
+    total: 0,
+    viewerReaction: null
+  };
+}
+
+/**
+ * The parts v0.0.4 adds to a post, as the server answers until engagement and media arrive: no
+ * attachments, link preview or poll, and no reactions, comments or views.
+ */
+export function postPlaceholders(): Pick<
+  Post,
+  'attachments' | 'linkPreview' | 'linkPreviewOff' | 'poll' | 'reactions' | 'commentCount' | 'seenCount'
+> {
+  return {
+    attachments: [],
+    linkPreview: null,
+    linkPreviewOff: false,
+    poll: null,
+    reactions: noReactionsFixture(),
+    commentCount: 0,
+    seenCount: 0
+  };
+}
+
+/** A post's viewer flags: all off, apart from those `flags` turns on. */
+export function postViewerFixture(flags: Partial<PostViewer> = {}): PostViewer {
+  return {
+    canEdit: false,
+    canDelete: false,
+    canPin: false,
+    canComment: false,
+    canReact: false,
+    canSeeSeenBy: false,
+    ...flags
+  };
+}
+
 export function postFixture(
   n: number,
   fields: Partial<Omit<Post, 'viewer'>> & {viewer?: Partial<PostViewer>} = {}
@@ -259,8 +301,9 @@ export function postFixture(
     createdAt: new Date(Date.UTC(2026, 11, 30, 9, 0, n)).toISOString(),
     editedAt: null,
     pinned: false,
+    ...postPlaceholders(),
     ...rest,
-    viewer: {canEdit: false, canDelete: false, canPin: false, ...viewer}
+    viewer: postViewerFixture(viewer)
   };
 }
 

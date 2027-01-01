@@ -53,6 +53,82 @@ const composer = () => screen.findByRole('textbox', {name: 'Write a post'}, EDIT
 const keysSent = (api: ReturnType<typeof renderApp>['api']) =>
   api.calls(CREATE).map(request => request.headers.get(IDEMPOTENCY_KEY_HEADER));
 
+/** Answers each try as scripted, in order, then publishes. */
+function scripted(answers: (() => Response)[]): MockHandler {
+  let attempt = 0;
+  return request => {
+    const answer = answers[attempt++];
+    return answer ? answer() : created(request);
+  };
+}
+
+describe('a post whose earlier try may have been posted', () => {
+  const unclear = () => new Response(null, {status: 503});
+
+  // A refusal only says that try wasn't posted; the unclear one before it may still have been.
+  for (const [status, code] of [
+    [429, 'rate_limited'],
+    [404, 'not_found'],
+    [403, 'forbidden'],
+    [409, 'group_archived']
+  ] as const) {
+    it(`keeps its key when a try after it is refused with ${status}`, async () => {
+      const {api, user} = renderHome(scripted([unclear, () => problem(status, code)]));
+      const feed = await homeFeed();
+      await user.click(await composer());
+      await user.keyboard(`Launch day!${sendShortcut}`);
+      await user.click(await within(feed).findByRole('button', {name: 'Retry'}));
+      await waitFor(() => expect(api.calls(CREATE)).toHaveLength(2));
+
+      await user.click(await within(feed).findByRole('button', {name: 'Retry'}));
+
+      await waitFor(() => expect(api.calls(CREATE)).toHaveLength(3));
+      expect(new Set(keysSent(api)).size).toBe(1);
+    });
+  }
+
+  it('still asks before sending changed text, after a refusal since', async () => {
+    const {api, user} = renderHome(scripted([unclear, () => problem(429, 'rate_limited')]));
+    const feed = await homeFeed();
+    await user.click(await composer());
+    await user.keyboard(`Launch day!${sendShortcut}`);
+    await user.click(await within(feed).findByRole('button', {name: 'Retry'}));
+    await waitFor(() => expect(api.calls(CREATE)).toHaveLength(2));
+
+    await user.click(await within(feed).findByRole('button', {name: 'Edit'}));
+    const editor = await within(feed).findByRole('textbox', {name: 'Edit post'}, EDITOR_LOADS);
+    await waitFor(() => expect(document.activeElement).toBe(editor));
+    await user.keyboard(' Doors open at 9.');
+    await user.click(within(feed).getByRole('button', {name: 'Post'}));
+
+    expect(await screen.findByRole('alertdialog', {name: /Send this version\?$/})).toBeDefined();
+    expect(api.calls(CREATE)).toHaveLength(2);
+  });
+
+  it('keeps its key through a session that ended, for the same person', async () => {
+    sessionStorage.clear();
+    const {api, user} = renderHome(scripted([unclear, () => problem(401, 'unauthorized')]));
+    const feed = await homeFeed();
+    await user.click(await composer());
+    await user.keyboard(`Launch day!${sendShortcut}`);
+    api.setUser(null);
+    await user.click(await within(feed).findByRole('button', {name: 'Retry'}));
+    expect(await screen.findByRole('heading', {level: 1, name: 'Sign in'})).toBeDefined();
+
+    api.on('POST /api/v1/auth/login', () => {
+      api.setUser(owner);
+      return json({user: owner});
+    });
+    await user.type(await screen.findByRole('textbox', {name: 'Email'}), owner.email);
+    await user.type(screen.getByLabelText('Password'), 'correct horse battery staple');
+    await user.click(screen.getByRole('button', {name: 'Sign in'}));
+    await user.click(await within(await homeFeed()).findByRole('button', {name: 'Retry'}));
+
+    await waitFor(() => expect(api.calls(CREATE)).toHaveLength(3));
+    expect(new Set(keysSent(api)).size).toBe(1);
+  });
+});
+
 describe('a post the server refused', () => {
   it('stays in the feed as “Not posted”, with the reason, and a toast says so', async () => {
     const {user} = renderHome(() => new Response(null, {status: 503}));

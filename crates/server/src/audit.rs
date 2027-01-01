@@ -36,6 +36,10 @@ pub enum Action {
     PostRemoved,
     PostPinned,
     PostUnpinned,
+    /// Someone other than its author deleted a comment.
+    CommentRemoved,
+    /// Someone other than the post's author closed its poll.
+    PollClosed,
 }
 
 impl Action {
@@ -59,6 +63,8 @@ impl Action {
             Self::PostRemoved => "post.removed",
             Self::PostPinned => "post.pinned",
             Self::PostUnpinned => "post.unpinned",
+            Self::CommentRemoved => "comment.removed",
+            Self::PollClosed => "poll.closed",
         }
     }
 }
@@ -68,7 +74,8 @@ impl Action {
 pub struct Entry {
     pub actor: Option<Uuid>,
     pub action: Action,
-    /// The kind of thing acted on: `instance`, `invite`, `session`, `user`, `group` or `post`.
+    /// The kind of thing acted on: `instance`, `invite`, `session`, `user`, `group`, `post` or
+    /// `comment`.
     pub target_type: &'static str,
     pub target_id: Option<Uuid>,
     /// Facts about the change. Never secrets, and for profile edits only field names.
