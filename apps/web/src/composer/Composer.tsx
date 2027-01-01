@@ -39,6 +39,7 @@ import {userSummaryOf} from '../lib/people';
 import {postsApi, storePost} from '../lib/posts';
 import {setupStatusQuery, useCurrentUser} from '../lib/session';
 import {toast} from '../lib/toast';
+import {hasVisibleCharacter} from '../lib/text';
 import {sendNewPost} from '../lib/unsent';
 import {AttachButton} from './attachments/AttachButton';
 import {LeaveGuard} from './attachments/LeaveGuard';
@@ -67,7 +68,7 @@ import {TypeaheadPlugin} from './TypeaheadPlugin';
 
 /**
  * Why a body can't be sent as it is, or null. Mirrors the server's limits, and its words where it
- * has them. A post with attachments may have no text (`allowsEmpty`).
+ * has them. A post with attachments may have no text (`allowsEmpty`), but text it has must show.
  */
 export function bodyProblem(
   body: string,
@@ -75,6 +76,7 @@ export function bodyProblem(
   {allowsEmpty = false}: {allowsEmpty?: boolean} = {}
 ): string | null {
   if (body === '') return allowsEmpty ? null : 'Write something first.';
+  if (!hasVisibleCharacter(body)) return 'Write something first.';
   const length = [...body].length;
   if (length > POST_LIMITS.maxLength) {
     return (
