@@ -9,7 +9,7 @@ import {newIdempotencyKey} from '../lib/posts';
 import {sendAsMutation} from '../lib/sendAsMutation';
 import {toast} from '../lib/toast';
 import {writeOverFetches} from '../posts/engagement/cacheWrites';
-import {addMessage, isConversationShown, messageArrived} from './chatCache';
+import {addMessage, isConversationShown, loadExcerpt, messageArrived} from './chatCache';
 
 /** A message the reader wrote that the server hasn't taken yet: on its way, or failed. */
 export interface OutboxEntry {
@@ -141,6 +141,7 @@ async function deliver(queryClient: QueryClient, conversationId: string, id: str
     toast('negative', `Your message wasn’t sent. ${sendRefusal(error)}`);
     return;
   }
+  const excerpt = await loadExcerpt(message);
   const messages = [{queryKey: chatKeys.messages(conversationId), exact: true}];
   await writeOverFetches(queryClient, messages, () => {
     let badgeMayChange = false;
@@ -149,7 +150,8 @@ async function deliver(queryClient: QueryClient, conversationId: string, id: str
       writeEntries(queryClient, conversationId, list => list.filter(item => item.id !== id));
       badgeMayChange = messageArrived(queryClient, message, {
         isOwn: true,
-        isShown: isConversationShown(queryClient, conversationId)
+        isShown: isConversationShown(queryClient, conversationId),
+        excerpt
       });
     });
     if (badgeMayChange) {

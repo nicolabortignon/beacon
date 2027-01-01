@@ -10,13 +10,8 @@ import {
   owner
 } from '../test/chatFixtures';
 import {summaryOf} from '../test/fixtures';
-import {
-  conversationItem,
-  conversationSubtitle,
-  excerptLine,
-  excerptOf,
-  parsedBody
-} from './conversationItem';
+import {excerptOf, parsedBody} from './body';
+import {conversationItem, conversationSubtitle, excerptLine} from './conversationItem';
 
 const lastBy = (author: typeof owner, excerpt: string | null = 'See you at ten') => ({
   id: messageId(9),

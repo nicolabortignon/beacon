@@ -1,7 +1,7 @@
 import type {Block, ConversationMessage, UserSummary} from '@beacon/core';
 import {type MessagesData, messagesInOrder} from '../lib/chat';
 import type {ChatMessage} from '../ui/chat';
-import {parsedBody} from './conversationItem';
+import {parsedBody} from './body';
 import type {OutboxEntry} from './outbox';
 
 /** What ChatThread shows: its messages, and their bodies parsed, for `renderBody`. */

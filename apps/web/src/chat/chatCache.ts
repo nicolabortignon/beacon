@@ -12,7 +12,6 @@ import {
   type MessagesData
 } from '../lib/chat';
 import {notificationKeys} from '../lib/notifications';
-import {excerptOf} from './conversationItem';
 
 // Writes to the chat caches that sending, marking read and realtime events share. Callers that can
 // race with fetches on their way wrap them in writeOverFetches.
@@ -98,6 +97,17 @@ export interface ArrivalOptions {
   isOwn: boolean;
   /** Its conversation is on screen, so the reader sees it (and it will be marked read). */
   isShown: boolean;
+  /** The list's excerpt of it (see `loadExcerpt`). */
+  excerpt: string | null;
+}
+
+/**
+ * A message's excerpt for the list, as the server makes it. The Markdown parser it needs is loaded
+ * here, when a message first arrives, rather than with the app frame.
+ */
+export async function loadExcerpt(message: ConversationMessage): Promise<string | null> {
+  const {excerptOf} = await import('./body');
+  return excerptOf(message);
 }
 
 /**
@@ -110,13 +120,13 @@ export interface ArrivalOptions {
 export function messageArrived(
   queryClient: QueryClient,
   message: ConversationMessage,
-  {isOwn, isShown}: ArrivalOptions
+  {isOwn, isShown, excerpt}: ArrivalOptions
 ): boolean {
   const {conversationId} = message;
   const lastMessage = {
     id: message.id,
     author: message.author,
-    excerpt: excerptOf(message),
+    excerpt,
     createdAt: message.createdAt
   };
   const counts = !isOwn && !isShown;

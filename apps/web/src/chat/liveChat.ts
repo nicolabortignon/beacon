@@ -4,7 +4,13 @@ import {chatKeys} from '../lib/chat';
 import {notificationKeys} from '../lib/notifications';
 import {LIVE_REFETCH_SPREAD_MS} from '../live/routing';
 import {writeOverFetches} from '../posts/engagement/cacheWrites';
-import {addMessage, forgetConversation, isConversationShown, messageArrived} from './chatCache';
+import {
+  addMessage,
+  forgetConversation,
+  isConversationShown,
+  loadExcerpt,
+  messageArrived
+} from './chatCache';
 
 export interface ChatRoutingOptions {
   /** The signed-in person: their own messages (from any device) mean read, not unread. */
@@ -30,6 +36,7 @@ export function routeChatEvents(
   {readerId, random = Math.random}: ChatRoutingOptions
 ): () => void {
   const timers = new Map<string, ReturnType<typeof setTimeout>>();
+  let isStopped = false;
 
   /** Invalidates `queryKey` once after a random wait up to `spreadMs`, however often it's asked. */
   function invalidateSoon(queryKey: QueryKey, spreadMs: number) {
@@ -51,13 +58,15 @@ export function routeChatEvents(
     invalidateSoon(notificationKeys.unreadCounts(), LIVE_REFETCH_SPREAD_MS.personal);
 
   const stops = [
-    client.on('message.created', ({conversationId, message}) => {
+    client.on('message.created', async ({conversationId, message}) => {
       const isOwn = message.author.id === readerId;
+      const excerpt = await loadExcerpt(message);
+      if (isStopped) return;
       const filters = [
         {queryKey: chatKeys.messages(conversationId), exact: true},
         {queryKey: chatKeys.list(), exact: true}
       ];
-      void writeOverFetches(
+      await writeOverFetches(
         queryClient,
         filters,
         () => {
@@ -66,7 +75,8 @@ export function routeChatEvents(
             addMessage(queryClient, message);
             badgeMayChange = messageArrived(queryClient, message, {
               isOwn,
-              isShown: isConversationShown(queryClient, conversationId)
+              isShown: isConversationShown(queryClient, conversationId),
+              excerpt
             });
           });
           if (badgeMayChange) checkBadge();
@@ -103,6 +113,7 @@ export function routeChatEvents(
   ];
 
   return () => {
+    isStopped = true;
     for (const stop of stops) stop();
     for (const timer of timers.values()) clearTimeout(timer);
     timers.clear();
