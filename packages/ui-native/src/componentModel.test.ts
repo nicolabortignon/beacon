@@ -1,6 +1,7 @@
 import { colors, initialsColors, initialsHueFor } from '@beacon/tokens';
 import { describe, expect, it } from 'vitest';
 import { avatarColors, avatarFontSize, avatarGlyphSize, combinedLabel, initials, personInitials, statusColors, statusGlyph, type StatusVariant } from './componentModel';
+import componentModelSource from './componentModel.ts?raw';
 
 describe('personInitials', () => {
   it('takes the first letters of the first and last words', () => {
@@ -15,22 +16,40 @@ describe('personInitials', () => {
     expect(personInitials('e\u0301lodie')).toBe('É');
     expect(personInitials('Łukasz Żuk')).toBe('ŁŻ');
     expect(personInitials('Nguyễn Văn An')).toBe('NA');
+    expect(personInitials('Nguyễn')).toBe('N');
+    expect(personInitials('Nguye\u0302\u0303n')).toBe('N');
+    expect(personInitials('ɓello ɗanjuma')).toBe('ƁƊ');
+    expect(personInitials('Ɛfua Sutherland')).toBe('ƐS');
+    expect(personInitials('Ｍａｙａ')).toBe('Ｍ');
   });
 
   it('gives no initials for a name without Latin letters, so the avatar shows a generic person', () => {
     expect(personInitials('李小龍')).toBeNull();
     expect(personInitials('Ἀλέξανδρος')).toBeNull();
+    expect(personInitials('Νίκος Παπαδόπουλος')).toBeNull();
     expect(personInitials('Александр Пушкин')).toBeNull();
     expect(personInitials('محمد علي')).toBeNull();
     expect(personInitials('🦊')).toBeNull();
     expect(personInitials('🦊 🐻')).toBeNull();
     expect(personInitials('   ')).toBeNull();
+    expect(personInitials('1️⃣ 🇮🇹')).toBeNull();
+    expect(personInitials('× ÷ ©')).toBeNull();
   });
 
   it('skips words that start with another script, or have no letters', () => {
     expect(personInitials('😀 Smile')).toBe('S');
     expect(personInitials('Maya 李')).toBe('M');
     expect(personInitials('(Maya) Lindqvist')).toBe('ML');
+    expect(personInitials('“Maya” «Lindqvist»')).toBe('ML');
+    expect(personInitials('¿ana? 🇮🇹maya')).toBe('AM');
+    expect(personInitials('Иван Smith')).toBe('S');
+    expect(personInitials('Smith Ἀλέξανδρος')).toBe('S');
+  });
+
+  // Node's regular expressions know Unicode property escapes, so the cases above would pass with
+  // them; Hermes, the app's engine, may not. The check spells Latin out as code-point ranges instead.
+  it('uses no Unicode property escapes', () => {
+    expect(componentModelSource).not.toMatch(/\\[pP]\{/);
   });
 });
 

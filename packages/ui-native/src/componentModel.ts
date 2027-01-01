@@ -61,22 +61,75 @@ export function initials(name: string): string {
   return `${Array.from(first)[0] ?? ''}${last !== undefined ? (Array.from(last)[0] ?? '') : ''}`.toLocaleUpperCase();
 }
 
-const FIRST_LETTER = /\p{L}/u;
-const LATIN = /\p{Script=Latin}/u;
+type CodePointRanges = readonly (readonly [number, number])[];
+
+// Letters in Latin script, as code-point ranges rather than a Unicode property escape for the Latin
+// script: the kit doesn't rely on property escapes, whose support depends on the JavaScript engine
+// (Hermes, in the app). A test keeps them out of this file.
+const LATIN_LETTERS: CodePointRanges = [
+  [0x0041, 0x005a], // Basic Latin
+  [0x0061, 0x007a],
+  [0x00c0, 0x00d6], // Latin-1 Supplement, without × and ÷
+  [0x00d8, 0x00f6],
+  [0x00f8, 0x00ff],
+  [0x0100, 0x024f], // Latin Extended-A and -B
+  [0x0250, 0x02af], // IPA Extensions: ɓ, ɗ, ɛ and ɔ, in Hausa, Ewe and Akan names
+  [0x1e00, 0x1eff], // Latin Extended Additional: Vietnamese
+  [0x2c60, 0x2c7f], // Latin Extended-C
+  [0xa720, 0xa7ff], // Latin Extended-D
+  [0xab30, 0xab6f], // Latin Extended-E
+  [0xff21, 0xff3a], // Fullwidth Latin
+  [0xff41, 0xff5a],
+];
+
+// What isn't a letter, so the search for a word's first letter goes past it: ASCII and Latin-1
+// punctuation, digits and symbols, combining marks, general punctuation, symbols and arrows, CJK
+// brackets, variation selectors, emoji and flag tags. Anything else is taken for a letter of another
+// script, and skips the word.
+const NON_LETTERS: CodePointRanges = [
+  [0x0000, 0x0040],
+  [0x005b, 0x0060],
+  [0x007b, 0x00bf],
+  [0x00d7, 0x00d7],
+  [0x00f7, 0x00f7],
+  [0x0300, 0x036f],
+  [0x2000, 0x2bff],
+  [0x3000, 0x3004],
+  [0x3008, 0x3020],
+  [0xfe00, 0xfe0f],
+  [0xfeff, 0xfeff],
+  [0x1f000, 0x1fbff],
+  [0xe0000, 0xe007f],
+];
+
+function inRanges(codePoint: number, ranges: CodePointRanges): boolean {
+  return ranges.some(([from, to]) => codePoint >= from && codePoint <= to);
+}
+
+/** A word's first letter if it's Latin; undefined if it's from another script, or there's none. */
+function latinInitial(word: string): string | undefined {
+  // for…of walks code points, so letters outside the BMP (and emoji) stay whole.
+  for (const char of word) {
+    const codePoint = char.codePointAt(0) ?? 0;
+    if (inRanges(codePoint, LATIN_LETTERS)) return char;
+    if (!inRanges(codePoint, NON_LETTERS)) return undefined;
+  }
+  return undefined;
+}
 
 /**
- * A person's initials, exactly as the web's `initialsOf` picks them: up to two, from the first
- * letters of the first and last words ("Ada Lovelace" → "AL"). Spectrum shows initials only for
- * names in Latin script, accented letters included: a word whose first letter is from another script
- * (Chinese, Greek, Cyrillic…), or that has no letters (emoji), is skipped. Null when no word is
- * left, and the avatar shows a generic person instead.
+ * A person's initials, by the web's `initialsOf` rule: up to two, from the first letters of the
+ * first and last words ("Ada Lovelace" → "AL"). Spectrum shows initials only for names in Latin
+ * script, accented letters included: a word whose first letter is from another script (Chinese,
+ * Greek, Cyrillic…), or that has no letters (emoji), is skipped. Null when no word is left, and the
+ * avatar shows a generic person instead.
  */
 export function personInitials(name: string): string | null {
   const letters = name
     .normalize('NFC')
     .split(/\s+/)
-    .map((word) => FIRST_LETTER.exec(word)?.[0])
-    .filter((letter): letter is string => letter !== undefined && LATIN.test(letter));
+    .map(latinInitial)
+    .filter((letter): letter is string => letter !== undefined);
   const first = letters[0];
   if (first === undefined) return null;
   const last = letters.length > 1 ? letters[letters.length - 1] : '';
