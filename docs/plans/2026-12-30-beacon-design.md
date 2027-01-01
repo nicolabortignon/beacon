@@ -301,7 +301,7 @@ Details are finalised with `docs/research/deployment-release.md`.
 
 | # | Codename | Feature | Slice | Building blocks (Aston) | F | Released as |
 |---|---|---|---|---|---|---|
-| 1 | **Acamar** | Sample data for staging: owners add a made-up company of 50, 300 or 3,000 people, and remove it again | server, web | — | — | |
+| 1 | **Acamar** | Sample data for staging: owners add a made-up company of 50, 300 or 3,000 people, and remove it again | server, web | — | — | 0.0.6 |
 | 2 | **Achernar** | Mobile web tab bar and the Me page | web | `TabBar` | F31 | |
 | 3 | **Acrux** | One shared screen-reader announcer for comments, reactions, polls and uploads (no visible change) | web | shared announcer | F35 | |
 | 4 | **Adhara** | Link previews fetched by a byte-budgeted client (about 8 MiB a preview), replacing reqwest | server, dark | — | F13 | |
