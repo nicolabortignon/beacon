@@ -22,6 +22,8 @@
 #   BEACON_LINK_PREVIEW_DENY
 #                        optional: addresses or CIDR ranges link previews never fetch from
 #                        (all three read by Beacon 0.0.4 and later; see docs/ops/nas.md)
+#   BEACON_SAMPLE_DATA   optional: `off` stops owners adding sample data here (on by default on
+#                        this staging stack only; read by Beacon 0.0.6 and later)
 #   BEACON_SWITCH_DB_VOLUME
 #                        optional, for beaconctl: lets a deploy switch PostgreSQL to the volume
 #                        named here, where it starts empty (docs/ops/nas.md)
@@ -81,6 +83,9 @@ services:
       BEACON_UPLOAD_MAX_MB: ${BEACON_UPLOAD_MAX_MB:-}
       BEACON_LINK_PREVIEWS: ${BEACON_LINK_PREVIEWS:-}
       BEACON_LINK_PREVIEW_DENY: ${BEACON_LINK_PREVIEW_DENY:-}
+      # Staging only: owners may add a made-up organisation from Admin > Sample data, and remove
+      # it again (Beacon 0.0.6 and later). Off everywhere else, as it is by default.
+      BEACON_SAMPLE_DATA: ${BEACON_SAMPLE_DATA:-on}
     ports:
       - "${BEACON_HOST_PORT:?missing in .env}:8080"
     volumes:

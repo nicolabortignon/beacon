@@ -35,6 +35,7 @@ struct Inner {
     link_previews: LinkPreviews,
     jobs: JobSignal,
     readiness: Readiness,
+    sample_data: bool,
 }
 
 impl AppState {
@@ -61,6 +62,7 @@ impl AppState {
                 link_previews: LinkPreviews::off(),
                 jobs: JobSignal::default(),
                 readiness: Readiness::default(),
+                sample_data: false,
             }),
         }
     }
@@ -163,6 +165,20 @@ impl AppState {
     /// Attempt counters for sign-in, setup and invite acceptance.
     pub fn rate_limiter(&self) -> &RateLimiter {
         &self.inner.rate_limiter
+    }
+
+    /// Turns the sample-data endpoints on (`BEACON_SAMPLE_DATA=on`). Call before sharing the
+    /// state.
+    pub fn with_sample_data(mut self, on: bool) -> Self {
+        Arc::get_mut(&mut self.inner)
+            .expect("sample data is set before the state is shared")
+            .sample_data = on;
+        self
+    }
+
+    /// Whether owners may add and remove sample data.
+    pub fn sample_data(&self) -> bool {
+        self.inner.sample_data
     }
 
     /// Makes a connected, migrated pool available to handlers. A pool can be set only once;

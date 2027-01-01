@@ -285,7 +285,7 @@ async fn check_body_in_background(
 }
 
 /// Replaces the mentions of `comment` with `mentions`. Mentions of IDs that aren't people are
-/// dropped.
+/// dropped, and so are mentions of people deleted meanwhile, as for posts.
 async fn save_mentions(
     conn: &mut PgConnection,
     comment: Uuid,
@@ -297,7 +297,7 @@ async fn save_mentions(
         .await?;
     sqlx::query(
         "insert into comment_mentions (comment_id, user_id) \
-         select $1, id from users where id = any($2)",
+         select $1, id from users where id = any($2) order by id for key share",
     )
     .bind(comment)
     .bind(mentions)

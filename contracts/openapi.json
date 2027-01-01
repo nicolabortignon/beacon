@@ -60,6 +60,222 @@
         }
       }
     },
+    "/api/v1/admin/sample-data": {
+      "get": {
+        "tags": [
+          "admin"
+        ],
+        "summary": "Sample data",
+        "description": "Where sample data stands: none, being added (with progress), ready (with what was added),\nbeing removed, or failed (with what happened), and whether it can be added or removed now.\nFor owners. Answers 404 unless the server runs with `BEACON_SAMPLE_DATA=on`.",
+        "operationId": "getSampleData",
+        "responses": {
+          "200": {
+            "description": "Where sample data stands.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SampleDataStatus"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "`unauthorized`.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiProblem"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "`forbidden`: not an owner.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiProblem"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "`not_found`: sample data is turned off on this server.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiProblem"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "session": []
+          },
+          {
+            "bearer": []
+          }
+        ]
+      },
+      "post": {
+        "tags": [
+          "admin"
+        ],
+        "summary": "Add sample data",
+        "description": "Starts adding a made-up organisation of `people` sample people (50, 300 or 3,000), with a\nreporting tree, groups, and posts from the last 30 days with comments, reactions, polls and\nviews, and answers straight away; follow it with `GET`. Sample people can't sign in. For\nowners; one run at a time. Answers 404 unless the server runs with `BEACON_SAMPLE_DATA=on`.",
+        "operationId": "addSampleData",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/AddSampleDataRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "202": {
+            "description": "Adding has started.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SampleDataStatus"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "`unauthorized`.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiProblem"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "`forbidden`: not an owner.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiProblem"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "`not_found`: sample data is turned off on this server.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiProblem"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "`sample_data_busy`: sample data is being added or removed; `sample_data_exists`: it's already there.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiProblem"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "`validation_failed`: `people` isn't 50, 300 or 3,000.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiProblem"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "session": []
+          },
+          {
+            "bearer": []
+          }
+        ]
+      },
+      "delete": {
+        "tags": [
+          "admin"
+        ],
+        "summary": "Remove sample data",
+        "description": "Starts removing everything sample and answers straight away; follow it with `GET`. It\ndeletes every sample person and sample group, everything sample people wrote or did anywhere,\nand everything attached to sample posts or inside sample groups, including what real people\ndid there (posts, comments, replies, reactions, votes and views, and memberships of and\nrequests to join sample groups). Real posts and comments that mention a sample person stay\nas written. While real people report to sample people, nothing\nis removed and the run fails saying so. With nothing to remove it only clears a failed\nstatus. For owners; one run at a time. Answers 404 unless the server runs with\n`BEACON_SAMPLE_DATA=on`.",
+        "operationId": "removeSampleData",
+        "responses": {
+          "202": {
+            "description": "Removing has started.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SampleDataStatus"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "`unauthorized`.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiProblem"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "`forbidden`: not an owner.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiProblem"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "`not_found`: sample data is turned off on this server.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiProblem"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "`sample_data_busy`: sample data is being added or removed.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiProblem"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "session": []
+          },
+          {
+            "bearer": []
+          }
+        ]
+      }
+    },
     "/api/v1/auth/login": {
       "post": {
         "tags": [
@@ -5300,6 +5516,19 @@
           }
         }
       },
+      "AddSampleDataRequest": {
+        "type": "object",
+        "description": "Add sample data.",
+        "required": [
+          "people"
+        ],
+        "properties": {
+          "people": {
+            "$ref": "#/components/schemas/SampleDataSize"
+          }
+        },
+        "additionalProperties": false
+      },
       "ApiErrorCode": {
         "type": "string",
         "description": "The kinds of problems clients handle, as the `code` member of a problem.",
@@ -5325,7 +5554,9 @@
           "poll_closed",
           "upload_too_large",
           "storage_full",
-          "busy"
+          "busy",
+          "sample_data_busy",
+          "sample_data_exists"
         ]
       },
       "ApiProblem": {
@@ -7081,6 +7312,184 @@
           }
         }
       },
+      "SampleDataCounts": {
+        "type": "object",
+        "description": "How much sample data there is, by kind.",
+        "required": [
+          "people",
+          "groups",
+          "posts",
+          "polls",
+          "comments",
+          "reactions",
+          "votes",
+          "views"
+        ],
+        "properties": {
+          "comments": {
+            "type": "integer",
+            "format": "int64",
+            "description": "Comments and replies."
+          },
+          "groups": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "people": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "polls": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "posts": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "reactions": {
+            "type": "integer",
+            "format": "int64",
+            "description": "Reactions to posts and comments."
+          },
+          "views": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "votes": {
+            "type": "integer",
+            "format": "int64"
+          }
+        }
+      },
+      "SampleDataSize": {
+        "type": "integer",
+        "format": "int32",
+        "description": "How many sample people: 50, 300 or 3,000.",
+        "enum": [
+          50,
+          300,
+          3000
+        ]
+      },
+      "SampleDataState": {
+        "type": "string",
+        "description": "Where sample data stands.",
+        "enum": [
+          "none",
+          "adding",
+          "ready",
+          "removing",
+          "failed"
+        ]
+      },
+      "SampleDataStatus": {
+        "type": "object",
+        "description": "Where sample data stands, and what the owner can do about it.",
+        "required": [
+          "state",
+          "people",
+          "progress",
+          "step",
+          "counts",
+          "message",
+          "startedAt",
+          "finishedAt",
+          "canAdd",
+          "canRemove"
+        ],
+        "properties": {
+          "canAdd": {
+            "type": "boolean",
+            "description": "Adding is possible: nothing is running and there's no sample data."
+          },
+          "canRemove": {
+            "type": "boolean",
+            "description": "Removing is possible: nothing is running, and there's sample data or a failed run."
+          },
+          "counts": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/SampleDataCounts",
+                "description": "Once ready: what was added."
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "finishedAt": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "date-time",
+            "description": "When the last run finished (ready or failed)."
+          },
+          "message": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "When the last run failed: what happened, for people."
+          },
+          "people": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/SampleDataSize",
+                "description": "The size asked for: while adding, once ready, and when adding failed."
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "progress": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int32",
+            "description": "How far along, from 0 to 100, while adding or removing.",
+            "maximum": 100,
+            "minimum": 0
+          },
+          "startedAt": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "date-time",
+            "description": "When the current or last run started."
+          },
+          "state": {
+            "$ref": "#/components/schemas/SampleDataState"
+          },
+          "step": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/SampleDataStep",
+                "description": "What adding is doing."
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        }
+      },
+      "SampleDataStep": {
+        "type": "string",
+        "description": "What adding sample data is doing.",
+        "enum": [
+          "people",
+          "groups",
+          "posts",
+          "engagement",
+          "views",
+          "finishing"
+        ]
+      },
       "SeenByEntry": {
         "type": "object",
         "description": "Someone who has seen a post.",
@@ -7690,6 +8099,10 @@
     {
       "name": "media",
       "description": "Uploads, the images and files attached to posts, and link previews."
+    },
+    {
+      "name": "admin",
+      "description": "Running the organisation: sample data, for owners."
     }
   ]
 }

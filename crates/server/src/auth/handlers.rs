@@ -93,12 +93,13 @@ pub(crate) async fn login(
     // Recorded now, so parallel guesses can't slip past together; forgiven if the sign-in
     // succeeds, so only failures count.
     let attempt = state.rate_limiter().check_login(email, meta.ip)?;
+    // Sample people have no password, and `not u.is_sample` makes sure they never sign in.
     let found = if email.len() <= MAX_EMAIL_LEN {
         sqlx::query_as::<_, LoginLookup>(concat!(
             "select ",
             user_columns!(),
             ", p.password_hash from users u join password_credentials p on p.user_id = u.id \
-             where u.email = $1::citext and u.status = 'active'"
+             where u.email = $1::citext and u.status = 'active' and not u.is_sample"
         ))
         .bind(email)
         .fetch_optional(&db)
