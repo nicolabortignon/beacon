@@ -19,8 +19,9 @@ import {focusFirstInvalid} from '../app/focusFirstInvalid';
 import {accountsApi} from '../lib/accounts';
 import {errorMessage} from '../lib/errors';
 import {isUnauthorized, problemOf} from '../lib/http';
-import {clearAccountData} from '../lib/session';
+import {clearAccountData, SIGNS_OUT} from '../lib/session';
 import {toast} from '../lib/toast';
+import {dropKeptUnsentPosts} from '../lib/unsent';
 import {newPasswordError, PASSWORD_RULES, required, WEAK_PASSWORD_MESSAGE} from '../lib/validation';
 
 type Unusable = 'invalid' | 'expired';
@@ -120,14 +121,17 @@ function SignOutFirst({
   const [failure, setFailure] = useState<{id: number; message: string} | null>(null);
   const signOut = useMutation({
     mutationFn: accountsApi.logout,
+    meta: SIGNS_OUT,
     onSuccess: () => {
       clearAccountData(queryClient);
+      dropKeptUnsentPosts();
       onSignedOut();
     },
     onError: error => {
       if (isUnauthorized(error)) {
         // That session had already ended.
         clearAccountData(queryClient);
+        dropKeptUnsentPosts();
         onSignedOut();
         return;
       }

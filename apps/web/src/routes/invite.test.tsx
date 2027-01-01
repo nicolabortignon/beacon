@@ -46,7 +46,7 @@ describe('invite page', () => {
 
     await accept(user);
 
-    expect(await screen.findByRole('heading', {name: 'Your feed is on its way'})).toBeDefined();
+    expect(await screen.findByRole('heading', {level: 1, name: 'Home'})).toBeDefined();
     expect(router.state.location.pathname).toBe('/');
     const [acceptance] = api.calls('POST /api/v1/invites/:token/accept');
     expect(acceptance?.path).toBe(`/api/v1/invites/${TOKEN}/accept`);
@@ -71,7 +71,7 @@ describe('invite page', () => {
 
     await accept(user);
 
-    await screen.findByRole('heading', {name: 'Your feed is on its way'});
+    await screen.findByRole('heading', {level: 1, name: 'Home'});
     expect(queryClient.getQueryData(['me', 'sessions'])).toBeUndefined();
   });
 

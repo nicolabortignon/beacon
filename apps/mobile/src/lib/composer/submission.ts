@@ -1,0 +1,132 @@
+// Sending from the composer: whether there's anything to send, and sending a new post exactly once.
+// Its Idempotency-Key makes a retry after a lost answer return the post that was created instead of
+// posting it twice, so a key is reused only to retry the very same post to the same group, after a
+// failure that leaves it unclear whether the post was created. Pure, so it can be unit-tested in Node.
+
+import { IDEMPOTENCY_KEY_HEADER, type Post } from '@beacon/core';
+import type { ApiError, ApiResult } from '../api';
+import { formFailure } from '../forms';
+import type { ErrorMessage } from '../messages';
+import { checkBody, type BodyCheck } from './limits';
+import { prepareBody } from './segments';
+
+export interface ComposerStatus {
+  readonly check: BodyCheck;
+  /** Something worth keeping if the person leaves: text in a new post, any change to an edit. */
+  readonly dirty: boolean;
+  /** Posting is allowed here, the body is one the server takes, and an edit changes the post. */
+  readonly canSend: boolean;
+}
+
+/** A body the server refused (`validation_failed` on `body`), and why, in its words. */
+export interface BodyRejection {
+  readonly body: string;
+  readonly message: string;
+}
+
+/**
+ * What the composer's text allows, from its serialised source. While the body is the one the server
+ * refused, its message is the problem, shown and blocking like the composer's own checks.
+ */
+export function composerStatus(
+  source: string,
+  options: { readonly editing: boolean; readonly initialBody: string; readonly allowed: boolean; readonly rejected?: BodyRejection | null },
+): ComposerStatus {
+  const checked = checkBody(source);
+  const rejection = options.rejected?.body === checked.body ? options.rejected.message : null;
+  const check = rejection !== null && checked.problem === null ? { ...checked, problem: rejection } : checked;
+  const dirty = options.editing ? source !== options.initialBody : source.trim() !== '';
+  const changesPost = !options.editing || check.body !== prepareBody(options.initialBody);
+  return { check, dirty, canSend: options.allowed && !check.empty && check.problem === null && changesPost };
+}
+
+/**
+ * How a failed send is shown: the server's message about the body, like the composer's own checks,
+ * for as long as the body stays as sent; anything else as an alert.
+ */
+export function sendFailure(error: ApiError, body: string): { readonly rejected: BodyRejection | null; readonly alert: ErrorMessage | null } {
+  const failure = formFailure(error, ['body'] as const);
+  const message = failure.fieldErrors.body;
+  return { rejected: message === undefined ? null : { body, message }, alert: failure.alert };
+}
+
+export interface Draft {
+  readonly groupId: string;
+  /** For telling the person where an earlier try may have gone. */
+  readonly groupName: string;
+  readonly body: string;
+}
+
+/** A send that may have created the post although no success came back. */
+export interface Attempt extends Draft {
+  readonly key: string;
+}
+
+export interface SendOutcome {
+  readonly result: ApiResult<Post>;
+  /** Kept for retrying the same post when it's unclear whether it was created; null otherwise. */
+  readonly unclear: Attempt | null;
+}
+
+/** True when the post may have been created anyway: no answer, a server error, or an answer that couldn't be read. */
+export function mayHaveBeenCreated(error: ApiError): boolean {
+  switch (error.kind) {
+    case 'network':
+    case 'timeout':
+    case 'invalid-response':
+    case 'aborted':
+      return true;
+    case 'http':
+      return error.status >= 500;
+  }
+}
+
+/** True when the server turned the key down because it was used for a different request. */
+export function isKeyRejected(error: ApiError): boolean {
+  const header = IDEMPOTENCY_KEY_HEADER.toLowerCase();
+  return error.kind === 'http' && error.status === 422 && error.fieldErrors.some((problem) => problem.field.toLowerCase() === header);
+}
+
+/**
+ * Creates the post: with the unclear attempt's key when this is the same post to the same group,
+ * otherwise with a new key. A key the server turns down gets one more try with a new key.
+ */
+export async function sendPost(
+  create: (groupId: string, body: string, key: string) => Promise<ApiResult<Post>>,
+  draft: Draft,
+  unclear: Attempt | null,
+  newKey: () => string,
+): Promise<SendOutcome> {
+  let key = unclear !== null && unclear.groupId === draft.groupId && unclear.body === draft.body ? unclear.key : newKey();
+  let result = await create(draft.groupId, draft.body, key);
+  if (!result.ok && isKeyRejected(result.error)) {
+    key = newKey();
+    result = await create(draft.groupId, draft.body, key);
+  }
+  const maybeCreated = !result.ok && mayHaveBeenCreated(result.error);
+  return { result, unclear: maybeCreated ? { key, groupId: draft.groupId, groupName: draft.groupName, body: draft.body } : null };
+}
+
+/**
+ * The unclear send to warn about before sending: one whose draft has changed since. The change gets
+ * a new key, so if the earlier try was posted, both will be.
+ */
+export function changedSinceUnclear(unclear: Attempt | null, draft: Draft): Attempt | null {
+  if (unclear === null) return null;
+  return unclear.groupId === draft.groupId && unclear.body === draft.body ? null : unclear;
+}
+
+export function earlierTryWarning(unclear: Attempt): string {
+  return `Your earlier try may have been posted in ‘${unclear.groupName}’.`;
+}
+
+/** Line endings and surrounding space, which the server may tidy. */
+const comparable = (body: string) => body.replace(/\r\n?/g, '\n').normalize('NFC').trim();
+
+/**
+ * True when the post that came back isn't the one sent: an earlier post returned for its key. The
+ * composer then says what was posted instead of closing.
+ */
+export function postedDifferently(draft: Draft, post: Pick<Post, 'group' | 'body'>): boolean {
+  return post.group.id !== draft.groupId || comparable(post.body) !== comparable(draft.body);
+}

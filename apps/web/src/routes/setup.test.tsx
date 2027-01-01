@@ -36,7 +36,7 @@ describe('setup wizard', () => {
 
     await completeSteps(user);
 
-    expect(await screen.findByRole('heading', {name: 'Your feed is on its way'})).toBeDefined();
+    expect(await screen.findByRole('heading', {level: 1, name: 'Home'})).toBeDefined();
     expect(router.state.location.pathname).toBe('/');
     const [setup] = api.calls('POST /api/v1/setup');
     expect(setup?.body).toEqual({
@@ -63,7 +63,7 @@ describe('setup wizard', () => {
 
     await completeSteps(user);
 
-    await screen.findByRole('heading', {name: 'Your feed is on its way'});
+    await screen.findByRole('heading', {level: 1, name: 'Home'});
     expect(queryClient.getQueryData(['users', 'directory', ''])).toBeUndefined();
   });
 

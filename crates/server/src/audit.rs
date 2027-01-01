@@ -20,6 +20,22 @@ pub enum Action {
     SessionRevoked,
     /// A person changed their profile (the details list the changed fields, not their values).
     UserUpdated,
+    GroupCreated,
+    /// A group's settings changed (the details list the changed fields).
+    GroupUpdated,
+    GroupArchived,
+    GroupUnarchived,
+    /// An admin or moderator added someone (joining by oneself isn't logged).
+    GroupMemberAdded,
+    /// An admin or moderator removed someone (leaving isn't logged).
+    GroupMemberRemoved,
+    GroupRoleChanged,
+    GroupRequestApproved,
+    GroupRequestDeclined,
+    /// Someone other than its author deleted a post.
+    PostRemoved,
+    PostPinned,
+    PostUnpinned,
 }
 
 impl Action {
@@ -31,6 +47,18 @@ impl Action {
             Self::InviteAccepted => "invite.accepted",
             Self::SessionRevoked => "session.revoked",
             Self::UserUpdated => "user.updated",
+            Self::GroupCreated => "group.created",
+            Self::GroupUpdated => "group.updated",
+            Self::GroupArchived => "group.archived",
+            Self::GroupUnarchived => "group.unarchived",
+            Self::GroupMemberAdded => "group.member_added",
+            Self::GroupMemberRemoved => "group.member_removed",
+            Self::GroupRoleChanged => "group.role_changed",
+            Self::GroupRequestApproved => "group.request_approved",
+            Self::GroupRequestDeclined => "group.request_declined",
+            Self::PostRemoved => "post.removed",
+            Self::PostPinned => "post.pinned",
+            Self::PostUnpinned => "post.unpinned",
         }
     }
 }
@@ -40,7 +68,7 @@ impl Action {
 pub struct Entry {
     pub actor: Option<Uuid>,
     pub action: Action,
-    /// The kind of thing acted on: `instance`, `invite`, `session` or `user`.
+    /// The kind of thing acted on: `instance`, `invite`, `session`, `user`, `group` or `post`.
     pub target_type: &'static str,
     pub target_id: Option<Uuid>,
     /// Facts about the change. Never secrets, and for profile edits only field names.

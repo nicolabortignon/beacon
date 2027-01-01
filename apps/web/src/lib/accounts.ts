@@ -1,63 +1,54 @@
-import type {
-  AcceptInviteRequest,
-  AuthResponse,
-  CreateInviteRequest,
-  CreateInviteResponse,
-  InviteList,
-  InvitePreview,
-  LoginRequest,
-  Page,
-  ProfileUpdate,
-  RevokeOthersResponse,
-  SessionList,
-  SessionResponse,
-  SetupRequest,
-  SetupStatus,
-  User,
-  UserProfile,
-  UserSummary
-} from '@beacon/core';
-import {apiFetch} from './http';
+import type {components} from '@beacon/api';
+import {api, contractData} from './api';
+
+type Schemas = components['schemas'];
+type SetupBody = Schemas['SetupRequest'];
+type LoginBody = Schemas['LoginRequest'];
+type ProfileBody = Schemas['ProfileUpdate'];
+type CreateInviteBody = Schemas['CreateInviteRequest'];
+type AcceptInviteBody = Schemas['AcceptInviteRequest'];
 
 /** Number of people the directory asks for at a time. */
 export const DIRECTORY_PAGE_SIZE = 25;
 
-const segment = (value: string) => encodeURIComponent(value);
-
 /**
- * Beacon's accounts API (v0.0.2), typed from the shared contract in @beacon/core. Every call goes
- * through `apiFetch`, so writes carry the CSRF header.
+ * Beacon's accounts API (v0.0.2). Every call is typed from the server's OpenAPI contract
+ * (@beacon/api): its path, method, parameters, body and answer. Writes carry the CSRF header (see
+ * lib/api.ts).
  */
 export const accountsApi = {
-  setupStatus: (signal?: AbortSignal) => apiFetch<SetupStatus>('/setup', {signal}),
-  completeSetup: (body: SetupRequest) =>
-    apiFetch<AuthResponse>('/setup', {method: 'POST', body}),
+  setupStatus: (signal?: AbortSignal) => contractData(api.GET('/api/v1/setup', {signal})),
+  completeSetup: (body: SetupBody) => contractData(api.POST('/api/v1/setup', {body})),
 
-  login: (body: LoginRequest) => apiFetch<AuthResponse>('/auth/login', {method: 'POST', body}),
-  logout: () => apiFetch<void>('/auth/logout', {method: 'POST'}),
-  session: (signal?: AbortSignal) => apiFetch<SessionResponse>('/auth/session', {signal}),
+  login: (body: LoginBody) => contractData(api.POST('/api/v1/auth/login', {body})),
+  logout: () => contractData(api.POST('/api/v1/auth/logout')),
+  session: (signal?: AbortSignal) => contractData(api.GET('/api/v1/auth/session', {signal})),
 
-  sessions: (signal?: AbortSignal) => apiFetch<SessionList>('/me/sessions', {signal}),
+  sessions: (signal?: AbortSignal) => contractData(api.GET('/api/v1/me/sessions', {signal})),
   revokeSession: (id: string) =>
-    apiFetch<void>(`/me/sessions/${segment(id)}`, {method: 'DELETE'}),
-  revokeOtherSessions: () =>
-    apiFetch<RevokeOthersResponse>('/me/sessions/revoke-others', {method: 'POST'}),
+    contractData(api.DELETE('/api/v1/me/sessions/{id}', {params: {path: {id}}})),
+  revokeOtherSessions: () => contractData(api.POST('/api/v1/me/sessions/revoke-others')),
 
-  updateProfile: (body: ProfileUpdate) =>
-    apiFetch<User>('/users/me', {method: 'PATCH', body}),
+  updateProfile: (body: ProfileBody) => contractData(api.PATCH('/api/v1/users/me', {body})),
   directory: (
     {q, cursor, limit = DIRECTORY_PAGE_SIZE}: {q?: string; cursor?: string | null; limit?: number},
     signal?: AbortSignal
-  ) => apiFetch<Page<UserSummary>>('/users', {query: {q, cursor, limit}, signal}),
+  ) =>
+    contractData(
+      api.GET('/api/v1/users', {
+        params: {query: {q: q || undefined, cursor: cursor || undefined, limit}},
+        signal
+      })
+    ),
   profile: (id: string, signal?: AbortSignal) =>
-    apiFetch<UserProfile>(`/users/${segment(id)}`, {signal}),
+    contractData(api.GET('/api/v1/users/{id}', {params: {path: {id}}, signal})),
 
-  createInvite: (body: CreateInviteRequest) =>
-    apiFetch<CreateInviteResponse>('/invites', {method: 'POST', body}),
-  invites: (signal?: AbortSignal) => apiFetch<InviteList>('/invites', {signal}),
-  revokeInvite: (id: string) => apiFetch<void>(`/invites/${segment(id)}`, {method: 'DELETE'}),
+  createInvite: (body: CreateInviteBody) => contractData(api.POST('/api/v1/invites', {body})),
+  invites: (signal?: AbortSignal) => contractData(api.GET('/api/v1/invites', {signal})),
+  revokeInvite: (id: string) =>
+    contractData(api.DELETE('/api/v1/invites/{id}', {params: {path: {id}}})),
   invitePreview: (token: string, signal?: AbortSignal) =>
-    apiFetch<InvitePreview>(`/invites/${segment(token)}/preview`, {signal}),
-  acceptInvite: (token: string, body: AcceptInviteRequest) =>
-    apiFetch<AuthResponse>(`/invites/${segment(token)}/accept`, {method: 'POST', body})
+    contractData(api.GET('/api/v1/invites/{token}/preview', {params: {path: {token}}, signal})),
+  acceptInvite: (token: string, body: AcceptInviteBody) =>
+    contractData(api.POST('/api/v1/invites/{token}/accept', {params: {path: {token}}, body}))
 };
