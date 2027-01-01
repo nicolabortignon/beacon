@@ -7,6 +7,8 @@ Each release opens with a one-line summary: a sentence under its heading, before
 
 ## [Unreleased]
 
+## [0.0.29] - 2027-01-01
+
 Profiles show the whole reporting line, from the top of the organisation down to the person's manager.
 
 ### Added
