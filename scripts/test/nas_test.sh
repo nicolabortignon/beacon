@@ -582,7 +582,7 @@ if [ "$(uname -s)" = Darwin ]; then
   }
   if push; then pass; else fail "the first push deploy succeeds"; show_output; fi
   STACK="$NAS_STACK"
-  for f in compose.yaml beaconctl updater/Dockerfile updater/updater.sh updater/.dockerignore; do
+  for f in compose.yaml beaconctl updater/Dockerfile updater/updater.sh updater/.dockerignore stack-version; do
     assert_ok "it installs $f" cmp -s "$ROOT/deploy/nas/$f" "$STACK/$f"
   done
   assert_eq "-rw-------" "$(ls -l "$STACK/.env" | cut -c1-10)" ".env is private"
@@ -618,6 +618,33 @@ if [ "$(uname -s)" = Darwin ]; then
   assert_eq 1 "$(push; echo $?)" "a push deploy stops when a restore didn't finish (RESTORING)"
   assert_eq "$builds" "$(grep -c 'buildx build' "$FAKE/calls")" "...before building anything"
   rm -f "$STACK/RESTORING"
+
+  # The updater's note that main needs newer stack files: a push that installs them goes on, and
+  # clears it.
+  version="$(tr -d '[:space:]' < "$ROOT/deploy/nas/stack-version")"
+  stack_note() {  # <version needed>: the note, as the updater writes it
+    printf '%s\n' "2026-12-31T00:00:00Z Needs stack version $1: main at abc1234 needs newer stack files than the ones installed (version 1), so the updater didn't deploy it." \
+      "  Run scripts/deploy-nas.sh on the Mac: it installs the stack files (compose.yaml, beaconctl, the updater), clears this note and deploys."
+  }
+  stack_note "$version" > "$STACK/NEEDS_ATTENTION"
+  echo 1 > "$STACK/stack-version"
+  if push; then pass; else fail "a push deploy goes on when NEEDS_ATTENTION only asks for the stack files it installs"; show_output; fi
+  assert_ok "...installing them" cmp -s "$ROOT/deploy/nas/stack-version" "$STACK/stack-version"
+  assert_ok "...and clearing the note" test ! -e "$STACK/NEEDS_ATTENTION"
+  assert_ok "...which deploy.log records" logged "NEEDS_ATTENTION cleared (it said: Needs stack version $version:"
+  assert_eq "$(cat "$FAKE/tags/beacon-staging=$(env_of BEACON_IMAGE_TAG)")" "$(running)" "...and the pushed image runs"
+  stack_note "$((version + 1))" > "$STACK/NEEDS_ATTENTION"
+  builds="$(grep -c 'buildx build' "$FAKE/calls")"
+  assert_eq 1 "$(push; echo $?)" "a push deploy stops when the note asks for newer stack files than this checkout has"
+  assert_ok "...saying so" grep -q "asks for stack version $((version + 1)), but this checkout has version $version" "$OUT"
+  assert_eq "$builds" "$(grep -c 'buildx build' "$FAKE/calls")" "...before building anything"
+  stack_note "$version" > "$STACK/NEEDS_ATTENTION"
+  echo "2026-12-31T00:00:00Z Deploy of beacon-staging:x failed and the database couldn't be restored." > "$TMP/other-note"
+  printf '%s\n' "$TMP/other-note" "$STACK/NEEDS_ATTENTION" > "$FAKE/after-load"  # another note replaces it meanwhile
+  assert_eq 3 "$(push; echo $?)" "a note that changed meanwhile isn't cleared, so beaconctl refuses the deploy"
+  assert_ok "...leaving the new note" grep -q "couldn't be restored" "$STACK/NEEDS_ATTENTION"
+  assert_ok "...as the output says" grep -q "NEEDS_ATTENTION changed meanwhile" "$OUT"
+  rm -f "$STACK/NEEDS_ATTENTION"
 else
   section "scripts/deploy-nas.sh: skipped (it runs on macOS only)"
 fi

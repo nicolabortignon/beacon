@@ -66,6 +66,19 @@ commit() {  # a new commit on main; prints its SHA
   git -C "$WORK" rev-parse HEAD
 }
 head_sha() { git -C "$WORK" rev-parse HEAD; }
+needs_stack() {  # <version>: a new commit on main whose deploy/nas/stack-version holds it; prints its SHA
+  echo "$1" > "$WORK/deploy/nas/stack-version"
+  git -C "$WORK" add deploy/nas/stack-version
+  git -C "$WORK" commit --quiet -m "stack version $1"
+  git -C "$WORK" push --quiet origin main
+  git -C "$WORK" rev-parse HEAD
+}
+# built <sha>: an image of that commit is on the NAS already (say, pushed from the Mac).
+built() {
+  mkdir -p "$FAKE/tags" "$FAKE/ids"
+  echo "$1 amd64" > "$FAKE/ids/sha256=$1"
+  echo "sha256:$1" > "$FAKE/tags/beacon-staging=0.1.0-${1:0:7}"
+}
 # cycles <n> [VAR=value...]: source the updater with the given settings and run n polls.
 OUT="$TMP/out"
 cycles() {
@@ -193,6 +206,65 @@ assert_eq 0 "$(builds)" "while a restore hasn't finished it doesn't build"
 assert_eq 0 "$(deploys)" "...or deploy"
 assert_eq 1 "$(grep -c "RESTORING" "$OUT")" "...and says why, once"
 rm -f "$STACK/RESTORING"
+
+section "updater: a commit that needs newer stack files"
+# Only scripts/deploy-nas.sh installs stack files (compose.yaml, beaconctl, the updater) and
+# writes their version to stack-version; none there counts as version 1.
+new_nas
+sha="$(needs_stack 2)"
+cycles 2
+assert_eq 0 "$(builds)" "a commit that needs a newer stack than the one installed isn't built"
+assert_eq 0 "$(deploys)" "...or deployed"
+assert_ok "...and the log says why" grep -q "needs stack version 2, and the stack files installed are version 1" "$OUT"
+assert_ok "...leaving NEEDS_ATTENTION" test -f "$STACK/NEEDS_ATTENTION"
+assert_ok "...that names the stack version needed" grep -q "^[^ ]* Needs stack version 2: main at ${sha:0:7} " "$STACK/NEEDS_ATTENTION"
+assert_ok "...and tells the owner to run scripts/deploy-nas.sh" grep -q "Run scripts/deploy-nas.sh" "$STACK/NEEDS_ATTENTION"
+assert_eq "" "$(state failed)" "...without marking the commit failed"
+assert_eq "" "$(state last-main)" "...or handled"
+rm -f "$STACK/NEEDS_ATTENTION"
+cycles 1
+assert_ok "clearing the note alone doesn't help: it stops again" grep -q "Needs stack version 2" "$STACK/NEEDS_ATTENTION"
+assert_eq 0 "$(deploys)" "...deploying nothing"
+echo 2 > "$STACK/stack-version"  # what scripts/deploy-nas.sh does, and it clears the note
+rm -f "$STACK/NEEDS_ATTENTION"
+cycles 1
+assert_eq "$sha" "$(state last-main)" "once the stack files are new enough, the commit is deployed"
+assert_eq 1 "$(deploys)" "...once"
+sha="$(needs_stack 3)"
+built "$sha"
+cycles 1
+assert_ok "a commit whose image is already built isn't deployed either" grep -q "Needs stack version 3" "$STACK/NEEDS_ATTENTION"
+assert_eq 1 "$(deploys)" "...(no new deploy)"
+rm -f "$STACK/NEEDS_ATTENTION"
+echo 3 > "$STACK/stack-version"
+builds_before="$(builds)"
+cycles 1
+assert_eq "$sha" "$(state last-main)" "...until the stack files are new enough"
+assert_eq "$builds_before" "$(builds)" "...and then without building it"
+echo 4 > "$STACK/stack-version"
+sha="$(commit older)"
+cycles 1
+assert_eq "$sha" "$(state last-main)" "a commit that needs older stack files than the installed ones is deployed"
+sha="$(needs_stack two)"
+cycles 1
+assert_eq "$sha" "$(state failed)" "a commit whose stack-version isn't a number is marked failed"
+assert_ok "...saying why" grep -q "invalid deploy/nas/stack-version" "$OUT"
+assert_ok "...without NEEDS_ATTENTION" test ! -e "$STACK/NEEDS_ATTENTION"
+new_nas
+needs_stack 2 > /dev/null
+mkdir "$STACK/NEEDS_ATTENTION.tmp"  # NEEDS_ATTENTION can't be written
+cycles 2
+rmdir "$STACK/NEEDS_ATTENTION.tmp"
+assert_eq 0 "$(deploys)" "if NEEDS_ATTENTION can't be written, it still deploys nothing"
+assert_ok "...and says so" grep -q "Couldn't write $STACK/NEEDS_ATTENTION" "$OUT"
+new_nas
+sha="$(needs_stack 2)"
+built "$sha"
+echo "running sha256:$sha" > "$FAKE/beacon"  # pushed from the Mac
+cycles 1
+assert_eq "$sha" "$(state last-main)" "a commit that already runs is only recorded, whatever stack it needs"
+assert_eq 0 "$(deploys)" "...not deployed again"
+assert_ok "...and nothing needs attention" test ! -e "$STACK/NEEDS_ATTENTION"
 
 section "updater: builds wait for the build container's memory cap plus 512 MiB"
 new_nas

@@ -34,6 +34,8 @@
 #                       holds a file to make unreadable once beacon starts (so .env can't be rewritten)
 #   kill-during-load    the next restore kills beaconctl (kill -9) halfway through the load
 #   dump-trailer        extra blank lines pg_dump writes after its end marker
+#   after-load          two paths: the next `docker load` copies the first file over the second
+#                       (something changes on the NAS while a push deploy runs)
 #   build-drains-memory the next build drops MemAvailable in $MEMINFO to this many kB
 #   build-waits         builds run until the builder is stopped
 #   calls               every invocation, one per line
@@ -659,6 +661,7 @@ case "$command" in
     [ "${magic:-}" = fake-image ] || { echo "fake docker: not an image archive" >&2; exit 1; }
     register "$ref" "$rev" "$arch"
     echo "Loaded image: $ref"
+    if [ -f "$F/after-load" ]; then cp "$(sed -n 1p "$F/after-load")" "$(sed -n 2p "$F/after-load")"; rm -f "$F/after-load"; fi
     ;;
   buildx) buildx_cmd "$@" ;;
   rm | stop) ;;

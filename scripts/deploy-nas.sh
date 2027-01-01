@@ -7,9 +7,12 @@
 # 1. Builds beacon-staging:<version>-<sha7> for linux/amd64 (cross-compiled, no emulation).
 # 2. Streams the image to the NAS: docker save | gzip | ssh ... docker load.
 # 3. Installs the stack files in /volume1/docker/beacon-staging: compose.yaml, beaconctl, the
-#    updater and, when present here, the local-only Switzer fonts. Creates the database and media
-#    volumes when they're missing. The first run also creates .env with a random database
-#    password and the first free port from 8100.
+#    updater and, when present here, the local-only Switzer fonts, then stack-version, their
+#    version (deploy/nas/stack-version), which the updater checks releases against. Creates the
+#    database and media volumes when they're missing. The first run also creates .env with a
+#    random database password and the first free port from 8100.
+#    It stops before building while the NAS has NEEDS_ATTENTION or RESTORING, except for the
+#    updater's note that a release needs newer stack files: this run installs them and clears it.
 # 4. Runs `beaconctl deploy` on the NAS: backup, swap, health check, automatic rollback. The
 #    deploy keeps running on the NAS if this script or the connection is interrupted.
 #
@@ -60,6 +63,9 @@ else
   TAG="$VERSION-$SHA7"
 fi
 IMAGE="beacon-staging:$TAG"
+# The stack files' version (see deploy/nas/updater/updater.sh, stack_ok), installed with them.
+STACK_VERSION="$(tr -d '[:space:]' < deploy/nas/stack-version 2> /dev/null || true)"
+case "$STACK_VERSION" in "" | *[!0-9]* | 0*) die "deploy/nas/stack-version must hold a whole number, not '$STACK_VERSION'" ;; esac
 
 say "Beacon $VERSION from $BRANCH at $SHA7 -> $IMAGE"
 if [ "$DIRTY" = 1 ] && [ "$ALLOW_DIRTY" = 0 ]; then
@@ -102,13 +108,15 @@ if [ "$DRY_RUN" = 1 ]; then
   cat <<EOF
 ==> Plan (dry run: nothing is built, nothing on the NAS changes)
     NAS      $NAS_USER@$NAS_HOST:$NAS_PORT, stack $STACK, Docker via '$NAS_DOCKER'
-    0. Check    stop if $STACK/NEEDS_ATTENTION or RESTORING exists (a failure that needs a person)
+    0. Check    stop if $STACK/NEEDS_ATTENTION or RESTORING exists (a failure that needs a person),
+                unless NEEDS_ATTENTION only asks for stack version $STACK_VERSION or older
     1. Build    ${BUILD[*]}
     2. Upload   docker save $IMAGE | gzip | ssh $NAS_USER@$NAS_HOST '$NAS_DOCKER load'
     3. Stack    create $STACK/{backups,fonts,src,updater,logs}
-                install compose.yaml, beaconctl, updater/{Dockerfile,updater.sh,.dockerignore}
-                and ${#FONTS[@]} Switzer font file(s) into fonts/; create the volumes
-                beacon-staging_db (database) and beacon-staging_media (media) if they're missing
+                install compose.yaml, beaconctl, updater/{Dockerfile,updater.sh,.dockerignore},
+                ${#FONTS[@]} Switzer font file(s) into fonts/ and, last, stack-version ($STACK_VERSION);
+                then clear a NEEDS_ATTENTION that only asked for those stack files; create the
+                volumes beacon-staging_db (database) and beacon-staging_media (media) if missing
     4. Config   only if $STACK/.env doesn't exist yet: create it with a random hex
                 POSTGRES_PASSWORD and the first free port from 8100
     5. Deploy   beaconctl deploy $IMAGE (backup, start, health and readiness check,
@@ -152,9 +160,33 @@ case "$CHECK" in *compose:missing*) die "Docker Compose isn't available on the N
 NAS_ARCH="$(printf '%s\n' "$CHECK" | sed -n 's/^arch://p')"
 [ "linux/$NAS_ARCH" = "$PLATFORM" ] || die "The NAS runs $NAS_ARCH but the build targets $PLATFORM (set NAS_PLATFORM)"
 ok "SSH, Docker ($NAS_ARCH) and the tools beaconctl needs are there"
-# beaconctl would refuse to deploy anyway: say so before spending minutes on a build.
+# stack_note_version <first line of NEEDS_ATTENTION>: the stack version it asks for, if it's the
+# updater's note that a commit needs newer stack files ("<time> Needs stack version <n>: ...").
+stack_note_version() {
+  local rest="${1#* }" n
+  case "$rest" in "Needs stack version "*) ;; *) return 0 ;; esac
+  n="${rest#Needs stack version }"
+  n="${n%%:*}"
+  case "$n" in "" | *[!0-9]* | 0*) return 0 ;; esac
+  [ "${#n}" -gt 6 ] || printf '%s' "$n"
+}
+# beaconctl would refuse to deploy anyway: say so before spending minutes on a build. The one
+# exception is the updater's note asking for the stack files this run installs: it's cleared then.
+STACK_NOTE=""  # that note's checksum, so only that very note is cleared
 for marker in RESTORING NEEDS_ATTENTION; do
   nas "test -e '$STACK/$marker'" || continue
+  if [ "$marker" = NEEDS_ATTENTION ]; then
+    needed="$(stack_note_version "$(nas "head -n 1 '$STACK/NEEDS_ATTENTION'" 2> /dev/null || true)")"
+    if [ -n "$needed" ] && [ "$needed" -gt "$STACK_VERSION" ]; then
+      err "The NAS updater stopped because $STACK/NEEDS_ATTENTION asks for stack version $needed, but this checkout has version $STACK_VERSION: deploy from a checkout that has it (git pull)."
+      exit 1
+    fi
+    if [ -n "$needed" ] && STACK_NOTE="$(nas "cksum < '$STACK/NEEDS_ATTENTION'")" && [ -n "$STACK_NOTE" ]; then
+      ok "NEEDS_ATTENTION only asks for stack version $needed: this deploy installs version $STACK_VERSION, then clears it"
+      continue
+    fi
+    STACK_NOTE=""
+  fi
   err "The NAS stack needs a person first, so nothing is deployed. $STACK/$marker says:"
   nas "cat '$STACK/$marker'" 2> /dev/null | sed 's/^/    /' >&2 || true
   if [ "$marker" = RESTORING ]; then
@@ -193,16 +225,34 @@ install -m 0755 deploy/nas/beaconctl "$STAGE/beaconctl"
 install -m 0644 deploy/nas/updater/Dockerfile "$STAGE/updater/Dockerfile"
 install -m 0644 deploy/nas/updater/.dockerignore "$STAGE/updater/.dockerignore"
 install -m 0755 deploy/nas/updater/updater.sh "$STAGE/updater/updater.sh"
+install -m 0644 deploy/nas/stack-version "$STAGE/stack-version"
 MEMBERS=(compose.yaml beaconctl updater/Dockerfile updater/.dockerignore updater/updater.sh)
 for f in ${FONTS[@]+"${FONTS[@]}"}; do
   install -m 0644 "$f" "$STAGE/fonts/$(basename "$f")"
   MEMBERS+=("fonts/$(basename "$f")")
 done
+# Last: the updater reads it to tell which stack files are installed, so it changes after them.
+MEMBERS+=(stack-version)
 # Listing files (not directories) leaves the directories' owners and modes alone. The deploy
 # lock keeps the files from changing under a deploy the updater may be running.
 (cd "$STAGE" && COPYFILE_DISABLE=1 tar --no-xattrs --no-mac-metadata -czf - "${MEMBERS[@]}") |
   nas "flock -w 900 '$STACK/deploy.lock' tar -xzf - -C '$STACK' --no-same-owner"
-ok "compose.yaml, beaconctl, updater files and ${#FONTS[@]} Switzer font file(s)"
+ok "compose.yaml, beaconctl, updater files, stack version $STACK_VERSION and ${#FONTS[@]} Switzer font file(s)"
+
+if [ -n "$STACK_NOTE" ]; then
+  # The stack files the updater's note asked for are in place: clear the note, under the deploy
+  # lock, unless it changed meanwhile (then beaconctl refuses the deploy, and says why).
+  clear_note='[ -e NEEDS_ATTENTION ] || exit 0
+if [ "$(cksum < NEEDS_ATTENTION)" != "$1" ]; then
+  echo "NEEDS_ATTENTION changed meanwhile, so it stays: see beaconctl status"
+  exit 0
+fi
+DOCKER="$2" ./beaconctl resolve'
+  if ! printf '%s\n' "$clear_note" |
+    nas "cd '$STACK' && flock -w 900 deploy.lock bash -s -- '$STACK_NOTE' '$NAS_DOCKER'" 2>&1 | sed 's/^/    /'; then
+    err "Couldn't clear NEEDS_ATTENTION on the NAS: beaconctl refuses the deploy until it's cleared (beaconctl resolve)"
+  fi
+fi
 
 # compose.yaml declares the database and media volumes external (so `compose down -v` can't
 # delete them), and Compose doesn't create external volumes. `docker volume create` gives them no
