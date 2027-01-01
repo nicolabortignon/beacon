@@ -86,7 +86,7 @@ export function ComposerAttachments({ media, disabled = false }: ComposerAttachm
 
   return (
     <View style={{ gap: spacing[100] }}>
-      <ScrollView horizontal showsHorizontalScrollIndicator={false} keyboardShouldPersistTaps="handled" contentContainerStyle={{ gap: spacing[300], paddingTop: spacing[200], paddingRight: spacing[200] }}>
+      <ScrollView horizontal showsHorizontalScrollIndicator={false} keyboardShouldPersistTaps="handled" contentContainerStyle={{ gap: spacing[300], paddingTop: spacing[100] }}>
         {items.map((item) => (
           <Tile
             key={item.key}
@@ -205,7 +205,8 @@ function Tile({ item, name, disabled, onRemove, onRetry, onDescribe }: TileProps
         label={uploading || item.status === 'queued' || item.status === 'preparing' ? `Cancel the upload of ${name}` : `Remove ${name}`}
         disabled={disabled}
         onPress={onRemove}
-        style={{ position: 'absolute', top: -spacing[300], right: -spacing[300] }}
+        // Inside the tile, so Android (which drops touches outside a parent) gets the whole target.
+        style={{ position: 'absolute', top: 0, right: 0, alignItems: 'flex-end', justifyContent: 'flex-start', padding: spacing[75] }}
       >
         <View style={{ width: 24, height: 24, borderRadius: 12, alignItems: 'center', justifyContent: 'center', backgroundColor: colors.neutralBackground }}>
           <MediaIcon name="close" color={colors.backgroundBase} size={16} />
@@ -238,8 +239,7 @@ function TileAction({ label, accessibilityLabel, onPress, disabled }: { label: s
       accessibilityState={{ disabled }}
       disabled={disabled}
       onPress={onPress}
-      hitSlop={{ top: theme.spacing[100], bottom: theme.spacing[100] }}
-      style={({ pressed }) => ({ minHeight: theme.minTouchTarget - theme.spacing[200], justifyContent: 'center', opacity: pressed ? 0.6 : 1 })}
+      style={({ pressed }) => ({ minHeight: theme.minTouchTarget, justifyContent: 'center', opacity: pressed ? 0.6 : 1 })}
     >
       <Text variant="metaStrong" tone={disabled ? 'disabled' : 'accent'} numberOfLines={2}>
         {label}

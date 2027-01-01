@@ -40,9 +40,9 @@ function setup(initial: Partial<ComposerLinkPreviewOptions> = {}) {
   );
   const api = createApiClient({ baseUrl: 'https://beacon.example.com', token: 't', fetch, timeoutMs: 60_000 });
   const hook = renderHook((props: ComposerLinkPreviewOptions) => useComposerLinkPreview(props), {
-    initialProps: { api, source: '', suppressed: false, editing: false, ...initial },
+    initialProps: { api, source: '', suppressed: false, ...initial },
   });
-  const type = (source: string, rest: Partial<ComposerLinkPreviewOptions> = {}) => hook.rerender({ api, source, suppressed: false, editing: false, ...rest });
+  const type = (source: string, rest: Partial<ComposerLinkPreviewOptions> = {}) => hook.rerender({ api, source, suppressed: false, ...rest });
   return { hook, requests, type, api };
 }
 
@@ -163,7 +163,7 @@ describe('useComposerLinkPreview', () => {
     const onPost = { body: 'https://example.org/a', linkPreview: previewFor('https://example.org/a') };
 
     it('shows the post’s own preview without asking, and turns it off when removed', async () => {
-      const { hook, requests } = setup({ editing: true, source: onPost.body });
+      const { hook, requests } = setup({ source: onPost.body });
       act(() => hook.result.current.loadPost(onPost));
       await wait(DEBOUNCE);
       expect(requests).toHaveLength(0);
@@ -175,14 +175,14 @@ describe('useComposerLinkPreview', () => {
     });
 
     it('leaves a preview that’s off (or not there) alone, and turns it on for a new first link', async () => {
-      const { hook, requests, type } = setup({ editing: true, source: onPost.body });
+      const { hook, requests, type } = setup({ source: onPost.body });
       act(() => hook.result.current.loadPost({ body: onPost.body, linkPreview: null }));
       await wait(DEBOUNCE);
       expect(requests).toHaveLength(0);
       expect(hook.result.current.card).toEqual({ kind: 'none' });
       expect(hook.result.current.field).toBeUndefined();
 
-      type('https://example.org/b', { editing: true });
+      type('https://example.org/b');
       await wait(DEBOUNCE);
       requests[0]!.respond(previewFor('https://example.org/b'));
       await wait(0);

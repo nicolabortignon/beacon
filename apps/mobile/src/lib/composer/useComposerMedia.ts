@@ -44,7 +44,7 @@ export function useComposerMedia({ api, source, editing, pollActive, deps }: Com
   const attachments = useComposerAttachments(api, deps);
   const { items, summary, inputs, remaining, load } = attachments;
   const linkPreviewSuppressed = pollActive || items.length > 0;
-  const linkPreview = useComposerLinkPreview({ api, source, suppressed: linkPreviewSuppressed, editing });
+  const linkPreview = useComposerLinkPreview({ api, source, suppressed: linkPreviewSuppressed });
   const [initial, setInitial] = useState<readonly Attachment[] | null>(null);
 
   const { loadPost: loadLinkPreview } = linkPreview;

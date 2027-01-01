@@ -15,7 +15,6 @@ export interface ComposerLinkPreviewOptions {
   readonly source: string;
   /** True while the post has attachments or a poll: no card, and nothing is asked. */
   readonly suppressed: boolean;
-  readonly editing: boolean;
 }
 
 export interface ComposerLinkPreview {
