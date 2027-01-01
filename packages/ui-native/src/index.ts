@@ -22,6 +22,7 @@ export {
   type ChatMessageStatus,
 } from './chatThreadModel';
 export { initials, type StatusVariant } from './componentModel';
+export { ConversationListItem, type ConversationListItemProps } from './ConversationListItem';
 export type { FontFamilies } from './fontStyle';
 export { InlineAlert, type InlineAlertProps } from './InlineAlert';
 export { MAX_CONTENT_WIDTH } from './layout';
