@@ -111,6 +111,7 @@ async fn ids(db: &PgPool, sql: &'static str) -> Vec<Uuid> {
 }
 
 #[sqlx::test(migrator = "beacon_server::db::MIGRATOR")]
+#[cfg_attr(not(db_tests), ignore = "needs Postgres: set DATABASE_URL")]
 async fn turned_off_every_endpoint_answers_404_to_everyone(db: PgPool) {
     let app = TestApp::new(db);
     let owner = app.organisation().await;
@@ -138,6 +139,7 @@ async fn turned_off_every_endpoint_answers_404_to_everyone(db: PgPool) {
 }
 
 #[sqlx::test(migrator = "beacon_server::db::MIGRATOR")]
+#[cfg_attr(not(db_tests), ignore = "needs Postgres: set DATABASE_URL")]
 async fn only_owners_may_see_add_or_remove_sample_data(db: PgPool) {
     let app = app(db);
     let owner = app.organisation().await;
@@ -180,6 +182,7 @@ async fn only_owners_may_see_add_or_remove_sample_data(db: PgPool) {
 }
 
 #[sqlx::test(migrator = "beacon_server::db::MIGRATOR")]
+#[cfg_attr(not(db_tests), ignore = "needs Postgres: set DATABASE_URL")]
 async fn only_the_sizes_on_offer_are_accepted(db: PgPool) {
     let app = app(db);
     let owner = app.organisation().await;
@@ -215,6 +218,7 @@ async fn only_the_sizes_on_offer_are_accepted(db: PgPool) {
 }
 
 #[sqlx::test(migrator = "beacon_server::db::MIGRATOR")]
+#[cfg_attr(not(db_tests), ignore = "needs Postgres: set DATABASE_URL")]
 async fn adding_builds_a_sample_organisation_nobody_can_sign_in_to(db: PgPool) {
     let app = app(db);
     let owner = app.organisation().await;
@@ -552,6 +556,7 @@ fn refers_to(row: &str, ids: &HashSet<Uuid>) -> bool {
 }
 
 #[sqlx::test(migrator = "beacon_server::db::MIGRATOR")]
+#[cfg_attr(not(db_tests), ignore = "needs Postgres: set DATABASE_URL")]
 async fn removal_takes_everything_sample_and_leaves_every_real_row(db: PgPool) {
     let app = app(db);
     let owner = app.organisation().await;
@@ -958,6 +963,7 @@ async fn removal_takes_everything_sample_and_leaves_every_real_row(db: PgPool) {
 }
 
 #[sqlx::test(migrator = "beacon_server::db::MIGRATOR")]
+#[cfg_attr(not(db_tests), ignore = "needs Postgres: set DATABASE_URL")]
 async fn a_sample_admin_doesnt_count_as_a_real_groups_admin(db: PgPool) {
     let app = app(db);
     let owner = app.organisation().await;
@@ -1018,6 +1024,7 @@ async fn mark_as_sample(db: &PgPool, user: Uuid) {
 }
 
 #[sqlx::test(migrator = "beacon_server::db::MIGRATOR")]
+#[cfg_attr(not(db_tests), ignore = "needs Postgres: set DATABASE_URL")]
 async fn a_sample_person_with_a_password_still_cant_sign_in(db: PgPool) {
     let app = app(db);
     app.organisation().await;
@@ -1041,6 +1048,7 @@ async fn a_sample_person_with_a_password_still_cant_sign_in(db: PgPool) {
 }
 
 #[sqlx::test(migrator = "beacon_server::db::MIGRATOR")]
+#[cfg_attr(not(db_tests), ignore = "needs Postgres: set DATABASE_URL")]
 async fn a_sample_persons_session_doesnt_work(db: PgPool) {
     let app = app(db);
     app.organisation().await;
@@ -1095,6 +1103,7 @@ async fn hold_the_lock(db: &PgPool) -> PgConnection {
 }
 
 #[sqlx::test(migrator = "beacon_server::db::MIGRATOR")]
+#[cfg_attr(not(db_tests), ignore = "needs Postgres: set DATABASE_URL")]
 async fn one_run_at_a_time(db: PgPool) {
     let app = app(db);
     let owner = app.organisation().await;
@@ -1150,6 +1159,7 @@ async fn one_run_at_a_time(db: PgPool) {
 }
 
 #[sqlx::test(migrator = "beacon_server::db::MIGRATOR")]
+#[cfg_attr(not(db_tests), ignore = "needs Postgres: set DATABASE_URL")]
 async fn a_run_cut_off_by_a_restart_shows_as_failed_and_can_be_cleared(db: PgPool) {
     let app = app(db);
     let owner = app.organisation().await;
@@ -1230,6 +1240,7 @@ async fn a_run_cut_off_by_a_restart_shows_as_failed_and_can_be_cleared(db: PgPoo
 }
 
 #[sqlx::test(migrator = "beacon_server::db::MIGRATOR")]
+#[cfg_attr(not(db_tests), ignore = "needs Postgres: set DATABASE_URL")]
 async fn removing_with_nothing_there_clears_a_failed_status(db: PgPool) {
     let app = app(db);
     let owner = app.organisation().await;
@@ -1270,6 +1281,7 @@ async fn timings(db: PgPool) {
 }
 
 #[sqlx::test(migrator = "beacon_server::db::MIGRATOR")]
+#[cfg_attr(not(db_tests), ignore = "needs Postgres: set DATABASE_URL")]
 async fn a_failed_run_keeps_nothing_and_says_so(db: PgPool) {
     let app = app(db);
     let owner = app.organisation().await;
