@@ -12,6 +12,7 @@ pub mod hashtags;
 pub mod healthcheck;
 pub mod http;
 pub mod invites;
+pub mod media;
 pub mod openapi;
 mod page;
 pub mod policy;

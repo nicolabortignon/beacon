@@ -15,6 +15,10 @@ pub const DEFAULT_WEB_DIR: &str = "/app/web";
 pub const DEFAULT_LOG_FILTER: &str = "info";
 /// Commit reported when `BEACON_GIT_SHA` is unset.
 pub const DEFAULT_GIT_SHA: &str = "dev";
+/// Upload size limit, in MiB, when `BEACON_UPLOAD_MAX_MB` is unset.
+pub const DEFAULT_UPLOAD_MAX_MB: u32 = 100;
+/// The values `BEACON_UPLOAD_MAX_MB` may take, in MiB.
+pub const UPLOAD_MAX_MB_RANGE: std::ops::RangeInclusive<u32> = 1..=2048;
 
 /// Server configuration.
 #[derive(Clone, PartialEq, Eq)]
@@ -46,6 +50,15 @@ pub struct Config {
     /// - Behind a reverse proxy such as Caddy, set the proxy's address. Otherwise every client
     ///   appears to come from the proxy and shares its rate limits.
     pub trusted_proxies: TrustedProxies,
+    /// Where uploads and link-preview images are stored (`BEACON_MEDIA_DIR`). Serving requires
+    /// it, and refuses to start when it's unset or can't be written, so a stack set up before
+    /// media existed never keeps uploads inside its container. The other commands don't need it.
+    pub media_dir: Option<PathBuf>,
+    /// The largest upload, in MiB (`BEACON_UPLOAD_MAX_MB`): 1 to 2048, 100 by default.
+    pub upload_max_mb: u32,
+    /// Whether Beacon fetches link previews (`BEACON_LINK_PREVIEWS`: `on`, the default, or
+    /// `off`). Off, nothing is fetched and no previews are shown.
+    pub link_previews: bool,
 }
 
 /// Reverse proxies allowed to report the client's address and scheme. See
@@ -230,6 +243,10 @@ pub enum ConfigError {
          as 172.18.0.2 or 10.0.0.0/8 (got {0:?})"
     )]
     InvalidTrustedProxy(String),
+    #[error("BEACON_UPLOAD_MAX_MB must be a whole number of MiB from 1 to 2048 (got {0:?})")]
+    InvalidUploadMax(String),
+    #[error("BEACON_LINK_PREVIEWS must be \"on\" or \"off\" (got {0:?})")]
+    InvalidLinkPreviews(String),
 }
 
 impl Config {
@@ -262,6 +279,20 @@ impl Config {
             .map(|value| value.parse())
             .transpose()?
             .unwrap_or_default();
+        let upload_max_mb = match var("BEACON_UPLOAD_MAX_MB") {
+            Some(value) => value
+                .parse()
+                .ok()
+                .filter(|mb| UPLOAD_MAX_MB_RANGE.contains(mb))
+                .ok_or(ConfigError::InvalidUploadMax(value))?,
+            None => DEFAULT_UPLOAD_MAX_MB,
+        };
+        let link_previews = match var("BEACON_LINK_PREVIEWS") {
+            Some(value) if value.eq_ignore_ascii_case("on") => true,
+            Some(value) if value.eq_ignore_ascii_case("off") => false,
+            Some(value) => return Err(ConfigError::InvalidLinkPreviews(value)),
+            None => true,
+        };
 
         Ok(Self {
             bind,
@@ -272,7 +303,15 @@ impl Config {
             git_sha: var("BEACON_GIT_SHA").unwrap_or_else(|| DEFAULT_GIT_SHA.to_owned()),
             public_url,
             trusted_proxies,
+            media_dir: var("BEACON_MEDIA_DIR").map(PathBuf::from),
+            upload_max_mb,
+            link_previews,
         })
+    }
+
+    /// The upload size limit in bytes.
+    pub fn upload_max_bytes(&self) -> u64 {
+        u64::from(self.upload_max_mb) * 1024 * 1024
     }
 }
 
@@ -308,6 +347,9 @@ impl fmt::Debug for Config {
                 &self.public_url.as_ref().map(PublicUrl::origin),
             )
             .field("trusted_proxies", &self.trusted_proxies)
+            .field("media_dir", &self.media_dir)
+            .field("upload_max_mb", &self.upload_max_mb)
+            .field("link_previews", &self.link_previews)
             .finish()
     }
 }
@@ -335,6 +377,10 @@ mod tests {
         assert_eq!(config.git_sha, "dev");
         assert_eq!(config.public_url, None);
         assert!(config.trusted_proxies.is_empty());
+        assert_eq!(config.media_dir, None);
+        assert_eq!(config.upload_max_mb, 100);
+        assert_eq!(config.upload_max_bytes(), 100 * 1024 * 1024);
+        assert!(config.link_previews);
     }
 
     #[test]
@@ -351,6 +397,9 @@ mod tests {
             ("BEACON_GIT_SHA", "548b888"),
             ("BEACON_PUBLIC_URL", "https://beacon.example.com"),
             ("BEACON_TRUSTED_PROXIES", "172.18.0.2"),
+            ("BEACON_MEDIA_DIR", "/var/lib/beacon/media"),
+            ("BEACON_UPLOAD_MAX_MB", "250"),
+            ("BEACON_LINK_PREVIEWS", "off"),
         ])
         .unwrap();
 
@@ -365,7 +414,39 @@ mod tests {
                 git_sha: "548b888".to_owned(),
                 public_url: Some("https://beacon.example.com".parse().unwrap()),
                 trusted_proxies: "172.18.0.2".parse().unwrap(),
+                media_dir: Some(PathBuf::from("/var/lib/beacon/media")),
+                upload_max_mb: 250,
+                link_previews: false,
             }
+        );
+    }
+
+    #[test]
+    fn upload_limits_are_1_to_2048_mib() {
+        let limit = |value: &str| config_from(&[("BEACON_UPLOAD_MAX_MB", value)]);
+
+        assert_eq!(limit("1").unwrap().upload_max_bytes(), 1024 * 1024);
+        assert_eq!(limit(" 2048 ").unwrap().upload_max_mb, 2048);
+        for bad in ["0", "2049", "-1", "1.5", "100MB", "lots"] {
+            assert_eq!(
+                limit(bad),
+                Err(ConfigError::InvalidUploadMax(bad.to_owned())),
+                "{bad}"
+            );
+        }
+    }
+
+    #[test]
+    fn link_previews_are_on_or_off() {
+        let previews = |value: &str| config_from(&[("BEACON_LINK_PREVIEWS", value)]);
+
+        assert!(previews("on").unwrap().link_previews);
+        assert!(previews("ON").unwrap().link_previews);
+        assert!(!previews("off").unwrap().link_previews);
+        assert!(!previews("Off").unwrap().link_previews);
+        assert_eq!(
+            previews("false"),
+            Err(ConfigError::InvalidLinkPreviews("false".to_owned()))
         );
     }
 
