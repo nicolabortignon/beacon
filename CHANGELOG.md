@@ -7,6 +7,13 @@ Each release opens with a one-line summary: a sentence under its heading, before
 
 ## [Unreleased]
 
+## [0.0.8] - 2027-01-01
+
+The Groups and People pages grow with their lists and the whole page scrolls, so the version number stays at the bottom instead of being covered.
+
+### Fixed
+- Groups and People grow with their lists, and the whole page scrolls, so the version number stays at the bottom, after them. On Groups, the list spilled out of its box over the version number, and Discover kept loading more groups on its own until it had them all. Discover and the people directory now show 25 more at a time from a "Show more groups" or "Show more people" button under the list. Focus then moves to the first new one, or to "Try again" if they couldn't be loaded.
+
 ## [0.0.7] - 2027-01-01
 
 Organisation owners and admins join closed groups straight away, without asking.
