@@ -80,6 +80,8 @@ function filePicker(): HTMLInputElement {
 }
 
 const liveRegion = () => document.querySelector('[data-live-region="attachments"]')?.textContent;
+/** Waits for the live region to say `message`: a new region stays quiet for its first moment. */
+const announced = (message: string) => waitFor(() => expect(liveRegion()).toBe(message));
 const tray = () => screen.getByRole('list', {name: 'Attachments'});
 const postButton = () => screen.getByRole('button', {name: 'Post'});
 
@@ -111,7 +113,7 @@ describe('attaching files to a new post', () => {
 
     expect(xhr.requests.map(request => request.file?.name)).toEqual(['beach.jpg', 'agenda.pdf']);
     expect(within(tray()).getAllByRole('listitem')).toHaveLength(2);
-    expect(liveRegion()).toBe('Uploading 2 files.');
+    await announced('Uploading 2 files.');
     xhr.requests[0]!.progress(2000, 4000);
     await waitFor(() =>
       expect(
@@ -121,7 +123,7 @@ describe('attaching files to a new post', () => {
       ).toBe('50')
     );
     // Several files are announced as one: a third of their bytes has gone.
-    expect(liveRegion()).toBe('Uploading 2 files: 25%.');
+    await announced('Uploading 2 files: 25%.');
 
     // The image shows straight away, from the reader's own copy.
     expect(within(tray()).getAllByRole('presentation')[0]!.getAttribute('src')).toMatch(/^blob:/);
@@ -134,7 +136,7 @@ describe('attaching files to a new post', () => {
     );
     expect(screen.queryByRole('progressbar')).toBeNull();
     expect(screen.getByRole('button', {name: 'Remove agenda.pdf, 2 of 2'})).toBeDefined();
-    expect(liveRegion()).toBe('2 files uploaded.');
+    await announced('2 files uploaded.');
 
     await user.click(await editor());
     await user.keyboard(`Offsite plans${sendShortcut}`);
@@ -163,7 +165,7 @@ describe('attaching files to a new post', () => {
 
     expect(xhr.requests[0]!.aborted).toBe(true);
     // The last of the batch: how it went, too.
-    expect(liveRegion()).toBe('Upload of first.jpg cancelled. 1 file uploaded.');
+    await announced('Upload of first.jpg cancelled. 1 file uploaded.');
     await waitFor(() =>
       expect(document.activeElement).toBe(screen.getByRole('button', {name: 'Remove second.jpg'}))
     );
@@ -185,7 +187,7 @@ describe('attaching files to a new post', () => {
     expect(
       await screen.findByText('Beacon ran into a problem. Try again in a moment.')
     ).toBeDefined();
-    expect(liveRegion()).toBe(
+    await announced(
       'beach.jpg wasn’t uploaded. Beacon ran into a problem. Try again in a moment.'
     );
     await user.click(await editor());
@@ -232,7 +234,7 @@ describe('attaching files to a new post', () => {
 
     await user.click(postButton());
 
-    expect(liveRegion()).toBe('Your post will go once your files have uploaded.');
+    await announced('Your post will go once your files have uploaded.');
     expect(api.calls(CREATE)).toHaveLength(0);
 
     answerUploads([photo]);
