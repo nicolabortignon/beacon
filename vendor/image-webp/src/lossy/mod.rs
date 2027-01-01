@@ -251,6 +251,9 @@ impl Frame {
 /// Only decodes keyframes
 pub struct Vp8Decoder<R> {
     r: R,
+    /// Beacon patch: bytes of the frame not read yet, so the last partition, the rest of the
+    /// frame, is read once into a buffer of its size.
+    unread: u64,
     b: ArithmeticDecoder,
 
     mbwidth: u16,
@@ -295,12 +298,13 @@ pub struct Vp8Decoder<R> {
 impl<R: Read> Vp8Decoder<R> {
     /// Create a new decoder.
     /// The reader must present a raw vp8 bitstream to the decoder
-    fn new(r: R) -> Self {
+    fn new(r: R, len: u64) -> Self {
         let f = Frame::default();
         let s = Segment::default();
 
         Self {
             r,
+            unread: len,
             b: ArithmeticDecoder::new(),
 
             mbwidth: 0,
@@ -366,8 +370,19 @@ impl<R: Read> Vp8Decoder<R> {
         self.b.check(res, ())
     }
 
+    /// Beacon patch: notes that `len` more bytes of the frame are read, failing before anything
+    /// is allocated for them if the frame doesn't hold them.
+    fn claim(&mut self, len: usize) -> Result<(), DecodingError> {
+        self.unread = self
+            .unread
+            .checked_sub(len as u64)
+            .ok_or(DecodingError::NotEnoughInitData)?;
+        Ok(())
+    }
+
     fn init_partitions(&mut self, n: usize) -> Result<(), DecodingError> {
         if n > 1 {
+            self.claim(3 * n - 3)?;
             let mut sizes = vec![0; 3 * n - 3];
             self.r.read_exact(sizes.as_mut_slice())?;
 
@@ -377,6 +392,7 @@ impl<R: Read> Vp8Decoder<R> {
                     .expect("Reading from &[u8] can't fail and the chunk is complete");
 
                 let size = size as usize;
+                self.claim(size)?;
                 let mut buf = vec![[0; 4]; size.div_ceil(4)];
                 let bytes: &mut [u8] = buf.as_mut_slice().as_flattened_mut();
                 self.r.read_exact(&mut bytes[..size])?;
@@ -384,11 +400,13 @@ impl<R: Read> Vp8Decoder<R> {
             }
         }
 
-        let mut buf = Vec::new();
-        self.r.read_to_end(&mut buf)?;
-        let size = buf.len();
+        // Beacon patch: the last partition is the rest of the frame, read straight into a buffer
+        // of its size rather than into one grown to fit and then copied.
+        let size = usize::try_from(self.unread).map_err(|_| DecodingError::InvalidChunkSize)?;
+        self.unread = 0;
         let mut chunks = vec![[0; 4]; size.div_ceil(4)];
-        chunks.as_mut_slice().as_flattened_mut()[..size].copy_from_slice(&buf);
+        self.r
+            .read_exact(&mut chunks.as_mut_slice().as_flattened_mut()[..size])?;
         self.partitions[n - 1].init(chunks, size)?;
 
         Ok(())
@@ -559,6 +577,8 @@ impl<R: Read> Vp8Decoder<R> {
         self.left_border_v = vec![129u8; 1 + 8];
 
         let size = first_partition_size as usize;
+        // Beacon patch: the frame header's 10 bytes and the first partition.
+        self.claim(10 + size)?;
         let mut buf = vec![[0; 4]; size.div_ceil(4)];
         let bytes: &mut [u8] = buf.as_mut_slice().as_flattened_mut();
         self.r.read_exact(&mut bytes[..size])?;
@@ -1243,9 +1263,9 @@ impl<R: Read> Vp8Decoder<R> {
         (filter_level, interior_limit, hev_threshold)
     }
 
-    /// Decodes the current frame
-    pub fn decode_frame(r: R) -> Result<Frame, DecodingError> {
-        let decoder = Self::new(r);
+    /// Decodes the current frame, whose `len` bytes `r` holds (Beacon patch: `len`).
+    pub fn decode_frame(r: R, len: u64) -> Result<Frame, DecodingError> {
+        let decoder = Self::new(r, len);
         decoder.decode_frame_()
     }
 

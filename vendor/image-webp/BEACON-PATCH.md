@@ -5,25 +5,33 @@ This is image-webp 0.2.5 as published on crates.io (checksum
 `a82237884975794e69cdeee16226ab0c7be20c6c`), under its MIT or Apache-2.0 licence (LICENSE-MIT,
 LICENSE-APACHE). The workspace `Cargo.toml` swaps it in with `[patch.crates-io]`.
 
-## What changed
+## What changed, and why
 
-- `src/lossless/decoder/mod.rs`: a lossless stream whose prefix codes ask for more than 4,096
-  groups (`MAX_HUFFMAN_GROUPS`) is refused with `DecodingError::HuffmanError`, before any group is
-  built. The same decoder reads the main image of a lossless WebP and losslessly compressed alpha
-  (ALPH), so the cap covers both.
-- `Cargo.toml`: the dev-dependencies are gone. They include bindings to libwebp, which is C, and
+- **A cap on lossless prefix code groups** (`src/lossless/decoder/mod.rs`). A lossless stream
+  whose prefix codes ask for more than 4,096 groups (`MAX_HUFFMAN_GROUPS`) is refused with
+  `DecodingError::HuffmanError`, before any group is built. The same decoder reads the main image
+  of a lossless WebP and losslessly compressed alpha (ALPH), so the cap covers both.
+
+  The format lets a stream ask for up to 65,536 groups of five prefix codes each, and the decoder
+  builds every one of them, tables of tens of kilobytes, before it decodes a pixel: a 3.6 MiB
+  image of 4 × 4 pixels took 658 MiB. libwebp's encoder writes at most 2,600 groups
+  (`MAX_HUFF_IMAGE_SIZE`), so real files stay well under the cap, and Beacon's memory estimate for
+  a WebP with lossless or alpha data counts 4,096 groups with the largest tables the decoder
+  builds.
+
+- **Lossy data read once** (`src/lossy/mod.rs`, `src/decoder.rs`). A lossy frame's last
+  partition, the rest of its chunk, is read straight into a buffer of its size. Upstream read it
+  into a buffer that grew as it went, then copied it into another, holding the data up to three
+  times over: a 16 × 16 image padded with 95 MiB took 223 MiB. `Vp8Decoder::decode_frame` now
+  takes the frame's length, which `decoder.rs` gives as the bytes of the chunk the file holds
+  (fewer than its header says when the file is cut short), and a partition the frame can't hold is
+  refused before anything is allocated for it.
+
+- **No dev-dependencies** (`Cargo.toml`). They include bindings to libwebp, which is C, and
   Beacon never builds this crate's own tests. The published `Cargo.lock`, which listed them, is
   gone too; `.cargo-ok`, a marker of Cargo's registry cache, was never part of the package.
 
-## Why
-
-The format lets a stream ask for up to 65,536 groups of five prefix codes each, and the decoder
-builds every one of them, tables of tens of kilobytes, before it decodes a pixel. A 3.6 MiB image
-of 4 × 4 pixels took 658 MiB. libwebp's encoder writes at most 2,600 groups
-(`MAX_HUFF_IMAGE_SIZE`), so real files stay well under the cap, and Beacon's memory estimate for a
-WebP with lossless or alpha data counts 4,096 groups with the largest tables the decoder builds.
-
 ## Updating
 
-Copy the new release over this directory, keep this file, and apply the change again, or drop the
-vendoring once upstream bounds the groups itself.
+Copy the new release over this directory, keep this file, and apply each change again, or drop
+the vendoring once upstream covers them.

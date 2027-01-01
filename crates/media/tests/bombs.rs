@@ -136,14 +136,22 @@ fn anmf(width: u32, height: u32, chunks: &[Vec<u8>]) -> Vec<u8> {
 
 /// A VP8 chunk holding a flat key frame: zeroed partitions, large enough for every macroblock.
 fn vp8_flat(width: u16, height: u16) -> Vec<u8> {
+    vp8_padded(width, height, 0)
+}
+
+/// `vp8_flat` with `padding` more zeros in its last partition, which the decoder reads whole.
+fn vp8_padded(width: u16, height: u16, padding: usize) -> Vec<u8> {
     let partition = 16 + usize::from(width) * usize::from(height) / 256;
     let tag = (1_u32 << 4) | ((partition as u32) << 5);
-    let mut data = tag.to_le_bytes()[..3].to_vec();
-    data.extend_from_slice(&[0x9D, 0x01, 0x2A]);
-    data.extend_from_slice(&width.to_le_bytes());
-    data.extend_from_slice(&height.to_le_bytes());
-    data.resize(data.len() + 2 * partition, 0);
-    riff_chunk(b"VP8 ", &data)
+    let len = 10 + 2 * partition + padding;
+    let mut out = b"VP8 ".to_vec();
+    out.extend_from_slice(&(len as u32).to_le_bytes());
+    out.extend_from_slice(&tag.to_le_bytes()[..3]);
+    out.extend_from_slice(&[0x9D, 0x01, 0x2A]);
+    out.extend_from_slice(&width.to_le_bytes());
+    out.extend_from_slice(&height.to_le_bytes());
+    out.resize(8 + len + len % 2, 0);
+    out
 }
 
 /// A lossless WebP of `stream`, a bitstream for `width` × `height` without its header.
@@ -343,6 +351,24 @@ fn png_image_data_far_beyond_what_its_pixels_need_is_refused() {
     let bytes = png_opening_with(100, 100, &blocks.repeat((5 << 18) / blocks.len()), None);
     let error = refuse(&bytes, ImageFormat::Png);
     assert!(matches!(error, MediaError::Unreadable { .. }), "{error:?}");
+}
+
+#[test]
+fn lossy_webp_data_is_held_once() {
+    // A lossy frame's last partition is the rest of its chunk. image-webp read it into a buffer
+    // that grew as it went and then copied it, holding it up to three times over; the patched
+    // decoder reads it once, into a buffer of its size (vendor/image-webp/BEACON-PATCH.md).
+    let padding = 32 << 20;
+    let bytes = webp_file(&[vp8_padded(64, 64, padding)]);
+    let _turn = TURN.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
+    let mut decoder = image_webp::WebPDecoder::new(std::io::Cursor::new(&bytes)).unwrap();
+    let mut pixels = vec![0; decoder.output_buffer_size().unwrap()];
+    ALLOCATOR
+        .set_limit(ALLOCATOR.allocated() + padding + HEADROOM)
+        .unwrap();
+    let result = decoder.read_image(&mut pixels);
+    ALLOCATOR.set_limit(usize::MAX).unwrap();
+    result.expect("decoded with one copy of its data");
 }
 
 #[test]
