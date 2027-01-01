@@ -1,6 +1,7 @@
 import { Pressable, Text as NativeText, View, type StyleProp, type ViewStyle } from 'react-native';
 import { Avatar } from './Avatar';
 import { badgeBox } from './badgeModel';
+import { focusRingStyle, useFocusRing } from './focusRing';
 import { NotificationBadge } from './NotificationBadge';
 import { notificationLabel, notificationSummary } from './notificationListItemModel';
 import { Text } from './Text';
@@ -28,7 +29,7 @@ export interface NotificationListItemProps {
 /**
  * A notification in a list: the actor's initials, "**Ada Lovelace** mentioned you in **Design**", an
  * excerpt and the time, with a dot while unread. One button for screen readers, at least the
- * platform's touch target tall; pressed rows turn grey.
+ * platform's touch target tall; pressed rows turn grey, and keyboard focus draws S2's ring just inside.
  */
 export function NotificationListItem({
   actorName,
@@ -43,6 +44,7 @@ export function NotificationListItem({
 }: NotificationListItemProps) {
   const theme = useTheme();
   const { colors, spacing } = theme;
+  const { focusVisible, focusProps } = useFocusRing();
   const segments = notificationSummary(actorName, action, target);
   const label = notificationLabel({ actorName, action, target, excerpt, time, isUnread });
   const hasExcerpt = excerpt !== undefined && excerpt !== null && excerpt.trim() !== '';
@@ -53,6 +55,7 @@ export function NotificationListItem({
       accessibilityLabel={label}
       accessibilityHint={accessibilityHint}
       onPress={onPress}
+      {...focusProps}
       style={({ pressed }) => [
         {
           flexDirection: 'row',
@@ -63,6 +66,7 @@ export function NotificationListItem({
           paddingHorizontal: spacing[300],
           backgroundColor: pressed ? colors.gray[200] : 'transparent',
         },
+        focusRingStyle(colors, focusVisible, 'inside'),
         style,
       ]}
     >
