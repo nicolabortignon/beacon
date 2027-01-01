@@ -2,6 +2,7 @@
 #![allow(dead_code)] // Each test binary uses a different subset.
 
 pub mod accounts;
+pub mod chat;
 pub mod engagement;
 pub mod groups;
 pub mod media;

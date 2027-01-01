@@ -20,6 +20,7 @@ use utoipa_axum::router::OpenApiRouter;
 use utoipa_axum::routes;
 
 use crate::auth::{csrf, handlers as auth, session};
+use crate::chat::{self, members as chat_members, messages as chat_messages};
 use crate::groups::{self, members, requests};
 use crate::media::{serve as media, upload as uploads};
 use crate::{
@@ -136,6 +137,13 @@ pub(crate) fn documented_api_routes() -> OpenApiRouter<AppState> {
         .routes(routes!(announcements::end))
         .routes(routes!(announcements::acknowledgements))
         .routes(routes!(audit_log::list))
+        .routes(routes!(chat::list, chat::create))
+        .routes(routes!(chat::start_direct))
+        .routes(routes!(chat::get, chat::update))
+        .routes(routes!(chat_members::list, chat_members::add))
+        .routes(routes!(chat_members::change_role, chat_members::remove))
+        .routes(routes!(chat_messages::list, chat_messages::send))
+        .routes(routes!(chat_messages::mark_read))
 }
 
 async fn openapi_json() -> impl IntoResponse {

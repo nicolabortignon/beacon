@@ -1759,6 +1759,1063 @@
         ]
       }
     },
+    "/api/v1/conversations": {
+      "get": {
+        "tags": [
+          "chat"
+        ],
+        "summary": "Conversations",
+        "description": "The caller's conversations, latest activity first (the last message they can see, or when\nthey joined), paginated with `cursor` and `limit`. A one-to-one shows from its first message on;\na group from the moment it's started. A conversation that gets a message while pages are read\nmoves to the top, so refresh the first page on `message.created`.",
+        "operationId": "listConversations",
+        "parameters": [
+          {
+            "name": "cursor",
+            "in": "query",
+            "description": "The `nextCursor` of the previous page.",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "limit",
+            "in": "query",
+            "description": "Page size, 1 to 50 (default 20).",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "format": "int32",
+              "maximum": 50,
+              "minimum": 1
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "A page of conversations.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ConversationsPage"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "`unauthorized`.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiProblem"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "`validation_failed`: a bad `limit` or `cursor`.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiProblem"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "session": []
+          },
+          {
+            "bearer": []
+          }
+        ]
+      },
+      "post": {
+        "tags": [
+          "chat"
+        ],
+        "summary": "Start a group conversation",
+        "description": "A new group conversation with the people named, the caller as its admin. It's always new,\neven with the same people as another. Everyone in it gets `conversation.membership.changed`.\nStarting conversations shares the limit on creating posts, comments and groups: 20 a minute\nper person.",
+        "operationId": "createConversation",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/CreateConversationRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "201": {
+            "description": "Started.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Conversation"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "`unauthorized`.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiProblem"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "`validation_failed`: `memberIds` empty, naming someone who isn't an active person, or more than 250 people in all; or a bad `name`.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiProblem"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "`rate_limited`.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiProblem"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "session": []
+          },
+          {
+            "bearer": []
+          }
+        ]
+      }
+    },
+    "/api/v1/conversations/direct": {
+      "post": {
+        "tags": [
+          "chat"
+        ],
+        "summary": "Start a one-to-one conversation",
+        "description": "The caller's one-to-one conversation with someone: the one they already have (`200`), or a\nnew one (`201`). There is only ever one per pair, whoever starts it. It shows in their lists\nfrom its first message, and nobody is told until then: one opened before and left empty is\nanswered as new (`201`), and its times read as now until its first message, so neither person\nlearns that the other opened it first, or when. A new one (or an empty one) needs the other\nperson to be active; one with messages is returned whatever their state. Starting one shares the limit on creating\nposts, comments and groups: 20 a minute per person.",
+        "operationId": "startDirectConversation",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/StartDirectConversationRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "The one the two of them already have, with messages in it.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Conversation"
+                }
+              }
+            }
+          },
+          "201": {
+            "description": "Started.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Conversation"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "`unauthorized`.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiProblem"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "`validation_failed`: `userId` is the caller, nobody, or (for a new conversation) someone deactivated.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiProblem"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "`rate_limited`.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiProblem"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "session": []
+          },
+          {
+            "bearer": []
+          }
+        ]
+      }
+    },
+    "/api/v1/conversations/{id}": {
+      "get": {
+        "tags": [
+          "chat"
+        ],
+        "summary": "A conversation",
+        "description": "One of the caller's conversations. Anyone who isn't in it gets `not_found`, whatever their\nrole in the organisation.",
+        "operationId": "getConversation",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "description": "The conversation's ID.",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "The conversation.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Conversation"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "`unauthorized`.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiProblem"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "`not_found`: no such conversation the caller is in.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiProblem"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "session": []
+          },
+          {
+            "bearer": []
+          }
+        ]
+      },
+      "patch": {
+        "tags": [
+          "chat"
+        ],
+        "summary": "Rename a group conversation",
+        "description": "Gives a group conversation a name, or takes it away (`null` or blank). For its admins.\nIts members get `conversation.updated`. Renaming shares the limit on editing: 30 a minute per\nperson.",
+        "operationId": "updateConversation",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "description": "The conversation's ID.",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/UpdateConversationRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "The conversation.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Conversation"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "`unauthorized`.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiProblem"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "`forbidden`: not an admin, or a one-to-one.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiProblem"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "`not_found`: no such conversation the caller is in.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiProblem"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "`validation_failed`: a bad `name`.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiProblem"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "`rate_limited`.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiProblem"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "session": []
+          },
+          {
+            "bearer": []
+          }
+        ]
+      }
+    },
+    "/api/v1/conversations/{id}/members": {
+      "get": {
+        "tags": [
+          "chat"
+        ],
+        "summary": "A conversation's people",
+        "description": "Everyone in one of the caller's conversations, admins first, then by name, with who is\ndeactivated (`active: false`).",
+        "operationId": "listConversationMembers",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "description": "The conversation's ID.",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Everyone in it.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ConversationMembers"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "`unauthorized`.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiProblem"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "`not_found`: no such conversation the caller is in.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiProblem"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "session": []
+          },
+          {
+            "bearer": []
+          }
+        ]
+      },
+      "post": {
+        "tags": [
+          "chat"
+        ],
+        "summary": "Add people to a group conversation",
+        "description": "Adds active people to a group conversation, as members. For its admins. Those already in it\nare skipped. Newcomers see the messages sent from now on, not the ones before. Each newcomer\ngets `conversation.membership.changed`, and the members `conversation.updated`. Shares the\nlimit on editing: 30 a minute per person.",
+        "operationId": "addConversationMembers",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "description": "The conversation's ID.",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/AddConversationMembersRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "Everyone in it now.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ConversationMembers"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "`unauthorized`.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiProblem"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "`forbidden`: not an admin, or a one-to-one.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiProblem"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "`not_found`: no such conversation the caller is in.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiProblem"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "`validation_failed`: `userIds` empty, naming someone who isn't an active person, or past 250 people in all.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiProblem"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "`rate_limited`.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiProblem"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "session": []
+          },
+          {
+            "bearer": []
+          }
+        ]
+      }
+    },
+    "/api/v1/conversations/{id}/members/{userId}": {
+      "delete": {
+        "tags": [
+          "chat"
+        ],
+        "summary": "Leave a group conversation, or remove someone",
+        "description": "With the caller's own ID: leaves a group conversation, which anyone in it can do. When the\nlast admin leaves, the person there longest becomes admin; when the last person leaves, the\nconversation is deleted with its messages. With someone else's: removes them, for its\nadmins. Either way they get `conversation.membership.changed` (with `role: null`) and hear\nnothing more of it; the others get `conversation.updated`. Nobody leaves a one-to-one.\nRemoving shares the limit on editing (30 a minute per person); leaving isn't limited.",
+        "operationId": "removeConversationMember",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "description": "The conversation's ID.",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          },
+          {
+            "name": "userId",
+            "in": "path",
+            "description": "The member's user ID: the caller's own to leave.",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": "Left, or removed."
+          },
+          "401": {
+            "description": "`unauthorized`.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiProblem"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "`forbidden`: removing someone without being an admin, or a one-to-one.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiProblem"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "`not_found`: no such conversation the caller is in, or nobody with this ID in it.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiProblem"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "`rate_limited`.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiProblem"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "session": []
+          },
+          {
+            "bearer": []
+          }
+        ]
+      },
+      "patch": {
+        "tags": [
+          "chat"
+        ],
+        "summary": "Change someone's role in a group conversation",
+        "description": "Makes someone in a group conversation an admin or a member. For its admins. The last admin\ncan't make themselves a member (`last_admin`). The person gets\n`conversation.membership.changed`, and the members `conversation.updated`. Shares the limit\non editing: 30 a minute per person.",
+        "operationId": "changeConversationRole",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "description": "The conversation's ID.",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          },
+          {
+            "name": "userId",
+            "in": "path",
+            "description": "The member's user ID.",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ChangeConversationRoleRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "The member, with their role now.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ConversationMember"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "`unauthorized`.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiProblem"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "`forbidden`: not an admin, or a one-to-one.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiProblem"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "`not_found`: no such conversation the caller is in, or nobody with this ID in it.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiProblem"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "`last_admin`.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiProblem"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "`validation_failed`: not a role.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiProblem"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "`rate_limited`.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiProblem"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "session": []
+          },
+          {
+            "bearer": []
+          }
+        ]
+      }
+    },
+    "/api/v1/conversations/{id}/messages": {
+      "get": {
+        "tags": [
+          "chat"
+        ],
+        "summary": "A conversation's messages",
+        "description": "The messages of one of the caller's conversations that they can see (those sent since they\njoined): the newest page first, oldest first within each page. `olderCursor` loads the page\nbefore.",
+        "operationId": "listConversationMessages",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "description": "The conversation's ID.",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          },
+          {
+            "name": "before",
+            "in": "query",
+            "description": "The `olderCursor` of the page after this one: loads the messages before it.",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "limit",
+            "in": "query",
+            "description": "Page size, 1 to 50 (default 20).",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "format": "int32",
+              "maximum": 50,
+              "minimum": 1
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "A page of messages.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ConversationMessagesPage"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "`unauthorized`.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiProblem"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "`not_found`: no such conversation the caller is in.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiProblem"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "`validation_failed`: a bad `limit` or `before`.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiProblem"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "session": []
+          },
+          {
+            "bearer": []
+          }
+        ]
+      },
+      "post": {
+        "tags": [
+          "chat"
+        ],
+        "summary": "Send a message",
+        "description": "Sends a message to one of the caller's conversations, and marks the conversation read up to\nit. Its members get `message.created`, with the message. Not to a one-to-one with someone\nwhose account is deactivated (`forbidden`). With an `Idempotency-Key`, repeating the request\n(same conversation, same body) returns the message already sent with `200` instead of sending\nit again; reusing the key in the same conversation for a different message is\n`validation_failed` on `Idempotency-Key`. Keys are per conversation. 60 messages a minute per\nperson.",
+        "operationId": "sendMessage",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "description": "The conversation's ID.",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          },
+          {
+            "name": "Idempotency-Key",
+            "in": "header",
+            "description": "1 to 64 visible ASCII characters, unique per message in the conversation: repeating it returns the message it sent.",
+            "required": false,
+            "schema": {
+              "type": [
+                "string",
+                "null"
+              ]
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/SendMessageRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "Already sent with this `Idempotency-Key`: that message.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ConversationMessage"
+                }
+              }
+            }
+          },
+          "201": {
+            "description": "Sent.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ConversationMessage"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "`unauthorized`.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiProblem"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "`forbidden`: a one-to-one with someone whose account is deactivated.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiProblem"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "`not_found`: no such conversation the caller is in.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiProblem"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "`validation_failed`: the body, or an `Idempotency-Key` that's malformed or was used for a different message.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiProblem"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "`rate_limited`.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiProblem"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "session": []
+          },
+          {
+            "bearer": []
+          }
+        ]
+      }
+    },
+    "/api/v1/conversations/{id}/read": {
+      "post": {
+        "tags": [
+          "chat"
+        ],
+        "summary": "Mark a conversation read",
+        "description": "Moves the caller's \"last read\" marker in one of their conversations up to the newest message,\nor up to `upTo`, and answers with their unread counts. The marker never moves back, so marking\nan older message read changes nothing. 300 a minute per person.",
+        "operationId": "markConversationRead",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "description": "The conversation's ID.",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/MarkConversationReadRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "Marked read: the caller's unread counts now.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/UnreadCounts"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "`unauthorized`.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiProblem"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "`not_found`: no such conversation the caller is in.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiProblem"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "`validation_failed`: `upTo` isn't a message of this conversation the caller can see.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiProblem"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "`rate_limited`.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiProblem"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "session": []
+          },
+          {
+            "bearer": []
+          }
+        ]
+      }
+    },
     "/api/v1/feed": {
       "get": {
         "tags": [
@@ -4397,7 +5454,7 @@
           "notifications"
         ],
         "summary": "Unread counts",
-        "description": "How many notifications (and, once chat arrives, chats) the caller hasn't read, for the badges\nin the navigation. Notifications that don't show (see `GET /me/notifications`) aren't\ncounted, and the count stops at 100, which stands for \"99+\". `chat` is 0 for now.",
+        "description": "How many notifications the caller hasn't read, and how many of their conversations have\nunread messages, for the badges in the navigation. Notifications that don't show (see\n`GET /me/notifications`) aren't counted. Each count stops at 100, which stands for \"99+\".",
         "operationId": "getUnreadCounts",
         "responses": {
           "200": {
@@ -7177,6 +8234,24 @@
           }
         }
       },
+      "AddConversationMembersRequest": {
+        "type": "object",
+        "description": "Add people to a group conversation.",
+        "required": [
+          "userIds"
+        ],
+        "properties": {
+          "userIds": {
+            "type": "array",
+            "items": {
+              "type": "string",
+              "format": "uuid"
+            },
+            "description": "Active people; those already in it are skipped. At most 250 people in all."
+          }
+        },
+        "additionalProperties": false
+      },
       "AddMembersRequest": {
         "type": "object",
         "description": "Add people to a group.",
@@ -7791,6 +8866,19 @@
           }
         }
       },
+      "ChangeConversationRoleRequest": {
+        "type": "object",
+        "description": "Change someone's role in a group conversation.",
+        "required": [
+          "role"
+        ],
+        "properties": {
+          "role": {
+            "$ref": "#/components/schemas/ChatRole"
+          }
+        },
+        "additionalProperties": false
+      },
       "ChangeRoleRequest": {
         "type": "object",
         "description": "Change a member's role.",
@@ -7803,6 +8891,14 @@
           }
         },
         "additionalProperties": false
+      },
+      "ChatRole": {
+        "type": "string",
+        "description": "Someone's role in a conversation. Both people in a one-to-one are members.",
+        "enum": [
+          "admin",
+          "member"
+        ]
       },
       "ClientKind": {
         "type": "string",
@@ -8051,6 +9147,316 @@
           }
         }
       },
+      "Conversation": {
+        "type": "object",
+        "description": "A conversation the caller is in.",
+        "required": [
+          "id",
+          "kind",
+          "name",
+          "members",
+          "memberCount",
+          "lastMessage",
+          "unreadCount",
+          "lastReadMessageId",
+          "createdAt",
+          "lastActivityAt",
+          "viewer"
+        ],
+        "properties": {
+          "createdAt": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "kind": {
+            "$ref": "#/components/schemas/ConversationKind"
+          },
+          "lastActivityAt": {
+            "type": "string",
+            "format": "date-time",
+            "description": "When the last message the caller can see was sent, or when they joined: the list's order.\n(Nothing from before they joined shows, not even when it was said.)"
+          },
+          "lastMessage": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/ConversationMessagePreview",
+                "description": "The newest message the caller can see, or `null` when there's none."
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "lastReadMessageId": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "uuid",
+            "description": "The newest message the caller has read, or `null` when none: \"New messages\" come after it."
+          },
+          "memberCount": {
+            "type": "integer",
+            "format": "int64",
+            "description": "Everyone in it, the caller included."
+          },
+          "members": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/ConversationMember"
+            },
+            "description": "Up to 5 of the other people (never the caller), those there longest first: for a\none-to-one, the other person."
+          },
+          "name": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "A group's name, or `null` when it has none (clients name it after its members); always\n`null` for a one-to-one.",
+            "example": "Launch crew"
+          },
+          "unreadCount": {
+            "type": "integer",
+            "format": "int64",
+            "description": "Messages from others after the caller's last read one, up to 100: 100 stands for \"99+\".",
+            "maximum": 100
+          },
+          "viewer": {
+            "$ref": "#/components/schemas/ConversationViewer"
+          }
+        }
+      },
+      "ConversationKind": {
+        "type": "string",
+        "description": "A one-to-one conversation, or a group one.",
+        "enum": [
+          "direct",
+          "group"
+        ]
+      },
+      "ConversationMember": {
+        "type": "object",
+        "description": "Someone in a conversation.",
+        "required": [
+          "user",
+          "role",
+          "joinedAt",
+          "active"
+        ],
+        "properties": {
+          "active": {
+            "type": "boolean",
+            "description": "`false` once their account is deactivated: they receive nothing until it's reactivated."
+          },
+          "joinedAt": {
+            "type": "string",
+            "format": "date-time",
+            "description": "When they joined (for a one-to-one, when it was started)."
+          },
+          "role": {
+            "$ref": "#/components/schemas/ChatRole"
+          },
+          "user": {
+            "$ref": "#/components/schemas/UserSummary"
+          }
+        }
+      },
+      "ConversationMembers": {
+        "type": "object",
+        "description": "Everyone in a conversation.",
+        "required": [
+          "items"
+        ],
+        "properties": {
+          "items": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/ConversationMember"
+            },
+            "description": "Admins first, then everyone by name."
+          }
+        }
+      },
+      "ConversationMembershipChangedData": {
+        "type": "object",
+        "description": "`conversation.membership.changed`.",
+        "required": [
+          "conversationId",
+          "role"
+        ],
+        "properties": {
+          "conversationId": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "role": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/ChatRole",
+                "description": "The person's role in the conversation now, or `null` when they're no longer in it."
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        }
+      },
+      "ConversationMessage": {
+        "type": "object",
+        "description": "A message in a conversation.",
+        "required": [
+          "id",
+          "conversationId",
+          "author",
+          "body",
+          "createdAt"
+        ],
+        "properties": {
+          "author": {
+            "$ref": "#/components/schemas/UserSummary"
+          },
+          "body": {
+            "type": "string",
+            "description": "Beacon Markdown source. Parse it with `parseBeaconMarkdown`; never render it as HTML.",
+            "example": "Lunch at 12:30, @[Ada Lovelace](user:0190f5a4-1c2d-7e3f-8a9b-0c1d2e3f4a5b)?"
+          },
+          "conversationId": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "createdAt": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "id": {
+            "type": "string",
+            "format": "uuid"
+          }
+        }
+      },
+      "ConversationMessagePreview": {
+        "type": "object",
+        "description": "The last message of a conversation, for the list.",
+        "required": [
+          "id",
+          "author",
+          "excerpt",
+          "createdAt"
+        ],
+        "properties": {
+          "author": {
+            "$ref": "#/components/schemas/UserSummary"
+          },
+          "createdAt": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "excerpt": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Its plain text, at most 140 characters, never Markdown or HTML (the rules of notification\nexcerpts); `null` when there's no text.",
+            "example": "Lunch at 12:30, @Ada Lovelace?"
+          },
+          "id": {
+            "type": "string",
+            "format": "uuid"
+          }
+        }
+      },
+      "ConversationMessagesPage": {
+        "type": "object",
+        "description": "A page of a conversation's messages.",
+        "required": [
+          "items",
+          "olderCursor"
+        ],
+        "properties": {
+          "items": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/ConversationMessage"
+            },
+            "description": "Oldest first within the page; the first page holds the newest messages."
+          },
+          "olderCursor": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Pass as `before` for the page of older messages; `null` on the oldest page the caller\ncan see."
+          }
+        }
+      },
+      "ConversationUpdatedData": {
+        "type": "object",
+        "description": "`conversation.updated`.",
+        "required": [
+          "conversationId"
+        ],
+        "properties": {
+          "conversationId": {
+            "type": "string",
+            "format": "uuid"
+          }
+        }
+      },
+      "ConversationViewer": {
+        "type": "object",
+        "description": "What the caller may do in a conversation.",
+        "required": [
+          "canSend",
+          "canRename",
+          "canManageMembers",
+          "canLeave"
+        ],
+        "properties": {
+          "canLeave": {
+            "type": "boolean"
+          },
+          "canManageMembers": {
+            "type": "boolean",
+            "description": "Add people, remove others and change roles."
+          },
+          "canRename": {
+            "type": "boolean"
+          },
+          "canSend": {
+            "type": "boolean",
+            "description": "`false` in a one-to-one with someone whose account is deactivated."
+          }
+        }
+      },
+      "ConversationsPage": {
+        "type": "object",
+        "description": "A page of the caller's conversations.",
+        "required": [
+          "items",
+          "nextCursor"
+        ],
+        "properties": {
+          "items": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/Conversation"
+            },
+            "description": "Latest activity first."
+          },
+          "nextCursor": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Pass as `cursor` for the next page; `null` on the last page."
+          }
+        }
+      },
       "CreateCommentRequest": {
         "type": "object",
         "description": "Write a comment.",
@@ -8070,6 +9476,32 @@
             ],
             "format": "uuid",
             "description": "The comment this replies to, on the same post. Naming a reply adds to that reply's\nthread, under its top-level comment."
+          }
+        },
+        "additionalProperties": false
+      },
+      "CreateConversationRequest": {
+        "type": "object",
+        "description": "Start a group conversation.",
+        "required": [
+          "memberIds"
+        ],
+        "properties": {
+          "memberIds": {
+            "type": "array",
+            "items": {
+              "type": "string",
+              "format": "uuid"
+            },
+            "description": "The people to talk with, besides the caller (who is added as its admin, and may be left\nout here): 1 to 249 active people."
+          },
+          "name": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "One line of up to 80 characters; left out, `null` or blank for none.",
+            "example": "Launch crew"
           }
         },
         "additionalProperties": false
@@ -9008,6 +10440,18 @@
         },
         "additionalProperties": false
       },
+      "MarkConversationReadRequest": {
+        "type": "object",
+        "description": "Mark a conversation read.",
+        "properties": {
+          "upTo": {
+            "type": "string",
+            "format": "uuid",
+            "description": "Read up to and including this message: pass the newest one shown, so any that arrived\nsince stay unread. Left out: up to the newest message."
+          }
+        },
+        "additionalProperties": false
+      },
       "MarkNotificationsReadRequest": {
         "type": "object",
         "description": "Mark the caller's notifications read.",
@@ -9068,6 +10512,23 @@
                 "type": "null"
               }
             ]
+          }
+        }
+      },
+      "MessageCreatedData": {
+        "type": "object",
+        "description": "`message.created`: the message, read when it's delivered.",
+        "required": [
+          "conversationId",
+          "message"
+        ],
+        "properties": {
+          "conversationId": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "message": {
+            "$ref": "#/components/schemas/ConversationMessage"
           }
         }
       },
@@ -10324,6 +11785,66 @@
           },
           {
             "type": "object",
+            "description": "A chat message was sent: here it is, as `GET /conversations/{id}/messages` lists it.",
+            "required": [
+              "data",
+              "type"
+            ],
+            "properties": {
+              "data": {
+                "$ref": "#/components/schemas/MessageCreatedData",
+                "description": "A chat message was sent: here it is, as `GET /conversations/{id}/messages` lists it."
+              },
+              "type": {
+                "type": "string",
+                "enum": [
+                  "message.created"
+                ]
+              }
+            }
+          },
+          {
+            "type": "object",
+            "description": "A group conversation was renamed, or its people or their roles changed: refetch it.",
+            "required": [
+              "data",
+              "type"
+            ],
+            "properties": {
+              "data": {
+                "$ref": "#/components/schemas/ConversationUpdatedData",
+                "description": "A group conversation was renamed, or its people or their roles changed: refetch it."
+              },
+              "type": {
+                "type": "string",
+                "enum": [
+                  "conversation.updated"
+                ]
+              }
+            }
+          },
+          {
+            "type": "object",
+            "description": "The person started or was added to a conversation, was made admin or member, or left or\nwas removed: add, refetch or drop it.",
+            "required": [
+              "data",
+              "type"
+            ],
+            "properties": {
+              "data": {
+                "$ref": "#/components/schemas/ConversationMembershipChangedData",
+                "description": "The person started or was added to a conversation, was made admin or member, or left or\nwas removed: add, refetch or drop it."
+              },
+              "type": {
+                "type": "string",
+                "enum": [
+                  "conversation.membership.changed"
+                ]
+              }
+            }
+          },
+          {
+            "type": "object",
             "description": "What was missed can't be replayed: refetch whatever is on screen.",
             "required": [
               "data",
@@ -10383,7 +11904,7 @@
             }
           }
         ],
-        "description": "What a message says, by `type`, with its `data`. Events about a group's content reach\nwhoever can read that group's posts when the event is delivered; `membership.changed`,\n`announcement.acknowledged` and `notification.created` reach only the person they're about;\n`resync`, `ready` and `heartbeat` belong to the socket."
+        "description": "What a message says, by `type`, with its `data`. Events about a group's content reach\nwhoever can read that group's posts when the event is delivered; `message.created` and\n`conversation.updated` reach whoever is in the conversation then (a message only those who\nwere there when it was sent); `membership.changed`, `announcement.acknowledged`,\n`notification.created` and `conversation.membership.changed` reach only the person they're\nabout; `resync`, `ready` and `heartbeat` belong to the socket."
       },
       "RealtimeMessage": {
         "allOf": [
@@ -10461,7 +11982,9 @@
           "comments",
           "reactions",
           "votes",
-          "views"
+          "views",
+          "conversations",
+          "messages"
         ],
         "properties": {
           "comments": {
@@ -10469,9 +11992,19 @@
             "format": "int64",
             "description": "Comments and replies."
           },
+          "conversations": {
+            "type": "integer",
+            "format": "int64",
+            "description": "Chat conversations, one-to-one and group. (Counts stored before chat have none.)"
+          },
           "groups": {
             "type": "integer",
             "format": "int64"
+          },
+          "messages": {
+            "type": "integer",
+            "format": "int64",
+            "description": "Chat messages."
           },
           "people": {
             "type": "integer",
@@ -10891,6 +12424,21 @@
         },
         "additionalProperties": false
       },
+      "SendMessageRequest": {
+        "type": "object",
+        "description": "Send a message.",
+        "required": [
+          "body"
+        ],
+        "properties": {
+          "body": {
+            "type": "string",
+            "description": "Beacon Markdown: 1 to 4,000 characters after trimming, at least one of them visible,\nmentioning at most 50 people and using at most 30 hashtags.",
+            "example": "Lunch at 12:30, @[Ada Lovelace](user:0190f5a4-1c2d-7e3f-8a9b-0c1d2e3f4a5b)?"
+          }
+        },
+        "additionalProperties": false
+      },
       "Session": {
         "type": "object",
         "description": "A signed-in device.",
@@ -11065,6 +12613,21 @@
           }
         }
       },
+      "StartDirectConversationRequest": {
+        "type": "object",
+        "description": "Start, or open, a one-to-one conversation.",
+        "required": [
+          "userId"
+        ],
+        "properties": {
+          "userId": {
+            "type": "string",
+            "format": "uuid",
+            "description": "The other person: anyone but the caller, active to start a new conversation."
+          }
+        },
+        "additionalProperties": false
+      },
       "TextRange": {
         "type": "object",
         "description": "A range of a text, in UTF-16 code units (JavaScript string indices), end exclusive.",
@@ -11129,7 +12692,8 @@
           "chat": {
             "type": "integer",
             "format": "int64",
-            "description": "Unread chats: 0 until chat arrives."
+            "description": "Conversations with messages the caller hasn't read, up to 100: 100 stands for \"99+\", or\nmore.",
+            "maximum": 100
           },
           "notifications": {
             "type": "integer",
@@ -11149,6 +12713,24 @@
           "body": {
             "type": "string",
             "description": "Beacon Markdown, under the same rules as when it was written."
+          }
+        },
+        "additionalProperties": false
+      },
+      "UpdateConversationRequest": {
+        "type": "object",
+        "description": "Rename a group conversation.",
+        "required": [
+          "name"
+        ],
+        "properties": {
+          "name": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "One line of up to 80 characters; `null` or blank takes the name away.",
+            "example": "Launch crew"
           }
         },
         "additionalProperties": false
@@ -11524,6 +13106,10 @@
     {
       "name": "announcements",
       "description": "Company announcements, pinned until acknowledged, and who has acknowledged them."
+    },
+    {
+      "name": "chat",
+      "description": "One-to-one and group conversations, their people and messages, and the caller's last-read marker. Only members can read a conversation or learn that it exists."
     },
     {
       "name": "realtime",
