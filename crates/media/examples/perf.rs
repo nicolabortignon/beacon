@@ -196,11 +196,14 @@ fn measure(path: &Path, runs: usize, limits: &str) {
     println!("  variants: {}", sizes.join(", "));
 }
 
+/// Makes a test image.
+type Generator = fn() -> Vec<u8>;
+
 /// The file name and a generator for each 8000 × 8000 case: a PNG fading to transparent, a
 /// lossless WebP of the same, a flat lossy WebP, the same with an alpha plane uncompressed or
 /// compressed losslessly, and a GIF of one frame with transparent pixels.
-fn at_64_megapixels(case: &str) -> Option<(&'static str, fn() -> Vec<u8>)> {
-    let generate: (&'static str, fn() -> Vec<u8>) = match case {
+fn at_64_megapixels(case: &str) -> Option<(&'static str, Generator)> {
+    let generate: (&'static str, Generator) = match case {
         "png64" => ("beacon-perf-8000x8000-alpha.png", || {
             transparent_png(8000, 8000)
         }),
