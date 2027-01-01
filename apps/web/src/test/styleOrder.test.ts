@@ -1,5 +1,3 @@
-import {readdirSync, readFileSync} from 'node:fs';
-import {join, relative} from 'node:path';
 import ts from 'typescript';
 import {describe, expect, it} from 'vitest';
 
@@ -8,15 +6,16 @@ import {describe, expect, it} from 'vitest';
 // the visual QA of 2027-01-01 found a skip link whose text matched its background (1:1) and a "+2"
 // on a black scrim in near-black, both for this reason. Write `color` after `font`.
 
-const SRC = join(__dirname, '..');
-
-function sourceFiles(dir: string): string[] {
-  return readdirSync(dir, {withFileTypes: true}).flatMap(entry => {
-    const path = join(dir, entry.name);
-    if (entry.isDirectory()) return sourceFiles(path);
-    return /\.tsx?$/.test(entry.name) && !/\.test\.tsx?$/.test(entry.name) ? [path] : [];
-  });
-}
+// Every source file under src/, as text, keyed by its path from src/ ("posts/PostCard.tsx").
+const SOURCES = Object.fromEntries(
+  Object.entries(
+    import.meta.glob<string>(['../**/*.{ts,tsx}', '!../**/*.test.{ts,tsx}'], {
+      query: '?raw',
+      import: 'default',
+      eager: true
+    })
+  ).map(([path, text]) => [path.replace(/^\.\.\//, ''), text])
+);
 
 function keyOf(property: ts.PropertyAssignment): string | null {
   const {name} = property;
@@ -24,8 +23,8 @@ function keyOf(property: ts.PropertyAssignment): string | null {
 }
 
 /** `file:line` of each `style({…})` whose `color` comes before its `font`. */
-function colorBeforeFont(file: string): string[] {
-  const source = ts.createSourceFile(file, readFileSync(file, 'utf8'), ts.ScriptTarget.Latest, true);
+function colorBeforeFont(file: string, text: string): string[] {
+  const source = ts.createSourceFile(file, text, ts.ScriptTarget.Latest, true);
   const found: string[] = [];
   const visit = (node: ts.Node) => {
     const [argument] = ts.isCallExpression(node) ? node.arguments : [];
@@ -42,7 +41,7 @@ function colorBeforeFont(file: string): string[] {
       const font = keys.indexOf('font');
       if (color !== -1 && font !== -1 && color < font) {
         const {line} = source.getLineAndCharacterOfPosition(properties[color]!.getStart());
-        found.push(`${relative(SRC, file)}:${line + 1}`);
+        found.push(`${file}:${line + 1}`);
       }
     }
     ts.forEachChild(node, visit);
@@ -57,8 +56,8 @@ const FIXES_PENDING = ['app/AppShell.tsx', 'app/Initials.tsx'];
 
 describe('style macro key order', () => {
   it('never writes a colour that a later `font` would throw away', () => {
-    const offenders = sourceFiles(SRC)
-      .flatMap(colorBeforeFont)
+    const offenders = Object.entries(SOURCES)
+      .flatMap(([file, text]) => colorBeforeFont(file, text))
       .filter(offender => !FIXES_PENDING.some(file => offender.startsWith(`${file}:`)));
     expect(offenders).toEqual([]);
   });
