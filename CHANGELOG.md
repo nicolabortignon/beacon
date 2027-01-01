@@ -7,6 +7,36 @@ Each release opens with a one-line summary: a sentence under its heading, before
 
 ## [Unreleased]
 
+Comments, reactions, polls and seen-by; photos, files and link previews; and a What's new page.
+
+### Added
+- Comments on posts, on web and mobile, in Beacon Markdown with @mentions, and one level of replies: a reply to a reply joins the same thread. Members of the post's group comment; authors edit their comments, and earlier versions are kept; authors, group admins and moderators delete them, which hides a comment's replies too. Archived groups take no new comments.
+- Reactions to posts and comments: like, love, celebrate, thanks, insightful, funny and sad, one per person on each, with counts and a list of who reacted, by reaction.
+- Polls: a post can ask its question with 2 to 10 options, single or multiple choice, and close by itself at a time from 5 minutes to 90 days ahead. Members vote, change and withdraw their votes while it's open; everyone who can read the post sees the results and who voted for what. The author, group admins and moderators can close a poll early.
+- Seen-by: everyone who can read a post sees how many people have seen it, and its author and the group's admins and moderators see who.
+- Photos and files on posts, up to 10 on each in place of a poll. Photos can have descriptions, edits can add, remove and reorder attachments, and a post with some needs no text. Photos (JPEG, PNG, GIF and WebP) are cleaned on the server: turned upright, stripped of their metadata (location and camera details included; only the colour profile's colour data stays) and stored in three sizes, with GIFs still animated. They show in a grid and open full size in a viewer. Other files are kept as uploaded and only ever downloaded. Uploads that never make it into a post are deleted after 24 hours, and files an edit removes, after 30 days.
+- Link previews: a post's first link gets a card with the page's title, description, site name and image. The server fetches and stores them, so readers' devices never contact the linked site. Composers show the preview before posting, and authors can turn it off for a post; posts with photos, files or a poll have none.
+- A What's new page in the web app, with each release's highlights and changes, newest first. The version in the app's footer links to it.
+- Server settings: `BEACON_MEDIA_DIR`, where uploads are kept; `BEACON_UPLOAD_MAX_MB`, the largest upload in MiB (1 to 2048, 100 unless set); `BEACON_LINK_PREVIEWS`, `on` or `off`; and `BEACON_LINK_PREVIEW_DENY`, addresses link previews never fetch from. The Compose files set `BEACON_MEDIA_DIR` to their media volume and pass the others on from `.env`.
+- NAS: uploads live in a second Docker volume, `beacon-staging_media`, which deploys create when it's missing; the database dumps don't include it. The stack files now carry a version, 2 with this release, and the auto-updater doesn't deploy a release that needs newer stack files than the NAS has: it asks for `scripts/deploy-nas.sh` instead. Updaters installed before this release don't check, so run `scripts/deploy-nas.sh` before releasing 0.0.4 or straight after (see `docs/ops/nas.md`). For self-hosting, `deploy/compose.yaml` keeps uploads in a `media` volume.
+
+### Changed
+- The server needs `BEACON_MEDIA_DIR`, a directory it can write to, and refuses to start without it, so a stack without a media volume can't keep uploads inside its container. `/api/ready` also checks that the directory can be written to, and its answer stands for 5 seconds. `scripts/dev/env.sh` sets it to the checkout's `.data/media`.
+- NAS deploys switch PostgreSQL to another volume only when `.env` asks for it with `BEACON_SWITCH_DB_VOLUME`, and the new `beaconctl start` starts Beacon again without recreating PostgreSQL. `scripts/deploy-nas.sh` won't put older stack files back without `--allow-older-stack`.
+
+### Security
+- Images are decoded and encoded again on the server, so none is stored as it came. Image bombs are refused before they're decoded: images over 64 megapixels or 16,384 pixels on a side, GIFs over 1,000 frames or 250 megapixels in all, and image files over 128 MiB. An image that takes over 15 seconds is refused too, and at most two are processed at once, within 768 MiB of memory. Uploads are typed by their bytes, never by what the client says, and every file that isn't an image, SVG and HTML included, is served only as a download, under a sandboxing content security policy. Photos and files follow their post: whoever can't read the post gets "not found".
+- Link previews are fetched only by the server, over `http` and `https` on ports 80 and 443, and only from public addresses: private, loopback, link-local and other special-purpose ranges are never fetched, however a link or its redirects spell them, and `BEACON_LINK_PREVIEW_DENY` adds the organisation's own addresses. Each fetch is limited in time and size, at most two run at once, and each person gets a share; nothing sent identifies the organisation or the person.
+- Links whose host a browser would read differently from the text (an overlong host, a backslash before an `@`, a look-alike full stop) show as text, not links.
+- New limits per person: comments count towards the 20 a minute for creating posts and groups; reactions and poll votes share 120 a minute; reports of seen posts get 60 a minute; post edits, uploads and link previews get 30 a minute each. Comments removed and polls closed by someone other than their author are audited.
+
+### Fixed
+- Composers warn about every line the server would refuse for its indent, such as a numbered item indented under another, and name the same line.
+- The web composer asks for text that shows before sending, as the server does, so a body of invisible characters alone is no longer sent only to be refused.
+- Retrying a post that may have gone through can no longer post it twice, on web and mobile: retries keep the first try's `Idempotency-Key` even after the server refuses one (for the rate limit, say). On the web, a post sent as the session ends signs out like any other request and is kept for its author; nothing of it reaches whoever signs in next.
+- A bare link followed by a right-to-left mark, common in Hebrew and Arabic text, ends before the mark instead of taking it in.
+- NAS deploys: a failed switch of database volume never leaves Beacon stopped without saying so, nor lets a reboot start it on an empty database, and a deploy that can't tell which volume PostgreSQL has changes nothing. An empty database with a deployed version is always refused. A restore whose `DROP DATABASE` failed or was cut short no longer reports the database unchanged. Recovery steps start Beacon without recreating PostgreSQL, and `scripts/deploy-nas.sh` says when rebuilding the auto-updater fails.
+
 ## [0.0.3] - 2026-12-31
 
 Groups, posts in Beacon Markdown and feeds, on web and mobile.
