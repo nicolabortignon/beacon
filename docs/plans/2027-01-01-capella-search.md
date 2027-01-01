@@ -139,5 +139,8 @@ export const SEARCH_LIMITS = {
 - **Vitest (web):** the page's states (no query, loading, results, no results, error with retry), tabs, highlighted snippets rendered as text (Markdown and HTML shown literally), result links (people, groups, posts, comments to their post), "Show more", the polite result count, and the address keeping `q` and `type`.
 - **Mobile:** the search screen's flow (query, tabs, results, empty, error, load more) and the header button on Home.
 
+## Follow-ups
+- **A time limit per search, and a cap on searches at once.** The 5 seconds are Postgres's `statement_timeout`, so they limit each statement, not the search: a first page of `all` runs several (the full-text page, loading its posts and comments, people, groups and their descriptions), and could take longer than 5 seconds in all. Nor is the number of searches running at once capped, beyond each person's 60 a minute, so many people searching together could take most of the pool's connections. Later: run each search and typeahead under a `tokio::time::timeout` for the whole request, and take a permit from a small semaphore (a few searches at once per server) first, answering `503 busy` with `Retry-After` when none is free or the time runs out.
+
 ## Handover (Aston's lane)
 The header's "Search Beacon" field in `apps/web/src/app/AppShell.tsx` should navigate to `/search?q=<text>` on submit. The `/search` page works on its own without it.
