@@ -258,19 +258,17 @@ pub(crate) async fn list(
 ) -> Result<Json<GroupMemberPage>, ApiError> {
     let group = super::visible(&auth, &id).await?;
     let limit = page::limit(query.limit.as_deref(), page::DEFAULT_LIMIT, page::MAX_LIMIT)?;
-    let search = query
-        .q
-        .as_deref()
-        .map(str::trim)
+    // Control characters are spaces, as in search (a NUL can't even reach Postgres).
+    let search = Some(crate::search::clean(query.q.as_deref()))
         .filter(|q| !q.is_empty())
-        .map(str::to_lowercase);
+        .map(|q| q.to_lowercase());
     if search
         .as_ref()
         .is_some_and(|q| q.chars().count() > MAX_QUERY)
     {
         return Err(ApiError::invalid("q", "Use at most 100 characters."));
     }
-    let cursor = MemberCursor::decode(query.cursor.as_deref())?;
+    let cursor = MemberCursor::decode_named(query.cursor.as_deref(), |cursor| &cursor.name)?;
     let rows = sqlx::query_as::<_, MemberRow>(concat!(
         select_members!(),
         "where m.group_id = $1 and u.status = 'active' \
