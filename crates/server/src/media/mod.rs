@@ -12,11 +12,11 @@ pub(crate) mod serve;
 pub mod store;
 pub(crate) mod upload;
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, HashMap};
 use std::fmt;
 use std::io;
-use std::sync::Arc;
 use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::time::Duration;
 
 use axum::extract::FromRequestParts;
@@ -25,7 +25,7 @@ use axum::http::request::Parts;
 use serde::{Deserialize, Serialize};
 use sqlx::PgExecutor;
 use time::OffsetDateTime;
-use tokio::sync::Semaphore;
+use tokio::sync::{OwnedSemaphorePermit, Semaphore};
 use utoipa::ToSchema;
 use uuid::Uuid;
 
@@ -50,6 +50,19 @@ pub const UPLOAD_STEP: u64 = 8 * 1024 * 1024;
 pub const PROCESSING_BUDGET: u64 = 768 * 1024 * 1024;
 /// Images processed at once, whatever their size.
 pub const IMAGES_AT_ONCE: usize = 2;
+/// Uploaded images each person may have queued or processing at once. Another is refused
+/// (`rate_limited`) until one of them is done; files don't count.
+pub const IMAGES_PER_PERSON: usize = 2;
+/// The `Retry-After` of an image refused because its uploader already has [`IMAGES_PER_PERSON`]
+/// queued or processing: [`IMAGE_DEADLINE`], the longest processing one takes once it starts. A
+/// retry sends the whole file again, so it's better late than refused again.
+pub const IMAGES_PER_PERSON_RETRY: Duration = IMAGE_DEADLINE;
+/// How long an uploaded image may wait, in all, for one of the [`IMAGES_AT_ONCE`] slots and room
+/// in the budget before it's refused as busy (503).
+pub const UPLOAD_IMAGE_WAIT: Duration = Duration::from_secs(120);
+/// The `Retry-After` of an image refused as busy after waiting [`UPLOAD_IMAGE_WAIT`]: the queue
+/// was full for that long, so it won't empty at once.
+pub const BUSY_RETRY: Duration = Duration::from_secs(30);
 /// How long processing one image may take before it's refused as too slow.
 pub const IMAGE_DEADLINE: Duration = Duration::from_secs(15);
 /// The largest image file processed: a bigger one is refused before it's read into memory. It
@@ -74,6 +87,9 @@ struct Inner {
     budget: Arc<Semaphore>,
     /// [`IMAGES_AT_ONCE`].
     image_slots: Arc<Semaphore>,
+    /// Images queued or processing, by the account that uploaded them.
+    queued_images: Mutex<HashMap<Uuid, usize>>,
+    image_wait: Duration,
     image_deadline: Duration,
     max_image_file: u64,
 }
@@ -93,6 +109,8 @@ impl Media {
                     usize::try_from(PROCESSING_BUDGET).expect("the budget fits in memory"),
                 )),
                 image_slots: Arc::new(Semaphore::new(IMAGES_AT_ONCE)),
+                queued_images: Mutex::new(HashMap::new()),
+                image_wait: UPLOAD_IMAGE_WAIT,
                 image_deadline: IMAGE_DEADLINE,
                 max_image_file: MAX_IMAGE_FILE,
             }),
@@ -106,6 +124,13 @@ impl Media {
         free_space: impl Fn() -> io::Result<u64> + Send + Sync + 'static,
     ) -> Self {
         self.inner_mut().free_space = Box::new(free_space);
+        self
+    }
+
+    /// Replaces [`UPLOAD_IMAGE_WAIT`], so tests can have images refused as busy without waiting
+    /// two minutes. Call before sharing.
+    pub fn with_image_wait(mut self, wait: Duration) -> Self {
+        self.inner_mut().image_wait = wait;
         self
     }
 
@@ -185,6 +210,48 @@ impl Media {
         self.inner.budget.available_permits() as u64
     }
 
+    /// Counts an image uploaded by `account` as queued or processing until the returned guard is
+    /// dropped. Refused (`rate_limited`) when the account already has [`IMAGES_PER_PERSON`].
+    pub(crate) fn queue_image(&self, account: Uuid) -> Result<QueuedImage, ApiError> {
+        let mut queued = self.queued_images();
+        let count = queued.entry(account).or_default();
+        if *count >= IMAGES_PER_PERSON {
+            return Err(ApiError::RateLimited {
+                retry_after_secs: IMAGES_PER_PERSON_RETRY.as_secs(),
+            });
+        }
+        *count += 1;
+        Ok(QueuedImage {
+            media: self.clone(),
+            account,
+        })
+    }
+
+    /// Images queued or processing right now, whoever uploaded them, for tests and diagnostics.
+    pub fn images_queued(&self) -> usize {
+        self.queued_images().values().sum()
+    }
+
+    fn queued_images(&self) -> MutexGuard<'_, HashMap<Uuid, usize>> {
+        // Every change under the lock is a single step, so a panic can't leave one half made.
+        self.inner
+            .queued_images
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+    }
+
+    /// Takes every one of the [`IMAGES_AT_ONCE`] slots until the returned permit is dropped, so
+    /// tests can keep images queued.
+    pub async fn hold_image_slots(&self) -> OwnedSemaphorePermit {
+        let slots = u32::try_from(IMAGES_AT_ONCE).expect("a handful of slots");
+        self.inner
+            .image_slots
+            .clone()
+            .acquire_many_owned(slots)
+            .await
+            .expect("the image slots are never closed")
+    }
+
     /// The memory that images being processed take at once: [`PROCESSING_BUDGET`].
     pub(crate) fn budget(&self) -> &Arc<Semaphore> {
         &self.inner.budget
@@ -193,6 +260,11 @@ impl Media {
     /// The images being processed: [`IMAGES_AT_ONCE`].
     pub(crate) fn image_slots(&self) -> &Arc<Semaphore> {
         &self.inner.image_slots
+    }
+
+    /// How long an uploaded image may wait for its turn: [`UPLOAD_IMAGE_WAIT`].
+    pub(crate) fn image_wait(&self) -> Duration {
+        self.inner.image_wait
     }
 
     pub(crate) fn image_deadline(&self) -> Duration {
@@ -249,6 +321,27 @@ impl UploadReservation {
 impl Drop for UploadReservation {
     fn drop(&mut self) {
         self.give_back();
+    }
+}
+
+/// An image counted against its uploader's [`IMAGES_PER_PERSON`] (see [`Media::queue_image`])
+/// until dropped. It goes with the image into the blocking thread that processes it, so an image
+/// counts until its processing ends, even when nobody waits for it any more.
+#[must_use = "the image stops counting as soon as this is dropped"]
+pub(crate) struct QueuedImage {
+    media: Media,
+    account: Uuid,
+}
+
+impl Drop for QueuedImage {
+    fn drop(&mut self) {
+        let mut queued = self.media.queued_images();
+        if let Some(count) = queued.get_mut(&self.account) {
+            *count = count.saturating_sub(1);
+            if *count == 0 {
+                queued.remove(&self.account);
+            }
+        }
     }
 }
 
