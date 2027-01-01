@@ -3,10 +3,12 @@
 // Router's focus effect small stand-ins that each test moves.
 
 import { act, cleanup, renderHook } from '@testing-library/react';
+import { createElement, type ReactNode } from 'react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { COMPANY_GROUP, announcementFixture, pendingFixture } from '../test/announcementFixtures';
 import { fakeServer } from '../test/fakeServer';
 import { PENDING_ANNOUNCEMENTS_REFRESH_MS, createAnnouncementsStore, mayListAnnouncements } from './announcements';
+import { LIVE_FALLBACK_POLL_MS, LiveContext } from './live/context';
 import { useAnnouncementsSnapshot, usePendingAnnouncements, usePendingAnnouncementsUpdates, type AcknowledgeOutcome } from './usePendingAnnouncements';
 
 const app = vi.hoisted(() => ({ state: 'active', listeners: new Set<(next: string) => void>() }));
@@ -58,13 +60,17 @@ function refocus() {
 const first = announcementFixture(2);
 const second = announcementFixture(1, { requiresAcknowledgement: false });
 
-function setup() {
+function setup({ live = false }: { live?: boolean } = {}) {
   const server = fakeServer();
   const store = createAnnouncementsStore();
-  const hook = renderHook(() => {
-    usePendingAnnouncementsUpdates(server.api, store);
-    return usePendingAnnouncements(server.api, store);
-  });
+  const wrapper = ({ children }: { children: ReactNode }) => createElement(LiveContext.Provider, { value: { client: null, status: live ? 'open' : 'idle' } }, children);
+  const hook = renderHook(
+    () => {
+      usePendingAnnouncementsUpdates(server.api, store);
+      return usePendingAnnouncements(server.api, store);
+    },
+    { wrapper },
+  );
   const pending = () => server.to('/announcements/pending');
   const acknowledgements = (id: string) => server.to(`/announcements/${id}/acknowledge`);
   const ids = () => hook.result.current.items.map((item) => item.id);
@@ -97,6 +103,15 @@ describe('usePendingAnnouncementsUpdates', () => {
     await pending()[1]!.answer(200, pendingFixture([first]));
     moveApp('background');
     act(() => vi.advanceTimersByTime(PENDING_ANNOUNCEMENTS_REFRESH_MS));
+    expect(pending()).toHaveLength(2);
+  });
+
+  it('checks every five minutes instead while the realtime stream is live', async () => {
+    const { pending } = setup({ live: true });
+    await pending()[0]!.answer(200, pendingFixture([first]));
+    act(() => vi.advanceTimersByTime(PENDING_ANNOUNCEMENTS_REFRESH_MS));
+    expect(pending()).toHaveLength(1);
+    act(() => vi.advanceTimersByTime(LIVE_FALLBACK_POLL_MS - PENDING_ANNOUNCEMENTS_REFRESH_MS));
     expect(pending()).toHaveLength(2);
   });
 

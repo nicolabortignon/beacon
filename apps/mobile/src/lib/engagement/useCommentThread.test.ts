@@ -9,6 +9,8 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 import type { ApiClient, ApiResult } from '../api';
 import { createComment, deleteComment, editComment, listComments, listReplies } from '../engagementApi';
 import { noReactionsFixture } from '../../test/fixtures';
+import { localChangeKeys, localChanges } from '../live/localChanges';
+import { liveSignals, type CommentChange } from '../live/signals';
 import { useCommentThread } from './useCommentThread';
 
 vi.mock('../engagementApi', () => ({
@@ -66,11 +68,11 @@ function deferred<T>() {
   return { promise, answer: (value: T) => act(async () => resolve(value)) };
 }
 
-function render() {
+function render(postId = 'p-1') {
   const first = deferred<ApiResult<CommentsPage>>();
   vi.mocked(listComments).mockReturnValueOnce(first.promise);
   const onCountChange = vi.fn();
-  const hook = renderHook(() => useCommentThread({ api, postId: 'p-1', self: me, onCountChange }));
+  const hook = renderHook(() => useCommentThread({ api, postId, self: me, onCountChange }));
   return { hook, first, onCountChange, thread: () => hook.result.current };
 }
 
@@ -247,3 +249,152 @@ describe('useCommentThread', () => {
     expect(thread().state.comments).toEqual([]);
   });
 });
+
+describe('useCommentThread, live', () => {
+  const counts = { like: 1, love: 0, celebrate: 0, thanks: 0, insightful: 0, funny: 0, sad: 0 };
+  const changed = (...changes: CommentChange[]) => act(() => liveSignals.emit({ type: 'comments-changed', postId: 'p-1', changes }));
+  const ids = (items: readonly Comment[]) => items.map((item) => item.id);
+
+  it('brings in a comment someone else wrote, at the end', async () => {
+    const { first, thread } = render();
+    await first.answer(page([comment('c-1')]));
+    const check = deferred<ApiResult<CommentsPage>>();
+    vi.mocked(listComments).mockReturnValueOnce(check.promise);
+    changed({ commentId: 'c-2', parentId: null, mine: false });
+    expect(vi.mocked(listComments).mock.calls[1]![2]).toEqual({});
+    await check.answer(page([comment('c-1'), comment('c-2')]));
+    expect(ids(thread().state.comments)).toEqual(['c-1', 'c-2']);
+  });
+
+  it('leaves other posts’ comments alone', async () => {
+    const { first } = render();
+    await first.answer(page([comment('c-1')]));
+    act(() => liveSignals.emit({ type: 'comments-changed', postId: 'p-2', changes: [{ commentId: 'c-2', parentId: null, mine: false }] }));
+    act(() => liveSignals.emit({ type: 'comment-deleted', postId: 'p-2', commentId: 'c-1' }));
+    expect(listComments).toHaveBeenCalledTimes(1);
+  });
+
+  it('brings a new reply into an open thread, following its pages to the end', async () => {
+    const { first, thread } = render();
+    await first.answer(page([comment('c-1', { replyCount: 1 })]));
+    vi.mocked(listReplies).mockResolvedValueOnce({ ok: true, data: { items: [comment('r-1', { parentId: 'c-1' })], nextCursor: null } });
+    await act(async () => thread().showReplies('c-1'));
+    vi.mocked(listComments).mockResolvedValueOnce(page([comment('c-1', { replyCount: 3 })]));
+    vi.mocked(listReplies)
+      .mockResolvedValueOnce({ ok: true, data: { items: [comment('r-1', { parentId: 'c-1' }), comment('r-2', { parentId: 'c-1' })], nextCursor: 'next' } })
+      .mockResolvedValueOnce({ ok: true, data: { items: [comment('r-3', { parentId: 'c-1' })], nextCursor: null } });
+    await act(async () => changed({ commentId: 'r-3', parentId: 'c-1', mine: false }));
+    expect(vi.mocked(listReplies).mock.calls.slice(1).map((call) => call[2])).toEqual([{ cursor: null }, { cursor: 'next' }]);
+    expect(thread().rows.map((row) => row.key)).toEqual(['c-1', 'r-1', 'r-2', 'r-3', 'replies:c-1']);
+    expect(thread().state.comments[0]!.replyCount).toBe(3);
+  });
+
+  it('looks back through earlier pages for an edited comment', async () => {
+    const { first, thread } = render();
+    await first.answer({ ok: true, data: { items: [comment('c-3')], olderCursor: 'older', total: 2 } });
+    vi.mocked(listComments).mockResolvedValueOnce({ ok: true, data: { items: [comment('c-1')], olderCursor: null, total: 2 } });
+    await act(async () => thread().loadOlder());
+    vi.mocked(listComments)
+      .mockResolvedValueOnce({ ok: true, data: { items: [comment('c-3')], olderCursor: 'older', total: 2 } })
+      .mockResolvedValueOnce({ ok: true, data: { items: [comment('c-1', { body: 'Edited' })], olderCursor: null, total: 2 } });
+    await act(async () => changed({ commentId: 'c-1', parentId: undefined, mine: false }));
+    expect(vi.mocked(listComments).mock.calls.slice(2).map((call) => call[2])).toEqual([{}, { before: 'older' }]);
+    expect(thread().state.comments.map((item) => item.body)).toEqual(['Edited', 'Comment c-3']);
+  });
+
+  it('takes away a comment someone else deleted', async () => {
+    const { first, thread } = render();
+    await first.answer(page([comment('c-1'), comment('c-2')]));
+    act(() => liveSignals.emit({ type: 'comment-deleted', postId: 'p-1', commentId: 'c-1' }));
+    act(() => liveSignals.emit({ type: 'comment-deleted', postId: 'p-1', commentId: 'c-1' }));
+    expect(ids(thread().state.comments)).toEqual(['c-2']);
+    expect(thread().state.total).toBe(1);
+  });
+
+  it('sets reaction counts, even over a check that was on its way', async () => {
+    const { first, thread } = render();
+    await first.answer(page([comment('c-1')]));
+    const check = deferred<ApiResult<CommentsPage>>();
+    vi.mocked(listComments).mockReturnValueOnce(check.promise);
+    changed({ commentId: 'c-2', parentId: null, mine: false });
+    act(() => liveSignals.emit({ type: 'comment-reactions', postId: 'p-1', commentId: 'c-1', counts, total: 1 }));
+    await check.answer(page([comment('c-1'), comment('c-2')]));
+    expect(thread().state.comments[0]!.reactions.total).toBe(1);
+  });
+
+  it('looks again after resync, at the newest comments and open threads, unless it just has', async () => {
+    const { first, thread } = render();
+    await first.answer(page([comment('c-1', { replyCount: 1 })]));
+    act(() => liveSignals.emit({ type: 'resync' }));
+    expect(listComments).toHaveBeenCalledTimes(1);
+    vi.mocked(listReplies).mockResolvedValueOnce({ ok: true, data: { items: [comment('r-1', { parentId: 'c-1' })], nextCursor: null } });
+    await act(async () => thread().showReplies('c-1'));
+    const now = Date.now();
+    const clock = vi.spyOn(Date, 'now').mockReturnValue(now + 60_000);
+    vi.mocked(listComments).mockResolvedValueOnce(page([comment('c-1', { replyCount: 1 })]));
+    vi.mocked(listReplies).mockResolvedValueOnce({ ok: true, data: { items: [comment('r-1', { parentId: 'c-1' })], nextCursor: null } });
+    await act(async () => liveSignals.emit({ type: 'resync' }));
+    expect(listComments).toHaveBeenCalledTimes(2);
+    expect(listReplies).toHaveBeenCalledTimes(2);
+    clock.mockRestore();
+  });
+
+  it('looks at the newest comments once earlier ones that got in the way have loaded', async () => {
+    const { first, thread } = render();
+    await first.answer({ ok: true, data: { items: [comment('c-3')], olderCursor: 'older', total: 3 } });
+    const older = deferred<ApiResult<CommentsPage>>();
+    vi.mocked(listComments).mockReturnValueOnce(older.promise);
+    act(() => thread().loadOlder());
+    changed({ commentId: 'c-4', parentId: null, mine: false });
+    expect(listComments).toHaveBeenCalledTimes(2);
+    vi.mocked(listComments).mockResolvedValueOnce({ ok: true, data: { items: [comment('c-3'), comment('c-4')], olderCursor: 'older', total: 4 } });
+    await older.answer({ ok: true, data: { items: [comment('c-1')], olderCursor: null, total: 3 } });
+    expect(listComments).toHaveBeenCalledTimes(3);
+    expect(vi.mocked(listComments).mock.calls[2]![2]).toEqual({});
+    expect(ids(thread().state.comments)).toEqual(['c-1', 'c-3', 'c-4']);
+  });
+
+  it('keeps looking for an edited comment when a later look calls off the one that was', async () => {
+    const { first, thread } = render();
+    await first.answer({ ok: true, data: { items: [comment('c-3')], olderCursor: 'older', total: 2 } });
+    vi.mocked(listComments).mockResolvedValueOnce({ ok: true, data: { items: [comment('c-1')], olderCursor: null, total: 2 } });
+    await act(async () => thread().loadOlder());
+    vi.mocked(listComments).mockReturnValueOnce(new Promise(() => undefined));
+    changed({ commentId: 'c-1', parentId: undefined, mine: false });
+    vi.mocked(listComments)
+      .mockResolvedValueOnce({ ok: true, data: { items: [comment('c-3'), comment('c-4')], olderCursor: 'older', total: 3 } })
+      .mockResolvedValueOnce({ ok: true, data: { items: [comment('c-1', { body: 'Edited' })], olderCursor: null, total: 3 } });
+    await act(async () => changed({ commentId: 'c-4', parentId: null, mine: false }));
+    expect(thread().state.comments.map((item) => item.body)).toEqual(['Edited', 'Comment c-3', 'Comment c-4']);
+  });
+
+  // A post of their own: other tests leave sends on post p-1 that never settle.
+  it('counts as the reader’s own change while a comment is sent, so the routing leaves the count to it', async () => {
+    const { first, thread } = render('p-7');
+    await first.answer(page([]));
+    const created = deferred<ApiResult<Comment>>();
+    vi.mocked(createComment).mockReturnValueOnce(created.promise);
+    act(() => thread().send({ body: 'Hello', segments: [], replyTo: null, unclear: null }));
+    expect(localChanges.has(localChangeKeys.comments('p-7'))).toBe(true);
+    await created.answer({ ok: true, data: comment('c-9', { postId: 'p-7' }) });
+    expect(localChanges.has(localChangeKeys.comments('p-7'))).toBe(false);
+  });
+
+  it('counts as the reader’s own deletion while a comment is deleted here', async () => {
+    const { first, thread } = render('p-8');
+    await first.answer(page([comment('c-1', { postId: 'p-8' })]));
+    const deleted = deferred<Awaited<ReturnType<typeof deleteComment>>>();
+    vi.mocked(deleteComment).mockReturnValueOnce(deleted.promise);
+    let removal: Promise<unknown> | undefined;
+    act(() => {
+      removal = thread().remove(thread().state.comments[0]!);
+    });
+    expect(localChanges.has(localChangeKeys.deletingComment('c-1'))).toBe(true);
+    expect(localChanges.has(localChangeKeys.comments('p-8'))).toBe(true);
+    await deleted.answer({ ok: true, data: undefined });
+    await act(async () => removal);
+    expect(localChanges.has(localChangeKeys.deletingComment('c-1'))).toBe(false);
+    expect(localChanges.has(localChangeKeys.comments('p-8'))).toBe(false);
+  });
+});
+

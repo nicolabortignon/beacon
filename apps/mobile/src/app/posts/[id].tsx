@@ -1,7 +1,7 @@
 import type { Post } from '@beacon/core';
 import { ProgressCircle, useTheme } from '@beacon/ui-native';
 import { useLocalSearchParams, useNavigation, useRouter } from 'expo-router';
-import { useCallback, useEffect, useMemo, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { View } from 'react-native';
 import { EmptyState } from '@/components/EmptyState';
 import { ErrorNotice } from '@/components/ErrorNotice';
@@ -12,7 +12,11 @@ import { isProblem, type ApiError } from '@/lib/api';
 import { commentTargetFrom } from '@/lib/engagement/commentTarget';
 import { appEvents, patchPost, postScreenActionFor } from '@/lib/events';
 import { isUnreadable } from '@/lib/feed';
+import { announce } from '@/lib/feedback';
 import { getPost } from '@/lib/groupsApi';
+import { useLiveSignal } from '@/lib/live/context';
+import { postScreenLiveStep } from '@/lib/live/screens';
+import { postHolders, withLiveCounts, type LiveCounts } from '@/lib/live/signals';
 import { useApi } from '@/lib/session';
 import { useNow } from '@/lib/useNow';
 
@@ -25,6 +29,7 @@ type PostState =
 /**
  * One post (`GET /posts/{id}`) and its comments, for links to a post. `comment=1` opens it to comment;
  * `commentId` (with `replyId` for a reply in that comment's thread) shows a comment, as notifications do.
+ * Others' changes arrive as the realtime stream tells them: counts, edits, and its deletion.
  */
 export default function PostScreen() {
   const { id, comment, commentId, replyId } = useLocalSearchParams<{ id: string; comment?: string; commentId?: string; replyId?: string }>();
@@ -37,24 +42,36 @@ export default function PostScreen() {
   const openMenu = usePostMenu();
   const [state, setState] = useState<PostState>({ status: 'loading' });
   const [refreshing, setRefreshing] = useState(false);
+  const loaded = useRef(false);
+  useEffect(() => {
+    loaded.current = state.status === 'loaded';
+  });
+  // Live counts that arrive while the post is loading are set again on the answer, which may be older.
+  const countsDuringLoad = useRef(new Set<LiveCounts[]>());
 
-  const load = useCallback(
-    async (signal?: AbortSignal) => {
-      const result = await getPost(api, id, signal);
-      if (result.ok) setState({ status: 'loaded', post: result.data });
-      // A failed reload keeps the post on screen, unless it's gone or no longer readable.
-      else if (result.error.kind !== 'aborted') {
-        const { error } = result;
-        setState((current) => (current.status === 'loaded' && !isUnreadable(error) ? current : { status: 'error', error }));
-      }
-    },
-    [api, id],
-  );
+  // One load at a time: a newer one calls off the older, so answers can't land out of order.
+  const loading = useRef<AbortController | null>(null);
+  const load = useCallback(async () => {
+    loading.current?.abort();
+    const controller = new AbortController();
+    loading.current = controller;
+    const during: LiveCounts[] = [];
+    countsDuringLoad.current.add(during);
+    const result = await getPost(api, id, controller.signal);
+    countsDuringLoad.current.delete(during);
+    if (controller.signal.aborted) return;
+    // A post deleted while it was loading stays deleted: the answer may predate it.
+    if (result.ok) setState((current) => (current.status === 'deleted' ? current : { status: 'loaded', post: during.reduce(withLiveCounts, result.data) }));
+    // A failed reload keeps the post on screen, unless it's gone or no longer readable.
+    else if (result.error.kind !== 'aborted') {
+      const { error } = result;
+      setState((current) => (current.status === 'deleted' || (current.status === 'loaded' && !isUnreadable(error)) ? current : { status: 'error', error }));
+    }
+  }, [api, id]);
 
   useEffect(() => {
-    const controller = new AbortController();
-    load(controller.signal);
-    return () => controller.abort();
+    void load();
+    return () => loading.current?.abort();
   }, [load]);
 
   // Edited or pinned from its menu here or elsewhere. Deleted here, the screen leaves; deleted from
@@ -84,6 +101,37 @@ export default function PostScreen() {
       }),
     [id, groupId, load, navigation, router],
   );
+
+  // Others' changes, from the realtime stream. Deleted by someone else, the post says so: the screen
+  // doesn't leave under the reader.
+  useLiveSignal((signal) => {
+    const step = postScreenLiveStep(id, groupId, signal);
+    if (step === null) return;
+    switch (step.kind) {
+      case 'counts':
+        for (const during of countsDuringLoad.current) during.push(step.counts);
+        setState((current) => {
+          if (current.status !== 'loaded') return current;
+          const post = withLiveCounts(current.post, step.counts);
+          return post === current.post ? current : { status: 'loaded', post };
+        });
+        return;
+      case 'replace':
+        // An edit fetched just before the deletion doesn't bring it back.
+        setState((current) => (current.status === 'deleted' ? current : { status: 'loaded', post: step.post }));
+        return;
+      case 'deleted':
+        setState({ status: 'deleted' });
+        if (navigation.isFocused()) announce('This post was deleted.');
+        return;
+      case 'reload':
+        load();
+        return;
+    }
+  });
+
+  // The routing fetches the post when someone edits it, while it's shown here.
+  useEffect(() => postHolders.hold((postId) => postId === id && loaded.current), [id]);
 
   const refresh = async () => {
     setRefreshing(true);

@@ -23,7 +23,8 @@ import type { FieldErrors } from './validation';
 
 /**
  * How often the pinned announcements are checked while Home is on screen and the app in the
- * foreground, until the realtime stream's `announcement.*` events call `invalidate()` (Alkaid).
+ * foreground and the realtime stream isn't live; while it is, the stream's `announcement.*` events
+ * call `invalidate()`, and this check runs every five minutes as a fallback.
  */
 export const PENDING_ANNOUNCEMENTS_REFRESH_MS = 60_000;
 
