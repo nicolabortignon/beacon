@@ -222,7 +222,36 @@ The blocks stay API-free: plain props, as today.
   - **edited and deleted states:** "Edited" after the time; "This message was deleted" (yours: "You deleted this message") in place of the body, with no actions;
   - **attachments:** images in a grid (thumbs; `large` in a viewer with the description; `full` to download), files as rows with name and size that download.
 - **The composer gains** a reply bar ("Replying to Ada Lovelace", the excerpt, Cancel), edit mode ("Editing message", the text prefilled, Save and Cancel; Escape cancels on web; Up arrow in an empty composer edits your newest editable message on web), and an attachment tray (pick or drop files, upload progress, remove, image descriptions), which lets Send go with an empty body once an upload is done.
-- **Message actions:** web, a "More actions" menu button per message (shown on hover and focus, always reachable): Reply, React (the seven), Edit, Delete, Copy text; delete asks first ("Delete this message? Everyone in the conversation will see that a message was deleted."). Native: long press opens an action sheet with the same items, and each message offers them as accessibility actions.
+- **Message actions:** web, an `ActionMenu` per message ("More actions", shown on hover and focus, always reachable): Reply, React (the seven, as a submenu), Edit, Delete, Copy text; Delete asks first in an `AlertDialog` ("Delete message?"). Native: long press opens an `ActionSheet` with the same items, and each message offers them as accessibility actions.
+
+### Spectrum
+
+Rule 11: an S2 component first, then S2 components composed, and only then something built on React Aria with the S2 style macro, each custom piece opening with a comment that names its S2 gap. Web is S2 1.9.0; native is `packages/ui-native`, which follows Spectrum 2's patterns with `packages/tokens`. Where posts already solved the same problem (reactions, uploads, images), chat reuses their components. If Martin's `docs/ui/spectrum-playbook.md` lands before the build, its component guidance wins where it differs.
+
+| Piece | Web (S2 1.9.0) | Native (`ui-native`) |
+|---|---|---|
+| Message actions | `ActionMenu` (quiet), with a `SubmenuTrigger` for React; opened also by Shift+F10 and the context-menu key through its `isOpen` | `ActionSheet` on long press; the same items as accessibility actions |
+| Reaction chips | A `ToggleButtonGroup` (`selectionMode="single"`, size S) of `ToggleButton`s ("👍 3"): one reaction per person is single selection, and choosing another replaces yours. Posts' `ReactionControls` already use `ToggleButton` | **New in the kit:** a `ToggleButton` following S2's (label, selected state, the 44 pt / 48 dp target); the kit has only an icon `ActionButton` today |
+| Adding a reaction | An "Add reaction" quiet `ActionButton` in a `DialogTrigger` opening a `Popover` with posts' `ReactionPicker` (the seven as `ActionButton`s with `Tooltip`s) | A `Tray` with the seven as `ToggleButton`s |
+| Who reacted | A `Popover` with a `ListView` of people (`Avatar` or Beacon's `Initials`, name, their reaction), filtered by a `SegmentedControl` of the types used | A `Tray` with a `ListGroup` of `ListItem`s, filtered by the kit's `SegmentedControl` |
+| Deleting | `AlertDialog` (`variant="destructive"`): "Delete message?", "Everyone in this conversation will see that a message was deleted.", "Delete", "Cancel" | The platform's alert with a destructive "Delete" (the kit has no dialog; Avior already uses alerts) |
+| Leaving an unsaved edit | `AlertDialog`: "Discard changes?", as posts' `LeaveGuard` | The platform's alert |
+| Composer reply and edit bars | `Text` for "Replying to Ada Lovelace" and the excerpt, a `CloseButton` ("Cancel reply"); edit mode's `ButtonGroup` with "Save" (`accent`) and "Cancel" (`secondary`) | `Text`, an icon `ActionButton` ("Cancel reply"); `Button`s "Save" and "Cancel" |
+| Attaching | `FileTrigger` with a quiet `ActionButton` ("Attach files"), as posts' `AttachButton`; a `DropZone` around the thread and composer for dragging files in | An icon `ActionButton` ("Attach") opening an `ActionSheet`: "Photo library", "Take photo", "Choose file" (the system pickers) |
+| The attachment tray | Posts' `AttachmentTray`: a `ProgressCircle` per upload, remove buttons, a `TextArea` for each image's description, `InlineAlert` for failures | A row of thumbnails with a `ProgressCircle` each, remove buttons, descriptions in a `Tray` with a `TextField`, `InlineAlert` for failures |
+| Images in a message | `Image` (its loading and error states, the ThumbHash placeholder behind it) in an `ImageCoordinator`, so a grid appears at once; posts' `ImageGrid` layout and `Lightbox` to view | `expo-image` with the ThumbHash placeholder, memory cache only, as posts show images |
+| Files in a message | Posts' `FileList` (`LinkButton` to download, name and size in `Text`) | `ListItem`s that download |
+| "Edited", "This message was deleted" | `Text` in the meta style (12 px Geist Mono); the deleted line in the subdued neutral colour | `Text` (`meta`; subdued tone) |
+| Errors on send, edit, react | `Toast` (the app's toast queue) with the server's reason, as the thread's other failures | The platform's alert, as Avior's send failures |
+
+**Custom pieces and why S2 doesn't cover them:**
+- **The thread itself** stays the blocks' custom list on React Aria's `GridList` with the style macro. Considered: `ListView`, which is a grid list with row actions, but its rows are full-width and selection-styled, while a chat needs bubbles on both sides, day separators, grouped headers, rows of any height and scrolling anchored at the bottom. Bellatrix adds the one-tab-stop keyboard model there.
+- **The reply quote in a bubble.** Considered: `Card` (elevated and heavy inside a bubble), `InlineAlert` (announces itself as an alert, wrong meaning), `Disclosure` (hides content, wrong purpose), `Link` (only text). Built on React Aria's `Button` with the style macro: a vertical rule, the author in bold and the excerpt, pressable to go to the original.
+- **Reaction chips as `ToggleButtonGroup`, not faces.** Considered: `AvatarGroup` on each chip for who reacted. The message carries counts, not people, and sending reactors with every message costs more than it shows; `AvatarGroup` also takes only `Avatar`s with a `src` (no photos before Canopus). Who reacted is one press away.
+- **`DropZone` instead of posts' own drop handling:** chat uses S2's component (its drop target states and announcements come with it). Moving posts' `useFileDrop` onto `DropZone` is a separate clean-up, noted for the playbook.
+- **Native:** the new `ToggleButton` is a kit component following S2's, not a chat-only piece. The quote is composed from `Pressable` and `Text` for the same reasons as on the web.
+
+**Words** follow Spectrum's writing guidelines (sentence case, short, plain, verbs on buttons, no "please"): "More actions", "Reply", "React", "Add reaction", "Edit", "Delete", "Copy text", "Replying to Ada Lovelace", "Cancel reply", "Editing message", "Save", "Cancel", "Edited", "This message was deleted", "You deleted this message", "Earlier message" (a quote from before you joined), "Message deleted" (a quote of a deleted message, and the list preview), "Attach files", "Delete message?", "Everyone in this conversation will see that a message was deleted.", "Discard changes?", and the server's reasons as written in Answers.
 
 ### Client changes
 
@@ -268,6 +297,8 @@ Both extend `chat`; whichever ships second wires these:
 **Sample data:** the foreign-key test lists the new keys; removal deletes sample reactions, sends the events, purges attachments in conversations that go, and leaves real replies without their quote.
 
 **Policy:** unit tests for every rule above over every input.
+
+**Spectrum (review checklist):** every piece in the Spectrum table uses the S2 component named there; each custom piece opens with a comment naming its S2 gap; the words match the list. Screenshots at 390, 768 and 1280 px (`scripts/dev/screenshot.mjs`), light and dark, against `docs/ui/layout-rules.md`, for a thread with chips, a quote, edited and deleted messages, an image grid and file rows, the actions menu, the delete `AlertDialog`, and the composer's reply, edit and attachment states.
 
 **TypeScript:** `chat.contract.ts` and `events.contract.ts` under `npm run typecheck`; Vitest for `messageActions` (window edges, deleted, own, `canSend`) and `CHAT_LIMITS`; blocks (chips, quote states, edited and deleted, actions and their keyboard paths, composer modes, the tray) and the Atria and Avior stores, outboxes and routing.
 
