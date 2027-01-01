@@ -1,15 +1,21 @@
 //! Posts: `POST /groups/{id}/posts`, `GET`/`PATCH`/`DELETE /posts/{id}`, pinning, idempotent
-//! creates, mentions, hashtags and revisions, and the creation rate limit.
+//! creates, mentions, hashtags and revisions, the creation rate limit, and what waits for a
+//! group's lock.
 //!
 //! Needs Postgres: set `DATABASE_URL` (see `deploy/compose.dev.yaml`).
 
 mod common;
 
+use std::time::Duration;
+
 use axum::http::{HeaderName, StatusCode, header};
 use common::accounts::{Call, TestApp};
-use common::groups::{Person, answer, assert_placeholders, code, group_uri, id_of, post_uri};
+use common::groups::{
+    Person, answer, assert_placeholders, code, group_uri, id_of, post_uri, send_in_background,
+};
 use serde_json::{Value, json};
-use sqlx::PgPool;
+use sqlx::postgres::{PgConnectOptions, PgPoolOptions};
+use sqlx::{Connection, PgConnection, PgPool};
 use uuid::Uuid;
 
 fn posting(by: &Person, group: &Value, body: &str) -> Call {
@@ -19,6 +25,39 @@ fn posting(by: &Person, group: &Value, body: &str) -> Call {
 
 fn with_key(call: Call, key: &str) -> Call {
     call.header(HeaderName::from_static("idempotency-key"), key)
+}
+
+/// Locks the group's row on a connection of the test's own, as a transaction busy with the group
+/// would, until the returned transaction commits or is dropped.
+async fn lock_group<'c>(
+    connection: &'c mut PgConnection,
+    group: &Value,
+) -> sqlx::Transaction<'c, sqlx::Postgres> {
+    let mut held = connection.begin().await.unwrap();
+    sqlx::query("select 1 from groups where id = $1 for update")
+        .bind(id_of(group))
+        .execute(&mut *held)
+        .await
+        .unwrap();
+    held
+}
+
+/// Waits until `count` sessions of the test's database wait for a lock, asking on `observer`.
+async fn until_waiting(observer: &mut PgConnection, count: i64) {
+    for _ in 0..1000 {
+        let waiting: i64 = sqlx::query_scalar(
+            "select count(*) from pg_stat_activity \
+             where datname = current_database() and wait_event_type = 'Lock'",
+        )
+        .fetch_one(&mut *observer)
+        .await
+        .unwrap();
+        if waiting >= count {
+            return;
+        }
+        tokio::time::sleep(Duration::from_millis(10)).await;
+    }
+    panic!("{count} requests never queued for the lock");
 }
 
 async fn stored_mentions(app: &TestApp, post: &Value) -> Vec<Uuid> {
@@ -705,6 +744,96 @@ async fn creating_posts_and_groups_shares_a_limit_of_20_a_minute(db: PgPool) {
         status,
         StatusCode::UNPROCESSABLE_ENTITY,
         "invalid posts are refused first"
+    );
+}
+
+/// The probe from the review: every connection of a small pool is a keyed post queued for one
+/// group's lock. Each post, once the lock is its own, finishes on its own connection.
+#[sqlx::test(migrator = "beacon_server::db::MIGRATOR")]
+#[cfg_attr(not(db_tests), ignore = "needs Postgres: set DATABASE_URL")]
+async fn keyed_posts_queued_for_a_group_need_no_second_connection(
+    _options: PgPoolOptions,
+    connect: PgConnectOptions,
+) {
+    const POOL: u32 = 4;
+    let db = PgPoolOptions::new()
+        .max_connections(POOL)
+        .acquire_timeout(Duration::from_secs(3))
+        .connect_with(connect.clone())
+        .await
+        .unwrap();
+    let app = TestApp::new(db);
+    let _owner = app.organisation().await;
+    let ada = app.person("Ada", "member").await;
+    let group = app.group(&ada, "Engines", "open").await;
+    let mut holder = PgConnection::connect_with(&connect).await.unwrap();
+    let mut observer = PgConnection::connect_with(&connect).await.unwrap();
+    let held = lock_group(&mut holder, &group).await;
+    let queued: Vec<_> = (0..POOL)
+        .map(|n| {
+            let post = posting(&ada, &group, &format!("Post {n}"));
+            send_in_background(&app, with_key(post, &format!("key-{n}")))
+        })
+        .collect();
+    until_waiting(&mut observer, i64::from(POOL)).await;
+
+    held.commit().await.unwrap();
+
+    for post in queued {
+        let (status, body) = post.await.unwrap();
+        assert_eq!(status, StatusCode::CREATED, "{body}");
+    }
+}
+
+#[sqlx::test(migrator = "beacon_server::db::MIGRATOR")]
+#[cfg_attr(not(db_tests), ignore = "needs Postgres: set DATABASE_URL")]
+async fn posts_that_will_be_refused_never_wait_for_the_groups_lock(
+    _options: PgPoolOptions,
+    connect: PgConnectOptions,
+) {
+    let db = PgPoolOptions::new()
+        .connect_with(connect.clone())
+        .await
+        .unwrap();
+    let app = TestApp::new(db);
+    let _owner = app.organisation().await;
+    let ada = app.person("Ada", "member").await;
+    let grace = app.person("Grace", "member").await;
+    let group = app.group(&ada, "Engines", "open").await;
+    let announcements = app.group(&ada, "News", "open").await;
+    app.make_member(&announcements, &grace, "member").await;
+    sqlx::query("update groups set posting = 'admins' where id = $1")
+        .bind(id_of(&announcements))
+        .execute(&app.db)
+        .await
+        .unwrap();
+    for n in 0..18 {
+        app.write(&ada, &group, &format!("Post {n}")).await;
+    }
+    let mut holder = PgConnection::connect_with(&connect).await.unwrap();
+    let mut holder_too = PgConnection::connect_with(&connect).await.unwrap();
+    let _held = lock_group(&mut holder, &group).await;
+    let _held_too = lock_group(&mut holder_too, &announcements).await;
+    let quickly = |call: Call| {
+        let app = app.clone();
+        async move {
+            let answered = async move { answer(app.send(call).await).await };
+            tokio::time::timeout(Duration::from_secs(2), answered)
+                .await
+                .expect("answered without waiting for the lock")
+        }
+    };
+
+    let (invalid, _) = quickly(posting(&ada, &group, "  ")).await;
+    let (forbidden, _) = quickly(posting(&grace, &announcements, "Hi")).await;
+    let (limited, problem) = quickly(posting(&ada, &group, "One too many")).await;
+
+    assert_eq!(invalid, StatusCode::UNPROCESSABLE_ENTITY);
+    assert_eq!(forbidden, StatusCode::FORBIDDEN);
+    assert_eq!(
+        (limited, &problem["code"]),
+        (StatusCode::TOO_MANY_REQUESTS, &json!("rate_limited")),
+        "the 20th create of the minute was the last"
     );
 }
 

@@ -650,8 +650,10 @@ enum Earlier {
 }
 
 /// What `auth`'s user posted with `key`, compared with posting `body` with `attachments` to
-/// `group`.
+/// `group`, read on `conn`. Once the caller holds a group's lock, pass its transaction: every
+/// other connection of the pool may be queued for that lock.
 async fn posted_with(
+    conn: &mut PgConnection,
     state: &AppState,
     auth: &AuthSession,
     key: &str,
@@ -665,7 +667,7 @@ async fn posted_with(
     ))
     .bind(auth.user.id)
     .bind(key)
-    .fetch_optional(&auth.db)
+    .fetch_optional(&mut *conn)
     .await?;
     let Some(row) = row else {
         return Ok(Earlier::Nothing);
@@ -675,20 +677,19 @@ async fn posted_with(
         "select body from post_revisions where post_id = $1 order by id limit 1",
     )
     .bind(row.id)
-    .fetch_optional(&auth.db)
+    .fetch_optional(&mut *conn)
     .await?;
     let first_body = first_body.as_deref().unwrap_or(&row.body);
     if row.group_id != group || first_body != normalise_body(body) {
         return Ok(Earlier::Different);
     }
     // An edit may have changed the attachments since; until then they must be the same.
-    if row.edited_at.is_none() && attach::ids_of(&auth.db, row.id).await? != attachments {
+    if row.edited_at.is_none() && attach::ids_of(&mut *conn, row.id).await? != attachments {
         return Ok(Earlier::Different);
     }
     row.readable_by(&auth.user)?;
-    let mut conn = auth.db.acquire().await?;
     Ok(Earlier::Same(Box::new(
-        into_post(&mut conn, state, row, &auth.user).await?,
+        into_post(conn, state, row, &auth.user).await?,
     )))
 }
 
@@ -750,36 +751,60 @@ pub(crate) async fn create(
     let group = groups::visible(&auth, &id).await?;
     let earlier = match &key {
         Ok(Some(key)) => {
-            posted_with(&state, &auth, key, group.id, &request.body, &attachment_ids).await?
+            let mut conn = auth.db.acquire().await?;
+            posted_with(
+                &mut conn,
+                &state,
+                &auth,
+                key,
+                group.id,
+                &request.body,
+                &attachment_ids,
+            )
+            .await?
         }
         _ => Earlier::Nothing,
     };
     if let Earlier::Same(post) = earlier {
         return Ok((StatusCode::OK, Json(post)).into_response());
     }
-
-    let mut tx = auth.db.begin().await?;
-    let (group, facts, actor) = groups::lock_visible(&mut tx, &auth, &id).await?;
-    policy::post(&facts, &actor)?;
+    // Whatever is refused is refused before the group's lock, in the usual order (who may post,
+    // then what's wrong with the request, then the rate limit), so only posts that should go
+    // through queue for it. The lock's holder decides again on the group as it is then.
+    policy::post(&group.facts(), &group.actor(auth.user.org_role)?)?;
     let key = key?;
     if matches!(earlier, Earlier::Different) {
         return Err(reused_key());
     }
+    let (body, extracted) = checked?;
+    let wanted = wanted?;
+    state
+        .rate_limiter()
+        .check(&[(Limit::Create, rate_limit::user_key(auth.user.id))])?;
+
+    let mut tx = auth.db.begin().await?;
+    let (group, facts, actor) = groups::lock_visible(&mut tx, &auth, &id).await?;
+    policy::post(&facts, &actor)?;
     // A request with the same key may have posted while this one queued for the group's lock:
     // it's a replay, and must be answered as one before its attachments look taken.
-    if let (Some(key), Earlier::Nothing) = (key.as_deref(), &earlier) {
-        match posted_with(&state, &auth, key, group.id, &request.body, &attachment_ids).await? {
+    if let Some(key) = key.as_deref() {
+        match posted_with(
+            &mut tx,
+            &state,
+            &auth,
+            key,
+            group.id,
+            &request.body,
+            &attachment_ids,
+        )
+        .await?
+        {
             Earlier::Same(post) => return Ok((StatusCode::OK, Json(post)).into_response()),
             Earlier::Different => return Err(reused_key()),
             Earlier::Nothing => {}
         }
     }
-    let (body, extracted) = checked?;
-    let wanted = wanted?;
     attach::check_uploads(&mut tx, auth.user.id, None, &wanted).await?;
-    state
-        .rate_limiter()
-        .check(&[(Limit::Create, rate_limit::user_key(auth.user.id))])?;
     let preview_off = request.link_preview == Some(false);
     let preview_url = link_previews::preview_url(
         &extracted.links,
@@ -803,10 +828,22 @@ pub(crate) async fn create(
     .fetch_optional(&mut *tx)
     .await?;
     let Some(post_id) = inserted else {
-        // A request with the same key got there first.
-        drop(tx);
+        // A request with the same key got there first, to another group: one to this group
+        // would have been found under the lock. It's read on this transaction's connection,
+        // which is then given up.
         let key = key.as_deref().unwrap_or_default();
-        return match posted_with(&state, &auth, key, group.id, &body, &attachment_ids).await? {
+        let earlier = posted_with(
+            &mut tx,
+            &state,
+            &auth,
+            key,
+            group.id,
+            &body,
+            &attachment_ids,
+        )
+        .await?;
+        tx.rollback().await?;
+        return match earlier {
             Earlier::Same(post) => Ok((StatusCode::OK, Json(post)).into_response()),
             Earlier::Different => Err(reused_key()),
             Earlier::Nothing => Err(anyhow::anyhow!("the post with this key vanished").into()),
