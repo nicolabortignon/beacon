@@ -73,6 +73,17 @@ describe('messages for the thread', () => {
     ]);
     expect(shown[1]).toMatchObject({ authorId: 'u-me', authorName: 'Mo Reader', text: 'First' });
   });
+
+  it('converts each message once, so rows already shown keep the same object', () => {
+    const first = message(1);
+    const entry = { localId: 'local-1', body: 'Hi', createdAt: '2027-01-01T11:00:00Z', status: 'sending' as const };
+    const before = threadMessages([first], [entry], me);
+    const after = threadMessages([first, message(2)], [entry], me);
+    expect(after[0]).toBe(before[0]);
+    expect(after[2]).toBe(before[1]);
+    // Another reader (after signing in as someone else) sees it afresh.
+    expect(toChatMessage(first, 'u-other')).not.toBe(before[0]);
+  });
 });
 
 describe('the thread’s messages', () => {

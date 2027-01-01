@@ -8,6 +8,8 @@ import { ProfileFacts, ProfileHeader } from '@/components/Profile';
 import { StackScroll } from '@/components/Screen';
 import { getUser } from '@/lib/accountsApi';
 import type { ApiError } from '@/lib/api';
+import { startDirectConversation } from '@/lib/chat/chatApi';
+import { showFailure } from '@/lib/feedback';
 import { apiErrorMessage } from '@/lib/messages';
 import { useApi, useSession } from '@/lib/session';
 
@@ -25,6 +27,7 @@ export default function PersonScreen() {
   const { spacing } = useTheme();
   const [state, setState] = useState<ProfileState>({ status: 'loading' });
   const [refreshing, setRefreshing] = useState(false);
+  const [openingChat, setOpeningChat] = useState(false);
 
   const load = useCallback(
     async (signal?: AbortSignal) => {
@@ -45,6 +48,19 @@ export default function PersonScreen() {
     setRefreshing(true);
     await load();
     setRefreshing(false);
+  };
+
+  /** Their one-to-one with you: new, or as it is. */
+  const message = async (userId: string) => {
+    if (openingChat) return;
+    setOpeningChat(true);
+    const result = await startDirectConversation(api, userId);
+    setOpeningChat(false);
+    if (!result.ok) {
+      showFailure('The chat couldn’t be opened', result.error);
+      return;
+    }
+    router.push({ pathname: '/chat/[id]', params: { id: result.data.id } });
   };
 
   if (state.status === 'loading') {
@@ -99,6 +115,11 @@ export default function PersonScreen() {
       {isMe ? (
         <Button variant="secondary" fillStyle="outline" onPress={() => router.push('/settings/profile')}>
           Edit profile
+        </Button>
+      ) : null}
+      {!isMe && profile.status === 'active' ? (
+        <Button variant="accent" isPending={openingChat} accessibilityHint="Opens your chat with them" onPress={() => void message(profile.id)}>
+          Message
         </Button>
       ) : null}
       {profile.status === 'active' ? (

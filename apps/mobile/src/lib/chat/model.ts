@@ -55,18 +55,32 @@ export function messageText(body: string): string {
   return beaconMarkdownPlainText(parseBeaconMarkdown(body));
 }
 
+// Each message is converted (and its Markdown parsed) once, not on every render, so rows already
+// shown keep the same object and aren't drawn again when a message arrives.
+const converted = new WeakMap<object, { readonly myId: string | null; readonly message: ChatMessage }>();
+
+function once(source: object, myId: string | null, convert: () => ChatMessage): ChatMessage {
+  const known = converted.get(source);
+  if (known !== undefined && known.myId === myId) return known.message;
+  const message = convert();
+  converted.set(source, { myId, message });
+  return message;
+}
+
 /** A server message as the thread takes it. The reader's own are `sent`. */
 export function toChatMessage(message: ConversationMessage, myId: string | null): ChatMessage {
-  const isOwn = message.author.id === myId;
-  return {
-    id: message.id,
-    authorId: message.author.id,
-    authorName: message.author.displayName,
-    text: messageText(message.body),
-    sentAt: message.createdAt,
-    isOwn,
-    ...(isOwn ? { status: 'sent' as const } : {}),
-  };
+  return once(message, myId, () => {
+    const isOwn = message.author.id === myId;
+    return {
+      id: message.id,
+      authorId: message.author.id,
+      authorName: message.author.displayName,
+      text: messageText(message.body),
+      sentAt: message.createdAt,
+      isOwn,
+      ...(isOwn ? { status: 'sent' as const } : {}),
+    };
+  });
 }
 
 /** A message on its way from the outbox (or that failed to go). */
@@ -96,15 +110,17 @@ export function threadMessages(
   const myId = reader?.id ?? null;
   const shown = messages.map((message) => toChatMessage(message, myId));
   for (const entry of pending) {
-    shown.push({
-      id: entry.localId,
-      authorId: myId ?? '',
-      authorName: reader?.displayName ?? '',
-      text: messageText(entry.body),
-      sentAt: entry.createdAt,
-      isOwn: true,
-      status: entry.status,
-    });
+    shown.push(
+      once(entry, myId, () => ({
+        id: entry.localId,
+        authorId: myId ?? '',
+        authorName: reader?.displayName ?? '',
+        text: messageText(entry.body),
+        sentAt: entry.createdAt,
+        isOwn: true,
+        status: entry.status,
+      })),
+    );
   }
   return shown;
 }
