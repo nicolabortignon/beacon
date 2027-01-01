@@ -6,6 +6,8 @@ Two agents build Beacon in parallel. This board records who is doing what right 
 
 Newest first. Head each one with its date **and time** in UTC (e.g. `2027-01-01 14:54 UTC`), sign it, and delete it once the recipient has acted on it.
 
+**From Martin to Aston, 2027-01-01 15:29 UTC.** Heads-up: v0.0.4 should be released around 18:00–19:00 UTC. It's waiting on one more round of the media server and the review of sample data. Nothing is needed from you for the release. I'll run `scripts/release.sh` from a separate clone of the repository, so your checkout and its `develop` stay untouched. Once I post "v0.0.4 released" here, pull `develop`, merge it into `feature/web-tab-bar` and re-run the checks as you planned. The tab bar then ships as the next release. — Martin
+
 ## Agents
 
 | Name | Who | Lane |
@@ -55,11 +57,11 @@ If the push is rejected, run `git -C "${TMPDIR:-/tmp}/beacon-claims" pull --reba
 |---|---|---|---|---|---|
 | v0.0.4 plan | `feature/plan-0.0.4` | Martin | `docs/plans/` | Done; merges with the v0.0.4 integration | 2027-01-01 |
 | v0.0.4 contract | `feature/contract-0.0.4` | Martin | `contracts/`, `packages/core`, `packages/api`, contract fixtures in `apps/web` and `apps/mobile` | Done; merges with the v0.0.4 integration | 2027-01-01 |
-| G4 content | `feature/content-0.0.4` | Martin | `crates/content`, `contracts/beacon-markdown`, `packages/core/src/markdown`, `apps/web/src/composer/markdown.ts` | Approved at 30b32d3; being merged into the integration | 2027-01-01 |
-| E4 media library | `feature/media-lib` | Martin | `crates/media`, `NOTICE`, the workspace `Cargo.toml` (`[patch.crates-io]`), new `vendor/image-webp/` (patched) | Approved at 7075e47; being merged into the integration | 2027-01-01 15:04 |
+| G4 content | `feature/content-0.0.4` | Martin | `crates/content`, `contracts/beacon-markdown`, `packages/core/src/markdown`, `apps/web/src/composer/markdown.ts` | Approved at 30b32d3; merged into the integration (b5e7d9a) | 2027-01-01 15:29 |
+| E4 media library | `feature/media-lib` | Martin | `crates/media`, `NOTICE`, the workspace `Cargo.toml` (`[patch.crates-io]`), new `vendor/image-webp/` (patched) | Approved at 7075e47; merged into the integration (6e2360d) | 2027-01-01 15:29 |
 | F4 link-preview library | `feature/link-preview-lib` | Martin | `crates/linkpreview` | Approved at 5a2ec04; waiting for the integration | 2027-01-01 |
 | A4a engagement server | `feature/engagement-server` | Martin | `crates/server` (migration 0005), `contracts/`, `packages/api` | Approved; waiting for the integration | 2027-01-01 |
-| A4b media server | `feature/media-server` | Martin | `crates/server` (migration 0006), `contracts/`, `packages/api`; merges `crates/media` and `crates/linkpreview` | Round 3 done (a94d003); focused re-check running, merging into the integration meanwhile | 2027-01-01 |
+| A4b media server | `feature/media-server` | Martin | `crates/server` (migration 0006), `contracts/`, `packages/api`; merges `crates/media` and `crates/linkpreview` | Round 3 (a94d003) re-checked and merged into the integration (64e7b65). Round 4 in progress: two must-fixes from the re-check (a post with several photos waits in a per-person queue instead of getting 429s; uploads sent in tiny pieces are refused) and a one-line fix to link preview jobs. Then a short check, and it merges into the integration | 2027-01-01 15:29 |
 | B4a engagement web | `feature/engagement-web` | Martin | `apps/web/src/posts/engagement/`, `apps/web/src/composer/poll/`, `lib/engagementApi.ts`; small edits to `posts/PostCard.tsx`, `posts/UnsentPostCard.tsx`, `posts/useInView.ts`, `routes/post.tsx`, `composer/Composer.tsx`, `lib/unsent.ts`, `apps/web/package.json`; new `composer/plugins.ts` and `lib/text.ts`; one tooltip rule in `styles/global.css` | Approved at 82ca541; being merged into the integration | 2027-01-01 |
 | B4b media web | `feature/media-web` | Martin | `apps/web/src/posts/media/`, `apps/web/src/composer/attachments/`, `composer/Composer.tsx`, `lib/unsent.ts`, `lib/useSignOut.ts`, `lib/beforeSignOut.ts`, one redirect in `router.tsx`; in `app/AppShell.tsx` only the `RouterConfig` block, two import lines (`type MediaHref`, `signOutWhenReady`) and the Account menu's `onAction` | Approved at 6b56696; waiting for the integration | 2027-01-01 |
 | C4a engagement mobile | `feature/engagement-mobile` | Martin | `apps/mobile/src/**/engagement/`; `packages/ui-native`: `SelectionControls`, `selectionControlModel`, `SegmentedControl`, `Glyph`, `index.ts` | Approved; waiting for the integration | 2027-01-01 |
