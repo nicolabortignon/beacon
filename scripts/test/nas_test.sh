@@ -693,6 +693,19 @@ if [ "$(uname -s)" = Darwin ]; then
   assert_eq 3 "$(push; echo $?)" "...but not one that asks for more than this checkout has"
   assert_ok "...which stays" grep -q "Needs stack version $((version + 1))" "$STACK/NEEDS_ATTENTION"
   rm -f "$STACK/NEEDS_ATTENTION"
+
+  # Stack files newer than this checkout's stay, unless asked: an older checkout would put older
+  # ones back (say, one that predates the media volume).
+  echo $((version + 1)) > "$STACK/stack-version"
+  builds="$(grep -c 'buildx build' "$FAKE/calls")"
+  assert_eq 1 "$(push; echo $?)" "a push from a checkout with older stack files than the NAS has stops"
+  assert_ok "...saying so" grep -q "stack files of version $((version + 1)), newer than this checkout's ($version)" "$OUT"
+  assert_ok "...and how to go on anyway" grep -q -- "--allow-older-stack" "$OUT"
+  assert_eq "$builds" "$(grep -c 'buildx build' "$FAKE/calls")" "...before building anything"
+  assert_eq "$((version + 1))" "$(cat "$STACK/stack-version")" "...leaving the stack files alone"
+  if push --allow-older-stack; then pass; else fail "with --allow-older-stack, it installs them anyway"; show_output; fi
+  assert_ok "...with their version" cmp -s "$ROOT/deploy/nas/stack-version" "$STACK/stack-version"
+  assert_ok "...saying to deploy from a current checkout afterwards" grep -q "current checkout" "$OUT"
 else
   section "scripts/deploy-nas.sh: skipped (it runs on macOS only)"
 fi

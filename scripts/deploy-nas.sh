@@ -2,7 +2,7 @@
 #
 # Build Beacon on this Mac and deploy it to the staging NAS.
 #
-#   scripts/deploy-nas.sh [--dry-run] [--allow-dirty]
+#   scripts/deploy-nas.sh [--dry-run] [--allow-dirty] [--allow-older-stack]
 #
 # 1. Builds beacon-staging:<version>-<sha7> for linux/amd64 (cross-compiled, no emulation).
 # 2. Streams the image to the NAS: docker save | gzip | ssh ... docker load.
@@ -13,12 +13,16 @@
 #    random database password and the first free port from 8100.
 #    It stops before building while the NAS has NEEDS_ATTENTION or RESTORING, except for the
 #    updater's note that a release needs newer stack files: this run installs them and clears it.
+#    It also stops when the NAS has newer stack files than this checkout, unless told otherwise.
 # 4. Runs `beaconctl deploy` on the NAS: backup, swap, health check, automatic rollback. The
 #    deploy keeps running on the NAS if this script or the connection is interrupted.
 #
 # Options:
-#   --dry-run      print the plan; build nothing and don't connect to the NAS
-#   --allow-dirty  deploy uncommitted changes (tag and commit get a "-dirty" suffix)
+#   --dry-run            print the plan; build nothing and don't connect to the NAS
+#   --allow-dirty        deploy uncommitted changes (tag and commit get a "-dirty" suffix)
+#   --allow-older-stack  deploy even though the NAS has newer stack files than this checkout (an
+#                        older commit's, say), putting older ones back; afterwards, run this
+#                        script again from a current checkout
 #
 # Settings: ~/.config/beacon/nas.env, written by scripts/nas/bootstrap.sh (NAS_HOST, NAS_USER,
 # NAS_KEY, NAS_DOCKER; optional NAS_PORT=22, NAS_STACK_DIR=/volume1/docker/beacon-staging,
@@ -34,10 +38,12 @@ die() { err "$*"; exit 1; }
 
 DRY_RUN=0
 ALLOW_DIRTY=0
+ALLOW_OLDER_STACK=0
 for arg in "$@"; do
   case "$arg" in
     --dry-run) DRY_RUN=1 ;;
     --allow-dirty) ALLOW_DIRTY=1 ;;
+    --allow-older-stack) ALLOW_OLDER_STACK=1 ;;
     -h | --help) usage; exit 0 ;;
     *) err "Unknown option: $arg"; usage >&2; exit 64 ;;
   esac
@@ -105,11 +111,16 @@ BUILD=(docker buildx build --platform "$PLATFORM" --provenance=false --sbom=fals
   --tag "$IMAGE" --file deploy/Dockerfile .)
 
 if [ "$DRY_RUN" = 1 ]; then
+  older_plan="stop if the NAS has stack files newer than version $STACK_VERSION"
+  if [ "$ALLOW_OLDER_STACK" = 1 ]; then
+    older_plan="go on if the NAS has stack files newer than version $STACK_VERSION (--allow-older-stack)"
+  fi
   cat <<EOF
 ==> Plan (dry run: nothing is built, nothing on the NAS changes)
     NAS      $NAS_USER@$NAS_HOST:$NAS_PORT, stack $STACK, Docker via '$NAS_DOCKER'
     0. Check    stop if $STACK/NEEDS_ATTENTION or RESTORING exists (a failure that needs a person),
-                unless NEEDS_ATTENTION only asks for stack version $STACK_VERSION or older
+                unless NEEDS_ATTENTION only asks for stack version $STACK_VERSION or older;
+                $older_plan
     1. Build    ${BUILD[*]}
     2. Upload   docker save $IMAGE | gzip | ssh $NAS_USER@$NAS_HOST '$NAS_DOCKER load'
     3. Stack    create $STACK/{backups,fonts,src,updater,logs}
@@ -194,6 +205,22 @@ for marker in RESTORING NEEDS_ATTENTION; do
   fi
   exit 1
 done
+# Installing this checkout's stack files over newer ones would take the NAS back to stack files
+# that, say, predate the media volume. None installed counts as version 1, as for the updater.
+INSTALLED_STACK="$(nas "if [ -e '$STACK/stack-version' ]; then cat '$STACK/stack-version'; fi")" ||
+  die "Couldn't read $STACK/stack-version on the NAS"
+INSTALLED_STACK="$(printf '%s' "$INSTALLED_STACK" | tr -d '[:space:]')"
+case "$INSTALLED_STACK" in "" | *[!0-9]* | 0* | ???????*) INSTALLED_STACK=1 ;; esac
+OLDER_STACK=0
+if [ "$INSTALLED_STACK" -gt "$STACK_VERSION" ]; then
+  if [ "$ALLOW_OLDER_STACK" = 0 ]; then
+    err "The NAS has stack files of version $INSTALLED_STACK, newer than this checkout's ($STACK_VERSION): deploying from here would put older ones back (compose.yaml, beaconctl, the updater)."
+    err "Deploy from a current checkout (git pull). To deploy this commit anyway, pass --allow-older-stack, then run this script again from a current checkout."
+    exit 1
+  fi
+  OLDER_STACK=1
+  err "The NAS has stack files of version $INSTALLED_STACK, newer than this checkout's ($STACK_VERSION): installing the older ones, as --allow-older-stack asks. Afterwards, run this script again from a current checkout: until then, the updater deploys no release that needs version $INSTALLED_STACK."
+fi
 
 # ---------------------------------------------------------------- build and upload
 
@@ -362,6 +389,9 @@ if [ -n "$(nas "$NAS_DOCKER compose -f '$STACK/compose.yaml' --profile updater p
   nas "$NAS_DOCKER compose -f '$STACK/compose.yaml' --profile updater up --detach --build updater" 2>&1 | tail -n 2 | sed 's/^/    /'
 fi
 
+if [ "$OLDER_STACK" = 1 ]; then
+  err "This run put back stack files of version $STACK_VERSION over version $INSTALLED_STACK: run scripts/deploy-nas.sh again from a current checkout when you're done."
+fi
 if [ "$rc" != 0 ]; then
   err "The deploy of $IMAGE failed (exit $rc): see the output above."
   case "$rc" in

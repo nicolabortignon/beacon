@@ -96,9 +96,10 @@ Deploying the version that's already running and healthy does nothing. `beaconct
 
 ```sh
 source scripts/dev/env.sh
-scripts/deploy-nas.sh --dry-run      # show the plan; builds nothing and doesn't connect
-scripts/deploy-nas.sh                # build, upload and deploy the current commit
-scripts/deploy-nas.sh --allow-dirty  # deploy uncommitted work (tag ends in -dirty-<time>)
+scripts/deploy-nas.sh --dry-run            # show the plan; builds nothing and doesn't connect
+scripts/deploy-nas.sh                      # build, upload and deploy the current commit
+scripts/deploy-nas.sh --allow-dirty        # deploy uncommitted work (tag ends in -dirty-<time>)
+scripts/deploy-nas.sh --allow-older-stack  # deploy an older commit, though the NAS has newer stack files
 ```
 
 To run `beaconctl` from the Mac, add this helper to your shell:
@@ -136,6 +137,7 @@ beaconctl() { (. ~/.config/beacon/nas.env && ssh -i "$NAS_KEY" -p "${NAS_PORT:-2
 - Each build's log goes to `updater/build-<sha7>.log` (the newest 5 are kept).
 - The updater only builds and deploys images. Changes to `compose.yaml`, `beaconctl` or the updater itself arrive with the next `scripts/deploy-nas.sh`; until then the updater logs a note that they differ.
 - **Releases that need new stack files.** `deploy/nas/stack-version` numbers the stack files, and goes up when a release can't run with the old ones (version 2, with 0.0.4: the media volume). The push deploy copies it to `stack-version` with them. Before it builds or deploys a commit, the updater compares the commit's number with the installed one. If the commit needs newer stack files, it deploys nothing, logs why and writes `NEEDS_ATTENTION` ("Needs stack version 2: …"), so a release never starts with an old `compose.yaml`. Run `scripts/deploy-nas.sh`: it goes ahead despite that note, installs the stack files, clears the note and deploys. `beaconctl resolve` alone doesn't help: the updater stops again. The commit isn't marked failed, so the updater deploys `main` once the stack files are new enough, if the push didn't already. (The server's required `BEACON_MEDIA_DIR` is a second line of defence: without the media volume, 0.0.4 doesn't start and is rolled back.) Updaters installed before stack versions existed don't check them: to have the check for 0.0.4 itself, run `scripts/deploy-nas.sh` from a checkout that has `deploy/nas/stack-version` (`develop` once it has it) before releasing; otherwise run it straight after the release.
+- **Older stack files.** The push deploy installs the stack files of the checkout it runs from. From a checkout with a lower `deploy/nas/stack-version` than the NAS's `stack-version` (an older commit, say), it stops before building, because it would put older stack files back. `--allow-older-stack` deploys that commit anyway. Checkouts from before this check don't stop at all. So after deploying an older commit from the Mac, either way, run `scripts/deploy-nas.sh` again from a current checkout as soon as you're done: until then, the NAS runs the older stack files, the updater included.
 - To pause it: `beaconctl compose --profile updater stop updater` (it comes back after a NAS reboot). A stop waits up to 10 minutes for a deploy in progress to finish. A build in progress is stopped within seconds and starts again when the updater does (the layers already built are kept). To turn it off until you start it again: `beaconctl compose --profile updater rm --stop --force updater`.
 
 ### When Beacon needs a person
@@ -172,7 +174,7 @@ Dumps are in `backups/`. The name says when the dump was taken (UTC) and which v
    beaconctl restore backups/beacon-20261230T221500Z-0.0.1-abc1234.sql.gz --yes
    ```
    It takes a safety dump of the current database first (`…-pre-restore.sql.gz`), stops Beacon, restores into a fresh database, starts the current version again and checks it. A newer version can run on an older dump, because it migrates the database forward on startup.
-2. If the dump comes from a **newer** version than the one running, the restore reports that Beacon isn't healthy. Deploy the version named in the file instead: `beaconctl deploy beacon-staging:<that tag>`. If that image is no longer on the NAS, check out that commit on the Mac and run `scripts/deploy-nas.sh`.
+2. If the dump comes from a **newer** version than the one running, the restore reports that Beacon isn't healthy. Deploy the version named in the file instead: `beaconctl deploy beacon-staging:<that tag>`. If that image is no longer on the NAS, check out that commit on the Mac and run `scripts/deploy-nas.sh` (with `--allow-older-stack` if it says the NAS has newer stack files). When you're done, run `scripts/deploy-nas.sh` again from a current checkout, to put the current stack files back (see [The auto-updater](#the-auto-updater)).
 3. To undo the restore, restore the safety dump the same way.
 
 **Media isn't in the dumps.** They hold the database only: the photos and files in `beacon-staging_media` stay as they are through a restore, and the restored database keeps using them. That's safe because media files never change once written and are named by their ID, so a file can't come to stand for another upload. Files uploaded after the dump was taken are left on the volume with nothing pointing at them. A dump older than the clean-up's grace periods (24 hours for uploads never attached, 30 days for detached attachments) can point at files the clean-up has removed since: those show as missing. Backing up the media volume, and a restore drill of the whole stack, come with 0.0.10.
