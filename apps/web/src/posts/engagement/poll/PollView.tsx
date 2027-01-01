@@ -16,7 +16,7 @@ import {
 import CheckmarkCircleIcon from '@react-spectrum/s2/icons/CheckmarkCircle';
 import {iconStyle, style} from '@react-spectrum/s2/style' with {type: 'macro'};
 import {useMutation, useQueryClient} from '@tanstack/react-query';
-import {useState} from 'react';
+import {useEffect, useId, useRef, useState} from 'react';
 import {Button as AriaButton} from 'react-aria-components';
 import {engagementApi} from '../../../lib/engagementApi';
 import {errorMessage} from '../../../lib/errors';
@@ -94,12 +94,32 @@ export function PollView({post, poll: current, questionId}: PollViewProps) {
   const canVote = current.viewer.canVote && !closed;
   const showForm = canVote && (!voted || isChanging);
 
+  // The button pressed goes away as the poll changes between its form and its results, so focus
+  // follows: to the reader's answer in the form, to Change vote, or to the poll itself.
+  const rootRef = useRef<HTMLDivElement>(null);
+  const changeId = useId();
+  const [focusTo, setFocusTo] = useState<'form' | 'results' | null>(null);
+  useEffect(() => {
+    const root = rootRef.current;
+    if (focusTo === null || !root || (focusTo === 'form') !== showForm) return;
+    setFocusTo(null);
+    // Unless the reader has moved on meanwhile.
+    const active = document.activeElement;
+    if (active && active !== document.body && !root.contains(active)) return;
+    const target =
+      focusTo === 'form'
+        ? (root.querySelector<HTMLElement>('input:checked') ?? root.querySelector('input'))
+        : document.getElementById(changeId);
+    (target ?? root).focus();
+  }, [focusTo, showForm, changeId]);
+
   const store = (next: Poll) =>
     patchCachedPost(queryClient, post.id, cached => ({...cached, poll: next}));
 
   function refused(reason: unknown) {
     if (problemOf(reason)?.code === 'poll_closed') {
       setChanging(false);
+      setFocusTo('results');
       setError('This poll has closed, so votes can’t change.');
       store({...current, closedAt: current.closedAt ?? new Date().toISOString()});
       return;
@@ -118,6 +138,7 @@ export function PollView({post, poll: current, questionId}: PollViewProps) {
     onSuccess: next => {
       store(next);
       setChanging(false);
+      setFocusTo('results');
       setError(null);
     },
     onError: refused
@@ -126,20 +147,29 @@ export function PollView({post, poll: current, questionId}: PollViewProps) {
     mutationFn: () => engagementApi.withdrawVote(post.id),
     onSuccess: next => {
       store(next);
+      setFocusTo('form');
       setError(null);
     },
     onError: refused
   });
 
   return (
-    <div className={poll}>
+    // Focusable only from code: where focus goes when nothing nearer is left to press.
+    <div ref={rootRef} tabIndex={-1} className={poll}>
       {showForm ? (
         <VoteForm
           poll={current}
           questionId={questionId}
           isPending={vote.isPending}
           onVote={optionIds => vote.mutate(optionIds)}
-          onCancel={isChanging ? () => setChanging(false) : undefined}
+          onCancel={
+            isChanging
+              ? () => {
+                  setChanging(false);
+                  setFocusTo('results');
+                }
+              : undefined
+          }
         />
       ) : (
         <Results postId={post.id} poll={current} />
@@ -148,13 +178,18 @@ export function PollView({post, poll: current, questionId}: PollViewProps) {
         <span className={metadataText}>{pollSummary(current, now)}</span>
         {!showForm && voted && canVote && (
           <>
-            <ActionButton isQuiet size="S" onPress={() => setChanging(true)}>
+            <ActionButton
+              id={changeId}
+              isQuiet
+              onPress={() => {
+                setChanging(true);
+                setFocusTo('form');
+              }}>
               <Text>Change vote</Text>
             </ActionButton>
             <ActionButton
               isQuiet
-              size="S"
-              isDisabled={withdraw.isPending}
+              isPending={withdraw.isPending}
               onPress={() => withdraw.mutate()}>
               <Text>Withdraw vote</Text>
             </ActionButton>
@@ -213,14 +248,13 @@ function VoteForm({
       <div className={buttons}>
         <Button
           variant="secondary"
-          size="S"
           isDisabled={chosen.length === 0}
           isPending={isPending}
           onPress={() => onVote(chosen)}>
           Vote
         </Button>
         {onCancel && (
-          <Button variant="secondary" fillStyle="outline" size="S" onPress={onCancel}>
+          <Button variant="secondary" fillStyle="outline" onPress={onCancel}>
             Cancel
           </Button>
         )}

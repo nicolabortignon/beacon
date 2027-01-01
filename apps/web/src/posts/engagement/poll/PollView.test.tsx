@@ -83,6 +83,10 @@ describe('PollView', () => {
       'Office0%0 votes'
     ]);
     expect(screen.getByText('4 votes · closes in 2 days')).toBeDefined();
+    // Vote has gone with the form, so focus goes to Change vote.
+    await waitFor(() =>
+      expect(document.activeElement).toBe(screen.getByRole('button', {name: 'Change vote'}))
+    );
   });
 
   it('offers checkboxes when several answers may be chosen', async () => {
@@ -111,7 +115,9 @@ describe('PollView', () => {
 
     await user.click(await screen.findByRole('button', {name: 'Change vote'}));
     const group = screen.getByRole('radiogroup');
-    expect((within(group).getByRole('radio', {name: 'Park'}) as HTMLInputElement).checked).toBe(true);
+    const park = within(group).getByRole('radio', {name: 'Park'}) as HTMLInputElement;
+    expect(park.checked).toBe(true);
+    await waitFor(() => expect(document.activeElement).toBe(park));
     await user.click(within(group).getByRole('radio', {name: 'Office'}));
     await user.click(screen.getByRole('button', {name: 'Vote'}));
 
@@ -128,6 +134,9 @@ describe('PollView', () => {
 
     expect(screen.getByRole('list', {name: 'Results'})).toBeDefined();
     expect(api.calls(VOTE)).toHaveLength(0);
+    await waitFor(() =>
+      expect(document.activeElement).toBe(screen.getByRole('button', {name: 'Change vote'}))
+    );
   });
 
   it('withdraws a vote, and offers the answers again', async () => {
@@ -136,9 +145,12 @@ describe('PollView', () => {
 
     await user.click(await screen.findByRole('button', {name: 'Withdraw vote'}));
 
-    expect(await screen.findByRole('radiogroup')).toBeDefined();
+    const group = await screen.findByRole('radiogroup');
     expect(api.calls(WITHDRAW)).toHaveLength(1);
     expect(screen.getByText('3 votes')).toBeDefined();
+    await waitFor(() =>
+      expect(document.activeElement).toBe(within(group).getByRole('radio', {name: 'Park'}))
+    );
   });
 
   it('shows only the results once the poll is closed', async () => {
@@ -170,6 +182,11 @@ describe('PollView', () => {
     expect(await screen.findByText('This poll has closed, so votes can’t change.')).toBeDefined();
     expect(screen.getByText('3 votes · Closed')).toBeDefined();
     expect(screen.queryByRole('radiogroup')).toBeNull();
+    // Nothing is left to press, so focus goes to the poll.
+    await waitFor(() => expect(document.activeElement?.getAttribute('tabindex')).toBe('-1'));
+    expect(document.activeElement?.contains(screen.getByRole('list', {name: 'Results'}))).toBe(
+      true
+    );
   });
 
   it('says why a vote wasn’t saved', async () => {
