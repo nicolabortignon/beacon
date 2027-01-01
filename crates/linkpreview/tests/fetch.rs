@@ -962,6 +962,41 @@ async fn the_wait_for_headers_is_limited_across_a_previews_requests() {
 }
 
 #[tokio::test]
+async fn previews_past_the_limit_wait_their_turn_within_their_time() {
+    let server = Server::start(|request| match request.path.as_str() {
+        "/hang" => Reply::Hang,
+        "/page" => Reply::html(PAGE),
+        _ => Reply::ok("image/png", png(100)),
+    })
+    .await;
+    let limits = Limits {
+        max_concurrent: 1,
+        total_timeout: Duration::from_millis(500),
+        ..Limits::default()
+    };
+    let fetcher = fetcher(TestSeam::allowing(server.addr).limits(limits));
+
+    // The first preview takes the only turn, and keeps it for as long as it's unfinished.
+    let hang = server.url("/hang");
+    let mut first = Box::pin(fetcher.preview(&hang));
+    assert!(
+        tokio::time::timeout(Duration::from_millis(100), &mut first)
+            .await
+            .is_err()
+    );
+    let started = Instant::now();
+    let error = fetcher.preview(&server.url("/page")).await.unwrap_err();
+
+    assert!(matches!(error, PreviewError::Busy), "{error:?}");
+    assert!(started.elapsed() < Duration::from_secs(3));
+    assert_eq!(server.paths(), ["/hang"]);
+
+    drop(first);
+    let preview = fetcher.preview(&server.url("/page")).await.unwrap();
+    assert_eq!(preview.title.as_deref(), Some("Beacon & friends"));
+}
+
+#[tokio::test]
 async fn a_slow_image_is_dropped_within_the_time_limit() {
     let server = Server::start(|request| match request.path.as_str() {
         "/" => Reply::html(r#"<meta property="og:title" content="Fast page"><meta property="og:image" content="/slow.png">"#),
@@ -1040,6 +1075,7 @@ async fn the_production_limits_are_the_plans() {
             max_image_bytes: 5 * MIB,
             max_body_frames: 16 * 1024,
             headers_timeout: Duration::from_secs(3),
+            max_concurrent: 2,
         }
     );
 }

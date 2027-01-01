@@ -23,6 +23,9 @@
 //!   - a whole preview reads at most 16,384 pieces of bodies, as the connection delivers them,
 //!     since each costs CPU time however few its bytes: a page sent in tinier pieces keeps what
 //!     came in them, and an image fails;
+//!   - 2 previews are fetched at once, by a fetcher and its clones together, so hostile sites
+//!     can't take more of the server than that. Others wait their turn within their 6 seconds,
+//!     and fail as [`PreviewError::Busy`] when they run out, which the server doesn't cache;
 //!   - the only identifying header is `User-Agent: Mozilla/5.0 (compatible;
 //!     BeaconLinkPreview/<version>)`. No cookies, referrer or language are sent.
 //! - Text is cleaned for display: entities decoded; control characters and invisible format

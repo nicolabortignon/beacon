@@ -10,6 +10,7 @@ use std::time::Duration;
 use encoding_rs::Encoding;
 use reqwest::header::{ACCEPT, CONTENT_TYPE, HeaderValue, LOCATION};
 use reqwest::{Client, Response, StatusCode};
+use tokio::sync::Semaphore;
 use tokio::time::{Instant, timeout, timeout_at};
 use url::Url;
 
@@ -69,6 +70,9 @@ pub struct Limits {
     /// client skips `1xx` responses however many come, so endless `103 Early Hints` would
     /// otherwise cost CPU time for as long as the preview lasts.
     pub headers_timeout: Duration,
+    /// Previews fetched at once by a fetcher and its clones. Others wait their turn within their
+    /// time limit, and fail as [`PreviewError::Busy`] when it runs out.
+    pub max_concurrent: usize,
 }
 
 impl Limits {
@@ -82,6 +86,7 @@ impl Limits {
         max_image_bytes: 5 * MIB,
         max_body_frames: 16 * 1024,
         headers_timeout: Duration::from_secs(3),
+        max_concurrent: 2,
     };
 }
 
@@ -121,7 +126,8 @@ pub enum ConfigError {
     Client(String),
 }
 
-/// Why a link has no preview. The server caches every failure for an hour, whatever it is.
+/// Why a link has no preview. The server caches each failure for an hour, except
+/// [`PreviewError::Busy`], which says nothing about the link.
 #[derive(Debug, thiserror::Error)]
 pub enum PreviewError {
     /// Not `http` or `https`, with credentials, or over 2,048 bytes (see [`crate::canonicalise`]).
@@ -167,6 +173,10 @@ pub enum PreviewError {
     /// The page gave no title, description or usable image.
     #[error("the page has no title, description or image")]
     Empty,
+    /// Other previews kept the fetcher busy until this one's time ran out, so nothing was
+    /// fetched. Don't cache it: the link may have a preview.
+    #[error("too many previews are being fetched")]
+    Busy,
     /// Connecting, TLS or HTTP failed. The message includes every cause.
     #[error("the request failed: {}", causes(.0))]
     Request(reqwest::Error),
@@ -214,12 +224,16 @@ impl fmt::Debug for FetchedImage {
     }
 }
 
-/// Fetches link previews. Cheap to clone: clones share one connection pool.
+/// Fetches link previews, two at a time. Cheap to clone: clones share one connection pool and
+/// take turns with each other.
 #[derive(Clone)]
 pub struct Fetcher {
     client: Client,
     policy: Arc<Policy>,
     limits: Limits,
+    /// Turns to fetch a preview: however many previews are asked for, only this many cost CPU
+    /// time and bandwidth at once.
+    turns: Arc<Semaphore>,
 }
 
 impl fmt::Debug for Fetcher {
@@ -281,15 +295,26 @@ impl Fetcher {
             client,
             policy,
             limits,
+            turns: Arc::new(Semaphore::new(limits.max_concurrent)),
         })
     }
 
     /// Fetches the preview of `url`: the page's metadata and image, or the image it leads to.
     ///
-    /// Everything happens within 6 seconds. When the page arrives in time but its image doesn't,
-    /// or the image fails, the preview comes without one.
+    /// Everything happens within 6 seconds, waiting for a turn included. When the page arrives in
+    /// time but its image doesn't, or the image fails, the preview comes without one.
     pub async fn preview(&self, url: &Url) -> Result<PagePreview, PreviewError> {
         let deadline = Instant::now() + self.limits.total_timeout;
+        // A link that can't have a preview fails at once, without waiting for a turn.
+        let canonical = canonicalise(url.as_str()).ok_or(PreviewError::InvalidUrl)?;
+        self.policy.check(&canonical)?;
+        // Waiting within the time limit means previews asked for faster than they can be fetched
+        // fail, rather than pile up.
+        let _turn = timeout_at(deadline, self.turns.acquire())
+            .await
+            .ok()
+            .and_then(Result::ok)
+            .ok_or(PreviewError::Busy)?;
         let mut budget = Budget {
             requests: self.limits.max_requests,
             frames: self.limits.max_body_frames,
