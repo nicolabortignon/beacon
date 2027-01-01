@@ -37,10 +37,9 @@ pub struct Extracted {
     /// links, autolinks, bare URLs and images, which render as links. Mentions and `mailto:`
     /// links are left out. A post's link preview is for the first one.
     ///
-    /// Each is written the way markdown-it's `normalizeLink` writes the `href` that
-    /// `extractBeaconMarkdown` reports: scheme in lowercase, trimmed, percent-encoded. One thing
-    /// differs: markdown-it converts a non-ASCII host to punycode, while here it's percent-encoded
-    /// with the rest. The `url` crate parses both to the same URL.
+    /// Each is exactly the `href` that `extractBeaconMarkdown` reports: percent-encoded, with a
+    /// lowercase scheme and a host mapped as URL parsers map it (NFKC, lowercase) and converted to
+    /// punycode (see `href.rs`).
     pub links: Vec<String>,
     /// What a reader sees: blocks, list items and line breaks separated by `\n`, trimmed.
     pub plain_text: String,
