@@ -11,10 +11,12 @@
 //!
 //! **The audience** is worked out when asked, never stored: the active members of the post's
 //! group (the company group, so everyone who can sign in) who joined it before the announcement
-//! ended (while it's live: before now), except its author. People deactivated since leave it,
-//! and their acknowledgements leave the counts and lists, though the rows stay.
+//! ended (while it's live: before now), except its author and sample data's made-up people.
+//! People deactivated since leave it, and their acknowledgements leave the counts and lists,
+//! though the rows stay.
 
 use std::collections::HashMap;
+use std::net::IpAddr;
 
 use axum::Json;
 use axum::extract::{Path, State};
@@ -109,7 +111,7 @@ pub struct Announcement {
     #[schema(required = true)]
     pub ended_at: Option<OffsetDateTime>,
     /// For its author and the organisation's owners and admins (`viewer.canSeeReport`); `null`
-    /// for everyone else.
+    /// for everyone else, and in the pending list.
     #[schema(required = true)]
     pub report: Option<AnnouncementReport>,
     pub viewer: AnnouncementViewer,
@@ -135,7 +137,8 @@ pub struct PublishAnnouncementRequest {
 #[serde(rename_all = "camelCase")]
 pub struct PendingAnnouncements {
     /// Live announcements the caller can read, didn't publish and hasn't acknowledged, newest
-    /// published first. At most 3, since that many can be live.
+    /// published first. At most 3, since that many can be live. Their `report` is always
+    /// `null`, since banners don't show it: `GET /announcements/{id}` has it.
     pub items: Vec<Announcement>,
     /// Whether the caller may publish announcements (organisation owners and admins), so clients
     /// know whether to offer it on the caller's own posts in the company group.
@@ -257,8 +260,23 @@ impl Cursor for PendingCursor {}
 /// Why an announcement stopped being pinned.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum EndReason {
+    /// An owner or admin ended it.
     Ended,
+    /// An owner or admin un-published it.
     Unpublished,
+    /// Its post was deleted.
+    PostDeleted,
+}
+
+impl EndReason {
+    /// As the `announcement.ended` event and audit entry name it.
+    pub(crate) fn as_str(self) -> &'static str {
+        match self {
+            Self::Ended => "ended",
+            Self::Unpublished => "unpublished",
+            Self::PostDeleted => "post_deleted",
+        }
+    }
 }
 
 /// Something that happened to an announcement, for the realtime stream.
@@ -336,10 +354,11 @@ macro_rules! select_announcements {
 
 /// The audience of announcement `a`, whose post is `p`, as conditions on a membership `gm` of
 /// any group and its person `u`, as a literal for `concat!` (see the module's documentation).
+/// Sample data's made-up people are left out: they can't sign in, so they never acknowledge.
 macro_rules! in_audience {
     () => {
-        "gm.group_id = p.group_id and u.status = 'active' and gm.user_id <> p.author_id \
-         and gm.joined_at <= coalesce(a.ended_at, now())"
+        "gm.group_id = p.group_id and u.status = 'active' and not u.is_sample \
+         and gm.user_id <> p.author_id and gm.joined_at <= coalesce(a.ended_at, now())"
     };
 }
 
@@ -393,6 +412,7 @@ impl AnnouncementRow {
         let actor = self.actor(viewer)?;
         let is_author = self.by(viewer);
         let manage = policy::manage_announcement(&facts, &actor).is_ok();
+        let can_see_report = policy::see_announcement_report(&facts, &actor, is_author).is_ok();
         Ok(Announcement {
             viewer: AnnouncementViewer {
                 acknowledged_at: self.acknowledged_at,
@@ -405,7 +425,7 @@ impl AnnouncementRow {
                 .is_ok(),
                 can_end: manage && self.live(),
                 can_unpublish: manage,
-                can_see_report: report.is_some(),
+                can_see_report,
             },
             id: self.id,
             post_id: self.post_id,
@@ -425,7 +445,7 @@ impl AnnouncementRow {
             requires_acknowledgement: self.requires_acknowledgement,
             published_at: self.published_at,
             ended_at: self.ended_at,
-            report,
+            report: report.filter(|_| can_see_report),
         })
     }
 }
@@ -453,8 +473,9 @@ pub(crate) fn excerpt(body: &str) -> String {
     format!("{}…", kept.trim_end())
 }
 
-/// The reports of `announcements`, in one query. Works on un-published announcements too, for
-/// the audit entry that un-publishing writes.
+/// The reports of `announcements`, in one query: one pass over each one's audience, joined to
+/// its acknowledgements. Works on un-published announcements too, for the audit entry that
+/// un-publishing writes.
 async fn reports<'e>(
     db: impl PgExecutor<'e>,
     announcements: &[Uuid],
@@ -463,23 +484,20 @@ async fn reports<'e>(
         return Ok(HashMap::new());
     }
     let rows: Vec<(Uuid, i64, i64)> = sqlx::query_as(concat!(
-        "select a.id, \
-                (select count(*) from group_members gm join users u on u.id = gm.user_id \
-                 where ",
+        "select a.id, count(*), count(k.user_id) \
+         from announcements a join posts p on p.id = a.post_id \
+         join group_members gm on gm.group_id = p.group_id \
+         join users u on u.id = gm.user_id \
+         left join announcement_acknowledgements k \
+             on k.announcement_id = a.id and k.user_id = gm.user_id \
+         where a.id = any($1) and ",
         in_audience!(),
-        ") as audience, \
-                (select count(*) from group_members gm join users u on u.id = gm.user_id \
-                 join announcement_acknowledgements k \
-                     on k.announcement_id = a.id and k.user_id = gm.user_id \
-                 where ",
-        in_audience!(),
-        ") as acknowledged \
-         from announcements a join posts p on p.id = a.post_id where a.id = any($1)"
+        " group by a.id"
     ))
     .bind(announcements)
     .fetch_all(db)
     .await?;
-    Ok(rows
+    let mut counted: HashMap<Uuid, AnnouncementReport> = rows
         .into_iter()
         .map(|(id, audience, acknowledged)| {
             (
@@ -490,21 +508,45 @@ async fn reports<'e>(
                 },
             )
         })
+        .collect();
+    // An announcement with nobody in its audience has no row.
+    Ok(announcements
+        .iter()
+        .map(|id| {
+            let report = counted.remove(id).unwrap_or(AnnouncementReport {
+                audience: 0,
+                acknowledged: 0,
+            });
+            (*id, report)
+        })
         .collect())
 }
 
+/// Whether announcements carry their reports.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Reports {
+    /// For whoever may see them.
+    Include,
+    /// `report: null` for everyone: the pending list, which the banners poll and which never
+    /// shows reports.
+    Skip,
+}
+
 /// Turns rows into announcements as `viewer` sees them: excerpts on a blocking thread (parsing
-/// up to 20,000 characters of Markdown each is CPU work), and the reports `viewer` may see in one
-/// query.
+/// up to 20,000 characters of Markdown each is CPU work), and, unless skipped, the reports
+/// `viewer` may see in one query.
 async fn into_announcements(
     conn: &mut PgConnection,
     rows: Vec<AnnouncementRow>,
     viewer: &User,
+    include: Reports,
 ) -> Result<Vec<Announcement>, ApiError> {
     let mut with_report = Vec::new();
-    for row in &rows {
-        if row.can_see_report(viewer)? {
-            with_report.push(row.id);
+    if include == Reports::Include {
+        for row in &rows {
+            if row.can_see_report(viewer)? {
+                with_report.push(row.id);
+            }
         }
     }
     let mut reports = reports(&mut *conn, &with_report).await?;
@@ -528,7 +570,7 @@ async fn into_announcement(
     row: AnnouncementRow,
     viewer: &User,
 ) -> Result<Announcement, ApiError> {
-    let mut announcements = into_announcements(conn, vec![row], viewer).await?;
+    let mut announcements = into_announcements(conn, vec![row], viewer, Reports::Include).await?;
     Ok(announcements.pop().expect("one row makes one announcement"))
 }
 
@@ -584,6 +626,60 @@ async fn check_room(conn: &mut PgConnection, post: Uuid) -> Result<(), ApiError>
         return Err(ApiError::AnnouncementExists);
     }
     Ok(policy::announcement_limit(live_count(&mut *conn).await?)?)
+}
+
+/// Ends the live announcement of `post`, if it has one, because `by` is deleting the post: in
+/// the deletion's transaction, after the post's lock (announcements are always locked after their
+/// posts), and audited as `announcement.ended` with the reason `post_deleted`, so an announcement
+/// never leaves everyone's feed off the record, even when its author can no longer end it.
+/// Ended and un-published announcements simply go with their post.
+pub(crate) async fn end_with_post(
+    conn: &mut PgConnection,
+    post: Uuid,
+    by: Uuid,
+    ip: Option<IpAddr>,
+) -> Result<(), ApiError> {
+    // Waits for acknowledgements on their way (see `acknowledge`), so the entry counts them.
+    let ended: Option<Uuid> = sqlx::query_scalar(
+        "update announcements set ended_at = now(), ended_by = $2 \
+         where post_id = $1 and ended_at is null and unpublished_at is null returning id",
+    )
+    .bind(post)
+    .bind(by)
+    .fetch_optional(&mut *conn)
+    .await?;
+    let Some(id) = ended else {
+        return Ok(());
+    };
+    let report = reports(&mut *conn, &[id])
+        .await?
+        .remove(&id)
+        .ok_or_else(|| anyhow::anyhow!("an ended announcement has no report"))?;
+    audit::record(
+        &mut *conn,
+        audit::Entry {
+            actor: Some(by),
+            action: Action::AnnouncementEnded,
+            target_type: "announcement",
+            target_id: Some(id),
+            details: json!({
+                "postId": post,
+                "reason": EndReason::PostDeleted.as_str(),
+                "audience": report.audience,
+                "acknowledged": report.acknowledged,
+            }),
+            ip,
+        },
+    )
+    .await?;
+    emit(
+        conn,
+        Event::Ended {
+            announcement: id,
+            reason: EndReason::PostDeleted,
+        },
+    );
+    Ok(())
 }
 
 // Handlers.
@@ -734,7 +830,7 @@ pub(crate) async fn list(
         });
     let mut conn = auth.db.acquire().await?;
     Ok(Json(AnnouncementPage {
-        items: into_announcements(&mut conn, rows, &auth.user).await?,
+        items: into_announcements(&mut conn, rows, &auth.user, Reports::Include).await?,
         next_cursor,
         viewer_can_publish: policy::can_publish_announcements(auth.user.org_role),
     }))
@@ -767,7 +863,7 @@ pub(crate) async fn pending(auth: AuthSession) -> Result<Json<PendingAnnouncemen
     .await?;
     let mut conn = auth.db.acquire().await?;
     Ok(Json(PendingAnnouncements {
-        items: into_announcements(&mut conn, rows, &auth.user).await?,
+        items: into_announcements(&mut conn, rows, &auth.user, Reports::Skip).await?,
         viewer_can_publish: policy::can_publish_announcements(auth.user.org_role),
     }))
 }
@@ -931,6 +1027,7 @@ pub(crate) async fn end(
                     target_id: Some(row.id),
                     details: json!({
                         "postId": post_id,
+                        "reason": EndReason::Ended.as_str(),
                         "audience": report.audience,
                         "acknowledged": report.acknowledged,
                     }),

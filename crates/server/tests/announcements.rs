@@ -288,6 +288,11 @@ async fn publishing_checks_the_title_and_the_request(db: PgPool) {
     let longest = "é".repeat(120);
     let announcement = publish(&app, &owner, &post, &longest).await;
     assert_eq!(announcement["title"], longest);
+    // Nobody but its author in the organisation: an empty audience.
+    assert_eq!(
+        announcement["report"],
+        json!({"audience": 0, "acknowledged": 0})
+    );
 }
 
 #[sqlx::test(migrator = "beacon_server::db::MIGRATOR")]
@@ -418,7 +423,9 @@ async fn publishing_ending_and_unpublishing_are_audited(db: PgPool) {
     );
     assert_eq!(
         ended[0].details,
-        json!({"postId": announcement["postId"], "audience": 2, "acknowledged": 1})
+        json!({
+            "postId": announcement["postId"], "reason": "ended", "audience": 2, "acknowledged": 1,
+        })
     );
     let unpublished = app.audit("announcement.unpublished").await;
     assert_eq!(unpublished.len(), 1);
@@ -479,12 +486,14 @@ async fn each_person_has_their_own_pending_announcements_newest_first(db: PgPool
             "canUnpublish": false, "canSeeReport": false,
         })
     );
+    // The banners don't show reports, so the pending list (polled every minute) leaves them out;
+    // the announcement itself has it.
     let (_, list) = answer(app.send(admin.get(PENDING)).await).await;
     assert_eq!(list["viewerCanPublish"], true);
-    assert_eq!(
-        list["items"][0]["report"],
-        json!({"audience": 2, "acknowledged": 0})
-    );
+    assert_eq!(list["items"][0]["report"], Value::Null);
+    assert_eq!(list["items"][0]["viewer"]["canSeeReport"], true);
+    let (_, seen) = read(&app, &admin, &policy).await;
+    assert_eq!(seen["report"], json!({"audience": 2, "acknowledged": 0}));
 
     // Acknowledging unpins it for that person only; dismissing does the same.
     assert_eq!(acknowledge(&app, &member, &policy).await.0, StatusCode::OK);
@@ -850,6 +859,99 @@ async fn the_audience_is_whoever_it_is_pinned_for_and_stops_growing_when_it_ends
     // While live, newcomers join the audience.
     let (_, seen) = read(&app, &owner, &live).await;
     assert_eq!(seen["report"], json!({"audience": 3, "acknowledged": 0}));
+}
+
+#[sqlx::test(migrator = "beacon_server::db::MIGRATOR")]
+#[cfg_attr(not(db_tests), ignore = "needs Postgres: set DATABASE_URL")]
+async fn sample_people_are_not_in_the_audience(db: PgPool) {
+    let app = TestApp::new(db);
+    let owner = app.organisation().await;
+    app.person("Mo Member", "member").await;
+    // Sample data's made-up people are members of the company group, but can't sign in.
+    let sample = app.person("Sam Sample", "member").await;
+    sqlx::query("update users set is_sample = true where id = $1")
+        .bind(sample.id)
+        .execute(&app.db)
+        .await
+        .unwrap();
+    let announcement = announce(&app, &owner, "Real people only").await;
+
+    let (_, seen) = read(&app, &owner, &announcement).await;
+    assert_eq!(seen["report"], json!({"audience": 1, "acknowledged": 0}));
+    let (_, waiting) = acknowledgements(&app, &owner, &announcement, "status=pending").await;
+    assert_eq!(names(&waiting), ["Mo Member"]);
+    assert_eq!(waiting["total"], 1);
+}
+
+#[sqlx::test(migrator = "beacon_server::db::MIGRATOR")]
+#[cfg_attr(not(db_tests), ignore = "needs Postgres: set DATABASE_URL")]
+async fn deleting_a_live_announcements_post_ends_it_on_the_record(db: PgPool) {
+    let app = TestApp::new(db);
+    let owner = app.organisation().await;
+    let admin = app.person("Ada Admin", "admin").await;
+    let member = app.person("Mo Member", "member").await;
+    let announcement = announce(&app, &admin, "Vanishing").await;
+    acknowledge(&app, &member, &announcement).await;
+    // An author who is no longer an admin can't end it, but can still delete their own post.
+    sqlx::query("update users set org_role = 'member' where id = $1")
+        .bind(admin.id)
+        .execute(&app.db)
+        .await
+        .unwrap();
+    let post = json!({"id": announcement["postId"]});
+
+    let response = app.send(admin.delete(&post_uri(&post, ""))).await;
+
+    assert_eq!(response.status(), StatusCode::NO_CONTENT);
+    let ended = app.audit("announcement.ended").await;
+    assert_eq!(ended.len(), 1);
+    assert_eq!(ended[0].actor_user_id, Some(admin.id));
+    assert_eq!(
+        (ended[0].target_type.as_str(), ended[0].target_id),
+        ("announcement", Some(id_of(&announcement)))
+    );
+    assert_eq!(
+        ended[0].details,
+        json!({
+            "postId": announcement["postId"], "reason": "post_deleted",
+            "audience": 2, "acknowledged": 1,
+        })
+    );
+    let (ended_at, ended_by): (Option<time::OffsetDateTime>, Option<Uuid>) =
+        sqlx::query_as("select ended_at, ended_by from announcements where id = $1")
+            .bind(id_of(&announcement))
+            .fetch_one(&app.db)
+            .await
+            .unwrap();
+    assert!(ended_at.is_some());
+    assert_eq!(ended_by, Some(admin.id));
+    assert!(pending(&app, &owner).await.is_empty());
+    assert_eq!(
+        read(&app, &owner, &announcement).await.0,
+        StatusCode::NOT_FOUND
+    );
+}
+
+#[sqlx::test(migrator = "beacon_server::db::MIGRATOR")]
+#[cfg_attr(not(db_tests), ignore = "needs Postgres: set DATABASE_URL")]
+async fn deleting_the_post_of_an_ended_or_unpublished_announcement_logs_no_second_end(db: PgPool) {
+    let app = TestApp::new(db);
+    let owner = app.organisation().await;
+    let admin = app.person("Ada Admin", "admin").await;
+    let ended = announce(&app, &owner, "Ended").await;
+    let unpublished = announce(&app, &owner, "Un-published").await;
+    end(&app, &owner, &ended).await;
+    unpublish(&app, &owner, &unpublished).await;
+
+    // The company group's admins delete others' posts too (audited as `post.removed`).
+    for announcement in [&ended, &unpublished] {
+        let post = json!({"id": announcement["postId"]});
+        let response = app.send(admin.delete(&post_uri(&post, ""))).await;
+        assert_eq!(response.status(), StatusCode::NO_CONTENT, "{announcement}");
+    }
+
+    assert_eq!(app.audit("announcement.ended").await.len(), 1);
+    assert_eq!(app.audit("post.removed").await.len(), 2);
 }
 
 // Visibility.
