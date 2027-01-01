@@ -18,26 +18,26 @@
 Client only: Markab's `GET /org-chart/{id}/chain` already answers "from the top down to the person" (active managers only, stopping at someone without an active manager, before meeting anyone twice, or after 64 people). No API change, no migration, no new error codes.
 
 **Behaviour**
-- The profile's **Reporting line** section replaces its single "Manager" entry with **Reports to**: the chain without the person, top first, the direct manager last, each with their initials (their photo after slice 4), name, job and department, linking to their profile. Direct reports stay as they are.
-- **At once, then the rest.** The profile already carries the direct manager, so that row shows straight away; the rest of the chain fills in above it when it arrives. The chain is fetched only when the profile has a manager.
-- **Long chains.** Up to 4 managers show in full. Longer chains show the top, a "Show 3 more managers" button (the number is the hidden ones), then the two nearest managers; the button shows the rest and moves focus to the first of them.
+- The profile's **Reporting line** section opens with the whole line, from the top of the organisation down to the person, each manager linking to their profile. The "Manager" card (with the manager's job) and the direct reports stay as they are.
+- **At once, then the rest.** The profile already carries the direct manager, so the line starts as "manager › person" straight away; the rest of the chain fills in when it arrives. The chain is fetched only when the profile has a manager.
+- **Long chains.** On the web, S2's breadcrumbs show at most four items and fold the ones in between into their menu, sooner if there's no room. On mobile, up to 4 managers show in full; longer chains show the top, a "Show 3 more managers" row (the number is the hidden ones), then the two nearest.
 - **Errors.** If the chain can't be loaded, the direct manager still shows, with "The rest of the reporting line couldn't be loaded" and "Try again". A 404 (the person was deactivated meanwhile) shows the direct manager only, silently.
 - Deactivated people's profiles keep today's behaviour: their manager if active, no chain (the chain answers 404 for them).
 - No manager: "No manager set.", as today.
 
 **Web** (`routes/person.tsx`, a new `people/ReportingLine.tsx`)
-- An ordered list (`<ol>`) labelled "Reports to, from the top"; each row is the existing `PersonLink`. A thin line joins the rows (decorative, `aria-hidden`).
+- S2 `Breadcrumbs`, labelled "Reporting line, from the top": a `Breadcrumb` per manager linking to their profile, and the person last as the current item. They're drawn afresh when the chain arrives, since S2 would otherwise put managers added in front after the ones shown.
 - Reuses `orgChartChainQuery(id)` from `people/orgChartApi.ts`, so opening "Show in org chart" afterwards finds the chain already cached.
 
 **Mobile** (`app/people/[id].tsx`, `lib/orgChart.ts`)
-- The "Manager" list group becomes "Reports to", with a `PersonRow` per manager, top first. Rows keep their label and hint ("Opens their profile"). Long chains collapse the same way, with a "Show 3 more managers" row. Pull to refresh reloads the chain too.
+- The "Manager" list group becomes "Reports to", with a `PersonRow` per manager, top first. Rows keep their label and hint ("Opens their profile"). Long chains collapse with a "Show 3 more managers" row; pressing it announces "Showing all 6 managers." Pull to refresh reloads the chain too.
 - Reuses `lib/orgChartApi.ts` (`getChain`).
 
-**Accessibility.** Each row reads as today ("Ada Lovelace, Analyst, Engines"). The list's name says its order. "Show more managers" is a button that says how many; after it's pressed focus moves to the first manager it revealed.
+**Accessibility.** The breadcrumbs are a labelled list of links, the person marked as the current item; S2's menu for folded items is a keyboard-reachable button. On mobile each row reads as today ("Ada Lovelace, Analyst, Engines"), and "Show 3 more managers" says how many and announces the result.
 
 **Performance.** One extra request per profile with a manager: the chain is a recursive walk up `users_pkey` of at most 64 steps, 0.07 ms for the deepest of 3,000 sample people (Markab's measurement).
 
-**Tests.** Web (Vitest and Testing Library, mocked API): the direct manager shows before the chain arrives; the chain fills in top first; no chain request without a manager; a long chain collapses and expands, moving focus; an error keeps the manager and offers "Try again"; a 404 is silent. Mobile (Vitest): the pure collapsing model (`reportingLine(chain, expanded)`: which rows, and the "Show N more" row) and the screen's rows.
+**Tests.** Core: `managersFromChain`, `reportingLineRows` and `moreManagersLabel`. Web (Vitest and Testing Library, mocked API): the trail from the top down to the person, managers as links and the person as plain text; the direct manager before the chain arrives; no chain request without a manager; an error keeps the manager and offers "Try again"; a 404 is silent; `reportingTrail`. Mobile (Vitest): `lib/reportingLine.ts` (when to ask for the chain, which managers show, which failures to mention, the announcement).
 
 **Changelog** (Added): "Profiles show the whole reporting line, from the top of the organisation down to the person's manager, on the web and in the mobile app."
 
@@ -67,14 +67,14 @@ export interface DirectoryFilters { department?: string; location?: string }
 ```
 
 ### Web (`routes/people.tsx`, `lib/people.ts`, `router.tsx`)
-- Under the search field, two S2 `Picker`s, **Department** and **Location**, each starting with "All departments" / "All locations", then the facet values with their counts as descriptions ("42 people"). A **Clear filters** button appears when either is set.
+- Under the search field, two S2 `Picker`s, **Department** and **Location**, each starting with "All departments" / "All locations", then the facet values with their counts as descriptions ("42 people"). The filters in use show as an S2 `TagGroup` ("Department: Engines", "Location: London"), each tag removable, with the group's action "Clear filters".
 - The address holds the filters: `/people?department=Engines&location=London` (`validateSearch` grows two trimmed strings of up to 100 characters), so filtered lists can be shared, and Back and Forward work. Changing a filter replaces the history entry, as the search does.
 - The list's name says what it shows ("People in Engines, London, matching “ada”"). Empty state: "No one matches these filters", with **Clear filters**.
 - On a profile, the **department** (in the role line) and **location** link to the directory filtered by them.
 - The facets load once per filter combination (`['users', 'facets', department, location]`), cached for 5 minutes.
 
 ### Mobile (`app/people/index.tsx`, `lib/directory.ts`, `lib/accountsApi.ts`)
-- Two buttons under the search field, "Department: All" and "Location: All" (the chosen value replaces "All"), each opening a tray with a radio list (`ChoiceList`): "All departments" first, then the values with counts. A "Clear filters" button shows when either is set.
+- Two kit `Picker`s under the search field, **Department** and **Location** (showing "All" or the chosen value), each opening a tray with a radio list: "All departments" first, then the values with counts. A "Clear filters" button shows when either is set.
 - The directory reducer's query becomes `{q, department, location}`; a changed filter starts again from the first page, like a new search, and the screen reader announcement names the filters ("12 people in Engines, London.").
 - Tapping the department or location on a profile opens the directory filtered by it.
 
@@ -209,6 +209,30 @@ Photos are decorative everywhere (`alt=""` and `aria-hidden` on the web; hidden 
 ## Slice 5 (if the owner wants it): faces on "Seen by" and reactions
 
 Posts carry only counts for seen-by and reactions. Faces need the server to send, with each post, the first three people of each (a lateral join limited to 3 per post, through the existing `post_views (post_id, seen_at desc)` and `post_reactions (post_id, …)` indexes; a feed page of 20 posts adds two small index lookups per post). The web then shows an `AvatarGroup` of `PersonAvatar`s before "Seen by 12" and the reaction counts, and mobile the same with overlapping `Avatar`s. Its own branch (`feature/canopus-faces`) after slice 4, and only on the owner's word.
+
+---
+
+## Spectrum (rule 11: Spectrum first)
+
+UI copy follows Spectrum's writing guidelines: sentence case, short, and errors that say what happened and what to do.
+
+**Web: the S2 1.9 components each slice uses** (`@react-spectrum/s2`)
+
+| Slice | Need | S2 |
+|---|---|---|
+| 1 | The reporting line | `Breadcrumbs` and `Breadcrumb`: managers link to their profiles, the person is the current item, and past four items (or when there's no room) the ones in between fold into the breadcrumbs' own menu. `InlineAlert` and `Button` when the rest can't be loaded |
+| 2 | Department and location filters | `Picker` with `PickerItem`s (the count as each item's description); `TagGroup` showing the filters in use, each removable, with `groupActionLabel` "Clear filters"; `IllustratedMessage` when nobody matches; the existing `SearchField` and `ListView` |
+| 4 | Photos | `Avatar` for a photo and `AvatarGroup` for stacks (the owner's choice), behind `PersonAvatar`; `FileTrigger` (React Aria, as S2's docs pair it) on an S2 `Button` to choose a photo, inside a `DropZone` so a photo can be dropped on it; `DialogTrigger` and `AlertDialog` to confirm removing one; `ToastQueue` (the app's `lib/toast.ts`) for "Photo updated" and "Photo removed"; `InlineAlert` for refusals; the `Button`'s `isPending` while uploading |
+
+**Custom pieces, and why S2 doesn't cover them.** Each starts with a comment naming its S2 gap.
+- `PersonAvatar` (slice 4): S2's `Avatar` draws only an image, with no fallback when there's none or it fails, so it's composed with Beacon's `Initials`. Considered: `Avatar` alone (no fallback), `Image` with `renderError` (no circle, no sizes matching `Avatar`).
+- `Initials` (exists, Menkar): S2 has no initials avatar. It stays as `PersonAvatar`'s fallback only.
+- `PersonLink` (slice 1, moved out of the profile page): S2 has no person row, so it composes S2's `Link` with the person's avatar and their job in Geist Mono. Considered: `ListView` (a whole list for one or two people, and the profile's direct reports aren't a selectable collection), `Card` (too heavy inside a profile section).
+
+**Mobile** (`packages/ui-native`, Spectrum 2 foundations and patterns)
+- Slice 1: the kit's `ListGroup` and `ListItem`, as the org chart's own "Reports to" uses. Breadcrumbs don't suit a narrow screen with long names, and Spectrum's mobile pattern for a hierarchy is a list.
+- Slice 2: a new kit `Picker`: a field-styled button showing the label and the chosen value, opening the kit's `Tray` with a radio list (the app's `ChoiceList` moves into the kit as its list), as Spectrum's mobile pickers open a tray. Small and tested in the kit, like `SegmentedControl` and `Tray`.
+- Slice 4: the kit's `Avatar` gains a photo (see above); the rest is existing kit pieces (`Button`, `InlineAlert`, `ProgressCircle`) and native alerts for confirmations.
 
 ---
 
