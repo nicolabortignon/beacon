@@ -201,15 +201,20 @@ impl Tap {
     }
 }
 
+/// The most of a read's buffer zeroed for it, when fewer bytes are left than the buffer has room
+/// for. `TokioIo` hands over a fresh, uninitialised buffer on every read, as large as hyper's (up
+/// to about 400 KB), and the part offered to the socket has to be zeroed first.
+const SHORT_READ: usize = 16 * 1024;
+
 /// A TCP stream that counts what's read from it against its [`Tap`], and on `https` connections
 /// the TLS records in it too.
-struct Metered {
-    stream: TcpStream,
+struct Metered<S = TcpStream> {
+    stream: S,
     tap: Arc<Tap>,
     records: Option<TlsRecords>,
 }
 
-impl AsyncRead for Metered {
+impl<S: AsyncRead + Unpin> AsyncRead for Metered<S> {
     fn poll_read(
         self: Pin<&mut Self>,
         cx: &mut Context<'_>,
@@ -235,9 +240,10 @@ impl AsyncRead for Metered {
         if left >= buf.remaining() {
             ready!(stream.poll_read(cx, buf))?;
         } else {
-            // Offer the socket no more than what's left.
+            // Offer the socket no more than what's left, in a part of the buffer small enough to
+            // zero on every read.
             let read = {
-                let mut limited = ReadBuf::new(buf.initialize_unfilled_to(left));
+                let mut limited = ReadBuf::new(buf.initialize_unfilled_to(left.min(SHORT_READ)));
                 ready!(stream.poll_read(cx, &mut limited))?;
                 limited.filled().len()
             };
@@ -255,7 +261,7 @@ impl AsyncRead for Metered {
     }
 }
 
-impl AsyncWrite for Metered {
+impl<S: AsyncWrite + Unpin> AsyncWrite for Metered<S> {
     fn poll_write(
         self: Pin<&mut Self>,
         cx: &mut Context<'_>,
@@ -522,6 +528,9 @@ impl Response {
 
 #[cfg(test)]
 mod tests {
+    use std::mem::MaybeUninit;
+    use std::task::Waker;
+
     use super::*;
 
     /// A TLS record as it goes over the wire: its 5-byte header, then `length` bytes.
@@ -561,5 +570,87 @@ mod tests {
             let counted: usize = wire.chunks(piece).map(|bytes| records.count(bytes)).sum();
             assert_eq!(counted, lengths.len(), "in pieces of {piece}");
         }
+    }
+
+    /// Bytes 0, 1, … 250, 0, 1, … as a stream, which notes the most room a read offered it.
+    #[derive(Default)]
+    struct Pattern {
+        sent: usize,
+        most_offered: usize,
+    }
+
+    fn pattern(at: usize) -> u8 {
+        (at % 251) as u8
+    }
+
+    impl AsyncRead for Pattern {
+        fn poll_read(
+            self: Pin<&mut Self>,
+            _: &mut Context<'_>,
+            buf: &mut ReadBuf<'_>,
+        ) -> Poll<io::Result<()>> {
+            let this = self.get_mut();
+            let room = buf.remaining();
+            this.most_offered = this.most_offered.max(room);
+            let bytes: Vec<u8> = (this.sent..this.sent + room).map(pattern).collect();
+            buf.put_slice(&bytes);
+            this.sent += room;
+            Poll::Ready(Ok(()))
+        }
+    }
+
+    fn metering<S>(stream: S, limits: &Limits) -> Metered<S> {
+        Metered {
+            stream,
+            tap: Arc::new(Tap {
+                meter: Meter::new(limits),
+                refused: AtomicU8::new(0),
+                interim: AtomicUsize::new(0),
+                max_interim: limits.max_interim_responses,
+            }),
+            records: None,
+        }
+    }
+
+    #[test]
+    fn reads_near_the_end_of_the_budget_take_exactly_what_is_left() {
+        let budget = 100 * 1024;
+        let limits = Limits {
+            max_bytes: budget,
+            ..Limits::DEFAULT
+        };
+        let mut metered = metering(Pattern::default(), &limits);
+        let mut cx = Context::from_waker(Waker::noop());
+        // More room than the budget, uninitialised, as hyper offers it through `TokioIo`.
+        let mut room = vec![MaybeUninit::uninit(); 400 * 1024];
+        let mut received = Vec::new();
+        let refused = loop {
+            let mut buf = ReadBuf::uninit(&mut room);
+            match Pin::new(&mut metered).poll_read(&mut cx, &mut buf) {
+                Poll::Ready(Ok(())) => {
+                    assert!(!buf.filled().is_empty());
+                    // What had to be zeroed for the read.
+                    let zeroed = buf.initialized().len();
+                    assert!(zeroed <= 16 * 1024, "zeroed {zeroed} bytes");
+                    received.extend_from_slice(buf.filled());
+                }
+                Poll::Ready(Err(error)) => break error,
+                Poll::Pending => unreachable!(),
+            }
+        };
+
+        assert!(refused.to_string().contains("Bytes"), "{refused}");
+        assert_eq!(metered.tap.refusal(), Some(Refusal::Bytes));
+        // The socket was never offered more than the budget, and every byte arrived in order.
+        assert_eq!(metered.stream.sent, budget);
+        assert!(metered.stream.most_offered <= 16 * 1024);
+        assert_eq!(received, (0..budget).map(pattern).collect::<Vec<_>>());
+        // Reads with room to spare in the budget hand the buffer straight to the socket.
+        let mut metered = metering(Pattern::default(), &Limits::DEFAULT);
+        let mut room = vec![MaybeUninit::uninit(); 400 * 1024];
+        let mut buf = ReadBuf::uninit(&mut room);
+        let _ = Pin::new(&mut metered).poll_read(&mut cx, &mut buf);
+        assert_eq!(metered.stream.most_offered, 400 * 1024);
+        assert_eq!(buf.filled().len(), 400 * 1024);
     }
 }
