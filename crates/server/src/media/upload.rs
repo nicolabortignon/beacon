@@ -246,6 +246,7 @@ async fn store(
                 &name,
                 &processed,
                 VariantName::Full,
+                &VariantName::ALL,
                 key,
             )
         }

@@ -8,13 +8,12 @@ use axum::extract::Path;
 use axum::http::{HeaderMap, HeaderName, HeaderValue, StatusCode, header};
 use axum::response::{IntoResponse, Response};
 use serde::Deserialize;
-use tokio::io::AsyncReadExt;
 use tokio_util::io::ReaderStream;
 use utoipa::IntoParams;
 use uuid::Uuid;
 
-use super::pipeline::{self, Sniffed, VariantName};
-use super::{AttachmentKind, Media, MediaRow, MediaVariant, media_columns, name_for_type};
+use super::pipeline::VariantName;
+use super::{AttachmentKind, Media, MediaRow, MediaVariant, media_columns};
 use crate::auth::session::AuthSession;
 use crate::http::{ApiError, ApiQuery, Problem};
 use crate::posts;
@@ -105,18 +104,12 @@ pub(crate) async fn get(
         caching_headers(response.headers_mut(), etag);
         return Ok(response);
     }
-    let content_type = match row.kind {
-        AttachmentKind::File => row.content_type.clone(),
-        AttachmentKind::Image => stored_image_type(&media, &key)
-            .await?
-            .unwrap_or_else(|| row.content_type.clone()),
-    };
+    let content_type = row.content_type_of(variant).to_owned();
     let download = row.kind == AttachmentKind::File || query.download.as_deref() == Some("1");
-    let disposition = if download {
-        attachment_disposition(&name_for_type(&row.name, &content_type))
-    } else {
-        HeaderValue::from_static("inline")
-    };
+    let disposition = content_disposition(
+        if download { "attachment" } else { "inline" },
+        &row.served_name(variant),
+    );
 
     let asked = headers
         .get(header::RANGE)
@@ -203,29 +196,6 @@ async fn readable(auth: &AuthSession, row: &ServedRow) -> Result<(), ApiError> {
     }
 }
 
-/// The type of a stored image variant, read from its bytes: variants of one image can differ
-/// (an animated GIF's stills aren't GIFs).
-async fn stored_image_type(media: &Media, key: &str) -> Result<Option<String>, ApiError> {
-    let Some(reader) = media
-        .store()
-        .read(key, 0..16)
-        .await
-        .map_err(anyhow::Error::new)?
-    else {
-        return Ok(None);
-    };
-    let mut head = Vec::with_capacity(16);
-    reader
-        .take(16)
-        .read_to_end(&mut head)
-        .await
-        .map_err(anyhow::Error::new)?;
-    Ok(match pipeline::sniff(&head, "") {
-        Sniffed::Image(format) => Some(format.content_type().to_owned()),
-        Sniffed::File { .. } => None,
-    })
-}
-
 fn caching_headers(headers: &mut HeaderMap, etag: HeaderValue) {
     headers.insert(header::ETAG, etag);
     headers.insert(
@@ -304,9 +274,9 @@ fn content_range_unsatisfied(len: u64) -> HeaderValue {
     HeaderValue::from_str(&format!("bytes */{len}")).expect("ASCII")
 }
 
-/// `attachment` with the name twice (RFC 6266): an ASCII stand-in for old clients, and the
-/// exact name, percent-encoded as UTF-8 (RFC 8187), which browsers prefer.
-fn attachment_disposition(name: &str) -> HeaderValue {
+/// `inline` or `attachment` with the name twice (RFC 6266): an ASCII stand-in for old clients,
+/// and the exact name, percent-encoded as UTF-8 (RFC 8187), which browsers prefer.
+fn content_disposition(kind: &str, name: &str) -> HeaderValue {
     let ascii: String = name
         .chars()
         .map(|c| {
@@ -326,7 +296,7 @@ fn attachment_disposition(name: &str) -> HeaderValue {
         }
     }
     HeaderValue::from_str(&format!(
-        "attachment; filename=\"{ascii}\"; filename*=UTF-8''{encoded}"
+        "{kind}; filename=\"{ascii}\"; filename*=UTF-8''{encoded}"
     ))
     .expect("both forms are visible ASCII")
 }
@@ -386,16 +356,16 @@ mod tests {
     #[test]
     fn download_names_have_an_ascii_stand_in_and_the_exact_name() {
         assert_eq!(
-            attachment_disposition("plan.pdf"),
+            content_disposition("attachment", "plan.pdf"),
             "attachment; filename=\"plan.pdf\"; filename*=UTF-8''plan.pdf"
         );
         assert_eq!(
-            attachment_disposition("日本語 ☃.txt"),
+            content_disposition("attachment", "日本語 ☃.txt"),
             "attachment; filename=\"___ _.txt\"; \
              filename*=UTF-8''%E6%97%A5%E6%9C%AC%E8%AA%9E%20%E2%98%83.txt"
         );
         assert_eq!(
-            attachment_disposition("a\\b;c'd.pdf"),
+            content_disposition("attachment", "a\\b;c'd.pdf"),
             "attachment; filename=\"a_b;c'd.pdf\"; filename*=UTF-8''a%5Cb%3Bc%27d.pdf"
         );
     }

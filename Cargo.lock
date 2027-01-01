@@ -299,6 +299,7 @@ dependencies = [
  "jpeg-encoder",
  "mimalloc",
  "multer",
+ "png",
  "rustix",
  "serde",
  "serde_json",

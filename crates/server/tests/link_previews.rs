@@ -24,7 +24,7 @@ use beacon_server::link_previews::{LinkPreviews, fetch_config};
 use common::accounts::TestApp;
 use common::body_bytes;
 use common::groups::{Person, answer, group_uri, post_uri};
-use common::media::{GPS_SECRET, PDF, contains, phone_photo};
+use common::media::{GPS_SECRET, PDF, contains, inline, phone_photo};
 use serde_json::{Value, json};
 use sqlx::PgPool;
 use tokio::net::TcpListener;
@@ -239,6 +239,11 @@ async fn a_pages_image_is_cleaned_and_served_by_beacon_in_one_size(db: PgPool) {
     let response = app.send(grace.get(large)).await;
     assert_eq!(response.status(), StatusCode::OK);
     assert_eq!(response.headers()[header::CONTENT_TYPE], "image/jpeg");
+    assert_eq!(
+        response.headers()[header::CONTENT_DISPOSITION],
+        inline("image.jpg").as_str(),
+        "a preview image has no name of its own"
+    );
     assert!(!contains(&body_bytes(response).await, GPS_SECRET));
     for other in ["full", "thumb"] {
         let uri = large.replace("/large", &format!("/{other}"));

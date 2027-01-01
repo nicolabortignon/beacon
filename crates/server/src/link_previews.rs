@@ -322,9 +322,10 @@ async fn store_image(media: &Media, db: &PgPool, image: FetchedImage) -> Option<
     };
     let id = Uuid::now_v7();
     let key = storage_key(id);
-    let row = MediaRow::image(id, None, &name, &processed, VariantName::Large, key);
+    let large = [VariantName::Large];
+    let row = MediaRow::image(id, None, &name, &processed, VariantName::Large, &large, key);
     let stored = async {
-        store_variants(media, &row.storage_key, &processed, &[VariantName::Large]).await?;
+        store_variants(media, &row.storage_key, &processed, &large).await?;
         row.insert(db).await?;
         Ok::<_, ApiError>(())
     };

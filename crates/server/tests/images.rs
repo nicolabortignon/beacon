@@ -11,7 +11,9 @@ use beacon_media::{ImageFormat, probe};
 use common::accounts::TestApp;
 use common::body_bytes;
 use common::groups::{answer, group_uri};
-use common::media::{GPS_SECRET, animation, claims_to_be, contains, media_uri, phone_photo};
+use common::media::{
+    GPS_SECRET, animation, claims_to_be, contains, inline, media_uri, phone_photo, transparent_logo,
+};
 use serde_json::{Value, json};
 use sqlx::PgPool;
 
@@ -61,7 +63,10 @@ async fn photos_are_served_upright_without_their_location_in_every_variant(db: P
         let response = app.send(ada.get(&media_uri(&upload, variant))).await;
         assert_eq!(response.status(), StatusCode::OK, "{variant}");
         assert_eq!(response.headers()[header::CONTENT_TYPE], "image/jpeg");
-        assert_eq!(response.headers()[header::CONTENT_DISPOSITION], "inline");
+        assert_eq!(
+            response.headers()[header::CONTENT_DISPOSITION],
+            inline("IMG_0001.jpg").as_str()
+        );
         let bytes = body_bytes(response).await;
 
         for planted in [GPS_SECRET, b"Exif\0\0", b"http://ns.adobe.com/xap/1.0/"] {
@@ -120,6 +125,10 @@ async fn an_animated_gif_animates_in_full_and_is_still_in_the_smaller_sizes(db: 
     );
     let full = app.send(ada.get(&media_uri(&upload, "full"))).await;
     assert_eq!(full.headers()[header::CONTENT_TYPE], "image/gif");
+    assert_eq!(
+        full.headers()[header::CONTENT_DISPOSITION],
+        inline("wave.gif").as_str()
+    );
     let frames = probe(&body_bytes(full).await, ImageFormat::Gif)
         .unwrap()
         .frames;
@@ -131,6 +140,38 @@ async fn an_animated_gif_animates_in_full_and_is_still_in_the_smaller_sizes(db: 
             response.headers()[header::CONTENT_TYPE],
             "image/jpeg",
             "{variant}"
+        );
+        assert_eq!(
+            response.headers()[header::CONTENT_DISPOSITION],
+            inline("wave.jpg").as_str(),
+            "{variant} is named for what it is"
+        );
+    }
+}
+
+#[sqlx::test(migrator = "beacon_server::db::MIGRATOR")]
+#[cfg_attr(not(db_tests), ignore = "needs Postgres: set DATABASE_URL")]
+async fn an_image_with_transparency_is_kept_as_webp_in_every_size(db: PgPool) {
+    let app = TestApp::new(db);
+    let _owner = app.organisation().await;
+    let ada = app.person("Ada", "member").await;
+
+    let upload = app.upload(&ada, "logo.png", &transparent_logo(32)).await;
+
+    assert_eq!(
+        (&upload["contentType"], &upload["name"]),
+        (&json!("image/webp"), &json!("logo.webp"))
+    );
+    for variant in VARIANTS {
+        let response = app.send(ada.get(&media_uri(&upload, variant))).await;
+        assert_eq!(
+            response.headers()[header::CONTENT_TYPE],
+            "image/webp",
+            "{variant}"
+        );
+        assert_eq!(
+            response.headers()[header::CONTENT_DISPOSITION],
+            inline("logo.webp").as_str()
         );
     }
 }

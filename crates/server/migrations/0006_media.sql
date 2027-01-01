@@ -13,6 +13,10 @@ create table media (
     kind text not null check (kind in ('image', 'file')),
     name text not null,
     content_type text not null,
+    -- The type of each stored variant of an image, by name: an animated GIF's `full` is a GIF
+    -- while its `large` and `thumb` are stills, and images with transparency are WebP. `{}` for
+    -- files, whose one variant has `content_type`.
+    variant_types jsonb not null default '{}',
     size bigint not null check (size >= 0),
     width int,
     height int,

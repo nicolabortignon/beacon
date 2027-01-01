@@ -10,6 +10,7 @@ pub(crate) mod serve;
 pub mod store;
 pub(crate) mod upload;
 
+use std::collections::BTreeMap;
 use std::fmt;
 use std::io;
 use std::sync::Arc;
@@ -129,6 +130,8 @@ pub(crate) struct MediaRow {
     pub kind: AttachmentKind,
     pub name: String,
     pub content_type: String,
+    /// The type of each stored variant of an image, by variant name; empty for files.
+    pub variant_types: sqlx::types::Json<BTreeMap<String, String>>,
     pub size: i64,
     pub width: Option<i32>,
     pub height: Option<i32>,
@@ -142,8 +145,8 @@ pub(crate) struct MediaRow {
 /// The columns of [`MediaRow`] on `media m`, as a literal for `concat!`.
 macro_rules! media_columns {
     () => {
-        "m.id, m.owner_id, m.kind, m.name, m.content_type, m.size, m.width, m.height, \
-         m.animated, m.placeholder, m.storage_key, m.attached_at, m.detached_at"
+        "m.id, m.owner_id, m.kind, m.name, m.content_type, m.variant_types, m.size, m.width, \
+         m.height, m.animated, m.placeholder, m.storage_key, m.attached_at, m.detached_at"
     };
 }
 pub(crate) use media_columns;
@@ -164,6 +167,7 @@ impl MediaRow {
             kind: AttachmentKind::File,
             name,
             content_type,
+            variant_types: sqlx::types::Json(BTreeMap::new()),
             size: i64::try_from(size).unwrap_or(i64::MAX),
             width: None,
             height: None,
@@ -175,24 +179,37 @@ impl MediaRow {
         }
     }
 
-    /// A processed image, described by its `described` variant: `full` for uploads, `large` for
-    /// link-preview images, which keep only that one.
+    /// A processed image whose `stored` variants are kept, described by its `described` one:
+    /// `full` for uploads, `large` for link-preview images, which keep only that one.
     pub fn image(
         id: Uuid,
         owner_id: Option<Uuid>,
         name: &str,
         processed: &ProcessedImage,
         described: VariantName,
+        stored: &[VariantName],
         storage_key: String,
     ) -> Self {
         let variant = processed.variant(described);
         let dimension = |pixels: u32| Some(i32::try_from(pixels).unwrap_or(i32::MAX));
+        let variant_types = processed
+            .variants
+            .iter()
+            .filter(|variant| stored.contains(&variant.name))
+            .map(|variant| {
+                (
+                    variant.name.as_str().to_owned(),
+                    variant.content_type.to_owned(),
+                )
+            })
+            .collect();
         Self {
             id,
             owner_id,
             kind: AttachmentKind::Image,
             name: name_for_type(name, variant.content_type),
             content_type: variant.content_type.to_owned(),
+            variant_types: sqlx::types::Json(variant_types),
             size: i64::try_from(variant.bytes.len()).unwrap_or(i64::MAX),
             width: dimension(variant.width),
             height: dimension(variant.height),
@@ -207,15 +224,16 @@ impl MediaRow {
     /// Records the item.
     pub async fn insert<'e>(&self, db: impl PgExecutor<'e>) -> Result<(), sqlx::Error> {
         sqlx::query(
-            "insert into media (id, owner_id, kind, name, content_type, size, width, height, \
-                                animated, placeholder, storage_key) \
-             values ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11)",
+            "insert into media (id, owner_id, kind, name, content_type, variant_types, size, \
+                                width, height, animated, placeholder, storage_key) \
+             values ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12)",
         )
         .bind(self.id)
         .bind(self.owner_id)
         .bind(self.kind.as_str())
         .bind(&self.name)
         .bind(&self.content_type)
+        .bind(&self.variant_types)
         .bind(self.size)
         .bind(self.width)
         .bind(self.height)
@@ -225,6 +243,23 @@ impl MediaRow {
         .execute(db)
         .await
         .map(drop)
+    }
+
+    /// The type `variant` is stored as.
+    pub fn content_type_of(&self, variant: VariantName) -> &str {
+        self.variant_types
+            .get(variant.as_str())
+            .unwrap_or(&self.content_type)
+    }
+
+    /// The name `variant` is served under: the item's name with the extension of the variant's
+    /// type, or `image.<ext>` for a link-preview image, which has no name of its own.
+    pub fn served_name(&self, variant: VariantName) -> String {
+        let content_type = self.content_type_of(variant);
+        match self.owner_id {
+            Some(_) => name_for_type(&self.name, content_type),
+            None => name_for_type("image", content_type),
+        }
     }
 
     /// The item as an attachment with `alt_text`.

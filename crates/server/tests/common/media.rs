@@ -119,6 +119,27 @@ pub fn animation() -> Vec<u8> {
     out
 }
 
+/// A `size` × `size` PNG whose right half is transparent: images with transparency are stored as
+/// lossless WebP.
+pub fn transparent_logo(size: u32) -> Vec<u8> {
+    let pixels: Vec<u8> = (0..size * size)
+        .flat_map(|i| [200, 30, 30, if i % size < size / 2 { 255 } else { 0 }])
+        .collect();
+    let mut out = Vec::new();
+    let mut encoder = png::Encoder::new(&mut out, size, size);
+    encoder.set_color(png::ColorType::Rgba);
+    encoder.set_depth(png::BitDepth::Eight);
+    let mut writer = encoder.write_header().unwrap();
+    writer.write_image_data(&pixels).unwrap();
+    writer.finish().unwrap();
+    out
+}
+
+/// `inline` with a file name, as images are served.
+pub fn inline(name: &str) -> String {
+    format!("inline; filename=\"{name}\"; filename*=UTF-8''{name}")
+}
+
 /// Whether `needle` appears anywhere in `haystack`.
 pub fn contains(haystack: &[u8], needle: &[u8]) -> bool {
     haystack
