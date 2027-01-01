@@ -1,10 +1,10 @@
 // What groups, posts and members show and offer, without React. Actions come from the server's
 // `viewer` flags and are never worked out again here; the one exception is "Remove from group",
 // which the plan has clients decide from roles (its rules table), with the server having the final
-// say. Leaving and removing also need to know which member is the person. Copy is British English.
-// Pure, so it can be unit-tested in Node.
+// say. Leaving and removing also need to know which member is the person, and the message before
+// leaving their organisation role. Copy is British English. Pure, so it can be unit-tested in Node.
 
-import type { Group, GroupMember, GroupPosting, GroupPrivacy, GroupRef, GroupRole, GroupSummary, Post } from '@beacon/core';
+import type { Group, GroupMember, GroupPosting, GroupPrivacy, GroupRef, GroupRole, GroupSummary, OrgRole, Post } from '@beacon/core';
 import { formatTimeAgo, parseTime } from './time';
 
 export const PRIVACY_OPTIONS: readonly GroupPrivacy[] = ['open', 'closed', 'secret'];
@@ -82,12 +82,37 @@ export function audienceLine(group: Pick<GroupRef, 'name' | 'privacy'>): string 
 
 export type MembershipAction = 'join' | 'request' | 'cancel-request';
 
-/** The one membership button in a group's header, from the viewer flags. */
+/**
+ * The one membership button in a group's header, from the viewer flags. Join comes first:
+ * organisation owners and admins may join a closed group even while a request of theirs is
+ * pending (joining closes it), and can withdraw that request from the More sheet instead.
+ */
 export function membershipAction(group: Pick<Group, 'viewer'>): MembershipAction | null {
-  if (group.viewer.pendingRequest) return 'cancel-request';
   if (group.viewer.canJoin) return 'join';
+  if (group.viewer.pendingRequest) return 'cancel-request';
   if (group.viewer.canRequest) return 'request';
   return null;
+}
+
+/** The line under the group's name about the person's pending request; null without one. */
+export function pendingRequestNote(group: Pick<Group, 'viewer'>): string | null {
+  if (!group.viewer.pendingRequest) return null;
+  return group.viewer.canJoin
+    ? 'You’ve asked to join, but you needn’t wait: you can join now.'
+    : 'You’ve asked to join. A group admin or moderator will answer your request.';
+}
+
+/** The alert's title when the header's Join group or Ask to join fails. */
+export function joinFailureTitle(group: Pick<Group, 'viewer'>): string {
+  return membershipAction(group) === 'join' ? 'Couldn’t join the group' : 'Couldn’t ask to join';
+}
+
+/** What would show a closed group's posts, when the server refuses them to the person. */
+export function lockedPostsMessage(group: Pick<Group, 'viewer'>): string {
+  if (group.viewer.canJoin) return 'Join to read and write posts here.';
+  if (group.viewer.pendingRequest) return 'You’ll see them once your request to join is accepted.';
+  if (group.viewer.canRequest) return 'Ask to join to read and write posts here.';
+  return 'Members of this group can read its posts.';
 }
 
 /**
@@ -114,27 +139,35 @@ export function postsNeedReload(previousAccess: string | null, group: Pick<Group
   return previousAccess !== null && previousAccess !== postsAccess(group) && !feedIsCurrent;
 }
 
-export type GroupMenuAction = 'edit' | 'archive' | 'unarchive' | 'leave';
+export type GroupMenuAction = 'cancel-request' | 'edit' | 'archive' | 'unarchive' | 'leave';
 
 /**
- * The group's "More" sheet, from the viewer flags. Leaving removes the person by their ID, so it
- * waits until the app knows who they are (after a cold start offline, it may not yet).
+ * The group's "More" sheet, from the viewer flags. A pending request is cancelled here when the
+ * header's button is Join group instead. Leaving removes the person by their ID, so it waits until
+ * the app knows who they are (after a cold start offline, it may not yet).
  */
 export function groupMenuActions(group: Pick<Group, 'viewer' | 'archivedAt'>, viewerKnown: boolean): GroupMenuAction[] {
   const actions: GroupMenuAction[] = [];
+  if (group.viewer.pendingRequest && membershipAction(group) !== 'cancel-request') actions.push('cancel-request');
   if (group.viewer.canEdit) actions.push('edit');
   if (group.viewer.canArchive) actions.push(group.archivedAt === null ? 'archive' : 'unarchive');
   if (group.viewer.canLeave && viewerKnown) actions.push('leave');
   return actions;
 }
 
-/** Confirming "Leave group": what coming back takes. */
-export function leaveGroupMessage(privacy: GroupPrivacy): string {
+/**
+ * Confirming "Leave group": what coming back takes for someone with `orgRole`. Organisation owners
+ * and admins join closed groups without asking; the viewer flags can't say so, since they describe
+ * the person as a member.
+ */
+export function leaveGroupMessage(privacy: GroupPrivacy, orgRole: OrgRole | undefined): string {
   switch (privacy) {
     case 'open':
       return 'Its posts will leave your feed. You can join again at any time.';
     case 'closed':
-      return 'Its posts will leave your feed. To come back, you’ll need to ask to join.';
+      return orgRole === 'owner' || orgRole === 'admin'
+        ? 'Its posts will leave your feed. You can join again at any time.'
+        : 'Its posts will leave your feed. To come back, you’ll need to ask to join.';
     case 'secret':
       return 'Its posts will leave your feed, and you won’t be able to find it. To come back, someone will need to add you.';
   }

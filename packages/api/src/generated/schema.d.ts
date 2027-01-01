@@ -377,8 +377,10 @@ export interface paths {
         /**
          * Join a group
          * @description Joins an open group straight away (`request` is `null`). For a closed group, asks to join
-         *     and returns the pending request; asking again returns the same request. Calling it as a
-         *     member changes nothing. Archived groups can't be joined (`group_archived`).
+         *     and returns the pending request; asking again returns the same request. Organisation owners
+         *     and admins join closed groups straight away instead, as members, which closes any request
+         *     they'd made and is audited. Calling it as a member changes nothing. Archived groups can't be
+         *     joined (`group_archived`).
          */
         post: operations["joinGroup"];
         delete?: never;
@@ -1606,12 +1608,17 @@ export interface components {
             canChangeRoles: boolean;
             /** @description Change the name, description, privacy and posting. */
             canEdit: boolean;
+            /**
+             * @description Join straight away: open groups, and closed ones for organisation owners and admins, even
+             *     with a pending request (joining closes it).
+             */
             canJoin: boolean;
             /** @description Leaving can still fail with `last_admin` when they're the group's only admin. */
             canLeave: boolean;
             /** @description Add members and answer join requests. */
             canManageMembers: boolean;
             canPost: boolean;
+            /** @description Ask to join: closed groups, for everyone but organisation owners and admins. */
             canRequest: boolean;
             /** @description They've asked to join and are waiting for an answer. */
             pendingRequest: boolean;
@@ -1705,7 +1712,7 @@ export interface components {
          * @enum {string}
          */
         InviteRole: "admin" | "member";
-        /** @description Joined: the group, and for closed groups the pending request. */
+        /** @description Joined: the group, and the pending request when the caller asked to join instead. */
         JoinGroupResponse: {
             group: components["schemas"]["Group"];
             request: components["schemas"]["JoinRequest"] | null;
