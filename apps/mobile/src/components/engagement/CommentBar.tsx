@@ -30,11 +30,13 @@ export interface CommentBarProps {
   onSaveEdit: (commentId: string, body: string) => Promise<ActionResult>;
   /** The screen opened to comment. */
   autoFocus?: boolean;
+  /** The input took the caret. */
+  onFocus?: () => void;
   /** A comment that wasn't sent, put back here, with the server's words about its body. */
   rejected?: BodyRejection | null;
 }
 
-export function CommentBar({ bar, dispatch, inputRef, onSend, onSaveEdit, autoFocus = false, rejected: restoredRejection = null }: CommentBarProps) {
+export function CommentBar({ bar, dispatch, inputRef, onSend, onSaveEdit, autoFocus = false, onFocus, rejected: restoredRejection = null }: CommentBarProps) {
   const api = useApi();
   const theme = useTheme();
   const { colors, spacing } = theme;
@@ -157,6 +159,7 @@ export function CommentBar({ bar, dispatch, inputRef, onSend, onSaveEdit, autoFo
             ref={inputRef}
             multiline
             autoFocus={autoFocus}
+            onFocus={onFocus}
             editable={!saving}
             placeholder={mode.kind === 'edit' ? 'Edit your comment' : mode.kind === 'reply' ? 'Write a reply' : 'Write a comment'}
             placeholderTextColor={colors.detailText}

@@ -19,7 +19,7 @@ export type NotificationKind =
   | 'comment_reply'
   | 'poll_closed';
 
-/** Every kind. Clients word each one themselves ("mentioned you in a post in", …). */
+/** Every kind. `NOTIFICATION_ACTIONS` words each one. */
 export const NOTIFICATION_KINDS: readonly NotificationKind[] = [
   'post_mention',
   'comment_mention',
@@ -27,6 +27,89 @@ export const NOTIFICATION_KINDS: readonly NotificationKind[] = [
   'comment_reply',
   'poll_closed',
 ];
+
+/**
+ * What each kind says between the actor's name and the group's: "Ana mentioned you in Marketing".
+ * The web and mobile apps word notifications the same way. A closed poll's actor is whoever closed
+ * it, or its author when it closed by itself at the time they set.
+ */
+export const NOTIFICATION_ACTIONS: Readonly<Record<NotificationKind, string>> = {
+  post_mention: 'mentioned you in',
+  comment_mention: 'mentioned you in a comment in',
+  post_comment: 'commented on your post in',
+  comment_reply: 'replied to your comment in',
+  poll_closed: 'closed a poll you voted in, in',
+};
+
+/**
+ * What a kind the app doesn't know says (from a newer server than the app, such as an old phone
+ * build that can't be made to update): "**Ana** was active in **Marketing**". It opens the post.
+ * Showing it, rather than leaving it out, keeps the unread badge and "Mark all as read" right.
+ */
+export const NOTIFICATION_FALLBACK_ACTION = 'was active in';
+
+const KNOWN_KINDS: ReadonlySet<unknown> = new Set(NOTIFICATION_KINDS);
+
+/** Whether the app knows this kind, and has words for it. */
+export function isNotificationKind(value: unknown): value is NotificationKind {
+  return KNOWN_KINDS.has(value);
+}
+
+/**
+ * A notification as the apps list it. A kind the app doesn't know reads as `'unknown'`, with the
+ * server's name for it in `rawKind`, and is still listed, counted and marked read.
+ */
+export interface ListedNotification extends Omit<Notification, 'kind'> {
+  kind: NotificationKind | 'unknown';
+  /** The server's name for a kind the app doesn't know. */
+  rawKind?: string;
+}
+
+/**
+ * A notification's sentence in the parts the list rows take, the names in bold around the action:
+ * "**Ana** mentioned you in **Marketing**".
+ */
+export interface NotificationSummary {
+  actorName: string;
+  action: string;
+  /** The group's name. */
+  target: string;
+}
+
+/** A kind the app doesn't know gets `NOTIFICATION_FALLBACK_ACTION`, even passed through unparsed. */
+export function notificationSummary(
+  notification: Pick<ListedNotification, 'kind' | 'actor' | 'group'>,
+): NotificationSummary {
+  const { kind } = notification;
+  return {
+    actorName: notification.actor.displayName,
+    action: isNotificationKind(kind) ? NOTIFICATION_ACTIONS[kind] : NOTIFICATION_FALLBACK_ACTION,
+    target: notification.group.name,
+  };
+}
+
+/**
+ * Where a notification leads: its post, or a comment shown in place on the post's page.
+ * `commentId` is a top-level comment; `replyId`, when set, is a reply in that comment's thread.
+ */
+export interface NotificationDestination {
+  postId: string;
+  commentId: string | null;
+  replyId: string | null;
+}
+
+/** A kind the app doesn't know opens the post: what its comment stands for isn't known. */
+export function notificationDestination(
+  notification: Pick<ListedNotification, 'kind' | 'postId' | 'commentId' | 'commentParentId'>,
+): NotificationDestination {
+  const { postId, commentId, commentParentId } = notification;
+  if (commentId === null || !isNotificationKind(notification.kind)) {
+    return { postId, commentId: null, replyId: null };
+  }
+  return commentParentId === null
+    ? { postId, commentId, replyId: null }
+    : { postId, commentId: commentParentId, replyId: commentId };
+}
 
 /**
  * Something someone did that the caller is told about. Only notifications the caller can still
@@ -60,7 +143,7 @@ export type NotificationsPage = Page<Notification>;
  * the web app's `UnreadCounts`, so it can go straight to `UnreadCountsProvider`.
  */
 export interface UnreadCounts {
-  /** Up to 100, which stands for "99+": badges show 99+, and labels say "more than 99". */
+  /** Up to 100, which stands for "99+": badges show "99+", and labels say "99+ unread". */
   notifications: number;
   /** 0 until chat arrives. */
   chat: number;
