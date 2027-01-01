@@ -790,8 +790,9 @@ export interface paths {
          *     `multipart/form-data` with one part, named `file`, with a file name. Images are cleaned (no
          *     metadata but the colour profile, orientation applied) and stored in three sizes; other files
          *     are kept as they are. Unattached uploads are deleted after 24 hours. Up to
-         *     `BEACON_UPLOAD_MAX_MB` (100 MB unless configured); 30 a minute per person, 10 of theirs in
-         *     progress at once, and at most 2 of their images queued or processing at once.
+         *     `BEACON_UPLOAD_MAX_MB` (100 MB unless configured); 30 a minute per person, and 10 of theirs
+         *     in progress at once. Each person's images are processed 2 at a time; the rest wait their turn,
+         *     for up to 2 minutes in all.
          */
         post: operations["createUpload"];
         delete?: never;
@@ -915,7 +916,7 @@ export interface components {
          * @description The kinds of problems clients handle, as the `code` member of a problem.
          * @enum {string}
          */
-        ApiErrorCode: "unauthorized" | "invalid_credentials" | "setup_required" | "setup_completed" | "invalid_setup_token" | "invite_invalid" | "invite_expired" | "weak_password" | "email_taken" | "forbidden" | "not_found" | "rate_limited" | "validation_failed" | "group_archived" | "last_admin" | "company_group" | "privacy_widening" | "pin_limit" | "poll_closed" | "upload_too_large" | "storage_full";
+        ApiErrorCode: "unauthorized" | "invalid_credentials" | "setup_required" | "setup_completed" | "invalid_setup_token" | "invite_invalid" | "invite_expired" | "weak_password" | "email_taken" | "forbidden" | "not_found" | "rate_limited" | "validation_failed" | "group_archived" | "last_admin" | "company_group" | "privacy_widening" | "pin_limit" | "poll_closed" | "upload_too_large" | "storage_full" | "busy";
         /** @description An RFC 9457 problem details response. */
         ApiProblem: {
             /** @description What went wrong, for programs. */
@@ -4030,7 +4031,7 @@ export interface operations {
                     "application/problem+json": components["schemas"]["ApiProblem"];
                 };
             };
-            /** @description `rate_limited`: over 30 uploads a minute; 10 of the caller's uploads already in progress, checked before the body is read; or an image while 2 of the caller's images are still queued or processing. Try again after the `Retry-After` header's seconds: 10 for uploads in progress, 15 for an image. */
+            /** @description `rate_limited`: over 30 uploads a minute; 10 of the caller's uploads already in progress, checked before the body is read; or 10 of the caller's images already waiting or processing. Try again after the `Retry-After` header's seconds: 10 for uploads in progress, 15 for images. */
             429: {
                 headers: {
                     [name: string]: unknown;
@@ -4039,7 +4040,7 @@ export interface operations {
                     "application/problem+json": components["schemas"]["ApiProblem"];
                 };
             };
-            /** @description The server is busy with other images: this one waited 2 minutes for its turn to be processed. Try again after the `Retry-After` header's seconds (30). */
+            /** @description `busy`: the server is busy with other images, and this one waited 2 minutes for its turn to be processed. Try again after the `Retry-After` header's seconds (30). */
             503: {
                 headers: {
                     [name: string]: unknown;

@@ -85,6 +85,8 @@ pub enum ErrorCode {
     UploadTooLarge,
     /// The server's media storage is nearly full, so it takes no uploads.
     StorageFull,
+    /// The server is too busy to do this now; retry after the `Retry-After` header's seconds.
+    Busy,
 }
 
 /// One rejected field of a request.
@@ -344,7 +346,7 @@ impl ApiError {
                 Problem::from_status(*status).with_detail(detail.clone())
             }
             Self::Busy { detail, .. } => {
-                Problem::from_status(StatusCode::SERVICE_UNAVAILABLE).with_detail(*detail)
+                problem(StatusCode::SERVICE_UNAVAILABLE, C::Busy).with_detail(*detail)
             }
             Self::Unavailable => Problem::from_status(StatusCode::SERVICE_UNAVAILABLE)
                 .with_detail("The database isn't available yet. Try again shortly."),
@@ -505,7 +507,7 @@ mod tests {
         assert_eq!(response.headers()[header::RETRY_AFTER], "30");
         let body = json(response).await;
         assert_eq!(body["detail"], "Too busy.");
-        assert_eq!(body.get("code"), None);
+        assert_eq!(body["code"], "busy");
     }
 
     #[tokio::test]

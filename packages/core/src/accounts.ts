@@ -168,7 +168,8 @@ export type ApiErrorCode =
   // v0.0.4: engagement and media
   | 'poll_closed'
   | 'upload_too_large'
-  | 'storage_full';
+  | 'storage_full'
+  | 'busy';
 
 /** RFC 9457 problem details with Beacon's `code` extension. */
 export interface ApiProblem {

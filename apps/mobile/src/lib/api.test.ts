@@ -114,6 +114,7 @@ describe('createApiClient', () => {
       [409, 'poll_closed'],
       [413, 'upload_too_large'],
       [507, 'storage_full'],
+      [503, 'busy'],
     ] as const) {
       const api = createApiClient({ baseUrl: BASE, fetch: fakeFetch({ status, body: { code, title: 'Refused' } }) });
       expect(await api.request('POST', '/uploads')).toMatchObject({ ok: false, error: { kind: 'http', status, code } });
