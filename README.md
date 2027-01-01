@@ -81,7 +81,7 @@ Behind a reverse proxy, set `BEACON_TRUSTED_PROXIES` to the proxy's address, and
 
 With `BEACON_SAMPLE_DATA=on`, owners can fill Beacon with a made-up organisation from **Admin > Sample data**, to try it out or show it to others: 50, 300 or 3,000 people with job titles, departments, cities and one reporting tree; department, interest and secret groups; and posts from the last 30 days with comments, reactions, polls and views. It's the same every time (a fixed seed), and 3,000 people take a few seconds.
 - Sample people can't sign in: they have no password or identity, and their email addresses end in `@sample.invalid`.
-- Removing it deletes every sample person and group and everything they posted. Nothing real is deleted, except what real people added inside sample groups or on sample posts: posts, comments, replies, reactions and votes. Real posts and comments that mention a sample person stay as they are.
+- Removing it deletes every sample person and group and everything they posted. Nothing real is deleted, except what real people did in sample groups or on sample posts: posts, comments, replies, reactions, votes and views, and memberships of and requests to join sample groups. Real posts and comments that mention a sample person stay as they are.
 - Adding and removing are audited (`sample_data.added`, `sample_data.removed`), one at a time. The removal's entry counts sample and real rows apart, and names the real posts and comments that went, with their authors (up to 500 of each).
 
 Off (the default), its endpoints answer 404. See `docs/plans/2027-01-01-sample-data.md`.

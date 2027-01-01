@@ -249,8 +249,9 @@ describe('admin: sample data', () => {
         'This deletes every sample person and sample group, and everything sample people posted.'
       );
       expect(dialog.textContent).toContain(
-        'Nothing real is deleted, except what real people added inside sample groups or on ' +
-          'sample posts: posts, comments, replies, reactions and votes.'
+        'Nothing real is deleted, except what real people did in sample groups or on sample ' +
+          'posts: posts, comments, replies, reactions, votes and views, and memberships of and ' +
+          'requests to join sample groups.'
       );
       expect(dialog.textContent).toContain(
         'Real posts and comments that mention a sample person stay as they are.'

@@ -373,9 +373,10 @@ function RemoveSampleData({isPending, onRemove}: {isPending: boolean; onRemove: 
         cancelLabel="Cancel"
         onPrimaryAction={onRemove}>
         {'This deletes every sample person and sample group, and everything sample people ' +
-          'posted. Nothing real is deleted, except what real people added inside sample groups ' +
-          'or on sample posts: posts, comments, replies, reactions and votes. Real posts and ' +
-          'comments that mention a sample person stay as they are.'}
+          'posted. Nothing real is deleted, except what real people did in sample groups or on ' +
+          'sample posts: posts, comments, replies, reactions, votes and views, and memberships ' +
+          'of and requests to join sample groups. Real posts and comments that mention a sample ' +
+          'person stay as they are.'}
       </AlertDialog>
     </DialogTrigger>
   );
