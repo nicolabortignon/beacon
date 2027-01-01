@@ -94,7 +94,7 @@ export const SEARCH_LIMITS = {
 
 ### Snippets and highlights
 - **The server never returns HTML.** Snippets are plain text with highlight ranges; clients render the ranges as text spans (`<mark>` on web, styled `Text` on mobile), never as markup.
-- **Posts, comments and group descriptions:** Postgres marks the matched words (`ts_headline` over the reader's text, with every match marked, using two control characters as markers, which the stored text can't hold). The server takes a window of at most 240 characters around the first match, cut at spaces, with `…` at a cut end, and collapses runs of whitespace to one space. Hashtag searches mark each `#tag` they searched for.
+- **Posts, comments and group descriptions:** Postgres marks the matched words (`ts_headline` over the reader's text, with every match marked, using two control characters as markers, which the stored text can't hold). The server takes a window of at most 240 characters around the first match, cut at spaces, plus an ellipsis (`…`) at each cut end, so a snippet is at most 242 characters; it collapses runs of whitespace to one space. Hashtag searches mark each `#tag` they searched for.
 - **Names:** every occurrence of each word of `q` in the name, ignoring case.
 - **Offsets** are UTF-16 code units of `text`, so `text.slice(start, end)` is the highlighted part in both apps. Tests cover emoji, combining marks, right-to-left text and characters whose lowercase is longer.
 
