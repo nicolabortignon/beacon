@@ -60,12 +60,13 @@ export interface AddSampleDataRequest { people: SampleDataSize }
 
 ### Running in the background
 - `POST` and `DELETE` check everything, record the new state and answer `202`; a spawned task does the work.
-- **Liveness.** The task holds a Postgres advisory lock on its own connection for the whole run. `GET` checks `pg_locks` (it never takes the lock), so a run whose server restarted or crashed (its connection, and lock, gone) shows as `failed`, with "The server stopped before sample data was added. Remove it and try again." That works with several replicas too.
+- **Liveness.** The task holds a Postgres advisory lock (`pg_advisory_lock(LOCK_CLASS, LOCK_KEY)`) on a connection taken out of the pool for the whole run. `GET` checks `pg_locks` (it never takes the lock), so a run whose server restarted or crashed (its connection, and lock, gone) shows as `failed`: "The server stopped before sample data was added, so nothing was kept. Try again." (or "…was removed, so nothing was deleted. Remove it again."). That works with several replicas too.
 - **Atomic.** Adding is one transaction, and so is removing. Progress goes to the status table through other connections, so `GET` sees it. The final status and the audit entry commit with the data.
 - **Status table** (`sample_data`, one row; no row means `none`): state, people, progress, step, counts, message, started_at, finished_at.
 
 ### Migration `0007_sample_data.sql`
 - `users.is_sample boolean not null default false`, `groups.is_sample boolean not null default false`, each with a partial index where true.
+- Indexes by person on `post_views`, `post_reactions`, `comment_reactions` and `comments (author_id)`. Deleting a person makes Postgres check every table that refers to people; without an index each check reads the whole table, including the rows the removal has just deleted. Removing 3,000 people took 12.8 s without them and 1.7 s with them (Mac).
 - The `sample_data` status table.
 - 0006 (media) lands later in the integration; the gap is fine.
 
@@ -95,9 +96,9 @@ Deterministic from a fixed seed (`rand`'s `Xoshiro256PlusPlus`, pure Rust), rela
   - views by a share of the group's members (never the author); everyone who comments, reacts or votes has seen the post;
   - comments with one level of replies (a reply to someone starts with a mention of them), their mentions stored;
   - reactions of all 7 types, weighted, at most one per person on a post or comment;
-  - a few polls (2–5 options, some multiple choice, some closed) with votes that follow the poll's rules.
+  - a few polls (2–5 options, some multiple choice, some closed) with votes that follow the poll's rules; the company group's first poll stays open, so real people can vote in it too.
 - **Nothing else changes:** no real account, group, post or row is written, except the count rows of hashtags used by sample posts in Everyone (as posting does).
-- **Speed:** batched inserts (`unnest`). 3,000 people must finish within a couple of minutes on an Intel N100; the timings for 50, 300 and 3,000 measured on the Mac go in the report.
+- **Speed:** batched inserts (`unnest`, 5,000 rows a statement). 3,000 people must finish within a couple of minutes on an Intel N100. Measured on the Mac (release build, the `timings` test): 50 people add in 0.09 s and remove in 0.07 s; 300 in 0.14 s and 0.12 s; 3,000 (about 380,000 rows, most of them views) in 2.0 s and 1.7 s. Generating 3,000 in memory takes 57 ms.
 
 ### Removing
 One transaction, locking in the order other writers do (sample groups, then the posts and comments going, then sample people), so concurrent writes either finish first or wait and then find the rows gone.
