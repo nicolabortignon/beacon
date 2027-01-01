@@ -52,6 +52,7 @@ import {
   type MoreNode,
   type PageResult,
   type PersonNode,
+  siblingKey,
   type StatusNode
 } from './orgChartTree';
 
@@ -272,6 +273,7 @@ export function OrgChart({focus}: OrgChartProps) {
 
   function showMore(node: MoreNode) {
     const key = node.managerId ?? TOP;
+    setAfterMore({tail: node.key, level: key, index: levels.get(key)?.people.length ?? 0});
     setMorePages(previous => {
       const cursors = previous[key] ?? [];
       return cursors.includes(node.cursor) ? previous : {...previous, [key]: [...cursors, node.cursor]};
@@ -280,6 +282,32 @@ export function OrgChart({focus}: OrgChartProps) {
 
   const chartArea = useRef<HTMLDivElement>(null);
   useRevealTarget(chartArea, targetKey, layout);
+
+  // After "Show more", focus moves to the first person the page added, as long as it's still on
+  // the level's last row (which shows "Loading people…" meanwhile) or went with it. If the page
+  // failed, the row says so and keeps focus.
+  const [afterMore, setAfterMore] = useState<{tail: string; level: string; index: number} | null>(
+    null
+  );
+  const arrived = afterMore ? levels.get(afterMore.level) : undefined;
+  if (afterMore && arrived?.status === 'error') setAfterMore(null);
+  const firstNew =
+    afterMore && arrived?.status === 'ready' ? arrived.people[afterMore.index] : undefined;
+  const firstNewKey = afterMore && firstNew ? siblingKey(afterMore.tail, firstNew.id) : null;
+  useEffect(() => {
+    if (!afterMore || !arrived || arrived.status !== 'ready') return;
+    if (!firstNewKey) {
+      setAfterMore(null);
+      return;
+    }
+    return focusRowWhenDrawn(chartArea, firstNewKey, {
+      shouldFocus: () => {
+        const active = document.activeElement;
+        return !active || active === document.body || Boolean(chartArea.current?.contains(active));
+      },
+      onDone: () => setAfterMore(null)
+    });
+  }, [afterMore, arrived, firstNewKey]);
 
   const top = levels.get(TOP);
   if (top?.status === 'error' && top.people.length === 0) {
@@ -492,6 +520,43 @@ function FocusNotFound({error, retry}: {error: Error; retry: () => void}) {
   );
 }
 
+interface FocusRowOptions {
+  /** Asked once the row is there: whether to focus it (the reader may have moved on). */
+  shouldFocus: () => boolean;
+  /** Scrolls the row into view first. */
+  scroll?: boolean;
+  /** Called once the row has been found, or given up on. */
+  onDone?: () => void;
+}
+
+/**
+ * Focuses the row for `key` in `area` once the tree has drawn it: it draws new rows a moment after
+ * it gets them, so this waits a few frames. Returns a function that stops waiting.
+ */
+function focusRowWhenDrawn(
+  area: RefObject<HTMLElement | null>,
+  key: string,
+  {shouldFocus, scroll = false, onDone}: FocusRowOptions
+): () => void {
+  let frame = 0;
+  let framesLeft = 10;
+  const attempt = () => {
+    const rows = area.current?.querySelectorAll<HTMLElement>('[role="row"]') ?? [];
+    const row = [...rows].find(element => element.dataset.key === key);
+    if (!row && framesLeft-- > 0) {
+      frame = requestAnimationFrame(attempt);
+      return;
+    }
+    if (row) {
+      if (scroll) row.scrollIntoView({block: 'center', inline: 'center'});
+      if (shouldFocus()) row.focus();
+    }
+    onDone?.();
+  };
+  attempt();
+  return () => cancelAnimationFrame(frame);
+}
+
 /**
  * Once the person to show is in the chart, scrolls them into view and, unless the reader has
  * already moved focus somewhere (the page heading has it after arriving), focuses their card.
@@ -507,21 +572,12 @@ function useRevealTarget(
   useEffect(() => {
     if (!isPlaced || targetKey === null || revealed.current === targetKey) return;
     revealed.current = targetKey;
-    // The tree draws new rows a moment after it gets them: wait a few frames for this one.
-    let frame = 0;
-    let framesLeft = 10;
-    const reveal = () => {
-      const rows = area.current?.querySelectorAll<HTMLElement>('[role="row"]') ?? [];
-      const row = [...rows].find(element => element.dataset.key === targetKey);
-      if (!row) {
-        if (framesLeft-- > 0) frame = requestAnimationFrame(reveal);
-        return;
-      }
-      row.scrollIntoView({block: 'center', inline: 'center'});
-      const active = document.activeElement;
-      if (!active || active === document.body || active.id === PAGE_HEADING_ID) row.focus();
-    };
-    reveal();
-    return () => cancelAnimationFrame(frame);
+    return focusRowWhenDrawn(area, targetKey, {
+      shouldFocus: () => {
+        const active = document.activeElement;
+        return !active || active === document.body || active.id === PAGE_HEADING_ID;
+      },
+      scroll: true
+    });
   }, [area, isPlaced, targetKey]);
 }

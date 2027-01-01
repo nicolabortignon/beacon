@@ -7,7 +7,9 @@ import {
   expandedManagers,
   type LevelState,
   levelFromPages,
-  personIdOf
+  personIdOf,
+  siblingKey,
+  tailKey
 } from './orgChartTree';
 
 function person(id: string, reportCount = 0): OrgChartPerson {
@@ -31,7 +33,7 @@ function outline(nodes: ChartNode[]): string[] {
 describe('buildChart', () => {
   it('shows a loading row until the top arrives', () => {
     expect(outline(buildChart({levelOf: () => undefined, expanded: new Set()}))).toEqual([
-      '~loading (loading)'
+      '~tail (loading)'
     ]);
   });
 
@@ -84,7 +86,7 @@ describe('buildChart', () => {
       expanded: new Set(['a', 'b'])
     });
 
-    expect(outline(chart)).toEqual(['a', '  a/~loading (loading)', 'b', '  b/~error (error)']);
+    expect(outline(chart)).toEqual(['a', '  a/~tail (loading)', 'b', '  b/~tail (error)']);
     const [a, b] = chart;
     expect(a?.kind === 'person' && a.children[0]).toMatchObject({managerId: 'a', level: 2});
     expect(b?.kind === 'person' && b.children[0]).toMatchObject({managerId: 'b', level: 2});
@@ -97,11 +99,11 @@ describe('buildChart', () => {
     };
     const chart = buildChart({levelOf: manager => levels[manager ?? 'top'], expanded: new Set(['a'])});
 
-    expect(outline(chart)).toEqual(['a', '  a/b', '  a/c', '  a/~more (more)', '~more (more)']);
+    expect(outline(chart)).toEqual(['a', '  a/b', '  a/c', '  a/~tail (more)', '~tail (more)']);
     const a = chart[0];
     expect(a?.kind === 'person' && a.children[2]).toEqual({
       kind: 'more',
-      key: 'a/~more',
+      key: 'a/~tail',
       level: 2,
       managerId: 'a',
       cursor: 'a-2',
@@ -109,7 +111,7 @@ describe('buildChart', () => {
     });
     expect(chart[1]).toEqual({
       kind: 'more',
-      key: '~more',
+      key: '~tail',
       level: 1,
       managerId: null,
       cursor: 'top-2',
@@ -124,10 +126,10 @@ describe('buildChart', () => {
     expect(outline(buildChart({levelOf, expanded: new Set(), extraRoot: person('z')}))).toEqual([
       'a',
       'z',
-      '~more (more)'
+      '~tail (more)'
     ]);
     expect(outline(buildChart({levelOf, expanded: new Set(), extraRoot: person('a', 1)}))).toEqual(
-      ['a', '~more (more)']
+      ['a', '~tail (more)']
     );
   });
 
@@ -180,6 +182,13 @@ describe('levelFromPages', () => {
 });
 
 describe('keys', () => {
+  it('ends every level with one tail row, whose colleagues share its parent', () => {
+    expect(tailKey(null)).toBe('~tail');
+    expect(tailKey('a/b')).toBe('a/b/~tail');
+    expect(siblingKey('a/b/~tail', 'c')).toBe('a/b/c');
+    expect(siblingKey('~tail', 'c')).toBe('c');
+  });
+
   it('opens every step of a chain, down to the person', () => {
     expect(chainKeys([person('a'), person('b'), person('c')])).toEqual(['a', 'a/b', 'a/b/c']);
     expect(chainKeys([])).toEqual([]);

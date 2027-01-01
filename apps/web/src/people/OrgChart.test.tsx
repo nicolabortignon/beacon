@@ -184,7 +184,10 @@ describe('org chart', () => {
     focus(more);
     await user.keyboard('{Enter}');
 
-    expect(await within(tree).findByRole('row', {name: /^Report 4/})).toBeDefined();
+    // Focus moves to the first person the page adds.
+    const report3 = await within(tree).findByRole('row', {name: /^Report 3/});
+    await waitFor(() => expect(document.activeElement).toBe(report3));
+    expect(rowFor(tree, 'Report 4')).toBeDefined();
     expect(within(tree).queryByRole('row', {name: 'Show 2 more'})).toBeNull();
     const calls = api.calls('GET /api/v1/org-chart/:id/reports');
     expect(calls.map(call => call.url.searchParams.get('cursor'))).toEqual([null, 'more']);

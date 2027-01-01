@@ -59,6 +59,17 @@ function keyIn(parentKey: string | null, name: string): string {
   return parentKey === null ? name : `${parentKey}${SEPARATOR}${name}`;
 }
 
+/** The key of the row that ends a level: loading, an error or "Show more". */
+export function tailKey(parentKey: string | null): string {
+  return keyIn(parentKey, '~tail');
+}
+
+/** The key of `personId`'s row in the level that `tail` (a level's tail key) ends. */
+export function siblingKey(tail: string, personId: string): string {
+  const cut = tail.lastIndexOf(SEPARATOR);
+  return keyIn(cut < 0 ? null : tail.slice(0, cut), personId);
+}
+
 /** The person a row's key ends with. */
 export function personIdOf(key: string): string {
   return key.slice(key.lastIndexOf(SEPARATOR) + 1);
@@ -101,12 +112,15 @@ export function buildChart({levelOf, expanded, extraRoot = null}: BuildOptions):
     const people = [...state.people];
     if (extra && !people.some(person => person.id === extra.id)) people.push(extra);
     const rows: ChartNode[] = people.map(person => personRow(person, parentKey, level));
+    // Loading, error and "Show more" rows share one key, so focus stays on the row while it
+    // turns from one into another.
+    const tail = tailKey(parentKey);
     if (state.status !== 'ready') {
-      rows.push({kind: state.status, key: keyIn(parentKey, `~${state.status}`), level, managerId});
+      rows.push({kind: state.status, key: tail, level, managerId});
     } else if (state.nextCursor !== null) {
       rows.push({
         kind: 'more',
-        key: keyIn(parentKey, '~more'),
+        key: tail,
         level,
         managerId,
         cursor: state.nextCursor,
