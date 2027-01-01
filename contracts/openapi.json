@@ -4014,6 +4014,104 @@
         ]
       }
     },
+    "/api/v1/me/preferences": {
+      "get": {
+        "tags": [
+          "preferences"
+        ],
+        "summary": "My preferences",
+        "description": "The caller's own preferences. A theme that was never chosen is `system`.",
+        "operationId": "getMyPreferences",
+        "responses": {
+          "200": {
+            "description": "The caller's preferences.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Preferences"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "`unauthorized`.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiProblem"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "session": []
+          },
+          {
+            "bearer": []
+          }
+        ]
+      },
+      "patch": {
+        "tags": [
+          "preferences"
+        ],
+        "summary": "Update my preferences",
+        "description": "Changes the caller's own preferences and returns them all. Not audited: they change only\nhow the apps look to the caller.",
+        "operationId": "updateMyPreferences",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/PreferencesUpdate"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "The caller's preferences, updated.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Preferences"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "`unauthorized`.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiProblem"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "`validation_failed`.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiProblem"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "session": []
+          },
+          {
+            "bearer": []
+          }
+        ]
+      }
+    },
     "/api/v1/me/sessions": {
       "get": {
         "tags": [
@@ -8305,6 +8403,28 @@
           }
         }
       },
+      "Preferences": {
+        "type": "object",
+        "description": "The caller's preferences.",
+        "required": [
+          "theme"
+        ],
+        "properties": {
+          "theme": {
+            "$ref": "#/components/schemas/Theme"
+          }
+        }
+      },
+      "PreferencesUpdate": {
+        "type": "object",
+        "description": "Changes to the caller's preferences. Fields left out stay as they are.",
+        "properties": {
+          "theme": {
+            "$ref": "#/components/schemas/Theme"
+          }
+        },
+        "additionalProperties": false
+      },
       "ProfileUpdate": {
         "type": "object",
         "description": "Changes to the caller's profile. Fields left out stay as they are; `null` (or an empty\nstring) clears an optional field.",
@@ -8986,6 +9106,15 @@
           }
         }
       },
+      "Theme": {
+        "type": "string",
+        "description": "The colour theme the apps use for this person: `system` (the default) follows the device's\nlight or dark setting; `light` and `dark` override it.",
+        "enum": [
+          "system",
+          "light",
+          "dark"
+        ]
+      },
       "UnreadCounts": {
         "type": "object",
         "description": "How many notifications and chats the caller hasn't read yet, for badges.",
@@ -9332,6 +9461,10 @@
     {
       "name": "sessions",
       "description": "The caller's signed-in devices."
+    },
+    {
+      "name": "preferences",
+      "description": "The caller's own settings, such as the colour theme."
     },
     {
       "name": "people",

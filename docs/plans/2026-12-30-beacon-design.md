@@ -294,7 +294,7 @@ Details are finalised with `docs/research/deployment-release.md`.
   - When an item splits, the new parts take new names.
   - Names in use stay with their items even if plans change. A dropped item's name is retired.
 - **The names** (single-word navigational stars, in order): Acamar, Achernar, Acrux, Adhara, Aldebaran, Alioth, Alkaid, Alnilam, Alphard, Alphecca, Alpheratz, Altair, Ankaa, Antares, Arcturus, Atria, Avior, Bellatrix, Betelgeuse, Canopus, Capella, Deneb, Denebola, Diphda, Dubhe, Elnath, Eltanin, Enif, Fomalhaut, Gacrux, Gienah, Hadar, Hamal, Kochab, Markab, Menkar, Menkent, Miaplacidus, Mirfak, Nunki, Peacock, Polaris, Pollux, Procyon, Rasalhague, Regulus, Rigel, Sabik, Schedar, Shaula, Sirius, Spica, Suhail, Vega, Zubenelgenubi.
-  - The next free name is **Menkent**.
+  - The next free name is **Miaplacidus**.
   - When the list runs out, pick a new theme and note it here.
 
 **The queue.** F-numbers refer to `docs/research/workplace-features.md`.
@@ -306,32 +306,33 @@ Details are finalised with `docs/research/deployment-release.md`.
 | 3 | **Acrux** | One shared screen-reader announcer for comments, reactions, polls and uploads (no visible change) | web | shared announcer | F35 | 0.0.9 |
 | 4 | **Kochab** | Org owners and admins join any group they can see directly, without asking | server, web, mobile | — | F04, F07 | 0.0.7 |
 | 5 | **Menkar** | People without a profile photo show their initials on a colour from the Spectrum 2 palette, picked from their account ID (the same colour everywhere) and readable in light and dark themes | web, mobile | initials avatar (web `Initials`, native `Avatar`) | F05, F35 | 0.0.11 |
-| 6 | **Adhara** | Link previews fetched by a byte-budgeted client (about 8 MiB a preview), replacing reqwest | server, dark | — | F13 | |
-| 7 | **Aldebaran** | Realtime event stream: a WebSocket with resume, synced across a person's devices | server, dark | — | F27 | |
-| 8 | **Alioth** | Live updates on web: a new-posts notice; comments, reactions and seen-by counts update live | web | — | F27 | |
-| 9 | **Alkaid** | Live updates on mobile | mobile | — | F27 | |
-| 10 | **Alnilam** | Notifications: mentions, comments on your posts, replies, closed polls; unread counts; mark as read | server, dark | — | F21 | 0.0.14 |
-| 11 | **Alphard** | Notifications on web: the header bell, the notification list, unread badges | web | `NotificationsLink`, `NotificationList`, unread badges | F21 | |
-| 12 | **Alphecca** | Notifications on mobile | mobile | `NotificationBadge`, `NotificationListItem` | F21 | |
-| 13 | **Alpheratz** | Save posts; follow, unfollow and mute a post | server, web, mobile | — | F20 | |
-| 14 | **Altair** | Company announcements: comms admins mark a post; it's pinned atop every feed until acknowledged; acknowledgements are tracked | server, dark | — | F18 | 0.0.13 |
-| 15 | **Ankaa** | Announcements on web, with the acknowledgement report | web | `AnnouncementBanner`, `AnnouncementStrip` | F18 | |
-| 16 | **Antares** | Announcements on mobile | mobile | native `AnnouncementBanner` | F18 | |
-| 17 | **Arcturus** | Chat: 1:1 and group conversations, messages in Beacon Markdown, over the event stream | server, dark | — | F23 | |
-| 18 | **Atria** | Chat on web | web | chat thread, chat composer | F23 | |
-| 19 | **Avior** | Chat on mobile | mobile | native chat thread and composer | F23 | |
-| 20 | **Bellatrix** | Chat: attachments, reactions, replies, edit and delete | server, web, mobile | — | F23 | |
-| 21 | **Betelgeuse** | Chat: typing, read receipts, presence, unread counts across devices | server, web, mobile | — | F24 | |
-| 22 | **Canopus** | Profile photos; directory filters by department and location; the full manager chain on profiles | server, web, mobile | — | F05, F06 | |
-| 23 | **Markab** | Org chart under People: people arranged by reporting line, from the top or from any person, expanding and collapsing, with keyboard and screen reader support | server, web, mobile | — | F38 | |
-| 24 | **Capella** | Search: people, groups, posts and comments, permission-aware, with typeahead (chats follow) | server, web, mobile | — | F22 | |
-| 25 | **Elnath** | Audit log viewer | web | — | F30 | |
-| 26 | **Eltanin** | Report content; the moderation queue | server, web, mobile | — | F28 | |
-| 27 | **Enif** | Admin console: people (invite, CSV import, deactivate, roles) | server, web | — | F29 | |
-| 28 | **Fomalhaut** | Admin console: groups oversight and org settings (name, logo, SMTP, Entra) | server, web | — | F29 | |
-| 29 | **Gacrux** | Required groups: admins make a group mandatory for everyone or for chosen people | server, web | — | F09 | |
-| 30 | **Gienah** | Images decoded in a separate process with memory and time limits, as defence in depth against decoder bugs | server, dark | — | F12, F34 | |
-| 31 | **Hadar** | Hardening: security baseline, backups and a restore drill, accessibility pass, 3,000-user load test, mobile polish | all | — | F33–F35 | |
+| 6 | **Menkent** | Theme choice: System (the default), Light or Dark, in a new Options tab in settings, remembered per person | server, web, mobile | ThemeProvider `colorScheme` prop; app root `Provider colorScheme` | F31 | |
+| 7 | **Adhara** | Link previews fetched by a byte-budgeted client (about 8 MiB a preview), replacing reqwest | server, dark | — | F13 | |
+| 8 | **Aldebaran** | Realtime event stream: a WebSocket with resume, synced across a person's devices | server, dark | — | F27 | |
+| 9 | **Alioth** | Live updates on web: a new-posts notice; comments, reactions and seen-by counts update live | web | — | F27 | |
+| 10 | **Alkaid** | Live updates on mobile | mobile | — | F27 | |
+| 11 | **Alnilam** | Notifications: mentions, comments on your posts, replies, closed polls; unread counts; mark as read | server, dark | — | F21 | 0.0.14 |
+| 12 | **Alphard** | Notifications on web: the header bell, the notification list, unread badges | web | `NotificationsLink`, `NotificationList`, unread badges | F21 | |
+| 13 | **Alphecca** | Notifications on mobile | mobile | `NotificationBadge`, `NotificationListItem` | F21 | |
+| 14 | **Alpheratz** | Save posts; follow, unfollow and mute a post | server, web, mobile | — | F20 | |
+| 15 | **Altair** | Company announcements: comms admins mark a post; it's pinned atop every feed until acknowledged; acknowledgements are tracked | server, dark | — | F18 | 0.0.13 |
+| 16 | **Ankaa** | Announcements on web, with the acknowledgement report | web | `AnnouncementBanner`, `AnnouncementStrip` | F18 | |
+| 17 | **Antares** | Announcements on mobile | mobile | native `AnnouncementBanner` | F18 | |
+| 18 | **Arcturus** | Chat: 1:1 and group conversations, messages in Beacon Markdown, over the event stream | server, dark | — | F23 | |
+| 19 | **Atria** | Chat on web | web | chat thread, chat composer | F23 | |
+| 20 | **Avior** | Chat on mobile | mobile | native chat thread and composer | F23 | |
+| 21 | **Bellatrix** | Chat: attachments, reactions, replies, edit and delete | server, web, mobile | — | F23 | |
+| 22 | **Betelgeuse** | Chat: typing, read receipts, presence, unread counts across devices | server, web, mobile | — | F24 | |
+| 23 | **Canopus** | Profile photos; directory filters by department and location; the full manager chain on profiles | server, web, mobile | — | F05, F06 | |
+| 24 | **Markab** | Org chart under People: people arranged by reporting line, from the top or from any person, expanding and collapsing, with keyboard and screen reader support | server, web, mobile | — | F38 | |
+| 25 | **Capella** | Search: people, groups, posts and comments, permission-aware, with typeahead (chats follow) | server, web, mobile | — | F22 | |
+| 26 | **Elnath** | Audit log viewer | web | — | F30 | |
+| 27 | **Eltanin** | Report content; the moderation queue | server, web, mobile | — | F28 | |
+| 28 | **Enif** | Admin console: people (invite, CSV import, deactivate, roles) | server, web | — | F29 | |
+| 29 | **Fomalhaut** | Admin console: groups oversight and org settings (name, logo, SMTP, Entra) | server, web | — | F29 | |
+| 30 | **Gacrux** | Required groups: admins make a group mandatory for everyone or for chosen people | server, web | — | F09 | |
+| 31 | **Gienah** | Images decoded in a separate process with memory and time limits, as defence in depth against decoder bugs | server, dark | — | F12, F34 | |
+| 32 | **Hadar** | Hardening: security baseline, backups and a restore drill, accessibility pass, 3,000-user load test, mobile polish | all | — | F33–F35 | |
 
 
 When the queue is done, the next release is **0.1.0, the MVP**.
