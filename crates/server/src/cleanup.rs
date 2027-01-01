@@ -1,0 +1,124 @@
+//! The hourly clean-up. One replica runs it at a time, holding a Postgres advisory lock. It
+//! deletes:
+//!
+//! - unattached uploads older than 24 hours, files and rows;
+//! - attachments detached more than 30 days ago, files and rows (nothing refers to them any
+//!   more: an edit removed them from their post);
+//! - link-preview rows that expired over 30 days ago, and preview images no preview uses any
+//!   more (older than an hour, so an image being stored isn't taken before its preview);
+//! - failed jobs older than 7 days;
+//! - spooled upload files older than an hour, left by uploads cut off by a crash (uploads give up
+//!   after 30 minutes).
+//!
+//! Rows go first, then their files, so no row ever points at deleted files. A file whose
+//! deletion fails is only wasted space, and the failure is logged.
+
+use std::time::Duration;
+
+use sqlx::PgPool;
+
+use crate::media::Media;
+
+/// How often the clean-up runs.
+pub const INTERVAL: Duration = Duration::from_secs(60 * 60);
+/// Spooled upload files older than this are left over from a crash.
+const STALE_SPOOL: Duration = Duration::from_secs(60 * 60);
+/// The advisory lock that lets one replica at a time clean up: the bytes of "beacon.c".
+const LOCK: i64 = 0x6265_6163_6f6e_2e63;
+
+/// What one clean-up deleted.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct Report {
+    pub unattached_uploads: u64,
+    pub detached_attachments: u64,
+    pub expired_previews: u64,
+    pub unused_preview_images: u64,
+    pub failed_jobs: u64,
+    pub stale_spools: u64,
+}
+
+/// Cleans up, unless another replica is already doing it: then returns `None`.
+pub async fn run(db: &PgPool, media: &Media) -> anyhow::Result<Option<Report>> {
+    let mut lock = db.acquire().await?;
+    // Closed, not returned to the pool, if this is cancelled while holding the lock, so the lock
+    // can't outlive the clean-up.
+    lock.close_on_drop();
+    let locked: bool = sqlx::query_scalar("select pg_try_advisory_lock($1)")
+        .bind(LOCK)
+        .fetch_one(&mut *lock)
+        .await?;
+    if !locked {
+        return Ok(None);
+    }
+    let report = clean_up(db, media).await;
+    sqlx::query("select pg_advisory_unlock($1)")
+        .bind(LOCK)
+        .execute(&mut *lock)
+        .await?;
+    report.map(Some)
+}
+
+/// Runs the clean-up every hour, from start-up until dropped.
+pub async fn run_hourly(db: PgPool, media: Media) {
+    let mut ticks = tokio::time::interval(INTERVAL);
+    ticks.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
+    loop {
+        ticks.tick().await;
+        match run(&db, &media).await {
+            Ok(Some(report)) if report != Report::default() => {
+                tracing::info!(?report, "cleaned up");
+            }
+            Ok(_) => {}
+            Err(error) => tracing::warn!(error = format!("{error:#}"), "the clean-up failed"),
+        }
+    }
+}
+
+async fn clean_up(db: &PgPool, media: &Media) -> anyhow::Result<Report> {
+    let unattached: Vec<String> = sqlx::query_scalar(
+        "delete from media \
+         where owner_id is not null and attached_at is null and detached_at is null \
+           and created_at < now() - interval '24 hours' \
+         returning storage_key",
+    )
+    .fetch_all(db)
+    .await?;
+    let detached: Vec<String> = sqlx::query_scalar(
+        "delete from media where detached_at < now() - interval '30 days' returning storage_key",
+    )
+    .fetch_all(db)
+    .await?;
+    let expired_previews =
+        sqlx::query("delete from link_previews where expires_at < now() - interval '30 days'")
+            .execute(db)
+            .await?
+            .rows_affected();
+    let unused_images: Vec<String> = sqlx::query_scalar(
+        "delete from media m \
+         where m.owner_id is null and m.created_at < now() - interval '1 hour' \
+           and not exists (select 1 from link_previews lp where lp.image_media_id = m.id) \
+         returning m.storage_key",
+    )
+    .fetch_all(db)
+    .await?;
+    let failed_jobs = sqlx::query("delete from jobs where failed_at < now() - interval '7 days'")
+        .execute(db)
+        .await?
+        .rows_affected();
+
+    for key in unattached.iter().chain(&detached).chain(&unused_images) {
+        if let Err(error) = media.store().delete_prefix(key).await {
+            tracing::warn!(%error, key, "can't delete the files of deleted media");
+        }
+    }
+    let stale_spools = media.store().remove_stale_spools(STALE_SPOOL).await?;
+
+    Ok(Report {
+        unattached_uploads: unattached.len() as u64,
+        detached_attachments: detached.len() as u64,
+        expired_previews,
+        unused_preview_images: unused_images.len() as u64,
+        failed_jobs,
+        stale_spools: stale_spools as u64,
+    })
+}

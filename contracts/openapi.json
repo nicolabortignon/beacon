@@ -1624,7 +1624,7 @@
           "posts"
         ],
         "summary": "Write a post",
-        "description": "Posts to a group, for members (or only admins and moderators, when posting is limited to\nthem). Never in an archived group (`group_archived`). With an `Idempotency-Key`, repeating\nthe request (same group, and the body the post was first written with, even after edits)\nreturns that post with `200` instead of posting again; reusing the key for a different post\nis `validation_failed` on `Idempotency-Key`.\nCreating posts and groups shares one limit: 20 a minute per person.\nAttachments are up to 10 of the caller's unattached uploads, in display order; with them the\nbody may be empty. Polls aren't available yet: asking for one is `validation_failed` on\n`poll`. `linkPreview` is accepted and ignored.",
+        "description": "Posts to a group, for members (or only admins and moderators, when posting is limited to\nthem). Never in an archived group (`group_archived`). With an `Idempotency-Key`, repeating\nthe request (same group, and the body the post was first written with, even after edits)\nreturns that post with `200` instead of posting again; reusing the key for a different post\nis `validation_failed` on `Idempotency-Key`.\nCreating posts and groups shares one limit: 20 a minute per person.\nAttachments are up to 10 of the caller's unattached uploads, in display order; with them the\nbody may be empty. Polls aren't available yet: asking for one is `validation_failed` on\n`poll`. The body's first link gets a preview, fetched in the background when the cache has\nnone, unless the post has attachments or `linkPreview` is `false`.",
         "operationId": "createPost",
         "parameters": [
           {
@@ -2329,6 +2329,76 @@
         }
       }
     },
+    "/api/v1/link-previews": {
+      "post": {
+        "tags": [
+          "media"
+        ],
+        "summary": "Preview a link",
+        "description": "What a link's page says: its title, description, site name and image, from the cache or\nfetched there and then (within 6 seconds). Composers call it, debounced, to show the preview\nbefore posting, which also warms the cache for the post. `preview` is `null` when previews\nare off, the address isn't allowed (private networks, other ports) or the site gave nothing\nusable. 30 a minute per person.",
+        "operationId": "previewLink",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/LinkPreviewRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "The preview, or `null`.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/LinkPreviewResponse"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "`unauthorized`.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiProblem"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "`validation_failed`: no `url`.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiProblem"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "`rate_limited`.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiProblem"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "session": []
+          },
+          {
+            "bearer": []
+          }
+        ]
+      }
+    },
     "/api/v1/me/sessions": {
       "get": {
         "tags": [
@@ -2728,7 +2798,7 @@
           "posts"
         ],
         "summary": "Edit a post",
-        "description": "Changes a post's body, attachments or link preview setting; the earlier body is kept. For its\nauthor, unless the group is archived (`group_archived`). Send at least one field.\n`attachments` replaces the whole list: the post's own attachments and the author's\nunattached uploads, in display order; those left out are detached. The body may be empty\nwhile the post has attachments. `linkPreview` is accepted and ignored.",
+        "description": "Changes a post's body, attachments or link preview setting; the earlier body is kept. For its\nauthor, unless the group is archived (`group_archived`). Send at least one field.\n`attachments` replaces the whole list: the post's own attachments and the author's\nunattached uploads, in display order; those left out are detached. The body may be empty\nwhile the post has attachments. `linkPreview: false` turns the link preview off until it's\nturned on again with `true`.",
         "operationId": "updatePost",
         "parameters": [
           {
@@ -3799,7 +3869,7 @@
           },
           "linkPreview": {
             "type": "boolean",
-            "description": "`false` turns off the preview of the body's first link. Accepted and ignored for now."
+            "description": "`false` turns off the preview of the body's first link. A post with attachments or a poll\nhas no preview anyway."
           },
           "poll": {
             "oneOf": [
@@ -4529,6 +4599,40 @@
           }
         }
       },
+      "LinkPreviewRequest": {
+        "type": "object",
+        "description": "`POST /link-previews`",
+        "required": [
+          "url"
+        ],
+        "properties": {
+          "url": {
+            "type": "string",
+            "description": "An `http` or `https` link, such as the first of a draft's `links`.",
+            "example": "https://example.com/news/launch"
+          }
+        },
+        "additionalProperties": false
+      },
+      "LinkPreviewResponse": {
+        "type": "object",
+        "description": "A link's preview, or `null`: previews are off, the address isn't allowed, or the site gave\nnothing usable.",
+        "required": [
+          "preview"
+        ],
+        "properties": {
+          "preview": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/LinkPreview"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        }
+      },
       "LoginRequest": {
         "type": "object",
         "description": "Sign in with an email address and password.",
@@ -5217,7 +5321,7 @@
           },
           "linkPreview": {
             "type": "boolean",
-            "description": "`false` turns the link preview off and `true` back on; the setting sticks through edits\nuntil it's sent again. Accepted and ignored for now."
+            "description": "`false` turns the link preview off and `true` back on; the setting sticks through edits\nuntil it's sent again."
           }
         },
         "additionalProperties": false

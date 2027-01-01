@@ -10,6 +10,8 @@ use time::format_description::well_known::Rfc3339;
 use crate::auth::password::Passwords;
 use crate::auth::rate_limit::RateLimiter;
 use crate::config::{PublicUrl, TrustedProxies};
+use crate::jobs::JobSignal;
+use crate::link_previews::LinkPreviews;
 use crate::media::Media;
 
 /// Shared application state. Clones are cheap and share the same data.
@@ -29,6 +31,8 @@ struct Inner {
     passwords: Passwords,
     rate_limiter: RateLimiter,
     media: Option<Media>,
+    link_previews: LinkPreviews,
+    jobs: JobSignal,
 }
 
 impl AppState {
@@ -52,6 +56,8 @@ impl AppState {
                 passwords: Passwords::default(),
                 rate_limiter: RateLimiter::default(),
                 media: None,
+                link_previews: LinkPreviews::off(),
+                jobs: JobSignal::default(),
             }),
         }
     }
@@ -72,7 +78,17 @@ impl AppState {
         self
     }
 
-    /// State for tests: commit `test`, no database, no media store and no web app.
+    /// Sets how link previews are fetched, or that they're off (the default). Call before sharing
+    /// the state.
+    pub fn with_link_previews(mut self, link_previews: LinkPreviews) -> Self {
+        Arc::get_mut(&mut self.inner)
+            .expect("link previews are set before the state is shared")
+            .link_previews = link_previews;
+        self
+    }
+
+    /// State for tests: commit `test`, no database, no media store, link previews off and no web
+    /// app.
     pub fn for_tests() -> Self {
         Self::new("test", "/nonexistent/beacon/web")
     }
@@ -124,6 +140,16 @@ impl AppState {
     /// Where media is stored. Always set when serving; tests may leave it out.
     pub fn media(&self) -> Option<&Media> {
         self.inner.media.as_ref()
+    }
+
+    /// Whether link previews are on, and how they're fetched.
+    pub fn link_previews(&self) -> &LinkPreviews {
+        &self.inner.link_previews
+    }
+
+    /// Wakes this process's job worker.
+    pub fn jobs(&self) -> &JobSignal {
+        &self.inner.jobs
     }
 
     /// Attempt counters for sign-in, setup and invite acceptance.

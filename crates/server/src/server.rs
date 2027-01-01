@@ -9,18 +9,25 @@ use tokio::net::TcpListener;
 
 use crate::auth::{password, session};
 use crate::config::Config;
+use crate::link_previews::LinkPreviews;
 use crate::media::Media;
 use crate::media::store::LocalStore;
-use crate::{AppState, VERSION, app, db, setup};
+use crate::{AppState, VERSION, app, cleanup, db, jobs, setup};
 
 /// Runs the server until SIGINT or SIGTERM: connects to the database in the background, serves
 /// HTTP, then lets in-flight requests finish before returning.
 pub async fn run(config: Config) -> anyhow::Result<()> {
     let media = open_media(&config)?;
+    let link_previews =
+        LinkPreviews::from_config(config.link_previews).context("can't set up link previews")?;
+    if !link_previews.enabled() {
+        tracing::info!("link previews are off (BEACON_LINK_PREVIEWS=off)");
+    }
     let state = AppState::new(config.git_sha.clone(), config.web_dir.clone())
         .with_public_url(config.public_url.clone())
         .with_trusted_proxies(config.trusted_proxies.clone())
-        .with_media(media);
+        .with_media(media.clone())
+        .with_link_previews(link_previews);
     let index = state.web_dir().join("index.html");
     if !index.is_file() {
         tracing::warn!(
@@ -35,10 +42,15 @@ pub async fn run(config: Config) -> anyhow::Result<()> {
             let state = state.clone();
             Some(tokio::spawn(async move {
                 db::connect_loop(state.clone(), options).await;
-                if let Some(pool) = state.db() {
-                    setup::announce_setup_token(pool).await;
-                    // Runs until shutdown aborts this task.
-                    session::prune_periodically(pool.clone()).await;
+                if let Some(pool) = state.db().cloned() {
+                    setup::announce_setup_token(&pool).await;
+                    // These run until shutdown aborts this task. A job cut off mid-run is
+                    // claimed again once its lock expires.
+                    tokio::join!(
+                        session::prune_periodically(pool.clone()),
+                        jobs::work(state.clone(), pool.clone()),
+                        cleanup::run_hourly(pool, media),
+                    );
                 }
             }))
         }

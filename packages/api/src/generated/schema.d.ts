@@ -413,7 +413,8 @@ export interface paths {
          *     Creating posts and groups shares one limit: 20 a minute per person.
          *     Attachments are up to 10 of the caller's unattached uploads, in display order; with them the
          *     body may be empty. Polls aren't available yet: asking for one is `validation_failed` on
-         *     `poll`. `linkPreview` is accepted and ignored.
+         *     `poll`. The body's first link gets a preview, fetched in the background when the cache has
+         *     none, unless the post has attachments or `linkPreview` is `false`.
          */
         post: operations["createPost"];
         delete?: never;
@@ -574,6 +575,30 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/link-previews": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Preview a link
+         * @description What a link's page says: its title, description, site name and image, from the cache or
+         *     fetched there and then (within 6 seconds). Composers call it, debounced, to show the preview
+         *     before posting, which also warms the cache for the post. `preview` is `null` when previews
+         *     are off, the address isn't allowed (private networks, other ports) or the site gave nothing
+         *     usable. 30 a minute per person.
+         */
+        post: operations["previewLink"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/me/sessions": {
         parameters: {
             query?: never;
@@ -689,7 +714,8 @@ export interface paths {
          *     author, unless the group is archived (`group_archived`). Send at least one field.
          *     `attachments` replaces the whole list: the post's own attachments and the author's
          *     unattached uploads, in display order; those left out are detached. The body may be empty
-         *     while the post has attachments. `linkPreview` is accepted and ignored.
+         *     while the post has attachments. `linkPreview: false` turns the link preview off until it's
+         *     turned on again with `true`.
          */
         patch: operations["updatePost"];
         trace?: never;
@@ -1015,7 +1041,10 @@ export interface components {
              * @example Welcome, @[Ada Lovelace](user:0190f5a4-1c2d-7e3f-8a9b-0c1d2e3f4a5b)! #hello
              */
             body: string;
-            /** @description `false` turns off the preview of the body's first link. Accepted and ignored for now. */
+            /**
+             * @description `false` turns off the preview of the body's first link. A post with attachments or a poll
+             *     has no preview anyway.
+             */
             linkPreview?: boolean;
             poll?: components["schemas"]["PollInput"] | null;
         };
@@ -1304,6 +1333,21 @@ export interface components {
             url: string;
             /** Format: int32 */
             width: number;
+        };
+        /** @description `POST /link-previews` */
+        LinkPreviewRequest: {
+            /**
+             * @description An `http` or `https` link, such as the first of a draft's `links`.
+             * @example https://example.com/news/launch
+             */
+            url: string;
+        };
+        /**
+         * @description A link's preview, or `null`: previews are off, the address isn't allowed, or the site gave
+         *     nothing usable.
+         */
+        LinkPreviewResponse: {
+            preview: components["schemas"]["LinkPreview"] | null;
         };
         /** @description Sign in with an email address and password. */
         LoginRequest: {
@@ -1596,7 +1640,7 @@ export interface components {
             body?: string;
             /**
              * @description `false` turns the link preview off and `true` back on; the setting sticks through edits
-             *     until it's sent again. Accepted and ignored for now.
+             *     until it's sent again.
              */
             linkPreview?: boolean;
         };
@@ -3283,6 +3327,57 @@ export interface operations {
             };
             /** @description `invite_expired`. */
             410: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ApiProblem"];
+                };
+            };
+        };
+    };
+    previewLink: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["LinkPreviewRequest"];
+            };
+        };
+        responses: {
+            /** @description The preview, or `null`. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["LinkPreviewResponse"];
+                };
+            };
+            /** @description `unauthorized`. */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ApiProblem"];
+                };
+            };
+            /** @description `validation_failed`: no `url`. */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ApiProblem"];
+                };
+            };
+            /** @description `rate_limited`. */
+            429: {
                 headers: {
                     [name: string]: unknown;
                 };

@@ -16,6 +16,7 @@ argon2.workspace = true
 axum.workspace = true
 base64.workspace = true
 beacon-content = { path = "../content" }
+beacon-linkpreview = { path = "../linkpreview" }
 beacon-media = { path = "../media" }
 clap.workspace = true
 form_urlencoded.workspace = true
@@ -39,11 +40,15 @@ tower-http.workspace = true
 tracing.workspace = true
 tracing-subscriber.workspace = true
 unicode-normalization.workspace = true
+url.workspace = true
 utoipa.workspace = true
 utoipa-axum.workspace = true
 uuid.workspace = true
 
 [dev-dependencies]
+# The test seam, so tests can preview pages from a server on 127.0.0.1. Never in [dependencies]:
+# production must have no way to reach private addresses.
+beacon-linkpreview = { path = "../linkpreview", features = ["test-util"] }
 tokio = { workspace = true, features = ["test-util"] }
 
 [lints]

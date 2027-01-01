@@ -1,0 +1,474 @@
+//! Link previews: `POST /link-previews` with its cache, the preview URL posts keep, the fetch
+//! job, previews loaded with posts, and `BEACON_LINK_PREVIEWS=off`. Pages come from a server on
+//! 127.0.0.1, reached through beacon-linkpreview's test seam; production's fetcher is used to
+//! show that private addresses get no preview. Nothing here reaches the internet.
+//!
+//! Needs Postgres: set `DATABASE_URL` (see `deploy/compose.dev.yaml`).
+
+mod common;
+
+use std::net::SocketAddr;
+use std::sync::Arc;
+use std::sync::atomic::{AtomicUsize, Ordering};
+
+use axum::Router;
+use axum::http::StatusCode;
+use axum::response::Html;
+use axum::routing::get;
+use beacon_linkpreview::test_util::TestSeam;
+use beacon_linkpreview::{FetchConfig, Fetcher};
+use beacon_server::AppState;
+use beacon_server::jobs;
+use beacon_server::link_previews::LinkPreviews;
+use common::accounts::TestApp;
+use common::groups::{Person, answer, group_uri, post_uri};
+use common::media::PDF;
+use serde_json::{Value, json};
+use sqlx::PgPool;
+use tokio::net::TcpListener;
+
+const ARTICLE: &str = r#"<!doctype html><html><head>
+<title>Fallback title</title>
+<meta property="og:title" content="Launch day &amp; more">
+<meta property="og:description" content="Everything we shipped.">
+<meta property="og:site_name" content="Example News">
+</head><body><p>Hello</p></body></html>"#;
+
+/// A web server on 127.0.0.1 that counts the requests it gets.
+struct Site {
+    addr: SocketAddr,
+    hits: Arc<AtomicUsize>,
+}
+
+impl Site {
+    async fn start() -> Self {
+        let hits = Arc::new(AtomicUsize::new(0));
+        let counted = |body: &'static str| {
+            let hits = hits.clone();
+            get(move || {
+                hits.fetch_add(1, Ordering::SeqCst);
+                async move { Html(body) }
+            })
+        };
+        let broken = {
+            let hits = hits.clone();
+            get(move || {
+                hits.fetch_add(1, Ordering::SeqCst);
+                async { StatusCode::INTERNAL_SERVER_ERROR }
+            })
+        };
+        let router = Router::new()
+            .route("/article", counted(ARTICLE))
+            .route(
+                "/plain",
+                counted("<html><head><title>Just a title</title></head></html>"),
+            )
+            .route(
+                "/empty",
+                counted("<html><head></head><body>Nothing to say</body></html>"),
+            )
+            .route("/broken", broken);
+        let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let addr = listener.local_addr().unwrap();
+        tokio::spawn(async move { axum::serve(listener, router).await.unwrap() });
+        Self { addr, hits }
+    }
+
+    fn url(&self, path: &str) -> String {
+        format!("http://127.0.0.1:{}{path}", self.addr.port())
+    }
+
+    fn hits(&self) -> usize {
+        self.hits.load(Ordering::SeqCst)
+    }
+
+    /// Link previews that may fetch from this site, and from nowhere else private.
+    fn previews(&self) -> LinkPreviews {
+        let config = FetchConfig {
+            version: "test".to_owned(),
+        };
+        LinkPreviews::on(Fetcher::with_test_seam(config, TestSeam::allowing(self.addr)).unwrap())
+    }
+}
+
+fn app_with(db: PgPool, previews: LinkPreviews) -> TestApp {
+    TestApp::with_state(AppState::for_tests().with_link_previews(previews), db)
+}
+
+async fn ask(app: &TestApp, by: &Person, url: &str) -> (StatusCode, Value) {
+    answer(
+        app.send(by.post("/api/v1/link-previews").json(json!({"url": url})))
+            .await,
+    )
+    .await
+}
+
+#[derive(Debug, sqlx::FromRow)]
+struct Cached {
+    status: String,
+    title: Option<String>,
+    /// Hours until it expires, by the database's clock.
+    expires_in: f64,
+}
+
+async fn cached(app: &TestApp, url: &str) -> Option<Cached> {
+    sqlx::query_as(
+        "select status, title, extract(epoch from expires_at - now())::float8 / 3600 as expires_in \
+         from link_previews where url = $1",
+    )
+    .bind(url)
+    .fetch_optional(&app.db)
+    .await
+    .unwrap()
+}
+
+async fn fetch_jobs(app: &TestApp) -> Vec<Value> {
+    sqlx::query_scalar("select payload from jobs where kind = 'link_preview.fetch' order by id")
+        .fetch_all(&app.db)
+        .await
+        .unwrap()
+}
+
+async fn write(app: &TestApp, by: &Person, group: &Value, request: Value) -> Value {
+    let (status, post) = answer(
+        app.send(by.post(&group_uri(group, "/posts")).json(request))
+            .await,
+    )
+    .await;
+    assert_eq!(status, StatusCode::CREATED, "{post}");
+    post
+}
+
+async fn preview_url_of(app: &TestApp, post: &Value) -> Option<String> {
+    sqlx::query_scalar("select link_preview_url from posts where id = $1")
+        .bind(common::groups::id_of(post))
+        .fetch_one(&app.db)
+        .await
+        .unwrap()
+}
+
+#[sqlx::test(migrator = "beacon_server::db::MIGRATOR")]
+#[cfg_attr(not(db_tests), ignore = "needs Postgres: set DATABASE_URL")]
+async fn a_page_is_previewed_once_and_then_served_from_the_cache(db: PgPool) {
+    let site = Site::start().await;
+    let app = app_with(db, site.previews());
+    let _owner = app.organisation().await;
+    let ada = app.person("Ada", "member").await;
+    let url = site.url("/article");
+
+    let (status, body) = ask(&app, &ada, &format!("{url}#section")).await;
+
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(
+        body,
+        json!({"preview": {
+            "url": url,
+            "title": "Launch day & more",
+            "description": "Everything we shipped.",
+            "siteName": "Example News",
+            "image": null,
+        }})
+    );
+    let entry = cached(&app, &url).await.expect("cached by canonical URL");
+    assert_eq!(entry.status, "ok");
+    assert!(
+        (167.9..=168.0).contains(&entry.expires_in),
+        "7 days: {entry:?}"
+    );
+
+    let (_, again) = ask(&app, &ada, &url).await;
+    assert_eq!(again, body);
+    assert_eq!(site.hits(), 1, "the second answer came from the cache");
+}
+
+#[sqlx::test(migrator = "beacon_server::db::MIGRATOR")]
+#[cfg_attr(not(db_tests), ignore = "needs Postgres: set DATABASE_URL")]
+async fn private_addresses_get_no_preview(db: PgPool) {
+    let site = Site::start().await;
+    let app = app_with(db, LinkPreviews::from_config(true).unwrap());
+    let _owner = app.organisation().await;
+    let ada = app.person("Ada", "member").await;
+
+    for url in [
+        site.url("/article"),
+        "http://127.0.0.1/".to_owned(),
+        "http://10.0.0.1/".to_owned(),
+        "http://[::1]/".to_owned(),
+    ] {
+        let (status, body) = ask(&app, &ada, &url).await;
+
+        assert_eq!(
+            (status, &body),
+            (StatusCode::OK, &json!({"preview": null})),
+            "{url}"
+        );
+    }
+    assert_eq!(
+        site.hits(),
+        0,
+        "production's fetcher never reached the local site"
+    );
+    let refused = cached(&app, &site.url("/article")).await.unwrap();
+    assert_eq!(refused.status, "failed");
+    assert!(
+        (0.9..=1.0).contains(&refused.expires_in),
+        "an hour: {refused:?}"
+    );
+}
+
+#[sqlx::test(migrator = "beacon_server::db::MIGRATOR")]
+#[cfg_attr(not(db_tests), ignore = "needs Postgres: set DATABASE_URL")]
+async fn links_that_cant_have_a_preview_get_none(db: PgPool) {
+    let site = Site::start().await;
+    let app = app_with(db, site.previews());
+    let _owner = app.organisation().await;
+    let ada = app.person("Ada", "member").await;
+
+    for url in [
+        "ftp://example.com/".to_owned(),
+        "not a link".to_owned(),
+        format!("http://user:secret@127.0.0.1:{}/article", site.addr.port()),
+        format!("https://example.com/{}", "a".repeat(2_100)),
+    ] {
+        let (status, body) = ask(&app, &ada, &url).await;
+        assert_eq!(
+            (status, &body),
+            (StatusCode::OK, &json!({"preview": null})),
+            "{url:.60}"
+        );
+    }
+    let (status, _) = answer(
+        app.send(ada.post("/api/v1/link-previews").json(json!({})))
+            .await,
+    )
+    .await;
+    assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY);
+    assert_eq!(site.hits(), 0);
+}
+
+#[sqlx::test(migrator = "beacon_server::db::MIGRATOR")]
+#[cfg_attr(not(db_tests), ignore = "needs Postgres: set DATABASE_URL")]
+async fn a_site_with_nothing_to_show_is_remembered_for_an_hour(db: PgPool) {
+    let site = Site::start().await;
+    let app = app_with(db, site.previews());
+    let _owner = app.organisation().await;
+    let ada = app.person("Ada", "member").await;
+    let url = site.url("/empty");
+
+    let (_, first) = ask(&app, &ada, &url).await;
+    let (_, second) = ask(&app, &ada, &url).await;
+
+    assert_eq!(first, json!({"preview": null}));
+    assert_eq!(second, first);
+    assert_eq!(site.hits(), 1, "not fetched again within the hour");
+    let entry = cached(&app, &url).await.unwrap();
+    assert_eq!(entry.status, "failed");
+    assert!((0.9..=1.0).contains(&entry.expires_in), "{entry:?}");
+}
+
+#[sqlx::test(migrator = "beacon_server::db::MIGRATOR")]
+#[cfg_attr(not(db_tests), ignore = "needs Postgres: set DATABASE_URL")]
+async fn an_expired_preview_is_fetched_again_and_kept_when_the_site_fails(db: PgPool) {
+    let site = Site::start().await;
+    let app = app_with(db, site.previews());
+    let _owner = app.organisation().await;
+    let ada = app.person("Ada", "member").await;
+    let broken = site.url("/broken");
+    sqlx::query(
+        "insert into link_previews (url, status, title, fetched_at, expires_at) \
+         values ($1, 'ok', 'From last week', now() - interval '8 days', now() - interval '1 day')",
+    )
+    .bind(&broken)
+    .execute(&app.db)
+    .await
+    .unwrap();
+
+    let (_, body) = ask(&app, &ada, &broken).await;
+
+    assert_eq!(site.hits(), 1, "an expired result is fetched again");
+    assert_eq!(
+        body["preview"]["title"], "From last week",
+        "the old one is kept"
+    );
+    let entry = cached(&app, &broken).await.unwrap();
+    assert_eq!(
+        (entry.status.as_str(), entry.title.as_deref()),
+        ("ok", Some("From last week"))
+    );
+    assert!(
+        (0.9..=1.0).contains(&entry.expires_in),
+        "tried again in an hour: {entry:?}"
+    );
+}
+
+#[sqlx::test(migrator = "beacon_server::db::MIGRATOR")]
+#[cfg_attr(not(db_tests), ignore = "needs Postgres: set DATABASE_URL")]
+async fn posts_get_their_first_links_preview_from_a_background_fetch(db: PgPool) {
+    let site = Site::start().await;
+    let app = app_with(db, site.previews());
+    let _owner = app.organisation().await;
+    let ada = app.person("Ada", "member").await;
+    let group = app.group(&ada, "Engines", "open").await;
+    let url = site.url("/article");
+    let body = format!("Read [this]({url}) and https://other.test/ too");
+
+    let post = write(&app, &ada, &group, json!({"body": body})).await;
+    let again = write(&app, &ada, &group, json!({"body": format!("Also {url}")})).await;
+
+    assert_eq!(post["linkPreview"], Value::Null, "not fetched yet");
+    assert_eq!(
+        preview_url_of(&app, &post).await.as_deref(),
+        Some(url.as_str())
+    );
+    assert_eq!(
+        fetch_jobs(&app).await,
+        [json!({"url": url})],
+        "one job per link"
+    );
+    assert!(jobs::run_next_job(&app.state, &app.db).await.unwrap());
+    assert!(fetch_jobs(&app).await.is_empty());
+    for post in [&post, &again] {
+        let (_, loaded) = answer(app.send(ada.get(&post_uri(post, ""))).await).await;
+        assert_eq!(loaded["linkPreview"]["title"], "Launch day & more");
+        assert_eq!(loaded["linkPreview"]["url"], url);
+    }
+    let (_, feed) = answer(app.send(ada.get(&group_uri(&group, "/posts"))).await).await;
+    assert_eq!(feed["items"][0]["linkPreview"]["siteName"], "Example News");
+    assert_eq!(site.hits(), 1);
+}
+
+#[sqlx::test(migrator = "beacon_server::db::MIGRATOR")]
+#[cfg_attr(not(db_tests), ignore = "needs Postgres: set DATABASE_URL")]
+async fn a_warm_cache_gives_a_new_post_its_preview_at_once(db: PgPool) {
+    let site = Site::start().await;
+    let app = app_with(db, site.previews());
+    let _owner = app.organisation().await;
+    let ada = app.person("Ada", "member").await;
+    let group = app.group(&ada, "Engines", "open").await;
+    let url = site.url("/plain");
+    ask(&app, &ada, &url).await;
+
+    let post = write(&app, &ada, &group, json!({"body": format!("Look: {url}")})).await;
+
+    assert_eq!(post["linkPreview"]["title"], "Just a title");
+    assert!(fetch_jobs(&app).await.is_empty(), "nothing to fetch");
+}
+
+#[sqlx::test(migrator = "beacon_server::db::MIGRATOR")]
+#[cfg_attr(not(db_tests), ignore = "needs Postgres: set DATABASE_URL")]
+async fn attachments_and_turning_it_off_take_the_preview_away_until_undone(db: PgPool) {
+    let site = Site::start().await;
+    let app = app_with(db, site.previews());
+    let _owner = app.organisation().await;
+    let ada = app.person("Ada", "member").await;
+    let group = app.group(&ada, "Engines", "open").await;
+    let url = site.url("/plain");
+    ask(&app, &ada, &url).await;
+    let body = format!("Look: {url}");
+    let upload = app.upload(&ada, "a.pdf", PDF).await;
+
+    let with_file = write(
+        &app,
+        &ada,
+        &group,
+        json!({"body": body, "attachments": [{"id": upload["id"]}]}),
+    )
+    .await;
+    let off = write(
+        &app,
+        &ada,
+        &group,
+        json!({"body": body, "linkPreview": false}),
+    )
+    .await;
+
+    for post in [&with_file, &off] {
+        assert_eq!(post["linkPreview"], Value::Null);
+        assert_eq!(preview_url_of(&app, post).await, None);
+    }
+
+    // Turned off, it stays off through edits until it's turned on again.
+    let uri = post_uri(&off, "");
+    let (_, edited) = answer(
+        app.send(ada.patch(&uri, json!({"body": format!("{body}!")})))
+            .await,
+    )
+    .await;
+    assert_eq!(edited["linkPreview"], Value::Null);
+    let (_, on) = answer(
+        app.send(ada.patch(&uri, json!({"linkPreview": true})))
+            .await,
+    )
+    .await;
+    assert_eq!(on["linkPreview"]["title"], "Just a title");
+    assert_eq!(
+        on["editedAt"], edited["editedAt"],
+        "turning it on isn't an edit"
+    );
+
+    // Removing the file gives the post its preview; adding one takes it away.
+    let file_uri = post_uri(&with_file, "");
+    let (_, without) = answer(
+        app.send(ada.patch(&file_uri, json!({"attachments": []})))
+            .await,
+    )
+    .await;
+    assert_eq!(without["linkPreview"]["title"], "Just a title");
+    let another = app.upload(&ada, "b.pdf", PDF).await;
+    let (_, with) = answer(
+        app.send(ada.patch(&file_uri, json!({"attachments": [{"id": another["id"]}]})))
+            .await,
+    )
+    .await;
+    assert_eq!(with["linkPreview"], Value::Null);
+}
+
+#[sqlx::test(migrator = "beacon_server::db::MIGRATOR")]
+#[cfg_attr(not(db_tests), ignore = "needs Postgres: set DATABASE_URL")]
+async fn turned_off_nothing_is_fetched_or_shown(db: PgPool) {
+    let site = Site::start().await;
+    let app = app_with(db, LinkPreviews::off());
+    let _owner = app.organisation().await;
+    let ada = app.person("Ada", "member").await;
+    let group = app.group(&ada, "Engines", "open").await;
+    let url = site.url("/article");
+    sqlx::query(
+        "insert into link_previews (url, status, title, expires_at) \
+         values ($1, 'ok', 'Cached before', now() + interval '1 day')",
+    )
+    .bind(&url)
+    .execute(&app.db)
+    .await
+    .unwrap();
+
+    let (status, body) = ask(&app, &ada, &url).await;
+    let post = write(&app, &ada, &group, json!({"body": format!("See {url}")})).await;
+
+    assert_eq!((status, body), (StatusCode::OK, json!({"preview": null})));
+    assert_eq!(
+        post["linkPreview"],
+        Value::Null,
+        "the cache isn't shown either"
+    );
+    assert!(fetch_jobs(&app).await.is_empty());
+    assert_eq!(site.hits(), 0);
+}
+
+#[sqlx::test(migrator = "beacon_server::db::MIGRATOR")]
+#[cfg_attr(not(db_tests), ignore = "needs Postgres: set DATABASE_URL")]
+async fn each_person_asks_for_at_most_30_previews_a_minute(db: PgPool) {
+    let site = Site::start().await;
+    let app = app_with(db, site.previews());
+    let _owner = app.organisation().await;
+    let ada = app.person("Ada", "member").await;
+    let url = site.url("/plain");
+
+    for n in 0..30 {
+        let (status, _) = ask(&app, &ada, &url).await;
+        assert_eq!(status, StatusCode::OK, "request {n}");
+    }
+    let (status, problem) = ask(&app, &ada, &url).await;
+
+    assert_eq!(status, StatusCode::TOO_MANY_REQUESTS);
+    assert_eq!(problem["code"], "rate_limited");
+}

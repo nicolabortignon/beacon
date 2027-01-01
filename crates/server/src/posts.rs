@@ -24,6 +24,7 @@ use crate::content::{self, Extracted};
 use crate::engagement::{Poll, PollInput, ReactionSummary};
 use crate::groups::{self, GroupPosting, GroupPrivacy, GroupRef, GroupRole};
 use crate::http::{ApiError, ApiJson, FieldError, Problem};
+use crate::link_previews;
 use crate::media::attach::{self, Wanted};
 use crate::media::{Attachment, AttachmentInput, LinkPreview};
 use crate::policy::{self, Actor, GroupFacts};
@@ -144,6 +145,10 @@ pub(crate) struct PostRow {
     group_is_company: bool,
     group_archived: bool,
     viewer_role: Option<String>,
+    /// The canonical URL the post's preview is for, if it has one.
+    link_preview_url: Option<String>,
+    /// Its author turned the preview off.
+    link_preview_off: bool,
 }
 
 /// Selects [`PostRow`]s for the caller `$1`, followed by more joins or a `where` clause, as a
@@ -157,7 +162,7 @@ macro_rules! select_posts {
                 a.department as author_department, g.id as group_id, g.name as group_name, \
                 g.privacy as group_privacy, g.posting as group_posting, \
                 g.is_company as group_is_company, g.archived_at is not null as group_archived, \
-                vm.role as viewer_role \
+                vm.role as viewer_role, p.link_preview_url, p.link_preview_off \
          from posts p join groups g on g.id = p.group_id join users a on a.id = p.author_id \
          left join group_members vm on vm.group_id = g.id and vm.user_id = $1 "
     };
@@ -239,10 +244,11 @@ impl PostRow {
 /// them together, a fixed number of queries whatever the number of posts.
 pub(crate) async fn into_posts(
     conn: &mut PgConnection,
+    state: &AppState,
     rows: Vec<PostRow>,
     viewer: &User,
 ) -> Result<Vec<Post>, ApiError> {
-    let mut extras = load_extras(conn, &rows).await?;
+    let mut extras = load_extras(conn, state, &rows).await?;
     rows.into_iter()
         .map(|row| {
             let extras = extras.remove(&row.id).unwrap_or_else(placeholder_extras);
@@ -254,10 +260,11 @@ pub(crate) async fn into_posts(
 /// One post as `viewer` sees it: [`into_posts`] for a single row.
 pub(crate) async fn into_post(
     conn: &mut PgConnection,
+    state: &AppState,
     row: PostRow,
     viewer: &User,
 ) -> Result<Post, ApiError> {
-    let mut posts = into_posts(conn, vec![row], viewer).await?;
+    let mut posts = into_posts(conn, state, vec![row], viewer).await?;
     Ok(posts.pop().expect("one row makes one post"))
 }
 
@@ -265,6 +272,7 @@ pub(crate) async fn into_post(
 /// one query for all the rows.
 async fn load_extras(
     conn: &mut PgConnection,
+    state: &AppState,
     rows: &[PostRow],
 ) -> Result<HashMap<Uuid, PostExtras>, ApiError> {
     let ids: Vec<Uuid> = rows.iter().map(|row| row.id).collect();
@@ -274,6 +282,15 @@ async fn load_extras(
     for (post, attachments) in attach::of_posts(&mut *conn, &ids).await? {
         if let Some(extras) = extras.get_mut(&post) {
             extras.attachments = attachments;
+        }
+    }
+    let preview_urls: Vec<(Uuid, &str)> = rows
+        .iter()
+        .filter_map(|row| Some((row.id, row.link_preview_url.as_deref()?)))
+        .collect();
+    for (post, preview) in link_previews::for_posts(&mut *conn, state, &preview_urls).await? {
+        if let Some(extras) = extras.get_mut(&post) {
+            extras.link_preview = Some(preview);
         }
     }
     // Engagement: track A4a.
@@ -346,7 +363,8 @@ pub struct CreatePostRequest {
     /// A poll whose question is the body. Not available yet: a poll is `validation_failed`.
     #[serde(default)]
     pub poll: Option<PollInput>,
-    /// `false` turns off the preview of the body's first link. Accepted and ignored for now.
+    /// `false` turns off the preview of the body's first link. A post with attachments or a poll
+    /// has no preview anyway.
     #[serde(default, deserialize_with = "groups::not_null")]
     #[schema(nullable = false)]
     pub link_preview: Option<bool>,
@@ -371,7 +389,7 @@ pub struct UpdatePostRequest {
     #[schema(nullable = false)]
     pub attachments: Option<Vec<AttachmentInput>>,
     /// `false` turns the link preview off and `true` back on; the setting sticks through edits
-    /// until it's sent again. Accepted and ignored for now.
+    /// until it's sent again.
     #[serde(default, deserialize_with = "groups::not_null")]
     #[schema(nullable = false)]
     pub link_preview: Option<bool>,
@@ -630,6 +648,7 @@ enum Earlier {
 /// What `auth`'s user posted with `key`, compared with posting `body` with `attachments` to
 /// `group`.
 async fn posted_with(
+    state: &AppState,
     auth: &AuthSession,
     key: &str,
     group: Uuid,
@@ -665,7 +684,7 @@ async fn posted_with(
     row.readable_by(&auth.user)?;
     let mut conn = auth.db.acquire().await?;
     Ok(Earlier::Same(Box::new(
-        into_post(&mut conn, row, &auth.user).await?,
+        into_post(&mut conn, state, row, &auth.user).await?,
     )))
 }
 
@@ -686,7 +705,8 @@ fn reused_key() -> ApiError {
 /// Creating posts and groups shares one limit: 20 a minute per person.
 /// Attachments are up to 10 of the caller's unattached uploads, in display order; with them the
 /// body may be empty. Polls aren't available yet: asking for one is `validation_failed` on
-/// `poll`. `linkPreview` is accepted and ignored.
+/// `poll`. The body's first link gets a preview, fetched in the background when the cache has
+/// none, unless the post has attachments or `linkPreview` is `false`.
 #[utoipa::path(
     post,
     path = "/v1/groups/{id}/posts",
@@ -725,7 +745,9 @@ pub(crate) async fn create(
     // A group the caller can't see is a 404 before anything is said about the request.
     let group = groups::visible(&auth, &id).await?;
     let earlier = match &key {
-        Ok(Some(key)) => posted_with(&auth, key, group.id, &request.body, &attachment_ids).await?,
+        Ok(Some(key)) => {
+            posted_with(&state, &auth, key, group.id, &request.body, &attachment_ids).await?
+        }
         _ => Earlier::Nothing,
     };
     if let Earlier::Same(post) = earlier {
@@ -745,9 +767,17 @@ pub(crate) async fn create(
     state
         .rate_limiter()
         .check(&[(Limit::Create, rate_limit::user_key(auth.user.id))])?;
+    let preview_off = request.link_preview == Some(false);
+    let preview_url = link_previews::preview_url(
+        &extracted.links,
+        !wanted.is_empty(),
+        request.poll.is_some(),
+        preview_off,
+    );
     let inserted: Option<Uuid> = sqlx::query_scalar(
-        "insert into posts (id, group_id, author_id, body, idempotency_key) \
-         values ($1, $2, $3, $4, $5) on conflict (author_id, idempotency_key) do nothing \
+        "insert into posts \
+             (id, group_id, author_id, body, idempotency_key, link_preview_url, link_preview_off) \
+         values ($1, $2, $3, $4, $5, $6, $7) on conflict (author_id, idempotency_key) do nothing \
          returning id",
     )
     .bind(Uuid::now_v7())
@@ -755,13 +785,15 @@ pub(crate) async fn create(
     .bind(auth.user.id)
     .bind(&body)
     .bind(key.as_deref())
+    .bind(&preview_url)
+    .bind(preview_off)
     .fetch_optional(&mut *tx)
     .await?;
     let Some(post_id) = inserted else {
         // A request with the same key got there first.
         drop(tx);
         let key = key.as_deref().unwrap_or_default();
-        return match posted_with(&auth, key, group.id, &body, &attachment_ids).await? {
+        return match posted_with(&state, &auth, key, group.id, &body, &attachment_ids).await? {
             Earlier::Same(post) => Ok((StatusCode::OK, Json(post)).into_response()),
             Earlier::Different => Err(reused_key()),
             Earlier::Nothing => Err(anyhow::anyhow!("the post with this key vanished").into()),
@@ -769,6 +801,10 @@ pub(crate) async fn create(
     };
     attach::replace(&mut tx, post_id, &wanted).await?;
     save_extracted(&mut tx, post_id, group.id, &extracted).await?;
+    let fetching = match &preview_url {
+        Some(url) => link_previews::request_fetch(&mut tx, &state, url).await?,
+        None => false,
+    };
     sqlx::query("update groups set last_post_at = now() where id = $1")
         .bind(group.id)
         .execute(&mut *tx)
@@ -776,8 +812,11 @@ pub(crate) async fn create(
     let row = load(&mut *tx, post_id, auth.user.id)
         .await?
         .ok_or_else(|| anyhow::anyhow!("a new post vanished"))?;
-    let post = into_post(&mut tx, row, &auth.user).await?;
+    let post = into_post(&mut tx, &state, row, &auth.user).await?;
     tx.commit().await?;
+    if fetching {
+        state.jobs().wake();
+    }
     Ok((StatusCode::CREATED, Json(post)).into_response())
 }
 
@@ -799,14 +838,18 @@ pub(crate) async fn create(
         (status = 404, description = "`not_found`: no such post, deleted, or in a secret group the caller isn't in.", body = Problem, content_type = "application/problem+json"),
     ),
 )]
-pub(crate) async fn get(auth: AuthSession, Path(id): Path<String>) -> Result<Json<Post>, ApiError> {
+pub(crate) async fn get(
+    State(state): State<AppState>,
+    auth: AuthSession,
+    Path(id): Path<String>,
+) -> Result<Json<Post>, ApiError> {
     let id: Uuid = id.parse().map_err(|_| ApiError::NotFound)?;
     let post = load(&auth.db, id, auth.user.id)
         .await?
         .ok_or(ApiError::NotFound)?;
     post.readable_by(&auth.user)?;
     let mut conn = auth.db.acquire().await?;
-    Ok(Json(into_post(&mut conn, post, &auth.user).await?))
+    Ok(Json(into_post(&mut conn, &state, post, &auth.user).await?))
 }
 
 /// Edit a post
@@ -815,7 +858,8 @@ pub(crate) async fn get(auth: AuthSession, Path(id): Path<String>) -> Result<Jso
 /// author, unless the group is archived (`group_archived`). Send at least one field.
 /// `attachments` replaces the whole list: the post's own attachments and the author's
 /// unattached uploads, in display order; those left out are detached. The body may be empty
-/// while the post has attachments. `linkPreview` is accepted and ignored.
+/// while the post has attachments. `linkPreview: false` turns the link preview off until it's
+/// turned on again with `true`.
 #[utoipa::path(
     patch,
     path = "/v1/posts/{id}",
@@ -834,6 +878,7 @@ pub(crate) async fn get(auth: AuthSession, Path(id): Path<String>) -> Result<Jso
     ),
 )]
 pub(crate) async fn update(
+    State(state): State<AppState>,
     auth: AuthSession,
     Path(id): Path<String>,
     ApiJson(request): ApiJson<UpdatePostRequest>,
@@ -906,12 +951,50 @@ pub(crate) async fn update(
             .execute(&mut *tx)
             .await?;
     }
+
+    let preview_off = request
+        .link_preview
+        .map_or(current.link_preview_off, |on| !on);
+    let links = match checked {
+        Some((_, extracted)) => extracted.links,
+        None => current_links(&current.body).await?,
+    };
+    let preview_url = link_previews::preview_url(
+        &links,
+        has_attachments,
+        has_poll(&mut tx, current.id).await?,
+        preview_off,
+    );
+    if preview_url != current.link_preview_url || preview_off != current.link_preview_off {
+        sqlx::query("update posts set link_preview_url = $2, link_preview_off = $3 where id = $1")
+            .bind(current.id)
+            .bind(&preview_url)
+            .bind(preview_off)
+            .execute(&mut *tx)
+            .await?;
+    }
+    let fetching = match &preview_url {
+        Some(url) => link_previews::request_fetch(&mut tx, &state, url).await?,
+        None => false,
+    };
     let row = load(&mut *tx, current.id, auth.user.id)
         .await?
         .ok_or(ApiError::NotFound)?;
-    let post = into_post(&mut tx, row, &auth.user).await?;
+    let post = into_post(&mut tx, &state, row, &auth.user).await?;
     tx.commit().await?;
+    if fetching {
+        state.jobs().wake();
+    }
     Ok(Json(post))
+}
+
+/// The links of a stored body, for an edit that keeps it. Parsing is CPU work, so it's done on a
+/// blocking thread.
+async fn current_links(body: &str) -> Result<Vec<String>, ApiError> {
+    let body = body.to_owned();
+    tokio::task::spawn_blocking(move || content::extract(&body).links)
+        .await
+        .map_err(|error| ApiError::Internal(anyhow::Error::new(error)))
 }
 
 /// Checks the attachments an edit asks `post` to have: a poll post takes none, and each must be
@@ -1013,8 +1096,12 @@ pub(crate) async fn delete(
         (status = 409, description = "`pin_limit`.", body = Problem, content_type = "application/problem+json"),
     ),
 )]
-pub(crate) async fn pin(auth: AuthSession, Path(id): Path<String>) -> Result<Json<Post>, ApiError> {
-    set_pinned(auth, &id, true).await
+pub(crate) async fn pin(
+    State(state): State<AppState>,
+    auth: AuthSession,
+    Path(id): Path<String>,
+) -> Result<Json<Post>, ApiError> {
+    set_pinned(&state, auth, &id, true).await
 }
 
 /// Unpin a post
@@ -1035,13 +1122,19 @@ pub(crate) async fn pin(auth: AuthSession, Path(id): Path<String>) -> Result<Jso
     ),
 )]
 pub(crate) async fn unpin(
+    State(state): State<AppState>,
     auth: AuthSession,
     Path(id): Path<String>,
 ) -> Result<Json<Post>, ApiError> {
-    set_pinned(auth, &id, false).await
+    set_pinned(&state, auth, &id, false).await
 }
 
-async fn set_pinned(auth: AuthSession, id: &str, pin: bool) -> Result<Json<Post>, ApiError> {
+async fn set_pinned(
+    state: &AppState,
+    auth: AuthSession,
+    id: &str,
+    pin: bool,
+) -> Result<Json<Post>, ApiError> {
     let mut tx = auth.db.begin().await?;
     // Locking the group too makes pins in one group happen one at a time, for the limit. Only
     // those who may pin get that far: everyone else is answered before the lock.
@@ -1091,7 +1184,7 @@ async fn set_pinned(auth: AuthSession, id: &str, pin: bool) -> Result<Json<Post>
     let row = load(&mut *tx, post.id, auth.user.id)
         .await?
         .ok_or(ApiError::NotFound)?;
-    let post = into_post(&mut tx, row, &auth.user).await?;
+    let post = into_post(&mut tx, state, row, &auth.user).await?;
     tx.commit().await?;
     Ok(Json(post))
 }

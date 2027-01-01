@@ -282,9 +282,9 @@ pub(crate) async fn store_variants(
     Ok(())
 }
 
-/// Cleans an image: reads its header to refuse it early or budget its memory, then decodes and
-/// encodes it again on a blocking thread, within [`PROCESSING_BUDGET`].
-pub(crate) async fn process(
+/// Cleans a spooled image: reads its header to refuse it early or budget its memory, then reads
+/// it whole, decodes it and encodes it again on a blocking thread, within [`PROCESSING_BUDGET`].
+async fn process(
     media: &Media,
     file: NamedTempFile,
     size: u64,
@@ -293,19 +293,50 @@ pub(crate) async fn process(
     let limits = ImageLimits::default();
     let dimensions = dimensions(media, &file, size, format).await?;
     limits.check(&dimensions).map_err(image_error)?;
-    let weight = dimensions
-        .memory_estimate
-        .saturating_add(size)
-        .min(PROCESSING_BUDGET as u64);
-    let _permit = media
-        .processing()
-        .acquire_many(u32::try_from(weight).unwrap_or(u32::MAX))
-        .await
-        .map_err(anyhow::Error::new)?;
+    let _permit = reserve(media, &dimensions, size).await?;
     let bytes = tokio::fs::read(file.path())
         .await
         .map_err(anyhow::Error::new)?;
     drop(file);
+    clean(bytes, format, limits).await
+}
+
+/// Cleans an image already in memory, such as a link preview's, within [`PROCESSING_BUDGET`].
+pub(crate) async fn process_bytes(
+    media: &Media,
+    bytes: Vec<u8>,
+    format: ImageFormat,
+) -> Result<ProcessedImage, ApiError> {
+    let limits = ImageLimits::default();
+    let dimensions = pipeline::probe(&bytes, format).map_err(image_error)?;
+    limits.check(&dimensions).map_err(image_error)?;
+    let _permit = reserve(media, &dimensions, bytes.len() as u64).await?;
+    clean(bytes, format, limits).await
+}
+
+/// Waits until the budget has room for an image of `dimensions` whose file is `size` bytes.
+async fn reserve<'a>(
+    media: &'a Media,
+    dimensions: &pipeline::Dimensions,
+    size: u64,
+) -> Result<tokio::sync::SemaphorePermit<'a>, ApiError> {
+    let weight = dimensions
+        .memory_estimate
+        .saturating_add(size)
+        .min(PROCESSING_BUDGET as u64);
+    Ok(media
+        .processing()
+        .acquire_many(u32::try_from(weight).unwrap_or(u32::MAX))
+        .await
+        .map_err(anyhow::Error::new)?)
+}
+
+/// Decodes and encodes an image again, on a blocking thread.
+async fn clean(
+    bytes: Vec<u8>,
+    format: ImageFormat,
+    limits: ImageLimits,
+) -> Result<ProcessedImage, ApiError> {
     tokio::task::spawn_blocking(move || pipeline::process_image(&bytes, format, &limits))
         .await
         .map_err(anyhow::Error::new)?
