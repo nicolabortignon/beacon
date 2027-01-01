@@ -235,9 +235,13 @@ export function AddPollRow({children}: {children: ReactNode}) {
 /**
  * The composer's poll (see composer/Composer.tsx): whether there is one, the builder, "Add poll",
  * and its checks. `initial` is a poll put back to change, e.g. that of a post that wasn't
- * published.
+ * published. Removing the poll returns focus to "Add poll", or calls `onRemoved` where there's
+ * none to return to.
  */
-export function usePollComposer(initial: UnsentPoll | null = null): PollComposer {
+export function usePollComposer(
+  initial: UnsentPoll | null = null,
+  {onRemoved}: {onRemoved?: () => void} = {}
+): PollComposer {
   const [draft, setDraft] = useState<PollDraft | null>(() =>
     initial ? draftFromUnsentPoll(initial) : null
   );
@@ -267,7 +271,8 @@ export function usePollComposer(initial: UnsentPoll | null = null): PollComposer
         onChange={setDraft}
         onRemove={() => {
           reset();
-          setFocusAdd(true);
+          if (onRemoved) onRemoved();
+          else setFocusAdd(true);
         }}
         focusErrorSignal={focusError}
         focusFirst={isAdded}

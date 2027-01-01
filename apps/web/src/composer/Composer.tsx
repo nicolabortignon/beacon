@@ -304,7 +304,12 @@ export function DraftEditor({
   const [empty, setEmpty] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const hintId = useId();
-  const poll = usePollComposer(initialPoll);
+  // Only the poll it had, to change or remove: a post that wasn't published never gains one here.
+  const poll = usePollComposer(initialPoll, {
+    onRemoved: () => {
+      if (editorRef.current) refocus(editorRef.current);
+    }
+  });
 
   function submit() {
     const editor = editorRef.current;
@@ -330,7 +335,7 @@ export function DraftEditor({
         autoFocus
         onSubmit={submit}
         onEmptyChange={setEmpty}>
-        {poll.builder ?? <AddPollRow>{poll.renderAddButton()}</AddPollRow>}
+        {poll.builder}
         <div className={footer}>
           <span id={hintId} className={hint}>{`${shortcut('Enter')} to post`}</span>
           <div className={style({display: 'flex', gap: 8})}>

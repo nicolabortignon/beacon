@@ -336,6 +336,102 @@ describe('the poll builder', () => {
       expect(third).toEqual(first);
     });
 
+    it('keeps the poll it sent with a fresh key, for a retry with that key', async () => {
+      let attempt = 0;
+      const reused = () =>
+        problem(422, 'validation_failed', {
+          errors: [{field: IDEMPOTENCY_KEY_HEADER, message: 'This key was already used.'}]
+        });
+      const {api, user} = renderApp('/', {
+        routes: {
+          ...FEED_ROUTES,
+          [CREATE]: request => {
+            attempt += 1;
+            // Slow enough that a closing time counted again would differ.
+            if (attempt === 1) {
+              return new Promise<Response>(resolve => setTimeout(() => resolve(reused()), 10));
+            }
+            if (attempt === 2) return new Response(null, {status: 503});
+            return created(request);
+          }
+        }
+      });
+      await postPoll(user);
+      await screen.findByRole('button', {name: 'Retry'});
+      await new Promise(resolve => setTimeout(resolve, 5));
+
+      await user.click(screen.getByRole('button', {name: 'Retry'}));
+
+      await waitFor(() => expect(api.calls(CREATE)).toHaveLength(3));
+      const [first, second, third] = sent(api);
+      expect(second?.key).not.toBe(first?.key);
+      expect(second?.poll?.closesAt).not.toBe(first?.poll?.closesAt);
+      expect(third).toEqual(second);
+    });
+
+    /** Posts "Lunch?" with its poll, which the server refuses; then opens Edit on it. */
+    async function editRefusedPoll(user: ReturnType<typeof renderApp>['user']) {
+      await postPoll(user);
+      const card = (await screen.findByText('Not posted')).closest('article') as HTMLElement;
+      await user.click(within(card).getByRole('button', {name: 'Edit'}));
+      await within(card).findByRole('textbox', {name: 'Edit post'}, EDITOR_LOADS);
+      return card;
+    }
+
+    const refusePoll = () =>
+      problem(422, 'validation_failed', {
+        errors: [{field: 'poll.options[1]', message: 'Make each option different.'}]
+      });
+
+    it('checks the poll put back before sending it again', async () => {
+      const {api, user} = renderApp('/', {routes: {...FEED_ROUTES, [CREATE]: refusePoll}});
+      const card = await editRefusedPoll(user);
+      const second = within(card).getByRole('textbox', {name: 'Option 2'});
+
+      await user.clear(second);
+      await user.click(within(card).getByRole('button', {name: 'Post'}));
+
+      expect(second.getAttribute('aria-invalid')).toBe('true');
+      await waitFor(() => expect(document.activeElement).toBe(second));
+      expect(api.calls(CREATE)).toHaveLength(1);
+    });
+
+    it('removes the poll put back, and sends the post without it', async () => {
+      let fail = true;
+      const {api, user} = renderApp('/', {
+        routes: {...FEED_ROUTES, [CREATE]: request => (fail ? refusePoll() : created(request))}
+      });
+      const card = await editRefusedPoll(user);
+      fail = false;
+
+      await user.click(within(card).getByRole('button', {name: 'Remove poll'}));
+
+      expect(within(card).queryByRole('group', {name: 'Poll'})).toBeNull();
+      // A post that wasn't published never gains a poll it didn't have.
+      expect(within(card).queryByRole('button', {name: 'Add poll'})).toBeNull();
+      await waitFor(() =>
+        expect(document.activeElement).toBe(within(card).getByRole('textbox', {name: 'Edit post'}))
+      );
+      await user.click(within(card).getByRole('button', {name: 'Post'}));
+      await waitFor(() => expect(api.calls(CREATE)).toHaveLength(2));
+      expect((api.calls(CREATE)[1]?.body as CreatePostRequest).poll).toBeUndefined();
+    });
+
+    it('offers no poll to a post that didn’t have one', async () => {
+      const {user} = renderApp('/', {
+        routes: {...FEED_ROUTES, [CREATE]: () => problem(429, 'rate_limited')}
+      });
+      await user.click(await screen.findByRole('textbox', {name: 'Write a post'}, EDITOR_LOADS));
+      await user.keyboard('Lunch?');
+      await user.click(screen.getByRole('button', {name: 'Post'}));
+      const card = (await screen.findByText('Not posted')).closest('article') as HTMLElement;
+
+      await user.click(within(card).getByRole('button', {name: 'Edit'}));
+
+      await within(card).findByRole('textbox', {name: 'Edit post'}, EDITOR_LOADS);
+      expect(within(card).queryByRole('button', {name: 'Add poll'})).toBeNull();
+    });
+
     it('puts the poll back in the editor to change, and sends it changed', async () => {
       let fail = true;
       const {api, user} = renderApp('/', {
