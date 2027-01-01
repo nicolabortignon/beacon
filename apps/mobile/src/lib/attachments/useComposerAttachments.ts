@@ -93,6 +93,8 @@ export function useComposerAttachments(api: ApiClient, deps: AttachmentDeps): Co
   const add = useCallback(
     (files: readonly PickedFile[]): number => {
       const { accepted, dropped } = slotsFor(latest.current.items, files.length);
+      // What doesn't fit is only the pickers' copies: they go now.
+      for (const { file } of files.slice(accepted)) latest.current.deps.discard(file);
       const added = files.slice(0, accepted).map((picked) => ({ key: newKey(), picked }));
       if (added.length === 0) return dropped;
       // Counted now, so a second pick before this render can't go over the limit.

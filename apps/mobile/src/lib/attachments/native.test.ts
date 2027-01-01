@@ -245,6 +245,8 @@ describe('preparing a file for upload', () => {
     fakes.disk.set(pdf.uri, 10);
     expect((await nativeAttachmentDeps.prepare({ file: pdf, convert: false }, 'k2')).uri).toBe('file:///cache/beacon-uploads/k2/Report.pdf');
     expect(fakes.operations).toContain('cp file:///cache/DocumentPicker/ABC.pdf file:///cache/beacon-uploads/k2/Report.pdf');
+    // The picker's copy goes once there's this one.
+    expect(fakes.disk.has(pdf.uri)).toBe(false);
   });
 
   it('deletes a staged copy and its folder when it’s no longer needed', () => {

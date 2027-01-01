@@ -117,8 +117,8 @@ describe('useComposerAttachments', () => {
     expect(hook.result.current.items[2]).toMatchObject({ status: 'uploading' });
   });
 
-  it('takes at most 10 and says how many it left out', async () => {
-    const { hook } = setup();
+  it('takes at most 10, says how many it left out, and deletes the pickers’ copies of those', async () => {
+    const { hook, discarded } = setup();
     let dropped = 0;
     act(() => {
       dropped = hook.result.current.add(Array.from({ length: 12 }, (_, index) => picked(`${index}.jpg`)));
@@ -126,6 +126,14 @@ describe('useComposerAttachments', () => {
     expect(dropped).toBe(2);
     expect(hook.result.current.items).toHaveLength(10);
     expect(hook.result.current.remaining).toBe(0);
+    expect(discarded).toEqual(['file:///picker/10.jpg', 'file:///picker/11.jpg']);
+
+    act(() => {
+      dropped = hook.result.current.add([picked('late.pdf')]);
+    });
+    expect(dropped).toBe(1);
+    expect(discarded).toContain('file:///picker/late.pdf');
+    await settle();
   });
 
   it('cancels an upload in flight without asking the server to delete anything', async () => {

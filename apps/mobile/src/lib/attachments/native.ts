@@ -7,7 +7,7 @@ import * as DocumentPicker from 'expo-document-picker';
 import { File, UploadTask, UploadType } from 'expo-file-system';
 import { ImageManipulator, SaveFormat } from 'expo-image-manipulator';
 import * as ImagePicker from 'expo-image-picker';
-import { STAGING_DIRECTORY, stagingFolder } from '../media/caches';
+import { STAGING_DIRECTORY, deleteQuietly, stagingFolder } from '../media/caches';
 import type { UploadTransport } from '../mediaApi';
 import { needsJpegConversion, uploadFileName, withExtension } from './files';
 import type { LocalFile } from './state';
@@ -130,6 +130,8 @@ function stage(file: LocalFile, key: string): LocalFile {
     source.moveSync(target, { overwrite: true });
   } catch {
     new File(file.uri).copySync(target, { overwrite: true });
+    // The picker's copy isn't needed once there's this one.
+    deleteQuietly(new File(file.uri));
   }
   return { ...file, uri: target.uri, size: target.size > 0 ? target.size : file.size };
 }

@@ -1,15 +1,18 @@
 // The files Beacon keeps of people's media in the cache folder, and when they go:
 // - downloads: attachments downloaded for the share sheet (download.ts), one folder each;
-// - upload copies: picked photos and files staged under their own names (attachments/native.ts).
+// - upload copies: picked photos and files staged under their own names (attachments/native.ts);
+// - the pickers' own copies, in the folders expo-image-picker and expo-document-picker use.
 // All of them are deleted when the app is signed out (useMediaCaches.ts), so the next person on a
-// shared phone finds none of them. At launch, upload copies a crash or a force-quit left behind are
-// deleted, with downloads older than an hour: once shared, a download waits that long because on
-// Android the app it went to may read it after the share sheet has closed.
+// shared phone finds none of them. At launch, upload and picker copies a crash or a force-quit left
+// behind are deleted, with downloads older than an hour: once shared, a download waits that long
+// because on Android the app it went to may read it after the share sheet has closed.
 
 import { Directory, File, Paths } from 'expo-file-system';
 
 export const DOWNLOADS_DIRECTORY = 'beacon-downloads';
 export const STAGING_DIRECTORY = 'beacon-uploads';
+/** Where expo-image-picker and expo-document-picker copy what's picked, on both platforms. */
+const PICKER_DIRECTORIES = ['ImagePicker', 'DocumentPicker'] as const;
 /** How long a download stays once shared, unless the app is signed out first. */
 export const DOWNLOAD_MAX_AGE_MS = 60 * 60 * 1000;
 
@@ -68,14 +71,19 @@ export function sweepDownloads(now: number, keep: string | null = null): void {
   }
 }
 
-/** At launch: upload copies left behind, and downloads that have aged out. */
+/** Upload copies, and the pickers' copies. */
+function deleteCopies(): void {
+  for (const name of [STAGING_DIRECTORY, ...PICKER_DIRECTORIES]) deleteQuietly(new Directory(Paths.cache, name));
+}
+
+/** At launch: upload and picker copies left behind, and downloads that have aged out. */
 export function sweepMediaFiles(now: number): void {
-  deleteQuietly(new Directory(Paths.cache, STAGING_DIRECTORY));
+  deleteCopies();
   sweepDownloads(now);
 }
 
-/** Signed out: every download and every upload copy. */
+/** Signed out: every download, every upload copy and every picker copy. */
 export function deleteMediaFiles(): void {
   deleteQuietly(new Directory(Paths.cache, DOWNLOADS_DIRECTORY));
-  deleteQuietly(new Directory(Paths.cache, STAGING_DIRECTORY));
+  deleteCopies();
 }

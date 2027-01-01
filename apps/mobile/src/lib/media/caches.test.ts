@@ -83,16 +83,20 @@ beforeEach(() => {
 });
 
 describe('deleteMediaFiles', () => {
-  it('deletes every download and every copy made for an upload, and nothing else in the cache', () => {
+  it('deletes every download, every upload copy and the pickers’ copies, and nothing else in the cache', () => {
     put('beacon-downloads/m-1/Payslip March.pdf');
     put('beacon-downloads/m-2/Offsite.jpg');
     put('beacon-uploads/new-abc-1/IMG_0001.jpg');
     put('ImagePicker/5F1C.jpeg');
+    put('DocumentPicker/9A2E.pdf');
+    put('http-cache/entry');
 
     deleteMediaFiles();
-    expect(contents()).toEqual(['ImagePicker/5F1C.jpeg']);
+    expect(contents()).toEqual(['http-cache/entry']);
     expect(disk.directories.has('file:///cache/beacon-downloads')).toBe(false);
     expect(disk.directories.has('file:///cache/beacon-uploads')).toBe(false);
+    expect(disk.directories.has('file:///cache/ImagePicker')).toBe(false);
+    expect(disk.directories.has('file:///cache/DocumentPicker')).toBe(false);
   });
 
   it('is fine when there is nothing to delete', () => {
@@ -127,8 +131,10 @@ describe('sweepDownloads', () => {
 });
 
 describe('sweepMediaFiles', () => {
-  it('at launch, deletes upload copies left behind and downloads that have aged out', () => {
+  it('at launch, deletes upload and picker copies left behind, and downloads that have aged out', () => {
     put('beacon-uploads/new-abc-1/IMG_0001.jpg', NOW - MINUTE);
+    put('ImagePicker/5F1C.jpeg', NOW - MINUTE);
+    put('DocumentPicker/9A2E.pdf', NOW - MINUTE);
     put('beacon-downloads/m-old/Old.pdf', NOW - 2 * DOWNLOAD_MAX_AGE_MS);
     put('beacon-downloads/m-recent/Recent.pdf', NOW - MINUTE);
 
