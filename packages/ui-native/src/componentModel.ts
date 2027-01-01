@@ -30,7 +30,11 @@ export function statusColors(c: ColorPalette, variant: StatusVariant): StatusCol
   }
 }
 
-/** Up to two initials: the first letters of the first and last words ("Ada Lovelace" → "AL"). */
+/**
+ * Up to two initials for a group's tile: the first characters of the first and last words, in any
+ * script ("Design Team" → "DT"). People's avatars use `personInitials`, which follows Spectrum's
+ * rule for people.
+ */
 export function initials(name: string): string {
   const words = name.trim().split(/\s+/).filter((word) => word !== '');
   const first = words[0];
@@ -40,10 +44,38 @@ export function initials(name: string): string {
   return `${Array.from(first)[0] ?? ''}${last !== undefined ? (Array.from(last)[0] ?? '') : ''}`.toLocaleUpperCase();
 }
 
+const FIRST_LETTER = /\p{L}/u;
+const LATIN = /\p{Script=Latin}/u;
+
+/**
+ * A person's initials, exactly as the web's `initialsOf` picks them: up to two, from the first
+ * letters of the first and last words ("Ada Lovelace" → "AL"). Spectrum shows initials only for
+ * names in Latin script, accented letters included: a word whose first letter is from another script
+ * (Chinese, Greek, Cyrillic…), or that has no letters (emoji), is skipped. Null when no word is
+ * left, and the avatar shows a generic person instead.
+ */
+export function personInitials(name: string): string | null {
+  const letters = name
+    .normalize('NFC')
+    .split(/\s+/)
+    .map((word) => FIRST_LETTER.exec(word)?.[0])
+    .filter((letter): letter is string => letter !== undefined && LATIN.test(letter));
+  const first = letters[0];
+  if (first === undefined) return null;
+  const last = letters.length > 1 ? letters[letters.length - 1] : '';
+  return (first + last).toUpperCase();
+}
+
+/** The generic person fills about 60% of the avatar, as the web's does. */
+export function avatarGlyphSize(size: number): number {
+  return Math.round(size * 0.6);
+}
+
 /**
  * The colours of a person's avatar: their Spectrum hue, picked from their account ID exactly as the
  * web's `Initials` does, so they look the same everywhere (initials at step 1100 on step 300, at
- * least 4.5:1 in both themes; tested in @beacon/tokens). Grey without an ID.
+ * least 4.5:1 in both themes; tested in @beacon/tokens). Grey without an ID, and for the generic
+ * person (pass no ID).
  */
 export function avatarColors(colors: ColorPalette, colorScheme: ColorScheme, id: string | undefined): InitialsColor {
   if (id === undefined) return { background: colors.gray[200], content: colors.gray[800] };

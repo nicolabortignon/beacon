@@ -7,6 +7,11 @@ Each release opens with a one-line summary: a sentence under its heading, before
 
 ## [Unreleased]
 
+People whose names aren't in Latin script get a generic avatar instead of a letter, as Spectrum 2 asks.
+
+### Changed
+- Avatars without a photo show initials only for names in Latin script, accented letters included ("Élodie Durand" is "ÉD"). A name with no Latin letters, such as one in Chinese, Greek or Cyrillic, or only emoji, gets a generic person on a grey circle instead of its first character, on the web and in the mobile app. In a name that mixes them, words that start with another script or with an emoji are skipped. Group tiles in the mobile app are unchanged.
+
 ## [0.0.28] - 2027-01-01
 
 Save posts to come back to, follow the ones you care about, and mute the ones that won't stop.

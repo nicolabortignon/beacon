@@ -1,8 +1,48 @@
 import { colors, initialsColors, initialsHueFor } from '@beacon/tokens';
 import { describe, expect, it } from 'vitest';
-import { avatarColors, avatarFontSize, combinedLabel, initials, statusColors } from './componentModel';
+import { avatarColors, avatarFontSize, avatarGlyphSize, combinedLabel, initials, personInitials, statusColors } from './componentModel';
 
-describe('initials', () => {
+describe('personInitials', () => {
+  it('takes the first letters of the first and last words', () => {
+    expect(personInitials('Ada Lovelace')).toBe('AL');
+    expect(personInitials('  ada   byron lovelace ')).toBe('AL');
+    expect(personInitials('Ana María de la Cruz')).toBe('AC');
+    expect(personInitials('Ada')).toBe('A');
+  });
+
+  it('counts accented and other Latin-script letters as Latin', () => {
+    expect(personInitials('élodie durand')).toBe('ÉD');
+    expect(personInitials('e\u0301lodie')).toBe('É');
+    expect(personInitials('Łukasz Żuk')).toBe('ŁŻ');
+    expect(personInitials('Nguyễn Văn An')).toBe('NA');
+  });
+
+  it('gives no initials for a name without Latin letters, so the avatar shows a generic person', () => {
+    expect(personInitials('李小龍')).toBeNull();
+    expect(personInitials('Ἀλέξανδρος')).toBeNull();
+    expect(personInitials('Александр Пушкин')).toBeNull();
+    expect(personInitials('محمد علي')).toBeNull();
+    expect(personInitials('🦊')).toBeNull();
+    expect(personInitials('🦊 🐻')).toBeNull();
+    expect(personInitials('   ')).toBeNull();
+  });
+
+  it('skips words that start with another script, or have no letters', () => {
+    expect(personInitials('😀 Smile')).toBe('S');
+    expect(personInitials('Maya 李')).toBe('M');
+    expect(personInitials('(Maya) Lindqvist')).toBe('ML');
+  });
+});
+
+describe('avatarGlyphSize', () => {
+  it('fills about 60% of the circle, like the web', () => {
+    expect(avatarGlyphSize(32)).toBe(19);
+    expect(avatarGlyphSize(44)).toBe(26);
+    expect(avatarGlyphSize(88)).toBe(53);
+  });
+});
+
+describe('initials (group tiles)', () => {
   it('takes the first letters of the first and last words', () => {
     expect(initials('Ada Lovelace')).toBe('AL');
     expect(initials('  ada   byron lovelace ')).toBe('AL');
