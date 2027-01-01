@@ -1,20 +1,16 @@
 // The reaction picker: a tray (the mobile shell's stand-in for popovers) with Beacon's seven
 // reactions. Each is a button named by its label; the person's current reaction is marked selected.
 // Opening it with a long press gives a haptic tap, and so does choosing. Screen reader users open it
-// from the reaction button's actions.
+// from the reaction button's actions. The choice is passed on once the tray has gone, so an alert
+// about it isn't lost on iOS, which drops alerts shown while a modal is being dismissed.
 
 import { REACTION_EMOJI, REACTION_TYPES, type ReactionType } from '@beacon/core';
 import { Button, Text, Tray, useTheme } from '@beacon/ui-native';
-import * as Haptics from 'expo-haptics';
+import { useRef } from 'react';
 import { Pressable, Text as NativeText, View } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { REACTION_LABELS } from '@/lib/engagement/reactions';
-
-/** A light tap, where the device can give one; haptics never get in the way. */
-export function hapticTap(kind: 'open' | 'choose'): void {
-  const feedback = kind === 'open' ? Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Medium) : Haptics.selectionAsync();
-  feedback.catch(() => undefined);
-}
+import { hapticTap } from '@/lib/feedback';
 
 export interface ReactionPickerProps {
   visible: boolean;
@@ -31,13 +27,27 @@ export function ReactionPicker({ visible, current, onChoose, onClose, subject }:
   const theme = useTheme();
   const { colors, spacing, cornerRadius } = theme;
   const insets = useSafeAreaInsets();
+  // The reaction chosen, waiting for the tray to go; only the first choice counts.
+  const chosen = useRef<{ readonly reaction: ReactionType | null } | null>(null);
   const choose = (reaction: ReactionType | null) => {
+    if (chosen.current !== null) return;
+    chosen.current = { reaction };
     hapticTap('choose');
     onClose();
-    onChoose(reaction);
+  };
+  const dismissed = () => {
+    const choice = chosen.current;
+    chosen.current = null;
+    if (choice !== null) onChoose(choice.reaction);
   };
   return (
-    <Tray visible={visible} onClose={onClose} bottomInset={insets.bottom} accessibilityLabel={`Reactions for the ${subject.toLocaleLowerCase('en-GB')}`}>
+    <Tray
+      visible={visible}
+      onClose={onClose}
+      onDismiss={dismissed}
+      bottomInset={insets.bottom}
+      accessibilityLabel={`Reactions for the ${subject.toLocaleLowerCase('en-GB')}`}
+    >
       <View style={{ paddingHorizontal: spacing[400], paddingVertical: spacing[200], gap: spacing[75] }}>
         <Text variant="titleSm" accessibilityRole="header">
           Choose a reaction

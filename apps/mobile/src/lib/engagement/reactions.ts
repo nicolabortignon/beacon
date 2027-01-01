@@ -5,6 +5,7 @@
 // unit-tested in Node.
 
 import { REACTION_EMOJI, REACTION_TYPES, type ReactionSummary, type ReactionType } from '@beacon/core';
+import { API_TIMEOUT_MS } from '../api';
 
 /** Each reaction's label: its accessible name, and the text beside its emoji. */
 export const REACTION_LABELS: Readonly<Record<ReactionType, string>> = {
@@ -120,6 +121,21 @@ export function reactionSyncReducer(state: ReactionSyncState, action: ReactionSy
       // While a request is out, its answer is the fresher one.
       return state.sending ? state : initialReactionSync(action.summary);
   }
+}
+
+/** The summary the server sent with the person's latest reaction, and when it arrived. */
+export interface ConfirmedReaction {
+  readonly summary: ReactionSummary;
+  readonly at: number;
+}
+
+/**
+ * Whether a summary from a reload was asked for before the person's last confirmed reaction: it
+ * disagrees with that reaction and arrives within the API's time limit of it, which a request made
+ * earlier can't outlast. Such a summary would undo the reaction, so it's ignored.
+ */
+export function predatesConfirmation(summary: ReactionSummary, confirmed: ConfirmedReaction | undefined, now: number): boolean {
+  return confirmed !== undefined && now - confirmed.at < API_TIMEOUT_MS && summary.viewerReaction !== confirmed.summary.viewerReaction;
 }
 
 /** What to show: the server's summary with the person's latest choice. */

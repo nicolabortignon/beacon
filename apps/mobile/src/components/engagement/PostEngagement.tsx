@@ -8,26 +8,17 @@ import type { Post } from '@beacon/core';
 import { Text, useTheme } from '@beacon/ui-native';
 import { useRouter } from 'expo-router';
 import { useEffect, useRef, useState } from 'react';
-import { AccessibilityInfo, Alert, Pressable, StyleSheet, Text as NativeText, View } from 'react-native';
+import { Pressable, StyleSheet, Text as NativeText, View } from 'react-native';
 import { EngagementIcon } from '@/components/engagement/EngagementIcon';
 import { usePostScreen } from '@/components/engagement/PostScreenContext';
-import { ReactionPicker, hapticTap } from '@/components/engagement/ReactionPicker';
+import { ReactionPicker } from '@/components/engagement/ReactionPicker';
 import { ReactionSummaryButton } from '@/components/engagement/ReactionSummaryButton';
-import type { ApiError } from '@/lib/api';
 import { postFooter } from '@/lib/engagement/footer';
 import { REACTION_LABELS, reactionButton, reactionCountsParam } from '@/lib/engagement/reactions';
 import { useReaction } from '@/lib/engagement/useReaction';
 import { appEvents } from '@/lib/events';
-import { failureDialog } from '@/lib/messages';
+import { announce, hapticTap, showFailure } from '@/lib/feedback';
 import { useApi } from '@/lib/session';
-
-const announce = (message: string) => AccessibilityInfo.announceForAccessibilityWithOptions(message, { queue: true });
-
-/** Nothing opens when the session ended: sign-in is already showing. */
-export function showFailure(title: string, error: ApiError): void {
-  const dialog = failureDialog(title, error);
-  if (dialog !== null) Alert.alert(dialog.title, dialog.message, undefined, { cancelable: true });
-}
 
 const count = (value: number, one: string, many: string) => (value === 1 ? `1 ${one}` : `${value.toLocaleString('en-GB')} ${many}`);
 

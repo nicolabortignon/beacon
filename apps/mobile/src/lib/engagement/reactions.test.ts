@@ -1,9 +1,11 @@
 import type { ReactionSummary, ReactionType } from '@beacon/core';
 import { describe, expect, it } from 'vitest';
 import { noReactionsFixture } from '../../test/fixtures';
+import { API_TIMEOUT_MS } from '../api';
 import {
   initialReactionSync,
   parseReactionCountsParam,
+  predatesConfirmation,
   reactionButton,
   reactionCountsParam,
   reactionCountLabel,
@@ -165,5 +167,27 @@ describe('counts for the "Who reacted" screen', () => {
     ]);
     expect(parseReactionCountsParam(undefined)).toEqual([]);
     expect(parseReactionCountsParam(['like:1'])).toEqual([]);
+  });
+});
+
+describe('predatesConfirmation', () => {
+  const NOW = Date.parse('2027-01-01T12:00:00Z');
+  const confirmed = { summary: summary({ love: 1 }, 'love'), at: NOW };
+
+  it('spots a reload that disagrees with the person’s confirmed reaction within the API’s time limit of it: it was asked for before', () => {
+    expect(predatesConfirmation(summary({ like: 1 }, 'like'), confirmed, NOW + 1_000)).toBe(true);
+    expect(predatesConfirmation(summary(), confirmed, NOW + API_TIMEOUT_MS - 1)).toBe(true);
+  });
+
+  it('trusts reloads once any request made before the reaction would have timed out', () => {
+    expect(predatesConfirmation(summary({ like: 1 }, 'like'), confirmed, NOW + API_TIMEOUT_MS)).toBe(false);
+  });
+
+  it('trusts a reload that agrees with the person’s reaction, whatever others did', () => {
+    expect(predatesConfirmation(summary({ love: 5, sad: 2 }, 'love'), confirmed, NOW + 1_000)).toBe(false);
+  });
+
+  it('trusts everything when nothing has been confirmed', () => {
+    expect(predatesConfirmation(summary({ like: 1 }, 'like'), undefined, NOW)).toBe(false);
   });
 });

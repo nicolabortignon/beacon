@@ -8,7 +8,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 import { noReactionsFixture } from '../../test/fixtures';
 import type { ApiClient, ApiResult } from '../api';
 import { removeReaction, setReaction } from '../engagementApi';
-import { useReaction } from './useReaction';
+import { forgetConfirmedReactions, useReaction } from './useReaction';
 
 vi.mock('../engagementApi', () => ({ setReaction: vi.fn(), removeReaction: vi.fn() }));
 
@@ -45,6 +45,7 @@ function renderReaction(initial: ReactionSummary) {
 afterEach(() => {
   cleanup();
   vi.clearAllMocks();
+  forgetConfirmedReactions();
 });
 
 describe('useReaction', () => {
@@ -100,5 +101,42 @@ describe('useReaction', () => {
     const { hook, shown } = renderReaction(summary());
     hook.rerender({ summary: summary({ sad: 2 }, 'sad') });
     expect(shown()).toEqual(summary({ sad: 2 }, 'sad'));
+  });
+
+  describe('a reload asked for before the person’s reaction was confirmed', () => {
+    it('doesn’t undo it, and puts the confirmed summary back where the reload went', async () => {
+      const calls = server();
+      const { hook, shown, onConfirmed } = renderReaction(summary({ like: 2 }));
+      act(() => hook.result.current.choose('love'));
+      await calls[0]!.answer({ ok: true, data: summary({ like: 2, love: 1 }, 'love') });
+      onConfirmed.mockClear();
+      hook.rerender({ summary: summary({ like: 2 }) });
+      expect(shown()).toEqual(summary({ like: 2, love: 1 }, 'love'));
+      expect(onConfirmed).toHaveBeenCalledWith(summary({ like: 2, love: 1 }, 'love'));
+    });
+
+    it('doesn’t come back when the post is shown again, such as a card scrolled back into view', async () => {
+      const calls = server();
+      const first = renderReaction(summary());
+      act(() => first.hook.result.current.choose('thanks'));
+      await calls[0]!.answer({ ok: true, data: summary({ thanks: 1 }, 'thanks') });
+      first.hook.unmount();
+      const again = renderReaction(summary());
+      expect(again.shown()).toEqual(summary({ thanks: 1 }, 'thanks'));
+      expect(again.onConfirmed).toHaveBeenCalledWith(summary({ thanks: 1 }, 'thanks'));
+    });
+  });
+
+  it('follows a reaction confirmed on another screen showing the same post', async () => {
+    const calls = server();
+    const card = renderReaction(summary());
+    const screen = renderReaction(summary());
+    act(() => card.hook.result.current.choose('like'));
+    await calls[0]!.answer({ ok: true, data: summary({ like: 1 }, 'like') });
+    act(() => screen.hook.result.current.choose('love'));
+    await calls[1]!.answer({ ok: true, data: summary({ love: 1 }, 'love') });
+    // The post screen's answer reaches the card through the app's event bus.
+    card.hook.rerender({ summary: summary({ love: 1 }, 'love') });
+    expect(card.shown()).toEqual(summary({ love: 1 }, 'love'));
   });
 });
