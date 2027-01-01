@@ -5,7 +5,7 @@ exclude = ["vendor/image-webp"]
 resolver = "3"
 
 [workspace.package]
-version = "0.0.18"
+version = "0.0.19"
 edition = "2024"
 rust-version = "1.101"
 publish = false
@@ -14,7 +14,8 @@ publish = false
 anyhow = "1.0.105"
 # Password hashing: argon2id (RustCrypto, pure Rust).
 argon2 = "0.6.0"
-axum = "0.8.9"
+# With WebSockets, for the realtime stream (tokio-tungstenite, without any TLS of its own).
+axum = { version = "0.8.9", features = ["ws"] }
 base64 = "0.22.1"
 # Uploads: the pieces of a request body, and a buffer for the multipart reader.
 bytes = "1.12.2"
@@ -32,6 +33,8 @@ fast_image_resize = "6.2.0"
 form_urlencoded = "1.2.3"
 # Uploads: reads a request body's pieces (the Stream trait, already used by axum and tokio-util).
 futures-core = "0.3.34"
+# Tests only: the stream and sink traits of the realtime tests' WebSocket client.
+futures-util = { version = "0.3.34", default-features = false, features = ["sink", "std"] }
 # Random bytes for session, invite and setup tokens, straight from the operating system.
 getrandom = "0.4.4"
 # GIF decoding and encoding, frame by frame (pure Rust; LZW through weezl). Without colour
@@ -67,6 +70,8 @@ pulldown-cmark = { version = "0.13.6", default-features = false }
 regex = "1.13.2"
 # Sample data: a seeded, pure-Rust generator (xoshiro256++), so runs are reproducible.
 rand = { version = "0.10.5", default-features = false, features = ["alloc"] }
+# Sealing realtime cursors (ChaCha20-Poly1305): the ring that rustls and sqlx already build.
+ring = { version = "0.17.14", default-features = false }
 # Free space on the media volume (statvfs), without C code.
 rustix = { version = "1.1.7", features = ["fs"] }
 # Link previews' TLS config: ring as the provider, as sqlx uses, so aws-lc-sys never builds.
@@ -87,6 +92,8 @@ time = { version = "0.3.55", features = ["formatting", "parsing", "serde"] }
 tokio = { version = "1.55.1", features = ["full"] }
 # Link previews: TLS over the metered TCP stream. No default features, which would build aws-lc.
 tokio-rustls = { version = "0.26.6", default-features = false, features = ["tls12"] }
+# Tests only: a WebSocket client for the realtime stream, the tungstenite axum uses.
+tokio-tungstenite = { version = "0.29.0", default-features = false, features = ["handshake"] }
 # Streams stored media files as response bodies.
 tokio-util = { version = "0.7.20", features = ["io"] }
 tower = { version = "0.5.3", features = ["util"] }
@@ -94,6 +101,9 @@ tower = { version = "0.5.3", features = ["util"] }
 tower-http = { version = "0.7.1", features = ["catch-panic", "compression-br", "compression-gzip", "fs", "request-id", "set-header", "trace"] }
 tracing = "0.1.45"
 tracing-subscriber = { version = "0.3.24", features = ["env-filter", "json"] }
+# The WebSocket errors axum's sockets report (the tungstenite axum uses), to tell an oversized
+# client message from a dropped connection.
+tungstenite = { version = "0.29.0", default-features = false }
 unicode-normalization = "0.1.26"
 # WHATWG URL parsing: link previews canonicalise and check URLs with it, and the content tests compare links with it.
 url = "2.5.9"

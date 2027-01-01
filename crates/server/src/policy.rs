@@ -177,6 +177,13 @@ pub fn read_posts(group: &GroupFacts, actor: &Actor) -> Decision {
     )
 }
 
+/// Receiving a group's realtime events (about its posts, comments, reactions, polls and views):
+/// whoever may read its posts, decided again for each event when it's delivered or replayed, so
+/// nobody who can't read a group learns anything from its events.
+pub fn receive_group_events(group: &GroupFacts, actor: &Actor) -> bool {
+    read_posts(group, actor).is_ok()
+}
+
 /// Changing a group's name, description, privacy or posting: its admins. (Privacy has more
 /// rules: [`change_privacy`].)
 pub fn edit_group(group: &GroupFacts, actor: &Actor) -> Decision {
@@ -909,6 +916,52 @@ mod group_tests {
                 ("company archived", "Y Y Y Y"),
             ],
         );
+    }
+
+    #[test]
+    fn realtime_events_reach_exactly_those_who_read_the_posts() {
+        // `N` here is "receives nothing", whatever REST would answer.
+        check(
+            |group, actor| {
+                if receive_group_events(group, actor) {
+                    Ok(())
+                } else {
+                    Err(Denied::NotFound)
+                }
+            },
+            &ANY_POSTING,
+            &EVERYONE,
+            [
+                ("open", "Y Y Y Y"),
+                ("open archived", "Y Y Y Y"),
+                ("closed", "Y Y Y N"),
+                ("closed archived", "Y Y Y N"),
+                ("secret", "Y Y Y N"),
+                ("secret archived", "Y Y Y N"),
+                ("company", "Y Y Y Y"),
+                ("company archived", "Y Y Y Y"),
+            ],
+        );
+        for kind in KINDS {
+            for posting in ANY_POSTING {
+                for org_role in EVERYONE {
+                    for group_role in GROUP_ROLES {
+                        let (group, actor) = (
+                            group(kind, posting),
+                            Actor {
+                                org_role,
+                                group_role,
+                            },
+                        );
+                        assert_eq!(
+                            receive_group_events(&group, &actor),
+                            read_posts(&group, &actor).is_ok(),
+                            "{kind}, {posting:?}, {org_role:?}, {group_role:?}"
+                        );
+                    }
+                }
+            }
+        }
     }
 
     #[test]

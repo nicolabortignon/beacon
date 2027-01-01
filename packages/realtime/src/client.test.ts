@@ -1,0 +1,337 @@
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { backoffDelay } from './backoff';
+import { createRealtimeClient, type RealtimeClientOptions, type RealtimeStatus, type WebSocketLike } from './client';
+
+/** A socket the tests drive by hand. */
+class FakeSocket implements WebSocketLike {
+  readyState = 0;
+  onopen: ((event: unknown) => void) | null = null;
+  onmessage: ((event: { data: unknown }) => void) | null = null;
+  onclose: ((event: { code: number; reason?: string }) => void) | null = null;
+  onerror: ((event: unknown) => void) | null = null;
+  closedWith: number | undefined;
+
+  constructor(
+    readonly url: string,
+    readonly headers: Record<string, string> | undefined,
+  ) {}
+
+  close(code?: number): void {
+    this.closedWith = code;
+    this.readyState = 3;
+  }
+
+  open(): void {
+    this.readyState = 1;
+    this.onopen?.({});
+  }
+
+  send(type: string, data: unknown = {}, id = `cursor-${type}`): void {
+    this.onmessage?.({ data: JSON.stringify({ id, type, data, at: '2027-01-01T00:00:00Z' }) });
+  }
+
+  raw(data: unknown): void {
+    this.onmessage?.({ data });
+  }
+
+  serverCloses(code: number): void {
+    this.readyState = 3;
+    this.onclose?.({ code });
+  }
+}
+
+let sockets: FakeSocket[];
+
+function client(options: Partial<RealtimeClientOptions> = {}) {
+  return createRealtimeClient({
+    baseUrl: 'https://beacon.example.com',
+    auth: { kind: 'cookie' },
+    createSocket: (url, headers) => {
+      const socket = new FakeSocket(url, headers);
+      sockets.push(socket);
+      return socket;
+    },
+    random: () => 0.5,
+    ...options,
+  });
+}
+
+/** The newest socket, once the client has made it (bearer tokens are awaited first). */
+async function latest(): Promise<FakeSocket> {
+  await vi.advanceTimersByTimeAsync(0);
+  const socket = sockets.at(-1);
+  if (!socket) throw new Error('no socket yet');
+  return socket;
+}
+
+/** Opens the newest socket and says `ready`. */
+async function ready(heartbeatSeconds = 25, id = 'cursor-ready'): Promise<FakeSocket> {
+  const socket = await latest();
+  socket.open();
+  socket.send('ready', { heartbeatSeconds }, id);
+  return socket;
+}
+
+beforeEach(() => {
+  sockets = [];
+  vi.useFakeTimers();
+});
+
+afterEach(() => {
+  vi.useRealTimers();
+});
+
+describe('connecting', () => {
+  it('opens the stream over wss for an https server, with the cookie doing the auth', async () => {
+    const realtime = client();
+    const statuses: RealtimeStatus[] = [];
+    realtime.onStatus(status => statuses.push(status));
+
+    realtime.start();
+    await ready();
+
+    expect(sockets).toHaveLength(1);
+    expect(sockets[0]?.url).toBe('wss://beacon.example.com/api/v1/realtime');
+    expect(sockets[0]?.headers).toBeUndefined();
+    expect(statuses).toEqual(['connecting', 'open']);
+    expect(realtime.status).toBe('open');
+  });
+
+  it('uses ws for plain http servers and keeps a path prefix', async () => {
+    const realtime = client({ baseUrl: 'http://nas.local:8091/' });
+
+    realtime.start();
+
+    expect((await latest()).url).toBe('ws://nas.local:8091/api/v1/realtime');
+  });
+
+  it('sends a fresh bearer token in a header on every connection, never in the URL', async () => {
+    const tokens = ['first', 'second'];
+    const realtime = client({ auth: { kind: 'bearer', token: async () => tokens.shift() ?? null } });
+
+    realtime.start();
+    (await ready()).serverCloses(1001);
+    await vi.advanceTimersByTimeAsync(backoffDelay(0, {}, () => 0.5));
+    const second = await latest();
+
+    expect(sockets[0]?.headers).toEqual({ Authorization: 'Bearer first' });
+    expect(second.headers).toEqual({ Authorization: 'Bearer second' });
+    expect(second.url).not.toContain('second');
+  });
+
+  it('is signed out when there is no token to send', async () => {
+    const realtime = client({ auth: { kind: 'bearer', token: () => null } });
+
+    realtime.start();
+    await vi.advanceTimersByTimeAsync(0);
+
+    expect(sockets).toHaveLength(0);
+    expect(realtime.status).toBe('signed-out');
+  });
+
+  it('starts once, however often start is called', async () => {
+    const realtime = client();
+
+    realtime.start();
+    realtime.start();
+    await latest();
+
+    expect(sockets).toHaveLength(1);
+  });
+});
+
+describe('events', () => {
+  it('delivers typed events to their subscribers until they unsubscribe', async () => {
+    const realtime = client();
+    const created = vi.fn();
+    const deleted = vi.fn();
+    const unsubscribe = realtime.on('post.created', created);
+    realtime.on('post.deleted', deleted);
+    realtime.start();
+    const socket = await ready();
+
+    socket.send('post.created', { postId: 'p1', groupId: 'g1', authorId: 'u1' }, 'c1');
+    unsubscribe();
+    socket.send('post.created', { postId: 'p2', groupId: 'g1', authorId: 'u1' }, 'c2');
+
+    expect(created).toHaveBeenCalledTimes(1);
+    expect(created.mock.calls[0]?.[0]).toEqual({ postId: 'p1', groupId: 'g1', authorId: 'u1' });
+    expect(created.mock.calls[0]?.[1]).toMatchObject({ id: 'c1', type: 'post.created' });
+    expect(deleted).not.toHaveBeenCalled();
+  });
+
+  it('tells subscribers to refetch on resync', async () => {
+    const realtime = client();
+    const resync = vi.fn();
+    realtime.onResync(resync);
+    realtime.start();
+    const socket = await latest();
+    socket.open();
+
+    socket.send('resync');
+    socket.send('ready', { heartbeatSeconds: 25 });
+
+    expect(resync).toHaveBeenCalledTimes(1);
+  });
+
+  it('ignores malformed frames and unknown types, but unknown types still move the cursor', async () => {
+    const realtime = client();
+    const seen = vi.fn();
+    realtime.on('seen.changed', seen);
+    realtime.start();
+    const socket = await ready();
+
+    socket.raw('not json');
+    socket.raw(JSON.stringify({ type: 'seen.changed', data: {} }));
+    socket.raw(new Uint8Array([1, 2]));
+    socket.send('chat.message', { text: 'from a newer server' }, 'c-newer');
+
+    expect(seen).not.toHaveBeenCalled();
+    expect(realtime.cursor).toBe('c-newer');
+  });
+
+  it('keeps delivering when a subscriber throws', async () => {
+    const errors: unknown[] = [];
+    const realtime = client({ onError: error => errors.push(error) });
+    const after = vi.fn();
+    realtime.on('post.updated', () => {
+      throw new Error('boom');
+    });
+    realtime.on('post.updated', after);
+    realtime.start();
+
+    (await ready()).send('post.updated', { postId: 'p', groupId: 'g' });
+
+    expect(after).toHaveBeenCalledTimes(1);
+    expect(errors).toHaveLength(1);
+  });
+});
+
+describe('resuming', () => {
+  it('remembers the id of every message and reconnects after it', async () => {
+    const kept: string[] = [];
+    const realtime = client({ cursor: 'kept from before', onCursor: cursor => kept.push(cursor) });
+    realtime.start();
+    const first = await latest();
+    first.open();
+    first.send('ready', { heartbeatSeconds: 25 }, 'c0');
+    first.send('heartbeat', {}, 'c1');
+    first.send('post.deleted', { postId: 'p', groupId: 'g' }, 'c/2+');
+
+    first.serverCloses(1006);
+    await vi.advanceTimersByTimeAsync(backoffDelay(0, {}, () => 0.5));
+
+    expect(first.url).toBe('wss://beacon.example.com/api/v1/realtime?cursor=kept%20from%20before');
+    expect(kept).toEqual(['c0', 'c1', 'c/2+']);
+    expect(realtime.cursor).toBe('c/2+');
+    expect((await latest()).url).toBe('wss://beacon.example.com/api/v1/realtime?cursor=c%2F2%2B');
+  });
+});
+
+describe('reconnecting', () => {
+  it('backs off with jitter, doubling up to the cap, and starts over after ready', async () => {
+    const realtime = client({ backoff: { initialMs: 1_000, maxMs: 4_000 } });
+    const statuses: RealtimeStatus[] = [];
+    realtime.onStatus(status => statuses.push(status));
+    realtime.start();
+
+    const waits: number[] = [];
+    for (let attempt = 0; attempt < 4; attempt += 1) {
+      const count = sockets.length;
+      (await latest()).serverCloses(1006);
+      let waited = 0;
+      while (sockets.length === count) {
+        await vi.advanceTimersByTimeAsync(100);
+        waited += 100;
+      }
+      waits.push(waited);
+    }
+    await ready();
+    const count = sockets.length;
+    (await latest()).serverCloses(1001);
+    await vi.advanceTimersByTimeAsync(500);
+
+    // Half (random 0.5) of 1, 2, 4 and then 4 seconds (the cap), rounded up to the 100 ms steps.
+    expect(waits).toEqual([500, 1_000, 2_000, 2_000]);
+    expect(sockets.length).toBe(count + 1);
+    expect(statuses).toEqual(['connecting', 'reconnecting', 'open', 'reconnecting']);
+  });
+
+  it('stops for good when the session has ended', async () => {
+    const realtime = client();
+    realtime.start();
+
+    (await ready()).serverCloses(4001);
+    await vi.advanceTimersByTimeAsync(60_000);
+
+    expect(realtime.status).toBe('signed-out');
+    expect(sockets).toHaveLength(1);
+  });
+
+  it('reconnects when the server goes quiet for two heartbeats and some', async () => {
+    const realtime = client();
+    realtime.start();
+    const socket = await ready(25);
+
+    await vi.advanceTimersByTimeAsync(50_000);
+    socket.send('heartbeat');
+    await vi.advanceTimersByTimeAsync(59_000);
+    expect(sockets).toHaveLength(1);
+    await vi.advanceTimersByTimeAsync(1_000 + backoffDelay(0, {}, () => 0.5));
+
+    expect(socket.closedWith).toBe(4000);
+    expect(sockets).toHaveLength(2);
+    expect(realtime.status).toBe('reconnecting');
+  });
+
+  it('gives up on a handshake that never says ready', async () => {
+    const realtime = client();
+    realtime.start();
+    (await latest()).open();
+
+    await vi.advanceTimersByTimeAsync(60_000 + backoffDelay(0, {}, () => 0.5));
+
+    expect(sockets).toHaveLength(2);
+  });
+
+  it('reconnects at once when asked, without waiting out the backoff', async () => {
+    const realtime = client({ backoff: { initialMs: 20_000, maxMs: 30_000 } });
+    realtime.start();
+    (await ready()).serverCloses(1006);
+
+    realtime.reconnectNow();
+    await latest();
+
+    expect(sockets).toHaveLength(2);
+  });
+
+  it('stays stopped once stopped, closing the socket and any pending reconnect', async () => {
+    const realtime = client();
+    realtime.start();
+    const socket = await ready();
+
+    realtime.stop();
+    socket.serverCloses(1000);
+    await vi.advanceTimersByTimeAsync(60_000);
+
+    expect(socket.closedWith).toBe(1000);
+    expect(sockets).toHaveLength(1);
+    expect(realtime.status).toBe('stopped');
+  });
+
+  it('ignores what an old socket says after a new one has taken over', async () => {
+    const realtime = client();
+    const created = vi.fn();
+    realtime.on('post.created', created);
+    realtime.start();
+    const old = await ready(25);
+    await vi.advanceTimersByTimeAsync(60_000 + backoffDelay(0, {}, () => 0.5));
+    await ready(25);
+
+    old.send('post.created', { postId: 'p', groupId: 'g', authorId: 'u' });
+    old.serverCloses(1006);
+
+    expect(created).not.toHaveBeenCalled();
+    expect(realtime.status).toBe('open');
+  });
+});

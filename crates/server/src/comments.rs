@@ -33,6 +33,7 @@ use crate::page::{self, Cursor};
 use crate::policy;
 use crate::posts;
 use crate::reactions;
+use crate::realtime::{self, Change, Scope};
 use crate::search;
 use crate::users::{User, UserSummary};
 
@@ -584,8 +585,16 @@ pub(crate) async fn create(
         },
     )
     .await?;
+    let created = Change::CommentCreated {
+        comment_id,
+        post_id: post.id,
+        parent_id: thread,
+        author_id: auth.user.id,
+    };
+    realtime::emit(&mut tx, [(Scope::Group(post.group_id), created)]).await?;
     let comment = load(&mut tx, comment_id, &post, &auth.user).await?;
     tx.commit().await?;
+    state.realtime().wake();
     Ok((StatusCode::CREATED, Json(comment)).into_response())
 }
 
@@ -657,6 +666,7 @@ pub(crate) async fn replies(
     ),
 )]
 pub(crate) async fn update(
+    State(state): State<AppState>,
     auth: AuthSession,
     Path(id): Path<String>,
     ApiJson(request): ApiJson<UpdateCommentRequest>,
@@ -702,9 +712,15 @@ pub(crate) async fn update(
             &mentioned,
         )
         .await?;
+        let updated = Change::CommentUpdated {
+            comment_id: current.id,
+            post_id: current.post.id,
+        };
+        realtime::emit(&mut tx, [(Scope::Group(current.post.group_id), updated)]).await?;
     }
     let comment = load(&mut tx, current.id, &current.post, &auth.user).await?;
     tx.commit().await?;
+    state.realtime().wake();
     Ok(Json(comment))
 }
 
@@ -728,6 +744,7 @@ pub(crate) async fn update(
     ),
 )]
 pub(crate) async fn delete(
+    State(state): State<AppState>,
     auth: AuthSession,
     Path(id): Path<String>,
 ) -> Result<StatusCode, ApiError> {
@@ -765,6 +782,12 @@ pub(crate) async fn delete(
         )
         .await?;
     }
+    let deleted = Change::CommentDeleted {
+        comment_id: comment.id,
+        post_id: comment.post.id,
+    };
+    realtime::emit(&mut tx, [(Scope::Group(comment.post.group_id), deleted)]).await?;
     tx.commit().await?;
+    state.realtime().wake();
     Ok(StatusCode::NO_CONTENT)
 }

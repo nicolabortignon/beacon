@@ -1,0 +1,783 @@
+//! The dispatcher: numbers what writers put in the outbox, and delivers it.
+//!
+//! One task per server ([`run`]), woken by writers after they commit and every second:
+//! 1. **Sequence.** Move committed outbox rows into `realtime_events`, numbered from
+//!    `realtime_state.last_id`, which stays locked until the move commits. Numbers therefore
+//!    become visible strictly in order, however the writers' commits interleaved.
+//! 2. **Deliver.** Read the events after the last one delivered and [`prepare`] them: merge
+//!    count changes, read the counts as they are now, drop events about what has since been
+//!    deleted, and work out who may receive each one with the policy REST uses. Then route them
+//!    into the queues of the connected sockets.
+//!
+//! Every few seconds it also checks the sessions of the connected sockets, and every minute it
+//! deletes events older than [`RETENTION`].
+
+use std::collections::{HashMap, HashSet};
+use std::time::Duration;
+
+use axum::extract::ws::Utf8Bytes;
+use sqlx::{PgConnection, PgPool};
+use time::OffsetDateTime;
+use uuid::Uuid;
+
+use super::cursor::{CursorKey, Position};
+use super::events::{
+    AnnouncementAcknowledgedData, AnnouncementEndedData, AnnouncementPublishedData, Change,
+    CommentChangedData, CommentCreatedData, CommentDeletedData, MembershipChangedData,
+    NotificationCreatedData, PollChangedData, PollOptionCount, PostChangedData, PostCreatedData,
+    ReactionsChangedData, RealtimeEvent, RealtimeMessage, Scope, SeenChangedData, merge,
+};
+use super::hub::{Audience, Outgoing, Prepared, Realtime};
+use crate::groups::{GroupPosting, GroupPrivacy, GroupRole};
+use crate::policy::{self, Actor, GroupFacts};
+use crate::users::OrgRole;
+use crate::{AppState, comments, notifications, polls, reactions, views};
+
+/// How often the dispatcher looks for events when nothing wakes it.
+pub const POLL_INTERVAL: Duration = Duration::from_secs(1);
+/// Events sequenced, read or replayed at a time.
+pub(crate) const BATCH: i64 = 500;
+const BATCH_SIZE: usize = BATCH as usize;
+/// How long events are kept for replay.
+pub const RETENTION: Duration = Duration::from_secs(15 * 60);
+/// How often old events are deleted.
+const PRUNE_EVERY: Duration = Duration::from_secs(60);
+/// Longest wait between attempts while the database fails.
+const MAX_RETRY_DELAY: Duration = Duration::from_secs(30);
+
+/// Adds `changes` to the outbox, in the caller's transaction, in order. Call
+/// [`Realtime::wake`] once it has committed.
+pub(crate) async fn emit(
+    conn: &mut PgConnection,
+    changes: impl IntoIterator<Item = (Scope, Change)>,
+) -> Result<(), sqlx::Error> {
+    let (mut groups, mut users, mut kinds, mut data) = (vec![], vec![], vec![], vec![]);
+    for (scope, change) in changes {
+        let (group, user) = match scope {
+            Scope::Group(group) => (Some(group), None),
+            Scope::Person(user) => (None, Some(user)),
+        };
+        let (kind, payload) = change.into_columns();
+        groups.push(group);
+        users.push(user);
+        kinds.push(kind);
+        data.push(payload);
+    }
+    if kinds.is_empty() {
+        return Ok(());
+    }
+    sqlx::query(
+        "insert into realtime_outbox (group_id, user_id, kind, data) \
+         select group_id, user_id, kind, data \
+         from unnest($1::uuid[], $2::uuid[], $3::text[], $4::jsonb[]) \
+             with ordinality as change (group_id, user_id, kind, data, n) \
+         order by n",
+    )
+    .bind(groups)
+    .bind(users)
+    .bind(kinds)
+    .bind(data)
+    .execute(conn)
+    .await
+    .map(drop)
+}
+
+/// An event as the stream keeps it.
+#[derive(Debug, Clone)]
+pub(crate) struct StoredEvent {
+    pub id: i64,
+    pub scope: Scope,
+    pub change: Change,
+    /// When the change was made.
+    pub occurred_at: OffsetDateTime,
+    /// When it was numbered.
+    pub created_at: OffsetDateTime,
+}
+
+#[derive(sqlx::FromRow)]
+struct EventRow {
+    id: i64,
+    group_id: Option<Uuid>,
+    user_id: Option<Uuid>,
+    kind: String,
+    data: serde_json::Value,
+    occurred_at: OffsetDateTime,
+    created_at: OffsetDateTime,
+}
+
+impl EventRow {
+    fn into_event(self) -> Option<StoredEvent> {
+        let scope = match (self.group_id, self.user_id) {
+            (Some(group), None) => Scope::Group(group),
+            (None, Some(user)) => Scope::Person(user),
+            _ => return None,
+        };
+        let Some(change) = Change::from_columns(&self.kind, self.data) else {
+            tracing::warn!(
+                id = self.id,
+                kind = self.kind,
+                "skipping an unknown realtime event"
+            );
+            return None;
+        };
+        Some(StoredEvent {
+            id: self.id,
+            scope,
+            change,
+            occurred_at: self.occurred_at,
+            created_at: self.created_at,
+        })
+    }
+}
+
+#[derive(sqlx::FromRow)]
+struct OutboxRow {
+    group_id: Option<Uuid>,
+    user_id: Option<Uuid>,
+    kind: String,
+    data: serde_json::Value,
+    created_at: OffsetDateTime,
+}
+
+/// Moves up to [`BATCH`] committed outbox rows into the stream, numbered in order. Returns how
+/// many moved.
+pub(crate) async fn sequence(db: &PgPool) -> Result<usize, sqlx::Error> {
+    let mut tx = db.begin().await?;
+    let moved: Vec<OutboxRow> = sqlx::query_as(
+        "with moved as ( \
+             delete from realtime_outbox where id in ( \
+                 select id from realtime_outbox order by id limit $1 for update skip locked) \
+             returning id, group_id, user_id, kind, data, created_at) \
+         select group_id, user_id, kind, data, created_at from moved order by id",
+    )
+    .bind(BATCH)
+    .fetch_all(&mut *tx)
+    .await?;
+    if moved.is_empty() {
+        tx.rollback().await?;
+        return Ok(0);
+    }
+    let moved_len = moved.len();
+    let count = i64::try_from(moved_len).expect("a batch fits");
+    // Held until this commits, so numbers are committed in the order they're given.
+    let last: i64 =
+        sqlx::query_scalar("update realtime_state set last_id = last_id + $1 returning last_id")
+            .bind(count)
+            .fetch_one(&mut *tx)
+            .await?;
+    let ids: Vec<i64> = (last - count + 1..=last).collect();
+    let (mut groups, mut users, mut kinds, mut data, mut occurred) =
+        (vec![], vec![], vec![], vec![], vec![]);
+    for row in moved {
+        groups.push(row.group_id);
+        users.push(row.user_id);
+        kinds.push(row.kind);
+        data.push(row.data);
+        occurred.push(row.created_at);
+    }
+    sqlx::query(
+        "insert into realtime_events (id, group_id, user_id, kind, data, occurred_at) \
+         select * from unnest($1::int8[], $2::uuid[], $3::uuid[], $4::text[], $5::jsonb[], \
+                              $6::timestamptz[])",
+    )
+    .bind(ids)
+    .bind(groups)
+    .bind(users)
+    .bind(kinds)
+    .bind(data)
+    .bind(occurred)
+    .execute(&mut *tx)
+    .await?;
+    tx.commit().await?;
+    Ok(moved_len)
+}
+
+/// Up to [`BATCH`] events after `after` (and up to `upto`, if given), in order. Rows this server
+/// can't read are skipped.
+pub(crate) async fn read(
+    db: &PgPool,
+    after: i64,
+    upto: Option<i64>,
+) -> Result<(Vec<StoredEvent>, Option<i64>), sqlx::Error> {
+    let rows: Vec<EventRow> = sqlx::query_as(
+        "select id, group_id, user_id, kind, data, occurred_at, created_at from realtime_events \
+         where id > $1 and ($2::int8 is null or id <= $2) order by id limit $3",
+    )
+    .bind(after)
+    .bind(upto)
+    .bind(BATCH)
+    .fetch_all(db)
+    .await?;
+    let last = rows.last().map(|row| row.id);
+    Ok((
+        rows.into_iter().filter_map(EventRow::into_event).collect(),
+        last,
+    ))
+}
+
+#[derive(sqlx::FromRow)]
+struct GroupRow {
+    id: Uuid,
+    #[sqlx(try_from = "String")]
+    privacy: GroupPrivacy,
+    #[sqlx(try_from = "String")]
+    posting: GroupPosting,
+    is_company: bool,
+    archived: bool,
+}
+
+/// What delivering a batch needs to know, read in a fixed number of queries.
+#[derive(Default)]
+struct Facts {
+    groups: HashMap<Uuid, GroupFacts>,
+    /// The recipients who are still active, with their organisation role.
+    people: HashMap<Uuid, OrgRole>,
+    roles: HashMap<(Uuid, Uuid), GroupRole>,
+    live_posts: HashSet<Uuid>,
+    live_comments: HashSet<Uuid>,
+    post_reactions: HashMap<Uuid, crate::engagement::ReactionSummary>,
+    comment_reactions: HashMap<Uuid, crate::engagement::ReactionSummary>,
+    comment_counts: HashMap<Uuid, i64>,
+    seen_counts: HashMap<Uuid, i64>,
+    polls: HashMap<Uuid, polls::PollResults>,
+    /// The notifications that still show to their recipients.
+    showing_notifications: HashSet<Uuid>,
+}
+
+impl Facts {
+    async fn read(
+        db: &PgPool,
+        events: &[StoredEvent],
+        recipients: &[Uuid],
+    ) -> anyhow::Result<Self> {
+        let mut groups = HashSet::new();
+        let mut posts = HashSet::new();
+        let mut comments = HashSet::new();
+        let mut reacted_posts = HashSet::new();
+        let mut reacted_comments = HashSet::new();
+        let mut counted_posts = HashSet::new();
+        let mut seen_posts = HashSet::new();
+        let mut poll_posts = HashSet::new();
+        let mut notified = Vec::new();
+        for event in events {
+            if let Scope::Group(group) = event.scope {
+                groups.insert(group);
+            }
+            match event.change {
+                Change::PostCreated { post_id, .. } | Change::PostUpdated { post_id } => {
+                    posts.insert(post_id);
+                }
+                Change::PostDeleted { .. }
+                | Change::MembershipChanged { .. }
+                | Change::AnnouncementPublished { .. }
+                | Change::AnnouncementEnded { .. }
+                | Change::AnnouncementAcknowledged { .. } => {}
+                Change::CommentCreated {
+                    comment_id,
+                    post_id,
+                    ..
+                } => {
+                    posts.insert(post_id);
+                    comments.insert(comment_id);
+                    counted_posts.insert(post_id);
+                }
+                Change::CommentUpdated {
+                    comment_id,
+                    post_id,
+                } => {
+                    posts.insert(post_id);
+                    comments.insert(comment_id);
+                }
+                Change::CommentDeleted { post_id, .. } => {
+                    posts.insert(post_id);
+                    counted_posts.insert(post_id);
+                }
+                Change::ReactionsChanged {
+                    post_id,
+                    comment_id,
+                } => {
+                    posts.insert(post_id);
+                    match comment_id {
+                        Some(comment) => {
+                            comments.insert(comment);
+                            reacted_comments.insert(comment);
+                        }
+                        None => {
+                            reacted_posts.insert(post_id);
+                        }
+                    }
+                }
+                Change::PollChanged { post_id } => {
+                    posts.insert(post_id);
+                    poll_posts.insert(post_id);
+                }
+                Change::SeenChanged { post_id } => {
+                    posts.insert(post_id);
+                    seen_posts.insert(post_id);
+                }
+                Change::NotificationCreated {
+                    notification_id, ..
+                } => notified.push(notification_id),
+            }
+        }
+        let list = |set: HashSet<Uuid>| set.into_iter().collect::<Vec<_>>();
+        let (groups, posts, comments) = (list(groups), list(posts), list(comments));
+
+        let mut facts = Self::default();
+        let people: Vec<(Uuid, String)> = sqlx::query_as(
+            "select id, org_role from users \
+             where id = any($1) and status = 'active' and not is_sample",
+        )
+        .bind(recipients)
+        .fetch_all(db)
+        .await?;
+        for (id, role) in people {
+            facts
+                .people
+                .insert(id, OrgRole::try_from(role).map_err(anyhow::Error::msg)?);
+        }
+        if !groups.is_empty() {
+            let rows: Vec<GroupRow> = sqlx::query_as(
+                "select id, privacy, posting, is_company, archived_at is not null as archived \
+                 from groups where id = any($1)",
+            )
+            .bind(&groups)
+            .fetch_all(db)
+            .await?;
+            for row in rows {
+                facts.groups.insert(
+                    row.id,
+                    GroupFacts {
+                        privacy: row.privacy,
+                        posting: row.posting,
+                        is_company: row.is_company,
+                        archived: row.archived,
+                    },
+                );
+            }
+            let roles: Vec<(Uuid, Uuid, String)> = sqlx::query_as(
+                "select group_id, user_id, role from group_members \
+                 where group_id = any($1) and user_id = any($2)",
+            )
+            .bind(&groups)
+            .bind(recipients)
+            .fetch_all(db)
+            .await?;
+            for (group, user, role) in roles {
+                let role = GroupRole::try_from(role).map_err(anyhow::Error::msg)?;
+                facts.roles.insert((group, user), role);
+            }
+        }
+        if !posts.is_empty() {
+            facts.live_posts = sqlx::query_scalar(
+                "select id from posts where id = any($1) and deleted_at is null",
+            )
+            .bind(&posts)
+            .fetch_all(db)
+            .await?
+            .into_iter()
+            .collect();
+        }
+        if !comments.is_empty() {
+            // A reply is gone once its thread's top-level comment is.
+            facts.live_comments = sqlx::query_scalar(
+                "select c.id from comments c left join comments t on t.id = c.parent_id \
+                 where c.id = any($1) and c.deleted_at is null and t.deleted_at is null",
+            )
+            .bind(&comments)
+            .fetch_all(db)
+            .await?
+            .into_iter()
+            .collect();
+        }
+        // Nobody's own reaction: the nil ID never reacted.
+        facts.post_reactions = reactions::for_posts(db, &list(reacted_posts), Uuid::nil()).await?;
+        facts.comment_reactions =
+            reactions::for_comments(db, &list(reacted_comments), Uuid::nil()).await?;
+        facts.comment_counts = comments::counts(db, &list(counted_posts)).await?;
+        facts.seen_counts = views::counts(db, &list(seen_posts)).await?;
+        facts.polls = polls::results(db, &list(poll_posts)).await?;
+        facts.showing_notifications = notifications::showing(db, &notified).await?;
+        Ok(facts)
+    }
+}
+
+/// Turns stored events into messages for `recipients` (the people who may get them: those
+/// connected, or the one replaying): merges count changes, reads counts as they are now, drops
+/// events about what has since been deleted, and works out who among the recipients may
+/// receive each one now. Events nobody may receive are left out.
+pub(crate) async fn prepare(
+    db: &PgPool,
+    key: &CursorKey,
+    events: Vec<StoredEvent>,
+    recipients: &[Uuid],
+) -> anyhow::Result<Vec<Prepared>> {
+    if events.is_empty() || recipients.is_empty() {
+        return Ok(Vec::new());
+    }
+    let events = merge(events, |event| &event.change);
+    let facts = Facts::read(db, &events, recipients).await?;
+    let now = OffsetDateTime::now_utc().unix_timestamp();
+    let mut prepared = Vec::with_capacity(events.len());
+    for event in events {
+        let Some(audience) = audience(&facts, event.scope) else {
+            continue;
+        };
+        let Some(message) = message(&facts, &event) else {
+            continue;
+        };
+        // The database's clock and this server's may differ: an event is never sealed as
+        // newer than now here, so cursors are judged by one clock, and a fast database clock
+        // can't make them look ahead of the stream.
+        let position = Position {
+            id: event.id,
+            at: event.created_at.unix_timestamp().min(now),
+        };
+        let text = serde_json::to_string(&RealtimeMessage {
+            id: key.seal(position),
+            event: message,
+            at: event.occurred_at,
+        })
+        .expect("messages serialize");
+        prepared.push(Prepared {
+            outgoing: Outgoing {
+                position,
+                text: Utf8Bytes::from(text),
+            },
+            audience,
+            merge: event.change.merge_key(),
+        });
+    }
+    Ok(prepared)
+}
+
+/// Who among the recipients may receive an event for `scope` now: the person it's about, or
+/// whoever may receive the group's events (the rule for reading its posts). `None` when nobody.
+fn audience(facts: &Facts, scope: Scope) -> Option<Audience> {
+    match scope {
+        Scope::Person(user) => facts
+            .people
+            .contains_key(&user)
+            .then_some(Audience::Person(user)),
+        Scope::Group(group) => {
+            let group_facts = facts.groups.get(&group)?;
+            let people: HashSet<Uuid> = facts
+                .people
+                .iter()
+                .filter(|(user, org_role)| {
+                    let actor = Actor {
+                        org_role: **org_role,
+                        group_role: facts.roles.get(&(group, **user)).copied(),
+                    };
+                    policy::receive_group_events(group_facts, &actor)
+                })
+                .map(|(user, _)| *user)
+                .collect();
+            (!people.is_empty()).then_some(Audience::People(people))
+        }
+    }
+}
+
+/// What a stored event says to clients, with the counts as they are now; `None` when what it's
+/// about has since been deleted (deletions themselves always go).
+fn message(facts: &Facts, event: &StoredEvent) -> Option<RealtimeEvent> {
+    let group_id = match event.scope {
+        Scope::Group(group) => Some(group),
+        Scope::Person(_) => None,
+    };
+    let live_post = |post: &Uuid| facts.live_posts.contains(post);
+    let live_comment = |comment: &Uuid| facts.live_comments.contains(comment);
+    Some(match (event.change.clone(), group_id) {
+        (Change::MembershipChanged { group_id, role }, None) => {
+            RealtimeEvent::MembershipChanged(MembershipChangedData { group_id, role })
+        }
+        (Change::AnnouncementAcknowledged { announcement_id }, None) => {
+            RealtimeEvent::AnnouncementAcknowledged(AnnouncementAcknowledgedData {
+                announcement_id,
+            })
+        }
+        (
+            Change::NotificationCreated {
+                notification_id,
+                kind,
+            },
+            None,
+        ) => {
+            facts
+                .showing_notifications
+                .contains(&notification_id)
+                .then_some(())?;
+            RealtimeEvent::NotificationCreated(NotificationCreatedData {
+                notification_id,
+                kind,
+            })
+        }
+        (_, None)
+        | (
+            Change::MembershipChanged { .. }
+            | Change::AnnouncementAcknowledged { .. }
+            | Change::NotificationCreated { .. },
+            Some(_),
+        ) => {
+            return None;
+        }
+        (
+            Change::AnnouncementPublished {
+                announcement_id,
+                post_id,
+            },
+            Some(group_id),
+        ) => RealtimeEvent::AnnouncementPublished(AnnouncementPublishedData {
+            announcement_id,
+            post_id,
+            group_id,
+        }),
+        (
+            Change::AnnouncementEnded {
+                announcement_id,
+                post_id,
+                reason,
+            },
+            Some(group_id),
+        ) => RealtimeEvent::AnnouncementEnded(AnnouncementEndedData {
+            announcement_id,
+            post_id,
+            group_id,
+            reason,
+        }),
+        (Change::PostCreated { post_id, author_id }, Some(group_id)) => {
+            live_post(&post_id).then_some(())?;
+            RealtimeEvent::PostCreated(PostCreatedData {
+                post_id,
+                group_id,
+                author_id,
+            })
+        }
+        (Change::PostUpdated { post_id }, Some(group_id)) => {
+            live_post(&post_id).then_some(())?;
+            RealtimeEvent::PostUpdated(PostChangedData { post_id, group_id })
+        }
+        (Change::PostDeleted { post_id }, Some(group_id)) => {
+            RealtimeEvent::PostDeleted(PostChangedData { post_id, group_id })
+        }
+        (
+            Change::CommentCreated {
+                comment_id,
+                post_id,
+                parent_id,
+                author_id,
+            },
+            Some(group_id),
+        ) => {
+            (live_post(&post_id) && live_comment(&comment_id)).then_some(())?;
+            RealtimeEvent::CommentCreated(CommentCreatedData {
+                comment_id,
+                post_id,
+                group_id,
+                parent_id,
+                author_id,
+                comment_count: facts.comment_counts.get(&post_id).copied().unwrap_or(0),
+            })
+        }
+        (
+            Change::CommentUpdated {
+                comment_id,
+                post_id,
+            },
+            Some(group_id),
+        ) => {
+            (live_post(&post_id) && live_comment(&comment_id)).then_some(())?;
+            RealtimeEvent::CommentUpdated(CommentChangedData {
+                comment_id,
+                post_id,
+                group_id,
+            })
+        }
+        (
+            Change::CommentDeleted {
+                comment_id,
+                post_id,
+            },
+            Some(group_id),
+        ) => RealtimeEvent::CommentDeleted(CommentDeletedData {
+            comment_id,
+            post_id,
+            group_id,
+            comment_count: facts.comment_counts.get(&post_id).copied().unwrap_or(0),
+        }),
+        (
+            Change::ReactionsChanged {
+                post_id,
+                comment_id,
+            },
+            Some(group_id),
+        ) => {
+            live_post(&post_id).then_some(())?;
+            let summary = match comment_id {
+                Some(comment) => {
+                    live_comment(&comment).then_some(())?;
+                    facts.comment_reactions.get(&comment)
+                }
+                None => facts.post_reactions.get(&post_id),
+            }
+            .copied()
+            .unwrap_or_default();
+            RealtimeEvent::ReactionsChanged(ReactionsChangedData {
+                post_id,
+                comment_id,
+                group_id,
+                counts: summary.counts,
+                total: summary.total,
+            })
+        }
+        (Change::PollChanged { post_id }, Some(group_id)) => {
+            live_post(&post_id).then_some(())?;
+            let poll = facts.polls.get(&post_id)?;
+            RealtimeEvent::PollChanged(PollChangedData {
+                post_id,
+                group_id,
+                options: poll
+                    .options
+                    .iter()
+                    .map(|&(id, vote_count)| PollOptionCount { id, vote_count })
+                    .collect(),
+                voter_count: poll.voter_count,
+                closed_at: poll.closed_at,
+            })
+        }
+        (Change::SeenChanged { post_id }, Some(group_id)) => {
+            live_post(&post_id).then_some(())?;
+            RealtimeEvent::SeenChanged(SeenChangedData {
+                post_id,
+                group_id,
+                seen_count: facts.seen_counts.get(&post_id).copied().unwrap_or(0),
+            })
+        }
+    })
+}
+
+/// Sequences whatever the outbox holds, then delivers every event after `delivered`, advancing
+/// it. A failure leaves `delivered` where it got to, so the next attempt picks up from there.
+async fn pump(realtime: &Realtime, db: &PgPool, delivered: &mut i64) -> anyhow::Result<()> {
+    while sequence(db).await? == BATCH_SIZE {}
+    let key = realtime
+        .key()
+        .expect("the dispatcher starts the stream first");
+    loop {
+        let (events, last) = read(db, *delivered, None).await?;
+        let Some(last) = last else {
+            return Ok(());
+        };
+        let recipients = realtime.begin_batch(last);
+        let prepared = prepare(db, key, events, &recipients).await?;
+        realtime.route(&prepared, last);
+        *delivered = last;
+    }
+}
+
+/// Closes the sockets whose sessions have ended since they connected: revoked (a deactivated
+/// person's sessions are revoked by a trigger), expired, or their person no longer active. The
+/// conditions are the session extractor's.
+pub(crate) async fn check_sessions(realtime: &Realtime, db: &PgPool) -> Result<(), sqlx::Error> {
+    let sessions = realtime.sessions();
+    if sessions.is_empty() {
+        return Ok(());
+    }
+    let valid: HashSet<Uuid> = sqlx::query_scalar(
+        "select s.id from sessions s join users u on u.id = s.user_id \
+         where s.id = any($1) and s.revoked_at is null and s.expires_at > now() \
+           and u.status = 'active' and not u.is_sample",
+    )
+    .bind(&sessions)
+    .fetch_all(db)
+    .await?
+    .into_iter()
+    .collect();
+    realtime.close_ended(&sessions, &valid);
+    Ok(())
+}
+
+/// Deletes events older than [`RETENTION`], of those up to `delivered` (the last event this
+/// server has routed), so events the dispatcher hasn't reached, while the database was failing,
+/// say, are kept until it has. Returns how many went.
+pub async fn prune(db: &PgPool, delivered: i64) -> Result<u64, sqlx::Error> {
+    Ok(sqlx::query(
+        "delete from realtime_events \
+         where created_at < now() - make_interval(secs => $1) and id <= $2",
+    )
+    .bind(RETENTION.as_secs_f64())
+    .bind(delivered)
+    .execute(db)
+    .await?
+    .rows_affected())
+}
+
+/// The stream's head and the key that seal cursors.
+async fn load_state(db: &PgPool) -> Result<(CursorKey, i64), sqlx::Error> {
+    let (last_id, key): (i64, Vec<u8>) =
+        sqlx::query_as("select last_id, cursor_key from realtime_state")
+            .fetch_one(db)
+            .await?;
+    let key = CursorKey::new(&key)
+        .ok_or_else(|| sqlx::Error::Protocol("realtime_state has a bad cursor key".into()))?;
+    Ok((key, last_id))
+}
+
+/// The server's dispatcher: starts the stream, then sequences and delivers events until the
+/// stream is shut down. Every replica runs one.
+pub async fn run(state: AppState, db: PgPool) {
+    let realtime = state.realtime().clone();
+    let mut delay = POLL_INTERVAL;
+    let mut delivered = loop {
+        match load_state(&db).await {
+            Ok((key, head)) => {
+                realtime.start(key, head);
+                break head;
+            }
+            Err(error) => {
+                tracing::warn!(%error, retry_in = ?delay, "can't start the realtime stream");
+                tokio::time::sleep(delay).await;
+                delay = (delay * 2).min(MAX_RETRY_DELAY);
+            }
+        }
+    };
+    let every = |period: Duration| {
+        let mut ticks = tokio::time::interval_at(tokio::time::Instant::now() + period, period);
+        ticks.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
+        ticks
+    };
+    let mut sessions = every(realtime.limits().session_check);
+    let mut pruning = every(PRUNE_EVERY);
+    let mut failures = 0u32;
+    loop {
+        match pump(&realtime, &db, &mut delivered).await {
+            Ok(()) => failures = 0,
+            Err(error) => {
+                failures += 1;
+                tracing::warn!(
+                    error = format!("{error:#}"),
+                    "can't deliver realtime events"
+                );
+            }
+        }
+        let wait = match failures {
+            0 => POLL_INTERVAL,
+            n => (POLL_INTERVAL * 2u32.saturating_pow(n.min(5))).min(MAX_RETRY_DELAY),
+        };
+        tokio::select! {
+            () = realtime.stopped() => return,
+            () = realtime.woken(), if failures == 0 => {}
+            () = tokio::time::sleep(wait) => {}
+            _ = sessions.tick() => {
+                if let Err(error) = check_sessions(&realtime, &db).await {
+                    tracing::warn!(%error, "can't check the sessions of realtime sockets");
+                }
+            }
+            _ = pruning.tick() => {
+                if let Err(error) = prune(&db, delivered).await {
+                    tracing::warn!(%error, "can't delete old realtime events");
+                }
+            }
+        }
+    }
+}

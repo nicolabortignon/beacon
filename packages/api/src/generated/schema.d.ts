@@ -266,7 +266,8 @@ export interface paths {
         put?: never;
         /**
          * Sign out
-         * @description Ends the session making the request and removes the session cookie.
+         * @description Ends the session making the request and removes the session cookie. Its realtime sockets
+         *     close with `4001`.
          */
         post: operations["logout"];
         delete?: never;
@@ -1012,7 +1013,8 @@ export interface paths {
         put?: never;
         /**
          * Sign out other devices
-         * @description Ends every session of the caller's except the one making the request.
+         * @description Ends every session of the caller's except the one making the request. Their realtime sockets
+         *     close with `4001`.
          */
         post: operations["revokeMyOtherSessions"];
         delete?: never;
@@ -1033,7 +1035,8 @@ export interface paths {
         post?: never;
         /**
          * Sign out a device
-         * @description Ends one of the caller's sessions. Ending the current one signs the caller out.
+         * @description Ends one of the caller's sessions. Ending the current one signs the caller out. Its realtime
+         *     sockets close with `4001`.
          */
         delete: operations["revokeMySession"];
         options?: never;
@@ -1409,6 +1412,35 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/realtime": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Open the realtime stream
+         * @description Upgrades to a WebSocket that carries `RealtimeMessage`s, JSON text frames of
+         *     `{id, type, data, at}`: first `resync` if `cursor` can't be used, or the events missed since
+         *     it; then `ready`; then live events, with a `heartbeat` (and a ping) every 25 seconds. Events
+         *     about a group's content reach whoever can read its posts when each is delivered;
+         *     `membership.changed` only the person it's about. Resume by reconnecting with the `id` of the
+         *     last message, within 10 minutes. With the session cookie, the handshake must come from
+         *     Beacon's own pages (its `Origin`). Each person may have 5 sockets open, and open 30 a minute;
+         *     each IP address may have 1,000 open. Close codes: `1001` shutting down, `1009` a message over 1 KiB, `1011` server error,
+         *     `4001` the session ended (sign in again), `4008` too slow and `4010` idle (reconnect and
+         *     resume).
+         */
+        get: operations["connectRealtime"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/search": {
         parameters: {
             query?: never;
@@ -1681,6 +1713,26 @@ export interface components {
             title: string;
             viewer: components["schemas"]["AnnouncementViewer"];
         };
+        /** @description `announcement.acknowledged`. */
+        AnnouncementAcknowledgedData: {
+            /** Format: uuid */
+            announcementId: string;
+        };
+        /**
+         * @description Why an announcement stopped being pinned.
+         * @enum {string}
+         */
+        AnnouncementEndReason: "ended" | "unpublished" | "post_deleted";
+        /** @description `announcement.ended`. */
+        AnnouncementEndedData: {
+            /** Format: uuid */
+            announcementId: string;
+            /** Format: uuid */
+            groupId: string;
+            /** Format: uuid */
+            postId: string;
+            reason: components["schemas"]["AnnouncementEndReason"];
+        };
         /** @description A page of announcements. */
         AnnouncementPage: {
             /** @description Live and ended announcements the caller can read, newest published first. */
@@ -1689,6 +1741,15 @@ export interface components {
             nextCursor: string | null;
             /** @description As in `PendingAnnouncements`. */
             viewerCanPublish: boolean;
+        };
+        /** @description `announcement.published`. */
+        AnnouncementPublishedData: {
+            /** Format: uuid */
+            announcementId: string;
+            /** Format: uuid */
+            groupId: string;
+            /** Format: uuid */
+            postId: string;
         };
         /** @description How an announcement is doing: for its author and the organisation's owners and admins. */
         AnnouncementReport: {
@@ -1848,6 +1909,50 @@ export interface components {
             replyCount: number;
             viewer: components["schemas"]["CommentViewer"];
         };
+        /** @description `comment.updated`. */
+        CommentChangedData: {
+            /** Format: uuid */
+            commentId: string;
+            /** Format: uuid */
+            groupId: string;
+            /** Format: uuid */
+            postId: string;
+        };
+        /** @description `comment.created`. */
+        CommentCreatedData: {
+            /** Format: uuid */
+            authorId: string;
+            /**
+             * Format: int64
+             * @description The post's `commentCount` now.
+             */
+            commentCount: number;
+            /** Format: uuid */
+            commentId: string;
+            /** Format: uuid */
+            groupId: string;
+            /**
+             * Format: uuid
+             * @description The thread's top-level comment for a reply, or `null`.
+             */
+            parentId: string | null;
+            /** Format: uuid */
+            postId: string;
+        };
+        /** @description `comment.deleted`. */
+        CommentDeletedData: {
+            /**
+             * Format: int64
+             * @description The post's `commentCount` now.
+             */
+            commentCount: number;
+            /** Format: uuid */
+            commentId: string;
+            /** Format: uuid */
+            groupId: string;
+            /** Format: uuid */
+            postId: string;
+        };
         /** @description A comment search found. */
         CommentResult: {
             comment: components["schemas"]["SearchComment"];
@@ -1944,6 +2049,8 @@ export interface components {
             linkPreview?: boolean;
             poll?: components["schemas"]["PollInput"] | null;
         };
+        /** @description `resync` and `heartbeat` carry no data. */
+        EmptyData: Record<string, never>;
         /** @description A page of the home feed. */
         FeedPage: {
             /** @description Newest first. */
@@ -2293,6 +2400,12 @@ export interface components {
             large: string | null;
             thumb: string | null;
         };
+        /** @description `membership.changed`. */
+        MembershipChangedData: {
+            /** Format: uuid */
+            groupId: string;
+            role: components["schemas"]["GroupRole"] | null;
+        };
         /** @description The server is running but can't serve requests yet. */
         NotReady: {
             /**
@@ -2343,6 +2456,12 @@ export interface components {
              * @description When the caller first marked it read; `null` while it's unread.
              */
             readAt: string | null;
+        };
+        /** @description `notification.created`: which notification, and its kind, but nothing of its content. */
+        NotificationCreatedData: {
+            kind: components["schemas"]["NotificationKind"];
+            /** Format: uuid */
+            notificationId: string;
         };
         /**
          * @description What a notification is about.
@@ -2440,6 +2559,22 @@ export interface components {
              */
             voterCount: number;
         };
+        /** @description `poll.changed`: the results now. */
+        PollChangedData: {
+            /**
+             * Format: date-time
+             * @description When it closed, or `null` while it's open.
+             */
+            closedAt: string | null;
+            /** Format: uuid */
+            groupId: string;
+            /** @description Every option, in display order. */
+            options: components["schemas"]["PollOptionCount"][];
+            /** Format: uuid */
+            postId: string;
+            /** Format: int64 */
+            voterCount: number;
+        };
         /** @description A poll to create with its post. It can't be added, changed or removed later. */
         PollInput: {
             /**
@@ -2465,6 +2600,13 @@ export interface components {
             /** Format: uuid */
             id: string;
             text: string;
+            /** Format: int64 */
+            voteCount: number;
+        };
+        /** @description One poll option's votes. */
+        PollOptionCount: {
+            /** Format: uuid */
+            id: string;
             /** Format: int64 */
             voteCount: number;
         };
@@ -2513,6 +2655,22 @@ export interface components {
              */
             seenCount: number;
             viewer: components["schemas"]["PostViewer"];
+        };
+        /** @description `post.updated` and `post.deleted`. */
+        PostChangedData: {
+            /** Format: uuid */
+            groupId: string;
+            /** Format: uuid */
+            postId: string;
+        };
+        /** @description `post.created`. */
+        PostCreatedData: {
+            /** Format: uuid */
+            authorId: string;
+            /** Format: uuid */
+            groupId: string;
+            /** Format: uuid */
+            postId: string;
         };
         /** @description A post search found. */
         PostResult: {
@@ -2612,6 +2770,21 @@ export interface components {
          * @enum {string}
          */
         ReactionType: "like" | "love" | "celebrate" | "thanks" | "insightful" | "funny" | "sad";
+        /** @description `reactions.changed`: the reactions now, without anyone's own. */
+        ReactionsChangedData: {
+            /**
+             * Format: uuid
+             * @description The comment whose reactions changed, or `null` for the post's.
+             */
+            commentId: string | null;
+            counts: components["schemas"]["ReactionCounts"];
+            /** Format: uuid */
+            groupId: string;
+            /** Format: uuid */
+            postId: string;
+            /** Format: int64 */
+            total: number;
+        };
         /** @description Someone who reacted. */
         Reactor: {
             /**
@@ -2633,6 +2806,127 @@ export interface components {
         Ready: {
             /** @enum {string} */
             status: "ready";
+        };
+        /** @description `ready`. */
+        ReadyData: {
+            /**
+             * Format: int64
+             * @description How often the server sends `heartbeat`: a client that hears nothing for twice this long
+             *     should reconnect.
+             */
+            heartbeatSeconds: number;
+        };
+        /**
+         * @description What a message says, by `type`, with its `data`. Events about a group's content reach
+         *     whoever can read that group's posts when the event is delivered; `membership.changed`,
+         *     `announcement.acknowledged` and `notification.created` reach only the person they're about;
+         *     `resync`, `ready` and `heartbeat` belong to the socket.
+         */
+        RealtimeEvent: {
+            /** @description A post was written. */
+            data: components["schemas"]["PostCreatedData"];
+            /** @enum {string} */
+            type: "post.created";
+        } | {
+            /** @description A post was edited (body, attachments or link preview setting), pinned or unpinned. */
+            data: components["schemas"]["PostChangedData"];
+            /** @enum {string} */
+            type: "post.updated";
+        } | {
+            /** @description A post was deleted. */
+            data: components["schemas"]["PostChangedData"];
+            /** @enum {string} */
+            type: "post.deleted";
+        } | {
+            /** @description A comment or reply was written. */
+            data: components["schemas"]["CommentCreatedData"];
+            /** @enum {string} */
+            type: "comment.created";
+        } | {
+            /** @description A comment's body changed. */
+            data: components["schemas"]["CommentChangedData"];
+            /** @enum {string} */
+            type: "comment.updated";
+        } | {
+            /** @description A comment was deleted; deleting a top-level comment hides its replies too. */
+            data: components["schemas"]["CommentDeletedData"];
+            /** @enum {string} */
+            type: "comment.deleted";
+        } | {
+            /** @description The reactions to a post or comment changed. */
+            data: components["schemas"]["ReactionsChangedData"];
+            /** @enum {string} */
+            type: "reactions.changed";
+        } | {
+            /** @description Someone voted, changed or withdrew votes, or the poll was closed by hand. */
+            data: components["schemas"]["PollChangedData"];
+            /** @enum {string} */
+            type: "poll.changed";
+        } | {
+            /** @description Someone saw a post for the first time. */
+            data: components["schemas"]["SeenChangedData"];
+            /** @enum {string} */
+            type: "seen.changed";
+        } | {
+            /** @description The person's membership of a group, or their request to join it, changed. */
+            data: components["schemas"]["MembershipChangedData"];
+            /** @enum {string} */
+            type: "membership.changed";
+        } | {
+            /** @description A post was published as a company announcement: refetch the pending announcements. */
+            data: components["schemas"]["AnnouncementPublishedData"];
+            /** @enum {string} */
+            type: "announcement.published";
+        } | {
+            /** @description An announcement stopped being pinned: drop it. */
+            data: components["schemas"]["AnnouncementEndedData"];
+            /** @enum {string} */
+            type: "announcement.ended";
+        } | {
+            /**
+             * @description The person acknowledged (or dismissed) an announcement on one device: drop it on the
+             *     others.
+             */
+            data: components["schemas"]["AnnouncementAcknowledgedData"];
+            /** @enum {string} */
+            type: "announcement.acknowledged";
+        } | {
+            /**
+             * @description The person has a new notification: refetch the first page of notifications and the
+             *     unread counts. Sent only while the notification shows (see `GET /me/notifications`).
+             */
+            data: components["schemas"]["NotificationCreatedData"];
+            /** @enum {string} */
+            type: "notification.created";
+        } | {
+            /** @description What was missed can't be replayed: refetch whatever is on screen. */
+            data: components["schemas"]["EmptyData"];
+            /** @enum {string} */
+            type: "resync";
+        } | {
+            /** @description Replay is done: live from here. */
+            data: components["schemas"]["ReadyData"];
+            /** @enum {string} */
+            type: "ready";
+        } | {
+            /** @description Sent every `heartbeatSeconds`; its `id` moves the cursor on. */
+            data: components["schemas"]["EmptyData"];
+            /** @enum {string} */
+            type: "heartbeat";
+        };
+        /** @description One message on the realtime stream, a JSON text frame: `{id, type, data, at}`. */
+        RealtimeMessage: components["schemas"]["RealtimeEvent"] & {
+            /**
+             * Format: date-time
+             * @description When the change happened; for `ready`, `heartbeat` and `resync`, when it was sent.
+             */
+            at: string;
+            /**
+             * @description The cursor after this message: send the last one received as `cursor` to resume. It's
+             *     opaque (sealed by the server): don't parse or compare it.
+             * @example q1L2iqcC8mVfH0u1mxM1tQ1cFk0Lw3dOYqjSxZ1rBv2Xkz0Pp4fJ0k0f3sA
+             */
+            id: string;
         };
         /** @description A page of a comment's replies. */
         RepliesPage: {
@@ -2800,6 +3094,18 @@ export interface components {
              * @description Everyone who has seen the post.
              */
             total: number;
+        };
+        /** @description `seen.changed`. */
+        SeenChangedData: {
+            /** Format: uuid */
+            groupId: string;
+            /** Format: uuid */
+            postId: string;
+            /**
+             * Format: int64
+             * @description The post's `seenCount` now.
+             */
+            seenCount: number;
         };
         /** @description Posts the caller has seen. */
         SeenPostsRequest: {
@@ -7245,6 +7551,84 @@ export interface operations {
             };
             /** @description `validation_failed`: a bad `limit` or `cursor`. */
             422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ApiProblem"];
+                };
+            };
+        };
+    };
+    connectRealtime: {
+        parameters: {
+            query?: {
+                /**
+                 * @description The `id` of the last message received, to resume after it. One that can't be used (too
+                 *     old, from another server, altered) answers `resync`.
+                 */
+                cursor?: string;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Switched to a WebSocket carrying `RealtimeMessage`s. */
+            101: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description `unauthorized`. */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ApiProblem"];
+                };
+            };
+            /** @description `forbidden`: signed in with the cookie, but not from Beacon's own pages (another site's `Origin`, or none). */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ApiProblem"];
+                };
+            };
+            /** @description `validation_failed`: a `cursor` over 128 characters. */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ApiProblem"];
+                };
+            };
+            /** @description Not a WebSocket handshake. */
+            426: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ApiProblem"];
+                };
+            };
+            /** @description `rate_limited`: this person, or this address, has as many sockets open as allowed, or this person opened 30 in the last minute. */
+            429: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ApiProblem"];
+                };
+            };
+            /** @description `busy`: the stream is starting, shutting down or full; or the database isn't available yet. */
+            503: {
                 headers: {
                     [name: string]: unknown;
                 };

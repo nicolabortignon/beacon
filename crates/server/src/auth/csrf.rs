@@ -45,6 +45,29 @@ pub(crate) async fn check_origin(
     next.run(request).await
 }
 
+/// Refuses a WebSocket handshake authenticated by the session cookie unless its `Origin` is
+/// Beacon's own. A handshake is a GET, which [`check_origin`] lets through, and browsers send
+/// the cookie with cross-site handshakes too (they always send `Origin` with them): without
+/// this, another site's page could open the realtime stream as its visitor.
+pub(crate) fn require_own_origin(
+    parts: &Parts,
+    public_url: Option<&PublicUrl>,
+) -> Result<(), ApiError> {
+    let host = request_host(&parts.headers, &parts.uri);
+    let own = parts
+        .headers
+        .get(header::ORIGIN)
+        .and_then(|origin| origin.to_str().ok())
+        .is_some_and(|origin| is_own_origin(origin, host, public_url));
+    if own {
+        Ok(())
+    } else {
+        Err(ApiError::Forbidden(
+            "Live updates signed in with the session cookie open only from Beacon's own pages.",
+        ))
+    }
+}
+
 /// Cookie-authenticated unsafe requests must say they come from Beacon's web app.
 pub(crate) fn require_web_client(method: &Method, headers: &HeaderMap) -> Result<(), ApiError> {
     if !is_unsafe(method) {

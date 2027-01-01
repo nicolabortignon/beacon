@@ -9,7 +9,7 @@ use axum::Json;
 use axum::extract::{Path, State};
 use serde::{Deserialize, Serialize};
 use serde_json::json;
-use sqlx::{PgConnection, PgExecutor};
+use sqlx::{PgConnection, PgExecutor, PgPool};
 use time::{Duration, OffsetDateTime};
 use unicode_normalization::UnicodeNormalization;
 use utoipa::{IntoParams, ToSchema};
@@ -25,6 +25,7 @@ use crate::notifications;
 use crate::page::{self, Cursor};
 use crate::policy;
 use crate::posts;
+use crate::realtime::{self, Change, Scope};
 use crate::users::{User, UserSummary};
 
 /// Fewest options a poll has.
@@ -340,6 +341,61 @@ pub(crate) async fn for_posts(
         .collect())
 }
 
+/// What everyone sees of a poll: each option's votes in display order, how many people voted,
+/// and when it closed. For the realtime stream, which shows no one's own votes.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct PollResults {
+    pub options: Vec<(Uuid, i64)>,
+    pub voter_count: i64,
+    pub closed_at: Option<OffsetDateTime>,
+}
+
+/// The results of those of `posts` that have a poll, in two queries (none when `posts` is
+/// empty).
+pub(crate) async fn results(
+    db: &PgPool,
+    posts: &[Uuid],
+) -> Result<HashMap<Uuid, PollResults>, sqlx::Error> {
+    if posts.is_empty() {
+        return Ok(HashMap::new());
+    }
+    let polls: Vec<(Uuid, Option<OffsetDateTime>, i64)> = sqlx::query_as(concat!(
+        "select p.post_id, ",
+        closed_at!(),
+        " as closed_at, \
+         (select count(distinct v.user_id) from poll_votes v where v.post_id = p.post_id) \
+         from polls p where p.post_id = any($1)"
+    ))
+    .bind(posts)
+    .fetch_all(db)
+    .await?;
+    let options: Vec<(Uuid, Uuid, i64)> = sqlx::query_as(
+        "select o.post_id, o.id, count(v.user_id) \
+         from poll_options o left join poll_votes v on v.option_id = o.id \
+         where o.post_id = any($1) group by o.id order by o.post_id, o.position",
+    )
+    .bind(posts)
+    .fetch_all(db)
+    .await?;
+    let mut results: HashMap<Uuid, PollResults> = polls
+        .into_iter()
+        .map(|(post, closed_at, voter_count)| {
+            let poll = PollResults {
+                options: Vec::new(),
+                voter_count,
+                closed_at,
+            };
+            (post, poll)
+        })
+        .collect();
+    for (post, option, votes) in options {
+        if let Some(poll) = results.get_mut(&post) {
+            poll.options.push((option, votes));
+        }
+    }
+    Ok(results)
+}
+
 /// A poll as `viewer` sees it, with what they may do with it.
 fn present(poll: PollRow, options: Vec<OptionRow>, post: &PostTarget, viewer: &User) -> Poll {
     let open = poll.closed_at.is_none();
@@ -494,15 +550,16 @@ pub(crate) async fn vote(
         .rate_limiter()
         .check(&[(Limit::React, rate_limit::user_key(auth.user.id))])?;
     // Votes the caller keeps keep their time.
-    sqlx::query(
+    let withdrawn = sqlx::query(
         "delete from poll_votes where post_id = $1 and user_id = $2 and option_id <> all($3)",
     )
     .bind(post.id)
     .bind(auth.user.id)
     .bind(&options)
     .execute(&mut *tx)
-    .await?;
-    sqlx::query(
+    .await?
+    .rows_affected();
+    let added = sqlx::query(
         "insert into poll_votes (option_id, post_id, user_id) \
          select o.id, $1, $2 from unnest($3::uuid[]) as o (id) order by o.id \
          on conflict do nothing",
@@ -511,9 +568,14 @@ pub(crate) async fn vote(
     .bind(auth.user.id)
     .bind(&options)
     .execute(&mut *tx)
-    .await?;
+    .await?
+    .rows_affected();
+    if withdrawn + added > 0 {
+        emit_changed(&mut tx, &post).await?;
+    }
     let poll = load(&mut tx, &post, &auth.user).await?;
     tx.commit().await?;
+    state.realtime().wake();
     Ok(Json(poll))
 }
 
@@ -548,13 +610,18 @@ pub(crate) async fn withdraw(
     state
         .rate_limiter()
         .check(&[(Limit::React, rate_limit::user_key(auth.user.id))])?;
-    sqlx::query("delete from poll_votes where post_id = $1 and user_id = $2")
+    let withdrawn = sqlx::query("delete from poll_votes where post_id = $1 and user_id = $2")
         .bind(post.id)
         .bind(auth.user.id)
         .execute(&mut *tx)
-        .await?;
+        .await?
+        .rows_affected();
+    if withdrawn > 0 {
+        emit_changed(&mut tx, &post).await?;
+    }
     let poll = load(&mut tx, &post, &auth.user).await?;
     tx.commit().await?;
+    state.realtime().wake();
     Ok(Json(poll))
 }
 
@@ -579,6 +646,7 @@ pub(crate) async fn withdraw(
     ),
 )]
 pub(crate) async fn close(
+    State(state): State<AppState>,
     auth: AuthSession,
     Path(id): Path<String>,
 ) -> Result<Json<Poll>, ApiError> {
@@ -618,10 +686,18 @@ pub(crate) async fn close(
             )
             .await?;
         }
+        emit_changed(&mut tx, &post).await?;
     }
     let poll = load(&mut tx, &post, &auth.user).await?;
     tx.commit().await?;
+    state.realtime().wake();
     Ok(Json(poll))
+}
+
+/// Tells the post's group that its poll's results changed (`poll.changed`).
+async fn emit_changed(conn: &mut PgConnection, post: &PostTarget) -> Result<(), sqlx::Error> {
+    let changed = Change::PollChanged { post_id: post.id };
+    realtime::emit(conn, [(Scope::Group(post.group_id), changed)]).await
 }
 
 #[derive(sqlx::FromRow)]
