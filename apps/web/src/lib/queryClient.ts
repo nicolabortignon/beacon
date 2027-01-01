@@ -1,10 +1,6 @@
-import {ApiError} from '@beacon/api';
 import {QueryClient} from '@tanstack/react-query';
+import {isClientError} from './http';
 import {unsentPostsKey} from './unsent';
-
-function isClientError(error: Error): boolean {
-  return error instanceof ApiError && error.status >= 400 && error.status < 500;
-}
 
 /**
  * The app's QueryClient, used by main.tsx and the tests alike. Failed queries are retried up to
