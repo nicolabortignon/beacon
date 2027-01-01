@@ -32,7 +32,8 @@ They can list their notifications, newest first, see how many are unread, and ma
 - **Only people who can read it, and only active people.** At the time of writing, each recipient must be active and allowed to read the post (`policy::read_posts`: anyone in an open group, members in closed and secret groups). A mention of someone outside a closed group tells them nothing, now or if they join later.
 - **Reactions don't notify** in this release. Neither do votes (only closing does).
 - **Written with the action**, in the same transaction, by the writers themselves: `posts::save_extracted` (posts, created and edited), `comments::create` and `comments::update`, `polls::close`, and the `poll.notify_closed` job for polls that close by themselves. A request that fails writes none.
-- **Edits.** An edit that adds a mention tells the person added, once (see dedupe). Taking a mention out of a post or comment doesn't take back a notification already sent; it shows the text as it is now.
+- **Edits tell only the people they add.** An edit notifies only people its earlier version didn't mention (the old `post_mentions` or `comment_mentions` rows, diffed with the new), and then once (see dedupe). So fixing a typo tells nobody anything, even someone mentioned earlier who couldn't be told then (outside a closed group, or deactivated) and can be now. Taking a mention out doesn't take back a notification already sent; it shows the text as it is now.
+- **People are locked in ID order.** Writers lock everyone they may tell (`for key share`) in one ascending run, as removing sample data locks the people it deletes: a comment locks the people it mentions, the authors of the comments it answers and the post's author together, before saving its mentions, and every notification insert locks its recipients too. The two never wait for each other, and someone deleted meanwhile is left out instead of failing the request.
 
 **Dedupe: at most one notification**
 - **per recipient per comment**, whatever the kinds: someone who is replied to, mentioned and the post's author hears about a comment once. The kind is the most specific one that applies: `comment_reply`, then `comment_mention`, then `post_comment`. Replies come first because clients prefill a mention of the person answered, so the mention says nothing the reply doesn't;
@@ -65,14 +66,16 @@ It comes back if that changes (someone rejoins the group). Hidden rather than "s
 | Method and path | Request | Response |
 |---|---|---|
 | `GET /me/notifications` | `?cursor=&limit=` (default 20, at most 50) | `200 NotificationsPage`, newest first |
-| `GET /me/unread-counts` | — | `200 UnreadCounts` |
+| `GET /me/unread-counts` | — | `200 UnreadCounts` (notifications counted up to 100) |
 | `POST /me/notifications/{id}/read` | — | `200 UnreadCounts` (the counts after marking) |
 | `POST /me/notifications/read` | `MarkNotificationsReadRequest` | `200 UnreadCounts` |
 
 - **Everyone's own.** Only the caller's notifications are ever read or changed. Someone else's notification ID, or one that doesn't exist, is `404 not_found`. A hidden one can still be marked read (this reveals nothing: the answer is the caller's counts), so a post deleted as its reader opens the notification doesn't fail the request.
 - **Marking one** keeps the time it was first read; marking it again changes nothing.
 - **Marking all:** `{}` marks every unread notification read. `{"upTo": id}` marks only those up to and including that ID (IDs are time-ordered UUIDv7), so notifications that arrived after the list was loaded stay unread: clients pass the newest notification they've shown. `upTo` is any UUID; it's only a bound on the caller's own notifications. Not a UUID is `422 validation_failed` on `upTo`.
-- **Order and paging:** newest first by ID, `nextCursor` as elsewhere. A notification committed while a page was read can sort just below that page's cursor; clients that refresh the first page (on focus, or on the realtime event) still see it.
+- **Order and paging:** newest first by ID, `nextCursor` as elsewhere. IDs are given when a notification is inserted, not when its transaction commits, so one committed a few milliseconds after a page was read can sort just below that page's cursor; clients that refresh the first page (on focus, or on the realtime event) still see it.
+- **`upTo` and commit order:** for the same reason, a notification committed just after the list loaded can have an ID below `upTo`, and "mark all up to X" then marks it read without it having been shown. It's a window of milliseconds, and the notification still shows in the list, read; accepted.
+- **Unread counts stop at 100**, which stands for "99+" (or more): counting costs the same for someone who never reads their notifications. The list isn't capped.
 - **Rate limit:** marking read, one or all, shares one limit of **120 a minute per person** (`rate_limited`, 429 with `Retry-After`). Reading the list and the counts isn't limited, like other reads.
 - **No new error codes.**
 
@@ -94,14 +97,14 @@ export interface Notification {
   readAt: string | null;           // null while unread
 }
 export type NotificationsPage = Page<Notification>;
-export interface UnreadCounts { notifications: number; chat: number } // chat is 0 until chat ships
+export interface UnreadCounts { notifications: number; chat: number } // notifications up to 100 ("99+"); chat is 0 until chat ships
 export interface MarkNotificationsReadRequest { upTo?: string }
-export const NOTIFICATION_LIMITS = { excerptMaxLength: 140, retentionDays: 90, markReadPerMinute: 120 } as const;
+export const NOTIFICATION_LIMITS = { excerptMaxLength: 140, retentionDays: 90, markReadPerMinute: 120, maxUnreadCount: 100 } as const;
 ```
 
 **How the blocks use it** (Alphard, Alphecca):
 - `NotificationItem` (web) and `NotificationListItem` (native): `actorName` = `actor.displayName`, `target` = `group.name`, `excerpt`, `createdAt`, `isUnread` = `readAt === null`; `action` is the client's copy for `kind` ("mentioned you in a post in", "replied to your comment in", "closed a poll you voted in, in"…); `href` = `/posts/{postId}`, with the comment (and `commentParentId`'s thread) to scroll to.
-- `UnreadCounts` is exactly the shape of the web's `UnreadCounts` and feeds `UnreadCountsProvider` as it comes; the native `tabBarBadgeOptions` takes its numbers. The mark-read endpoints answer with fresh counts, so badges update without another request.
+- `UnreadCounts` is exactly the shape of the web's `UnreadCounts` and feeds `UnreadCountsProvider` as it comes; the native `tabBarBadgeOptions` takes its numbers. Both badges already show "99+" above 99; accessible labels should say "more than 99" for 100 rather than the exact number. The mark-read endpoints answer with fresh counts, so badges update without another request.
 
 ### Data model: migration `0009_notifications.sql` (the coordinator may renumber it)
 
@@ -137,12 +140,13 @@ export const NOTIFICATION_LIMITS = { excerptMaxLength: 140, retentionDays: 90, m
 - **Each kind:** a post mention, a comment mention, a comment on a post, a reply (to the top-level author and to the author of the reply answered), a poll closed by hand and one closed by time (the job run directly): each gives the right `kind`, `actor`, `group`, `postId`, `commentId`, `commentParentId` and excerpt.
 - **Never about your own actions:** self-mentions, commenting on your own post, replying to yourself, closing a poll you voted in; the author isn't told when their own poll closes by itself.
 - **Who can be told:** nobody outside a closed or secret group, and no deactivated person, is told about a mention there; members and anyone in an open group are.
-- **Dedupe:** one notification per recipient per comment, with the priority above; editing a post or comment to mention someone again, or after removing them, tells them nothing new; an edit adding a new mention tells only the person added; a poll closed by hand and then reaching `closesAt` notifies once; reactions and votes notify nobody.
+- **Dedupe:** one notification per recipient per comment, with the priority above; editing a post or comment to mention someone again, or after removing them, tells them nothing new; an edit adding a new mention tells only the person added; someone mentioned while outside a closed group (or deactivated) who joins (or is reactivated) isn't told by a later edit that leaves the mention alone; a poll closed by hand and then reaching `closesAt` notifies once; reactions and votes notify nobody.
 - **Visibility:** after the post is deleted, the comment is deleted, the top-level comment of a reply is deleted, the recipient leaves (or is removed from) a closed or secret group, or the group becomes closed: hidden from the list and the count; back after rejoining. An edit changes the excerpt; an excerpt never shows text the recipient couldn't read.
 - **Excerpt:** plain text (Markdown markup and HTML come out as text, mentions as `@Name`), whitespace collapsed, bidi overrides removed, cut at 140 with "…", `null` for a post with only attachments (unit tests too).
 - **Pagination:** newest first, full pages despite hidden notifications, `limit` and `cursor` validated.
 - **Marking read:** one (404 for someone else's or an unknown ID; the first read time kept); all; up to a given ID (later ones stay unread); each answers the counts; the rate limit.
-- **Unread counts:** `{notifications, chat: 0}`, hidden ones left out; 401 without a session.
+- **Unread counts:** `{notifications, chat: 0}`, hidden ones left out, stopping at 100; 401 without a session.
+- **Races with removing sample data:** a poll closing while one of its voters is being deleted answers 200 and leaves them out.
 - **Retention:** the clean-up deletes notifications older than 90 days, read or not, and keeps newer ones.
 - **Sample data:** removal's foreign-key test lists the new keys; its exact-removal test still passes with notifications in play.
 - **Policy:** unit tests for `notify` and `show_notification`; the SQL twins agree with them.
