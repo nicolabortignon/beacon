@@ -83,6 +83,8 @@ A conversation is **shown** when its messages query has an observer (its page is
 | `conversation.membership.changed {conversationId, role}` | `role` set (added, made admin or member): invalidates the list and the conversation (200 ms). `null` (left or removed): it goes from the cached list, its cached conversation, messages and members are dropped (refetched, and shown as not available, if its page is open), and the badge is asked again. |
 | `resync` | Invalidates `['chat']` (the unread counts are invalidated by Alioth's routing already). |
 
+- **Bundle:** the routing lives in the app frame, but the Markdown parser it needs for excerpts (117 KB) doesn't: `chat/body.ts` is loaded when a message first arrives. The chat routing adds about 2 KB to the frame.
+
 ### Marking read (`chat/useMarkRead.ts`)
 
 - While a conversation is shown, whenever its newest message from the server is from someone else and isn't known to be read (the conversation's `lastReadMessageId` when it loaded, or the last one marked here), it's marked read: `POST /conversations/{id}/read {upTo: newest}`.
