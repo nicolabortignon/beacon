@@ -266,6 +266,43 @@ async fn replay_never_gives_a_newcomer_what_was_said_before_they_joined(db: PgPo
 
 #[sqlx::test(migrator = "beacon_server::db::MIGRATOR")]
 #[cfg_attr(not(db_tests), ignore = "needs Postgres: set DATABASE_URL")]
+async fn replay_never_gives_a_newcomer_changes_from_before_they_joined(db: PgPool) {
+    let app = app_with(db, test_limits());
+    let _owner = app.organisation().await;
+    let ada = app.person("Ada Lovelace", "member").await;
+    let bo = app.person("Bo Diddley", "member").await;
+    let cy = app.person("Cy Twombly", "member").await;
+    let group = app.group_chat(&ada, &[&bo], None).await;
+    let server = TestServer::start(&app).await;
+    let mut socket = server.connect(&cy).await;
+    let cursor = socket.expect("ready").await["id"]
+        .as_str()
+        .unwrap()
+        .to_owned();
+    socket.close().await;
+
+    app.send(ada.patch(&conversation_uri(&group, ""), json!({"name": "Before Cy"})))
+        .await;
+    tokio::time::sleep(Duration::from_millis(20)).await;
+    app.send(
+        ada.post(&conversation_uri(&group, "/members"))
+            .json(json!({"userIds": [cy.id]})),
+    )
+    .await;
+    server.caught_up().await;
+
+    // Cy hears that he was added, and the change his adding made; not the rename before it.
+    let mut socket = server.connect_after(&cy, Some(&cursor)).await;
+    assert_eq!(
+        socket.expect("conversation.membership.changed").await["data"]["role"],
+        "member"
+    );
+    socket.expect("conversation.updated").await;
+    socket.expect("ready").await;
+}
+
+#[sqlx::test(migrator = "beacon_server::db::MIGRATOR")]
+#[cfg_attr(not(db_tests), ignore = "needs Postgres: set DATABASE_URL")]
 async fn a_deactivated_member_receives_nothing(db: PgPool) {
     let app = app_with(db, test_limits());
     let _owner = app.organisation().await;

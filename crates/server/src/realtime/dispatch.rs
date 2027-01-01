@@ -244,6 +244,16 @@ struct GroupRow {
     archived: bool,
 }
 
+/// A recipient's membership of a conversation, as delivery needs it.
+#[derive(Debug, Clone, Copy)]
+struct ChatMembership {
+    role: ChatRole,
+    /// They see messages numbered above this.
+    history_from: i64,
+    /// Nothing about the conversation from before this reaches them.
+    joined_at: OffsetDateTime,
+}
+
 /// What delivering a batch needs to know, read in a fixed number of queries.
 #[derive(Default)]
 struct Facts {
@@ -260,9 +270,8 @@ struct Facts {
     polls: HashMap<Uuid, polls::PollResults>,
     /// The notifications that still show to their recipients.
     showing_notifications: HashSet<Uuid>,
-    /// The recipients' memberships of the batch's conversations: their role, and where their
-    /// history starts.
-    chat_members: HashMap<(Uuid, Uuid), (ChatRole, i64)>,
+    /// The recipients' memberships of the batch's conversations.
+    chat_members: HashMap<(Uuid, Uuid), ChatMembership>,
     /// The messages of `message.created` events still there, with their numbers.
     messages: HashMap<Uuid, (i64, ConversationMessage)>,
 }
@@ -432,19 +441,25 @@ impl Facts {
         facts.polls = polls::results(db, &list(poll_posts)).await?;
         facts.showing_notifications = notifications::showing(db, &notified).await?;
         if !conversations.is_empty() {
-            let rows: Vec<(Uuid, Uuid, String, i64)> = sqlx::query_as(
-                "select conversation_id, user_id, role, history_from from conversation_members \
+            let rows: Vec<(Uuid, Uuid, String, i64, OffsetDateTime)> = sqlx::query_as(
+                "select conversation_id, user_id, role, history_from, joined_at \
+                 from conversation_members \
                  where conversation_id = any($1) and user_id = any($2)",
             )
             .bind(list(conversations))
             .bind(recipients)
             .fetch_all(db)
             .await?;
-            for (conversation, user, role, history_from) in rows {
+            for (conversation, user, role, history_from, joined_at) in rows {
                 let role = ChatRole::try_from(role).map_err(anyhow::Error::msg)?;
-                facts
-                    .chat_members
-                    .insert((conversation, user), (role, history_from));
+                facts.chat_members.insert(
+                    (conversation, user),
+                    ChatMembership {
+                        role,
+                        history_from,
+                        joined_at,
+                    },
+                );
             }
         }
         facts.messages = chat::messages::for_delivery(db, &messages).await?;
@@ -527,7 +542,8 @@ fn audience(facts: &Facts, event: &StoredEvent) -> Option<Audience> {
             (!people.is_empty()).then_some(Audience::People(people))
         }
         Scope::Conversation(conversation) => {
-            // A message goes only to those whose history includes it.
+            // A message goes only to those whose history includes it, and nothing from before
+            // someone joined (a rename, say) reaches them, even replayed.
             let seq = match event.change {
                 Change::MessageCreated { message_id } => Some(facts.messages.get(&message_id)?.0),
                 _ => None,
@@ -536,11 +552,12 @@ fn audience(facts: &Facts, event: &StoredEvent) -> Option<Audience> {
                 .people
                 .keys()
                 .filter(|user| {
-                    let member = facts.chat_members.get(&(conversation, **user));
-                    policy::receive_conversation_events(member.map(|(role, _)| *role))
-                        && seq.is_none_or(|seq| {
-                            member.is_some_and(|(_, from)| policy::see_message(*from, seq))
-                        })
+                    let Some(member) = facts.chat_members.get(&(conversation, **user)) else {
+                        return policy::receive_conversation_events(None);
+                    };
+                    policy::receive_conversation_events(Some(member.role))
+                        && event.occurred_at >= member.joined_at
+                        && seq.is_none_or(|seq| policy::see_message(member.history_from, seq))
                 })
                 .copied()
                 .collect();
