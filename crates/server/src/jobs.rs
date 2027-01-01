@@ -1,8 +1,8 @@
 //! Background jobs: a queue in Postgres, worked in-process by every replica.
 //!
 //! - [`enqueue`] adds a job, unless one that hasn't failed already has the same kind and
-//!   de-duplication key. [`enqueue_replacing`] replaces that one instead: at most one job per key
-//!   is ever waiting, and it's the newest.
+//!   de-duplication key; [`enqueue_at`] does the same for a job due later. [`enqueue_replacing`]
+//!   replaces that one instead: at most one job per key is ever waiting, and it's the newest.
 //! - The worker ([`work`]) looks for due jobs every second, and at once when its own process adds
 //!   one ([`JobSignal`]). It claims one job at a time with `FOR UPDATE SKIP LOCKED`, locking it
 //!   for 5 minutes and counting the attempt.
@@ -26,7 +26,7 @@ use sqlx::{PgExecutor, PgPool};
 use tokio::sync::Notify;
 use uuid::Uuid;
 
-use crate::{AppState, link_previews};
+use crate::{AppState, link_previews, notifications};
 
 /// Fetches a link preview into the cache for a post: `{url, account, post}`, charged to the
 /// fetching ration of `account`, the post's author. One per post, replaced when the post's link
@@ -69,6 +69,31 @@ pub async fn enqueue<'e>(
     .bind(kind)
     .bind(payload)
     .bind(dedupe_key)
+    .execute(db)
+    .await?
+    .rows_affected();
+    Ok(added == 1)
+}
+
+/// Adds a job, due at `run_at`, unless one that hasn't failed already has the same `kind` and
+/// `dedupe_key`. Returns whether it was added. The worker finds it when it's due: no need to wake
+/// it.
+pub async fn enqueue_at<'e>(
+    db: impl PgExecutor<'e>,
+    kind: &str,
+    payload: &Value,
+    dedupe_key: Option<&str>,
+    run_at: time::OffsetDateTime,
+) -> Result<bool, sqlx::Error> {
+    let added = sqlx::query(
+        "insert into jobs (id, kind, payload, dedupe_key, run_at) values ($1, $2, $3, $4, $5) \
+         on conflict (kind, dedupe_key) where failed_at is null do nothing",
+    )
+    .bind(Uuid::now_v7())
+    .bind(kind)
+    .bind(payload)
+    .bind(dedupe_key)
+    .bind(run_at)
     .execute(db)
     .await?
     .rows_affected();
@@ -280,6 +305,9 @@ pub async fn work(state: AppState, db: PgPool) {
 async fn run(state: AppState, job: Job) -> Result<Ran, String> {
     match job.kind.as_str() {
         LINK_PREVIEW_FETCH => link_previews::run_fetch_job(&state, &job.payload).await,
+        notifications::POLL_NOTIFY_CLOSED => {
+            notifications::run_poll_closed_job(&state, &job.payload).await
+        }
         other => Err(format!("no worker knows the job kind {other:?}")),
     }
 }

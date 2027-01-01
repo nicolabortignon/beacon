@@ -23,8 +23,9 @@ use crate::auth::{csrf, handlers as auth, session};
 use crate::groups::{self, members, requests};
 use crate::media::{serve as media, upload as uploads};
 use crate::{
-    AppState, comments, feed, hashtags, invites, link_previews, openapi, polls, posts, reactions,
-    sample_data, setup, users, views,
+    AppState, announcements, audit_log, comments, feed, hashtags, invites, link_previews,
+    notifications, openapi, org_chart, polls, posts, preferences, reactions, realtime, sample_data,
+    search, setup, users, views,
 };
 
 /// Where the JSON API is mounted.
@@ -62,9 +63,13 @@ pub(crate) fn documented_api_routes() -> OpenApiRouter<AppState> {
         .routes(routes!(auth::list_sessions))
         .routes(routes!(auth::revoke_session))
         .routes(routes!(auth::revoke_other_sessions))
+        .routes(routes!(preferences::get, preferences::update))
         .routes(routes!(users::update_me))
         .routes(routes!(users::list))
         .routes(routes!(users::get))
+        .routes(routes!(org_chart::top))
+        .routes(routes!(org_chart::reports))
+        .routes(routes!(org_chart::chain))
         .routes(routes!(invites::create, invites::list))
         .routes(routes!(invites::revoke))
         .routes(routes!(invites::preview))
@@ -87,6 +92,8 @@ pub(crate) fn documented_api_routes() -> OpenApiRouter<AppState> {
         .routes(routes!(feed::seen))
         .routes(routes!(hashtags::list))
         .routes(routes!(feed::hashtag))
+        .routes(routes!(search::search))
+        .routes(routes!(search::typeahead))
         .routes(routes!(comments::list, comments::create))
         .routes(routes!(comments::replies))
         .routes(routes!(comments::update, comments::delete))
@@ -102,6 +109,7 @@ pub(crate) fn documented_api_routes() -> OpenApiRouter<AppState> {
         .routes(routes!(polls::vote, polls::withdraw))
         .routes(routes!(polls::close))
         .routes(routes!(polls::voters))
+        .routes(routes!(realtime::socket::connect))
         // Uploads stream their own bodies, up to BEACON_UPLOAD_MAX_MB; every other route keeps
         // axum's default limit.
         .merge(
@@ -117,6 +125,17 @@ pub(crate) fn documented_api_routes() -> OpenApiRouter<AppState> {
             sample_data::add,
             sample_data::remove
         ))
+        .routes(routes!(notifications::list))
+        .routes(routes!(notifications::counts))
+        .routes(routes!(notifications::mark_read))
+        .routes(routes!(notifications::mark_all_read))
+        .routes(routes!(announcements::publish, announcements::list))
+        .routes(routes!(announcements::pending))
+        .routes(routes!(announcements::get, announcements::unpublish))
+        .routes(routes!(announcements::acknowledge))
+        .routes(routes!(announcements::end))
+        .routes(routes!(announcements::acknowledgements))
+        .routes(routes!(audit_log::list))
 }
 
 async fn openapi_json() -> impl IntoResponse {

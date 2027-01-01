@@ -2,6 +2,7 @@
 //! zero-width (non-)joiners, not ending with a joiner, 1–50 characters long, normalised to NFC and
 //! then lowercase.
 
+use std::ops::Range;
 use std::sync::LazyLock;
 
 use regex::Regex;
@@ -53,6 +54,27 @@ pub fn normalise_hashtag(input: &str) -> Option<String> {
 /// the sorted byte offsets of characters written as backslash escapes or character references: a
 /// `#` there never starts a hashtag.
 pub(crate) fn scan_hashtags(text: &str, literal: &[usize], mut found: impl FnMut(String)) {
+    scan_hashtag_spans(text, literal, |_, tag| found(tag));
+}
+
+/// The hashtags in plain text, such as `Extracted::plain_text`: each one's byte range in `text`,
+/// `#` included, with its normalised tag, in order. They're found by the same rules as in a post
+/// body, but with no Markdown around them, so a `#` the writer escaped counts too. Search uses
+/// it to highlight the hashtags it searched for.
+///
+/// ```
+/// let spans = beacon_content::hashtag_spans("Ready for #Launch? Not C#.");
+/// assert_eq!(spans, [(10..17, "launch".to_owned())]);
+/// ```
+pub fn hashtag_spans(text: &str) -> Vec<(Range<usize>, String)> {
+    let mut spans = Vec::new();
+    scan_hashtag_spans(text, &[], |span, tag| spans.push((span, tag)));
+    spans
+}
+
+/// Calls `found` with the byte range (from the `#`) and the normalised tag of every hashtag in
+/// `text`, skipping a `#` at one of the `literal` offsets.
+fn scan_hashtag_spans(text: &str, literal: &[usize], mut found: impl FnMut(Range<usize>, String)) {
     let mut from = 0;
     while let Some(offset) = text.get(from..).and_then(|rest| rest.find('#')) {
         let hash = from + offset;
@@ -73,7 +95,7 @@ pub(crate) fn scan_hashtags(text: &str, literal: &[usize], mut found: impl FnMut
         let body = run.as_str().trim_end_matches(JOINERS);
         from = hash + 1 + body.len();
         if body.chars().count() <= MAX_HASHTAG_LENGTH {
-            found(normalise_tag(body));
+            found(hash..from, normalise_tag(body));
         }
     }
 }
@@ -86,6 +108,28 @@ mod tests {
         let mut found = Vec::new();
         scan_hashtags(text, literal, |tag| found.push(tag));
         found
+    }
+
+    #[test]
+    fn finds_hashtag_spans_in_plain_text() {
+        let text = "#Start, (#caf\u{e9}) C#sharp page#top \u{1f680}#Go\u{301} #2fast #ok";
+        let spans = hashtag_spans(text);
+        let found: Vec<(&str, &str)> = spans
+            .iter()
+            .map(|(span, tag)| (&text[span.clone()], tag.as_str()))
+            .collect();
+
+        assert_eq!(
+            found,
+            [
+                ("#Start", "start"),
+                ("#caf\u{e9}", "caf\u{e9}"),
+                ("#ok", "ok")
+            ],
+            "not after letters, digits or emoji; not starting with a digit"
+        );
+        assert_eq!(hashtag_spans(""), []);
+        assert_eq!(hashtag_spans(&format!("#{}", "a".repeat(51))), []);
     }
 
     #[test]

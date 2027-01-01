@@ -2,7 +2,7 @@
 //! the admins' and moderators' answers.
 
 use axum::Json;
-use axum::extract::Path;
+use axum::extract::{Path, State};
 use axum::http::StatusCode;
 use serde::Serialize;
 use serde_json::json;
@@ -12,6 +12,7 @@ use utoipa::ToSchema;
 use uuid::Uuid;
 
 use super::{GroupRole, parse_id};
+use crate::AppState;
 use crate::audit::{self, Action};
 use crate::auth::session::AuthSession;
 use crate::http::{ApiError, Problem};
@@ -80,7 +81,7 @@ pub(super) async fn ask(
     group: Uuid,
     user: Uuid,
 ) -> Result<JoinRequest, ApiError> {
-    sqlx::query(
+    let asked = sqlx::query(
         "insert into group_join_requests (id, group_id, user_id) values ($1, $2, $3) \
          on conflict (group_id, user_id) where status = 'pending' do nothing",
     )
@@ -88,7 +89,12 @@ pub(super) async fn ask(
     .bind(group)
     .bind(user)
     .execute(&mut *conn)
-    .await?;
+    .await?
+    .rows_affected()
+        == 1;
+    if asked {
+        super::membership_changed(&mut *conn, group, user, None).await?;
+    }
     Ok(pending(&mut *conn, group, user)
         .await?
         .ok_or_else(|| anyhow::anyhow!("a pending request vanished"))?)
@@ -128,11 +134,13 @@ pub(super) async fn lock_pending(
     ),
 )]
 pub(crate) async fn cancel(
+    State(state): State<AppState>,
     auth: AuthSession,
     Path(id): Path<String>,
 ) -> Result<StatusCode, ApiError> {
     let group = super::visible(&auth, &id).await?;
     policy::cancel_request(&group.facts(), &group.actor(auth.user.org_role)?)?;
+    let mut tx = auth.db.begin().await?;
     let cancelled = sqlx::query(
         "update group_join_requests set status = 'cancelled', decided_at = now(), \
                 decided_by = $2 \
@@ -140,11 +148,14 @@ pub(crate) async fn cancel(
     )
     .bind(group.id)
     .bind(auth.user.id)
-    .execute(&auth.db)
+    .execute(&mut *tx)
     .await?;
     if cancelled.rows_affected() == 0 {
         return Err(ApiError::NotFound);
     }
+    super::membership_changed(&mut tx, group.id, auth.user.id, None).await?;
+    tx.commit().await?;
+    state.realtime().wake();
     Ok(StatusCode::NO_CONTENT)
 }
 
@@ -214,10 +225,11 @@ pub(crate) async fn list(
     ),
 )]
 pub(crate) async fn approve(
+    State(state): State<AppState>,
     auth: AuthSession,
     Path((id, request_id)): Path<(String, String)>,
 ) -> Result<StatusCode, ApiError> {
-    decide(auth, &id, &request_id, true).await
+    decide(&state, auth, &id, &request_id, true).await
 }
 
 /// Decline a join request
@@ -241,13 +253,15 @@ pub(crate) async fn approve(
     ),
 )]
 pub(crate) async fn decline(
+    State(state): State<AppState>,
     auth: AuthSession,
     Path((id, request_id)): Path<(String, String)>,
 ) -> Result<StatusCode, ApiError> {
-    decide(auth, &id, &request_id, false).await
+    decide(&state, auth, &id, &request_id, false).await
 }
 
 async fn decide(
+    state: &AppState,
     auth: AuthSession,
     id: &str,
     request_id: &str,
@@ -288,6 +302,7 @@ async fn decide(
         .bind(auth.user.id)
         .execute(&mut *tx)
         .await?;
+        super::membership_changed(&mut tx, group.id, user, None).await?;
     }
     audit::record(
         &mut tx,
@@ -298,7 +313,6 @@ async fn decide(
             } else {
                 Action::GroupRequestDeclined
             },
-            target_type: "group",
             target_id: Some(group.id),
             details: json!({"requestId": request_id, "userId": user}),
             ip: auth.meta.ip,
@@ -306,5 +320,6 @@ async fn decide(
     )
     .await?;
     tx.commit().await?;
+    state.realtime().wake();
     Ok(StatusCode::NO_CONTENT)
 }

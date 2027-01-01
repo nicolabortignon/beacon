@@ -12,6 +12,7 @@ import {
 import {style} from '@react-spectrum/s2/style' with {type: 'macro'};
 import {useInfiniteQuery, useQuery} from '@tanstack/react-query';
 import {useCallback, useEffect, useLayoutEffect, useRef, useState} from 'react';
+import {PAGE_HEADING_ID} from '../../../app/PageHeading';
 import {errorMessage} from '../../../lib/errors';
 import {groupQuery} from '../../../lib/groups';
 import {groupHref} from '../../../lib/links';
@@ -19,6 +20,7 @@ import {useCurrentUser} from '../../../lib/session';
 import {useNow} from '../useNow';
 import type {CommentEditorHandle} from './CommentEditor';
 import {CommentItem} from './CommentItem';
+import {commentAnchorId, commentAuthorId} from './anchors';
 import {commentsInOrder, commentsQuery, repliesInOrder, repliesQuery} from './commentsCache';
 import {NewComment} from './NewComment';
 
@@ -60,6 +62,27 @@ const note = style({margin: 0, font: 'body', color: 'gray-800'});
 
 const loading = style({display: 'flex', justifyContent: 'center'});
 
+// The comment a link pointed to takes focus on arrival; keyboard users see where it is.
+const anchored = style({
+  borderRadius: 'default',
+  outlineStyle: {default: 'none', ':focus-visible': 'solid'},
+  outlineWidth: 2,
+  outlineOffset: 4,
+  outlineColor: 'focus-ring'
+});
+
+// Where the comment a link pointed to would be, when it can't be found; it takes focus instead.
+const missingNote = style({
+  margin: 0,
+  font: 'body',
+  color: 'gray-800',
+  borderRadius: 'default',
+  outlineStyle: {default: 'none', ':focus-visible': 'solid'},
+  outlineWidth: 2,
+  outlineOffset: 4,
+  outlineColor: 'focus-ring'
+});
+
 /**
  * A ref for the wrapper of a button that goes once it has shown everything ("View earlier
  * comments"): if focus is on it as it goes, the first link or button of `target()` takes it.
@@ -82,10 +105,79 @@ function useFocusWhenGone(target: () => Element | null | undefined) {
   }, []);
 }
 
+/**
+ * The comment a link points to (a notification, `?comment=` on the post's page): a top-level
+ * comment, or with `replyId` a reply in its thread.
+ */
+export interface CommentTarget {
+  commentId: string;
+  replyId?: string;
+}
+
+/** How many more pages of comments, or of a thread, are loaded at most to find a link's comment. */
+const PAGES_TO_FIND = 10;
+
+/**
+ * Loads more of `query` until `id` is among `items`, for the comment a link points to: at most
+ * PAGES_TO_FIND more pages, one at a time, and none after a page fails. Returns whether it has
+ * stopped looking without finding it.
+ */
+function useLoadUntilFound(
+  query: {
+    data?: {pages: unknown[]};
+    hasNextPage: boolean;
+    isFetchingNextPage: boolean;
+    isFetchNextPageError: boolean;
+    fetchNextPage: () => Promise<unknown>;
+  },
+  items: readonly Comment[],
+  id: string | undefined
+): boolean {
+  const isFound = id === undefined || items.some(comment => comment.id === id);
+  const pages = query.data?.pages.length ?? 0;
+  const mayHaveIt = query.hasNextPage && pages <= PAGES_TO_FIND && !query.isFetchNextPageError;
+  const canLoadMore = !isFound && pages > 0 && mayHaveIt && !query.isFetchingNextPage;
+  const {fetchNextPage} = query;
+  useEffect(() => {
+    if (canLoadMore) void fetchNextPage();
+  }, [canLoadMore, pages, fetchNextPage]);
+  return !isFound && pages > 0 && !mayHaveIt && !query.isFetchingNextPage;
+}
+
+/** Said in place of the comment a link points to, when it can't be found. */
+const MISSING_COMMENT = 'That comment was deleted or is further back in the conversation.';
+
+/** Whether focus is where arriving on the page left it: nowhere, or on the page's heading. */
+function isFocusWhereArrivalLeftIt(): boolean {
+  const active = document.activeElement;
+  return !active || active === document.body || active.id === PAGE_HEADING_ID;
+}
+
+/**
+ * A ref for the element of the comment a link points to (or the note saying it can't be found):
+ * the first time it's on the page, it's scrolled into view and takes focus, after the page's
+ * heading has taken it on arrival. Only if focus is still where arriving left it, so a reader who
+ * has moved on isn't pulled back; and only once, so refreshes leave focus alone.
+ */
+function useRevealOnce() {
+  const revealed = useRef(false);
+  return useCallback((element: HTMLElement | null) => {
+    if (!element || revealed.current) return;
+    revealed.current = true;
+    requestAnimationFrame(() => {
+      if (!element.isConnected || !isFocusWhereArrivalLeftIt()) return;
+      element.scrollIntoView?.({block: 'center'});
+      element.focus({preventScroll: true});
+    });
+  }, []);
+}
+
 export interface CommentsProps {
   post: Post;
   /** Changes when the reader asks to write a comment: the composer takes focus. */
   focusSignal?: number;
+  /** The comment a link points to, shown and focused once it has loaded. */
+  target?: CommentTarget;
 }
 
 /**
@@ -93,7 +185,7 @@ export interface CommentsProps {
  * each with its replies one level down; then the composer. People who can't comment are told who
  * can.
  */
-export function Comments({post, focusSignal = 0}: CommentsProps) {
+export function Comments({post, focusSignal = 0, target}: CommentsProps) {
   const comments = useInfiniteQuery(commentsQuery(post.id));
   const now = useNow();
   const composer = useRef<CommentEditorHandle>(null);
@@ -104,6 +196,8 @@ export function Comments({post, focusSignal = 0}: CommentsProps) {
   const items = commentsInOrder(comments.data);
   // Once there are none left, the button goes; focus goes to the earliest comment.
   const earlierRef = useFocusWhenGone(() => listRef.current?.querySelector('li'));
+  const isMissing = useLoadUntilFound(comments, items, target?.commentId);
+  const reveal = useRevealOnce();
 
   return (
     <section
@@ -144,12 +238,34 @@ export function Comments({post, focusSignal = 0}: CommentsProps) {
           )}
           {items.length > 0 && (
             <ul ref={listRef} aria-label="Comments" className={list}>
-              {items.map(comment => (
-                <li key={comment.id} data-comment-id={comment.id}>
-                  <CommentThread comment={comment} post={post} now={now} />
-                </li>
-              ))}
+              {items.map(comment => {
+                const isTarget = comment.id === target?.commentId;
+                // The element focused is the reply, when the link is to one.
+                const isAnchor = isTarget && target?.replyId === undefined;
+                return (
+                  <li
+                    key={comment.id}
+                    id={commentAnchorId(comment.id)}
+                    data-comment-id={comment.id}
+                    ref={isAnchor ? reveal : undefined}
+                    tabIndex={isAnchor ? -1 : undefined}
+                    aria-labelledby={isAnchor ? commentAuthorId(comment.id) : undefined}
+                    className={isAnchor ? anchored : undefined}>
+                    <CommentThread
+                      comment={comment}
+                      post={post}
+                      now={now}
+                      replyTarget={isTarget ? target?.replyId : undefined}
+                    />
+                  </li>
+                );
+              })}
             </ul>
+          )}
+          {isMissing && (
+            <p ref={reveal} tabIndex={-1} className={missingNote}>
+              {MISSING_COMMENT}
+            </p>
           )}
         </>
       )}
@@ -193,9 +309,20 @@ function CommentsClosed({post}: {post: Post}) {
  * them), and Reply (on the comment or any reply) opens a composer at the end of the thread.
  * Answering a reply mentions its author, since every reply goes to the thread's comment.
  */
-function CommentThread({comment, post, now}: {comment: Comment; post: Post; now: number}) {
+function CommentThread({
+  comment,
+  post,
+  now,
+  replyTarget
+}: {
+  comment: Comment;
+  post: Post;
+  now: number;
+  /** A reply in this thread that a link points to: the thread opens to show it. */
+  replyTarget?: string;
+}) {
   const me = useCurrentUser();
-  const [showReplies, setShowReplies] = useState(false);
+  const [showReplies, setShowReplies] = useState(replyTarget !== undefined);
   const [replying, setReplying] = useState<{
     key: number;
     mention: {name: string; userId: string} | null;
@@ -236,7 +363,9 @@ function CommentThread({comment, post, now}: {comment: Comment; post: Post; now:
               </Text>
             </ActionButton>
           )}
-          {showReplies && <Replies parent={comment} onReply={reply} now={now} />}
+          {showReplies && (
+            <Replies parent={comment} onReply={reply} now={now} target={replyTarget} />
+          )}
           {replying && (
             <div className={stretch}>
               <NewComment
@@ -258,15 +387,20 @@ function CommentThread({comment, post, now}: {comment: Comment; post: Post; now:
 function Replies({
   parent,
   onReply,
-  now
+  now,
+  target
 }: {
   parent: Comment;
   onReply: (comment: Comment) => void;
   now: number;
+  /** The reply a link points to. */
+  target?: string;
 }) {
   const replies = useInfiniteQuery(repliesQuery(parent.id));
   const listRef = useRef<HTMLUListElement>(null);
   const items = repliesInOrder(replies.data);
+  const isMissing = useLoadUntilFound(replies, items, target);
+  const reveal = useRevealOnce();
   // How many replies showed when more were asked for: once there are none left, the button goes,
   // and focus goes to the first reply it brought.
   const shownBefore = useRef(0);
@@ -296,12 +430,27 @@ function Replies({
           ref={listRef}
           aria-label={`Replies to ${parent.author.displayName}`}
           className={`${list} ${stretch}`}>
-          {items.map(reply => (
-            <li key={reply.id} data-comment-id={reply.id}>
-              <CommentItem comment={reply} onReply={onReply} now={now} />
-            </li>
-          ))}
+          {items.map(reply => {
+            const isTarget = reply.id === target;
+            return (
+              <li
+                key={reply.id}
+                id={commentAnchorId(reply.id)}
+                data-comment-id={reply.id}
+                ref={isTarget ? reveal : undefined}
+                tabIndex={isTarget ? -1 : undefined}
+                aria-labelledby={isTarget ? commentAuthorId(reply.id) : undefined}
+                className={isTarget ? anchored : undefined}>
+                <CommentItem comment={reply} onReply={onReply} now={now} />
+              </li>
+            );
+          })}
         </ul>
+      )}
+      {isMissing && (
+        <p ref={reveal} tabIndex={-1} className={missingNote}>
+          {MISSING_COMMENT}
+        </p>
       )}
       {replies.hasNextPage && (
         <div ref={moreRef}>

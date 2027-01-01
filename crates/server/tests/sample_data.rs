@@ -489,10 +489,13 @@ fn volatile(table: &str) -> &'static [&'static str] {
 }
 
 async fn snapshot(db: &PgPool) -> Snapshot {
+    // The realtime stream holds only IDs, for 15 minutes, and outlives what it names by design
+    // (an event about something gone reaches nobody), so removal leaves it alone.
     let tables: Vec<String> = sqlx::query_scalar(
         "select table_name::text from information_schema.tables \
          where table_schema = 'public' and table_type = 'BASE TABLE' \
-           and table_name not in ('_sqlx_migrations', 'sample_data') order by 1",
+           and table_name not in ('_sqlx_migrations', 'sample_data') \
+           and table_name not like 'realtime\\_%' order by 1",
     )
     .fetch_all(db)
     .await
@@ -1481,6 +1484,18 @@ const KNOWN_KEYS: &[(&str, &str)] = &[
     // Into people. Removal deletes what sample people did, and refuses while real people report
     // to them; the rest, sample people never do (they can't sign in) or never have.
     (
+        "announcement_acknowledgements (user_id) -> users, on delete no action",
+        "sample people never acknowledge",
+    ),
+    (
+        "announcements (ended_by) -> users, on delete no action",
+        "sample people never end announcements",
+    ),
+    (
+        "announcements (unpublished_by) -> users, on delete no action",
+        "sample people never un-publish announcements",
+    ),
+    (
         "audit_log (actor_user_id) -> users, on delete no action",
         "sample people never act",
     ),
@@ -1535,6 +1550,14 @@ const KNOWN_KEYS: &[(&str, &str)] = &[
     (
         "media (owner_id) -> users, on delete no action",
         "sample people never upload",
+    ),
+    (
+        "notifications (actor_id) -> users, on delete cascade",
+        "deleted with the people",
+    ),
+    (
+        "notifications (recipient_id) -> users, on delete cascade",
+        "deleted with the people",
     ),
     (
         "password_credentials (user_id) -> users, on delete cascade",
@@ -1597,6 +1620,15 @@ const KNOWN_KEYS: &[(&str, &str)] = &[
     ("posts (group_id) -> groups, on delete no action", "deleted"),
     // Into the posts that go.
     (
+        "notifications (post_id) -> posts, on delete cascade",
+        "deleted with the posts",
+    ),
+    (
+        "announcements (post_id) -> posts, on delete no action",
+        "only their authors publish posts, so announcements are real people's posts in the \
+         company group, which stay",
+    ),
+    (
         "comments (post_id) -> posts, on delete no action",
         "deleted",
     ),
@@ -1625,6 +1657,11 @@ const KNOWN_KEYS: &[(&str, &str)] = &[
         "post_views (post_id) -> posts, on delete no action",
         "deleted",
     ),
+    // Into announcements, which stay.
+    (
+        "announcement_acknowledgements (announcement_id) -> announcements, on delete cascade",
+        "announcements stay",
+    ),
     // Into the comments that go.
     (
         "comment_mentions (comment_id) -> comments, on delete cascade",
@@ -1641,6 +1678,10 @@ const KNOWN_KEYS: &[(&str, &str)] = &[
     (
         "comments (parent_id, post_id) -> comments, on delete no action",
         "replies go with their parents",
+    ),
+    (
+        "notifications (comment_id, post_id) -> comments, on delete cascade",
+        "deleted with the comments",
     ),
     // Into the polls that go.
     (

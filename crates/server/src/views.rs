@@ -22,6 +22,7 @@ use crate::engagement;
 use crate::http::{ApiError, ApiJson, ApiQuery, Problem};
 use crate::page::{self, Cursor};
 use crate::policy;
+use crate::realtime::{self, Change, Scope};
 use crate::users::UserSummary;
 
 /// Most posts one report may name.
@@ -73,7 +74,7 @@ pub struct SeenByQuery {
 #[derive(Debug, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 struct SeenCursor {
-    #[serde(rename = "s", with = "time::serde::rfc3339")]
+    #[serde(rename = "s", with = "page::moment")]
     seen_at: OffsetDateTime,
     #[serde(rename = "u")]
     user: Uuid,
@@ -146,6 +147,7 @@ pub(crate) async fn report(
         .filter(|post| policy::view_counts(&post.facts, &post.actor, post.by(&auth.user)))
         .map(|post| post.id)
         .collect();
+    let group_of: HashMap<Uuid, Uuid> = posts.iter().map(|post| (post.id, post.group_id)).collect();
     if !counted.is_empty() {
         let mut tx = auth.db.begin().await?;
         // A post can be deleted outright meanwhile (removing sample data does that), so keep
@@ -158,17 +160,24 @@ pub(crate) async fn report(
                 .fetch_all(&mut *tx)
                 .await?;
         if !present.is_empty() {
-            sqlx::query(
+            let first_seen: Vec<Uuid> = sqlx::query_scalar(
                 "insert into post_views (post_id, user_id) \
                  select id, $2 from unnest($1::uuid[]) as seen (id) order by id \
-                 on conflict do nothing",
+                 on conflict do nothing returning post_id",
             )
             .bind(&present)
             .bind(auth.user.id)
-            .execute(&mut *tx)
+            .fetch_all(&mut *tx)
             .await?;
+            // Each post's group hears that it was seen by one more (`seen.changed`).
+            let changes = first_seen.into_iter().filter_map(|post_id| {
+                let group = group_of.get(&post_id)?;
+                Some((Scope::Group(*group), Change::SeenChanged { post_id }))
+            });
+            realtime::emit(&mut tx, changes).await?;
         }
         tx.commit().await?;
+        state.realtime().wake();
     }
     Ok(StatusCode::NO_CONTENT)
 }

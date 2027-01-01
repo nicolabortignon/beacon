@@ -81,7 +81,6 @@ pub(super) async fn remove(
         audit::Entry {
             actor: Some(requester.user),
             action: Action::SampleDataRemoved,
-            target_type: "instance",
             target_id: None,
             details: json!({
                 "sample": removed.sample,

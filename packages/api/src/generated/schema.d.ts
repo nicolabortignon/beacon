@@ -46,6 +46,28 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/admin/audit": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Audit log
+         * @description Who changed what the organisation answers for, newest first, paginated with `cursor` and
+         *     `limit`, and filtered by action, actor, target and time. For owners and admins. Reading the
+         *     log isn't itself audited.
+         */
+        get: operations["listAuditLog"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/admin/sample-data": {
         parameters: {
             query?: never;
@@ -87,6 +109,151 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/announcements": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Announcements
+         * @description Live and ended announcements the caller can read, newest published first, paginated with
+         *     `cursor` and `limit`.
+         */
+        get: operations["listAnnouncements"];
+        put?: never;
+        /**
+         * Publish an announcement
+         * @description Makes one of the caller's posts in the company group an announcement, pinned for everyone
+         *     else until they acknowledge it (or dismiss it, with `requiresAcknowledgement: false`). For
+         *     organisation owners and admins. A post is one announcement at a time
+         *     (`announcement_exists`), and at most 3 are live at once (`announcement_limit`). Audited.
+         *     10 an hour per person.
+         */
+        post: operations["publishAnnouncement"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/announcements/pending": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Pending announcements
+         * @description The announcements pinned for the caller: live ones they can read, didn't publish and haven't
+         *     acknowledged (or dismissed), newest published first. Clients show them above the home feed.
+         */
+        get: operations["listPendingAnnouncements"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/announcements/{id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * An announcement
+         * @description An announcement the caller can read, live or ended.
+         */
+        get: operations["getAnnouncement"];
+        put?: never;
+        post?: never;
+        /**
+         * Un-publish an announcement
+         * @description Takes an announcement back, live or ended: it's unpinned for everyone and gone from the API,
+         *     and its post is an ordinary post again, which can be published afresh. For organisation
+         *     owners and admins. Audited, with its report at that moment.
+         */
+        delete: operations["unpublishAnnouncement"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/announcements/{id}/acknowledge": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Acknowledge an announcement
+         * @description Acknowledges a live announcement, or dismisses it when it doesn't require acknowledgement:
+         *     either way it's no longer pinned for the caller, on any device. Records who and when.
+         *     Idempotent: repeating it changes nothing and answers with the first time. Not for its author
+         *     (`forbidden`); an ended announcement takes no more (`announcement_ended`). Shares the
+         *     120-a-minute limit of reactions and votes.
+         */
+        post: operations["acknowledgeAnnouncement"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/announcements/{id}/acknowledgements": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Who has acknowledged an announcement, or who hasn't
+         * @description `status=acknowledged`: the audience members who have acknowledged it (or dismissed it),
+         *     newest first, with when. `status=pending`: those who haven't yet, by name. Paginated with
+         *     `cursor` and `limit`; `total` counts the whole list. For the announcement's author and the
+         *     organisation's owners and admins. People deactivated since aren't in either list.
+         */
+        get: operations["listAnnouncementAcknowledgements"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/announcements/{id}/end": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * End an announcement
+         * @description Unpins a live announcement for everyone. It stays, with its report, which stops changing:
+         *     it takes no more acknowledgements, and its audience stays as it was. For organisation owners
+         *     and admins. Ending an ended announcement changes nothing. Audited.
+         */
+        post: operations["endAnnouncement"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/auth/login": {
         parameters: {
             query?: never;
@@ -121,7 +288,8 @@ export interface paths {
         put?: never;
         /**
          * Sign out
-         * @description Ends the session making the request and removes the session cookie.
+         * @description Ends the session making the request and removes the session cookie. Its realtime sockets
+         *     close with `4001`.
          */
         post: operations["logout"];
         delete?: never;
@@ -742,6 +910,99 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/me/notifications": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Notifications
+         * @description The caller's notifications, newest first, paginated with `cursor` and `limit`: mentions in
+         *     posts and comments, comments on their posts, replies to their comments, and polls they voted
+         *     in closing. Only those they can still read show: one about a deleted post or comment, or in a
+         *     group they can no longer read, is left out (and not counted as unread).
+         */
+        get: operations["listNotifications"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/me/notifications/read": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Mark notifications read
+         * @description Marks the caller's unread notifications read: all of them, or with `upTo` only those up to
+         *     and including that one, so notifications that arrived after the list was loaded stay unread.
+         *     Answers with the caller's unread counts. Marking read, one or all, shares one limit: 120 a
+         *     minute per person.
+         */
+        post: operations["markNotificationsRead"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/me/notifications/{id}/read": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Mark a notification read
+         * @description Marks one of the caller's notifications read, keeping the time it was first read, and answers
+         *     with the caller's unread counts. Someone else's notification, or one that doesn't exist, is
+         *     `not_found`. Marking read, one or all, shares one limit: 120 a minute per person.
+         */
+        post: operations["markNotificationRead"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/me/preferences": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * My preferences
+         * @description The caller's own preferences. A theme that was never chosen is `system`.
+         */
+        get: operations["getMyPreferences"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        /**
+         * Update my preferences
+         * @description Changes the caller's own preferences and returns them all. Not audited: they change only
+         *     how the apps look to the caller.
+         */
+        patch: operations["updateMyPreferences"];
+        trace?: never;
+    };
     "/api/v1/me/sessions": {
         parameters: {
             query?: never;
@@ -774,7 +1035,8 @@ export interface paths {
         put?: never;
         /**
          * Sign out other devices
-         * @description Ends every session of the caller's except the one making the request.
+         * @description Ends every session of the caller's except the one making the request. Their realtime sockets
+         *     close with `4001`.
          */
         post: operations["revokeMyOtherSessions"];
         delete?: never;
@@ -795,9 +1057,32 @@ export interface paths {
         post?: never;
         /**
          * Sign out a device
-         * @description Ends one of the caller's sessions. Ending the current one signs the caller out.
+         * @description Ends one of the caller's sessions. Ending the current one signs the caller out. Its realtime
+         *     sockets close with `4001`.
          */
         delete: operations["revokeMySession"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/me/unread-counts": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Unread counts
+         * @description How many notifications (and, once chat arrives, chats) the caller hasn't read, for the badges
+         *     in the navigation. Notifications that don't show (see `GET /me/notifications`) aren't
+         *     counted, and the count stops at 100, which stands for "99+". `chat` is 0 for now.
+         */
+        get: operations["getUnreadCounts"];
+        put?: never;
+        post?: never;
+        delete?: never;
         options?: never;
         head?: never;
         patch?: never;
@@ -819,6 +1104,70 @@ export interface paths {
          *     `?download=1` downloads an image too. Supports `Range`, `If-Range` and `If-None-Match`.
          */
         get: operations["getMedia"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/org-chart": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * The top of the org chart
+         * @description Active people without an active manager: nobody set, or a manager who has been
+         *     deactivated. People with reports come first, so the head of the organisation leads, then
+         *     everyone by name. Paginated with `cursor` and `limit`.
+         */
+        get: operations["getOrgChartTop"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/org-chart/{id}/chain": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Where a person sits in the org chart
+         * @description The person's managers, from the highest one reachable down to the person, who comes last:
+         *     what "Show in org chart" opens. Each with their number of reports.
+         */
+        get: operations["getOrgChartChain"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/org-chart/{id}/reports": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * A person's direct reports
+         * @description The active people who report to a person directly, by name, each with their own number of
+         *     reports. Paginated with `cursor` and `limit`.
+         */
+        get: operations["getOrgChartReports"];
         put?: never;
         post?: never;
         delete?: never;
@@ -869,7 +1218,7 @@ export interface paths {
          * Delete a post
          * @description Deletes a post for everyone. For its author while they can see the group (even after
          *     leaving a closed group), and the group's admins and moderators; deleting someone else's post
-         *     is audited.
+         *     is audited. A live announcement of the post ends with it (audited as `announcement.ended`).
          */
         delete: operations["deletePost"];
         options?: never;
@@ -1085,6 +1434,80 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/realtime": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Open the realtime stream
+         * @description Upgrades to a WebSocket that carries `RealtimeMessage`s, JSON text frames of
+         *     `{id, type, data, at}`: first `resync` if `cursor` can't be used, or the events missed since
+         *     it; then `ready`; then live events, with a `heartbeat` (and a ping) every 25 seconds. Events
+         *     about a group's content reach whoever can read its posts when each is delivered;
+         *     `membership.changed` only the person it's about. Resume by reconnecting with the `id` of the
+         *     last message, within 10 minutes. With the session cookie, the handshake must come from
+         *     Beacon's own pages (its `Origin`). Each person may have 5 sockets open, and open 30 a minute;
+         *     each IP address may have 1,000 open. Close codes: `1001` shutting down, `1009` a message over 1 KiB, `1011` server error,
+         *     `4001` the session ended (sign in again), `4008` too slow and `4010` idle (reconnect and
+         *     resume).
+         */
+        get: operations["connectRealtime"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/search": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Search
+         * @description Searches people, groups, posts and comments for `q`, finding only what the caller may see:
+         *     active people; open and closed groups, and secret groups they're in; posts and comments they
+         *     may read now, never deleted ones. Results carry plain-text snippets with highlight ranges in
+         *     UTF-16 code units, never HTML. `#hashtags` in `q` find posts with every one of them, newest
+         *     first. 60 searches a minute per person.
+         */
+        get: operations["search"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/search/typeahead": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Typeahead
+         * @description The people and groups whose names best match what's typed so far: active people, and groups
+         *     the caller can see. For search fields, as the person types; 300 requests a minute per person.
+         */
+        get: operations["searchTypeahead"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/setup": {
         parameters: {
             query?: never;
@@ -1235,6 +1658,31 @@ export interface components {
              */
             password: string;
         };
+        /** @description Someone in an announcement's audience. */
+        AcknowledgementEntry: {
+            /**
+             * Format: date-time
+             * @description When they acknowledged it (or dismissed it); `null` in the pending list.
+             */
+            acknowledgedAt: string | null;
+            user: components["schemas"]["UserSummary"];
+        };
+        /**
+         * @description Which side of an announcement's audience to list.
+         * @enum {string}
+         */
+        AcknowledgementStatus: "acknowledged" | "pending";
+        /** @description A page of who has acknowledged an announcement, or who hasn't. */
+        AcknowledgementsPage: {
+            items: components["schemas"]["AcknowledgementEntry"][];
+            /** @description Pass as `cursor` for the next page; `null` on the last page. */
+            nextCursor: string | null;
+            /**
+             * Format: int64
+             * @description Everyone on this side of the audience.
+             */
+            total: number;
+        };
         /** @description Add people to a group. */
         AddMembersRequest: {
             /** @description 1 to 50 active people. */
@@ -1252,11 +1700,119 @@ export interface components {
         AddSampleDataRequest: {
             people: components["schemas"]["SampleDataSize"];
         };
+        /** @description A company announcement: a post in the company group, published by its author. */
+        Announcement: {
+            /** @description The post's author, who published it. */
+            author: components["schemas"]["UserSummary"];
+            /**
+             * Format: date-time
+             * @description When it was ended, unpinning it for everyone; `null` while it's live.
+             */
+            endedAt: string | null;
+            /**
+             * @description The start of the post as plain text (Markdown left out, whitespace collapsed), at most
+             *     280 characters and cut at a word with "…". Empty when the post has only attachments.
+             */
+            excerpt: string;
+            /** @description The post's group: the company group. */
+            group: components["schemas"]["GroupRef"];
+            /** Format: uuid */
+            id: string;
+            /**
+             * Format: uuid
+             * @description The post it announces, which holds the full text (`/posts/{postId}`).
+             */
+            postId: string;
+            /** Format: date-time */
+            publishedAt: string;
+            report: components["schemas"]["AnnouncementReport"] | null;
+            /**
+             * @description Whether people acknowledge it (`true`) or dismiss it (`false`). Both are
+             *     `POST /announcements/{id}/acknowledge`.
+             */
+            requiresAcknowledgement: boolean;
+            /** @example The office is closed on Friday */
+            title: string;
+            viewer: components["schemas"]["AnnouncementViewer"];
+        };
+        /** @description `announcement.acknowledged`. */
+        AnnouncementAcknowledgedData: {
+            /** Format: uuid */
+            announcementId: string;
+        };
+        /**
+         * @description Why an announcement stopped being pinned.
+         * @enum {string}
+         */
+        AnnouncementEndReason: "ended" | "unpublished" | "post_deleted";
+        /** @description `announcement.ended`. */
+        AnnouncementEndedData: {
+            /** Format: uuid */
+            announcementId: string;
+            /** Format: uuid */
+            groupId: string;
+            /** Format: uuid */
+            postId: string;
+            reason: components["schemas"]["AnnouncementEndReason"];
+        };
+        /** @description A page of announcements. */
+        AnnouncementPage: {
+            /** @description Live and ended announcements the caller can read, newest published first. */
+            items: components["schemas"]["Announcement"][];
+            /** @description Pass as `cursor` for the next page; `null` on the last page. */
+            nextCursor: string | null;
+            /** @description As in `PendingAnnouncements`. */
+            viewerCanPublish: boolean;
+        };
+        /** @description `announcement.published`. */
+        AnnouncementPublishedData: {
+            /** Format: uuid */
+            announcementId: string;
+            /** Format: uuid */
+            groupId: string;
+            /** Format: uuid */
+            postId: string;
+        };
+        /** @description How an announcement is doing: for its author and the organisation's owners and admins. */
+        AnnouncementReport: {
+            /**
+             * Format: int64
+             * @description Members of the audience who acknowledged it, or dismissed it when it doesn't require
+             *     acknowledgement.
+             */
+            acknowledged: number;
+            /**
+             * Format: int64
+             * @description Who it's pinned for (or was, when it ended): the active members of its group who joined
+             *     before it ended, except its author and sample data's made-up people.
+             */
+            audience: number;
+        };
+        /** @description What the caller may do with an announcement. */
+        AnnouncementViewer: {
+            /**
+             * Format: date-time
+             * @description When the caller acknowledged it (or dismissed it), or `null`.
+             */
+            acknowledgedAt: string | null;
+            /**
+             * @description It's live and the caller didn't publish it. Repeating an acknowledgement is fine, so
+             *     clients offer it while `acknowledgedAt` is `null`: "Acknowledge", or "Dismiss" when it
+             *     doesn't require acknowledgement.
+             */
+            canAcknowledge: boolean;
+            /** @description It's live and the caller is an organisation owner or admin. */
+            canEnd: boolean;
+            /** @description The caller published it, or is an organisation owner or admin: `report` is filled in. */
+            canSeeReport: boolean;
+            /** @description The caller is an organisation owner or admin. */
+            canUnpublish: boolean;
+        };
         /**
          * @description The kinds of problems clients handle, as the `code` member of a problem.
          * @enum {string}
          */
-        ApiErrorCode: "unauthorized" | "invalid_credentials" | "setup_required" | "setup_completed" | "invalid_setup_token" | "invite_invalid" | "invite_expired" | "weak_password" | "email_taken" | "forbidden" | "not_found" | "rate_limited" | "validation_failed" | "group_archived" | "last_admin" | "company_group" | "privacy_widening" | "pin_limit" | "poll_closed" | "upload_too_large" | "storage_full" | "busy" | "sample_data_busy" | "sample_data_exists";
+        ApiErrorCode: "unauthorized" | "invalid_credentials" | "setup_required" | "setup_completed" | "invalid_setup_token" | "invite_invalid" | "invite_expired" | "weak_password" | "email_taken" | "forbidden" | "not_found" | "rate_limited" | "validation_failed" | "group_archived" | "last_admin" | "company_group" | "privacy_widening" | "pin_limit" | "poll_closed" | "upload_too_large" | "storage_full" | "busy" | "sample_data_busy" | "sample_data_exists" | "announcement_exists" | "announcement_limit" | "announcement_ended";
         /** @description An RFC 9457 problem details response. */
         ApiProblem: {
             /** @description What went wrong, for programs. */
@@ -1325,6 +1881,55 @@ export interface components {
          */
         AttachmentKind: "image" | "file";
         /**
+         * @description What happened. The first part names the kind of thing acted on (`group.`, `post.` and so on), which filters can ask for as a prefix.
+         * @enum {string}
+         */
+        AuditAction: "setup.completed" | "invite.created" | "invite.revoked" | "invite.accepted" | "session.revoked" | "user.updated" | "group.created" | "group.updated" | "group.archived" | "group.unarchived" | "group.member_added" | "group.joined_as_org_admin" | "group.member_removed" | "group.role_changed" | "group.request_approved" | "group.request_declined" | "post.removed" | "post.pinned" | "post.unpinned" | "comment.removed" | "poll.closed" | "sample_data.added" | "sample_data.removed" | "announcement.published" | "announcement.ended" | "announcement.unpublished";
+        /** @description Facts about a change, as recorded, which differ by action: for example the person added and their role. Never secrets, and never the values of profile fields. Show them as text. */
+        AuditDetails: {
+            [key: string]: unknown;
+        };
+        /** @description One entry of the audit log. */
+        AuditEntry: {
+            action: components["schemas"]["AuditAction"];
+            actor: components["schemas"]["UserSummary"] | null;
+            /** Format: date-time */
+            createdAt: string;
+            details: components["schemas"]["AuditDetails"];
+            /** Format: uuid */
+            id: string;
+            /**
+             * @description Where the request came from, when known.
+             * @example 203.0.113.10
+             */
+            ip: string | null;
+            /**
+             * Format: uuid
+             * @description What it was about; `null` for the organisation itself.
+             */
+            targetId: string | null;
+            /**
+             * @description A name for what it was about, where there's one: a group's (unless it's a secret group
+             *     the caller isn't in), a person's, an invite's email address or an announcement's title.
+             *     `null` for everything else, and once the target is gone.
+             * @example Engineering
+             */
+            targetLabel: string | null;
+            targetType: components["schemas"]["AuditTargetType"];
+        };
+        /** @description A page of the audit log. */
+        AuditPage: {
+            /** @description Newest first. */
+            items: components["schemas"]["AuditEntry"][];
+            /** @description Pass as `cursor` for the next page; `null` on the last page. */
+            nextCursor: string | null;
+        };
+        /**
+         * @description The kind of thing an entry is about. `instance` is the organisation itself (setup and sample data).
+         * @enum {string}
+         */
+        AuditTargetType: "instance" | "invite" | "session" | "user" | "group" | "post" | "comment" | "announcement";
+        /**
          * @description Signed in: the account and, for mobile clients, the session token. Web clients get an
          *     HttpOnly `beacon_session` cookie instead.
          */
@@ -1374,6 +1979,58 @@ export interface components {
              */
             replyCount: number;
             viewer: components["schemas"]["CommentViewer"];
+        };
+        /** @description `comment.updated`. */
+        CommentChangedData: {
+            /** Format: uuid */
+            commentId: string;
+            /** Format: uuid */
+            groupId: string;
+            /** Format: uuid */
+            postId: string;
+        };
+        /** @description `comment.created`. */
+        CommentCreatedData: {
+            /** Format: uuid */
+            authorId: string;
+            /**
+             * Format: int64
+             * @description The post's `commentCount` now.
+             */
+            commentCount: number;
+            /** Format: uuid */
+            commentId: string;
+            /** Format: uuid */
+            groupId: string;
+            /**
+             * Format: uuid
+             * @description The thread's top-level comment for a reply, or `null`.
+             */
+            parentId: string | null;
+            /** Format: uuid */
+            postId: string;
+        };
+        /** @description `comment.deleted`. */
+        CommentDeletedData: {
+            /**
+             * Format: int64
+             * @description The post's `commentCount` now.
+             */
+            commentCount: number;
+            /** Format: uuid */
+            commentId: string;
+            /** Format: uuid */
+            groupId: string;
+            /** Format: uuid */
+            postId: string;
+        };
+        /** @description A comment search found. */
+        CommentResult: {
+            comment: components["schemas"]["SearchComment"];
+            /** @description A snippet of what it says, as plain text, with matches highlighted. */
+            snippet: components["schemas"]["HighlightedText"];
+            /** @enum {string} */
+            type: "comment";
         };
         /** @description What the caller may do with a comment. */
         CommentViewer: {
@@ -1463,6 +2120,8 @@ export interface components {
             linkPreview?: boolean;
             poll?: components["schemas"]["PollInput"] | null;
         };
+        /** @description `resync` and `heartbeat` carry no data. */
+        EmptyData: Record<string, never>;
         /** @description A page of the home feed. */
         FeedPage: {
             /** @description Newest first. */
@@ -1550,6 +2209,15 @@ export interface components {
             /** @example Engineering */
             name: string;
             privacy: components["schemas"]["GroupPrivacy"];
+        };
+        /** @description A group search found. */
+        GroupResult: {
+            description: components["schemas"]["HighlightedText"] | null;
+            group: components["schemas"]["GroupSummary"];
+            /** @description Its name, with the query's words highlighted. */
+            name: components["schemas"]["HighlightedText"];
+            /** @enum {string} */
+            type: "group";
         };
         /**
          * @description A member's role in a group.
@@ -1679,6 +2347,13 @@ export interface components {
              */
             version: string;
         };
+        /** @description Plain text and the parts of it to highlight. Never HTML: render the ranges as text spans. */
+        HighlightedText: {
+            /** @description Sorted, not overlapping, never inside a surrogate pair. */
+            highlights: components["schemas"]["TextRange"][];
+            /** @example Thanks for the launch plan, @Ada Lovelace! */
+            text: string;
+        };
         /** @description A pending invite. */
         Invite: {
             /** Format: date-time */
@@ -1777,6 +2452,15 @@ export interface components {
             /** Format: password */
             password: string;
         };
+        /** @description Mark the caller's notifications read. */
+        MarkNotificationsReadRequest: {
+            /**
+             * Format: uuid
+             * @description Only notifications up to and including this one (IDs are in time order): pass the newest
+             *     notification shown, so any that arrived since stay unread. Left out: all of them.
+             */
+            upTo?: string;
+        };
         /**
          * @description Paths under the server's origin, such as `/api/v1/media/{id}/large`. Add `?download=1` to
          *     download. `full`: long side up to 4,096 px; `large`: up to 1,600 px; `thumb`: up to 400 px.
@@ -1786,6 +2470,12 @@ export interface components {
             full: string;
             large: string | null;
             thumb: string | null;
+        };
+        /** @description `membership.changed`. */
+        MembershipChangedData: {
+            /** Format: uuid */
+            groupId: string;
+            role: components["schemas"]["GroupRole"] | null;
         };
         /** @description The server is running but can't serve requests yet. */
         NotReady: {
@@ -1798,11 +2488,122 @@ export interface components {
             /** @enum {string} */
             status: "unavailable";
         };
+        /** @description Something someone did that the caller is told about. */
+        Notification: {
+            /**
+             * @description Who did it: the author of the post or comment, or whoever closed the poll (its author
+             *     when it closed by itself).
+             */
+            actor: components["schemas"]["UserSummary"];
+            /**
+             * Format: uuid
+             * @description The comment it's about (`comment_mention`, `post_comment`, `comment_reply`); `null` for
+             *     the others.
+             */
+            commentId: string | null;
+            /**
+             * Format: uuid
+             * @description For a reply, the top-level comment whose thread it's in, so clients can open it; `null`
+             *     otherwise.
+             */
+            commentParentId: string | null;
+            /** Format: date-time */
+            createdAt: string;
+            /**
+             * @description Plain text from the comment (comment kinds) or the post (a poll's is its question), as it
+             *     is now: at most 140 characters, never Markdown or HTML. `null` when there's no text.
+             * @example Thanks @Ada Lovelace for the notes!
+             */
+            excerpt: string | null;
+            /** @description The group of the post it's about. */
+            group: components["schemas"]["GroupRef"];
+            /** Format: uuid */
+            id: string;
+            kind: components["schemas"]["NotificationKind"];
+            /** Format: uuid */
+            postId: string;
+            /**
+             * Format: date-time
+             * @description When the caller first marked it read; `null` while it's unread.
+             */
+            readAt: string | null;
+        };
+        /** @description `notification.created`: which notification, and its kind, but nothing of its content. */
+        NotificationCreatedData: {
+            kind: components["schemas"]["NotificationKind"];
+            /** Format: uuid */
+            notificationId: string;
+        };
+        /**
+         * @description What a notification is about.
+         * @enum {string}
+         */
+        NotificationKind: "post_mention" | "comment_mention" | "post_comment" | "comment_reply" | "poll_closed";
+        /** @description A page of the caller's notifications. */
+        NotificationsPage: {
+            /** @description Newest first. */
+            items: components["schemas"]["Notification"][];
+            /** @description Pass as `cursor` for the next page; `null` on the last page. */
+            nextCursor: string | null;
+        };
+        /** @description Where a person sits in the org chart. */
+        OrgChartChain: {
+            /**
+             * @description From the highest manager reachable down to the person, who comes last. It stops at
+             *     someone without an active manager, before meeting anyone twice, or after 64 people.
+             */
+            people: components["schemas"]["OrgChartPerson"][];
+        };
+        /** @description A page of one level of the org chart. */
+        OrgChartPage: {
+            items: components["schemas"]["OrgChartPerson"][];
+            /** @description Pass as `cursor` for the next page; `null` on the last page. */
+            nextCursor: string | null;
+        };
+        /** @description A person in the org chart. */
+        OrgChartPerson: {
+            /** @example Engines */
+            department: string | null;
+            /** @example Ada Lovelace */
+            displayName: string;
+            /** Format: uuid */
+            id: string;
+            /** @example Analyst */
+            jobTitle: string | null;
+            /**
+             * Format: int64
+             * @description Active people who report to them directly.
+             * @example 4
+             */
+            reportCount: number;
+        };
         /**
          * @description An organisation-wide role.
          * @enum {string}
          */
         OrgRole: "owner" | "admin" | "member";
+        /** @description The caller's pending announcements. */
+        PendingAnnouncements: {
+            /**
+             * @description Live announcements the caller can read, didn't publish and hasn't acknowledged, newest
+             *     published first. At most 3, since that many can be live. Their `report` is always
+             *     `null`, since banners don't show it: `GET /announcements/{id}` has it.
+             */
+            items: components["schemas"]["Announcement"][];
+            /**
+             * @description Whether the caller may publish announcements (organisation owners and admins), so clients
+             *     know whether to offer it on the caller's own posts in the company group.
+             */
+            viewerCanPublish: boolean;
+        };
+        /** @description A person search found. */
+        PersonResult: {
+            /** @description Their name, with the query's words highlighted. */
+            name: components["schemas"]["HighlightedText"];
+            person: components["schemas"]["UserSummary"];
+            /** @enum {string} */
+            type: "person";
+        };
         /**
          * @description A post's poll; the post's body is the question. Results and voters are visible to everyone
          *     who can read the post.
@@ -1827,6 +2628,22 @@ export interface components {
              * Format: int64
              * @description People who voted.
              */
+            voterCount: number;
+        };
+        /** @description `poll.changed`: the results now. */
+        PollChangedData: {
+            /**
+             * Format: date-time
+             * @description When it closed, or `null` while it's open.
+             */
+            closedAt: string | null;
+            /** Format: uuid */
+            groupId: string;
+            /** @description Every option, in display order. */
+            options: components["schemas"]["PollOptionCount"][];
+            /** Format: uuid */
+            postId: string;
+            /** Format: int64 */
             voterCount: number;
         };
         /** @description A poll to create with its post. It can't be added, changed or removed later. */
@@ -1854,6 +2671,13 @@ export interface components {
             /** Format: uuid */
             id: string;
             text: string;
+            /** Format: int64 */
+            voteCount: number;
+        };
+        /** @description One poll option's votes. */
+        PollOptionCount: {
+            /** Format: uuid */
+            id: string;
             /** Format: int64 */
             voteCount: number;
         };
@@ -1903,6 +2727,30 @@ export interface components {
             seenCount: number;
             viewer: components["schemas"]["PostViewer"];
         };
+        /** @description `post.updated` and `post.deleted`. */
+        PostChangedData: {
+            /** Format: uuid */
+            groupId: string;
+            /** Format: uuid */
+            postId: string;
+        };
+        /** @description `post.created`. */
+        PostCreatedData: {
+            /** Format: uuid */
+            authorId: string;
+            /** Format: uuid */
+            groupId: string;
+            /** Format: uuid */
+            postId: string;
+        };
+        /** @description A post search found. */
+        PostResult: {
+            post: components["schemas"]["SearchPost"];
+            /** @description A snippet of what it says, as plain text, with matches highlighted. */
+            snippet: components["schemas"]["HighlightedText"];
+            /** @enum {string} */
+            type: "post";
+        };
         /** @description What the caller may do with a post. */
         PostViewer: {
             /** @description Comment and reply: members of the group who can read the post, not in archived groups. */
@@ -1914,6 +2762,14 @@ export interface components {
             canReact: boolean;
             /** @description See who has seen the post: its author and the group's admins and moderators. */
             canSeeSeenBy: boolean;
+        };
+        /** @description The caller's preferences. */
+        Preferences: {
+            theme: components["schemas"]["Theme"];
+        };
+        /** @description Changes to the caller's preferences. Fields left out stay as they are. */
+        PreferencesUpdate: {
+            theme?: components["schemas"]["Theme"];
         };
         /**
          * @description Changes to the caller's profile. Fields left out stay as they are; `null` (or an empty
@@ -1936,6 +2792,21 @@ export interface components {
              * @example Europe/London
              */
             timeZone?: string | null;
+        };
+        /** @description A post to publish as an announcement. */
+        PublishAnnouncementRequest: {
+            /**
+             * Format: uuid
+             * @description One of the caller's undeleted posts in the company group.
+             */
+            postId: string;
+            /** @description `true` (the default): people acknowledge it. `false`: they dismiss it. */
+            requiresAcknowledgement?: boolean;
+            /**
+             * @description One line of 1 to 120 characters after trimming.
+             * @example The office is closed on Friday
+             */
+            title: string;
         };
         /** @description How many people reacted with each type: all seven, zeros included. */
         ReactionCounts: {
@@ -1970,6 +2841,21 @@ export interface components {
          * @enum {string}
          */
         ReactionType: "like" | "love" | "celebrate" | "thanks" | "insightful" | "funny" | "sad";
+        /** @description `reactions.changed`: the reactions now, without anyone's own. */
+        ReactionsChangedData: {
+            /**
+             * Format: uuid
+             * @description The comment whose reactions changed, or `null` for the post's.
+             */
+            commentId: string | null;
+            counts: components["schemas"]["ReactionCounts"];
+            /** Format: uuid */
+            groupId: string;
+            /** Format: uuid */
+            postId: string;
+            /** Format: int64 */
+            total: number;
+        };
         /** @description Someone who reacted. */
         Reactor: {
             /**
@@ -1991,6 +2877,127 @@ export interface components {
         Ready: {
             /** @enum {string} */
             status: "ready";
+        };
+        /** @description `ready`. */
+        ReadyData: {
+            /**
+             * Format: int64
+             * @description How often the server sends `heartbeat`: a client that hears nothing for twice this long
+             *     should reconnect.
+             */
+            heartbeatSeconds: number;
+        };
+        /**
+         * @description What a message says, by `type`, with its `data`. Events about a group's content reach
+         *     whoever can read that group's posts when the event is delivered; `membership.changed`,
+         *     `announcement.acknowledged` and `notification.created` reach only the person they're about;
+         *     `resync`, `ready` and `heartbeat` belong to the socket.
+         */
+        RealtimeEvent: {
+            /** @description A post was written. */
+            data: components["schemas"]["PostCreatedData"];
+            /** @enum {string} */
+            type: "post.created";
+        } | {
+            /** @description A post was edited (body, attachments or link preview setting), pinned or unpinned. */
+            data: components["schemas"]["PostChangedData"];
+            /** @enum {string} */
+            type: "post.updated";
+        } | {
+            /** @description A post was deleted. */
+            data: components["schemas"]["PostChangedData"];
+            /** @enum {string} */
+            type: "post.deleted";
+        } | {
+            /** @description A comment or reply was written. */
+            data: components["schemas"]["CommentCreatedData"];
+            /** @enum {string} */
+            type: "comment.created";
+        } | {
+            /** @description A comment's body changed. */
+            data: components["schemas"]["CommentChangedData"];
+            /** @enum {string} */
+            type: "comment.updated";
+        } | {
+            /** @description A comment was deleted; deleting a top-level comment hides its replies too. */
+            data: components["schemas"]["CommentDeletedData"];
+            /** @enum {string} */
+            type: "comment.deleted";
+        } | {
+            /** @description The reactions to a post or comment changed. */
+            data: components["schemas"]["ReactionsChangedData"];
+            /** @enum {string} */
+            type: "reactions.changed";
+        } | {
+            /** @description Someone voted, changed or withdrew votes, or the poll was closed by hand. */
+            data: components["schemas"]["PollChangedData"];
+            /** @enum {string} */
+            type: "poll.changed";
+        } | {
+            /** @description Someone saw a post for the first time. */
+            data: components["schemas"]["SeenChangedData"];
+            /** @enum {string} */
+            type: "seen.changed";
+        } | {
+            /** @description The person's membership of a group, or their request to join it, changed. */
+            data: components["schemas"]["MembershipChangedData"];
+            /** @enum {string} */
+            type: "membership.changed";
+        } | {
+            /** @description A post was published as a company announcement: refetch the pending announcements. */
+            data: components["schemas"]["AnnouncementPublishedData"];
+            /** @enum {string} */
+            type: "announcement.published";
+        } | {
+            /** @description An announcement stopped being pinned: drop it. */
+            data: components["schemas"]["AnnouncementEndedData"];
+            /** @enum {string} */
+            type: "announcement.ended";
+        } | {
+            /**
+             * @description The person acknowledged (or dismissed) an announcement on one device: drop it on the
+             *     others.
+             */
+            data: components["schemas"]["AnnouncementAcknowledgedData"];
+            /** @enum {string} */
+            type: "announcement.acknowledged";
+        } | {
+            /**
+             * @description The person has a new notification: refetch the first page of notifications and the
+             *     unread counts. Sent only while the notification shows (see `GET /me/notifications`).
+             */
+            data: components["schemas"]["NotificationCreatedData"];
+            /** @enum {string} */
+            type: "notification.created";
+        } | {
+            /** @description What was missed can't be replayed: refetch whatever is on screen. */
+            data: components["schemas"]["EmptyData"];
+            /** @enum {string} */
+            type: "resync";
+        } | {
+            /** @description Replay is done: live from here. */
+            data: components["schemas"]["ReadyData"];
+            /** @enum {string} */
+            type: "ready";
+        } | {
+            /** @description Sent every `heartbeatSeconds`; its `id` moves the cursor on. */
+            data: components["schemas"]["EmptyData"];
+            /** @enum {string} */
+            type: "heartbeat";
+        };
+        /** @description One message on the realtime stream, a JSON text frame: `{id, type, data, at}`. */
+        RealtimeMessage: components["schemas"]["RealtimeEvent"] & {
+            /**
+             * Format: date-time
+             * @description When the change happened; for `ready`, `heartbeat` and `resync`, when it was sent.
+             */
+            at: string;
+            /**
+             * @description The cursor after this message: send the last one received as `cursor` to resume. It's
+             *     opaque (sealed by the server): don't parse or compare it.
+             * @example q1L2iqcC8mVfH0u1mxM1tQ1cFk0Lw3dOYqjSxZ1rBv2Xkz0Pp4fJ0k0f3sA
+             */
+            id: string;
         };
         /** @description A page of a comment's replies. */
         RepliesPage: {
@@ -2073,6 +3080,71 @@ export interface components {
          * @enum {string}
          */
         SampleDataStep: "people" | "groups" | "posts" | "engagement" | "views" | "finishing";
+        /** @description A comment or reply, as search results show it. */
+        SearchComment: {
+            author: components["schemas"]["UserSummary"];
+            /** Format: date-time */
+            createdAt: string;
+            /** Format: date-time */
+            editedAt: string | null;
+            /** @description The group of its post. */
+            group: components["schemas"]["GroupRef"];
+            /** Format: uuid */
+            id: string;
+            /**
+             * Format: uuid
+             * @description The comment it replies to, or `null` for a top-level comment.
+             */
+            parentId: string | null;
+            /**
+             * Format: uuid
+             * @description The post it's on: results link there.
+             */
+            postId: string;
+        };
+        /** @description A post, as search results show it. */
+        SearchPost: {
+            author: components["schemas"]["UserSummary"];
+            /** Format: date-time */
+            createdAt: string;
+            /** Format: date-time */
+            editedAt: string | null;
+            group: components["schemas"]["GroupRef"];
+            /** Format: uuid */
+            id: string;
+        };
+        /** @description Something search found: tell them apart by `type`. */
+        SearchResult: components["schemas"]["PersonResult"] | components["schemas"]["GroupResult"] | components["schemas"]["PostResult"] | components["schemas"]["CommentResult"];
+        /** @description A page of search results. */
+        SearchResults: {
+            /**
+             * @description The hashtags the query filtered posts by, normalised (NFC, lowercase, without `#`).
+             * @example [
+             *       "launch"
+             *     ]
+             */
+            hashtags: string[];
+            /**
+             * @description This page of results of the chosen `type`, best first. For `all`: posts and comments,
+             *     together.
+             */
+            items: components["schemas"]["SearchResult"][];
+            /** @description `all`, first page only: whether `type=groups` finds more groups than `topGroups`. */
+            moreGroups: boolean;
+            /** @description `all`, first page only: whether `type=people` finds more people than `topPeople`. */
+            morePeople: boolean;
+            /** @description Pass as `cursor`, with the same `q` and `type`, for the next page; `null` on the last. */
+            nextCursor: string | null;
+            /** @description `all`, first page only: the best 3 groups. Otherwise empty. */
+            topGroups: components["schemas"]["GroupResult"][];
+            /** @description `all`, first page only: the best 3 people. Otherwise empty. */
+            topPeople: components["schemas"]["PersonResult"][];
+        };
+        /**
+         * @description What to search.
+         * @enum {string}
+         */
+        SearchType: "all" | "people" | "groups" | "posts" | "comments";
         /** @description Someone who has seen a post. */
         SeenByEntry: {
             /**
@@ -2093,6 +3165,18 @@ export interface components {
              * @description Everyone who has seen the post.
              */
             total: number;
+        };
+        /** @description `seen.changed`. */
+        SeenChangedData: {
+            /** Format: uuid */
+            groupId: string;
+            /** Format: uuid */
+            postId: string;
+            /**
+             * Format: int64
+             * @description The post's `seenCount` now.
+             */
+            seenCount: number;
         };
         /** @description Posts the caller has seen. */
         SeenPostsRequest: {
@@ -2169,6 +3253,39 @@ export interface components {
              * @example Example Ltd
              */
             orgName: string | null;
+        };
+        /** @description A range of a text, in UTF-16 code units (JavaScript string indices), end exclusive. */
+        TextRange: {
+            /** Format: int32 */
+            end: number;
+            /** Format: int32 */
+            start: number;
+        };
+        /**
+         * @description The colour theme the apps use for this person: `system` (the default) follows the device's
+         *     light or dark setting; `light` and `dark` override it.
+         * @enum {string}
+         */
+        Theme: "system" | "light" | "dark";
+        /** @description Suggestions for what's typed so far. */
+        TypeaheadResults: {
+            /** @description The best matching groups the caller can see, by name. */
+            groups: components["schemas"]["GroupResult"][];
+            /** @description The best matching people, by name. */
+            people: components["schemas"]["PersonResult"][];
+        };
+        /** @description How many notifications and chats the caller hasn't read yet, for badges. */
+        UnreadCounts: {
+            /**
+             * Format: int64
+             * @description Unread chats: 0 until chat arrives.
+             */
+            chat: number;
+            /**
+             * Format: int64
+             * @description Unread notifications the caller can see, up to 100: 100 stands for "99+", or more.
+             */
+            notifications: number;
         };
         /** @description Change a comment's body. */
         UpdateCommentRequest: {
@@ -2340,6 +3457,83 @@ export interface operations {
             };
         };
     };
+    listAuditLog: {
+        parameters: {
+            query?: {
+                /**
+                 * @description Only these actions: a comma-separated list of up to 50 action names (`post.removed`) and
+                 *     prefixes (`group.`, every group action).
+                 * @example group.,post.removed
+                 */
+                action?: string;
+                /**
+                 * @description Only what this person did (their ID), or `system` for what Beacon did by itself.
+                 * @example system
+                 */
+                actor?: string;
+                /** @description Only entries about this kind of thing. */
+                targetType?: components["schemas"]["AuditTargetType"];
+                /** @description Only entries about this thing. Give `targetType` with it. */
+                targetId?: string;
+                /**
+                 * @description Only entries from this moment on (RFC 3339, inclusive).
+                 * @example 2027-01-01T00:00:00Z
+                 */
+                from?: string;
+                /**
+                 * @description Only entries before this moment (RFC 3339, exclusive), which is after `from`.
+                 * @example 2027-02-01T00:00:00Z
+                 */
+                to?: string;
+                /** @description The `nextCursor` of the previous page. */
+                cursor?: string;
+                /** @description Page size, 1 to 100 (default 50). */
+                limit?: number;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description A page of the audit log. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AuditPage"];
+                };
+            };
+            /** @description `unauthorized`. */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ApiProblem"];
+                };
+            };
+            /** @description `forbidden`: not an owner or admin. */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ApiProblem"];
+                };
+            };
+            /** @description `validation_failed`: a bad filter, `limit` or `cursor`; every one is named. */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ApiProblem"];
+                };
+            };
+        };
+    };
     getSampleData: {
         parameters: {
             query?: never;
@@ -2503,6 +3697,432 @@ export interface operations {
             };
             /** @description `sample_data_busy`: sample data is being added or removed. */
             409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ApiProblem"];
+                };
+            };
+        };
+    };
+    listAnnouncements: {
+        parameters: {
+            query?: {
+                /** @description The `nextCursor` of the previous page. */
+                cursor?: string;
+                /** @description Page size, 1 to 50 (default 20). */
+                limit?: number;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description A page of announcements. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AnnouncementPage"];
+                };
+            };
+            /** @description `unauthorized`. */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ApiProblem"];
+                };
+            };
+            /** @description `validation_failed`: a bad `limit` or `cursor`. */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ApiProblem"];
+                };
+            };
+        };
+    };
+    publishAnnouncement: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["PublishAnnouncementRequest"];
+            };
+        };
+        responses: {
+            /** @description Published. */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Announcement"];
+                };
+            };
+            /** @description `unauthorized`. */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ApiProblem"];
+                };
+            };
+            /** @description `forbidden`: not an owner or admin, not the post's author, or not a post in the company group. */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ApiProblem"];
+                };
+            };
+            /** @description `not_found`: no such post the caller can read. */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ApiProblem"];
+                };
+            };
+            /** @description `announcement_exists` or `announcement_limit`. */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ApiProblem"];
+                };
+            };
+            /** @description `validation_failed`: the title, or the request. */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ApiProblem"];
+                };
+            };
+            /** @description `rate_limited`. */
+            429: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ApiProblem"];
+                };
+            };
+        };
+    };
+    listPendingAnnouncements: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The caller's pending announcements. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PendingAnnouncements"];
+                };
+            };
+            /** @description `unauthorized`. */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ApiProblem"];
+                };
+            };
+        };
+    };
+    getAnnouncement: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The announcement's ID. */
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The announcement. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Announcement"];
+                };
+            };
+            /** @description `unauthorized`. */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ApiProblem"];
+                };
+            };
+            /** @description `not_found`: no such announcement the caller can read (un-published, or its post deleted, included). */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ApiProblem"];
+                };
+            };
+        };
+    };
+    unpublishAnnouncement: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The announcement's ID. */
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Un-published. */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description `unauthorized`. */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ApiProblem"];
+                };
+            };
+            /** @description `forbidden`: not an owner or admin. */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ApiProblem"];
+                };
+            };
+            /** @description `not_found`. */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ApiProblem"];
+                };
+            };
+        };
+    };
+    acknowledgeAnnouncement: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The announcement's ID. */
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Acknowledged: the announcement, with `viewer.acknowledgedAt`. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Announcement"];
+                };
+            };
+            /** @description `unauthorized`. */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ApiProblem"];
+                };
+            };
+            /** @description `forbidden`: the caller published it. */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ApiProblem"];
+                };
+            };
+            /** @description `not_found`. */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ApiProblem"];
+                };
+            };
+            /** @description `announcement_ended`. */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ApiProblem"];
+                };
+            };
+            /** @description `rate_limited`. */
+            429: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ApiProblem"];
+                };
+            };
+        };
+    };
+    listAnnouncementAcknowledgements: {
+        parameters: {
+            query: {
+                /**
+                 * @description `acknowledged`: who has, newest first. `pending`: who hasn't, by name. Read after the
+                 *     permission checks, so people who may not see the lists learn nothing from a bad value.
+                 */
+                status: components["schemas"]["AcknowledgementStatus"];
+                /** @description The `nextCursor` of the previous page of the same list. */
+                cursor?: string;
+                /** @description Page size, 1 to 50 (default 20). */
+                limit?: number;
+            };
+            header?: never;
+            path: {
+                /** @description The announcement's ID. */
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description A page of the list. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AcknowledgementsPage"];
+                };
+            };
+            /** @description `unauthorized`. */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ApiProblem"];
+                };
+            };
+            /** @description `forbidden`: not its author, an owner or an admin. */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ApiProblem"];
+                };
+            };
+            /** @description `not_found`. */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ApiProblem"];
+                };
+            };
+            /** @description `validation_failed`: a missing or bad `status`, or a bad `limit` or `cursor`. */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ApiProblem"];
+                };
+            };
+        };
+    };
+    endAnnouncement: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The announcement's ID. */
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Ended: the announcement, with `endedAt`. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Announcement"];
+                };
+            };
+            /** @description `unauthorized`. */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ApiProblem"];
+                };
+            };
+            /** @description `forbidden`: not an owner or admin. */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ApiProblem"];
+                };
+            };
+            /** @description `not_found`. */
+            404: {
                 headers: {
                     [name: string]: unknown;
                 };
@@ -4514,6 +6134,221 @@ export interface operations {
             };
         };
     };
+    listNotifications: {
+        parameters: {
+            query?: {
+                /** @description The `nextCursor` of the previous page. */
+                cursor?: string;
+                /** @description Page size, 1 to 50 (default 20). */
+                limit?: number;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description A page of notifications. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["NotificationsPage"];
+                };
+            };
+            /** @description `unauthorized`. */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ApiProblem"];
+                };
+            };
+            /** @description `validation_failed`: a bad `limit` or `cursor`. */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ApiProblem"];
+                };
+            };
+        };
+    };
+    markNotificationsRead: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["MarkNotificationsReadRequest"];
+            };
+        };
+        responses: {
+            /** @description Marked read: the caller's unread counts now. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["UnreadCounts"];
+                };
+            };
+            /** @description `unauthorized`. */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ApiProblem"];
+                };
+            };
+            /** @description `validation_failed`: `upTo` isn't an ID. */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ApiProblem"];
+                };
+            };
+            /** @description `rate_limited`. */
+            429: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ApiProblem"];
+                };
+            };
+        };
+    };
+    markNotificationRead: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The notification's ID. */
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Marked read: the caller's unread counts now. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["UnreadCounts"];
+                };
+            };
+            /** @description `unauthorized`. */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ApiProblem"];
+                };
+            };
+            /** @description `not_found`: no such notification of the caller's. */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ApiProblem"];
+                };
+            };
+            /** @description `rate_limited`. */
+            429: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ApiProblem"];
+                };
+            };
+        };
+    };
+    getMyPreferences: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The caller's preferences. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Preferences"];
+                };
+            };
+            /** @description `unauthorized`. */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ApiProblem"];
+                };
+            };
+        };
+    };
+    updateMyPreferences: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["PreferencesUpdate"];
+            };
+        };
+        responses: {
+            /** @description The caller's preferences, updated. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Preferences"];
+                };
+            };
+            /** @description `unauthorized`. */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ApiProblem"];
+                };
+            };
+            /** @description `validation_failed`. */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ApiProblem"];
+                };
+            };
+        };
+    };
     listMySessions: {
         parameters: {
             query?: never;
@@ -4611,6 +6446,35 @@ export interface operations {
             };
         };
     };
+    getUnreadCounts: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The caller's unread counts. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["UnreadCounts"];
+                };
+            };
+            /** @description `unauthorized`. */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ApiProblem"];
+                };
+            };
+        };
+    };
     getMedia: {
         parameters: {
             query?: {
@@ -4676,6 +6540,145 @@ export interface operations {
             };
             /** @description The range is past the end. */
             416: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ApiProblem"];
+                };
+            };
+        };
+    };
+    getOrgChartTop: {
+        parameters: {
+            query?: {
+                /** @description The `nextCursor` of the previous page. */
+                cursor?: string;
+                /** @description Page size, 1 to 200 (default 50). */
+                limit?: number;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description A page of the top of the chart. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["OrgChartPage"];
+                };
+            };
+            /** @description `unauthorized`. */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ApiProblem"];
+                };
+            };
+            /** @description `validation_failed`: a bad `limit` or `cursor`. */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ApiProblem"];
+                };
+            };
+        };
+    };
+    getOrgChartChain: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The person's ID. */
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Their chain, from the top down. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["OrgChartChain"];
+                };
+            };
+            /** @description `unauthorized`. */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ApiProblem"];
+                };
+            };
+            /** @description `not_found`: nobody active has this ID. */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ApiProblem"];
+                };
+            };
+        };
+    };
+    getOrgChartReports: {
+        parameters: {
+            query?: {
+                /** @description The `nextCursor` of the previous page. */
+                cursor?: string;
+                /** @description Page size, 1 to 200 (default 50). */
+                limit?: number;
+            };
+            header?: never;
+            path: {
+                /** @description The manager's ID. */
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description A page of their direct reports. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["OrgChartPage"];
+                };
+            };
+            /** @description `unauthorized`. */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ApiProblem"];
+                };
+            };
+            /** @description `not_found`: nobody active has this ID. */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ApiProblem"];
+                };
+            };
+            /** @description `validation_failed`: a bad `limit` or `cursor`. */
+            422: {
                 headers: {
                     [name: string]: unknown;
                 };
@@ -5696,6 +7699,218 @@ export interface operations {
             };
             /** @description `validation_failed`: a bad `limit` or `cursor`. */
             422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ApiProblem"];
+                };
+            };
+        };
+    };
+    connectRealtime: {
+        parameters: {
+            query?: {
+                /**
+                 * @description The `id` of the last message received, to resume after it. One that can't be used (too
+                 *     old, from another server, altered) answers `resync`.
+                 */
+                cursor?: string;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Switched to a WebSocket carrying `RealtimeMessage`s. */
+            101: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description `unauthorized`. */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ApiProblem"];
+                };
+            };
+            /** @description `forbidden`: signed in with the cookie, but not from Beacon's own pages (another site's `Origin`, or none). */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ApiProblem"];
+                };
+            };
+            /** @description `validation_failed`: a `cursor` over 128 characters. */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ApiProblem"];
+                };
+            };
+            /** @description Not a WebSocket handshake. */
+            426: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ApiProblem"];
+                };
+            };
+            /** @description `rate_limited`: this person, or this address, has as many sockets open as allowed, or this person opened 30 in the last minute. */
+            429: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ApiProblem"];
+                };
+            };
+            /** @description `busy`: the stream is starting, shutting down or full; or the database isn't available yet. */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ApiProblem"];
+                };
+            };
+        };
+    };
+    search: {
+        parameters: {
+            query?: {
+                /**
+                 * @description What to look for, 1 to 200 characters: words (matched in any form, so `launches` finds
+                 *     `launch`), `"quoted phrases"`, `or`, `-word` to leave a word out, and `#hashtags`, which
+                 *     find posts with every one of them (at most 5).
+                 * @example launch plan
+                 */
+                q?: string;
+                /** @description `all` (the default), `people`, `groups`, `posts` or `comments`. */
+                type?: components["schemas"]["SearchType"];
+                /** @description The `nextCursor` of the previous page, with the same `q` and `type`. */
+                cursor?: string;
+                /** @description Page size, 1 to 50 (default 20). */
+                limit?: number;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description A page of results. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SearchResults"];
+                };
+            };
+            /** @description `unauthorized`. */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ApiProblem"];
+                };
+            };
+            /** @description `validation_failed`: a bad `q`, `type`, `limit` or `cursor`. */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ApiProblem"];
+                };
+            };
+            /** @description `rate_limited`. */
+            429: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ApiProblem"];
+                };
+            };
+            /** @description `busy`: the search took too long. */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ApiProblem"];
+                };
+            };
+        };
+    };
+    searchTypeahead: {
+        parameters: {
+            query?: {
+                /**
+                 * @description What's typed so far, up to 200 characters. Empty, or starting with `#`, suggests nothing.
+                 * @example ad
+                 */
+                q?: string;
+                /** @description Most suggestions of each kind, 1 to 10 (default 5). */
+                limit?: number;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Suggestions. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["TypeaheadResults"];
+                };
+            };
+            /** @description `unauthorized`. */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ApiProblem"];
+                };
+            };
+            /** @description `validation_failed`: a bad `q` or `limit`. */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ApiProblem"];
+                };
+            };
+            /** @description `rate_limited`. */
+            429: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ApiProblem"];
+                };
+            };
+            /** @description `busy`: the search took too long. */
+            503: {
                 headers: {
                     [name: string]: unknown;
                 };

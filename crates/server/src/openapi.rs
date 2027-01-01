@@ -6,6 +6,7 @@ use utoipa_axum::router::OpenApiRouter;
 
 use crate::AppState;
 use crate::http::{API_PREFIX, documented_api_routes};
+use crate::realtime::RealtimeMessage;
 
 #[derive(OpenApi)]
 #[openapi(
@@ -24,19 +25,31 @@ use crate::http::{API_PREFIX, documented_api_routes};
         (name = "setup", description = "First-run setup: the organisation and its owner."),
         (name = "auth", description = "Signing in and out."),
         (name = "sessions", description = "The caller's signed-in devices."),
+        (name = "preferences", description = "The caller's own settings, such as the colour theme."),
         (name = "people", description = "Profiles and the people directory."),
         (name = "invites", description = "Inviting people by link."),
         (name = "groups", description = "Groups, their members and requests to join."),
         (name = "posts", description = "Writing, editing, deleting and pinning posts."),
         (name = "feeds", description = "The home feed, group feeds and hashtag feeds."),
         (name = "hashtags", description = "Hashtags in use."),
+        (name = "search", description = "Searching people, groups, posts and comments, and typeahead."),
         (name = "comments", description = "Comments on posts, with one level of replies."),
         (name = "reactions", description = "Reactions to posts and comments, and who reacted."),
         (name = "views", description = "Who has seen posts."),
         (name = "polls", description = "Voting in polls, closing them, and who voted."),
         (name = "media", description = "Uploads, the images and files attached to posts, and link previews."),
-        (name = "admin", description = "Running the organisation: sample data, for owners."),
+        (name = "notifications", description = "The caller's notifications, and their unread counts."),
+        (name = "announcements", description = "Company announcements, pinned until acknowledged, and who has acknowledged them."),
+        (name = "realtime", description = "The realtime event stream: a WebSocket telling clients what changed, with resume."),
+        (name = "admin", description = "Running the organisation: sample data, for owners, and the audit log, for owners and admins."),
     ),
+    // Schemas only query parameters refer to, which utoipa doesn't collect by itself, and the
+    // messages of the realtime stream, which a WebSocket carries outside any response.
+    components(schemas(
+        crate::announcements::AcknowledgementStatus,
+        crate::search::SearchType,
+        RealtimeMessage
+    )),
     modifiers(&SecuritySchemes),
 )]
 struct ApiDoc;

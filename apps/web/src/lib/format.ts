@@ -5,6 +5,7 @@ const relative = new Intl.RelativeTimeFormat(LOCALE, {numeric: 'auto'});
 const relativeAlways = new Intl.RelativeTimeFormat(LOCALE, {numeric: 'always'});
 const date = new Intl.DateTimeFormat(LOCALE, {day: 'numeric', month: 'short', year: 'numeric'});
 const dateTime = new Intl.DateTimeFormat(LOCALE, {dateStyle: 'medium', timeStyle: 'short'});
+const fullDateTime = new Intl.DateTimeFormat(LOCALE, {dateStyle: 'full', timeStyle: 'long'});
 
 const MINUTE = 60;
 const HOUR = 60 * MINUTE;
@@ -26,6 +27,11 @@ export function formatDate(iso: string): string {
 /** "5 Jan 2027, 10:00", in the browser's time zone. */
 export function formatDateTime(iso: string): string {
   return dateTime.format(new Date(iso));
+}
+
+/** "Tuesday 5 January 2027 at 10:00:05 GMT", to the second, in the browser's time zone. */
+export function formatFullDateTime(iso: string): string {
+  return fullDateTime.format(new Date(iso));
 }
 
 /**

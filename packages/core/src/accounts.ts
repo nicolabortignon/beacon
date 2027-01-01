@@ -116,6 +116,20 @@ export type ProfileUpdate = Partial<
   Pick<User, 'displayName' | 'jobTitle' | 'department' | 'location' | 'pronouns' | 'bio' | 'timeZone'>
 >;
 
+/**
+ * The colour theme the apps use for the signed-in person: `system` (the default) follows the
+ * device's light or dark setting; `light` and `dark` override it.
+ */
+export type Theme = 'system' | 'light' | 'dark';
+
+/** `GET /me/preferences`, and the answer to `PATCH /me/preferences`. Only ever your own. */
+export interface Preferences {
+  theme: Theme;
+}
+
+/** `PATCH /me/preferences`: fields left out stay as they are. */
+export type PreferencesUpdate = Partial<Preferences>;
+
 /** `POST /invites` */
 export interface CreateInviteRequest {
   email: string;
@@ -172,7 +186,11 @@ export type ApiErrorCode =
   | 'busy'
   // v0.0.6: sample data
   | 'sample_data_busy'
-  | 'sample_data_exists';
+  | 'sample_data_exists'
+  // Altair: company announcements
+  | 'announcement_exists'
+  | 'announcement_limit'
+  | 'announcement_ended';
 
 /** RFC 9457 problem details with Beacon's `code` extension. */
 export interface ApiProblem {

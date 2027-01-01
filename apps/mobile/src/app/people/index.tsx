@@ -1,8 +1,10 @@
 import type { UserSummary } from '@beacon/core';
 import { Button, InlineAlert, MAX_CONTENT_WIDTH, ProgressCircle, SearchField, Text, useTheme } from '@beacon/ui-native';
+import { Stack, useRouter } from 'expo-router';
 import { useCallback, useEffect, useReducer, useRef, useState } from 'react';
 import { AccessibilityInfo, FlatList, View } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
+import { HeaderButton } from '@/components/HeaderButton';
 import { PersonRow } from '@/components/PersonRow';
 import { listUsers } from '@/lib/accountsApi';
 import {
@@ -26,6 +28,7 @@ export default function PeopleScreen() {
   const api = useApi();
   const { colors, spacing } = useTheme();
   const insets = useSafeAreaInsets();
+  const router = useRouter();
   const [text, setText] = useState('');
   const [state, dispatch] = useReducer(directoryReducer, initialDirectoryState);
   const requestCount = useRef(0);
@@ -122,6 +125,13 @@ export default function PeopleScreen() {
 
   return (
     <View style={{ flex: 1, backgroundColor: colors.backgroundBase }}>
+      <Stack.Screen
+        options={{
+          headerRight: () => (
+            <HeaderButton label="Org chart" accessibilityHint="Shows everyone by reporting line" onPress={() => router.push('/people/org-chart')} />
+          ),
+        }}
+      />
       <View style={{ paddingHorizontal: spacing[400], paddingTop: spacing[200], paddingBottom: spacing[200] }}>
         <View style={{ width: '100%', maxWidth: MAX_CONTENT_WIDTH, alignSelf: 'center' }}>
           <SearchField label="Search people" value={text} onChangeText={setText} autoCapitalize="none" autoComplete="off" />

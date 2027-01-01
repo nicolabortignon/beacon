@@ -101,6 +101,16 @@ export default function PersonScreen() {
           Edit profile
         </Button>
       ) : null}
+      {profile.status === 'active' ? (
+        <Button
+          variant="secondary"
+          fillStyle="outline"
+          accessibilityHint="Shows where they sit in the organisation, with their managers and direct reports"
+          onPress={() => router.push({ pathname: '/people/org-chart/[id]', params: { id: profile.id } })}
+        >
+          Show in org chart
+        </Button>
+      ) : null}
       <ProfileFacts user={shown} linkEmail={!isMe} />
       {profile.manager !== null ? (
         <ListGroup title="Manager">
