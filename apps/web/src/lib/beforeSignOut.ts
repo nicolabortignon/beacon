@@ -8,6 +8,24 @@
  */
 export type SignOutQuestion = (signOut: () => void) => void;
 
+/**
+ * How long signing out waits for what the reader gave up to be cleared away (uploads deleted,
+ * while the session can still do it). No longer: a slow server doesn't keep anyone signed in.
+ */
+export const SIGN_OUT_WAITS_MS = 2000;
+
+/** Settles when `work` does, or after `ms`, whichever is first. Never fails. */
+export function settledWithin(work: Promise<unknown>, ms: number): Promise<void> {
+  return new Promise(resolve => {
+    const timer = setTimeout(resolve, ms);
+    const done = () => {
+      clearTimeout(timer);
+      resolve();
+    };
+    work.then(done, done);
+  });
+}
+
 const questions = new Set<SignOutQuestion>();
 
 /** Puts `question` to anyone signing out, until the returned function is called. */

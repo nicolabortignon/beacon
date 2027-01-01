@@ -1,7 +1,7 @@
 import {AlertDialog, DialogContainer} from '@react-spectrum/s2';
 import {useBlocker, useRouter} from '@tanstack/react-router';
 import {useCallback, useEffect, useRef, useState} from 'react';
-import {askBeforeSigningOut} from '../../lib/beforeSignOut';
+import {askBeforeSigningOut, SIGN_OUT_WAITS_MS, settledWithin} from '../../lib/beforeSignOut';
 
 const COPY = {
   post: {
@@ -30,8 +30,11 @@ export interface LeaveGuardProps {
   settling?: boolean;
   /** When the wait is over: whether it failed (a file wasn't uploaded, or saving didn't work). */
   hasFailed: boolean;
-  /** Once the reader has chosen to go without it: gives it up. */
-  onLeave: () => void;
+  /**
+   * Once the reader has chosen to go without it: gives it up, settling once what that clears
+   * away (uploads deleted) is done. Signing out waits for that, a little.
+   */
+  onLeave: () => void | Promise<unknown>;
 }
 
 /**
@@ -137,8 +140,8 @@ function Blocker({what, when, settling = false, hasFailed, onLeave}: LeaveGuardP
           autoFocusButton="cancel"
           onPrimaryAction={() => {
             const go = takeSignOut();
-            onLeave();
-            go?.();
+            // The uploads are deleted first, while the session can still do it.
+            void settledWithin(Promise.resolve(onLeave()), SIGN_OUT_WAITS_MS).then(() => go?.());
           }}>
           {`${copy.waiting} If you sign out now, ${copy.lost}`}
         </AlertDialog>

@@ -698,11 +698,8 @@ describe('leaving while files are on their way', () => {
 
   it('asks before signing out while a post waits: cancel, or sign out without it', async () => {
     const {api, user, router} = renderHome();
-    const deleted: string[] = [];
-    api.on(DELETE, ({params}) => {
-      deleted.push(`${params.id}${api.calls(LOGOUT).length > 0 ? ' after signing out' : ''}`);
-      return noContent();
-    });
+    let deleted = () => {};
+    api.on(DELETE, () => new Promise<Response>(resolve => (deleted = () => resolve(noContent()))));
     const photo = localFile('beach.jpg', 'image/jpeg');
     const film = localFile('film.mov', 'video/quicktime');
     await postWaitingFor(user, [photo, film]);
@@ -724,12 +721,19 @@ describe('leaving while files are on their way', () => {
       ).getByRole('button', {name: 'Sign out'})
     );
 
+    // The finished upload is deleted first, while the session can still do it.
+    await waitFor(() =>
+      expect(api.calls(DELETE).map(call => call.params.id)).toEqual([uploadOf(photo, 1).id])
+    );
+    expect(xhr.requests.find(request => request.file?.name === 'film.mov')?.aborted).toBe(true);
+    await act(() => new Promise(resolve => setTimeout(resolve, 100)));
+    expect(api.calls(LOGOUT)).toHaveLength(0);
+
+    deleted();
+
     expect(await screen.findByRole('heading', {level: 1, name: 'Sign in'})).toBeDefined();
     expect(router.state.location.pathname).toBe('/sign-in');
     expect(api.calls(LOGOUT)).toHaveLength(1);
-    expect(xhr.requests.find(request => request.file?.name === 'film.mov')?.aborted).toBe(true);
-    // Deleted while the session could still do it.
-    expect(deleted).toEqual([uploadOf(photo, 1).id]);
     expect(api.calls(CREATE)).toHaveLength(0);
   });
 

@@ -267,7 +267,7 @@ export function NewPostFrame({group, initialText, autoFocus}: NewPostFrameProps)
         onLeave={() => {
           // Together, so the post doesn't go once nothing is uploading.
           setWaitingToPost(false);
-          media.attachments.abandon();
+          return media.attachments.abandon();
         }}
       />
     </>
@@ -375,7 +375,7 @@ export function PostEditor({post, onDone}: PostEditorProps) {
               variant="secondary"
               onPress={() => {
                 // New uploads would otherwise wait a day on the server for a post.
-                media.attachments.abandon();
+                void media.attachments.abandon();
                 onDone();
               }}>
               Cancel
@@ -405,7 +405,7 @@ export function PostEditor({post, onDone}: PostEditorProps) {
           // Together, so the changes aren't saved once nothing is uploading.
           setWaitingToSave(false);
           // A save under way is attaching the uploads: they stay.
-          if (!save.isPending) media.attachments.abandon();
+          return save.isPending ? undefined : media.attachments.abandon();
         }}
       />
     </div>

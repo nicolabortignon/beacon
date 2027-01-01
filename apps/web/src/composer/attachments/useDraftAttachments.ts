@@ -62,9 +62,10 @@ export interface DraftAttachments {
   reset: () => void;
   /**
    * Gives the changes up (an edit cancelled): stops the uploads on their way and deletes the new
-   * ones from the server. The post's own attachments stay.
+   * ones from the server, settling once the server has answered every delete, however it did.
+   * The post's own attachments stay.
    */
-  abandon: () => void;
+  abandon: () => Promise<void>;
   /** Why some files weren't added, until the next change. */
   notice: string | null;
   isUploading: boolean;
@@ -126,8 +127,8 @@ function forgetPreview(url: string | null): void {
 }
 
 /** Deletes an upload nobody will post. If that fails, the server deletes it after a day. */
-function discard(id: string): void {
-  deleteUpload(id).catch(() => {});
+function discard(id: string): Promise<void> {
+  return deleteUpload(id).catch(() => {});
 }
 
 function percent(fraction: number): string {
@@ -386,11 +387,12 @@ export function useDraftAttachments({
     setNotice(null);
   }, [commit]);
 
-  const abandon = useCallback(() => {
-    for (const item of current.current) {
-      if (item.attachment && !item.isExisting) discard(item.attachment.id);
-    }
+  const abandon = useCallback(async () => {
+    const deletes = current.current
+      .filter(item => item.attachment && !item.isExisting)
+      .map(item => discard(item.attachment!.id));
     reset();
+    await Promise.allSettled(deletes);
   }, [reset]);
 
   // When the composer goes: nothing more to upload, and the previews can go.
