@@ -1,5 +1,6 @@
+import MarkdownIt from 'markdown-it';
 import { describe, expect, it } from 'vitest';
-import { mapHost, toAscii } from './href';
+import { createHrefEncoder, mapHost, toAscii } from './href';
 
 // punycode.js is markdown-it's dependency; this checks the port against it.
 const punycode = ((await import('punycode.js' as string)) as { default: { toASCII(input: string): string } }).default;
@@ -47,5 +48,60 @@ describe('mapHost', () => {
     expect(mapHost('A.test＠B.test')).toBe('a.test＠b.test');
     expect(mapHost('Evil.test／x')).toBe('evil.test／x');
     expect(mapHost('2001:DB8::1')).toBe('2001:db8::1');
+  });
+});
+
+describe('createHrefEncoder', () => {
+  const encode = createHrefEncoder(new MarkdownIt().utils.lib.mdurl);
+
+  it('follows mdurl around users and ports', () => {
+    const cases: [destination: string, href: string][] = [
+      ['https://[::1]/a', 'https://[::1]/a'],
+      ['http://[2001:DB8::1]:8080/p[q]', 'http://[2001:db8::1]:8080/p%5Bq%5D'],
+      ['https://u:p@[::1]:1/', 'https://u:p@[::1]:1/'],
+      ['https://a@b@[::1]/', 'https://a@b@[::1]/'],
+      ['https://[::1]:/a', 'https://[::1]:/a'],
+      ['https://[::1]@x.test/', 'https://%5B::1%5D@x.test/'],
+      ['https://@x.test/', 'https://x.test/'],
+      ['https://x.test:/a', 'https://x.test:/a'],
+      ['https://x.test:80', 'https://x.test:80'],
+      ['https://x.test/a\\b', 'https://x.test/a%5Cb'],
+      [`https://${'a'.repeat(63)}.test/`, `https://${'a'.repeat(63)}.test/`],
+      ['mailto:Ana@Example.com', 'mailto:Ana@example.com'],
+    ];
+    for (const [destination, href] of cases) expect(encode(destination), destination).toBe(href);
+  });
+
+  it('refuses web links whose host URL parsers read differently', () => {
+    for (const destination of [
+      // mdurl drops the host, or finds none.
+      'https://[]/x',
+      'https://',
+      'https://x.test@',
+      'https:x.test/a',
+      'https:/x.test',
+      'https:///x.test',
+      'http://`',
+      `https://${Array(5).fill('a'.repeat(60)).join('.')}/evil.test/login`,
+      // URL parsers end the authority at a backslash.
+      'https://good.test\\@evil.test/',
+      'https://good.test\\evil.test',
+      // mdurl ends the host early, or keeps part of a label.
+      'https://ex%61mple.test/',
+      'https://good.test;evil.test/',
+      'https://good.test|evil.test/',
+      'https://x.test:8080:/',
+      'https://[::1]`/',
+      'https://[::1]:8a/',
+      'https://a[b]:1/',
+      'https://a.b[c].d/',
+      'https://例え.テスト``/パス',
+      `https://${'a'.repeat(64)}.test/`,
+      // Brackets that hold no IPv6 address, which mdurl writes without them.
+      'https://[abc]/',
+      'https://[::1]]/',
+    ]) {
+      expect(encode(destination), destination).toBeNull();
+    }
   });
 });

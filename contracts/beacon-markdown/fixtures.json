@@ -5028,21 +5028,7 @@
         "children": [
           {
             "type": "text",
-            "text": "```"
-          },
-          {
-            "type": "link",
-            "href": "http://%60",
-            "children": [
-              {
-                "type": "text",
-                "text": "http://`"
-              }
-            ]
-          },
-          {
-            "type": "text",
-            "text": " "
+            "text": "```http://` "
           },
           {
             "type": "hashtag",
@@ -5060,9 +5046,7 @@
     "hashtags": [
       "b"
     ],
-    "links": [
-      "http://%60"
-    ],
+    "links": [],
     "plainText": "```http://` #b`"
   },
   {
@@ -5860,6 +5844,101 @@
       "https://evil.xn--testpaypal-gg99c.test/"
     ],
     "plainText": "x y"
+  },
+  {
+    "name": "a URL whose host mdurl drops renders as text",
+    "input": "See https://aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa.aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa.aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa.aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa.aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa/evil.test/login and <https://[]/x> or [the page](https:evil.test).",
+    "ast": [
+      {
+        "type": "paragraph",
+        "children": [
+          {
+            "type": "text",
+            "text": "See https://aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa.aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa.aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa.aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa.aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa/evil.test/login and https://[]/x or the page."
+          }
+        ]
+      }
+    ],
+    "mentions": [],
+    "hashtags": [],
+    "links": [],
+    "plainText": "See https://aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa.aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa.aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa.aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa.aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa/evil.test/login and https://[]/x or the page."
+  },
+  {
+    "name": "a URL whose host URL parsers read differently renders as text",
+    "input": "<https://good.test\\@evil.test/> <https://ex%61mple.test/> [a](<https://good.test;evil.test/>) ![shot](https://x.test:8080:/a.png)",
+    "ast": [
+      {
+        "type": "paragraph",
+        "children": [
+          {
+            "type": "text",
+            "text": "https://good.test\\@evil.test/ https://ex%61mple.test/ a shot"
+          }
+        ]
+      }
+    ],
+    "mentions": [],
+    "hashtags": [],
+    "links": [],
+    "plainText": "https://good.test\\@evil.test/ https://ex%61mple.test/ a shot"
+  },
+  {
+    "name": "IPv6 hosts, users and ports that both read the same stay links",
+    "input": "<https://[::1]:8080/a> <https://ana@x.test:/b> https://x.test/c\\d",
+    "ast": [
+      {
+        "type": "paragraph",
+        "children": [
+          {
+            "type": "link",
+            "href": "https://[::1]:8080/a",
+            "children": [
+              {
+                "type": "text",
+                "text": "https://[::1]:8080/a"
+              }
+            ]
+          },
+          {
+            "type": "text",
+            "text": " "
+          },
+          {
+            "type": "link",
+            "href": "https://ana@x.test:/b",
+            "children": [
+              {
+                "type": "text",
+                "text": "https://ana@x.test:/b"
+              }
+            ]
+          },
+          {
+            "type": "text",
+            "text": " "
+          },
+          {
+            "type": "link",
+            "href": "https://x.test/c%5Cd",
+            "children": [
+              {
+                "type": "text",
+                "text": "https://x.test/c\\d"
+              }
+            ]
+          }
+        ]
+      }
+    ],
+    "mentions": [],
+    "hashtags": [],
+    "links": [
+      "https://[::1]:8080/a",
+      "https://ana@x.test:/b",
+      "https://x.test/c%5Cd"
+    ],
+    "plainText": "https://[::1]:8080/a https://ana@x.test:/b https://x.test/c\\d"
   },
   {
     "name": "a bare URL ends before a right-to-left mark",

@@ -12,7 +12,7 @@ use uuid::Uuid;
 
 use crate::chars::trim_white_space;
 use crate::hashtag::scan_hashtags;
-use crate::href::web_href;
+use crate::href::{is_misleading, web_href};
 use crate::indent::{label_alone_end, read_continuation_line};
 use crate::prepare::{MARKER, Prepared, normalise, options, prepare};
 
@@ -322,7 +322,8 @@ enum Destination {
 }
 
 /// Checks a link destination after CommonMark has decoded its escapes and character references.
-/// ASCII-only case folding, as in the TypeScript parser's regular expressions.
+/// ASCII-only case folding, as in the TypeScript parser's regular expressions. A web link whose
+/// host URL parsers read differently renders as its text (see [`is_misleading`]).
 fn classify(destination: &str) -> Destination {
     let bytes = destination.as_bytes();
     if bytes.len() == 41 && bytes[..5].eq_ignore_ascii_case(b"user:") {
@@ -341,7 +342,7 @@ fn classify(destination: &str) -> Destination {
     let allowed = ["http:", "https:", "mailto:"].iter().any(|scheme| {
         bytes.len() >= scheme.len() && bytes[..scheme.len()].eq_ignore_ascii_case(scheme.as_bytes())
     });
-    if allowed {
+    if allowed && !is_misleading(destination) {
         Destination::Link
     } else {
         Destination::Unwrap
@@ -731,12 +732,16 @@ impl<'a> Extractor<'a> {
                 Some((url, url_text)) if url.start <= position => {
                     if self.added_url != Some(self.next_url) {
                         self.added_url = Some(self.next_url);
-                        let link = vec![Node::Text(Text {
-                            text: url_text.clone(),
-                            literal: Vec::new(),
-                        })];
-                        let href = web_href(url_text);
-                        self.inline().children().push(Node::Link(href, link));
+                        if is_misleading(url_text) {
+                            self.push_text(url_text, Vec::new());
+                        } else {
+                            let link = vec![Node::Text(Text {
+                                text: url_text.clone(),
+                                literal: Vec::new(),
+                            })];
+                            let href = web_href(url_text);
+                            self.inline().children().push(Node::Link(href, link));
+                        }
                     }
                     offset = url.end.min(range.end) - range.start;
                 }

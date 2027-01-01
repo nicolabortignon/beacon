@@ -65,7 +65,9 @@ const HELD_LOOSELY: Readonly<Record<string, string>> = {
  */
 const KNOWN_DIFFERENCES: Readonly<Record<string, string>> = {
   'a URL inside link text is part of that link':
-    'The text of a link shown as text, https://x.test/shown, is written as a bare URL, which becomes a link.'
+    'The text of a link shown as text, https://x.test/shown, is written as a bare URL, which becomes a link.',
+  'a URL whose host URL parsers read differently renders as text':
+    'URLs shown as text, such as https://good.test\\@evil.test/, are written as bare URLs, whose start becomes a link.'
 };
 
 /** Opens a post's tree in the editor, as editing does, and writes it out again untouched. */

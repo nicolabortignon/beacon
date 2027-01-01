@@ -26,35 +26,45 @@ const NOT_HOST: &[char] = &[
 const HOST_MAX_LENGTH: usize = 255;
 
 /// The destination of a link as [`crate::Extracted::links`] reports it, or `None` when it isn't an
-/// `http:` or `https:` URL. The scheme is lowercased first, as the TypeScript tree does.
+/// `http:` or `https:` URL, or is one whose host URL parsers read differently (see
+/// [`is_misleading`]). The scheme is lowercased first, as the TypeScript tree does.
 pub(crate) fn web_href(destination: &str) -> Option<String> {
     let colon = destination.find(':')?;
     let scheme = &destination[..colon];
     if !scheme.eq_ignore_ascii_case("http") && !scheme.eq_ignore_ascii_case("https") {
         return None;
     }
-    Some(normalize_link(&format!(
+    normalize_link(&format!(
         "{}{}",
         scheme.to_ascii_lowercase(),
         &destination[colon..]
-    )))
+    ))
+}
+
+/// Whether `destination` is an `http:` or `https:` URL whose host URL parsers, as browsers have
+/// them, read differently from `mdurl.parse` (see [`reads_the_same_host`]). Such a link could lead
+/// elsewhere than it says, so it renders as its text, as in the TypeScript tree.
+pub(crate) fn is_misleading(destination: &str) -> bool {
+    destination.split_once(':').is_some_and(|(scheme, _)| {
+        scheme.eq_ignore_ascii_case("http") || scheme.eq_ignore_ascii_case("https")
+    }) && web_href(destination).is_none()
 }
 
 /// markdown-it's `normalizeLink` for a URL whose scheme is `http:` or `https:`, with the host
-/// mapped before punycode (see [`map_host`]).
-fn normalize_link(url: &str) -> String {
+/// mapped before punycode (see [`map_host`]), or `None` when URL parsers would read another host.
+fn normalize_link(url: &str) -> Option<String> {
     let url = url.trim_matches(is_javascript_space);
     let protocol_end = url.find(':').map_or(0, |colon| colon + 1);
     let (protocol, rest) = url.split_at(protocol_end);
+    // Without slashes, mdurl finds no host.
+    let after = rest.strip_prefix("//")?;
+    let authority = Authority::parse(after);
+    if !reads_the_same_host(after, &authority) {
+        return None;
+    }
     let mut href = String::with_capacity(url.len() + 8);
     href.push_str(protocol);
-    let Some(after) = rest.strip_prefix("//") else {
-        // Without slashes, mdurl finds no host: the rest is the path.
-        encode_into(&mut href, rest);
-        return href;
-    };
     href.push_str("//");
-    let authority = Authority::parse(after);
     if let Some(auth) = authority.auth.filter(|auth| !auth.is_empty()) {
         encode_into(&mut href, auth);
         href.push('@');
@@ -81,7 +91,42 @@ fn normalize_link(url: &str) -> String {
     // mdurl encodes the path, query and fragment one by one, but they only split at `?` and `#`,
     // which are kept and can't be part of an escape, so encoding them together is the same.
     encode_into(&mut href, &authority.tail);
-    href
+    Some(href)
+}
+
+/// Whether URL parsers read the host `mdurl.parse` found in `after`, what follows `//` in an
+/// `http:` or `https:` URL, so that the link leads where it says. mdurl ends the authority at `/`,
+/// `?` or `#` and the host at `%`, `;`, `|` and other characters, keeps only the start of a label
+/// that isn't up to 63 letters, digits, `+`, `_` and `-` and moves the rest to the path, and drops
+/// a host longer than 255 UTF-16 units; markdown-it then writes `https:///evil.test/`, which a
+/// browser reads as `https://evil.test/`. URL parsers also end the authority at `\`. So the host
+/// must be all the authority holds after its last `@`, with its port, and brackets must hold an
+/// IPv6 address, which mdurl writes back. The same as `readsTheSameHost` in
+/// `packages/core/src/markdown/href.ts`.
+fn reads_the_same_host(after: &str, parsed: &Authority<'_>) -> bool {
+    let authority = &after[..after.find(['/', '?', '#']).unwrap_or(after.len())];
+    if parsed.hostname.is_empty() || authority.contains('\\') {
+        return false;
+    }
+    let host = authority
+        .rfind('@')
+        .map_or(authority, |at| &authority[at + 1..]);
+    let bracketed = host.starts_with('[');
+    let ipv6 = parsed.hostname.contains(':')
+        && parsed
+            .hostname
+            .bytes()
+            .all(|byte| byte.is_ascii_hexdigit() || matches!(byte, b':' | b'.'));
+    if bracketed && !ipv6 {
+        return false;
+    }
+    let name = if bracketed {
+        format!("[{}]", parsed.hostname)
+    } else {
+        parsed.hostname.clone()
+    };
+    // mdurl drops a colon with no port after it, as URL parsers do.
+    host == name || host == format!("{name}:{}", parsed.port)
 }
 
 /// What `mdurl.parse` finds after `//`.
@@ -361,7 +406,6 @@ mod tests {
             ("https://example.com/a b", "https://example.com/a%20b"),
             ("https://x.test/a\\", "https://x.test/a%5C"),
             ("https://x.test/`a`", "https://x.test/%60a%60"),
-            ("http://`", "http://%60"),
             (
                 "https://x.test/;/?:@&=+$,-_.!~*'()#",
                 "https://x.test/;/?:@&=+$,-_.!~*'()#",
@@ -381,7 +425,6 @@ mod tests {
             ("https://x.test/😀", "https://x.test/%F0%9F%98%80"),
             ("https://x.test/ \u{a0}\u{feff}", "https://x.test/"),
             ("https://x.test/\u{85}", "https://x.test/%C2%85"),
-            ("https:x.test/ä", "https:x.test/%C3%A4"),
         ]);
     }
 
@@ -406,7 +449,7 @@ mod tests {
     }
 
     #[test]
-    fn follows_mdurl_around_users_ports_and_odd_hosts() {
+    fn follows_mdurl_around_users_and_ports() {
         assert_hrefs(&[
             ("https://[::1]/a", "https://[::1]/a"),
             (
@@ -416,28 +459,58 @@ mod tests {
             ("https://u:p@[::1]:1/", "https://u:p@[::1]:1/"),
             ("https://a@b@[::1]/", "https://a@b@[::1]/"),
             ("https://[::1]:/a", "https://[::1]:/a"),
-            ("https://[::1]`/", "https://[::1]%60/"),
-            ("https://[::1]]/", "https://[::1%5D]/"),
-            ("https://[abc]/", "https://abc/"),
-            ("https://[]/", "https:///"),
             ("https://[::1]@x.test/", "https://%5B::1%5D@x.test/"),
-            ("https://[::1]:8a/", "https://%5B::1%5D:8a/"),
             ("https://@x.test/", "https://x.test/"),
-            ("https://a[b]:1/", "https://a:1%5Bb%5D/"),
-            ("https://a.b[c].d/", "https://a.b%5Bc%5D.d/"),
-            (
-                "https://例え.テスト``/パス",
-                "https://xn--r8jz45g.xn--zckzah%60%60/%E3%83%91%E3%82%B9",
-            ),
             ("https://x.test:/a", "https://x.test:/a"),
             ("https://x.test:80", "https://x.test:80"),
+            ("https://x.test/a\\b", "https://x.test/a%5Cb"),
         ]);
-        // A label over 63 characters ends the host, which goes on as the path; a host over 255
-        // characters is dropped.
-        let label = format!("https://{}.test/", "a".repeat(300));
+        // A label of 63 characters is the most mdurl keeps whole.
+        let label = format!("https://{}.test/", "a".repeat(63));
         assert_eq!(web_href(&label), Some(label.clone()));
-        let host = format!("https://{}/x", vec!["a".repeat(60); 5].join("."));
-        assert_eq!(web_href(&host).as_deref(), Some("https:///x"));
+    }
+
+    #[test]
+    fn refuses_hosts_that_url_parsers_read_differently() {
+        let long_label = format!("https://{}.test/", "a".repeat(64));
+        let long_host = format!(
+            "https://{}/evil.test/login",
+            vec!["a".repeat(60); 5].join(".")
+        );
+        for destination in [
+            // mdurl drops the host, or finds none.
+            "https://[]/x",
+            "https://",
+            "https://x.test@",
+            "https:x.test/a",
+            "https:/x.test",
+            "https:///x.test",
+            "http://`",
+            &long_host,
+            // URL parsers end the authority at a backslash.
+            "https://good.test\\@evil.test/",
+            "https://good.test\\evil.test",
+            // mdurl ends the host early, or keeps part of a label.
+            "https://ex%61mple.test/",
+            "https://good.test;evil.test/",
+            "https://good.test|evil.test/",
+            "https://x.test:8080:/",
+            "https://[::1]`/",
+            "https://[::1]:8a/",
+            "https://a[b]:1/",
+            "https://a.b[c].d/",
+            "https://例え.テスト``/パス",
+            &long_label,
+            // Brackets that hold no IPv6 address, which mdurl writes without them.
+            "https://[abc]/",
+            "https://[::1]]/",
+        ] {
+            assert_eq!(web_href(destination), None, "{destination:?}");
+            assert!(is_misleading(destination), "{destination:?}");
+        }
+        for destination in ["mailto:a@x.test", "javascript:x", "https://x.test/"] {
+            assert!(!is_misleading(destination), "{destination:?}");
+        }
     }
 
     #[test]

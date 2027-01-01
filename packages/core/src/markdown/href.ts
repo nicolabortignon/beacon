@@ -119,13 +119,49 @@ export function toAscii(domain: string): string {
   return prefix + labels.map((label) => (/[^\0-\x7F]/.test(label) ? `xn--${encodeLabel(label)}` : label)).join('.');
 }
 
+/** The schemes of web links. */
+const WEB_PROTOCOL = /^https?:$/i;
+
+/** What an IPv6 address may hold inside its brackets. */
+const IPV6 = /^[0-9a-f.]*:[0-9a-f.:]*$/i;
+
+/**
+ * Whether URL parsers, as browsers have them, read the host mdurl found in an `http:` or `https:`
+ * URL, so that the link leads where it says. mdurl ends the authority at `/`, `?` or `#` and the
+ * host at `%`, `;`, `|` and other characters, keeps only the start of a label that isn't up to 63
+ * letters, digits, `+`, `_` and `-` and moves the rest to the path, drops a host longer than 255
+ * UTF-16 units, and reads no host without `//`. markdown-it then writes `https:///evil.test/`,
+ * which a browser reads as `https://evil.test/`. URL parsers also end the authority at `\`. So the
+ * host must be all the authority holds after its last `@`, with its port, and brackets must hold
+ * an IPv6 address, which mdurl writes back. The same as `reads_the_same_host` in
+ * crates/content/src/href.rs.
+ */
+function readsTheSameHost(url: string, parsed: ReturnType<Mdurl['parse']>): boolean {
+  const hostname = parsed.hostname ?? '';
+  const rest = url.trim().slice(parsed.protocol?.length ?? 0);
+  if (hostname === '' || !rest.startsWith('//')) return false;
+  const after = rest.slice(2);
+  const end = after.search(/[/?#]/);
+  const authority = end < 0 ? after : after.slice(0, end);
+  if (authority.includes('\\')) return false;
+  const host = authority.slice(authority.lastIndexOf('@') + 1);
+  const bracketed = host.startsWith('[');
+  if (bracketed && !IPV6.test(hostname)) return false;
+  const name = bracketed ? `[${hostname}]` : hostname;
+  // mdurl drops a colon with no port after it, as URL parsers do.
+  return host === name || host === `${name}:${parsed.port ?? ''}`;
+}
+
 /**
  * markdown-it's normalizeLink, with the host mapped (see mapHost) before punycode: mdurl splits the
- * URL into its parts, each part is percent-encoded, and mdurl joins them again.
+ * URL into its parts, each part is percent-encoded, and mdurl joins them again. An `http:` or
+ * `https:` URL whose host URL parsers read differently (see readsTheSameHost) gives null: it
+ * isn't a link.
  */
-export function createHrefEncoder(mdurl: Mdurl): (url: string) => string {
+export function createHrefEncoder(mdurl: Mdurl): (url: string) => string | null {
   return (url) => {
     const parsed = mdurl.parse(url, true);
+    if (WEB_PROTOCOL.test(parsed.protocol ?? '') && !readsTheSameHost(url, parsed)) return null;
     if (parsed.hostname && (!parsed.protocol || RECODE_HOSTNAME_FOR.includes(parsed.protocol))) {
       try {
         parsed.hostname = toAscii(mapHost(parsed.hostname));

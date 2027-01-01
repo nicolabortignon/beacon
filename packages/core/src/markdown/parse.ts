@@ -10,7 +10,7 @@ import { normaliseBlockTabs, trimWhiteSpace } from './text';
 interface Parser {
   md: MarkdownItInstance;
   /** markdown-it's normalizeLink, host mapping added (see href.ts): percent-encoding and punycode. */
-  encodeHref: (url: string) => string;
+  encodeHref: (url: string) => string | null;
 }
 
 let parser: Parser | undefined;
@@ -134,7 +134,7 @@ type BlockFrame =
   | { kind: 'container'; blocks: Block[]; close: (blocks: Block[]) => Block | null }
   | { kind: 'list'; ordered: boolean; start: number | null; items: Block[][] };
 
-function convertBlocks(tokens: Token[], md: MarkdownItInstance, encodeHref: (url: string) => string): Block[] {
+function convertBlocks(tokens: Token[], md: MarkdownItInstance, encodeHref: (url: string) => string | null): Block[] {
   const root: Block[] = [];
   const stack: BlockFrame[] = [];
   const add = (block: Block) => {
@@ -221,9 +221,10 @@ function withoutFinalNewline(text: string): string {
 /**
  * The `href` of an allowed destination: its scheme in lowercase, so renderers can compare it
  * exactly, then percent-encoding and punycode (see href.ts). Allowed destinations start with
- * `http:`, `https:` or `mailto:`, so the first colon ends the scheme.
+ * `http:`, `https:` or `mailto:`, so the first colon ends the scheme. Null for a web URL whose
+ * host URL parsers read differently: the link renders as its text.
  */
-function linkHref(destination: string, encodeHref: (url: string) => string): string {
+function linkHref(destination: string, encodeHref: (url: string) => string | null): string | null {
   const colon = destination.indexOf(':');
   return encodeHref(destination.slice(0, colon).toLowerCase() + destination.slice(colon));
 }
@@ -302,7 +303,7 @@ function plainName(nodes: RawInline[]): string {
   return name;
 }
 
-function convertInline(tokens: Token[], encodeHref: (url: string) => string): Inline[] {
+function convertInline(tokens: Token[], encodeHref: (url: string) => string | null): Inline[] {
   const root: InlineFrame = { kind: 'root', children: [] };
   const stack: InlineFrame[] = [root];
   const top = () => stack[stack.length - 1] ?? root;
@@ -397,8 +398,9 @@ function convertInline(tokens: Token[], encodeHref: (url: string) => string): In
       case 'link_open': {
         const href = String(token.attrGet('href') ?? '');
         const destination = insideLink() ? ({ kind: 'text' } as const) : classifyDestination(href);
+        const encoded = destination.kind === 'link' ? linkHref(href, encodeHref) : null;
         if (destination.kind === 'mention') stack.push({ kind: 'mention', userId: destination.userId, children: [] });
-        else if (destination.kind === 'link') stack.push({ kind: 'link', href: linkHref(href, encodeHref), children: [] });
+        else if (encoded !== null) stack.push({ kind: 'link', href: encoded, children: [] });
         else stack.push({ kind: 'unwrap', children: [] });
         break;
       }
@@ -414,8 +416,9 @@ function convertInline(tokens: Token[], encodeHref: (url: string) => string): In
         const alt: RawInline[] = [];
         altText(token.children ?? [], alt);
         const src = String(token.attrGet('src') ?? '');
-        if (!insideLink() && classifyDestination(src).kind === 'link') {
-          top().children.push({ type: 'link', href: linkHref(src, encodeHref), children: alt });
+        const encoded = !insideLink() && classifyDestination(src).kind === 'link' ? linkHref(src, encodeHref) : null;
+        if (encoded !== null) {
+          top().children.push({ type: 'link', href: encoded, children: alt });
         } else {
           for (const node of alt) append(top().children, node);
         }
