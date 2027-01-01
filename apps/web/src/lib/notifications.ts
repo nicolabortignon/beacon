@@ -75,27 +75,28 @@ export const unreadCountsQuery = queryOptions({
 
 /**
  * Sets `readAt` (null: unread again) on the cached notifications `pick` chooses, on every page
- * loaded. Returns the IDs of those it changed.
+ * loaded. Returns the IDs of those it changed; the cache is left alone when there are none.
  */
 export function writeReadAt(
   queryClient: QueryClient,
   pick: (notification: Notification) => boolean,
   readAt: string | null
 ): string[] {
-  const changed: string[] = [];
-  queryClient.setQueryData<NotificationsData>(notificationKeys.list(), data => {
-    if (!data) return data;
-    return {
-      ...data,
-      pages: data.pages.map(page => ({
-        ...page,
-        items: page.items.map(notification => {
-          if (notification.readAt === readAt || !pick(notification)) return notification;
-          changed.push(notification.id);
-          return {...notification, readAt};
-        })
-      }))
-    };
+  const data = queryClient.getQueryData<NotificationsData>(notificationKeys.list());
+  const changes = (notification: Notification) =>
+    notification.readAt !== readAt && pick(notification);
+  const changed = (data?.pages ?? []).flatMap(page =>
+    page.items.filter(changes).map(notification => notification.id)
+  );
+  if (!data || changed.length === 0) return changed;
+  queryClient.setQueryData<NotificationsData>(notificationKeys.list(), {
+    ...data,
+    pages: data.pages.map(page => ({
+      ...page,
+      items: page.items.map(notification =>
+        changes(notification) ? {...notification, readAt} : notification
+      )
+    }))
   });
   return changed;
 }

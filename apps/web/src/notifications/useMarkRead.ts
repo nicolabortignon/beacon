@@ -1,22 +1,52 @@
-import type {UnreadCounts} from '@beacon/core';
+import type {Notification, UnreadCounts} from '@beacon/core';
 import {type QueryClient, useMutation, useQueryClient} from '@tanstack/react-query';
 import {errorMessage} from '../lib/errors';
 import {notificationKeys, notificationsApi, writeReadAt} from '../lib/notifications';
 import {toast} from '../lib/toast';
 import {announce} from '../ui/announce';
 
-/**
- * Stops loading the list and the counts, so an answer already on its way can't undo what's about to
- * be shown.
- */
-async function holdNotifications(queryClient: QueryClient) {
-  await queryClient.cancelQueries({queryKey: notificationKeys.all});
+const LIST_KEY = notificationKeys.list()[1];
+const COUNTS_KEY = notificationKeys.unreadCounts()[1];
+
+/** What a request to mark read shows before the server answers. */
+interface Marked {
+  /** The notifications it marks read. */
+  pick: (notification: Notification) => boolean;
+  readAt: string;
+  /** The badges' counts it shows meanwhile. */
+  counts: UnreadCounts | undefined;
 }
 
-function setCounts(queryClient: QueryClient, update: (counts: UnreadCounts) => UnreadCounts) {
-  queryClient.setQueryData<UnreadCounts>(notificationKeys.unreadCounts(), counts =>
-    counts ? update(counts) : counts
-  );
+/**
+ * Keeps `marked` on screen while the request is on its way: whatever arrives for the list or the
+ * counts meanwhile (a refresh when the window regains focus, the minute's check, "Show more") may
+ * predate the request, so it's shown marked too. Nothing is cancelled, so a page the reader asked
+ * for still arrives. The server's answer settles it. Returns a function that stops.
+ */
+function keepMarked(queryClient: QueryClient, marked: Marked): () => void {
+  return queryClient.getQueryCache().subscribe(event => {
+    if (event.type !== 'updated' || event.action.type !== 'success' || event.action.manual) return;
+    const [scope, part] = event.query.queryKey;
+    if (scope !== notificationKeys.all[0]) return;
+    if (part === LIST_KEY) writeReadAt(queryClient, marked.pick, marked.readAt);
+    if (part === COUNTS_KEY && marked.counts) {
+      queryClient.setQueryData(notificationKeys.unreadCounts(), marked.counts);
+    }
+  });
+}
+
+/** Shows `pick`'s notifications read, and `counts` (from what's shown now) on the badges. */
+function showMarked(
+  queryClient: QueryClient,
+  pick: Marked['pick'],
+  counts: (shown: UnreadCounts, changed: readonly string[]) => UnreadCounts
+): Marked & {changed: string[]; before: UnreadCounts | undefined} {
+  const readAt = new Date().toISOString();
+  const changed = writeReadAt(queryClient, pick, readAt);
+  const before = queryClient.getQueryData<UnreadCounts>(notificationKeys.unreadCounts());
+  const after = before && counts(before, changed);
+  if (after) queryClient.setQueryData(notificationKeys.unreadCounts(), after);
+  return {pick, readAt, counts: after, changed, before};
 }
 
 /**
@@ -29,29 +59,25 @@ export function useMarkNotificationRead() {
   const queryClient = useQueryClient();
   const {mutate} = useMutation({
     mutationFn: (id: string) => notificationsApi.markRead(id),
-    onMutate: async id => {
-      await holdNotifications(queryClient);
-      const changed = writeReadAt(
+    onMutate: id => {
+      const marked = showMarked(
         queryClient,
         notification => notification.id === id && notification.readAt === null,
-        new Date().toISOString()
+        // 100 stands for "99+": one fewer may still be 100 or more.
+        (counts, changed) =>
+          changed.length === 0 || counts.notifications >= 100
+            ? counts
+            : {...counts, notifications: Math.max(0, counts.notifications - 1)}
       );
-      // 100 stands for "99+": one fewer may still be 100 or more.
-      if (changed.length > 0) {
-        setCounts(queryClient, counts => ({
-          ...counts,
-          notifications:
-            counts.notifications >= 100
-              ? counts.notifications
-              : Math.max(0, counts.notifications - 1)
-        }));
-      }
+      return {stop: keepMarked(queryClient, marked)};
     },
     onSuccess: counts => queryClient.setQueryData(notificationKeys.unreadCounts(), counts),
-    onError: (_error, id) => {
+    onError: (_error, id, context) => {
+      context?.stop();
       writeReadAt(queryClient, notification => notification.id === id, null);
       void queryClient.invalidateQueries({queryKey: notificationKeys.all});
-    }
+    },
+    onSettled: (_data, _error, _id, context) => context?.stop()
   });
   return mutate;
 }
@@ -59,35 +85,39 @@ export function useMarkNotificationRead() {
 /**
  * "Mark all as read": every notification up to and including `upTo` (the newest shown, so any
  * that arrived since stay unread), at once in the list and the badges, then on the server. Screen
- * readers hear when it's done. If it fails, they're unread again, and a toast says why.
+ * readers hear when it's done, and the list is loaded afresh to match the server. If it fails,
+ * they're unread again, a toast says why, and everything is loaded afresh.
  */
 export function useMarkAllNotificationsRead() {
   const queryClient = useQueryClient();
   return useMutation({
     mutationFn: (upTo: string) => notificationsApi.markAllRead({upTo}),
-    onMutate: async upTo => {
-      await holdNotifications(queryClient);
-      const counts = queryClient.getQueryData<UnreadCounts>(notificationKeys.unreadCounts());
+    onMutate: upTo => {
       // IDs are UUIDv7s, the same length in lowercase hex, so they sort in time order as text.
-      const changed = writeReadAt(
+      const marked = showMarked(
         queryClient,
         notification => notification.readAt === null && notification.id <= upTo,
-        new Date().toISOString()
+        counts => ({...counts, notifications: 0})
       );
-      setCounts(queryClient, current => ({...current, notifications: 0}));
-      return {changed, counts};
+      return {changed: marked.changed, counts: marked.before, stop: keepMarked(queryClient, marked)};
     },
     onSuccess: counts => {
       queryClient.setQueryData(notificationKeys.unreadCounts(), counts);
       announce('All notifications marked as read.');
     },
     onError: (error, _upTo, context) => {
+      context?.stop();
       const changed = new Set(context?.changed);
       writeReadAt(queryClient, notification => changed.has(notification.id), null);
       if (context?.counts) {
         queryClient.setQueryData(notificationKeys.unreadCounts(), context.counts);
       }
       toast('negative', `Your notifications weren’t marked as read. ${errorMessage(error)}`);
+      void queryClient.invalidateQueries({queryKey: notificationKeys.all});
+    },
+    onSettled: (_counts, _error, _upTo, context) => {
+      context?.stop();
+      void queryClient.invalidateQueries({queryKey: notificationKeys.list()});
     }
   });
 }

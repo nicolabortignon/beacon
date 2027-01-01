@@ -170,9 +170,21 @@ describe('the notifications page', () => {
   });
 
   it('marks all as read, up to the newest shown, and says so', async () => {
-    const {user, api} = renderNotifications(notificationsFixture(3, 3), {
+    let marked = false;
+    const {user, api} = renderNotifications([], {
       counts: {notifications: 3, chat: 0},
-      routes: {[MARK_ALL]: () => json({notifications: 0, chat: 0})}
+      routes: {
+        [LIST]: () =>
+          json(
+            notificationsPageFixture(
+              notificationsFixture(3, 3, {readAt: marked ? '2027-01-01T10:00:00Z' : null})
+            )
+          ),
+        [MARK_ALL]: () => {
+          marked = true;
+          return json({notifications: 0, chat: 0});
+        }
+      }
     });
     const grid = await list();
     expect(within(grid).getAllByRole('row', {name: /^Unread/})).toHaveLength(3);
@@ -188,6 +200,98 @@ describe('the notifications page', () => {
     // The button goes with the last unread one; focus goes to the list.
     expect(screen.queryByRole('button', {name: 'Mark all as read'})).toBeNull();
     await waitFor(() => expect(document.activeElement).toBe(within(grid).getAllByRole('row')[0]));
+  });
+
+  it('keeps them read while the request is on its way, then loads the list afresh', async () => {
+    vi.useFakeTimers({shouldAdvanceTime: true});
+    try {
+      // The server: three unread until the request to mark them read has been answered.
+      let marked = false;
+      const answer = held();
+      const {user, api} = renderNotifications([], {
+        routes: {
+          [LIST]: () =>
+            json(
+              notificationsPageFixture(
+                notificationsFixture(3, 3, {readAt: marked ? '2027-01-01T10:00:00Z' : null})
+              )
+            ),
+          [COUNTS]: () => json({notifications: marked ? 0 : 3, chat: 0}),
+          [MARK_ALL]: async () => {
+            await answer.until;
+            marked = true;
+            return json({notifications: 0, chat: 0});
+          }
+        }
+      });
+      const grid = await list();
+      await waitFor(() => expect(bellLabel()).toBe('Notifications, 3 unread'));
+
+      await user.click(screen.getByRole('button', {name: 'Mark all as read'}));
+      expect(within(grid).queryAllByRole('row', {name: /^Unread/})).toHaveLength(0);
+      // The minute's check lands before the server has marked them: it still counts three.
+      const countsBefore = api.calls(COUNTS).length;
+      await act(() => vi.advanceTimersByTimeAsync(UNREAD_COUNTS_REFRESH_MS));
+      await waitFor(() => expect(api.calls(COUNTS).length).toBeGreaterThan(countsBefore));
+
+      expect(bellLabel()).toBe('Notifications');
+      expect(within(grid).queryAllByRole('row', {name: /^Unread/})).toHaveLength(0);
+
+      const listsBefore = api.calls(LIST).length;
+      answer.release();
+      await waitFor(() => expect(api.calls(LIST).length).toBeGreaterThan(listsBefore));
+      await waitFor(() => expect(lastAnnouncement()).toBe('All notifications marked as read.'));
+      expect(within(grid).getAllByRole('row')).toHaveLength(3);
+      expect(within(grid).queryAllByRole('row', {name: /^Unread/})).toHaveLength(0);
+      expect(bellLabel()).toBe('Notifications');
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it('still shows more when asked just before marking all read', async () => {
+    let marked = false;
+    const nextPage = held();
+    const answer = held();
+    const readAt = () => (marked ? '2027-01-01T10:00:00Z' : null);
+    const {user, api} = renderNotifications([], {
+      counts: {notifications: 25, chat: 0},
+      routes: {
+        [LIST]: async ({url}) => {
+          if (url.searchParams.get('cursor') !== 'page-2') {
+            return json(
+              notificationsPageFixture(notificationsFixture(20, 30, {readAt: readAt()}), 'page-2')
+            );
+          }
+          await nextPage.until;
+          return json(notificationsPageFixture(notificationsFixture(5, 10, {readAt: readAt()})));
+        },
+        [MARK_ALL]: async () => {
+          await answer.until;
+          marked = true;
+          return json({notifications: 0, chat: 0});
+        }
+      }
+    });
+    const grid = await list();
+    await waitFor(() => expect(within(grid).getAllByRole('row')).toHaveLength(20));
+
+    await user.click(screen.getByRole('button', {name: 'Show more notifications'}));
+    await waitFor(() => expect(api.calls(LIST)).toHaveLength(2));
+    await user.click(screen.getByRole('button', {name: 'Mark all as read'}));
+    nextPage.release();
+
+    // The next page wasn't dropped, and what it brought is older than the newest shown: read too.
+    await waitFor(() => expect(within(grid).getAllByRole('row')).toHaveLength(25));
+    expect(within(grid).queryAllByRole('row', {name: /^Unread/})).toHaveLength(0);
+    expect(api.calls(MARK_ALL).map(request => request.body)).toEqual([
+      {upTo: notificationFixture(30).id}
+    ]);
+
+    answer.release();
+    await waitFor(() => expect(lastAnnouncement()).toBe('All notifications marked as read.'));
+    await waitFor(() => expect(within(grid).getAllByRole('row')).toHaveLength(25));
+    expect(within(grid).queryAllByRole('row', {name: /^Unread/})).toHaveLength(0);
   });
 
   it('puts them back and says why when they couldn’t all be marked read', async () => {
