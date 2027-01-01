@@ -3,8 +3,11 @@
 //!
 //! - **Not audited.** Reading the log changes nothing, so it writes no entry.
 //! - **Labels.** Each entry names its target where that's one join away: a group's name, a
-//!   person's name, an invite's email address. A secret group the reader isn't in stays
-//!   nameless, in its label and in its details, as it does everywhere else (`policy::see_group`).
+//!   person's name, an invite's email address, an announcement's title.
+//! - **Secret groups.** Owners and admins see that a secret group they aren't in exists, and its
+//!   membership changes, but not its name (`policy::see_group`): its entries have no label, and
+//!   their details keep only [`kept_for_hidden_group`]'s facts. An entry about a group that's
+//!   gone counts as hidden too, since nobody can tell any more whether it was secret.
 //! - **Planned for the values asked for.** The query holds only the filters asked for, and runs
 //!   as an unnamed statement, so Postgres plans each request with its actual values and picks the
 //!   index that fits (migration 0014). A cached generic plan can't know that `group.archived` is
@@ -340,13 +343,50 @@ struct EntryRow {
     target_hidden: bool,
 }
 
+/// The details a secret group's entry keeps for someone outside the group: who and which roles,
+/// what kind of group, which settings changed, but never a name or anything else written in it.
+/// An allowlist, so a fact added to an action later stays hidden until it's listed here.
+fn kept_for_hidden_group(action: Action) -> &'static [&'static str] {
+    match action {
+        Action::GroupCreated => &["privacy", "posting", "isCompany", "migration"],
+        Action::GroupUpdated => &["fields"],
+        Action::GroupArchived | Action::GroupUnarchived => &[],
+        Action::GroupMemberAdded | Action::GroupMemberRemoved => &["userId", "role"],
+        Action::GroupJoinedAsOrgAdmin => &["orgRole", "role", "requestId"],
+        Action::GroupRoleChanged => &["userId", "from", "to"],
+        Action::GroupRequestApproved | Action::GroupRequestDeclined => &["requestId", "userId"],
+        // Not about a group, so never hidden.
+        Action::SetupCompleted
+        | Action::InviteCreated
+        | Action::InviteRevoked
+        | Action::InviteAccepted
+        | Action::SessionRevoked
+        | Action::UserUpdated
+        | Action::PostRemoved
+        | Action::PostPinned
+        | Action::PostUnpinned
+        | Action::CommentRemoved
+        | Action::PollClosed
+        | Action::SampleDataAdded
+        | Action::SampleDataRemoved
+        | Action::AnnouncementPublished
+        | Action::AnnouncementEnded
+        | Action::AnnouncementUnpublished => &[],
+    }
+}
+
 impl From<EntryRow> for AuditEntry {
     fn from(row: EntryRow) -> Self {
         let mut details = row.details;
-        if row.target_hidden
-            && let Some(fields) = details.as_object_mut()
-        {
-            fields.remove("name");
+        if row.target_hidden {
+            let kept = Action::parse(&row.action).map_or(&[][..], kept_for_hidden_group);
+            details = match details {
+                Value::Object(mut fields) => {
+                    fields.retain(|key, _| kept.contains(&key.as_str()));
+                    Value::Object(fields)
+                }
+                _ => Value::Object(Default::default()),
+            };
         }
         Self {
             id: row.id,
@@ -382,7 +422,7 @@ const SELECT_ENTRIES: &str = concat!(
             end as target_label, \
             coalesce(not ",
     sql_can_see_group!(),
-    ", false) as target_hidden \
+    ", a.target_type = 'group') as target_hidden \
      from audit_log a \
      left join users au on au.id = a.actor_user_id \
      left join groups g on a.target_type = 'group' and g.id = a.target_id \
