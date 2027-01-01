@@ -400,8 +400,11 @@ describe('link previews in the composer', () => {
 
     // Not while typing.
     expect(api.calls(PREVIEW)).toHaveLength(0);
-    expect(await screen.findByRole('status', {name: 'Loading the link preview'}, PREVIEW_ARRIVES))
-      .toBeDefined();
+    // A skeleton holds its place meanwhile.
+    await waitFor(
+      () => expect(document.querySelector('[data-link-preview="loading"]')).not.toBeNull(),
+      PREVIEW_ARRIVES
+    );
     const card = await screen.findByRole('group', {name: 'Link preview'}, PREVIEW_ARRIVES);
     expect(api.calls(PREVIEW).map(call => call.body)).toEqual([{url: 'https://news.example/a'}]);
     expect(within(card).getByText('Northwind moves to Leeds')).toBeDefined();

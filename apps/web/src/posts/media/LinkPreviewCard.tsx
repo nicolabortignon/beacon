@@ -174,10 +174,13 @@ const skeletonCard = style({
   borderColor: 'gray-200'
 });
 
-/** Where a link preview will be, while Beacon fetches it. Screen readers hear what it's doing. */
+/**
+ * Where a link preview will be, while Beacon fetches it. Only for the eye: S2's Skeleton makes its
+ * placeholder text inert, so screen readers skip it and meet the card when it arrives.
+ */
 export function LinkPreviewSkeleton() {
   return (
-    <div role="status" aria-label="Loading the link preview" className={skeletonCard}>
+    <div data-link-preview="loading" className={skeletonCard}>
       <Skeleton isLoading>
         <Text>example.com</Text>
         <Text>The title of the page being previewed</Text>
