@@ -2,7 +2,8 @@
 // which step brings it into the list, one at a time, as the thread loads. Earlier comments are
 // loaded until it's there, then a reply's thread is opened and, if need be, loaded further; at most
 // PAGES_TO_FIND more pages of each, as on the web. A reply that can't be found settles for its
-// comment. Pure, so it can be unit-tested in Node.
+// comment, and so does one whose thread the reader closed after it was opened for them. Pure, so it
+// can be unit-tested in Node.
 
 import type { ThreadState } from './thread';
 
@@ -24,10 +25,11 @@ export function commentTargetFrom(params: { readonly commentId?: Param; readonly
 /** How many more pages of comments, or of a thread, are loaded at most to find the comment. */
 export const PAGES_TO_FIND = 10;
 
-/** How far the search has gone: the pages it has asked for so far. */
+/** How far the search has gone: the pages it has asked for so far, and the thread it opened. */
 export interface TargetSearch {
   readonly olderPages: number;
   readonly replyPages: number;
+  readonly openedThread: string | null;
 }
 
 export type TargetStep =
@@ -57,6 +59,8 @@ export function nextTargetStep(state: ThreadState, target: CommentTarget, search
   if (replies?.added.some((reply) => reply.id === target.replyId) === true) return { kind: 'found', key: target.replyId };
   if (replies?.status === 'loading') return { kind: 'wait' };
   if (replies?.status === 'error') return settle;
+  // Opened for the reader and closed since: they closed it, so it stays closed.
+  if (replies?.loaded === true && !replies.expanded && search.openedThread === parent.id) return settle;
   if (replies === undefined || !replies.loaded || !replies.expanded) return { kind: 'show-replies', parentId: parent.id };
   if (replies.items.some((reply) => reply.id === target.replyId)) return { kind: 'found', key: target.replyId };
   return replies.nextCursor !== null && search.replyPages < PAGES_TO_FIND ? { kind: 'more-replies', parentId: parent.id } : settle;

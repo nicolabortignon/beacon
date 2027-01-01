@@ -4,7 +4,8 @@
 // text, Edit, Delete, as its viewer flags allow). People who can't comment see why instead of the bar,
 // except while editing a comment of theirs, which authors who left an open group can still do. Opened
 // from a link to a comment (a notification), it loads the thread until that comment is there, scrolls
-// to it and moves screen readers to it.
+// to it and moves screen readers to it, unless the reader has started scrolling, typing or pressing
+// things first.
 
 import type { Comment, Post, ReactionType } from '@beacon/core';
 import { MAX_CONTENT_WIDTH, ProgressCircle, Text, useTheme } from '@beacon/ui-native';
@@ -40,7 +41,7 @@ import {
 import { commentBarReducer, commentBarVisible, initialCommentBar, type NewComment } from '@/lib/engagement/commentDraft';
 import { REACTION_LABELS } from '@/lib/engagement/reactions';
 import type { PendingComment, ThreadRow } from '@/lib/engagement/thread';
-import { useCommentTarget } from '@/lib/engagement/useCommentTarget';
+import { useCommentReveal } from '@/lib/engagement/useCommentReveal';
 import { useCommentThread } from '@/lib/engagement/useCommentThread';
 import type { ReactionControls } from '@/lib/engagement/useReaction';
 import { useReportOpened } from '@/lib/engagement/useViewReporting';
@@ -66,9 +67,6 @@ export interface PostThreadProps {
   /** Opened from a link to a comment: shown once it has loaded. */
   target?: CommentTarget | null;
 }
-
-/** Where a comment a link pointed to sits once scrolled to: near the top, under the header. */
-const TARGET_VIEW_POSITION = 0.2;
 
 export function PostThread({ post, now, onPressMore, onReloadPost, reloadingPost, focusComment, target = null }: PostThreadProps) {
   const api = useApi();
@@ -101,29 +99,10 @@ export function PostThread({ post, now, onPressMore, onReloadPost, reloadingPost
   const thread = useCommentThread({ api, postId: post.id, self, onCountChange });
   const { send: sendComment, retrySend, discard, update, saveEdit, remove, showReplies, moreReplies, hideReplies, loadOlder, retry, refresh: refreshComments } = thread;
 
-  // A link's comment: scrolled to once it's in the list, then screen readers move to it.
-  const targetKey = useCommentTarget(thread, target);
-  const [focusKey, setFocusKey] = useState<string | null>(null);
-  const tookFocus = useCallback(() => setFocusKey(null), []);
-  const latestRows = useRef(thread.rows);
-  useEffect(() => {
-    latestRows.current = thread.rows;
-  });
-  useEffect(() => {
-    if (targetKey === null) return;
-    const index = latestRows.current.findIndex((row) => row.key === targetKey);
-    if (index < 0) return;
-    list.current?.scrollToIndex({ index, viewPosition: TARGET_VIEW_POSITION, animated: true });
-    setFocusKey(targetKey);
-  }, [targetKey]);
-  // Rows further down than those measured so far can't be scrolled to directly: get near, then try again.
-  const scrollRetries = useRef(0);
-  const scrollToIndexFailed = useCallback((info: { index: number; averageItemLength: number }) => {
-    list.current?.scrollToOffset({ offset: info.averageItemLength * info.index, animated: false });
-    if (scrollRetries.current >= 3) return;
-    scrollRetries.current += 1;
-    setTimeout(() => list.current?.scrollToIndex({ index: info.index, viewPosition: TARGET_VIEW_POSITION, animated: true }), 100);
-  }, []);
+  // A link's comment: scrolled to once it's in the list, then screen readers move to it. Whatever the
+  // reader does first (scrolling, the comment bar, the thread's buttons, refreshing) wins.
+  const reveal = useCommentReveal(thread, target, list);
+  const { focusKey, tookFocus, takeOver } = reveal;
 
   const [bar, dispatchBar] = useReducer(commentBarReducer, initialCommentBar);
   const latestBar = useRef(bar);
@@ -324,7 +303,16 @@ export function PostThread({ post, now, onPressMore, onReloadPost, reloadingPost
   const renderRow = ({ item }: { item: ThreadRow }) => {
     switch (item.kind) {
       case 'earlier':
-        return <EarlierCommentsRow status={item.status} onPress={item.status === 'error' ? retry : loadOlder} />;
+        return (
+          <EarlierCommentsRow
+            status={item.status}
+            onPress={() => {
+              takeOver();
+              if (item.status === 'error') retry();
+              else loadOlder();
+            }}
+          />
+        );
       case 'comment':
         return (
           <CommentRow
@@ -354,9 +342,18 @@ export function PostThread({ post, now, onPressMore, onReloadPost, reloadingPost
         return (
           <RepliesControlRow
             control={item.control}
-            onShow={() => showReplies(item.parentId)}
-            onMore={() => moreReplies(item.parentId)}
-            onHide={() => hideReplies(item.parentId)}
+            onShow={() => {
+              takeOver();
+              showReplies(item.parentId);
+            }}
+            onMore={() => {
+              takeOver();
+              moreReplies(item.parentId);
+            }}
+            onHide={() => {
+              takeOver();
+              hideReplies(item.parentId);
+            }}
           />
         );
     }
@@ -397,10 +394,12 @@ export function PostThread({ post, now, onPressMore, onReloadPost, reloadingPost
           extraData={rowsExtra}
           keyExtractor={(row) => row.key}
           renderItem={renderRow}
-          onScrollToIndexFailed={scrollToIndexFailed}
+          onScrollToIndexFailed={reveal.scrollFailed}
+          onScrollBeginDrag={takeOver}
           ListHeaderComponent={header}
           refreshing={reloadingPost || (state.request === 'refresh' && state.status === 'loading')}
           onRefresh={() => {
+            takeOver();
             onReloadPost();
             refreshComments();
           }}
@@ -425,6 +424,7 @@ export function PostThread({ post, now, onPressMore, onReloadPost, reloadingPost
             onSaveEdit={saveEdit}
             // Someone who can't comment gets the bar only to edit, so it's new then: it takes the caret itself.
             autoFocus={focusComment || bar.mode.kind === 'edit'}
+            onFocus={takeOver}
             rejected={restoredRejection}
           />
         ) : (

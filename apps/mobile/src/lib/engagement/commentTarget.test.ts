@@ -40,7 +40,7 @@ const replies = (items: Comment[], overrides: Partial<RepliesState> = {}): Repli
   ...overrides,
 });
 
-const fresh: TargetSearch = { olderPages: 0, replyPages: 0 };
+const fresh: TargetSearch = { olderPages: 0, replyPages: 0, openedThread: null };
 
 describe('commentTargetFrom', () => {
   it('reads the comment, and the reply in its thread, from the post’s address', () => {
@@ -95,6 +95,11 @@ describe('nextTargetStep', () => {
   it('opens a thread closed since its replies loaded', () => {
     const hidden = loaded([comment('c-7', { replyCount: 1 })], { replies: { 'c-7': replies([comment('c-9', { parentId: 'c-7' })], { expanded: false }) } });
     expect(nextTargetStep(hidden, reply, fresh)).toEqual({ kind: 'show-replies', parentId: 'c-7' });
+  });
+
+  it('doesn’t open again a thread it opened that the reader has closed, and settles for its comment', () => {
+    const closed = loaded([comment('c-7', { replyCount: 2 })], { replies: { 'c-7': replies([comment('c-8', { parentId: 'c-7' })], { expanded: false, nextCursor: 'r2' }) } });
+    expect(nextTargetStep(closed, reply, { ...fresh, openedThread: 'c-7' })).toEqual({ kind: 'found', key: 'c-7' });
   });
 
   it('loads more of the thread until the reply is there, then settles for its comment', () => {
