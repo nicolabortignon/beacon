@@ -563,7 +563,8 @@ section "configuration"
 assert_ok "deploy/.env.example leaves the password empty, so Compose's guard stops an unedited copy" \
   grep -qx 'POSTGRES_PASSWORD=' "$ROOT/deploy/.env.example"
 for f in deploy/compose.yaml deploy/nas/compose.yaml; do
-  for setting in BEACON_PUBLIC_URL BEACON_TRUSTED_PROXIES; do
+  for setting in BEACON_PUBLIC_URL BEACON_TRUSTED_PROXIES BEACON_UPLOAD_MAX_MB BEACON_LINK_PREVIEWS \
+    BEACON_LINK_PREVIEW_DENY; do
     assert_ok "$f passes $setting on, empty by default" grep -qF "$setting: \${$setting:-}" "$ROOT/$f"
   done
 done
@@ -589,7 +590,7 @@ assert_eq "" "$(grep -n 'beaconctl compose up' "$ROOT/deploy/nas/beaconctl" | gr
   "beaconctl's recovery hints never bring up PostgreSQL with Beacon"
 assert_eq "" "$(grep -n 'compose up' "$ROOT/docs/ops/nas.md" | grep -v -- '--no-deps' | grep -v 'updater')" \
   "...and neither do docs/ops/nas.md's"
-# Image processing takes up to 512 MiB on top of what the server uses otherwise: a memory limit on
+# Image processing takes up to 768 MiB on top of what the server uses otherwise: a memory limit on
 # beacon, if one is ever set, must leave that room (1 GiB in all, at least).
 memory_limit_mib() {  # <compose file>: beacon's memory limit in MiB, or nothing
   sed -n '/^  beacon:/,/^  [a-z]/p' "$1" | awk '
