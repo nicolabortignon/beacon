@@ -20,11 +20,13 @@ pub(crate) mod socket;
 
 pub(crate) use dispatch::emit;
 pub use dispatch::{POLL_INTERVAL, RETENTION, prune, run};
-pub(crate) use events::{Change, Scope};
 pub use events::{
-    CommentChangedData, CommentCreatedData, CommentDeletedData, EmptyData, MembershipChangedData,
-    PollChangedData, PollOptionCount, PostChangedData, PostCreatedData, ReactionsChangedData,
-    ReadyData, RealtimeEvent, RealtimeMessage, SeenChangedData,
+    AnnouncementAcknowledgedData, AnnouncementEndReason, AnnouncementEndedData,
+    AnnouncementPublishedData, CommentChangedData, CommentCreatedData, CommentDeletedData,
+    EmptyData, MembershipChangedData, PollChangedData, PollOptionCount, PostChangedData,
+    PostCreatedData, ReactionsChangedData, ReadyData, RealtimeEvent, RealtimeMessage,
+    SeenChangedData,
 };
+pub(crate) use events::{Change, Scope};
 pub use hub::{Limits, Realtime};
 pub use socket::MAX_CURSOR_LEN;

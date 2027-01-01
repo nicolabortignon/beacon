@@ -100,6 +100,28 @@ export interface MembershipChangedData {
   role: GroupRole | null;
 }
 
+/** `announcement.published`: a post was published as a company announcement; refetch the pending list. */
+export interface AnnouncementPublishedData {
+  announcementId: string;
+  postId: string;
+  groupId: string;
+}
+
+export type AnnouncementEndReason = 'ended' | 'unpublished' | 'post_deleted';
+
+/** `announcement.ended`: an announcement stopped being pinned; drop it. */
+export interface AnnouncementEndedData {
+  announcementId: string;
+  postId: string;
+  groupId: string;
+  reason: AnnouncementEndReason;
+}
+
+/** `announcement.acknowledged`: you acknowledged (or dismissed) it on another device; drop it here. */
+export interface AnnouncementAcknowledgedData {
+  announcementId: string;
+}
+
 /** `ready`: replay is done; live from here. */
 export interface ReadyData {
   /** How often `heartbeat` comes; hearing nothing for twice as long means the socket is dead. */
@@ -121,6 +143,9 @@ export interface RealtimeEventMap {
   'poll.changed': PollChangedData;
   'seen.changed': SeenChangedData;
   'membership.changed': MembershipChangedData;
+  'announcement.published': AnnouncementPublishedData;
+  'announcement.ended': AnnouncementEndedData;
+  'announcement.acknowledged': AnnouncementAcknowledgedData;
 }
 
 /** Every message type, the socket's own included (`resync`, `ready`, `heartbeat`). */
@@ -156,6 +181,9 @@ export const REALTIME_EVENT_TYPES = [
   'poll.changed',
   'seen.changed',
   'membership.changed',
+  'announcement.published',
+  'announcement.ended',
+  'announcement.acknowledged',
 ] as const satisfies readonly RealtimeEventType[];
 
 /** The close codes the server uses. */

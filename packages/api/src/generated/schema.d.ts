@@ -1489,6 +1489,26 @@ export interface components {
             title: string;
             viewer: components["schemas"]["AnnouncementViewer"];
         };
+        /** @description `announcement.acknowledged`. */
+        AnnouncementAcknowledgedData: {
+            /** Format: uuid */
+            announcementId: string;
+        };
+        /**
+         * @description Why an announcement stopped being pinned.
+         * @enum {string}
+         */
+        AnnouncementEndReason: "ended" | "unpublished" | "post_deleted";
+        /** @description `announcement.ended`. */
+        AnnouncementEndedData: {
+            /** Format: uuid */
+            announcementId: string;
+            /** Format: uuid */
+            groupId: string;
+            /** Format: uuid */
+            postId: string;
+            reason: components["schemas"]["AnnouncementEndReason"];
+        };
         /** @description A page of announcements. */
         AnnouncementPage: {
             /** @description Live and ended announcements the caller can read, newest published first. */
@@ -1497,6 +1517,15 @@ export interface components {
             nextCursor: string | null;
             /** @description As in `PendingAnnouncements`. */
             viewerCanPublish: boolean;
+        };
+        /** @description `announcement.published`. */
+        AnnouncementPublishedData: {
+            /** Format: uuid */
+            announcementId: string;
+            /** Format: uuid */
+            groupId: string;
+            /** Format: uuid */
+            postId: string;
         };
         /** @description How an announcement is doing: for its author and the organisation's owners and admins. */
         AnnouncementReport: {
@@ -2472,6 +2501,24 @@ export interface components {
             data: components["schemas"]["MembershipChangedData"];
             /** @enum {string} */
             type: "membership.changed";
+        } | {
+            /** @description A post was published as a company announcement: refetch the pending announcements. */
+            data: components["schemas"]["AnnouncementPublishedData"];
+            /** @enum {string} */
+            type: "announcement.published";
+        } | {
+            /** @description An announcement stopped being pinned: drop it. */
+            data: components["schemas"]["AnnouncementEndedData"];
+            /** @enum {string} */
+            type: "announcement.ended";
+        } | {
+            /**
+             * @description The person acknowledged (or dismissed) an announcement on one device: drop it on the
+             *     others.
+             */
+            data: components["schemas"]["AnnouncementAcknowledgedData"];
+            /** @enum {string} */
+            type: "announcement.acknowledged";
         } | {
             /** @description What was missed can't be replayed: refetch whatever is on screen. */
             data: components["schemas"]["EmptyData"];

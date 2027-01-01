@@ -22,7 +22,8 @@ use uuid::Uuid;
 
 use super::cursor::{CursorKey, Position};
 use super::events::{
-    Change, CommentChangedData, CommentCreatedData, CommentDeletedData, MembershipChangedData,
+    AnnouncementAcknowledgedData, AnnouncementEndedData, AnnouncementPublishedData, Change,
+    CommentChangedData, CommentCreatedData, CommentDeletedData, MembershipChangedData,
     PollChangedData, PollOptionCount, PostChangedData, PostCreatedData, ReactionsChangedData,
     RealtimeEvent, RealtimeMessage, Scope, SeenChangedData, merge,
 };
@@ -263,7 +264,11 @@ impl Facts {
                 Change::PostCreated { post_id, .. } | Change::PostUpdated { post_id } => {
                     posts.insert(post_id);
                 }
-                Change::PostDeleted { .. } | Change::MembershipChanged { .. } => {}
+                Change::PostDeleted { .. }
+                | Change::MembershipChanged { .. }
+                | Change::AnnouncementPublished { .. }
+                | Change::AnnouncementEnded { .. }
+                | Change::AnnouncementAcknowledged { .. } => {}
                 Change::CommentCreated {
                     comment_id,
                     post_id,
@@ -474,7 +479,39 @@ fn message(facts: &Facts, event: &StoredEvent) -> Option<RealtimeEvent> {
         (Change::MembershipChanged { group_id, role }, None) => {
             RealtimeEvent::MembershipChanged(MembershipChangedData { group_id, role })
         }
-        (_, None) | (Change::MembershipChanged { .. }, Some(_)) => return None,
+        (Change::AnnouncementAcknowledged { announcement_id }, None) => {
+            RealtimeEvent::AnnouncementAcknowledged(AnnouncementAcknowledgedData {
+                announcement_id,
+            })
+        }
+        (_, None)
+        | (Change::MembershipChanged { .. } | Change::AnnouncementAcknowledged { .. }, Some(_)) => {
+            return None;
+        }
+        (
+            Change::AnnouncementPublished {
+                announcement_id,
+                post_id,
+            },
+            Some(group_id),
+        ) => RealtimeEvent::AnnouncementPublished(AnnouncementPublishedData {
+            announcement_id,
+            post_id,
+            group_id,
+        }),
+        (
+            Change::AnnouncementEnded {
+                announcement_id,
+                post_id,
+                reason,
+            },
+            Some(group_id),
+        ) => RealtimeEvent::AnnouncementEnded(AnnouncementEndedData {
+            announcement_id,
+            post_id,
+            group_id,
+            reason,
+        }),
         (Change::PostCreated { post_id, author_id }, Some(group_id)) => {
             live_post(&post_id).then_some(())?;
             RealtimeEvent::PostCreated(PostCreatedData {

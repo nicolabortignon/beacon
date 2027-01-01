@@ -61,6 +61,16 @@ pub enum RealtimeEvent {
     /// The person's membership of a group, or their request to join it, changed.
     #[serde(rename = "membership.changed")]
     MembershipChanged(MembershipChangedData),
+    /// A post was published as a company announcement: refetch the pending announcements.
+    #[serde(rename = "announcement.published")]
+    AnnouncementPublished(AnnouncementPublishedData),
+    /// An announcement stopped being pinned: drop it.
+    #[serde(rename = "announcement.ended")]
+    AnnouncementEnded(AnnouncementEndedData),
+    /// The person acknowledged (or dismissed) an announcement on one device: drop it on the
+    /// others.
+    #[serde(rename = "announcement.acknowledged")]
+    AnnouncementAcknowledged(AnnouncementAcknowledgedData),
     /// What was missed can't be replayed: refetch whatever is on screen.
     #[serde(rename = "resync")]
     Resync(EmptyData),
@@ -180,6 +190,44 @@ pub struct MembershipChangedData {
     pub role: Option<GroupRole>,
 }
 
+/// `announcement.published`.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, ToSchema)]
+#[serde(rename_all = "camelCase")]
+pub struct AnnouncementPublishedData {
+    pub announcement_id: Uuid,
+    pub post_id: Uuid,
+    pub group_id: Uuid,
+}
+
+/// `announcement.ended`.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, ToSchema)]
+#[serde(rename_all = "camelCase")]
+pub struct AnnouncementEndedData {
+    pub announcement_id: Uuid,
+    pub post_id: Uuid,
+    pub group_id: Uuid,
+    pub reason: AnnouncementEndReason,
+}
+
+/// Why an announcement stopped being pinned.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, ToSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum AnnouncementEndReason {
+    /// An owner or admin ended it.
+    Ended,
+    /// An owner or admin un-published it.
+    Unpublished,
+    /// Its post was deleted.
+    PostDeleted,
+}
+
+/// `announcement.acknowledged`.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, ToSchema)]
+#[serde(rename_all = "camelCase")]
+pub struct AnnouncementAcknowledgedData {
+    pub announcement_id: Uuid,
+}
+
 /// `ready`.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, ToSchema)]
 #[serde(rename_all = "camelCase")]
@@ -236,6 +284,19 @@ pub(crate) enum Change {
         group_id: Uuid,
         role: Option<GroupRole>,
     },
+    #[serde(rename = "announcement.published")]
+    AnnouncementPublished {
+        announcement_id: Uuid,
+        post_id: Uuid,
+    },
+    #[serde(rename = "announcement.ended")]
+    AnnouncementEnded {
+        announcement_id: Uuid,
+        post_id: Uuid,
+        reason: AnnouncementEndReason,
+    },
+    #[serde(rename = "announcement.acknowledged")]
+    AnnouncementAcknowledged { announcement_id: Uuid },
 }
 
 /// What two changes that may be merged have in common: only the last of them in a batch is

@@ -955,3 +955,91 @@ async fn a_slow_reader_is_closed_then_resumes_without_losing_anything(db: PgPool
     let unique: HashSet<&Uuid> = received.iter().collect();
     assert_eq!(unique.len(), posts.len());
 }
+
+#[sqlx::test]
+async fn announcements_send_published_ended_and_acknowledged(db: PgPool) {
+    let app = app_with(db, test_limits());
+    let owner = app.organisation().await;
+    let ada = app.person("Ada", "member").await;
+    let company = app.company_group(&owner).await;
+    let first = app
+        .write(&owner, &company, "About the move: details.")
+        .await;
+    let second = app.write(&owner, &company, "About lunch: details.").await;
+    let server = TestServer::start(&app).await;
+    let mut adas = server.ready(&ada).await;
+    let mut adas_phone = server.ready(&ada).await;
+    let mut owners = server.ready(&owner).await;
+    let publish = |post: &Value| {
+        owner
+            .post("/api/v1/announcements")
+            .json(json!({"postId": post["id"], "title": "Please read"}))
+    };
+    let announcements = "/api/v1/announcements";
+
+    let moving = ok(&app, publish(&first), StatusCode::CREATED).await;
+    let published = adas.event("announcement.published").await;
+    adas_phone.event("announcement.published").await;
+    owners.event("announcement.published").await;
+    let id = moving["id"].as_str().unwrap();
+    ok(
+        &app,
+        ada.post(&format!("{announcements}/{id}/acknowledge")),
+        StatusCode::OK,
+    )
+    .await;
+    let acknowledged = adas.event("announcement.acknowledged").await;
+    assert_eq!(
+        adas_phone.event("announcement.acknowledged").await,
+        acknowledged
+    );
+    ok(
+        &app,
+        owner.post(&format!("{announcements}/{id}/end")),
+        StatusCode::OK,
+    )
+    .await;
+    let ended = adas.event("announcement.ended").await;
+    let lunch = ok(&app, publish(&second), StatusCode::CREATED).await;
+    adas.event("announcement.published").await;
+    let lunch_id = lunch["id"].as_str().unwrap();
+    ok(
+        &app,
+        owner.delete(&format!("{announcements}/{lunch_id}")),
+        StatusCode::NO_CONTENT,
+    )
+    .await;
+    let unpublished = adas.event("announcement.ended").await;
+    let again = ok(&app, publish(&second), StatusCode::CREATED).await;
+    adas.event("announcement.published").await;
+    ok(
+        &app,
+        owner.delete(&post_uri(&second, "")),
+        StatusCode::NO_CONTENT,
+    )
+    .await;
+    let with_post = adas.event("announcement.ended").await;
+    adas.event("post.deleted").await;
+
+    let (company_id, first_id) = (id_of(&company), id_of(&first));
+    assert_eq!(
+        published,
+        json!({"announcementId": id, "postId": first_id, "groupId": company_id})
+    );
+    assert_eq!(acknowledged, json!({"announcementId": id}));
+    assert_eq!(
+        ended,
+        json!({"announcementId": id, "postId": first_id, "groupId": company_id, "reason": "ended"})
+    );
+    assert_eq!(unpublished["reason"], "unpublished");
+    assert_eq!(with_post["reason"], "post_deleted");
+    assert_eq!(with_post["announcementId"], again["id"]);
+    // The owner's sockets heard the published ones, not Ada's acknowledgement.
+    for _ in 0..2 {
+        owners.event("announcement.ended").await;
+        owners.event("announcement.published").await;
+    }
+    owners.event("announcement.ended").await;
+    owners.event("post.deleted").await;
+    owners.assert_quiet(Duration::from_millis(200)).await;
+}

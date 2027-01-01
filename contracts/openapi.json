@@ -6368,6 +6368,55 @@
           }
         }
       },
+      "AnnouncementAcknowledgedData": {
+        "type": "object",
+        "description": "`announcement.acknowledged`.",
+        "required": [
+          "announcementId"
+        ],
+        "properties": {
+          "announcementId": {
+            "type": "string",
+            "format": "uuid"
+          }
+        }
+      },
+      "AnnouncementEndReason": {
+        "type": "string",
+        "description": "Why an announcement stopped being pinned.",
+        "enum": [
+          "ended",
+          "unpublished",
+          "post_deleted"
+        ]
+      },
+      "AnnouncementEndedData": {
+        "type": "object",
+        "description": "`announcement.ended`.",
+        "required": [
+          "announcementId",
+          "postId",
+          "groupId",
+          "reason"
+        ],
+        "properties": {
+          "announcementId": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "groupId": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "postId": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "reason": {
+            "$ref": "#/components/schemas/AnnouncementEndReason"
+          }
+        }
+      },
       "AnnouncementPage": {
         "type": "object",
         "description": "A page of announcements.",
@@ -6394,6 +6443,29 @@
           "viewerCanPublish": {
             "type": "boolean",
             "description": "As in `PendingAnnouncements`."
+          }
+        }
+      },
+      "AnnouncementPublishedData": {
+        "type": "object",
+        "description": "`announcement.published`.",
+        "required": [
+          "announcementId",
+          "postId",
+          "groupId"
+        ],
+        "properties": {
+          "announcementId": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "groupId": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "postId": {
+            "type": "string",
+            "format": "uuid"
           }
         }
       },
@@ -8722,6 +8794,66 @@
                 "type": "string",
                 "enum": [
                   "membership.changed"
+                ]
+              }
+            }
+          },
+          {
+            "type": "object",
+            "description": "A post was published as a company announcement: refetch the pending announcements.",
+            "required": [
+              "data",
+              "type"
+            ],
+            "properties": {
+              "data": {
+                "$ref": "#/components/schemas/AnnouncementPublishedData",
+                "description": "A post was published as a company announcement: refetch the pending announcements."
+              },
+              "type": {
+                "type": "string",
+                "enum": [
+                  "announcement.published"
+                ]
+              }
+            }
+          },
+          {
+            "type": "object",
+            "description": "An announcement stopped being pinned: drop it.",
+            "required": [
+              "data",
+              "type"
+            ],
+            "properties": {
+              "data": {
+                "$ref": "#/components/schemas/AnnouncementEndedData",
+                "description": "An announcement stopped being pinned: drop it."
+              },
+              "type": {
+                "type": "string",
+                "enum": [
+                  "announcement.ended"
+                ]
+              }
+            }
+          },
+          {
+            "type": "object",
+            "description": "The person acknowledged (or dismissed) an announcement on one device: drop it on the\nothers.",
+            "required": [
+              "data",
+              "type"
+            ],
+            "properties": {
+              "data": {
+                "$ref": "#/components/schemas/AnnouncementAcknowledgedData",
+                "description": "The person acknowledged (or dismissed) an announcement on one device: drop it on the\nothers."
+              },
+              "type": {
+                "type": "string",
+                "enum": [
+                  "announcement.acknowledged"
                 ]
               }
             }
