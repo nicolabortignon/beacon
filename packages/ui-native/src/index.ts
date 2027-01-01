@@ -11,6 +11,7 @@ export { MAX_CONTENT_WIDTH } from './layout';
 export { ListGroup, ListItem, type ListGroupProps, type ListItemProps } from './ListItem';
 export { SearchField, type SearchFieldProps } from './SearchField';
 export { SegmentedControl, type SegmentedControlOption, type SegmentedControlProps } from './SegmentedControl';
+export { Checkbox, Radio, Switch, type ChoiceProps, type SwitchProps } from './SelectionControls';
 export { boxShadow } from './shadow';
 export { Text, type TextProps, type TextTone } from './Text';
 export { TextField, type TextFieldProps } from './TextField';
