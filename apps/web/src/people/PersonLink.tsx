@@ -15,7 +15,10 @@ const mono = style({
   color: 'gray-700'
 });
 
-/** A person on a profile (a manager, a direct report): their initials, name and job, linking to them. */
+/**
+ * A person on a profile (a manager, a direct report): their initials, name and job, linking to them.
+ * S2 gap: S2 has no person or user row, so this composes S2's `Link` with Beacon's `Initials`.
+ */
 export function PersonLink({person}: {person: UserSummary}) {
   return (
     <div className={personRow}>

@@ -1,90 +1,50 @@
-import {
-  managersFromChain,
-  moreManagersLabel,
-  reportingLineRows,
-  type UserProfile,
-  type UserSummary
-} from '@beacon/core';
-import {Button, Content, Heading, InlineAlert} from '@react-spectrum/s2';
-import {style} from '@react-spectrum/s2/style' with {type: 'macro'};
+import {managersFromChain, type UserProfile, type UserSummary} from '@beacon/core';
+import {Breadcrumb, Breadcrumbs, Button, Content, Heading, InlineAlert} from '@react-spectrum/s2';
 import {useQuery} from '@tanstack/react-query';
-import {useEffect, useRef, useState} from 'react';
 import {errorMessage} from '../lib/errors';
 import {problemOf} from '../lib/http';
+import {personHref} from '../lib/links';
 import {orgChartChainQuery} from './orgChartApi';
-import {PersonLink} from './PersonLink';
 
-const list = style({
-  listStyleType: 'none',
-  margin: 0,
-  padding: 0,
-  display: 'flex',
-  flexDirection: 'column'
-});
-
-const row = style({display: 'flex', flexDirection: 'column', alignItems: 'start', gap: 4});
-
-// Joins each manager to the one above, under the centre of their 32px initials. Decorative.
-const connector = style({
-  display: 'block',
-  width: '[2px]',
-  height: 12,
-  marginStart: '[15px]',
-  backgroundColor: 'gray-300'
-});
-
-const muted = style({font: 'body', color: 'gray-700', margin: 0});
+type Person = Pick<UserSummary, 'id' | 'displayName'>;
 
 /**
- * Who a person reports to, from the top of the organisation down to their direct manager. The
- * direct manager, which the profile carries, shows at once; the rest of the chain (Markab's
- * `GET /org-chart/{id}/chain`) fills in above when it arrives. Long lines collapse to the top, a
- * "Show N more managers" button, and the two nearest.
+ * The people on a profile's reporting line, top first, ending with the person: their managers from
+ * the chain once it's here, otherwise their direct manager alone. Empty without a manager.
+ */
+export function reportingTrail(person: UserProfile, chain: readonly Person[] | undefined): Person[] {
+  if (person.manager === null) return [];
+  const managers = chain ? managersFromChain(chain, person.id) : null;
+  return [...(managers?.length ? managers : [person.manager]), person];
+}
+
+/**
+ * Who a person reports to, from the top of the organisation down to them, as S2 breadcrumbs: each
+ * manager links to their profile, and the person is the current item. The direct manager, which
+ * the profile carries, shows at once; the rest of the chain (Markab's `GET /org-chart/{id}/chain`)
+ * fills in when it arrives. Breadcrumbs show at most four items, folding the ones in between into
+ * their menu as space requires.
  */
 export function ReportingLine({person}: {person: UserProfile}) {
-  const {manager} = person;
   const chain = useQuery({
     ...orgChartChainQuery(person.id),
-    enabled: manager !== null && person.status === 'active'
+    enabled: person.manager !== null && person.status === 'active'
   });
-  const [isExpanded, setExpanded] = useState(false);
-  const [focusRevealed, setFocusRevealed] = useState(false);
-  const listRef = useRef<HTMLOListElement>(null);
-  useEffect(() => {
-    if (!focusRevealed) return;
-    setFocusRevealed(false);
-    // The first manager the button revealed: the one under the top.
-    listRef.current?.querySelectorAll('a')[1]?.focus();
-  }, [focusRevealed]);
-
-  if (manager === null) return <p className={muted}>No manager set.</p>;
-
-  const fromChain = chain.data ? managersFromChain(chain.data.people, person.id) : null;
-  const managers: UserSummary[] = fromChain?.length ? fromChain : [manager];
+  const trail = reportingTrail(person, chain.data?.people);
+  if (trail.length === 0) return null;
   // A 404 means they left meanwhile: the direct manager is all there is to show.
   const failed = chain.isError && problemOf(chain.error)?.status !== 404;
   return (
     <>
-      <ol ref={listRef} aria-label="Reports to, from the top" className={list}>
-        {reportingLineRows(managers, isExpanded).map((item, index) => (
-          <li key={item.kind === 'person' ? item.person.id : 'more'} className={row}>
-            {index > 0 && <span aria-hidden="true" className={connector} />}
-            {item.kind === 'person' ? (
-              <PersonLink person={item.person} />
-            ) : (
-              <Button
-                variant="secondary"
-                size="S"
-                onPress={() => {
-                  setExpanded(true);
-                  setFocusRevealed(true);
-                }}>
-                {moreManagersLabel(item.count)}
-              </Button>
-            )}
-          </li>
+      {/* Drawn again when the chain arrives: managers added in front of the ones shown would
+          otherwise be put after them. */}
+      <Breadcrumbs key={trail.length} aria-label="Reporting line, from the top">
+        {trail.map(({id, displayName}, index) => (
+          <Breadcrumb key={id} id={id} href={index < trail.length - 1 ? personHref(id) : undefined}>
+            {displayName}
+          </Breadcrumb>
         ))}
-      </ol>
+      </Breadcrumbs>
       {failed && (
         <InlineAlert variant="notice">
           <Heading>The rest of the reporting line couldn’t be loaded</Heading>

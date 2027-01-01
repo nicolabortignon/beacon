@@ -1,6 +1,8 @@
 import {screen, waitFor, within} from '@testing-library/react';
 import {describe, expect, it} from 'vitest';
-import {admin, colleagues, member, owner, profileOf} from '../test/fixtures';
+import type {User} from '@beacon/core';
+import {reportingTrail} from '../people/ReportingLine';
+import {admin, member, owner, profileOf} from '../test/fixtures';
 import {json, type MockHandler, problem} from '../test/mockApi';
 import {renderApp} from '../test/renderApp';
 
@@ -18,6 +20,11 @@ function renderPerson(id: string, user = owner) {
         params.id && profiles[params.id] ? json(profiles[params.id]) : problem(404, 'not_found')
     }
   });
+}
+
+/** The profile's "Manager" entry: its heading and the card under it. */
+function managerBlock(): HTMLElement {
+  return screen.getByRole('heading', {level: 3, name: 'Manager'}).parentElement as HTMLElement;
 }
 
 describe('person page', () => {
@@ -57,14 +64,15 @@ describe('person page', () => {
 
     expect(await screen.findByRole('heading', {level: 1, name: 'Theo Mensah'})).toBeDefined();
     expect(router.state.location.pathname).toBe(`/people/${member.id}`);
-    await user.click(screen.getByRole('link', {name: 'Maya Lindqvist'}));
+    await user.click(within(managerBlock()).getByRole('link', {name: 'Maya Lindqvist'}));
     expect(await screen.findByRole('heading', {level: 1, name: 'Maya Lindqvist'})).toBeDefined();
   });
 
   it('moves focus to the new profile’s heading after following a link', async () => {
     const {user} = renderPerson(member.id);
 
-    await user.click(await screen.findByRole('link', {name: 'Maya Lindqvist'}));
+    await screen.findByRole('heading', {level: 3, name: 'Manager'});
+    await user.click(within(managerBlock()).getByRole('link', {name: 'Maya Lindqvist'}));
 
     const heading = await screen.findByRole('heading', {level: 1, name: 'Maya Lindqvist'});
     await waitFor(() => expect(document.activeElement).toBe(heading));
@@ -111,7 +119,7 @@ describe('person page', () => {
 });
 
 describe('reporting line', () => {
-  const chartPersonOf = (user: {id: string; displayName: string; jobTitle: string | null; department: string | null}) => ({
+  const chartPersonOf = (user: User) => ({
     id: user.id,
     displayName: user.displayName,
     jobTitle: user.jobTitle,
@@ -120,16 +128,17 @@ describe('reporting line', () => {
   });
   const theo = profileOf(member, {manager: admin});
 
-  function managerNames(): string[] {
-    const line = screen.getByRole('list', {name: 'Reports to, from the top'});
-    return within(line)
-      .getAllByRole('link')
-      .map(link => link.textContent ?? '');
+  /** The breadcrumbs shown, in order: links to managers, and the person last, as plain text. */
+  function trail(): string[] {
+    const line = screen.getByRole('list', {name: 'Reporting line, from the top'});
+    return Array.from(line.querySelectorAll(':scope > li'))
+      .map(item => item.textContent ?? '')
+      .filter(Boolean);
   }
 
-  function renderWithChain(chain: MockHandler, profile = theo, user = owner) {
+  function renderWithChain(chain: MockHandler, profile = theo) {
     return renderApp(`/people/${profile.id}`, {
-      user,
+      user: owner,
       routes: {
         'GET /api/v1/users/:id': () => json(profile),
         'GET /api/v1/org-chart/:id/chain': chain
@@ -137,15 +146,18 @@ describe('reporting line', () => {
     });
   }
 
-  it('shows every manager from the top down to the direct one', async () => {
+  it('shows every manager from the top down to the person', async () => {
     renderWithChain(({params}) =>
       params.id === member.id
         ? json({people: [owner, admin, member].map(chartPersonOf)})
         : problem(404, 'not_found')
     );
 
-    expect(await screen.findByRole('heading', {level: 3, name: 'Reports to'})).toBeDefined();
-    await waitFor(() => expect(managerNames()).toEqual(['Maya Lindqvist', 'Priya Raman']));
+    await waitFor(() => expect(trail()).toEqual(['Maya Lindqvist', 'Priya Raman', 'Theo Mensah']));
+    const line = screen.getByRole('list', {name: 'Reporting line, from the top'});
+    const top = within(line).getAllByRole('link', {name: 'Maya Lindqvist'})[0];
+    expect(top?.getAttribute('href')).toBe(`/people/${owner.id}`);
+    expect(within(line).queryAllByRole('link', {name: 'Theo Mensah'})).toEqual([]);
   });
 
   it('shows the direct manager before the rest arrives', async () => {
@@ -153,10 +165,10 @@ describe('reporting line', () => {
     renderWithChain(() => new Promise<Response>(resolve => (answer = resolve)));
 
     await screen.findByRole('heading', {level: 1, name: 'Theo Mensah'});
-    expect(managerNames()).toEqual(['Priya Raman']);
+    expect(trail()).toEqual(['Priya Raman', 'Theo Mensah']);
 
     answer(json({people: [owner, admin, member].map(chartPersonOf)}));
-    await waitFor(() => expect(managerNames()).toEqual(['Maya Lindqvist', 'Priya Raman']));
+    await waitFor(() => expect(trail()).toEqual(['Maya Lindqvist', 'Priya Raman', 'Theo Mensah']));
   });
 
   it('asks for no chain when there is no manager', async () => {
@@ -167,32 +179,8 @@ describe('reporting line', () => {
     }, profileOf(owner));
 
     expect(await screen.findByText('No manager set.')).toBeDefined();
-    expect(screen.queryByRole('list', {name: 'Reports to, from the top'})).toBeNull();
+    expect(screen.queryByRole('list', {name: 'Reporting line, from the top'})).toBeNull();
     expect(asked).toBe(0);
-  });
-
-  it('collapses a long line, and shows the rest on request', async () => {
-    const managers = colleagues(6).map(person => ({...person, reportCount: 1}));
-    const {user} = renderWithChain(() =>
-      json({people: [...managers, chartPersonOf(member)]})
-    , profileOf(member, {manager: {...admin, ...managers[5]!, id: managers[5]!.id}}));
-
-    const more = await screen.findByRole('button', {name: 'Show 3 more managers'});
-    expect(managerNames()).toEqual(['Colleague 100', 'Colleague 104', 'Colleague 105']);
-
-    await user.click(more);
-
-    expect(managerNames()).toEqual([
-      'Colleague 100',
-      'Colleague 101',
-      'Colleague 102',
-      'Colleague 103',
-      'Colleague 104',
-      'Colleague 105'
-    ]);
-    await waitFor(() =>
-      expect(document.activeElement).toBe(screen.getByRole('link', {name: 'Colleague 101'}))
-    );
   });
 
   it('keeps the direct manager when the rest can’t be loaded, and tries again', async () => {
@@ -204,12 +192,12 @@ describe('reporting line', () => {
     );
 
     expect(await screen.findByText('The rest of the reporting line couldn’t be loaded')).toBeDefined();
-    expect(managerNames()).toEqual(['Priya Raman']);
+    expect(trail()).toEqual(['Priya Raman', 'Theo Mensah']);
 
     down = false;
     await user.click(screen.getByRole('button', {name: 'Try again'}));
 
-    await waitFor(() => expect(managerNames()).toEqual(['Maya Lindqvist', 'Priya Raman']));
+    await waitFor(() => expect(trail()).toEqual(['Maya Lindqvist', 'Priya Raman', 'Theo Mensah']));
   });
 
   it('says nothing more when the person has left meanwhile', async () => {
@@ -217,7 +205,33 @@ describe('reporting line', () => {
 
     await screen.findByRole('heading', {level: 1, name: 'Theo Mensah'});
     await new Promise(resolve => setTimeout(resolve, 50));
-    expect(managerNames()).toEqual(['Priya Raman']);
+    expect(trail()).toEqual(['Priya Raman', 'Theo Mensah']);
     expect(screen.queryByText('The rest of the reporting line couldn’t be loaded')).toBeNull();
+  });
+});
+
+describe('reportingTrail', () => {
+  const theo = profileOf(member, {manager: admin});
+  const names = (people: {displayName: string}[]) => people.map(person => person.displayName);
+
+  it('runs from the top down to the person', () => {
+    expect(names(reportingTrail(theo, [owner, admin, member]))).toEqual([
+      'Maya Lindqvist',
+      'Priya Raman',
+      'Theo Mensah'
+    ]);
+  });
+
+  it('is the direct manager and the person until the chain arrives', () => {
+    expect(names(reportingTrail(theo, undefined))).toEqual(['Priya Raman', 'Theo Mensah']);
+  });
+
+  it('keeps the direct manager when the chain doesn’t end with the person', () => {
+    expect(names(reportingTrail(theo, [owner, admin]))).toEqual(['Priya Raman', 'Theo Mensah']);
+    expect(names(reportingTrail(theo, [member]))).toEqual(['Priya Raman', 'Theo Mensah']);
+  });
+
+  it('is empty without a manager', () => {
+    expect(reportingTrail(profileOf(owner), [owner])).toEqual([]);
   });
 });

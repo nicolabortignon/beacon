@@ -182,9 +182,14 @@ function Profile({person}: {person: UserProfile}) {
       </PageSection>
 
       <PageSection heading="Reporting line">
+        <ReportingLine person={person} />
         <div className={style({display: 'flex', flexDirection: 'column', gap: 8})}>
-          <h3 className={subheading}>Reports to</h3>
-          <ReportingLine person={person} />
+          <h3 className={subheading}>Manager</h3>
+          {person.manager ? (
+            <PersonLink person={person.manager} />
+          ) : (
+            <p className={muted}>No manager set.</p>
+          )}
         </div>
         <div className={style({display: 'flex', flexDirection: 'column', gap: 8})}>
           <h3 className={subheading}>

@@ -10,7 +10,7 @@ Each release opens with a one-line summary: a sentence under its heading, before
 Profiles show the whole reporting line, from the top of the organisation down to the person's manager.
 
 ### Added
-- A profile's reporting line now shows everyone the person reports to, from the top of the organisation down to their direct manager, on the web and in the mobile app, each linking to their profile. The direct manager shows at once and the rest fills in above; a line of more than four managers shows the top, a "Show 3 more managers" button and the two nearest. If the rest can't be loaded, the direct manager stays, with "Try again".
+- A profile's reporting line now shows everyone the person reports to, from the top of the organisation down to them. On the web it's a trail of links at the top of the profile's Reporting line, which folds the people in between into a menu when there's no room for them all. In the mobile app it's a "Reports to" list, where a line of more than four managers shows the top, a "Show 3 more managers" row and the two nearest. The direct manager shows at once and the rest fills in; if the rest can't be loaded, the direct manager stays, with "Try again".
 
 ## [0.0.27] - 2027-01-01
 
