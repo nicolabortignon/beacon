@@ -7,6 +7,8 @@ Each release opens with a one-line summary: a sentence under its heading, before
 
 ## [Unreleased]
 
+## [0.0.23] - 2027-01-01
+
 Company announcements on the web: pinned at the top of Home until you acknowledge them, with a report of who has.
 
 ### Added
