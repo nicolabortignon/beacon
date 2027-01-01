@@ -6,8 +6,6 @@ const MAX_CHARS: usize = 200;
 const MAX_EXTENSION_CHARS: usize = 16;
 /// What a name, or the part before its extension, with nothing visible becomes.
 const FALLBACK: &str = "file";
-/// The zero-width non-joiner and joiner: format characters that emoji and some scripts need.
-const JOINERS: [char; 2] = ['\u{200C}', '\u{200D}'];
 
 /// Every format character (general category Cf) in Unicode 17.0, as runs of first and last, in the
 /// order of DerivedGeneralCategory.txt: 170 of them, the same since Unicode 15.0.
@@ -35,16 +33,47 @@ const FORMAT: &[(char, char)] = &[
     ('\u{E0020}', '\u{E007F}'),
 ];
 
-/// Letters and symbols that draw nothing: the Hangul fillers and the blank Braille pattern.
-const BLANKS: [char; 5] = ['\u{115F}', '\u{1160}', '\u{2800}', '\u{3164}', '\u{FFA0}'];
+/// The other characters that draw nothing and have no use in a name, as runs of first and last:
+/// the default-ignorable code points outside Cf (DerivedCoreProperties.txt) but the joiners and
+/// variation selectors, so the combining grapheme joiner, the Hangul fillers, the Khmer inherent
+/// vowels and the code points kept unassigned for more of them; and the blank Braille pattern.
+const BLANKS: &[(char, char)] = &[
+    ('\u{034F}', '\u{034F}'),
+    ('\u{115F}', '\u{1160}'),
+    ('\u{17B4}', '\u{17B5}'),
+    ('\u{2065}', '\u{2065}'),
+    ('\u{2800}', '\u{2800}'),
+    ('\u{3164}', '\u{3164}'),
+    ('\u{FFA0}', '\u{FFA0}'),
+    ('\u{FFF0}', '\u{FFF8}'),
+    ('\u{E0000}', '\u{E0000}'),
+    ('\u{E0002}', '\u{E001F}'),
+    ('\u{E0080}', '\u{E00FF}'),
+    ('\u{E01F0}', '\u{E0FFF}'),
+];
+
+/// Characters that draw nothing themselves but change the character before them, so they stay
+/// after a visible one: the joiners, which emoji sequences and some scripts need, and the
+/// variation selectors, which pick the glyph of an emoji, an ideograph or a Mongolian letter.
+const ZERO_WIDTH: &[(char, char)] = &[
+    ('\u{180B}', '\u{180D}'),
+    ('\u{180F}', '\u{180F}'),
+    ('\u{200C}', '\u{200D}'),
+    ('\u{FE00}', '\u{FE0F}'),
+    ('\u{E0100}', '\u{E01EF}'),
+];
 
 /// Cleans an uploaded file's name:
 /// - only the last path component is kept, whether the separators are `/` or `\`;
 /// - control characters, line and paragraph separators, and every format character (general
 ///   category Cf: the bidirectional controls, zero-width characters, byte order mark, tags and
-///   the rest) but the joiners U+200C and U+200D are removed, and so are the Hangul fillers and
-///   the blank Braille pattern;
-/// - surrounding whitespace is trimmed;
+///   the rest) but the joiners U+200C and U+200D are removed, and so are the other characters
+///   that draw nothing and have no use in a name: the combining grapheme joiner, the Hangul
+///   fillers, the Khmer inherent vowels, the blank Braille pattern and the unassigned
+///   default-ignorable code points;
+/// - joiners and variation selectors stay only after a visible character;
+/// - each run of whitespace becomes one space, so no name can push its real extension out of
+///   sight, and surrounding whitespace is trimmed;
 /// - a name with nothing visible before its extension gets `file` as its stem, and other leading
 ///   dots are dropped, so no name is hidden: `.env`, `\u{3164}.exe` (a Hangul filler) and
 ///   `.config.json` become `file.env`, `file.exe` and `config.json`;
@@ -52,12 +81,12 @@ const BLANKS: [char; 5] = ['\u{115F}', '\u{1160}', '\u{2800}', '\u{3164}', '\u{F
 /// - a name with nothing visible left, or only dots (`.`, `..`), becomes `file`.
 pub fn sanitise_file_name(name: &str) -> String {
     let base = name.rsplit(['/', '\\']).next().unwrap_or_default();
-    let cleaned: String = base.chars().filter(|&c| !is_removed(c)).collect();
+    let cleaned = clean(base);
     let (stem, extension) = split_extension(cleaned.trim());
     let room = extension.map_or(MAX_CHARS, |extension| {
         MAX_CHARS - 1 - extension.chars().count()
     });
-    let stem = stem.trim_start_matches(|c: char| c == '.' || c.is_whitespace());
+    let stem = stem.trim_start_matches(|c: char| c == '.' || c.is_whitespace() || is_zero_width(c));
     let stem = truncate(stem, room);
     let stem = if is_visible(stem) { stem } else { FALLBACK };
     match extension {
@@ -66,14 +95,44 @@ pub fn sanitise_file_name(name: &str) -> String {
     }
 }
 
+/// `name` without the characters that go, with each run of whitespace as one space and without
+/// joiners or variation selectors that follow no visible character.
+fn clean(name: &str) -> String {
+    let mut cleaned = String::with_capacity(name.len());
+    // Whether nothing visible has been kept since the start or the last space.
+    let mut gap = true;
+    for c in name.chars().filter(|&c| !is_removed(c)) {
+        if c.is_whitespace() {
+            if !gap {
+                cleaned.push(' ');
+            }
+            gap = true;
+        } else if is_zero_width(c) {
+            if !gap {
+                cleaned.push(c);
+            }
+        } else {
+            cleaned.push(c);
+            gap = false;
+        }
+    }
+    cleaned
+}
+
 fn is_removed(c: char) -> bool {
-    let format = FORMAT
-        .iter()
-        .any(|&(first, last)| (first..=last).contains(&c));
     c.is_control()
         || matches!(c, '\u{2028}' | '\u{2029}')
-        || (format && !JOINERS.contains(&c))
-        || BLANKS.contains(&c)
+        || (in_runs(FORMAT, c) && !is_zero_width(c))
+        || in_runs(BLANKS, c)
+}
+
+fn is_zero_width(c: char) -> bool {
+    in_runs(ZERO_WIDTH, c)
+}
+
+fn in_runs(runs: &[(char, char)], c: char) -> bool {
+    runs.iter()
+        .any(|&(first, last)| (first..=last).contains(&c))
 }
 
 /// Splits `name` into its stem and extension: what follows the last dot, when it's visible, has no
@@ -99,10 +158,10 @@ fn truncate(text: &str, max: usize) -> &str {
     }
 }
 
-/// Whether `text` has anything besides whitespace, dots and joiners.
+/// Whether `text` has anything besides whitespace, dots, joiners and variation selectors.
 fn is_visible(text: &str) -> bool {
     text.chars()
-        .any(|c| !c.is_whitespace() && c != '.' && !JOINERS.contains(&c))
+        .any(|c| !c.is_whitespace() && c != '.' && !is_zero_width(c))
 }
 
 #[cfg(test)]
@@ -160,9 +219,43 @@ mod tests {
             ),
             // The Hangul fillers and the blank Braille pattern draw nothing either.
             ("a\u{115F}\u{1160}\u{3164}\u{FFA0}\u{2800}b.txt", "ab.txt"),
+            // So do the other characters Unicode says to draw as nothing that have no use in a
+            // name: the combining grapheme joiner, the Khmer inherent vowels and the code points
+            // kept unassigned for more of them. Their visible neighbours stay.
+            (
+                "a\u{34F}\u{115F}\u{1160}\u{17B4}\u{17B5}\u{2065}\u{2800}\u{3164}\u{FFA0}\u{FFF0}\u{FFF8}b.txt",
+                "ab.txt",
+            ),
+            (
+                "a\u{E0000}\u{E0002}\u{E001F}\u{E0080}\u{E00FF}\u{E01F0}\u{E0FFF}b.txt",
+                "ab.txt",
+            ),
+            (
+                "a\u{350}\u{17B3}\u{17B6}b.txt",
+                "a\u{350}\u{17B3}\u{17B6}b.txt",
+            ),
             // Joiners stay, since emoji and some scripts need them, but alone they draw nothing.
             ("a\u{200C}b.txt", "a\u{200C}b.txt"),
             ("\u{200D}\u{200C}", "file"),
+            // Variation selectors stay after the character whose glyph they pick, as emoji and
+            // some ideographs need, but alone they draw nothing either.
+            ("\u{2764}\u{FE0F} notes.txt", "\u{2764}\u{FE0F} notes.txt"),
+            ("\u{845B}\u{E0100}.txt", "\u{845B}\u{E0100}.txt"),
+            ("\u{1820}\u{180B}.txt", "\u{1820}\u{180B}.txt"),
+            ("\u{FE0F}.exe", "file.exe"),
+            (".\u{FE0F}.exe", "file.exe"),
+            (".\u{FE0F}name.txt", "name.txt"),
+            ("\u{FE0F}\u{E0100}\u{180B}\u{180F}", "file"),
+            // Each run of whitespace becomes one plain space, so no name can push its real
+            // extension out of sight, and joiners and selectors after a space can't widen it.
+            ("invoice.pdf          .exe", "invoice.pdf .exe"),
+            (
+                "invoice.pdf\u{3000}\u{2003}\u{A0}\u{202F} .exe",
+                "invoice.pdf .exe",
+            ),
+            ("a \u{200D} \u{FE0F} \u{200C} b.txt", "a b.txt"),
+            ("Quarterly  report.pdf", "Quarterly report.pdf"),
+            ("no\u{A0}break.txt", "no break.txt"),
             // A name with nothing visible before its extension gets `file` as its stem.
             ("\u{3164}\u{3164}.exe", "file.exe"),
             ("\u{2800}.pdf", "file.pdf"),
@@ -274,7 +367,7 @@ mod tests {
         assert_eq!(sanitise_file_name(&odd).chars().count(), 200);
 
         // Whitespace exposed by the cut is trimmed.
-        let spaced = format!("{}{}.pdf", "e".repeat(195), " ".repeat(50));
+        let spaced = format!("{} {}.pdf", "e".repeat(195), "x".repeat(50));
         assert_eq!(
             sanitise_file_name(&spaced),
             format!("{}.pdf", "e".repeat(195))
@@ -287,8 +380,8 @@ mod tests {
             format!("{}.txt", "f".repeat(10))
         );
 
-        // A cut that leaves nothing visible before the extension leaves `file` there.
+        // Joiners with nothing before them go before the cut, so they can't crowd out the stem.
         let joined = format!("{}g.pdf", "\u{200D}".repeat(300));
-        assert_eq!(sanitise_file_name(&joined), "file.pdf");
+        assert_eq!(sanitise_file_name(&joined), "g.pdf");
     }
 }
