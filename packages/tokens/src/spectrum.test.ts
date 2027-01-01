@@ -3,11 +3,14 @@ import {
   baseHeight,
   borderWidth,
   colors,
+  controlSize,
   cornerRadius,
   focusRing,
   fontSize,
   fontWeight,
   lineHeight,
+  opacity,
+  radioSelectionIndicator,
   shadows,
   spacing,
 } from './generated/spectrum';
@@ -32,6 +35,16 @@ describe('generated Spectrum tokens', () => {
       expect(typeof size).toBe('number');
       expect(mobileSizes[index]).toBeGreaterThan(size);
     });
+  });
+
+  it('has the shared checkbox and radio sizes for both scales, and the radio’s selection dot', () => {
+    expect(controlSize.desktop).toEqual({ extraSmall: 12, small: 14, medium: 16, large: 18, extraLarge: 20 });
+    expect(controlSize.mobile).toEqual({ extraSmall: 12, small: 18, medium: 20, large: 23, extraLarge: 25 });
+    expect(radioSelectionIndicator).toBe(4);
+  });
+
+  it('has the opacity for disabled content that isn’t text', () => {
+    expect(opacity.disabled).toBe(0.3);
   });
 
   it('defines the same colour roles for light and dark', () => {

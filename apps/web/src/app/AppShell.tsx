@@ -34,18 +34,33 @@ import {
 } from '@tanstack/react-router';
 import {useEffect, useState} from 'react';
 import {RouterProvider} from 'react-aria-components';
-import {type PersonHref, personHref} from '../lib/links';
+import {
+  type ExternalHref,
+  type GroupHref,
+  type HashtagHref,
+  type PersonHref,
+  type PostHref,
+  personHref
+} from '../lib/links';
 import {isAdminRole, useCurrentUser} from '../lib/session';
 import {useSignOut} from '../lib/useSignOut';
 import {PAGE_HEADING_ID} from './PageHeading';
 import {VersionFooter} from './VersionFooter';
 
 // S2 and React Aria links take app paths as `href`: route paths (type-checked against the route
-// tree), profile addresses, or mailto: links. App paths navigate through the router's
-// RouterProvider in AppRoot; anything on another origin is left to the browser.
+// tree), the addresses of people, groups, posts and hashtags, mailto: links, or (in posts) links
+// to other sites. App paths navigate through the router's RouterProvider in AppRoot; anything on
+// another origin, or opening in a new tab, is left to the browser.
 declare module 'react-aria-components' {
   interface RouterConfig {
-    href: ToOptions['to'] | PersonHref | `mailto:${string}`;
+    href:
+      | ToOptions['to']
+      | PersonHref
+      | GroupHref
+      | PostHref
+      | HashtagHref
+      | ExternalHref
+      | `mailto:${string}`;
     routerOptions: Omit<NavigateOptions, keyof ToOptions | 'href'>;
   }
 }

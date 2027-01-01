@@ -1,5 +1,5 @@
 import type { UserSummary } from '@beacon/core';
-import { Button, InlineAlert, ProgressCircle, SearchField, Text, useTheme } from '@beacon/ui-native';
+import { Button, InlineAlert, MAX_CONTENT_WIDTH, ProgressCircle, SearchField, Text, useTheme } from '@beacon/ui-native';
 import { useCallback, useEffect, useReducer, useRef, useState } from 'react';
 import { AccessibilityInfo, FlatList, View } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
@@ -17,8 +17,6 @@ import {
 import { apiErrorMessage } from '@/lib/messages';
 import { useApi } from '@/lib/session';
 
-/** Readable column width on tablets, as in the other screens. */
-const MAX_CONTENT_WIDTH = 520;
 
 /**
  * The People directory: search and an endless list (GET /users, 25 at a time). A plain FlatList:

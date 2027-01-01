@@ -1,0 +1,189 @@
+/**
+ * Beacon groups, posts and feeds API (v0.0.3): request and response shapes shared by the web and
+ * mobile apps.
+ *
+ * Mirrors the contract in docs/plans/2026-12-31-v0.0.3-groups-posts.md. ./groups.contract.ts checks
+ * at compile time that these are exactly the server's OpenAPI contract, as generated into
+ * @beacon/api. All timestamps are RFC 3339 strings; all IDs are UUIDv7 strings.
+ */
+
+import type { Page, UserSummary } from './accounts';
+
+export type GroupPrivacy = 'open' | 'closed' | 'secret';
+/** Who may post: every member, or only group admins and moderators. */
+export type GroupPosting = 'members' | 'admins';
+export type GroupRole = 'admin' | 'moderator' | 'member';
+
+export interface GroupSummary {
+  id: string;
+  name: string;
+  privacy: GroupPrivacy;
+  posting: GroupPosting;
+  /** The company-wide group everyone belongs to. */
+  isCompany: boolean;
+  archivedAt: string | null;
+  /** Active members only. */
+  memberCount: number;
+  lastPostAt: string | null;
+  /** The caller's role, or null when they aren't a member. */
+  viewerRole: GroupRole | null;
+  /** Whether the caller may post in the group now; the same answer as `Group.viewer.canPost`. */
+  viewerCanPost: boolean;
+}
+
+/** What the caller may do in the group. The server decides; clients use it to show actions. */
+export interface GroupViewer {
+  pendingRequest: boolean;
+  canPost: boolean;
+  /** Name, description, privacy and posting. */
+  canEdit: boolean;
+  canArchive: boolean;
+  /** Add members and handle join requests. */
+  canManageMembers: boolean;
+  canChangeRoles: boolean;
+  canJoin: boolean;
+  canRequest: boolean;
+  canLeave: boolean;
+}
+
+export interface Group extends GroupSummary {
+  description: string;
+  createdAt: string;
+  viewer: GroupViewer;
+}
+
+/** The group a post belongs to, as embedded in the post. */
+export interface GroupRef {
+  id: string;
+  name: string;
+  privacy: GroupPrivacy;
+}
+
+export interface GroupMember {
+  user: UserSummary;
+  role: GroupRole;
+  joinedAt: string;
+}
+
+export interface JoinRequest {
+  id: string;
+  user: UserSummary;
+  createdAt: string;
+}
+
+export interface PostViewer {
+  canEdit: boolean;
+  canDelete: boolean;
+  canPin: boolean;
+}
+
+export interface Post {
+  id: string;
+  group: GroupRef;
+  author: UserSummary;
+  /** Beacon Markdown source. Parse it with `parseBeaconMarkdown`; never render it as HTML. */
+  body: string;
+  createdAt: string;
+  editedAt: string | null;
+  pinned: boolean;
+  viewer: PostViewer;
+}
+
+/** `GET /groups?scope=mine|discover` */
+export type GroupScope = 'mine' | 'discover';
+
+/** `POST /groups` */
+export interface CreateGroupRequest {
+  name: string;
+  description?: string;
+  privacy: GroupPrivacy;
+  posting?: GroupPosting;
+}
+
+/** `PATCH /groups/{id}`: fields left out stay as they are; an empty or `null` description clears it. */
+export interface GroupUpdate {
+  name?: string;
+  description?: string | null;
+  privacy?: GroupPrivacy;
+  posting?: GroupPosting;
+}
+
+/** `POST /groups/{id}/join`: open groups join at once (`request` is null); closed groups return the pending request. */
+export interface JoinGroupResponse {
+  group: Group;
+  request: JoinRequest | null;
+}
+
+/** `GET /groups/{id}/join-requests` */
+export interface JoinRequestList {
+  items: JoinRequest[];
+}
+
+/** `POST /groups/{id}/members` */
+export interface AddMembersRequest {
+  userIds: string[];
+}
+
+export interface AddMembersResponse {
+  added: number;
+}
+
+/** `PATCH /groups/{id}/members/{userId}` */
+export interface ChangeRoleRequest {
+  role: GroupRole;
+}
+
+/** `POST /groups/{id}/posts` and `PATCH /posts/{id}` */
+export interface PostBodyRequest {
+  body: string;
+}
+
+/** Optional header on `POST /groups/{id}/posts`: a repeat with the same key returns the original post. */
+export const IDEMPOTENCY_KEY_HEADER = 'Idempotency-Key';
+
+/** `GET /groups/{id}/posts`: `pinned` is filled on the first page only. */
+export interface GroupPostsPage extends Page<Post> {
+  pinned: Post[];
+}
+
+/** `GET /feed`: `seenPostId` is the caller's marker from before this request. */
+export interface FeedPage extends Page<Post> {
+  seenPostId: string | null;
+}
+
+/** `POST /feed/seen`: moves the marker forward only. */
+export interface FeedSeenRequest {
+  postId: string;
+}
+
+export interface HashtagCount {
+  /** Normalised: NFC, lowercase, without '#'. */
+  tag: string;
+  /** Posts the caller can read. */
+  postCount: number;
+}
+
+/** `GET /hashtags?q=` */
+export interface HashtagList {
+  items: HashtagCount[];
+}
+
+/** `GET /hashtags/{tag}/posts` */
+export interface HashtagPostsPage extends Page<Post> {
+  tag: string;
+}
+
+/** Post body limits, enforced by the server and mirrored by composers. */
+export const POST_LIMITS = {
+  maxLength: 20_000,
+  maxMentions: 50,
+  maxHashtags: 30,
+} as const;
+
+/** Group field limits. */
+export const GROUP_LIMITS = {
+  nameMaxLength: 80,
+  descriptionMaxLength: 1_000,
+  maxPinned: 3,
+  maxMembersPerAdd: 50,
+} as const;

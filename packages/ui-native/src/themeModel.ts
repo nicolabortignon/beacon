@@ -6,12 +6,18 @@ import {
   baseHeight,
   borderWidth,
   colors,
+  controlSize,
   cornerRadius,
   focusRing,
+  opacity,
+  radioSelectionIndicator,
+  shadows,
   spacing,
   typeRamp,
   type ColorPalette,
   type ColorScheme,
+  type ShadowLayer,
+  type ShadowName,
   type TypeRamp,
   type TypeStyle,
   type TypeStyleName,
@@ -29,6 +35,14 @@ export interface Theme {
   readonly focusRing: typeof focusRing;
   /** Spectrum control heights at the large (touch) scale. */
   readonly controlHeight: (typeof baseHeight)['mobile'];
+  /** Spectrum's shared control sizes (checkboxes, radio buttons) at the large (touch) scale; `medium` is the default size. */
+  readonly controlSize: (typeof controlSize)['mobile'];
+  /** The dot a selected radio button keeps. */
+  readonly radioSelectionIndicator: number;
+  /** Disabled content that isn't text or a control, such as an avatar. */
+  readonly opacity: typeof opacity;
+  /** Drop shadows for this scheme; see `boxShadow`. */
+  readonly shadows: Readonly<Record<ShadowName, readonly ShadowLayer[]>>;
   /** Minimum hit area: 44pt on iOS, 48dp on Android. */
   readonly minTouchTarget: number;
   /** Beacon's type ramp at the mobile (large) scale. */
@@ -68,6 +82,10 @@ export function buildTheme(colorScheme: ColorScheme, fonts: FontFamilies, platfo
     borderWidth,
     focusRing,
     controlHeight: baseHeight.mobile,
+    controlSize: controlSize.mobile,
+    radioSelectionIndicator,
+    opacity,
+    shadows: shadows[colorScheme],
     minTouchTarget: platform.minTouchTarget,
     type,
     fonts,
