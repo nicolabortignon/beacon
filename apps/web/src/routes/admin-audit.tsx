@@ -483,12 +483,12 @@ function EntryDetails({entry}: {entry: AuditEntry}) {
             {entry.ip ? <span className={mono}>{entry.ip}</span> : 'Not recorded'}
           </dd>
         </dl>
-        <h3 id={`audit-details-${entry.id}`} className={detailsHeading}>
-          Details
-        </h3>
-        <pre aria-labelledby={`audit-details-${entry.id}`} className={detailsBlock}>
-          {detailsText(entry)}
-        </pre>
+        <section aria-labelledby={`audit-details-${entry.id}`}>
+          <h3 id={`audit-details-${entry.id}`} className={detailsHeading}>
+            Details
+          </h3>
+          <pre className={detailsBlock}>{detailsText(entry)}</pre>
+        </section>
       </Content>
     </Dialog>
   );

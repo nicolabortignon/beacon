@@ -133,8 +133,8 @@ describe('admin: audit log', () => {
     await user.click(within(row).getByRole('button', {name: /show details/}));
 
     const dialog = await screen.findByRole('dialog', {name: 'Added someone to a group'});
-    const details = within(dialog).getByRole('heading', {name: 'Details'});
-    const text = dialog.querySelector(`pre[aria-labelledby="${details.id}"]`);
+    const details = within(dialog).getByRole('region', {name: 'Details'});
+    const text = details.querySelector('pre');
     expect(text?.textContent).toBe(JSON.stringify(withMarkup.details, null, 2));
     expect(dialog.querySelector('img, b')).toBeNull();
     expect(within(dialog).getByText(formatFullDateTime(withMarkup.createdAt))).toBeDefined();
