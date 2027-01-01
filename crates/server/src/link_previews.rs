@@ -2,7 +2,8 @@
 //! keeps it in a cache keyed by canonical URL. Clients never contact the linked site; the
 //! preview image goes through the media pipeline and is served by Beacon.
 //!
-//! - `POST /link-previews` answers from the cache, or fetches there and then within 6 seconds.
+//! - `POST /link-previews` answers from the cache, or fetches there and then, waiting at most 6
+//!   seconds; an expired success is the answer whenever a new one can't be had in time.
 //! - Posts keep the canonical URL of their first link ([`preview_url`]); when the cache has
 //!   nothing fresh for it, a `link_preview.fetch` job fetches it. Posts read the cache when
 //!   they're loaded ([`for_posts`]).
@@ -10,16 +11,35 @@
 //!   fetched again the next time it's asked for or posted; until then posts keep showing it, and
 //!   a success isn't replaced by a failure, only kept for another hour.
 //! - `BEACON_LINK_PREVIEWS=off` stops all of it: nothing is fetched and no preview is shown.
+//!
+//! Fetching is rationed, so nobody can keep the fetcher to themselves:
+//! - The fetcher fetches two previews at once. Another waits up to 3 seconds for a turn, then
+//!   gives up as busy, which says nothing about the link and isn't cached: the composer gets no
+//!   preview this time, and a post's fetch job tries again later.
+//! - A link is fetched once at a time: everyone who asks while it's being fetched shares that
+//!   fetch.
+//! - Each person may have one fetch running, and [`FETCH_TIME_PER_ACCOUNT`] of fetching in any
+//!   [`FETCH_TIME_WINDOW`], counted from a fetch's start to its end, image included (a fetch the
+//!   fetcher was too busy for counts nothing). Past either, `POST /link-previews` answers from
+//!   the cache, expired or not, fetches nothing and caches nothing. What's cached is always
+//!   served, within the 30 requests a minute everyone gets. Fetch jobs aren't anyone's: they
+//!   take the fetcher's turns only.
+//!
+//! The rations are kept in memory, which is right while Beacon runs as a single instance; each
+//! instance would ration separately.
 
-use std::collections::HashMap;
-use std::time::Duration;
+use std::collections::{HashMap, VecDeque};
+use std::fmt;
+use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
+use std::time::{Duration, Instant};
 
 use axum::Json;
 use axum::extract::State;
-use beacon_linkpreview::{FetchConfig, FetchedImage, Fetcher, PagePreview};
+use beacon_linkpreview::{FetchConfig, FetchedImage, Fetcher, PagePreview, PreviewError};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use sqlx::{PgConnection, PgExecutor, PgPool};
+use tokio::sync::watch;
 use utoipa::ToSchema;
 use uuid::Uuid;
 
@@ -43,11 +63,17 @@ pub const FETCH_BUDGET: Duration = Duration::from_secs(6);
 /// How long a preview's image waits for room among the images being processed. Past that, the
 /// preview is kept without its image.
 pub const IMAGE_WAIT: Duration = Duration::from_secs(10);
+/// The fetching time each person gets in any [`FETCH_TIME_WINDOW`].
+pub const FETCH_TIME_PER_ACCOUNT: Duration = Duration::from_secs(30);
+/// The rolling window [`FETCH_TIME_PER_ACCOUNT`] is counted over.
+pub const FETCH_TIME_WINDOW: Duration = Duration::from_secs(10 * 60);
 
-/// Whether link previews are on, and the fetcher when they are. Clones share the fetcher.
+/// Whether link previews are on, and the fetcher when they are, with the rations it's shared
+/// by. Clones share both.
 #[derive(Debug, Clone, Default)]
 pub struct LinkPreviews {
     fetcher: Option<Fetcher>,
+    rations: Arc<Rations>,
 }
 
 impl LinkPreviews {
@@ -60,6 +86,22 @@ impl LinkPreviews {
     pub fn on(fetcher: Fetcher) -> Self {
         Self {
             fetcher: Some(fetcher),
+            rations: Arc::default(),
+        }
+    }
+
+    /// The same previews with other rations, for tests: `POST /link-previews` waits `wait` for a
+    /// fetch instead of [`FETCH_BUDGET`], and each person gets `per_account` of fetching in any
+    /// `window`. Production uses the constants.
+    pub fn with_rations(self, wait: Duration, per_account: Duration, window: Duration) -> Self {
+        Self {
+            rations: Arc::new(Rations {
+                wait,
+                per_account,
+                window,
+                ..Rations::default()
+            }),
+            ..self
         }
     }
 
@@ -75,6 +117,175 @@ impl LinkPreviews {
     pub fn enabled(&self) -> bool {
         self.fetcher.is_some()
     }
+
+    /// The fetch of `url` (canonical) that's running, or a new one, which fills the cache even
+    /// if nobody waits for it. `account` is whoever asked, if anyone did: their rations may stop
+    /// a new fetch, never their sharing a running one. `None` when the fetch can't start: it's
+    /// past the rations, or previews are off.
+    fn fetch(
+        &self,
+        state: &AppState,
+        db: &PgPool,
+        url: &str,
+        account: Option<Uuid>,
+    ) -> Option<Fetching> {
+        let fetcher = self.fetcher.clone()?;
+        let mut running = lock(&self.rations.running);
+        if let Some(fetching) = running.get(url) {
+            return Some(fetching.clone());
+        }
+        if let Some(account) = account
+            && !self.rations.admit(account, Instant::now())
+        {
+            return None;
+        }
+        let (done, fetching) = watch::channel(None);
+        running.insert(url.to_owned(), fetching.clone());
+        let mut ration = Ration {
+            rations: self.rations.clone(),
+            url: url.to_owned(),
+            account,
+            started: Instant::now(),
+        };
+        let (state, db, url) = (state.clone(), db.clone(), url.to_owned());
+        tokio::spawn(async move {
+            let fetched = fetch_and_store(&fetcher, &state, &db, &url).await;
+            if matches!(fetched, Fetched::Busy) {
+                // Waiting for a turn that never came isn't fetching.
+                ration.started = Instant::now();
+            }
+            // Given back first, so whoever hears how it went finds the link and the account free.
+            drop(ration);
+            done.send_replace(Some(fetched));
+        });
+        Some(fetching)
+    }
+}
+
+/// How a fetch went, for everyone waiting for it.
+#[derive(Debug, Clone)]
+enum Fetched {
+    /// The result is in the cache, and this is the preview the cache now has for the link.
+    Stored(Option<LinkPreview>),
+    /// The fetcher was busy with other previews: nothing was fetched or cached.
+    Busy,
+    /// The server couldn't store the result.
+    Failed(String),
+}
+
+/// A running fetch, for waiting for how it went: `None` until it's done. Closed without a value
+/// if the fetch stopped, by a panic, before then.
+type Fetching = watch::Receiver<Option<Fetched>>;
+
+/// How the fetch behind `fetching` went, waiting at most `wait` for it, or until it's done when
+/// `wait` is `None`. `None` when the wait runs out or the fetch stopped.
+async fn outcome(mut fetching: Fetching, wait: Option<Duration>) -> Option<Fetched> {
+    let done = fetching.wait_for(Option::is_some);
+    let done = match wait {
+        Some(wait) => tokio::time::timeout(wait, done).await.ok()?,
+        None => done.await,
+    };
+    done.ok().and_then(|fetched| fetched.clone())
+}
+
+/// What's being fetched, and how much each person has fetched lately. In memory; see the
+/// module's documentation.
+struct Rations {
+    /// How long `POST /link-previews` waits for a fetch.
+    wait: Duration,
+    /// The fetching time each person gets in any `window`.
+    per_account: Duration,
+    window: Duration,
+    /// The fetches running, by canonical URL.
+    running: Mutex<HashMap<String, Fetching>>,
+    /// People with a fetch running or fetching time counted in the last `window`.
+    accounts: Mutex<HashMap<Uuid, Account>>,
+}
+
+impl Default for Rations {
+    fn default() -> Self {
+        Self {
+            wait: FETCH_BUDGET,
+            per_account: FETCH_TIME_PER_ACCOUNT,
+            window: FETCH_TIME_WINDOW,
+            running: Mutex::default(),
+            accounts: Mutex::default(),
+        }
+    }
+}
+
+impl fmt::Debug for Rations {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("Rations")
+            .field("wait", &self.wait)
+            .field("per_account", &self.per_account)
+            .field("window", &self.window)
+            .finish_non_exhaustive()
+    }
+}
+
+/// A person's fetching.
+#[derive(Debug, Default)]
+struct Account {
+    /// A fetch they started is running.
+    fetching: bool,
+    /// When each of their fetches in the window ended, and how long it took, oldest first.
+    spent: VecDeque<(Instant, Duration)>,
+}
+
+impl Rations {
+    /// Whether `account` may start a fetch at `now`, which then counts as running. People with
+    /// nothing in the window are forgotten on the way.
+    fn admit(&self, account: Uuid, now: Instant) -> bool {
+        let mut accounts = lock(&self.accounts);
+        accounts.retain(|_, person| {
+            while person
+                .spent
+                .front()
+                .is_some_and(|(ended, _)| now.saturating_duration_since(*ended) >= self.window)
+            {
+                person.spent.pop_front();
+            }
+            person.fetching || !person.spent.is_empty()
+        });
+        let person = accounts.entry(account).or_default();
+        let spent: Duration = person.spent.iter().map(|(_, took)| *took).sum();
+        if person.fetching || spent >= self.per_account {
+            return false;
+        }
+        person.fetching = true;
+        true
+    }
+
+    /// Counts a fetch `account` started, which ended at `now` after `took`.
+    fn finished(&self, account: Uuid, took: Duration, now: Instant) {
+        let mut accounts = lock(&self.accounts);
+        let person = accounts.entry(account).or_default();
+        person.fetching = false;
+        person.spent.push_back((now, took));
+    }
+}
+
+/// A fetch's place in the rations, given back when the fetch ends, a panic included.
+struct Ration {
+    rations: Arc<Rations>,
+    url: String,
+    account: Option<Uuid>,
+    started: Instant,
+}
+
+impl Drop for Ration {
+    fn drop(&mut self) {
+        lock(&self.rations.running).remove(&self.url);
+        if let Some(account) = self.account {
+            self.rations
+                .finished(account, self.started.elapsed(), Instant::now());
+        }
+    }
+}
+
+fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
+    mutex.lock().unwrap_or_else(PoisonError::into_inner)
 }
 
 /// Production's fetch settings: Beacon's version for the User-Agent, and the networks to refuse
@@ -98,8 +309,8 @@ pub struct LinkPreviewRequest {
     pub url: String,
 }
 
-/// A link's preview, or `null`: previews are off, the address isn't allowed, or the site gave
-/// nothing usable.
+/// A link's preview, or `null`: previews are off, the address isn't allowed, the site gave
+/// nothing usable, or it couldn't be fetched just now.
 #[derive(Debug, Serialize, ToSchema)]
 #[serde(rename_all = "camelCase")]
 pub struct LinkPreviewResponse {
@@ -110,10 +321,14 @@ pub struct LinkPreviewResponse {
 /// Preview a link
 ///
 /// What a link's page says: its title, description, site name and image, from the cache or
-/// fetched there and then (within 6 seconds). Composers call it, debounced, to show the preview
-/// before posting, which also warms the cache for the post. `preview` is `null` when previews
-/// are off, the address isn't allowed (private networks, other ports) or the site gave nothing
-/// usable. 30 a minute per person.
+/// fetched there and then (waiting at most 6 seconds). Composers call it, debounced, to show the
+/// preview before posting, which also warms the cache for the post. `preview` is `null` when
+/// previews are off, the address isn't allowed (private networks, other ports), the site gave
+/// nothing usable, or it couldn't be fetched just now: it took longer than 6 seconds (the fetch
+/// goes on, for the next request), the server was busy fetching others, or the person has had
+/// their share of fetching (one fetch at a time, and 30 seconds of fetching in any 10 minutes).
+/// When a preview has expired, that one is the answer until a new one is fetched. 30 a minute
+/// per person.
 #[utoipa::path(
     post,
     path = "/v1/link-previews",
@@ -133,38 +348,34 @@ pub(crate) async fn preview(
     auth: AuthSession,
     ApiJson(request): ApiJson<LinkPreviewRequest>,
 ) -> Result<Json<LinkPreviewResponse>, ApiError> {
-    let none = || Json(LinkPreviewResponse { preview: None });
-    if !state.link_previews().enabled() {
-        return Ok(none());
+    let answer = |preview| Json(LinkPreviewResponse { preview });
+    let previews = state.link_previews();
+    if !previews.enabled() {
+        return Ok(answer(None));
     }
     state
         .rate_limiter()
         .check(&[(Limit::LinkPreview, rate_limit::user_key(auth.user.id))])?;
     let Some(url) = canonicalise(&request.url) else {
-        return Ok(none());
+        return Ok(answer(None));
     };
     let url = url.to_string();
     let cached = cached(&auth.db, std::slice::from_ref(&url)).await?;
-    if let Some(entry) = cached.get(&url).filter(|entry| entry.fresh) {
-        return Ok(Json(LinkPreviewResponse {
-            preview: entry.preview(),
-        }));
+    let entry = cached.get(&url);
+    if let Some(entry) = entry.filter(|entry| entry.fresh) {
+        return Ok(answer(entry.preview()));
     }
-    // Fetched by a task of its own, so a fetch that runs past the budget still fills the cache.
-    let fetching = tokio::spawn(fetch_and_store(state.clone(), auth.db.clone(), url));
-    let preview = match tokio::time::timeout(FETCH_BUDGET, fetching).await {
-        Ok(Ok(Ok(preview))) => preview,
-        Ok(Ok(Err(error))) => {
-            tracing::warn!(error = format!("{error:#}"), "can't store a link preview");
-            None
-        }
-        Ok(Err(error)) => {
-            tracing::warn!(%error, "a link preview fetch stopped");
-            None
-        }
-        Err(_) => None,
+    // An expired success is the answer whenever a new one can't be had in time.
+    let stale = entry.and_then(CachedPreview::preview);
+    let Some(fetching) = previews.fetch(&state, &auth.db, &url, Some(auth.user.id)) else {
+        return Ok(answer(stale));
     };
-    Ok(Json(LinkPreviewResponse { preview }))
+    Ok(answer(
+        match outcome(fetching, Some(previews.rations.wait)).await {
+            Some(Fetched::Stored(preview)) => preview.or(stale),
+            Some(Fetched::Busy | Fetched::Failed(_)) | None => stale,
+        },
+    ))
 }
 
 /// The canonical URL a post's preview is for: its first link, unless it has attachments or a
@@ -211,12 +422,13 @@ pub(crate) async fn request_fetch(
 }
 
 /// Runs a `link_preview.fetch` job. A site that fails is a result like any other (cached for an
-/// hour), so only the server's own failures make the job fail and retry.
+/// hour), so only a busy fetcher and the server's own failures make the job fail and retry.
 pub(crate) async fn run_fetch_job(state: &AppState, payload: &Value) -> Result<(), String> {
     let Some(url) = payload["url"].as_str().and_then(canonicalise) else {
         return Err(format!("not a link that can have a preview: {payload}"));
     };
-    if !state.link_previews().enabled() {
+    let previews = state.link_previews();
+    if !previews.enabled() {
         return Ok(());
     }
     let db = state
@@ -230,34 +442,46 @@ pub(crate) async fn run_fetch_job(state: &AppState, payload: &Value) -> Result<(
     if cached.get(&url).is_some_and(|entry| entry.fresh) {
         return Ok(());
     }
-    fetch_and_store(state.clone(), db, url)
-        .await
-        .map(drop)
-        .map_err(|error| format!("{error:#}"))
+    // Nobody asked for this fetch, so it's nobody's to ration. The worker's time limit bounds
+    // the wait.
+    let Some(fetching) = previews.fetch(state, &db, &url, None) else {
+        return Ok(());
+    };
+    match outcome(fetching, None).await {
+        Some(Fetched::Stored(_)) => Ok(()),
+        Some(Fetched::Busy) => {
+            Err("too many previews are being fetched: trying again later".into())
+        }
+        Some(Fetched::Failed(error)) => Err(error),
+        None => Err("the fetch stopped before it was done".into()),
+    }
 }
 
-/// Fetches `url` (canonical) and stores the result in the cache, returning the preview the cache
-/// now holds for it.
-async fn fetch_and_store(
-    state: AppState,
-    db: PgPool,
-    url: String,
-) -> anyhow::Result<Option<LinkPreview>> {
-    let Some(fetcher) = state.link_previews().fetcher.clone() else {
-        return Ok(None);
-    };
-    let parsed = url::Url::parse(&url)?;
-    match fetcher.preview(&parsed).await {
-        Ok(page) => store_success(&state, &db, &url, page).await?,
-        Err(error) => {
-            tracing::info!(%error, "no link preview");
-            store_failure(&db, &url).await?;
+/// Fetches `url` (canonical) with `fetcher` and stores the result in the cache.
+async fn fetch_and_store(fetcher: &Fetcher, state: &AppState, db: &PgPool, url: &str) -> Fetched {
+    let stored = async {
+        let parsed = url::Url::parse(url)?;
+        match fetcher.preview(&parsed).await {
+            Ok(page) => store_success(state, db, url, page).await?,
+            Err(PreviewError::Busy) => {
+                tracing::info!("too many link previews are being fetched: nothing fetched");
+                return Ok(Fetched::Busy);
+            }
+            Err(error) => {
+                tracing::info!(%error, "no link preview");
+                store_failure(db, url).await?;
+            }
         }
-    }
-    Ok(cached(&db, std::slice::from_ref(&url))
-        .await?
-        .get(&url)
-        .and_then(CachedPreview::preview))
+        let cached = cached(db, &[url.to_owned()]).await?;
+        anyhow::Ok(Fetched::Stored(
+            cached.get(url).and_then(CachedPreview::preview),
+        ))
+    };
+    stored.await.unwrap_or_else(|error| {
+        let error = format!("{error:#}");
+        tracing::warn!(error, "can't store a link preview");
+        Fetched::Failed(error)
+    })
 }
 
 /// Keeps a page's preview for 7 days, with its image cleaned and stored if it has a usable one.
@@ -487,6 +711,86 @@ mod tests {
         let credentials_first = links(&["https://user:secret@example.com/", "https://ok.test/"]);
 
         assert_eq!(preview_url(&credentials_first, false, false, false), None);
+    }
+
+    #[test]
+    fn each_person_has_one_fetch_running_at_most() {
+        let rations = Rations::default();
+        let (ada, grace) = (Uuid::now_v7(), Uuid::now_v7());
+        let now = Instant::now();
+
+        assert!(rations.admit(ada, now));
+        assert!(!rations.admit(ada, now), "one is running");
+        assert!(rations.admit(grace, now), "others aren't held up");
+        rations.finished(ada, Duration::from_secs(1), now);
+        assert!(rations.admit(ada, now));
+    }
+
+    #[test]
+    fn fetching_time_is_counted_over_a_rolling_window() {
+        let rations = Rations::default();
+        let ada = Uuid::now_v7();
+        let start = Instant::now();
+        let took = FETCH_TIME_PER_ACCOUNT / 2;
+        for n in 0..2 {
+            let now = start + Duration::from_secs(n);
+            assert!(rations.admit(ada, now), "fetch {n}");
+            rations.finished(ada, took, now);
+        }
+
+        assert!(!rations.admit(ada, start + FETCH_TIME_WINDOW - Duration::from_secs(1)));
+        assert!(
+            rations.admit(ada, start + FETCH_TIME_WINDOW),
+            "the first one is forgotten"
+        );
+        rations.finished(ada, took, start + FETCH_TIME_WINDOW);
+        assert!(
+            !rations.admit(ada, start + FETCH_TIME_WINDOW),
+            "the second one isn't"
+        );
+    }
+
+    #[test]
+    fn people_with_nothing_in_the_window_are_forgotten() {
+        let rations = Rations::default();
+        let (ada, grace) = (Uuid::now_v7(), Uuid::now_v7());
+        let start = Instant::now();
+        assert!(rations.admit(ada, start));
+        rations.finished(ada, Duration::from_secs(1), start);
+        assert!(rations.admit(grace, start));
+
+        assert!(!rations.admit(grace, start + FETCH_TIME_WINDOW));
+        let remembered: Vec<Uuid> = lock(&rations.accounts).keys().copied().collect();
+        assert_eq!(remembered, [grace], "Grace's fetch is still running");
+    }
+
+    #[tokio::test]
+    async fn waiting_for_a_turn_that_never_comes_isnt_fetching() {
+        use beacon_linkpreview::test_util::{Limits, TestSeam};
+        // No turns: every fetch waits 50 ms for one, then gives up as busy, before it would
+        // have touched the network or the database.
+        let busy = Limits {
+            max_concurrent: 0,
+            total_timeout: Duration::from_millis(100),
+            headers_timeout: Duration::from_millis(50),
+            ..Limits::DEFAULT
+        };
+        let seam = TestSeam::allowing("127.0.0.1:9".parse().unwrap()).limits(busy);
+        let fetcher = Fetcher::with_test_seam(fetch_config(&[]), seam).unwrap();
+        let previews = LinkPreviews::on(fetcher).with_rations(
+            FETCH_BUDGET,
+            Duration::from_millis(10),
+            FETCH_TIME_WINDOW,
+        );
+        let state = AppState::for_tests();
+        let db = PgPool::connect_lazy("postgres://beacon@127.0.0.1:9/unused").unwrap();
+        let ada = Uuid::now_v7();
+
+        for n in 0..3 {
+            let fetching = previews.fetch(&state, &db, "http://127.0.0.1:9/", Some(ada));
+            let fetched = outcome(fetching.expect("not rationed"), None).await;
+            assert!(matches!(fetched, Some(Fetched::Busy)), "{n}: {fetched:?}");
+        }
     }
 
     #[test]

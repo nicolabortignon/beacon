@@ -10,17 +10,20 @@ mod common;
 use std::net::SocketAddr;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicUsize, Ordering};
+use std::time::Duration;
 
 use axum::Router;
 use axum::http::{StatusCode, header};
 use axum::response::Html;
 use axum::routing::get;
 use beacon_linkpreview::Fetcher;
-use beacon_linkpreview::test_util::TestSeam;
+use beacon_linkpreview::test_util::{Limits, TestSeam};
 use beacon_server::AppState;
 use beacon_server::config::{Config, IpNet};
 use beacon_server::jobs;
-use beacon_server::link_previews::{LinkPreviews, fetch_config};
+use beacon_server::link_previews::{
+    FETCH_BUDGET, FETCH_TIME_PER_ACCOUNT, FETCH_TIME_WINDOW, LinkPreviews, fetch_config,
+};
 use common::accounts::TestApp;
 use common::body_bytes;
 use common::groups::{Person, answer, group_uri, post_uri};
@@ -75,8 +78,31 @@ impl Site {
                 async move { ([(header::CONTENT_TYPE, "image/jpeg")], bytes) }
             })
         };
+        // Pages that take their time: a slow one, and one that never comes.
+        let slow = {
+            let hits = hits.clone();
+            get(move || {
+                hits.fetch_add(1, Ordering::SeqCst);
+                async {
+                    tokio::time::sleep(Duration::from_secs(1)).await;
+                    Html("<html><head><title>Slow news</title></head></html>")
+                }
+            })
+        };
+        let hang = {
+            let hits = hits.clone();
+            get(move || {
+                hits.fetch_add(1, Ordering::SeqCst);
+                async {
+                    tokio::time::sleep(Duration::from_secs(60)).await;
+                    Html("<html><head><title>Too late</title></head></html>")
+                }
+            })
+        };
         let router = Router::new()
             .route("/article", counted(ARTICLE))
+            .route("/slow", slow)
+            .route("/hang", hang)
             .route("/team-day", counted(WITH_PHOTO))
             .route("/IMG_0001.jpg", photo)
             .route(
@@ -112,6 +138,12 @@ impl Site {
     fn previews_denying(&self, deny: &[IpNet]) -> LinkPreviews {
         let seam = TestSeam::allowing(self.addr);
         LinkPreviews::on(Fetcher::with_test_seam(fetch_config(deny), seam).unwrap())
+    }
+
+    /// Link previews that may fetch from this site, within `limits`.
+    fn previews_within(&self, limits: Limits) -> LinkPreviews {
+        let seam = TestSeam::allowing(self.addr).limits(limits);
+        LinkPreviews::on(Fetcher::with_test_seam(fetch_config(&[]), seam).unwrap())
     }
 }
 
@@ -169,6 +201,15 @@ async fn write(app: &TestApp, by: &Person, group: &Value, request: Value) -> Val
     .await;
     assert_eq!(status, StatusCode::CREATED, "{post}");
     post
+}
+
+/// Waits, for at most 10 seconds, until `done`.
+async fn until(done: impl Fn() -> bool) {
+    let deadline = tokio::time::Instant::now() + Duration::from_secs(10);
+    while !done() {
+        assert!(tokio::time::Instant::now() < deadline, "never happened");
+        tokio::time::sleep(Duration::from_millis(10)).await;
+    }
 }
 
 async fn preview_url_of(app: &TestApp, post: &Value) -> Option<String> {
@@ -551,6 +592,162 @@ async fn turned_off_nothing_is_fetched_or_shown(db: PgPool) {
     );
     assert!(fetch_jobs(&app).await.is_empty());
     assert_eq!(site.hits(), 0);
+}
+
+#[sqlx::test(migrator = "beacon_server::db::MIGRATOR")]
+#[cfg_attr(not(db_tests), ignore = "needs Postgres: set DATABASE_URL")]
+async fn a_busy_fetcher_is_never_cached_and_posts_try_again_later(db: PgPool) {
+    let site = Site::start().await;
+    // No turns at all: every preview waits for one until it gives up as busy.
+    let busy = Limits {
+        max_concurrent: 0,
+        total_timeout: Duration::from_millis(600),
+        headers_timeout: Duration::from_millis(500),
+        ..Limits::DEFAULT
+    };
+    let app = app_with(db, site.previews_within(busy));
+    let _owner = app.organisation().await;
+    let ada = app.person("Ada", "member").await;
+    let group = app.group(&ada, "Engines", "open").await;
+    let url = site.url("/article");
+
+    let (_, body) = ask(&app, &ada, &url).await;
+    write(&app, &ada, &group, json!({"body": format!("See {url}")})).await;
+    assert!(jobs::run_next_job(&app.state, &app.db).await.unwrap());
+
+    assert_eq!(body, json!({"preview": null}));
+    assert!(
+        cached(&app, &url).await.is_none(),
+        "busy says nothing about the link"
+    );
+    let (attempts, last_error, failed): (i32, Option<String>, bool) = sqlx::query_as(
+        "select attempts, last_error, failed_at is not null from jobs \
+             where kind = 'link_preview.fetch'",
+    )
+    .fetch_one(&app.db)
+    .await
+    .unwrap();
+    assert_eq!((attempts, failed), (1, false), "tried again later");
+    assert!(
+        last_error
+            .as_deref()
+            .is_some_and(|error| error.contains("too many previews")),
+        "{last_error:?}"
+    );
+    assert_eq!(site.hits(), 0);
+}
+
+#[sqlx::test(migrator = "beacon_server::db::MIGRATOR")]
+#[cfg_attr(not(db_tests), ignore = "needs Postgres: set DATABASE_URL")]
+async fn asks_for_a_link_being_fetched_share_the_fetch(db: PgPool) {
+    let site = Site::start().await;
+    let app = app_with(db, site.previews());
+    let _owner = app.organisation().await;
+    let ada = app.person("Ada", "member").await;
+    let grace = app.person("Grace", "member").await;
+    let url = site.url("/slow");
+
+    let ((_, by_ada), (_, by_grace)) = tokio::join!(ask(&app, &ada, &url), ask(&app, &grace, &url));
+
+    assert_eq!(by_ada["preview"]["title"], "Slow news");
+    assert_eq!(by_grace, by_ada);
+    assert_eq!(site.hits(), 1, "one fetch for both");
+}
+
+#[sqlx::test(migrator = "beacon_server::db::MIGRATOR")]
+#[cfg_attr(not(db_tests), ignore = "needs Postgres: set DATABASE_URL")]
+async fn each_account_fetches_one_link_at_a_time(db: PgPool) {
+    let site = Site::start().await;
+    let app = app_with(db, site.previews());
+    let _owner = app.organisation().await;
+    let ada = app.person("Ada", "member").await;
+    let grace = app.person("Grace", "member").await;
+    let plain = site.url("/plain");
+    let slow = tokio::spawn({
+        let (app, ada, url) = (app.clone(), ada.clone(), site.url("/slow"));
+        async move { ask(&app, &ada, &url).await }
+    });
+    until(|| site.hits() == 1).await;
+
+    let (_, refused) = ask(&app, &ada, &plain).await;
+    let refused_cached = cached(&app, &plain).await;
+    let (_, for_grace) = ask(&app, &grace, &site.url("/article")).await;
+    let (_, slow) = slow.await.unwrap();
+    let (_, later) = ask(&app, &ada, &plain).await;
+
+    assert_eq!(
+        refused,
+        json!({"preview": null}),
+        "Ada's first fetch is still running"
+    );
+    assert!(refused_cached.is_none(), "{refused_cached:?}");
+    assert_eq!(
+        for_grace["preview"]["title"], "Launch day & more",
+        "nobody else waits"
+    );
+    assert_eq!(slow["preview"]["title"], "Slow news");
+    assert_eq!(later["preview"]["title"], "Just a title");
+    assert_eq!(site.hits(), 3, "the refused ask fetched nothing");
+}
+
+#[sqlx::test(migrator = "beacon_server::db::MIGRATOR")]
+#[cfg_attr(not(db_tests), ignore = "needs Postgres: set DATABASE_URL")]
+async fn each_account_gets_a_ration_of_fetching_time(db: PgPool) {
+    assert_eq!(
+        (FETCH_TIME_PER_ACCOUNT, FETCH_TIME_WINDOW),
+        (Duration::from_secs(30), Duration::from_secs(600))
+    );
+    let site = Site::start().await;
+    let previews =
+        site.previews()
+            .with_rations(FETCH_BUDGET, Duration::from_millis(200), FETCH_TIME_WINDOW);
+    let app = app_with(db, previews);
+    let _owner = app.organisation().await;
+    let ada = app.person("Ada", "member").await;
+    let grace = app.person("Grace", "member").await;
+
+    let (_, first) = ask(&app, &ada, &site.url("/slow")).await;
+    let (_, rationed) = ask(&app, &ada, &site.url("/plain")).await;
+    let (_, from_cache) = ask(&app, &ada, &site.url("/slow")).await;
+    let (_, for_grace) = ask(&app, &grace, &site.url("/plain")).await;
+
+    assert_eq!(first["preview"]["title"], "Slow news");
+    assert_eq!(
+        rationed,
+        json!({"preview": null}),
+        "Ada used up her fetching time"
+    );
+    assert_eq!(from_cache, first, "the cache still answers her");
+    assert_eq!(for_grace["preview"]["title"], "Just a title");
+    assert_eq!(site.hits(), 2);
+}
+
+#[sqlx::test(migrator = "beacon_server::db::MIGRATOR")]
+#[cfg_attr(not(db_tests), ignore = "needs Postgres: set DATABASE_URL")]
+async fn a_refetch_that_takes_too_long_answers_the_old_preview(db: PgPool) {
+    let site = Site::start().await;
+    let previews = site.previews().with_rations(
+        Duration::from_millis(200),
+        FETCH_TIME_PER_ACCOUNT,
+        FETCH_TIME_WINDOW,
+    );
+    let app = app_with(db, previews);
+    let _owner = app.organisation().await;
+    let ada = app.person("Ada", "member").await;
+    let url = site.url("/hang");
+    sqlx::query(
+        "insert into link_previews (url, status, title, fetched_at, expires_at) \
+         values ($1, 'ok', 'From last week', now() - interval '8 days', now() - interval '1 day')",
+    )
+    .bind(&url)
+    .execute(&app.db)
+    .await
+    .unwrap();
+
+    let (_, body) = ask(&app, &ada, &url).await;
+
+    assert_eq!(body["preview"]["title"], "From last week");
+    until(|| site.hits() == 1).await; // fetched again, in the background
 }
 
 #[sqlx::test(migrator = "beacon_server::db::MIGRATOR")]

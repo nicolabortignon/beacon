@@ -587,10 +587,14 @@ export interface paths {
         /**
          * Preview a link
          * @description What a link's page says: its title, description, site name and image, from the cache or
-         *     fetched there and then (within 6 seconds). Composers call it, debounced, to show the preview
-         *     before posting, which also warms the cache for the post. `preview` is `null` when previews
-         *     are off, the address isn't allowed (private networks, other ports) or the site gave nothing
-         *     usable. 30 a minute per person.
+         *     fetched there and then (waiting at most 6 seconds). Composers call it, debounced, to show the
+         *     preview before posting, which also warms the cache for the post. `preview` is `null` when
+         *     previews are off, the address isn't allowed (private networks, other ports), the site gave
+         *     nothing usable, or it couldn't be fetched just now: it took longer than 6 seconds (the fetch
+         *     goes on, for the next request), the server was busy fetching others, or the person has had
+         *     their share of fetching (one fetch at a time, and 30 seconds of fetching in any 10 minutes).
+         *     When a preview has expired, that one is the answer until a new one is fetched. 30 a minute
+         *     per person.
          */
         post: operations["previewLink"];
         delete?: never;
@@ -1343,8 +1347,8 @@ export interface components {
             url: string;
         };
         /**
-         * @description A link's preview, or `null`: previews are off, the address isn't allowed, or the site gave
-         *     nothing usable.
+         * @description A link's preview, or `null`: previews are off, the address isn't allowed, the site gave
+         *     nothing usable, or it couldn't be fetched just now.
          */
         LinkPreviewResponse: {
             preview: components["schemas"]["LinkPreview"] | null;
