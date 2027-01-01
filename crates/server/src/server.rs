@@ -12,7 +12,7 @@ use crate::config::Config;
 use crate::link_previews::LinkPreviews;
 use crate::media::Media;
 use crate::media::store::LocalStore;
-use crate::{AppState, VERSION, app, cleanup, db, jobs, search, setup};
+use crate::{AppState, VERSION, app, cleanup, db, jobs, setup};
 
 /// Runs the server until SIGINT or SIGTERM: connects to the database in the background, serves
 /// HTTP, then lets in-flight requests finish before returning.
@@ -57,8 +57,8 @@ pub async fn run(config: Config) -> anyhow::Result<()> {
                 setup::announce_setup_token(&pool).await;
                 // Each in a task of its own, so one that fails can't stop the others. They run
                 // until shutdown; a job cut off mid-run is claimed again once its lock expires.
+                // The clean-up's first run, at once, also indexes posts and comments for search.
                 vec![
-                    tokio::spawn(search::backfill_in_background(pool.clone())),
                     tokio::spawn(session::prune_periodically(pool.clone())),
                     tokio::spawn(jobs::work(state.clone(), pool.clone())),
                     tokio::spawn(cleanup::run_hourly(pool, media)),

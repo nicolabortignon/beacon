@@ -104,7 +104,7 @@ export const SEARCH_LIMITS = {
 - `groups.search_vector`: `generated always as (setweight(to_tsvector('english', name), 'A') || setweight(to_tsvector('english', description), 'B')) stored`, with a GIN index. Names keep their trigram index (v0.0.3).
 - People keep `users.search_text` and its trigram index (v0.0.2).
 - **Kept up to date:** the search vectors are generated columns, so every insert and update of the text updates them in the same statement. Posts, comments and sample data write `plain_text` with the body. Deleting is a soft delete, filtered by the queries and the partial indexes.
-- **Backfill:** after connecting, the server indexes posts and comments whose `plain_text` is `null`, 500 at a time, parsing on a blocking thread, updating only rows whose body hasn't changed meanwhile. It runs on every start, so it also finishes after an interrupted start; with nothing to do it costs one index lookup.
+- **Backfill:** the hourly clean-up (v0.0.4), which first runs at start, indexes posts and comments whose `plain_text` is `null`, 500 at a time, parsing on a blocking thread, updating only rows whose body hasn't changed meanwhile. So it finishes after an interrupted start, and catches anything written without its reader's text within the hour; with nothing to do it costs one index lookup per table.
 
 ### Performance
 - **Target:** under about 100 ms per search in the server, at 3,000 people and tens of thousands of posts and comments, on the Mac; typeahead well under that.
@@ -131,7 +131,8 @@ export const SEARCH_LIMITS = {
 - **Rust** (`#[sqlx::test]` over HTTP):
   - **Permissions, for each kind:** open, closed and secret groups as members and non-members (organisation owners and admins included); leaving a group; deleted posts, deleted comments, replies under a deleted comment, comments on a deleted post; deactivated people left out; secret groups' names and descriptions hidden; the same for typeahead.
   - **SQL agreement:** `sql_can_see_group!` agrees with `policy::see_group` for every kind of group, group role and organisation role.
-  - **Matching:** stemming, phrases, exclusions, stop words only; `#tag` and `#tag` with words; too many hashtags; edits re-index; sample data and pre-0011 rows (backfill) are found.
+  - **Matching:** stemming, phrases, exclusions, stop words only; `-word`s and `or` never match names; `#tag` and `#tag` with words; too many hashtags; edits re-index; archived groups (open ones found, secret ones hidden from outsiders); sample data and pre-0011 rows (backfill, from the clean-up) are found.
+  - **The reader's text** is stored by every writer: creating and editing posts (polls included), comments and replies, and sample data.
   - **Snippets:** plain text, never Markdown or HTML; windows and ellipses; whitespace collapsed; UTF-16 offsets with emoji, combining marks, right-to-left text and longer lowercase; names highlighted.
   - **Pagination and limits:** cursors walk every result once; cursors of another type refused; `q`, `type` and `limit` validated; rate limits; `type=all`'s top people and groups.
   - **Unit:** the snippet window, offset conversion and hashtag scanning.

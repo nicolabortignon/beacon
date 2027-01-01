@@ -27,7 +27,6 @@ use time::OffsetDateTime;
 use utoipa::{IntoParams, ToSchema};
 use uuid::Uuid;
 
-pub(crate) use backfill::run as backfill_in_background;
 pub use backfill::{BATCH as BACKFILL_BATCH, backfill};
 pub(crate) use highlight::stored_text;
 pub use highlight::{HighlightedText, TextRange};

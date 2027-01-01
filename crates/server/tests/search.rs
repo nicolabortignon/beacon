@@ -746,6 +746,91 @@ async fn edits_are_searchable_at_once(db: PgPool) {
     assert_ne!(edited["post"]["editedAt"], Value::Null);
 }
 
+/// The reader's text stored with the post or comment `row`, from `table`.
+async fn stored_text(app: &TestApp, table: &str, row: &Value) -> Option<String> {
+    let sql = match table {
+        "posts" => "select plain_text from posts where id = $1",
+        "comments" => "select plain_text from comments where id = $1",
+        _ => unreachable!("{table} has no reader's text"),
+    };
+    sqlx::query_scalar(sql)
+        .bind(id_of(row))
+        .fetch_one(&app.db)
+        .await
+        .unwrap()
+}
+
+#[sqlx::test(migrator = "beacon_server::db::MIGRATOR")]
+#[cfg_attr(not(db_tests), ignore = "needs Postgres: set DATABASE_URL")]
+async fn every_post_and_comment_is_stored_with_its_readers_text(db: PgPool) {
+    let app = TestApp::new(db);
+    let owner = app.organisation().await;
+    let group = app.group(&owner, "Writers", "open").await;
+    let patch = async |uri: String, body: &str| {
+        let (status, answered) =
+            answer(app.send(owner.patch(&uri, json!({"body": body}))).await).await;
+        assert_eq!(status, StatusCode::OK, "{uri}: {answered}");
+    };
+
+    // Written: posts, polls, comments and replies.
+    let post = app.write(&owner, &group, "**Bold** plan for #Launch").await;
+    let poll = app
+        .write_poll(
+            &owner,
+            &group,
+            "Which _day_ suits?",
+            json!({"options": ["Monday", "Friday"]}),
+        )
+        .await;
+    let comment = app.comment(&owner, &post, "_Nice_ plan").await;
+    let reply = app.reply(&owner, &post, &comment, "A **reply**").await;
+    assert_eq!(
+        stored_text(&app, "posts", &post).await.as_deref(),
+        Some("Bold plan for #Launch")
+    );
+    assert_eq!(
+        stored_text(&app, "posts", &poll).await.as_deref(),
+        Some("Which day suits?")
+    );
+    assert_eq!(
+        stored_text(&app, "comments", &comment).await.as_deref(),
+        Some("Nice plan")
+    );
+    assert_eq!(
+        stored_text(&app, "comments", &reply).await.as_deref(),
+        Some("A reply")
+    );
+
+    // Edited: each stores its new reader's text with its new body.
+    patch(post_uri(&post, ""), "Edited [plan](https://plans.invalid/)").await;
+    patch(post_uri(&poll, ""), "Which _week_ suits?").await;
+    patch(comment_uri(&comment, ""), "Edited _comment_").await;
+    patch(comment_uri(&reply, ""), "Edited **reply**").await;
+    assert_eq!(
+        stored_text(&app, "posts", &post).await.as_deref(),
+        Some("Edited plan")
+    );
+    assert_eq!(
+        stored_text(&app, "posts", &poll).await.as_deref(),
+        Some("Which week suits?")
+    );
+    assert_eq!(
+        stored_text(&app, "comments", &comment).await.as_deref(),
+        Some("Edited comment")
+    );
+    assert_eq!(
+        stored_text(&app, "comments", &reply).await.as_deref(),
+        Some("Edited reply")
+    );
+    // Nothing is left for the backfill. (Sample data: `sample_data_is_searchable`.)
+    assert_eq!(
+        beacon_server::search::backfill(app.db.clone())
+            .await
+            .unwrap(),
+        0
+    );
+}
+
 #[sqlx::test(migrator = "beacon_server::db::MIGRATOR")]
 #[cfg_attr(not(db_tests), ignore = "needs Postgres: set DATABASE_URL")]
 async fn posts_and_comments_written_before_search_are_indexed_by_the_backfill(db: PgPool) {
