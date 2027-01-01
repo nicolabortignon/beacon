@@ -6,8 +6,8 @@ export default function ChatScreen() {
     <Screen title="Chat">
       <EmptyState
         icon="chat"
-        title="No conversations yet"
-        description="Messages with your colleagues will appear here."
+        title="Chat is on its way"
+        description="Your conversations with colleagues and groups will appear here."
       />
     </Screen>
   );
