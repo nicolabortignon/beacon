@@ -95,10 +95,20 @@ const TABS: readonly TabBarItem[] = [
   {id: '/me', href: '/me', label: 'Me', icon: <UserIcon />}
 ];
 
-const SECTIONS_UNDER_ME = new Set(['/me', '/people', '/settings', '/admin']);
+const SECTIONS_UNDER_ME = new Set(['/me', '/settings', '/admin']);
 
-/** The tab a section belongs to, or null for pages outside every tab (a post, a hashtag). */
-function tabOf(section: string): string | null {
+/**
+ * The tab a page belongs to, or null for pages outside every tab (a post, a hashtag, someone
+ * else's profile). The Me tab covers what opens from the Me page: People, your own profile, your
+ * settings and Admin.
+ */
+function tabOf(pathname: string, ownId: string | undefined): string | null {
+  const section = sectionOf(pathname);
+  if (section === '/people') {
+    const isList = pathname.replace(/\/$/, '') === '/people';
+    const isOwnProfile = ownId !== undefined && pathname === personHref(ownId);
+    return isList || isOwnProfile ? '/me' : null;
+  }
   if (SECTIONS_UNDER_ME.has(section)) return '/me';
   return TABS.some(tab => tab.id === section) ? section : null;
 }
@@ -119,6 +129,7 @@ const WIDE_SCREEN = '(min-width: 48rem)';
  */
 export function AppRoot() {
   const router = useRouter();
+  const isWide = useMediaQuery(WIDE_SCREEN, true);
   useEffect(
     () =>
       router.subscribe('onResolved', ({fromLocation, pathChanged}) => {
@@ -130,7 +141,8 @@ export function AppRoot() {
     <RouterProvider navigate={(href, options) => router.navigate({...options, href})}>
       <Provider locale="en-GB">
         <Outlet />
-        <ToastContainer placement="bottom" />
+        {/* On phones, toasts (errors stay until dismissed) would cover the tab bar. */}
+        <ToastContainer placement={isWide ? 'bottom' : 'top'} />
       </Provider>
     </RouterProvider>
   );
@@ -209,8 +221,11 @@ const navColumn = style({
 });
 
 // Sticky on the grid item itself, so it stays on screen along the bottom while the page scrolls.
+// It may shrink below the tabs' own width (the bar then scrolls sideways inside itself), so the
+// page never does: reflow at 320px, WCAG 1.4.10.
 const tabsArea = style({
   gridArea: 'tabs',
+  minWidth: 0,
   position: 'sticky',
   bottom: 0,
   zIndex: 1
@@ -234,6 +249,7 @@ export function AppShell() {
   const pathname = useLocation({select: location => location.pathname});
   const section = sectionOf(pathname);
   const isWide = useMediaQuery(WIDE_SCREEN, true);
+  const ownId = useCurrentUser()?.id;
   return (
     <div className={shell}>
       <a href={`#${PAGE_HEADING_ID}`} className={skipLink}>
@@ -261,7 +277,7 @@ export function AppShell() {
       </div>
       {!isWide && (
         <div className={tabsArea}>
-          <TabBar aria-label="Main" items={TABS} selectedId={tabOf(section)} />
+          <TabBar aria-label="Main" items={TABS} selectedId={tabOf(pathname, ownId)} />
         </div>
       )}
     </div>
@@ -271,8 +287,10 @@ export function AppShell() {
 function MainNav({selectedRoute}: {selectedRoute: string}) {
   const isAdmin = isAdminRole(useCurrentUser()?.orgRole);
   const sections = SECTIONS.filter(section => !('isAdminOnly' in section) || isAdmin);
+  // S2 marks the item whose href matches, and Admin's href is its first page, not its section.
+  const current = SECTIONS.find(section => section.id === selectedRoute)?.href ?? selectedRoute;
   return (
-    <SideNav aria-label="Main" selectedRoute={selectedRoute}>
+    <SideNav aria-label="Main" selectedRoute={current}>
       {sections.map(({id, href, label, Icon}) => (
         <SideNavItem key={id} id={id} href={href} textValue={label}>
           <SideNavItemContent>
