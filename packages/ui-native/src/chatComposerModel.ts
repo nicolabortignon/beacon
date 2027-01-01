@@ -57,18 +57,24 @@ export function createTypingThrottle(intervalMs: number = TYPING_INTERVAL_MS): T
 export interface ComposerInputMetrics {
   /** The field's line height. */
   readonly lineHeight: number;
-  /** Padding above and below the text, each. */
-  readonly paddingVertical: number;
+  /** The least padding above and below the text, each. */
+  readonly minPaddingVertical: number;
   readonly minTouchTarget: number;
 }
 
-/** The field's height: one line (at least the touch target) growing to 6 lines, after which it scrolls. */
-export function composerInputHeights({ lineHeight, paddingVertical, minTouchTarget }: ComposerInputMetrics): {
-  minHeight: number;
-  maxHeight: number;
-} {
+export interface ComposerInputHeights {
+  /** Padding above and below the text, each: enough to centre one line in the touch target. */
+  readonly paddingVertical: number;
+  readonly minHeight: number;
+  readonly maxHeight: number;
+}
+
+/** The field's size: one line at least as tall as the touch target, growing to 6 lines, after which it scrolls. */
+export function composerInputHeights({ lineHeight, minPaddingVertical, minTouchTarget }: ComposerInputMetrics): ComposerInputHeights {
+  const paddingVertical = Math.max(minPaddingVertical, (minTouchTarget - lineHeight) / 2);
   return {
-    minHeight: Math.max(minTouchTarget, lineHeight + paddingVertical * 2),
+    paddingVertical,
+    minHeight: lineHeight + paddingVertical * 2,
     maxHeight: lineHeight * COMPOSER_MAX_LINES + paddingVertical * 2,
   };
 }

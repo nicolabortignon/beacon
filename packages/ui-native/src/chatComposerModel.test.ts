@@ -92,14 +92,22 @@ describe('createTypingThrottle', () => {
 describe('composerInputHeights', () => {
   const { lineHeight } = typeRamp.mobile.bodySm;
 
-  it('starts at one line, never below the touch target, and grows to 6 lines before it scrolls', () => {
+  it('is one line as tall as the touch target, with the line centred, and grows to 6 lines before it scrolls', () => {
     expect(COMPOSER_MAX_LINES).toBe(6);
     for (const minTouchTarget of [44, 48]) {
-      const heights = composerInputHeights({ lineHeight, paddingVertical: 8, minTouchTarget });
-      expect(heights.minHeight).toBeGreaterThanOrEqual(minTouchTarget);
-      expect(heights.minHeight).toBeLessThanOrEqual(Math.max(minTouchTarget, lineHeight + 16));
-      expect(heights.maxHeight).toBe(lineHeight * 6 + 16);
+      const { paddingVertical, minHeight, maxHeight } = composerInputHeights({ lineHeight, minPaddingVertical: 8, minTouchTarget });
+      expect(minHeight).toBe(minTouchTarget);
+      expect(lineHeight + paddingVertical * 2).toBe(minTouchTarget);
+      expect(maxHeight).toBe(lineHeight * 6 + paddingVertical * 2);
     }
+  });
+
+  it('keeps the minimum padding when a line is taller than the touch target', () => {
+    expect(composerInputHeights({ lineHeight: 40, minPaddingVertical: 8, minTouchTarget: 44 })).toEqual({
+      paddingVertical: 8,
+      minHeight: 56,
+      maxHeight: 256,
+    });
   });
 });
 
