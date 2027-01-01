@@ -6,7 +6,7 @@ import {errorMessage} from '../../lib/errors';
 import {toast} from '../../lib/toast';
 import {announce} from './announcer';
 import {REACTION_LABELS, withViewerReaction} from './reactions';
-import {sendAsMutation} from './sendAsMutation';
+import {sendAsMutation} from '../../lib/sendAsMutation';
 
 /**
  * The requests for one post's or comment's reaction, one after another, so the server sees the

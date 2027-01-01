@@ -7,7 +7,7 @@ import {formatWait} from '../../../lib/format';
 import {problemOf} from '../../../lib/http';
 import {newIdempotencyKey} from '../../../lib/posts';
 import {writeOverFetches} from '../cacheWrites';
-import {sendAsMutation} from '../sendAsMutation';
+import {sendAsMutation} from '../../../lib/sendAsMutation';
 import {noReactions} from '../reactions';
 import {
   appendComment,

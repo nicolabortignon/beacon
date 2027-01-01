@@ -4,7 +4,7 @@ import {type Ref, useCallback, useEffect, useState} from 'react';
 import {engagementApi} from '../../lib/engagementApi';
 import {sessionQueryKey, useCurrentUser} from '../../lib/session';
 import {useInView} from '../useInView';
-import {sendAsMutation} from './sendAsMutation';
+import {sendAsMutation} from '../../lib/sendAsMutation';
 import {ViewReporter} from './views';
 
 /** One reporter per signed-in person (and per query client, so each test has its own). */
