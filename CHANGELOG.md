@@ -7,6 +7,11 @@ Each release opens with a one-line summary: a sentence under its heading, before
 
 ## [Unreleased]
 
+Pinned announcements say what they are with a badge, as Spectrum 2 does.
+
+### Changed
+- A pinned announcement's "Announcement" label is now a neutral grey badge instead of plain grey text, on the web and in the mobile app. Screen readers still hear it first, before the title.
+
 ## [0.0.29] - 2027-01-01
 
 Profiles show the whole reporting line, from the top of the organisation down to the person's manager.

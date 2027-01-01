@@ -2,11 +2,13 @@ import { Pressable, View, type StyleProp, type ViewStyle } from 'react-native';
 import {
   ACKNOWLEDGE_VARIANT,
   ANNOUNCEMENT_EYEBROW,
+  ANNOUNCEMENT_KIND_VARIANT,
   acknowledgeLabel,
   announcementActionLabel,
   announcementLabel,
   announcementMeta,
 } from './announcementBannerModel';
+import { Badge } from './Badge';
 import { Button } from './Button';
 import { Text } from './Text';
 import { useTheme } from './theme';
@@ -38,11 +40,11 @@ export interface AnnouncementBannerProps {
 }
 
 /**
- * A company announcement pinned above the feed until it's acknowledged: an "Announcement" eyebrow,
- * the title, author · group · time, an excerpt and an Acknowledge button. A neutral card on layer 1
- * with a hairline grey border, as on the web: calm, and no extra blue beside the unread dots. The
- * text opens the announcement as one element for screen readers; Acknowledge stays separately
- * reachable.
+ * A company announcement pinned above the feed until it's acknowledged: an "Announcement" badge
+ * (neutral, as on the web), the title, author · group · time, an excerpt and an Acknowledge button.
+ * A neutral card on layer 1 with a hairline grey border, as on the web: calm, and no extra blue
+ * beside the unread dots. The text opens the announcement as one element for screen readers;
+ * Acknowledge stays separately reachable.
  */
 export function AnnouncementBanner({
   title,
@@ -89,7 +91,7 @@ export function AnnouncementBanner({
           backgroundColor: pressed ? colors.gray[200] : 'transparent',
         })}
       >
-        <Text variant="metaStrong">{ANNOUNCEMENT_EYEBROW}</Text>
+        <Badge variant={ANNOUNCEMENT_KIND_VARIANT}>{ANNOUNCEMENT_EYEBROW}</Badge>
         <Text variant="title">{title}</Text>
         <Text variant="meta">{announcementMeta(authorName, groupName, time)}</Text>
         <Text numberOfLines={3}>{excerpt}</Text>
