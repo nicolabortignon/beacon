@@ -1,10 +1,12 @@
 import type {Attachment, LinkPreview} from '@beacon/core';
 import {style} from '@react-spectrum/s2/style' with {type: 'macro'};
-import {memo, useMemo, useState} from 'react';
+import {lazy, memo, Suspense, useMemo, useState} from 'react';
 import {FileList} from './FileList';
 import {ImageGrid} from './ImageGrid';
-import {Lightbox} from './Lightbox';
 import {LinkPreviewCard} from './LinkPreviewCard';
+
+// The lightbox loads in its own chunk when someone first opens an image, so feeds don't carry it.
+const Lightbox = lazy(() => import('./Lightbox').then(module => ({default: module.Lightbox})));
 
 const section = style({display: 'flex', flexDirection: 'column', gap: 8, minWidth: 0});
 
@@ -33,12 +35,16 @@ export const PostMedia = memo(function PostMedia({
       {images.length > 0 && (
         <>
           <ImageGrid images={images} onOpen={setOpen} />
-          <Lightbox
-            images={images}
-            index={open}
-            onIndexChange={setOpen}
-            onClose={() => setOpen(null)}
-          />
+          {open !== null && (
+            <Suspense fallback={null}>
+              <Lightbox
+                images={images}
+                index={open}
+                onIndexChange={setOpen}
+                onClose={() => setOpen(null)}
+              />
+            </Suspense>
+          )}
         </>
       )}
       <FileList files={files} />
