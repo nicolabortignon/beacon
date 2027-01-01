@@ -1,4 +1,15 @@
-import { memo, useCallback, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from 'react';
+import {
+  createContext,
+  memo,
+  useCallback,
+  useContext,
+  useLayoutEffect,
+  useMemo,
+  useRef,
+  useState,
+  type ComponentProps,
+  type ReactNode,
+} from 'react';
 import {
   AccessibilityInfo,
   FlatList,
@@ -6,6 +17,7 @@ import {
   Pressable,
   StyleSheet,
   View,
+  type FlatListProps,
   type LayoutChangeEvent,
   type ListRenderItemInfo,
   type NativeScrollEvent,
@@ -20,6 +32,7 @@ import {
   RETRY_LABEL,
   appendsOwnMessage,
   bubbleColors,
+  firstUnreadMessageId,
   isNearEnd,
   newMessageAnnouncement,
   shouldLoadOlder,
@@ -27,6 +40,8 @@ import {
   threadColors,
   threadRows,
   typingText,
+  unreadLineColors,
+  unreadLineScrollOffset,
   type ChatMessage,
   type ChatThreadRow,
 } from './chatThreadModel';
@@ -53,6 +68,14 @@ export interface ChatThreadProps {
   isLoadingOlder?: boolean;
   /** Draws a message's body inside its bubble (e.g. Beacon Markdown); defaults to its plain text. */
   renderBody?: (message: ChatMessage) => ReactNode;
+  /**
+   * The reader's last read message, as it was when the conversation opened. The "Unread messages"
+   * line goes before the first message after it that someone else sent, and the thread opens with
+   * that line near the top. Keep passing this same value while the screen marks messages read, so
+   * the line stays where it was; the next time the conversation opens, pass the new one. No line
+   * when it's left out, isn't among the loaded messages, or nobody else has written since.
+   */
+  lastReadMessageId?: string;
   style?: StyleProp<ViewStyle>;
 }
 
@@ -60,6 +83,11 @@ const AVATAR_SIZE = 32;
 
 /** Rows drawn at first: a page of messages, so the opening jump to the latest message lands exactly. */
 const INITIAL_ROWS = 50;
+
+type CellProps = ComponentProps<NonNullable<FlatListProps<ChatThreadRow>['CellRendererComponent']>>;
+
+/** Tells the thread where the unread line's row was laid out in the list's content. */
+const UnreadLineLayout = createContext<((y: number) => void) | null>(null);
 
 /**
  * A conversation: day separators, messages grouped by author in bubbles, the receipt under the last
@@ -73,6 +101,11 @@ const INITIAL_ROWS = 50;
  *
  * New messages from other people are announced to screen readers as they arrive. If the person has
  * scrolled up when one arrives, a "New messages" button takes them to the latest, as on the web.
+ *
+ * With `lastReadMessageId`, an "Unread messages" line (a header for screen readers) marks where the
+ * unread messages start, and the thread opens with it 12 points below the top of the view, or at the
+ * latest message when everything from the line down fits. After that it follows the latest message
+ * as usual.
  */
 export function ChatThread({
   messages,
@@ -83,6 +116,7 @@ export function ChatThread({
   hasOlder = true,
   isLoadingOlder = false,
   renderBody,
+  lastReadMessageId,
   style,
 }: ChatThreadProps) {
   const theme = useTheme();
@@ -91,17 +125,22 @@ export function ChatThread({
   // Day labels change only with the calendar day, so the rows are rebuilt at midnight, not every tick.
   const clock = new Date(now ?? Date.now());
   const today = new Date(clock.getFullYear(), clock.getMonth(), clock.getDate()).getTime();
-  const rows = useMemo(() => threadRows(messages, today), [messages, today]);
+  const firstUnreadId = useMemo(() => firstUnreadMessageId(messages, lastReadMessageId), [messages, lastReadMessageId]);
+  const rows = useMemo(() => threadRows(messages, today, firstUnreadId), [messages, today, firstUnreadId]);
+  const unreadIndex = useMemo(() => rows.findIndex((row) => row.kind === 'unread'), [rows]);
   const typing = typingText(typingNames);
 
   const list = useRef<FlatList<ChatThreadRow>>(null);
   // Whether the thread keeps the latest message in view as messages arrive or the keyboard opens.
   const following = useRef(true);
-  // Whether the list has scrolled since the opening jump to the latest message.
+  // Whether the list has scrolled since the opening jump (to the unread line or the latest message).
   const hasScrolled = useRef(false);
-  const jumped = useRef(false);
+  // Whether the thread has made that jump, once it had messages to show.
+  const opened = useRef(false);
   const viewportHeight = useRef(0);
   const contentHeight = useRef(0);
+  // Where the unread line's row starts in the list's content, once it's been laid out.
+  const unreadRowY = useRef<number | null>(null);
   const shown = useRef<readonly ChatMessage[] | null>(null);
   // Someone else's message arrived while the reader had scrolled up (the web thread has the same).
   const [newMessages, setNewMessages] = useState(false);
@@ -119,26 +158,69 @@ export function ChatThread({
 
   const showLatest = () => list.current?.scrollToEnd({ animated: false });
 
+  /**
+   * Shows the messages for the first time: with the unread line near the top if there is one and
+   * what follows it doesn't fit in the view, otherwise at the latest message. Called as the view, the
+   * content and the line's row are laid out; a commit reports them in that order, so by the line's
+   * report the other two are up to date.
+   */
+  const open = () => {
+    if (opened.current || rows.length === 0) return;
+    if (unreadIndex !== -1) {
+      const lineY = unreadRowY.current;
+      if (lineY === null || contentHeight.current === 0 || viewportHeight.current === 0) {
+        // Not measured yet: stay put rather than follow the latest message.
+        following.current = false;
+        return;
+      }
+      opened.current = true;
+      const offset = unreadLineScrollOffset({
+        // The line itself is drawn below its row's top padding.
+        lineOffset: lineY + spacing[400],
+        contentHeight: contentHeight.current,
+        viewportHeight: viewportHeight.current,
+      });
+      if (offset !== null) {
+        following.current = false;
+        list.current?.scrollToOffset({ offset, animated: false });
+        return;
+      }
+    }
+    opened.current = true;
+    following.current = true;
+    showLatest();
+  };
+
+  // The cells report the line's layout through a context whose value never changes, so it calls the
+  // latest render's `open`.
+  const openLatest = useRef(open);
+  useLayoutEffect(() => {
+    openLatest.current = open;
+  });
+  const handleUnreadLineLayout = useCallback((y: number) => {
+    unreadRowY.current = y;
+    openLatest.current();
+  }, []);
+
   const handleLayout = (event: LayoutChangeEvent) => {
     const { height } = event.nativeEvent.layout;
     const changed = height !== viewportHeight.current;
     viewportHeight.current = height;
+    if (!opened.current) open();
     // The keyboard opening shrinks the thread: keep the latest message above it.
-    if (changed && following.current) showLatest();
+    else if (changed && following.current) showLatest();
   };
 
   const handleContentSizeChange = (_width: number, height: number) => {
     contentHeight.current = height;
-    if (following.current) {
-      showLatest();
-      jumped.current = true;
-    }
+    if (!opened.current) open();
+    else if (following.current) showLatest();
   };
 
   const handleScroll = (event: NativeSyntheticEvent<NativeScrollEvent>) => {
     following.current = isNearEnd(event.nativeEvent);
     if (following.current) setNewMessages(false);
-    if (jumped.current) hasScrolled.current = true;
+    if (opened.current) hasScrolled.current = true;
   };
 
   const jumpToLatest = () => {
@@ -157,6 +239,8 @@ export function ChatThread({
     ({ item }: ListRenderItemInfo<ChatThreadRow>) =>
       item.kind === 'day' ? (
         <DaySeparator label={item.label} />
+      ) : item.kind === 'unread' ? (
+        <UnreadSeparator label={item.label} />
       ) : (
         <MessageRow
           message={item.message}
@@ -174,31 +258,35 @@ export function ChatThread({
 
   return (
     <View style={[{ flex: 1, backgroundColor: threadColors(colors).background }, style]}>
-      <FlatList
-        ref={list}
-        data={rows}
-        keyExtractor={keyOf}
-        renderItem={renderItem}
-        initialNumToRender={Math.min(Math.max(rows.length, 10), INITIAL_ROWS)}
-        // A short conversation sits at the bottom, next to the composer.
-        contentContainerStyle={{ flexGrow: 1, justifyContent: 'flex-end', paddingBottom: spacing[200] }}
-        ListFooterComponent={
-          typing !== null ? (
-            // Visible, and readable when someone moves to it, but not announced: it changes too often.
-            <Text variant="meta" style={{ paddingHorizontal: spacing[300], paddingTop: spacing[200] }}>
-              {typing}
-            </Text>
-          ) : undefined
-        }
-        maintainVisibleContentPosition={{ minIndexForVisible: 0 }}
-        onStartReached={handleStartReached}
-        onStartReachedThreshold={0.5}
-        onLayout={handleLayout}
-        onContentSizeChange={handleContentSizeChange}
-        onScroll={handleScroll}
-        keyboardShouldPersistTaps="handled"
-        keyboardDismissMode={Platform.OS === 'ios' ? 'interactive' : 'on-drag'}
-      />
+      <UnreadLineLayout.Provider value={handleUnreadLineLayout}>
+        <FlatList
+          ref={list}
+          data={rows}
+          keyExtractor={keyOf}
+          renderItem={renderItem}
+          CellRendererComponent={ThreadCell}
+          // Always as far as the unread line, whose position the opening jump needs.
+          initialNumToRender={Math.min(Math.max(rows.length, 10), Math.max(INITIAL_ROWS, unreadIndex + 1))}
+          // A short conversation sits at the bottom, next to the composer.
+          contentContainerStyle={{ flexGrow: 1, justifyContent: 'flex-end', paddingBottom: spacing[200] }}
+          ListFooterComponent={
+            typing !== null ? (
+              // Visible, and readable when someone moves to it, but not announced: it changes too often.
+              <Text variant="meta" style={{ paddingHorizontal: spacing[300], paddingTop: spacing[200] }}>
+                {typing}
+              </Text>
+            ) : undefined
+          }
+          maintainVisibleContentPosition={{ minIndexForVisible: 0 }}
+          onStartReached={handleStartReached}
+          onStartReachedThreshold={0.5}
+          onLayout={handleLayout}
+          onContentSizeChange={handleContentSizeChange}
+          onScroll={handleScroll}
+          keyboardShouldPersistTaps="handled"
+          keyboardDismissMode={Platform.OS === 'ios' ? 'interactive' : 'on-drag'}
+        />
+      </UnreadLineLayout.Provider>
       {newMessages ? (
         // Neutral, not accent: the Send button is the view's one accent element.
         <View style={{ position: 'absolute', bottom: spacing[200], left: 0, right: 0, alignItems: 'center' }}>
@@ -223,6 +311,23 @@ function keyOf(row: ChatThreadRow): string {
   return row.key;
 }
 
+/**
+ * A list cell, as FlatList's own, except that the unread line's cell reports where it sits in the
+ * list's content (a row's own layout is relative to its cell), for the opening jump.
+ */
+function ThreadCell({ item, style, onLayout, onFocusCapture, children }: CellProps) {
+  const onUnreadLineLayout = useContext(UnreadLineLayout);
+  const handleLayout = (event: LayoutChangeEvent) => {
+    onLayout?.(event);
+    onUnreadLineLayout?.(event.nativeEvent.layout.y);
+  };
+  return (
+    <View style={style} onLayout={item.kind === 'unread' ? handleLayout : onLayout} onFocusCapture={onFocusCapture}>
+      {children}
+    </View>
+  );
+}
+
 /** A day's label between hairlines, exposed to screen readers as a header. */
 function DaySeparator({ label }: { label: string }) {
   const { colors, spacing } = useTheme();
@@ -234,6 +339,26 @@ function DaySeparator({ label }: { label: string }) {
         {label}
       </Text>
       <View style={rule} />
+    </View>
+  );
+}
+
+/**
+ * "Unread messages" between rules, like a day separator but in the informative colour, exposed to
+ * screen readers as a header so they can jump to it. Its top padding is the day separator's, which
+ * the opening jump allows for.
+ */
+function UnreadSeparator({ label }: { label: string }) {
+  const { colors, spacing } = useTheme();
+  const { text, rule } = unreadLineColors(colors);
+  const line = { flex: 1, height: 1, backgroundColor: rule };
+  return (
+    <View style={{ flexDirection: 'row', alignItems: 'center', gap: spacing[200], paddingHorizontal: spacing[300], paddingTop: spacing[400] }}>
+      <View style={line} />
+      <Text variant="metaStrong" accessibilityRole="header" style={{ color: text }}>
+        {label}
+      </Text>
+      <View style={line} />
     </View>
   );
 }

@@ -107,14 +107,14 @@ function continuesGroup(previous: ChatMessage, next: ChatMessage): boolean {
  * Consecutive messages (oldest first) grouped by author: a message joins the group before it when it
  * has the same `authorId`, falls on the same local day and is at most 5 minutes (inclusive) after the
  * message before it. A message timed earlier than the one before it, or whose time can't be read,
- * starts a new group.
+ * starts a new group, and so does the message `startsGroupId` names (the first unread one).
  */
-export function groupMessages(messages: readonly ChatMessage[]): ChatMessageGroup[] {
+export function groupMessages(messages: readonly ChatMessage[], startsGroupId?: string): ChatMessageGroup[] {
   const groups: { key: string; authorId: string; authorName: string; isOwn: boolean; messages: ChatMessage[] }[] = [];
   let previous: ChatMessage | undefined;
   for (const message of messages) {
     const current = groups[groups.length - 1];
-    if (current !== undefined && previous !== undefined && continuesGroup(previous, message)) {
+    if (current !== undefined && previous !== undefined && message.id !== startsGroupId && continuesGroup(previous, message)) {
       current.messages.push(message);
     } else {
       groups.push({ key: message.id, authorId: message.authorId, authorName: message.authorName, isOwn: message.isOwn, messages: [message] });
@@ -184,15 +184,45 @@ export interface ChatMessageRow {
   readonly receipt: ChatReceipt | null;
 }
 
-export type ChatThreadRow = ChatDayRow | ChatMessageRow;
+/** The line before the first message that was unread when the conversation opened. */
+export interface ChatUnreadRow {
+  readonly kind: 'unread';
+  /** "unread:" and the first unread message's id. */
+  readonly key: string;
+  /** "Unread messages". */
+  readonly label: string;
+}
+
+export type ChatThreadRow = ChatDayRow | ChatUnreadRow | ChatMessageRow;
+
+/** What the line before the first unread message says. */
+export const UNREAD_LINE_LABEL = 'Unread messages';
+
+/**
+ * The first unread message: the first one after `lastReadMessageId` (in `messages`, oldest first)
+ * that someone else sent. Undefined without a last read message, when it isn't among the loaded
+ * messages (it may be older than what's loaded, or deleted: guessing would draw the line in the wrong
+ * place), or when nobody else has written since.
+ */
+export function firstUnreadMessageId(messages: readonly ChatMessage[], lastReadMessageId: string | undefined): string | undefined {
+  if (lastReadMessageId === undefined) return undefined;
+  let afterLastRead = false;
+  for (const message of messages) {
+    if (afterLastRead && !message.isOwn) return message.id;
+    if (message.id === lastReadMessageId) afterLastRead = true;
+  }
+  return undefined;
+}
 
 /**
  * The rows of a thread, oldest first: a day separator before the first message of each local day
  * (labelled against `now`), then the messages with where their group starts and ends. The receipt
  * shows only under the last own message in the thread, except that every failed message keeps its
- * "Not sent".
+ * "Not sent". With `firstUnreadId` (see `firstUnreadMessageId`), the "Unread messages" line comes
+ * just before that message, after its day's separator, and the message starts a new group, so its
+ * author's name and initials show again below the line.
  */
-export function threadRows(messages: readonly ChatMessage[], now: Date | number): ChatThreadRow[] {
+export function threadRows(messages: readonly ChatMessage[], now: Date | number, firstUnreadId?: string): ChatThreadRow[] {
   let lastOwnId: string | undefined;
   for (let index = messages.length - 1; index >= 0; index -= 1) {
     const message = messages[index];
@@ -204,7 +234,7 @@ export function threadRows(messages: readonly ChatMessage[], now: Date | number)
 
   const rows: ChatThreadRow[] = [];
   let previousDay: Date | undefined;
-  for (const group of groupMessages(messages)) {
+  for (const group of groupMessages(messages, firstUnreadId)) {
     const first = group.messages[0];
     if (first === undefined) continue;
     const day = new Date(first.sentAt);
@@ -213,6 +243,8 @@ export function threadRows(messages: readonly ChatMessage[], now: Date | number)
       rows.push({ kind: 'day', key: `day:${first.id}`, label: dayLabel(day, now) });
     }
     previousDay = day;
+    // The first unread message always starts a group, so it's the group's first.
+    if (first.id === firstUnreadId) rows.push({ kind: 'unread', key: `unread:${first.id}`, label: UNREAD_LINE_LABEL });
     group.messages.forEach((message, index) => {
       let receipt: ChatReceipt | null = null;
       if (message.isOwn && message.status === 'failed') receipt = { text: receiptText('failed') ?? '', failed: true };
@@ -364,6 +396,22 @@ export function threadColors(c: ColorPalette): ChatThreadColors {
   return { background: c.backgroundBase, meta: c.detailText, failed: c.negativeContent, action: c.neutralContent };
 }
 
+export interface ChatUnreadLineColors {
+  /** "Unread messages". */
+  readonly text: string;
+  /** The rules either side of it. */
+  readonly rule: string;
+}
+
+/**
+ * The "Unread messages" line: drawn like a day separator, but in the informative colour rather than
+ * grey, so it stands out. Only its text and rules are coloured; nothing is filled, so the Send button
+ * stays the view's one accent-filled element.
+ */
+export function unreadLineColors(c: ColorPalette): ChatUnreadLineColors {
+  return { text: c.informativeContent, rule: c.informativeVisual };
+}
+
 /** How close to the latest message, in points, still counts as being at it. */
 export const NEAR_END_DISTANCE = 48;
 
@@ -401,4 +449,31 @@ export interface LoadOlderState {
  */
 export function shouldLoadOlder({ hasOlder, isLoadingOlder, hasScrolled, fitsViewport }: LoadOlderState): boolean {
   return hasOlder && !isLoadingOlder && (hasScrolled || fitsViewport);
+}
+
+/** How far below the top of the view, in points, the unread line sits when the thread opens at it. */
+export const UNREAD_LINE_INSET = 12;
+
+export interface UnreadLineMetrics {
+  /** Where the unread line itself is drawn in the thread's content, from its top. */
+  readonly lineOffset: number;
+  /** The height of the thread's content. */
+  readonly contentHeight: number;
+  /** The height of the view the thread scrolls in. */
+  readonly viewportHeight: number;
+}
+
+/**
+ * Where a thread that has an unread line opens: the scroll offset that puts the line 12 points below
+ * the top of the view, so the first unread message is the first thing read. Null when everything from
+ * there to the latest message fits in the view: then the thread opens at the latest message, as one
+ * without a line does.
+ */
+export function unreadLineScrollOffset(
+  { lineOffset, contentHeight, viewportHeight }: UnreadLineMetrics,
+  inset = UNREAD_LINE_INSET,
+): number | null {
+  const latest = Math.max(0, contentHeight - viewportHeight);
+  const offset = Math.max(0, lineOffset - inset);
+  return offset >= latest ? null : offset;
 }

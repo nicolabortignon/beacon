@@ -4,8 +4,11 @@ import {
   ANNOUNCEMENT_MAX_LENGTH,
   appendsOwnMessage,
   bubbleColors,
+  UNREAD_LINE_INSET,
+  UNREAD_LINE_LABEL,
   cutText,
   dayLabel,
+  firstUnreadMessageId,
   formatMessageTime,
   groupMessages,
   isNearEnd,
@@ -17,6 +20,8 @@ import {
   threadColors,
   threadRows,
   typingText,
+  unreadLineColors,
+  unreadLineScrollOffset,
   type ChatMessage,
   type ChatMessageRow,
   type ChatThreadRow,
@@ -106,6 +111,45 @@ describe('groupMessages', () => {
 
   it('has no groups for no messages', () => {
     expect(groupMessages([])).toEqual([]);
+  });
+
+  it('starts a new group at the message it is told to, even from the same author within 5 minutes', () => {
+    const messages = [msg('1', at(2027, 1, 5, 14, 0)), msg('2', at(2027, 1, 5, 14, 1)), msg('3', at(2027, 1, 5, 14, 2))];
+    expect(groupMessages(messages, '2').map((group) => group.messages.map((m) => m.id))).toEqual([['1'], ['2', '3']]);
+    expect(groupMessages(messages, 'missing').map((group) => group.messages.length)).toEqual([3]);
+  });
+});
+
+describe('firstUnreadMessageId', () => {
+  const messages = [
+    msg('1', at(2027, 1, 5, 14, 0)),
+    msg('2', at(2027, 1, 5, 14, 1), own),
+    msg('3', at(2027, 1, 5, 14, 2), own),
+    msg('4', at(2027, 1, 5, 14, 3), ben),
+    msg('5', at(2027, 1, 5, 14, 4)),
+  ];
+
+  it('is the first message from someone else after the last read one', () => {
+    expect(firstUnreadMessageId(messages, '3')).toBe('4');
+    expect(firstUnreadMessageId(messages, '4')).toBe('5');
+  });
+
+  it("skips the reader's own messages after the last read one", () => {
+    expect(firstUnreadMessageId(messages, '1')).toBe('4');
+  });
+
+  it('is undefined without a last read message', () => {
+    expect(firstUnreadMessageId(messages, undefined)).toBeUndefined();
+  });
+
+  it("is undefined when the last read message isn't loaded (older than the page, or deleted), rather than guessing", () => {
+    expect(firstUnreadMessageId(messages, '0')).toBeUndefined();
+    expect(firstUnreadMessageId([], '1')).toBeUndefined();
+  });
+
+  it('is undefined when nobody else has written since', () => {
+    expect(firstUnreadMessageId(messages, '5')).toBeUndefined();
+    expect(firstUnreadMessageId(messages.slice(0, 3), '1')).toBeUndefined();
   });
 });
 
@@ -263,6 +307,83 @@ describe('threadRows', () => {
   it('accepts the time now as a number', () => {
     const rows = threadRows([msg('1', at(2027, 1, 13, 9, 0))], now.getTime());
     expect(rows[0]).toEqual({ kind: 'day', key: expect.any(String), label: 'Today' });
+  });
+
+  it('puts the "Unread messages" line before the first unread message, which starts a new group', () => {
+    const messages = [msg('1', at(2027, 1, 13, 9, 0)), msg('2', at(2027, 1, 13, 9, 1)), msg('3', at(2027, 1, 13, 9, 2))];
+    const rows = threadRows(messages, now, '2');
+    expect(rows.map((row) => (row.kind === 'message' ? row.key : row.label))).toEqual(['Today', '1', UNREAD_LINE_LABEL, '2', '3']);
+    expect(UNREAD_LINE_LABEL).toBe('Unread messages');
+    expect(rows[2]).toEqual({ kind: 'unread', key: 'unread:2', label: 'Unread messages' });
+    // Ada's name and initials show again after the line.
+    expect(messageRows(rows).map((row) => [row.key, row.groupStart, row.groupEnd])).toEqual([
+      ['1', true, true],
+      ['2', true, false],
+      ['3', false, true],
+    ]);
+    const keys = rows.map((row) => row.key);
+    expect(new Set(keys).size).toBe(keys.length);
+  });
+
+  it('puts the line after the day separator when the first unread message starts a day', () => {
+    const rows = threadRows([msg('1', at(2027, 1, 12, 17, 0)), msg('2', at(2027, 1, 13, 8, 0), ben)], now, '2');
+    expect(rows.map((row) => (row.kind === 'message' ? row.key : row.label))).toEqual(['Yesterday', '1', 'Today', UNREAD_LINE_LABEL, '2']);
+  });
+
+  it("draws no line without a first unread message, or for one that isn't in the thread", () => {
+    const messages = [msg('1', at(2027, 1, 13, 9, 0)), msg('2', at(2027, 1, 13, 9, 1))];
+    expect(threadRows(messages, now).some((row) => row.kind === 'unread')).toBe(false);
+    expect(threadRows(messages, now, undefined).some((row) => row.kind === 'unread')).toBe(false);
+    expect(threadRows(messages, now, 'missing').some((row) => row.kind === 'unread')).toBe(false);
+  });
+});
+
+describe('unreadLineScrollOffset', () => {
+  it('opens with the line 12 points below the top of the view', () => {
+    expect(UNREAD_LINE_INSET).toBe(12);
+    expect(unreadLineScrollOffset({ lineOffset: 800, contentHeight: 3000, viewportHeight: 600 })).toBe(788);
+  });
+
+  it('opens at the latest message (null) when everything from the line down fits in the view', () => {
+    expect(unreadLineScrollOffset({ lineOffset: 2600, contentHeight: 3000, viewportHeight: 600 })).toBeNull();
+    // Exactly fits: the line 12 points below the top, the latest message at the bottom.
+    expect(unreadLineScrollOffset({ lineOffset: 2412, contentHeight: 3000, viewportHeight: 600 })).toBeNull();
+    expect(unreadLineScrollOffset({ lineOffset: 2411, contentHeight: 3000, viewportHeight: 600 })).toBe(2399);
+  });
+
+  it('opens at the latest message when the whole thread fits', () => {
+    expect(unreadLineScrollOffset({ lineOffset: 100, contentHeight: 500, viewportHeight: 600 })).toBeNull();
+  });
+
+  it('never scrolls above the top of the thread', () => {
+    expect(unreadLineScrollOffset({ lineOffset: 5, contentHeight: 3000, viewportHeight: 600 })).toBe(0);
+  });
+
+  it('takes another inset', () => {
+    expect(unreadLineScrollOffset({ lineOffset: 800, contentHeight: 3000, viewportHeight: 600 }, 24)).toBe(776);
+  });
+});
+
+describe('unreadLineColors', () => {
+  it('sets the text in the informative colour at least 4.5:1, and the rule at least 3:1, against the thread in both schemes', () => {
+    for (const scheme of schemes) {
+      const c = colors[scheme];
+      const { background } = threadColors(c);
+      const { text, rule } = unreadLineColors(c);
+      expect(text).toBe(c.informativeContent);
+      expect(rule).toBe(c.informativeVisual);
+      expect(contrast(text, background), scheme).toBeGreaterThanOrEqual(4.5);
+      expect(contrast(rule, background), scheme).toBeGreaterThanOrEqual(3);
+    }
+  });
+
+  it("stands apart from the day separators' grey", () => {
+    for (const scheme of schemes) {
+      const c = colors[scheme];
+      const line = Object.values(unreadLineColors(c));
+      expect(line).not.toContain(threadColors(c).meta);
+      expect(line).not.toContain(c.gray[300]);
+    }
   });
 });
 
