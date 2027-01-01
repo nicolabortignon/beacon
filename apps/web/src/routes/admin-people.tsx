@@ -38,7 +38,7 @@ import {errorMessage} from '../lib/errors';
 import {formatDate, formatDateTime} from '../lib/format';
 import {problemOf} from '../lib/http';
 import {isAdminRole, setupStatusQuery, useCurrentUser} from '../lib/session';
-import {toast} from '../lib/toast';
+import {toast, tryAgain} from '../lib/toast';
 import {emailError} from '../lib/validation';
 
 export const invitesQuery = queryOptions({
@@ -387,7 +387,12 @@ function RevokeInvite({invite, onRevoked}: {invite: Invite; onRevoked: () => voi
       onRevoked();
       toast('positive', `Invite for ${invite.email} revoked.`);
     },
-    onError: error => toast('negative', `The invite wasn’t revoked. ${errorMessage(error)}`),
+    onError: error =>
+      toast(
+        'negative',
+        `The invite wasn’t revoked. ${errorMessage(error)}`,
+        tryAgain(error, () => revoke.mutate())
+      ),
     onSettled: () => queryClient.invalidateQueries({queryKey: invitesQuery.queryKey})
   });
   return (
