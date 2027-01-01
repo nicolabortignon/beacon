@@ -335,6 +335,17 @@ fn lossless_webps_at_the_group_limit_stay_under_their_estimate() {
 }
 
 #[test]
+fn png_image_data_far_beyond_what_its_pixels_need_is_refused() {
+    // Empty deflate blocks that each bring their own Huffman codes take the decoder time and draw
+    // nothing: 93 MiB of them kept a 100 × 100 PNG decoding for 14 seconds. More image data than
+    // twice the pixels' rows and a megabyte is refused from the chunk headers.
+    let blocks = empty_deflate_blocks();
+    let bytes = png_opening_with(100, 100, &blocks.repeat((5 << 18) / blocks.len()), None);
+    let error = refuse(&bytes, ImageFormat::Png);
+    assert!(matches!(error, MediaError::Unreadable { .. }), "{error:?}");
+}
+
+#[test]
 fn endless_animations_are_refused() {
     // A hundred thousand frames: counting stops one past the limit.
     let bytes = gif_frames((1, 1), (1, 1), 100_000);

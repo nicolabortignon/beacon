@@ -306,6 +306,43 @@ fn profiles_that_dont_fit_the_pixels_are_dropped() {
 }
 
 #[test]
+fn png_profiles_too_large_to_inflate_quickly_are_dropped() {
+    // The png crate inflates a profile in one go, which no deadline can interrupt, and empty
+    // deflate blocks that each bring their own Huffman codes make that slow: 8 MiB of them took
+    // over a second. Past 128 KiB, the profile goes and the image stays.
+    let gray = icc_profile(b"GRAY");
+    let iccp = |blocks: &[u8]| [&b"Beacon\0\0"[..], &zlib(blocks, &gray)].concat();
+    let blocks = empty_deflate_blocks();
+    let small = png_opening_with(64, 48, &[], Some(&iccp(&[])));
+    let padded = iccp(&blocks.repeat((130 << 10) / blocks.len()));
+    assert!(padded.len() > 128 << 10);
+    let large = png_opening_with(64, 48, &[], Some(&padded));
+
+    let kept = process(&small, ImageFormat::Png);
+    let icc = decode(&kept.variant(VariantName::Full).bytes).icc;
+    assert_sanitised(icc.as_deref().expect("a profile"), &gray);
+    // The decoder skips a profile with a bad CRC and inflates the next, so a small one before
+    // the large one changes nothing. (The signature and IHDR take 33 bytes.)
+    let decoy = iccp(&[]);
+    let mut smuggled = large.clone();
+    let chunk = [
+        &(decoy.len() as u32).to_be_bytes()[..],
+        b"iCCP",
+        &decoy,
+        &[0; 4],
+    ]
+    .concat();
+    smuggled.splice(33..33, chunk);
+    for bytes in [large, smuggled] {
+        let dropped = process(&bytes, ImageFormat::Png);
+        assert_eq!((dropped.width, dropped.height), (64, 48));
+        for variant in &dropped.variants {
+            assert_eq!(decode(&variant.bytes).icc, None, "{:?}", variant.name);
+        }
+    }
+}
+
+#[test]
 fn png_text_chunks_are_dropped_and_transparency_is_kept() {
     let pixels = pattern(64, 48, 4);
     let extras = PngExtras {
@@ -815,6 +852,32 @@ fn a_gif_without_its_trailer_is_still_read() {
 }
 
 #[test]
+fn gif_extensions_of_unknown_kinds_are_skipped_as_browsers_skip_them() {
+    let bytes = gif(40, 30, &animation(), None, false);
+    let frames = |bytes: &[u8]| {
+        let image = process(bytes, ImageFormat::Gif);
+        decode_gif(&image.variant(VariantName::Full).bytes).2.len()
+    };
+    // An extension with a label no decoder knows, between the first two frames.
+    let after_first = gif_block_ends(&bytes)
+        .into_iter()
+        .find(|&(_, frames)| frames == 1)
+        .expect("a first frame")
+        .0;
+    let mut unknown = bytes.clone();
+    unknown.splice(
+        after_first..after_first,
+        [0x21, 0x99, 3, b'a', b'b', b'c', 0],
+    );
+    assert_eq!(frames(&unknown), 3);
+    // A block of an unknown kind ends the GIF, for browsers and here alike.
+    let mut junk = bytes.clone();
+    assert_eq!(junk.pop(), Some(0x3B));
+    junk.extend_from_slice(&[0x99, 0x21, 0xFE, 1, b'x', 0, 0x3B]);
+    assert_eq!(frames(&junk), 3);
+}
+
+#[test]
 fn corrupt_bytes_never_panic_and_random_bytes_are_refused() {
     let mut state = 0x853C_49E6_748F_EA9B_u64;
     for (format, bytes) in fixtures() {
@@ -950,6 +1013,34 @@ fn processing_stops_at_its_deadline() {
             "{format:?}"
         );
         assert!(process_image(&bytes, format, &later).is_ok(), "{format:?}");
+    }
+}
+
+#[test]
+fn slow_image_data_stops_decoding_at_the_deadline() {
+    // Image data that takes seconds to decode in a debug build and draws next to nothing: empty
+    // deflate blocks that each bring their own Huffman codes (as much as the PNG data size check
+    // lets through), and an LZW stream of clear codes. Read through the deadline, it stops soon
+    // after it.
+    let blocks = empty_deflate_blocks();
+    let png = png_opening_with(1024, 1024, &blocks.repeat((7 << 18) / blocks.len()), None);
+    let gif = gif_of_clear_codes((2 << 20) * 8 / 3 / 8 * 8);
+    for (format, bytes) in [(ImageFormat::Png, png), (ImageFormat::Gif, gif)] {
+        let start = Instant::now();
+        let limits = ImageLimits {
+            deadline: Some(start + Duration::from_millis(50)),
+            ..ImageLimits::default()
+        };
+        assert_eq!(
+            process_image(&bytes, format, &limits),
+            Err(MediaError::TooSlow),
+            "{format:?}"
+        );
+        let elapsed = start.elapsed();
+        assert!(
+            elapsed < Duration::from_secs(1),
+            "{format:?} took {elapsed:?}"
+        );
     }
 }
 

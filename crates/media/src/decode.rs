@@ -1,8 +1,6 @@
 //! Decoding JPEG, PNG and WebP into 8-bit pixels, keeping only the ICC profile and the EXIF
 //! orientation. GIFs are handled by `animation`.
 
-use std::io::Cursor;
-
 use zune_jpeg::JpegDecoder;
 use zune_jpeg::errors::DecodeErrors;
 use zune_jpeg::zune_core::bytestream::ZCursor;
@@ -23,6 +21,12 @@ pub(crate) struct Decoded {
 /// image buffer is sized from the checked header.
 const PNG_DECODER_LIMIT: usize = 8 << 20;
 
+/// Largest compressed ICC profile read from a PNG. The png crate inflates a profile in one go,
+/// which no deadline can interrupt, and empty deflate blocks that each bring their own Huffman
+/// codes are slow to inflate: this much of them takes about 20 ms in a release build. Display
+/// profiles are a few kilobytes; a PNG with a larger one keeps its pixels and loses the profile.
+const PNG_ICC_LIMIT: usize = 128 << 10;
+
 /// Largest metadata chunk the WebP decoder may read (the ICC profile and EXIF).
 const WEBP_CHUNK_LIMIT: usize = icc::MAX_BYTES;
 
@@ -31,7 +35,8 @@ fn unreadable(format: &str, error: impl std::fmt::Display) -> MediaError {
 }
 
 /// Decodes a JPEG, PNG or WebP whose header gave `dimensions`, already checked against the
-/// limits. The JPEG decoder stops at the deadline; the others are quick enough to finish.
+/// limits. Each decoder stops at the deadline: zune-jpeg polls it, and the others read the file
+/// through it.
 pub(crate) fn decode(
     bytes: &[u8],
     format: ImageFormat,
@@ -40,8 +45,8 @@ pub(crate) fn decode(
 ) -> Result<Decoded, MediaError> {
     let decoded = match format {
         ImageFormat::Jpeg => jpeg(bytes, dimensions, deadline)?,
-        ImageFormat::Png => png(bytes)?,
-        ImageFormat::WebP => webp(bytes)?,
+        ImageFormat::Png => png(bytes, deadline)?,
+        ImageFormat::WebP => webp(bytes, deadline)?,
         ImageFormat::Gif => {
             return Err(MediaError::Internal {
                 reason: "GIFs aren't decoded as stills here".to_owned(),
@@ -150,15 +155,22 @@ fn jpeg(bytes: &[u8], dimensions: &Dimensions, deadline: &Deadline) -> Result<De
     })
 }
 
-fn png(bytes: &[u8]) -> Result<Decoded, MediaError> {
+fn png(bytes: &[u8], deadline: &Deadline) -> Result<Decoded, MediaError> {
+    let failed = |e: png::DecodingError| deadline.too_slow_or(unreadable("PNG", e));
     let limits = png::Limits {
         bytes: PNG_DECODER_LIMIT,
     };
-    let mut decoder = png::Decoder::new_with_limits(Cursor::new(bytes), limits);
+    let mut decoder = png::Decoder::new_with_limits(deadline.reader(bytes), limits);
     // 8 bits per channel, palettes expanded to RGB, and tRNS chunks turned into alpha.
     decoder.set_transformations(png::Transformations::normalize_to_color8());
     decoder.set_ignore_text_chunk(true);
-    let mut reader = decoder.read_info().map_err(|e| unreadable("PNG", e))?;
+    // The decoder inflates the first profile before the image data, but skips one with a bad CRC
+    // and takes the next, so every one is measured.
+    let large_profile = probe::png_chunks(bytes)
+        .take_while(|chunk| chunk.kind != b"IDAT")
+        .any(|chunk| chunk.kind == b"iCCP" && chunk.data.len() > PNG_ICC_LIMIT);
+    decoder.set_ignore_iccp_chunk(large_profile);
+    let mut reader = decoder.read_info().map_err(failed)?;
     let (color, depth) = reader.output_color_type();
     if depth != png::BitDepth::Eight {
         return Err(MediaError::unreadable("PNG not decoded to 8 bits"));
@@ -168,9 +180,7 @@ fn png(bytes: &[u8]) -> Result<Decoded, MediaError> {
         .output_buffer_size()
         .ok_or_else(|| MediaError::unreadable("PNG too large"))?;
     let mut data = vec![0; len];
-    let frame = reader
-        .next_frame(&mut data)
-        .map_err(|e| unreadable("PNG", e))?;
+    let frame = reader.next_frame(&mut data).map_err(failed)?;
     if frame.line_size != frame.width as usize * channels {
         return Err(MediaError::unreadable("PNG rows of an unexpected size"));
     }
@@ -190,9 +200,9 @@ fn png(bytes: &[u8]) -> Result<Decoded, MediaError> {
     })
 }
 
-fn webp(bytes: &[u8]) -> Result<Decoded, MediaError> {
-    let mut decoder =
-        image_webp::WebPDecoder::new(Cursor::new(bytes)).map_err(|e| unreadable("WebP", e))?;
+fn webp(bytes: &[u8], deadline: &Deadline) -> Result<Decoded, MediaError> {
+    let failed = |e: image_webp::DecodingError| deadline.too_slow_or(unreadable("WebP", e));
+    let mut decoder = image_webp::WebPDecoder::new(deadline.reader(bytes)).map_err(failed)?;
     decoder.set_memory_limit(WEBP_CHUNK_LIMIT);
     let (width, height) = decoder.dimensions();
     let channels = if decoder.has_alpha() { 4 } else { 3 };
@@ -202,9 +212,7 @@ fn webp(bytes: &[u8]) -> Result<Decoded, MediaError> {
         .ok_or_else(|| MediaError::unreadable("WebP output size disagrees with its header"))?;
     let mut data = vec![0; len];
     // For an animated WebP this is the first frame: only GIFs stay animated.
-    decoder
-        .read_image(&mut data)
-        .map_err(|e| unreadable("WebP", e))?;
+    decoder.read_image(&mut data).map_err(failed)?;
     // A damaged or oversized metadata chunk costs the metadata, not the image.
     let icc = decoder.icc_profile().ok().flatten();
     let orientation = decoder
@@ -226,19 +234,41 @@ mod tests {
     use super::*;
 
     #[test]
-    fn a_jpeg_stops_decoding_at_its_deadline() {
-        let mut bytes = Vec::new();
+    fn every_still_stops_decoding_at_its_deadline() {
         let pixels = vec![128; 64 * 48 * 3];
-        jpeg_encoder::Encoder::new(&mut bytes, 90)
+        let mut jpeg = Vec::new();
+        jpeg_encoder::Encoder::new(&mut jpeg, 90)
             .encode(&pixels, 64, 48, jpeg_encoder::ColorType::Rgb)
             .unwrap();
-        let dimensions = probe::probe(&bytes, ImageFormat::Jpeg).unwrap();
-        let passed = Deadline::new(Some(Instant::now()));
-        assert!(matches!(
-            decode(&bytes, ImageFormat::Jpeg, &dimensions, &passed),
-            Err(MediaError::TooSlow)
-        ));
-        let open = Deadline::new(None);
-        assert!(decode(&bytes, ImageFormat::Jpeg, &dimensions, &open).is_ok());
+        let mut png = Vec::new();
+        let mut encoder = png::Encoder::new(&mut png, 64, 48);
+        encoder.set_color(png::ColorType::Rgb);
+        let mut writer = encoder.write_header().unwrap();
+        writer.write_image_data(&pixels).unwrap();
+        writer.finish().unwrap();
+        let mut webp = Vec::new();
+        image_webp::WebPEncoder::new(&mut webp)
+            .encode(&pixels, 64, 48, image_webp::ColorType::Rgb8)
+            .unwrap();
+        for (format, bytes) in [
+            (ImageFormat::Jpeg, jpeg),
+            (ImageFormat::Png, png),
+            (ImageFormat::WebP, webp),
+        ] {
+            let dimensions = probe::probe(&bytes, format).unwrap();
+            let passed = Deadline::new(Some(Instant::now()));
+            assert!(
+                matches!(
+                    decode(&bytes, format, &dimensions, &passed),
+                    Err(MediaError::TooSlow)
+                ),
+                "{format:?}"
+            );
+            let open = Deadline::new(None);
+            assert!(
+                decode(&bytes, format, &dimensions, &open).is_ok(),
+                "{format:?}"
+            );
+        }
     }
 }
