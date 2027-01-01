@@ -102,7 +102,9 @@ impl ImageLimits {
                 max_frames: self.max_frames,
             });
         }
-        let animation_pixels = dimensions.pixels() * u64::from(dimensions.frames);
+        let animation_pixels = dimensions
+            .pixels()
+            .saturating_mul(u64::from(dimensions.frames));
         if animation_pixels > self.max_animation_pixels {
             return Err(MediaError::AnimationTooLarge {
                 megapixels: animation_pixels / 1_000_000,

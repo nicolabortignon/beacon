@@ -181,9 +181,11 @@ fn scale_frame(
     }
     let mut buffer = Vec::with_capacity(((x1 - x0) * (y1 - y0)) as usize);
     for y in y0..y1 {
-        let row = (source_of(y, canvas.1, target.1) - top) as usize * usize::from(frame.width);
+        // Never below the frame's corner, by how `first_target` chose the range.
+        let row = source_of(y, canvas.1, target.1).saturating_sub(top) as usize
+            * usize::from(frame.width);
         for x in x0..x1 {
-            let column = (source_of(x, canvas.0, target.0) - left) as usize;
+            let column = source_of(x, canvas.0, target.0).saturating_sub(left) as usize;
             buffer.push(frame.buffer.get(row + column).copied().unwrap_or(0));
         }
     }
