@@ -1,6 +1,8 @@
+import {initialsHueFor} from '@beacon/tokens';
 import {act, screen, waitFor, within} from '@testing-library/react';
 import type {ReactNode} from 'react';
 import {describe, expect, it, vi} from 'vitest';
+import {personHref} from '../lib/links';
 import {member, owner} from '../test/fixtures';
 import {problem} from '../test/mockApi';
 import {renderApp} from '../test/renderApp';
@@ -17,6 +19,15 @@ describe('AppShell', () => {
     for (const name of SECTIONS) {
       expect(within(nav).getByRole('link', {name})).toBeDefined();
     }
+  });
+
+  it('marks Admin as the current section on the admin pages', async () => {
+    renderApp('/admin/people');
+
+    const nav = await screen.findByRole('navigation', {name: 'Main'});
+    expect(within(nav).getByRole('link', {name: 'Admin'}).getAttribute('aria-current')).toBe(
+      'page'
+    );
   });
 
   it('marks only the current section as the current page', async () => {
@@ -71,6 +82,16 @@ describe('AppShell', () => {
 
     const footer = await screen.findByRole('contentinfo');
     expect(footer.textContent).toBe('Beacon 0.0.2 · dev');
+  });
+
+  it('shows your initials on your own Spectrum colour as the account button', async () => {
+    renderApp('/');
+
+    const account = await screen.findByRole('button', {name: 'Account'});
+    await waitFor(() => expect(account.textContent).toBe('ML'));
+    expect(account.querySelector('[data-hue]')?.getAttribute('data-hue')).toBe(
+      initialsHueFor(owner.id)
+    );
   });
 
   it("opens the account menu with the person's name, Profile, Settings and Sign out", async () => {
@@ -209,6 +230,26 @@ describe('tab bar (below 768px)', () => {
       );
     }
   );
+
+  it('marks Me on your own profile, and no tab on anyone else\'s', async () => {
+    setScreenWidth(375);
+    const {unmount} = renderApp(personHref(owner.id));
+    await screen.findByRole('navigation', {name: 'Main'});
+    await waitFor(() =>
+      expect(within(mainNav()).getByRole('link', {name: 'Me'}).getAttribute('aria-current')).toBe(
+        'page'
+      )
+    );
+    unmount();
+
+    renderApp(personHref(member.id));
+    await screen.findByRole('navigation', {name: 'Main'});
+    // Signed in (the account's own profile would be marked by now), yet nothing is current.
+    await screen.findByRole('link', {name: 'Me'});
+    for (const link of within(mainNav()).getAllByRole('link')) {
+      expect(link.getAttribute('aria-current')).toBeNull();
+    }
+  });
 
   it.each([
     ['Notifications', '/notifications', 'Notifications are on their way'],

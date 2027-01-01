@@ -18,11 +18,14 @@ import { appEvents } from '@/lib/events';
 import type { FeedRow } from '@/lib/feed';
 import {
   groupMenuActions,
+  joinFailureTitle,
   leaveGroupMessage,
+  lockedPostsMessage,
   memberActionLabel,
   memberActions,
   memberCountLabel,
   membershipAction,
+  pendingRequestNote,
   postingDescription,
   postsAccess,
   postsNeedReload,
@@ -260,7 +263,7 @@ export default function GroupScreen() {
     const result = await joinGroup(api, group.id);
     setBusy(false);
     if (!result.ok) {
-      showFailure(group.privacy === 'open' ? 'Couldn’t join the group' : 'Couldn’t ask to join', result.error);
+      showFailure(joinFailureTitle(group), result.error);
       return;
     }
     // The posts load again once the new role shows (postsAccess).
@@ -309,7 +312,7 @@ export default function GroupScreen() {
   const confirmLeave = () =>
     Alert.alert(
       `Leave ${group.name}?`,
-      leaveGroupMessage(group.privacy),
+      leaveGroupMessage(group.privacy, me?.orgRole),
       [
         { text: 'Cancel', style: 'cancel' },
         { text: 'Leave', style: 'destructive', onPress: leave },
@@ -339,6 +342,7 @@ export default function GroupScreen() {
     );
 
   const GROUP_ACTIONS: Readonly<Record<GroupMenuAction, { label: string; hint: string; destructive?: boolean; run: () => void }>> = {
+    'cancel-request': { label: 'Cancel request', hint: 'Withdraws your request to join', run: cancelRequest },
     edit: { label: 'Edit group', hint: 'Change its name, description, privacy and who can post', run: () => router.push({ pathname: '/groups/[id]/edit', params: { id: group.id } }) },
     archive: { label: 'Archive group', hint: 'Asks you to confirm first', run: confirmArchive },
     unarchive: { label: 'Unarchive group', hint: 'Lets people post and join again', run: () => setArchived(false) },
@@ -436,6 +440,7 @@ export default function GroupScreen() {
   // reader focus, when the person switches tabs. Tab-specific tools come after the tabs.
 
   const membership = membershipAction(group);
+  const requestNote = pendingRequestNote(group);
   const header = (
     <View style={{ gap: spacing[300], paddingTop: spacing[200], paddingBottom: spacing[300] }}>
       <View style={{ flexDirection: 'row', alignItems: 'center', gap: spacing[300] }}>
@@ -452,7 +457,7 @@ export default function GroupScreen() {
           {group.viewerRole === 'admin' || group.viewerRole === 'moderator' ? <Badge>{`You’re ${roleWithArticle(group.viewerRole)}`}</Badge> : null}
         </View>
       ) : null}
-      {group.viewer.pendingRequest ? <Text tone="subdued">You’ve asked to join. A group admin or moderator will answer your request.</Text> : null}
+      {requestNote !== null ? <Text tone="subdued">{requestNote}</Text> : null}
       <View style={{ flexDirection: 'row', alignItems: 'center', gap: spacing[200] }}>
         <View style={{ flex: 1 }}>
           {membership === 'join' ? (
@@ -561,17 +566,7 @@ export default function GroupScreen() {
       renderError: (error) =>
         isProblem(error, 'forbidden') ? (
           <View style={{ minHeight: 240 }}>
-            <EmptyState
-              icon="lock"
-              title="Only members can read these posts"
-              description={
-                group.viewer.pendingRequest
-                  ? 'You’ll see them once your request to join is accepted.'
-                  : group.viewer.canRequest
-                    ? 'Ask to join to read and write posts here.'
-                    : 'Members of this group can read its posts.'
-              }
-            />
+            <EmptyState icon="lock" title="Only members can read these posts" description={lockedPostsMessage(group)} />
           </View>
         ) : null,
     });
@@ -666,7 +661,7 @@ function MemberRow({ member, onPress }: { member: GroupMember; onPress: () => vo
       title={member.user.displayName}
       strong
       description={job}
-      leading={<Avatar name={member.user.displayName} size={44} />}
+      leading={<Avatar name={member.user.displayName} id={member.user.id} size={44} />}
       trailing={
         role !== null ? (
           <View accessibilityElementsHidden importantForAccessibility="no-hide-descendants">

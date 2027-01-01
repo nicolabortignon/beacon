@@ -23,7 +23,7 @@ import {errorMessage} from '../../../lib/errors';
 import {formatRelativeTime, plural} from '../../../lib/format';
 import {problemOf} from '../../../lib/http';
 import {PeopleList} from '../PeopleList';
-import {announce} from '../announcer';
+import {announce} from '../../../ui/announce';
 import {writeOverFetches} from '../cacheWrites';
 import {patchCachedPost, postFilters} from '../postCache';
 import {metadataButton, metadataText, visuallyHidden} from '../styles';

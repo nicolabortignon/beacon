@@ -202,7 +202,10 @@ pub struct GroupViewer {
     /// Add members and answer join requests.
     pub can_manage_members: bool,
     pub can_change_roles: bool,
+    /// Join straight away: open groups, and closed ones for organisation owners and admins, even
+    /// with a pending request (joining closes it).
     pub can_join: bool,
+    /// Ask to join: closed groups, for everyone but organisation owners and admins.
     pub can_request: bool,
     /// Leaving can still fail with `last_admin` when they're the group's only admin.
     pub can_leave: bool,

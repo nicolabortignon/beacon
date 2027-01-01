@@ -1,6 +1,4 @@
 import {
-  ActionButton,
-  Avatar,
   Header,
   Heading,
   Menu,
@@ -23,7 +21,7 @@ import PeopleIcon from '@react-spectrum/s2/icons/People';
 import SettingsIcon from '@react-spectrum/s2/icons/Settings';
 import UserIcon from '@react-spectrum/s2/icons/User';
 import UserGroupIcon from '@react-spectrum/s2/icons/UserGroup';
-import {style} from '@react-spectrum/s2/style' with {type: 'macro'};
+import {focusRing, style} from '@react-spectrum/s2/style' with {type: 'macro'};
 import {
   type NavigateOptions,
   Outlet,
@@ -32,7 +30,7 @@ import {
   useRouter
 } from '@tanstack/react-router';
 import {useEffect} from 'react';
-import {RouterProvider} from 'react-aria-components';
+import {Button as AriaButton, RouterProvider} from 'react-aria-components';
 import {signOutWhenReady} from '../lib/beforeSignOut';
 import {
   type ExternalHref,
@@ -54,6 +52,7 @@ import {
   useUnreadCounts
 } from '../ui/unread';
 import {useMediaQuery} from '../ui/useMediaQuery';
+import {Initials} from './Initials';
 import {PAGE_HEADING_ID} from './PageHeading';
 import {VersionFooter} from './VersionFooter';
 
@@ -102,7 +101,7 @@ const TABS: readonly TabBarItem[] = [
   {id: '/me', href: '/me', label: 'Me', icon: <UserIcon />}
 ];
 
-const SECTIONS_UNDER_ME = new Set(['/me', '/people', '/settings', '/admin']);
+const SECTIONS_UNDER_ME = new Set(['/me', '/settings', '/admin']);
 
 /** The unread count each section's tab and side navigation item shows, by section. */
 const UNREAD_IN: Readonly<Record<string, keyof UnreadCounts>> = {
@@ -115,8 +114,18 @@ function unreadIn(section: string, counts: UnreadCounts): number {
   return key ? counts[key] : 0;
 }
 
-/** The tab a section belongs to, or null for pages outside every tab (a post, a hashtag). */
-function tabOf(section: string): string | null {
+/**
+ * The tab a page belongs to, or null for pages outside every tab (a post, a hashtag, someone
+ * else's profile). The Me tab covers what opens from the Me page: People, your own profile, your
+ * settings and Admin.
+ */
+function tabOf(pathname: string, ownId: string | undefined): string | null {
+  const section = sectionOf(pathname);
+  if (section === '/people') {
+    const isList = pathname.replace(/\/$/, '') === '/people';
+    const isOwnProfile = ownId !== undefined && pathname === personHref(ownId);
+    return isList || isOwnProfile ? '/me' : null;
+  }
   if (SECTIONS_UNDER_ME.has(section)) return '/me';
   return TABS.some(tab => tab.id === section) ? section : null;
 }
@@ -137,6 +146,7 @@ const WIDE_SCREEN = '(min-width: 48rem)';
  */
 export function AppRoot() {
   const router = useRouter();
+  const isWide = useMediaQuery(WIDE_SCREEN, true);
   useEffect(
     () =>
       router.subscribe('onResolved', ({fromLocation, pathChanged}) => {
@@ -148,7 +158,8 @@ export function AppRoot() {
     <RouterProvider navigate={(href, options) => router.navigate({...options, href})}>
       <Provider locale="en-GB">
         <Outlet />
-        <ToastContainer placement="bottom" />
+        {/* On phones, toasts (errors stay until dismissed) would cover the tab bar. */}
+        <ToastContainer placement={isWide ? 'bottom' : 'top'} />
       </Provider>
     </RouterProvider>
   );
@@ -234,14 +245,30 @@ const navColumn = style({
 });
 
 // Sticky on the grid item itself, so it stays on screen along the bottom while the page scrolls.
+// It may shrink below the tabs' own width (the bar then scrolls sideways inside itself), so the
+// page never does: reflow at 320px, WCAG 1.4.10.
 const tabsArea = style({
   gridArea: 'tabs',
+  minWidth: 0,
   position: 'sticky',
   bottom: 0,
   zIndex: 1
 });
 
 const navBadge = style({gridArea: 'badge', display: 'flex', marginStart: 8});
+
+// The account menu's trigger is the person's initials: a 32px circle keeps them at 14px, where an
+// S2 ActionButton would shrink an avatar to one line (about 18px) and its initials below 11px.
+const accountButton = style({
+  ...focusRing(),
+  display: 'flex',
+  flexShrink: 0,
+  padding: 0,
+  borderStyle: 'none',
+  borderRadius: 'full',
+  backgroundColor: 'transparent',
+  opacity: {default: 1, isPressed: 0.8}
+});
 
 const mainPanel = style({
   gridArea: 'main',
@@ -262,6 +289,7 @@ export function AppShell() {
   const pathname = useLocation({select: location => location.pathname});
   const section = sectionOf(pathname);
   const isWide = useMediaQuery(WIDE_SCREEN, true);
+  const ownId = useCurrentUser()?.id;
   const unread = useUnreadCounts();
   const tabs = TABS.map(tab => ({...tab, badge: unreadIn(tab.id, unread)}));
   return (
@@ -299,7 +327,7 @@ export function AppShell() {
       </div>
       {!isWide && (
         <div className={tabsArea}>
-          <TabBar aria-label="Main" items={tabs} selectedId={tabOf(section)} />
+          <TabBar aria-label="Main" items={tabs} selectedId={tabOf(pathname, ownId)} />
         </div>
       )}
     </div>
@@ -309,8 +337,10 @@ export function AppShell() {
 function MainNav({selectedRoute, unread}: {selectedRoute: string; unread: UnreadCounts}) {
   const isAdmin = isAdminRole(useCurrentUser()?.orgRole);
   const sections = SECTIONS.filter(section => !('isAdminOnly' in section) || isAdmin);
+  // S2 marks the item whose href matches, and Admin's href is its first page, not its section.
+  const current = SECTIONS.find(section => section.id === selectedRoute)?.href ?? selectedRoute;
   return (
-    <SideNav aria-label="Main" selectedRoute={selectedRoute}>
+    <SideNav aria-label="Main" selectedRoute={current}>
       {sections.map(({id, href, label, Icon}) => (
         <SideNavItem key={id} id={id} href={href} textValue={label}>
           <SideNavItemContent>
@@ -335,10 +365,10 @@ function AccountMenu() {
   const signOut = useSignOut();
   return (
     <MenuTrigger align="end">
-      <ActionButton isQuiet aria-label="Account" styles={style({marginStart: 'auto'})}>
-        {/* Beacon has no profile photos yet, so S2's empty avatar stands in for one. */}
-        <Avatar alt="" />
-      </ActionButton>
+      {/* Their initials on their own Spectrum colour, until Beacon has profile photos. */}
+      <AriaButton aria-label="Account" className={renderProps => accountButton(renderProps)}>
+        <Initials name={user?.displayName ?? ''} id={user?.id} />
+      </AriaButton>
       <Menu
         onAction={key => {
           // A post waiting for its files asks first.

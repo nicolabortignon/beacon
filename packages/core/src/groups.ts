@@ -44,7 +44,9 @@ export interface GroupViewer {
   /** Add members and handle join requests. */
   canManageMembers: boolean;
   canChangeRoles: boolean;
+  /** Open groups; closed ones for org owners and admins, even with a pending request (joining closes it). */
   canJoin: boolean;
+  /** Closed groups, for everyone but org owners and admins. */
   canRequest: boolean;
   canLeave: boolean;
 }
@@ -133,7 +135,10 @@ export interface GroupUpdate {
   posting?: GroupPosting;
 }
 
-/** `POST /groups/{id}/join`: open groups join at once (`request` is null); closed groups return the pending request. */
+/**
+ * `POST /groups/{id}/join`: open groups join at once (`request` is null), and so do closed ones
+ * for org owners and admins; for everyone else, closed groups return the pending request.
+ */
 export interface JoinGroupResponse {
   group: Group;
   request: JoinRequest | null;

@@ -49,6 +49,10 @@ const pages = {
   ),
   admin: lazyRouteComponent(() => import('./routes/admin-people'), 'AdminLayout'),
   adminPeople: lazyRouteComponent(() => import('./routes/admin-people'), 'AdminPeoplePage'),
+  adminSampleData: lazyRouteComponent(
+    () => import('./routes/admin-sample-data'),
+    'AdminSampleDataPage'
+  ),
   changelog: lazyRouteComponent(() => import('./routes/changelog'), 'ChangelogPage'),
   signIn: lazyRouteComponent(() => import('./routes/sign-in'), 'SignInPage'),
   setup: lazyRouteComponent(() => import('./routes/setup'), 'SetupPage'),
@@ -251,6 +255,12 @@ const adminPeopleRoute = createRoute({
   component: pages.adminPeople
 });
 
+const adminSampleDataRoute = createRoute({
+  getParentRoute: () => adminRoute,
+  path: 'sample-data',
+  component: pages.adminSampleData
+});
+
 /** What's new: every release in CHANGELOG.md, with the running version marked. */
 const changelogRoute = createRoute({
   getParentRoute: () => shellRoute,
@@ -318,7 +328,7 @@ const routeTree = rootRoute.addChildren([
     peopleRoute,
     personRoute,
     settingsRoute.addChildren([settingsIndexRoute, profileSettingsRoute, securitySettingsRoute]),
-    adminRoute.addChildren([adminIndexRoute, adminPeopleRoute]),
+    adminRoute.addChildren([adminIndexRoute, adminPeopleRoute, adminSampleDataRoute]),
     changelogRoute,
     unknownPageRoute
   ]),

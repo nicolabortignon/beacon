@@ -1,6 +1,6 @@
-import { colors } from '@beacon/tokens';
+import { colors, initialsColors, initialsHueFor } from '@beacon/tokens';
 import { describe, expect, it } from 'vitest';
-import { avatarFontSize, combinedLabel, initials, statusColors } from './componentModel';
+import { avatarColors, avatarFontSize, combinedLabel, initials, statusColors } from './componentModel';
 
 describe('initials', () => {
   it('takes the first letters of the first and last words', () => {
@@ -41,5 +41,24 @@ describe('statusColors', () => {
 describe('combinedLabel', () => {
   it('joins the visible lines and skips empty ones', () => {
     expect(combinedLabel(['Ada Lovelace', null, 'Engineer', ' ', undefined, 'Research'])).toBe('Ada Lovelace, Engineer, Research');
+  });
+});
+
+describe('avatarColors', () => {
+  const MAYA = '0190a5d2-0000-7000-8000-000000000001';
+
+  it('sets initials on the Spectrum hue picked from the account ID, the same one the web uses', () => {
+    const hue = initialsHueFor(MAYA);
+    expect(avatarColors(colors.light, 'light', MAYA)).toEqual(initialsColors.light[hue]);
+    expect(avatarColors(colors.dark, 'dark', MAYA)).toEqual(initialsColors.dark[hue]);
+  });
+
+  it('uses the theme\'s own shades of that hue in dark mode', () => {
+    expect(avatarColors(colors.dark, 'dark', MAYA)).not.toEqual(avatarColors(colors.light, 'light', MAYA));
+  });
+
+  it('stays grey without an ID', () => {
+    expect(avatarColors(colors.light, 'light', undefined)).toEqual({ background: colors.light.gray[200], content: colors.light.gray[800] });
+    expect(avatarColors(colors.dark, 'dark', undefined)).toEqual({ background: colors.dark.gray[200], content: colors.dark.gray[800] });
   });
 });

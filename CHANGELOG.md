@@ -7,6 +7,52 @@ Each release opens with a one-line summary: a sentence under its heading, before
 
 ## [Unreleased]
 
+## [0.0.11] - 2027-01-01
+
+Everyone's initials sit on their own colour from the Spectrum 2 palette, starting with your account button.
+
+### Added
+- People without a profile photo show their initials on a colour of their own, picked from their account so it's the same everywhere, on the web and in the mobile app: your account button at the top right, the Me page, profiles, posts, comments, reaction and seen-by lists, mention suggestions and group members. The 17 colours come from the Spectrum 2 palette, and the initials stay readable on every one, in light and dark themes.
+
+## [0.0.10] - 2027-01-01
+
+On phones the web app has a tab bar along the bottom, and a Me page.
+
+### Added
+- Mobile web tab bar: below 768px wide, Home, Groups, Chat, Notifications and Me sit in a bar along the bottom of the screen instead of a menu behind the header. The Me page has your profile, settings and sign-out. Chat and Notifications say they're on their way until those features arrive, on the web and in the mobile app alike.
+
+### Fixed
+- Keyboard focus is never hidden behind the sticky header or tab bar, error messages no longer cover the tab bar on phones, the Me tab is highlighted only on your own profile, and Admin shows as the current section on admin pages.
+
+## [0.0.9] - 2027-01-01
+
+Screen readers hear comments, reactions, polls and uploads through one shared announcer.
+
+### Changed
+- Screen-reader announcements for comments and replies, reactions, poll votes and uploads now come from one shared live region on the web. A message said twice is heard twice, and each is cleared a few seconds after it's spoken, so it isn't read out again at the end of a later page. Nothing changes on screen.
+
+## [0.0.8] - 2027-01-01
+
+The Groups and People pages grow with their lists and the whole page scrolls, so the version number stays at the bottom instead of being covered.
+
+### Fixed
+- Groups and People grow with their lists, and the whole page scrolls, so the version number stays at the bottom, after them. On Groups, the list spilled out of its box over the version number, and Discover kept loading more groups on its own until it had them all. Discover and the people directory now show 25 more at a time from a "Show more groups" or "Show more people" button under the list. Focus then moves to the first new one, or to "Try again" if they couldn't be loaded.
+
+## [0.0.7] - 2027-01-01
+
+Organisation owners and admins join closed groups straight away, without asking.
+
+### Changed
+- Organisation owners and admins join closed groups straight away instead of asking, on web and mobile: they see Join group, not Ask to join, also beside a request they'd already made, which joining closes. They join as members, and each such join is audited. Secret groups stay hidden from them, and archived groups still can't be joined.
+
+## [0.0.6] - 2027-01-01
+
+Sample data for trying Beacon out: owners fill a staging server with a made-up company, and remove it again.
+
+### Added
+- Sample data: owners can fill a staging server with a made-up company of 50, 300 or 3,000 people (reporting lines, groups, posts, comments, reactions, polls) and remove it again, from Admin › Sample data. Removing it also deletes what real people added inside sample groups or on sample posts. It's on only where `BEACON_SAMPLE_DATA` is `on`, which the NAS staging stack sets; it's off everywhere else.
+- Server setting: `BEACON_SAMPLE_DATA`, `on` or `off` (the default). The NAS Compose file sets it to `on` unless `.env` says `off`, and the self-hosting one leaves it off. The NAS gets it with its next `scripts/deploy-nas.sh`, which the auto-updater doesn't run.
+
 ## [0.0.5] - 2027-01-01
 
 0.0.4's comments, reactions, polls, seen-by, photos, files and link previews reach the server: its image builds again.

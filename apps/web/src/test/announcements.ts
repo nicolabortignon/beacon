@@ -1,4 +1,4 @@
-/** What the engagement announcer (posts/engagement/announcer.ts) last said to screen readers. */
+/** What the shared announcer (ui/announce.ts) last said to screen readers. */
 export function lastAnnouncement(): string | null | undefined {
-  return document.querySelector('[data-announcer="engagement"]')?.textContent;
+  return document.querySelector('[data-announcer="beacon"]')?.textContent;
 }
