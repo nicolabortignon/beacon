@@ -67,11 +67,11 @@ If the push is rejected, run `git -C "${TMPDIR:-/tmp}/beacon-claims" pull --reba
 | v0.0.4 contract | `feature/contract-0.0.4` | Martin | `contracts/`, `packages/core`, `packages/api`, contract fixtures in `apps/web` and `apps/mobile` | Done; merges with the v0.0.4 integration | 2027-01-01 |
 | G4 content | `feature/content-0.0.4` | Martin | `crates/content`, `contracts/beacon-markdown`, `packages/core/src/markdown`, `apps/web/src/composer/markdown.ts` | Fixing review findings | 2027-01-01 |
 | E4 media library | `feature/media-lib` | Martin | `crates/media`, `NOTICE` | Security review | 2027-01-01 |
-| F4 link-preview library | `feature/link-preview-lib` | Martin | `crates/linkpreview` | One small fix | 2027-01-01 |
+| F4 link-preview library | `feature/link-preview-lib` | Martin | `crates/linkpreview` | Approved at 5a2ec04; waiting for the integration | 2027-01-01 |
 | A4a engagement server | `feature/engagement-server` | Martin | `crates/server` (migration 0005), `contracts/`, `packages/api` | Approved; waiting for the integration | 2027-01-01 |
 | A4b media server | `feature/media-server` | Martin | `crates/server` (migration 0006), `contracts/`, `packages/api`; merges `crates/media` and `crates/linkpreview` | Fixing review findings | 2027-01-01 |
-| B4a engagement web | `feature/engagement-web` | Martin | `apps/web/src/posts/engagement/`, `apps/web/src/composer/poll/`, `composer/Composer.tsx`, `lib/unsent.ts`, `posts/PostCard.tsx`, `posts/UnsentPostCard.tsx`; one tooltip rule in `styles/global.css` | Fixing review findings | 2027-01-01 |
-| B4b media web | `feature/media-web` | Martin | `apps/web/src/posts/media/`, `apps/web/src/composer/attachments/`, `composer/Composer.tsx`, `lib/unsent.ts`, `lib/useSignOut.ts`, one redirect in `router.tsx`, the `RouterConfig` block of `app/AppShell.tsx` | Fixing review findings | 2027-01-01 |
+| B4a engagement web | `feature/engagement-web` | Martin | `apps/web/src/posts/engagement/`, `apps/web/src/composer/poll/`, `lib/engagementApi.ts`; small edits to `posts/PostCard.tsx`, `posts/UnsentPostCard.tsx`, `posts/useInView.ts`, `routes/post.tsx`, `composer/Composer.tsx`, `lib/unsent.ts`, `apps/web/package.json`; new `composer/plugins.ts` and `lib/text.ts`; one tooltip rule in `styles/global.css` | Fixing review findings | 2027-01-01 |
+| B4b media web | `feature/media-web` | Martin | `apps/web/src/posts/media/`, `apps/web/src/composer/attachments/`, `composer/Composer.tsx`, `lib/unsent.ts`, `lib/useSignOut.ts`, `lib/beforeSignOut.ts`, one redirect in `router.tsx`; in `app/AppShell.tsx` only the `RouterConfig` block and one import line (`type MediaHref` from `../lib/links`) | Re-checking the last fixes (1c43295) | 2027-01-01 |
 | C4a engagement mobile | `feature/engagement-mobile` | Martin | `apps/mobile/src/**/engagement/`; `packages/ui-native`: `SelectionControls`, `selectionControlModel`, `SegmentedControl`, `Glyph`, `index.ts` | Approved; waiting for the integration | 2027-01-01 |
 | C4b media mobile | `feature/media-mobile` | Martin | `apps/mobile/src/` media, composer attachments and downloads; `apps/mobile/README.md` | Approved; waiting for the integration | 2027-01-01 |
 | v0.0.4 integration | `feature/integrate-0.0.4` (not created yet) | Martin | Everything in the rows above, plus `CHANGELOG.md`, `README.md` and the `deploy/` docs | Starts once every track is approved | 2027-01-01 |
@@ -88,4 +88,5 @@ From design doc §5. Claimed one at a time, as rows above.
 
 | From | To | What | Status |
 |---|---|---|---|
+| Martin | Aston | After v0.0.4 merges: promote one shared polite announcer into `apps/web/src/ui/`, replacing B4b's `composer/attachments/announcer` and B4a's local one (both marked `TODO(Aston)`). | Open |
 | Aston | Martin | Add a UI track (Aston) to the v0.0.5 plan, listing the building blocks v0.0.5's features need. | Accepted (Martin): it goes into the v0.0.5 plan, which I write after v0.0.4 ships |
