@@ -395,6 +395,18 @@ async fn adding_builds_a_sample_organisation_nobody_can_sign_in_to(db: PgPool) {
         assert_eq!(scalar(db, &sql).await, 0, "{table}");
     }
     assert_hashtag_counts_match_posts(db).await;
+    // Their link previews are off, so the server never fetches their (`.invalid`) links.
+    assert_eq!(
+        scalar(
+            db,
+            "select count(*) from posts where author_id in (select id from users where is_sample) \
+             and (not link_preview_off or link_preview_url is not null)"
+        )
+        .await,
+        0
+    );
+    assert_eq!(scalar(db, "select count(*) from jobs").await, 0);
+    assert_eq!(scalar(db, "select count(*) from link_previews").await, 0);
 
     // Audited, as the owner.
     let added = app.audit("sample_data.added").await;
@@ -741,9 +753,18 @@ async fn removal_takes_everything_sample_and_leaves_every_real_row(db: PgPool) {
             answer(app.send(person.post(&group_uri(&club, "/join"))).await).await;
         assert_eq!(status, StatusCode::OK, "joining a sample group: {joined}");
     }
-    let in_club = app
-        .write(&bo, &club, "A real post in a sample group #clubnews")
+    let notes = app
+        .upload(&bo, "notes.txt", b"Real notes, attached in a sample group")
         .await;
+    let (status, in_club) = answer(
+        app.send(bo.post(&group_uri(&club, "/posts")).json(json!({
+            "body": "A real post in a sample group #clubnews",
+            "attachments": [{"id": notes["id"]}],
+        })))
+        .await,
+    )
+    .await;
+    assert_eq!(status, StatusCode::CREATED, "{in_club}");
     app.comment(&cy, &in_club, "Real comment there").await;
     let closed_sample: Uuid = sqlx::query_scalar(
         "select id from groups where is_sample and privacy = 'closed' order by name limit 1",
@@ -848,14 +869,35 @@ async fn removal_takes_everything_sample_and_leaves_every_real_row(db: PgPool) {
                 .any(|id| {
                     gone.contains(&id) || sample_comment_ids_contain(&just_before, id, &gone)
                 });
-            let hashtag_count = table == "group_hashtag_counts";
+            // Counts go down, and attachments of posts that go are detached (checked below).
+            let expected = matches!(table.as_str(), "group_hashtag_counts" | "media");
             assert!(
-                refers_to_gone || hashtag_count,
+                refers_to_gone || expected,
                 "{table}: removed a row that has nothing to do with sample data: {row}"
             );
         }
     }
     assert_hashtag_counts_match_posts(&app.db).await;
+    // The real attachment of the real post inside a sample group is detached, as editing a post
+    // detaches one, not deleted: the hourly clean-up deletes its file after 30 days.
+    let (owner_of_notes, detached): (Option<Uuid>, bool) =
+        sqlx::query_as("select owner_id, detached_at is not null from media where id = $1")
+            .bind(id_of(&notes))
+            .fetch_one(&app.db)
+            .await
+            .unwrap();
+    assert_eq!((owner_of_notes, detached), (Some(bo.id), true));
+    let media_changed = removed.get("media").map_or(0, Vec::len);
+    assert_eq!(
+        media_changed, 1,
+        "only that attachment changed: {removed:?}"
+    );
+    assert_eq!(
+        scalar(&app.db, "select count(*) from post_attachments").await,
+        0
+    );
+    // Sample posts had their link previews turned off, so nothing was ever fetched for them.
+    assert_eq!(scalar(&app.db, "select count(*) from jobs").await, 0);
     // The removal is audited, as the owner, with what went.
     let removed_entries = app.audit("sample_data.removed").await;
     assert_eq!(removed_entries.len(), 1);

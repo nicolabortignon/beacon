@@ -93,7 +93,7 @@ async fn lock_what_goes(tx: &mut Transaction<'_, Postgres>) -> anyhow::Result<Do
 }
 
 /// Runs `sql` with `$1` the comments, `$2` the posts and `$3` the people going, returning how
-/// many rows it deleted.
+/// many rows it deleted (or changed).
 async fn delete(
     tx: &mut Transaction<'_, Postgres>,
     doomed: &Doomed,
@@ -177,6 +177,22 @@ async fn delete_everything(
         tx,
         doomed,
         "delete from post_mentions where post_id = any($2) or user_id = any($3)",
+    )
+    .await?;
+    // Sample posts have no attachments, but real posts inside sample groups may: they're
+    // detached, as editing a post detaches them, and the hourly clean-up deletes the files after
+    // 30 days. Removing touches no file itself.
+    delete(
+        tx,
+        doomed,
+        "update media set detached_at = now() where detached_at is null \
+         and id in (select media_id from post_attachments where post_id = any($2))",
+    )
+    .await?;
+    delete(
+        tx,
+        doomed,
+        "delete from post_attachments where post_id = any($2)",
     )
     .await?;
     uncount_hashtags(tx, doomed).await?;

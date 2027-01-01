@@ -241,10 +241,12 @@ async fn write(
         let authors: Vec<Uuid> = batch.iter().map(|p| person(p.author)).collect();
         let bodies: Vec<&str> = batch.iter().map(|p| p.body.as_str()).collect();
         let created: Vec<OffsetDateTime> = batch.iter().map(|p| p.created_at).collect();
+        // Link previews off, so the server never fetches the (`.invalid`) links they hold.
         sqlx::query(
-            "insert into posts (id, group_id, author_id, body, created_at) \
-             select * from unnest($1::uuid[], $2::uuid[], $3::uuid[], $4::text[], \
-                 $5::timestamptz[])",
+            "insert into posts (id, group_id, author_id, body, created_at, link_preview_off) \
+             select p.id, p.group_id, p.author_id, p.body, p.created_at, true \
+             from unnest($1::uuid[], $2::uuid[], $3::uuid[], $4::text[], $5::timestamptz[]) \
+                 as p (id, group_id, author_id, body, created_at)",
         )
         .bind(&ids)
         .bind(&groups)
