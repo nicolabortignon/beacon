@@ -68,7 +68,7 @@ export interface AddSampleDataRequest { people: SampleDataSize }
 - `users.is_sample boolean not null default false`, `groups.is_sample boolean not null default false`, each with a partial index where true.
 - Indexes by person on `post_views`, `post_reactions`, `comment_reactions` and `comments (author_id)`. Deleting a person makes Postgres check every table that refers to people; without an index each check reads the whole table, including the rows the removal has just deleted. Removing 3,000 people took 12.8 s without them and 1.7 s with them (Mac).
 - The `sample_data` status table.
-- 0006 (media) lands later in the integration; the gap is fine.
+- 0006 (media) came in from the integration while this was built; 0007 follows it.
 
 ### What's generated
 Deterministic from a fixed seed (`rand`'s `Xoshiro256PlusPlus`, pure Rust), relative to the time of the run.
@@ -88,7 +88,7 @@ Deterministic from a fixed seed (`rand`'s `Xoshiro256PlusPlus`, pure Rust), rela
   - sample people join the company group ("Everyone") the way invited members do: as members.
 - **Posts:** about one per two people, over the last 30 days, on weekdays and in working hours (by the author's city).
   - Beacon Markdown: headings, lists, bold, quotes, @mentions of sample people and #hashtags. Every body passes `posts::check_body`, and every comment `check_markdown` for comments, which the generator itself runs (a failure stops the run, so nothing invalid is stored).
-  - Links only to `.invalid` and `.test` hosts, and every sample post has its link preview turned off once 0006's column exists, so nothing is fetched.
+  - Links only to `.invalid` hosts, and every sample post is written with `link_preview_off`, so nothing is ever fetched for them.
   - In sample groups and in Everyone (company-wide announcements from the sample leadership; Everyone's "admins only" posting applies to people posting through the API, not to data written directly).
   - Mentions and hashtags are saved as posting does, hashtag counts included.
   - IDs are UUIDv7 built from the backdated times, because feeds and comments are ordered by ID.
@@ -112,7 +112,7 @@ What goes:
 What stays: every real account, group and membership outside sample groups, and every real post and comment outside sample groups and not attached to a sample post, with its reactions, votes, views, revisions and mentions (but those of sample people).
 
 - Real people's comments, reactions and votes on sample posts go with those posts, and whatever real people posted inside sample groups goes with those groups. The admin page says so before anyone confirms.
-- Once 0006 is merged, posts removed with sample groups detach their attachments (the hourly clean-up deletes the files after 30 days), as editing a post does.
+- Real posts removed with sample groups have their attachments detached (and the `post_attachments` rows deleted), as editing a post does: the hourly clean-up deletes the files after 30 days, so removal itself touches no file.
 
 ### Web (`apps/web`, feature folders)
 - **`routes/admin-sample-data.tsx`** at `/admin/sample-data`, for owners only (others are told only owners can use it), linked from the admin area (`AdminLayout` in `routes/admin-people.tsx`, owners only). The side navigation belongs to Aston's app shell and isn't changed.
