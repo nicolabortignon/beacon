@@ -59,7 +59,7 @@ import {
 import {$importBeaconAst} from './importAst';
 import {$countMentionsAndHashtags, $exportBody, BEACON_TRANSFORMERS} from './markdown';
 import {COMPOSER_NODES} from './nodes';
-import {usePollComposer} from './poll/PollBuilder';
+import {AddPollRow, usePollComposer} from './poll/PollBuilder';
 import {composerTheme} from './theme';
 import {isAllowedUrl, refocus, Toolbar} from './Toolbar';
 import {TypeaheadPlugin} from './TypeaheadPlugin';
@@ -208,7 +208,7 @@ export function NewPostFrame({group, initialText, autoFocus}: NewPostFrameProps)
         autoFocus={autoFocus}
         onSubmit={submit}
         onEmptyChange={setEmpty}>
-        {poll.builder}
+        {poll.builder ?? <AddPollRow>{poll.renderAddButton()}</AddPollRow>}
         <NewPostFooter
           group={group}
           orgName={orgName}

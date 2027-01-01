@@ -204,8 +204,14 @@ export function PollBuilder({
 export interface PollComposer {
   /** The poll being written, or null. Attachments are off while there's one (track B4b). */
   draft: PollDraft | null;
-  /** "Add poll", or the poll being written: goes in the composer's frame, above its footer. */
+  /** The poll being written, for the composer's frame above its footer; null without one. */
   builder: ReactNode;
+  /**
+   * "Add poll", for the composer's footer next to Attach; null while there's a poll. `isDisabled`
+   * keeps it off, e.g. while the post has attachments: it's given when rendering, so the
+   * attachments can depend on `draft` in turn.
+   */
+  renderAddButton: (options?: {isDisabled?: boolean}) => ReactNode;
   /** Checks the poll before posting, and shows what's wrong. True when there's nothing wrong. */
   check: () => boolean;
   /** The new post's `poll`, with preset closing times counted from now. */
@@ -214,11 +220,16 @@ export interface PollComposer {
   reset: () => void;
 }
 
+/** Where "Add poll" sits until the composer's footer has room for it next to Attach (B4b). */
+export function AddPollRow({children}: {children: ReactNode}) {
+  return <div className={addRow}>{children}</div>;
+}
+
 /**
- * The composer's poll (see composer/Composer.tsx): whether there is one, the builder, and its
- * checks. `isAddDisabled` keeps "Add poll" off, e.g. while the post has attachments.
+ * The composer's poll (see composer/Composer.tsx): whether there is one, the builder, "Add poll",
+ * and its checks.
  */
-export function usePollComposer({isAddDisabled = false}: {isAddDisabled?: boolean} = {}): PollComposer {
+export function usePollComposer(): PollComposer {
   const [draft, setDraft] = useState<PollDraft | null>(null);
   const [isChecked, setChecked] = useState(false);
   const [focusError, setFocusError] = useState(0);
@@ -237,7 +248,7 @@ export function usePollComposer({isAddDisabled = false}: {isAddDisabled?: boolea
   const errors = draft && isChecked ? pollDraftErrors(draft) : null;
   return {
     draft,
-    builder: draft ? (
+    builder: draft && (
       <PollBuilder
         draft={draft}
         errors={errors}
@@ -248,18 +259,18 @@ export function usePollComposer({isAddDisabled = false}: {isAddDisabled?: boolea
         }}
         focusErrorSignal={focusError}
       />
-    ) : (
-      <div className={addRow}>
+    ),
+    renderAddButton: ({isDisabled = false} = {}) =>
+      draft === null && (
         <ActionButton
           ref={addButton as never}
           isQuiet
-          isDisabled={isAddDisabled}
+          isDisabled={isDisabled}
           onPress={() => setDraft(newPollDraft())}>
           <ChartBarVertIcon />
           <Text>Add poll</Text>
         </ActionButton>
-      </div>
-    ),
+      ),
     check: () => {
       if (!draft) return true;
       setChecked(true);

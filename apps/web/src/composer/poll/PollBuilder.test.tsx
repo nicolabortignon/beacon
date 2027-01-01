@@ -1,5 +1,6 @@
 import type {CreatePostRequest} from '@beacon/core';
 import {screen, waitFor, within} from '@testing-library/react';
+import {useState} from 'react';
 import {describe, expect, it} from 'vitest';
 import {EDITOR_LOADS} from '../../test/editorLoads';
 import {
@@ -265,14 +266,50 @@ describe('the poll builder', () => {
   });
 });
 
-function AddPollOnly({isAddDisabled}: {isAddDisabled: boolean}) {
-  return <>{usePollComposer({isAddDisabled}).builder}</>;
+/**
+ * The poll's parts as the composer will place them once it has attachments (track B4b): the
+ * builder in the frame, Add poll in the footer, turned off while the post has attachments.
+ */
+function PollParts({hasAttachments}: {hasAttachments: boolean}) {
+  const poll = usePollComposer();
+  return (
+    <>
+      <div data-testid="frame">{poll.builder}</div>
+      <div data-testid="footer">{poll.renderAddButton({isDisabled: hasAttachments})}</div>
+    </>
+  );
+}
+
+/** The parts, with attachments that come and go. */
+function WithAttachments() {
+  const [hasAttachments, setHasAttachments] = useState(true);
+  return (
+    <>
+      <button type="button" onClick={() => setHasAttachments(has => !has)}>
+        Toggle attachments
+      </button>
+      <PollParts hasAttachments={hasAttachments} />
+    </>
+  );
 }
 
 describe('usePollComposer', () => {
-  it('keeps Add poll off when asked, e.g. while the post has attachments', () => {
-    renderComponent(<AddPollOnly isAddDisabled />);
+  it('turns Add poll off while the post has attachments, as told when rendering', async () => {
+    const {user} = renderComponent(<WithAttachments />);
+    const add = () => within(screen.getByTestId('footer')).getByRole('button', {name: 'Add poll'});
+    expect(add().hasAttribute('disabled')).toBe(true);
 
-    expect(screen.getByRole('button', {name: 'Add poll'}).hasAttribute('disabled')).toBe(true);
+    await user.click(screen.getByRole('button', {name: 'Toggle attachments'}));
+
+    expect(add().hasAttribute('disabled')).toBe(false);
+  });
+
+  it('puts the builder apart from Add poll, which goes while there’s a poll', async () => {
+    const {user} = renderComponent(<PollParts hasAttachments={false} />);
+
+    await user.click(screen.getByRole('button', {name: 'Add poll'}));
+
+    expect(within(screen.getByTestId('frame')).getByRole('group', {name: 'Poll'})).toBeDefined();
+    expect(within(screen.getByTestId('footer')).queryByRole('button')).toBeNull();
   });
 });
