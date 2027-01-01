@@ -17,6 +17,9 @@
 #   BEACON_TRUSTED_PROXIES
 #                        optional: reverse proxies whose X-Forwarded-For/-Proto headers count
 #                        (both read by Beacon 0.0.2 and later; see docs/ops/nas.md)
+#   BEACON_SWITCH_DB_VOLUME
+#                        optional, for beaconctl: lets a deploy switch PostgreSQL to the volume
+#                        named here, where it starts empty (docs/ops/nas.md)
 #
 # Images: beacon-staging:<version>-<sha7>, plus beacon-staging:current and :previous.
 

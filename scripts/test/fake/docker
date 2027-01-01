@@ -20,6 +20,10 @@
 #   fail-<operation>    makes that operation fail (see fail_if calls below); fail-query makes
 #                       psql queries fail as when PostgreSQL can't be reached
 #   lose-drop-reply     DROP DATABASE goes through, but psql fails anyway (its reply was lost)
+#   fail-inspect-postgres
+#                       `docker inspect` of the postgres container fails (Docker briefly busy)
+#   fail-inspect-after-query
+#                       the next psql query (how many tables) creates fail-inspect-postgres
 #   readonly-after-dump, readonly-after-start, readonly-after-restore
 #                       hold a directory to make read-only at that moment (a full disk)
 #   truncate-after-dump holds a file to empty right after the next pg_dump
@@ -276,6 +280,7 @@ fake_psql() {
   case "$commands" in
     *"SELECT count(*) FROM pg_catalog.pg_tables"*)  # how many tables Beacon's database has
       fail_query
+      if [ -e "$F/fail-inspect-after-query" ]; then rm -f "$F/fail-inspect-after-query"; : > "$F/fail-inspect-postgres"; fi
       if [ -z "$(cat "$F/db")" ]; then echo 0; else echo 7; fi
       return 0
       ;;
@@ -485,6 +490,7 @@ inspect_cmd() {
       ;;
     cid-postgres)
       [ -f "$F/postgres" ] || { echo "Error: No such object: $target" >&2; exit 1; }
+      fail_if inspect-postgres
       case "$format" in
         *'.Destination "/var/lib/postgresql"'*'.Name'*) cat "$F/postgres" ;;
         *) unsupported "inspect --format $format" ;;

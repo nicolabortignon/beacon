@@ -56,9 +56,12 @@
 #
 # Empty database: when .env names a version that was deployed, its database can't be empty. If
 # it is, a deploy writes NEEDS_ATTENTION and refuses (exit 3) instead of starting Beacon afresh.
-# The exception is a change of database volume: db-volume records the volume PostgreSQL had
-# mounted at the last good deploy, and another one (say, the one compose.yaml names, which the
-# deploy just moved PostgreSQL to) starts empty. Without db-volume that's unknown: refused too.
+# There's no exception: to start over on purpose, empty BEACON_IMAGE_TAG in .env. (db-volume
+# records the volume PostgreSQL had mounted at the last good deploy, for the message only.)
+#
+# Database volume: PostgreSQL's data lives in the volume compose.yaml names. If PostgreSQL has
+# another one mounted, a deploy refuses (NEEDS_ATTENTION, exit 3) rather than switch it, because
+# it would start empty on the new volume: switching is opt-in, with BEACON_SWITCH_DB_VOLUME in .env.
 set -euo pipefail
 umask 077
 
@@ -292,20 +295,22 @@ ensure_volume() {
 }
 
 # postgres_volume: the volume the postgres container has mounted for its data ("" if there's no
-# container).
+# container). Fails if Docker can't say: that isn't "no container".
 postgres_volume() {
   local cid
-  cid="$(compose ps --all --quiet postgres 2> /dev/null | head -n 1)"
+  cid="$(compose ps --all --quiet postgres 2> /dev/null)" || return 1
+  cid="${cid%%$'\n'*}"
   [ -n "$cid" ] || return 0
   docker_ inspect --format "{{range .Mounts}}{{if eq .Destination \"$PGDATA_TARGET\"}}{{.Name}}{{end}}{{end}}" \
-    "$cid" 2> /dev/null || true
+    "$cid" 2> /dev/null
 }
 
-# record_volume: a version of Beacon started on the data in the volume PostgreSQL has mounted (see
-# guard_empty_database), as the container reports it rather than as compose.yaml names it.
+# record_volume: a version of Beacon started on the data in the volume PostgreSQL has mounted, as
+# the container reports it rather than as compose.yaml names it. Only a hint for a person (see
+# guard_empty_database): nothing decides on it.
 record_volume() {
   local volume
-  volume="$(postgres_volume)"
+  volume="$(postgres_volume)" || volume=""
   if [ -z "$volume" ]; then
     log "Warning: couldn't tell which volume PostgreSQL has mounted, so $DB_VOLUME_FILE wasn't updated"
   elif { printf '%s\n' "$volume" > "$DB_VOLUME_FILE.tmp" && mv -f "$DB_VOLUME_FILE.tmp" "$DB_VOLUME_FILE"; } 2> /dev/null; then
@@ -338,34 +343,30 @@ db_table_count() {
 }
 
 # guard_empty_database <deployed tag>: a version that was deployed left tables behind, so an empty
-# database means its data was lost (an interrupted restore, a removed volume...), and a deploy on
-# top would start Beacon afresh. Refuse, unless the data lives on another volume than the one
-# PostgreSQL has mounted now: start_postgres just moved it to a new one (PG_SWITCHED_FROM), or
-# db-volume names another. Without db-volume, where the data lived is unknown: refuse too.
-# Returns 1 if PostgreSQL can't be asked.
+# database means its data was lost or isn't on this volume (an interrupted restore, a removed
+# volume, a switch to a new one...), and a deploy on top would start Beacon afresh. Always refuse:
+# starting over on purpose is emptying BEACON_IMAGE_TAG. PG_VOLUME is the volume start_postgres
+# checked PostgreSQL has mounted; db-volume is only a hint for the message. Returns 1 if
+# PostgreSQL can't be asked.
 guard_empty_database() {
-  local deployed="$1" tables recorded mounted
+  local deployed="$1" tables recorded hint=""
   [ -n "$deployed" ] || return 0
   tables="$(db_table_count)" || return 1
   [ "$tables" = 0 ] || return 0
-  mounted="$(postgres_volume)"
+  err "Beacon's database is empty, though $IMAGE_REPO:$deployed was deployed: not deploying on top"
   recorded="$(cat "$DB_VOLUME_FILE" 2> /dev/null || true)"
+  if [ -n "$recorded" ] && [ "$recorded" != "$PG_VOLUME" ] && [ "$recorded" != "$PG_SWITCHED_FROM" ]; then
+    hint="At the last good deploy PostgreSQL had $recorded mounted: the data may still be there."
+  fi
   if [ -n "$PG_SWITCHED_FROM" ]; then
-    log "The database is empty, as expected after a change of database volume ($PG_SWITCHED_FROM -> $mounted): going ahead"
-    return 0
-  fi
-  if [ -n "$recorded" ] && [ "$recorded" != "$mounted" ]; then
-    log "The database is empty, as expected after a change of database volume ($recorded -> $mounted): going ahead"
-    return 0
-  fi
-  err "The database is empty, but $IMAGE_REPO:$deployed was deployed on it: not deploying on top"
-  if [ -n "$recorded" ]; then
-    needs_attention "The database is empty, but $IMAGE_REPO:$deployed was deployed on it, so its data was lost (an interrupted restore, or the volume $mounted removed or recreated)." \
-      "Nothing was deployed. Load the newest good dump (beaconctl status lists them): beaconctl restore backups/<dump> --yes" \
+    needs_attention "PostgreSQL was switched from the volume $PG_SWITCHED_FROM to $PG_VOLUME, as BEACON_SWITCH_DB_VOLUME says, and starts empty there, so $IMAGE_REPO:$deployed wasn't deployed on top. Beacon is stopped; the data is still on $PG_SWITCHED_FROM." \
+      ${hint:+"$hint"} \
+      "To carry the data over, load a dump taken before the switch (beaconctl status lists them): beaconctl restore backups/<dump> --yes" \
       "To start over on the empty database on purpose instead, empty BEACON_IMAGE_TAG in .env." \
       "Then: beaconctl resolve"
   else
-    needs_attention "The database is empty, but $IMAGE_REPO:$deployed was deployed, and db-volume, which says which volume its data lived on, is missing: the data may have been lost." \
+    needs_attention "The database is empty, but $IMAGE_REPO:$deployed was deployed on it, so its data was lost (an interrupted restore, or the volume $PG_VOLUME removed or recreated)." \
+      ${hint:+"$hint"} \
       "Nothing was deployed. Load the newest good dump (beaconctl status lists them): beaconctl restore backups/<dump> --yes" \
       "To start over on the empty database on purpose instead, empty BEACON_IMAGE_TAG in .env." \
       "Then: beaconctl resolve"
@@ -416,24 +417,34 @@ refuse_if_attention() {
   [ "$refused" = 0 ] || exit 3
 }
 
-# start_postgres [--no-recreate]: PostgreSQL running and healthy on PGDATA_VOLUME. If its container
-# has another volume mounted (compose.yaml names a new one), Beacon is stopped first and the
-# container recreated on purpose: renaming an external volume doesn't change the service's
-# configuration, so Compose before 2.32 keeps the container on the old volume, and 2.32 and later
-# recreate it while Beacon still runs on it. PG_SWITCHED_FROM then names the volume it left.
-# With --no-recreate (backup), a container on another volume is left as it is.
+# start_postgres [--no-recreate]: PostgreSQL running and healthy on PGDATA_VOLUME, which it
+# checks: PG_VOLUME is then that volume.
+#
+# If its container has another volume mounted (compose.yaml names a new one), the data is there,
+# and recreating the container on the new volume starts it empty: nothing is copied. So that only
+# happens when .env says so, with BEACON_SWITCH_DB_VOLUME=<the volume compose.yaml names>; otherwise
+# the deploy is refused (NEEDS_ATTENTION, exit 3) before anything changes. A switch stops Beacon
+# first and recreates the container on purpose: renaming an external volume doesn't change the
+# service's configuration, so Compose before 2.32 keeps the container on the old volume, and 2.32
+# and later recreate it while Beacon still runs on it. PG_SWITCHED_FROM then names the volume it
+# left. With --no-recreate (backup, restore), a container on another volume is used as it is.
+PG_VOLUME=""
 PG_SWITCHED_FROM=""
 start_postgres() {
   local mounted
   ensure_volume || return 1
-  mounted="$(postgres_volume)"
+  if ! mounted="$(postgres_volume)"; then
+    err "Docker couldn't say which volume PostgreSQL has mounted, so it wasn't touched"
+    return 1
+  fi
   if [ -n "$mounted" ] && [ "$mounted" != "$PGDATA_VOLUME" ]; then
     if [ "${1:-}" = --no-recreate ]; then
-      log "PostgreSQL still runs on the volume $mounted (compose.yaml names $PGDATA_VOLUME: the next deploy moves it there)"
+      log "PostgreSQL runs on the volume $mounted, though compose.yaml names $PGDATA_VOLUME: using it as it is"
       compose up --detach --wait --wait-timeout 180 --no-recreate postgres
       return
     fi
-    log "PostgreSQL runs on the volume $mounted, but compose.yaml names $PGDATA_VOLUME: stopping Beacon, then recreating PostgreSQL on $PGDATA_VOLUME"
+    [ "$(env_get BEACON_SWITCH_DB_VOLUME)" = "$PGDATA_VOLUME" ] || refuse_volume_switch "$mounted"
+    log "PostgreSQL runs on the volume $mounted; switching it to $PGDATA_VOLUME, as BEACON_SWITCH_DB_VOLUME says (it starts empty there): stopping Beacon, then recreating PostgreSQL"
     if beacon_running; then compose stop beacon; fi
     compose up --detach --wait --wait-timeout 180 --force-recreate postgres || return 1
     PG_SWITCHED_FROM="$mounted"
@@ -441,10 +452,25 @@ start_postgres() {
     log "Starting PostgreSQL (if needed) and waiting until it's healthy"
     compose up --detach --wait --wait-timeout 180 postgres || return 1
   fi
-  mounted="$(postgres_volume)"
-  [ "$mounted" = "$PGDATA_VOLUME" ] && return 0
+  mounted="$(postgres_volume)" || mounted=""
+  if [ "$mounted" = "$PGDATA_VOLUME" ]; then
+    PG_VOLUME="$mounted"
+    return 0
+  fi
   err "PostgreSQL has ${mounted:-no volume} mounted for its data, not $PGDATA_VOLUME"
   return 1
+}
+
+# refuse_volume_switch <volume PostgreSQL has mounted>: compose.yaml names another volume, and
+# nothing says to switch to it. Nothing was changed.
+refuse_volume_switch() {
+  err "PostgreSQL runs on the volume $1, but compose.yaml names $PGDATA_VOLUME: not switching it (that starts it empty) without BEACON_SWITCH_DB_VOLUME"
+  needs_attention "PostgreSQL runs on the volume $1, but compose.yaml names $PGDATA_VOLUME. Switching would start it empty there (nothing is copied), so nothing was deployed or changed." \
+    "To keep the data on $1, install a compose.yaml that names it (scripts/deploy-nas.sh)." \
+    "To switch on purpose (docs/ops/nas.md, Switching the database volume): stop Beacon (beaconctl compose stop beacon) and take a backup (beaconctl backup)," \
+    "  add BEACON_SWITCH_DB_VOLUME=$PGDATA_VOLUME to .env, run beaconctl resolve and deploy again, then load the backup (beaconctl restore backups/<it> --yes)." \
+    "Then: beaconctl resolve"
+  exit 3
 }
 
 # ---------------------------------------------------------------- database
@@ -915,7 +941,8 @@ cmd_restore() {
   acquire_lock
   trap '' HUP INT TERM PIPE
   ensure_dirs
-  start_postgres
+  # Into the database PostgreSQL has now: only a deploy switches it to another volume.
+  start_postgres --no-recreate || die "PostgreSQL isn't running and healthy, so nothing was changed. See: beaconctl logs postgres"
   tag="$(env_get BEACON_IMAGE_TAG)"
   log "Taking a safety backup of the current database first"
   if safety="$(backup_db "${tag:-none}-pre-restore")"; then
