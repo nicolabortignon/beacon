@@ -30,6 +30,14 @@ const releaseDate = style({
   color: 'gray-700'
 });
 
+const build = style({
+  fontFamily: '--beacon-font-mono',
+  fontSize: '[12px]',
+  lineHeight: '[16px]',
+  fontWeight: 'normal',
+  color: 'gray-700'
+});
+
 const list = style({
   display: 'flex',
   flexDirection: 'column',
@@ -46,17 +54,21 @@ const sectionHeading = style({margin: 0, marginBottom: 8, font: 'title-sm', colo
 
 /**
  * Releases, as given (newest first): each with its version and date, its highlights, and all its
- * changes in a disclosure. `currentVersion`, the running app's, gets a "Your version" badge.
+ * changes in a disclosure. `currentVersion`, the running app's, gets a "Your version" badge and,
+ * when `currentCommit` is known, the build's short commit: builds of one version differ on staging.
  *
  * Headings: each release is a level 2 under the page's heading, its disclosure a level 3 and the
  * disclosure's sections ("Added", "Fixed"...) level 4.
  */
 export function ReleaseList({
   releases,
-  currentVersion
+  currentVersion,
+  currentCommit
 }: {
   releases: readonly Release[];
   currentVersion: string;
+  /** The running build's commit, as /api/health reports it. */
+  currentCommit?: string;
 }) {
   return (
     <div className={releaseList}>
@@ -65,14 +77,24 @@ export function ReleaseList({
           key={release.version}
           release={release}
           isCurrent={release.version === currentVersion}
+          commit={currentCommit}
         />
       ))}
     </div>
   );
 }
 
-function ReleaseNotes({release, isCurrent}: {release: Release; isCurrent: boolean}) {
+function ReleaseNotes({
+  release,
+  isCurrent,
+  commit
+}: {
+  release: Release;
+  isCurrent: boolean;
+  commit?: string;
+}) {
   const headingId = `release-${release.version}`;
+  const shortCommit = commit?.trim().slice(0, 7);
   const summary = highlights(release);
   return (
     <article aria-labelledby={headingId} className={releaseEntry}>
@@ -85,6 +107,12 @@ function ReleaseNotes({release, isCurrent}: {release: Release; isCurrent: boolea
               <Badge variant="neutral" fillStyle="subtle" size="M">
                 Your version
               </Badge>
+              {shortCommit && (
+                <>
+                  {' '}
+                  <span className={build}>{`build ${shortCommit}`}</span>
+                </>
+              )}
             </>
           )}
         </h2>

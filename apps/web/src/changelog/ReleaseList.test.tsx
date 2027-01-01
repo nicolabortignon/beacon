@@ -68,6 +68,18 @@ describe('ReleaseList', () => {
     expect(screen.queryByText('Your version')).toBeNull();
   });
 
+  it("shows the running build's short commit next to the badge", () => {
+    renderComponent(
+      <ReleaseList releases={releases} currentVersion="0.1.0" currentCommit="0123456789abcdef" />
+    );
+
+    expect(screen.getAllByRole('heading', {level: 2}).map(heading => heading.textContent)).toEqual([
+      'Beacon 0.2.0',
+      'Beacon 0.1.0 Your version build 0123456',
+      'Beacon 0.0.1'
+    ]);
+  });
+
   it("keeps all of a release's changes in a disclosure that opens from the keyboard", async () => {
     const {user} = renderComponent(<ReleaseList releases={releases} currentVersion="0.1.0" />);
     const newest = release('0.2.0');
