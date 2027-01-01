@@ -8,6 +8,7 @@ export { formatBadgeCount, tabBarBadgeOptions, unreadLabel, type TabBarBadgeOpti
 export { Button, type ButtonProps } from './Button';
 export type { ButtonFillStyle, ButtonVariant } from './buttonStyle';
 export { initials, type StatusVariant } from './componentModel';
+export { focusRingStyle, useFocusRing, type FocusRing, type FocusRingHandlers, type FocusRingOptions, type FocusRingPlacement } from './focusRing';
 export type { FontFamilies } from './fontStyle';
 export { InlineAlert, type InlineAlertProps } from './InlineAlert';
 export { MAX_CONTENT_WIDTH } from './layout';

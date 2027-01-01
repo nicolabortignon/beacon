@@ -11,6 +11,7 @@ import {
   type ViewStyle,
 } from 'react-native';
 import { buttonColors, pressInScale, type ButtonFillStyle, type ButtonVariant } from './buttonStyle';
+import { focusRingStyle, useFocusRing } from './focusRing';
 import { useTheme } from './theme';
 
 export interface ButtonProps extends Omit<PressableProps, 'children' | 'style'> {
@@ -26,7 +27,7 @@ export interface ButtonProps extends Omit<PressableProps, 'children' | 'style'> 
 
 const PENDING_SPINNER_DELAY_MS = 1000;
 
-/** Spectrum 2 style pill button with a platform-sized hit area (44pt iOS, 48dp Android). */
+/** Spectrum 2 style pill button with a platform-sized hit area (44pt iOS, 48dp Android) and S2's keyboard focus ring. */
 export function Button({
   children,
   variant = 'primary',
@@ -36,9 +37,16 @@ export function Button({
   onPress,
   style,
   accessibilityState,
+  onFocus,
+  onBlur,
+  onPressIn,
+  onPressOut,
+  onKeyDown,
+  onKeyUp,
   ...props
 }: ButtonProps) {
   const theme = useTheme();
+  const { focusVisible, focusProps } = useFocusRing({ onFocus, onBlur, onPressIn, onPressOut, onKeyDown, onKeyUp });
   const [layout, setLayout] = useState<LayoutRectangle | null>(null);
   const [showSpinner, setShowSpinner] = useState(false);
   const isDisabled = disabled === true;
@@ -59,6 +67,7 @@ export function Button({
       accessibilityState={{ ...accessibilityState, disabled: isDisabled, busy: isPending }}
       disabled={isDisabled}
       onPress={isPending ? undefined : onPress}
+      {...focusProps}
       onLayout={(event) => setLayout(event.nativeEvent.layout)}
       style={({ pressed }) => {
         const active = pressed && !isPending;
@@ -74,6 +83,7 @@ export function Button({
             borderColor: colors.border,
             transform: [{ scale: active ? pressInScale(layout) : 1 }],
           },
+          focusRingStyle(theme.colors, focusVisible),
           style,
         ];
       }}

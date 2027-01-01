@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState, type ComponentRef, type Ref } from 'react';
 import { AccessibilityInfo, TextInput, View, type StyleProp, type TextInputProps, type ViewStyle } from 'react-native';
+import { focusRingStyle, useFocusRing } from './focusRing';
 import { Text } from './Text';
 import { useTheme } from './theme';
 
@@ -15,7 +16,7 @@ export interface TextFieldProps extends Omit<TextInputProps, 'style' | 'editable
   ref?: Ref<ComponentRef<typeof TextInput>>;
 }
 
-/** Spectrum 2 style text field: label above, 2px outline, helper or error text below. */
+/** Spectrum 2 style text field: label above, 2px outline, helper or error text below; S2's focus ring with a keyboard. */
 export function TextField({
   label,
   description,
@@ -24,6 +25,10 @@ export function TextField({
   style,
   onFocus,
   onBlur,
+  onPressIn,
+  onPressOut,
+  onKeyDown,
+  onKeyUp,
   multiline = false,
   ref,
   ...props
@@ -31,6 +36,21 @@ export function TextField({
   const theme = useTheme();
   const { colors, spacing } = theme;
   const [focused, setFocused] = useState(false);
+  const { focusVisible, focusProps } = useFocusRing({
+    textInput: true,
+    onFocus: (event) => {
+      setFocused(true);
+      onFocus?.(event);
+    },
+    onBlur: (event) => {
+      setFocused(false);
+      onBlur?.(event);
+    },
+    onPressIn,
+    onPressOut,
+    onKeyDown,
+    onKeyUp,
+  });
   const invalid = errorMessage !== undefined && errorMessage !== '';
   const helper = invalid ? errorMessage : description;
   const announcedError = useRef<string | undefined>(undefined);
@@ -70,14 +90,7 @@ export function TextField({
         selectionColor={colors.accentContent}
         keyboardAppearance={theme.colorScheme}
         multiline={multiline}
-        onFocus={(event) => {
-          setFocused(true);
-          onFocus?.(event);
-        }}
-        onBlur={(event) => {
-          setFocused(false);
-          onBlur?.(event);
-        }}
+        {...focusProps}
         style={[
           textStyle,
           {
@@ -94,6 +107,7 @@ export function TextField({
             backgroundColor: colors.backgroundBase,
             color: disabled ? colors.disabledContent : colors.neutralContent,
           },
+          focusRingStyle(colors, focusVisible),
         ]}
         {...props}
       />

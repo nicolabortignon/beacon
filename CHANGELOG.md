@@ -7,6 +7,13 @@ Each release opens with a one-line summary: a sentence under its heading, before
 
 ## [Unreleased]
 
+Easier to see in the mobile app: a focus ring for keyboard users, switches that stand out when off, and a notice icon of its own.
+
+### Fixed
+- Keyboard users on phones and tablets (an iPad or Android keyboard, an Android D-pad) now see where focus is: buttons, fields, search, segmented controls, checkboxes, radio buttons, switches, list rows, notifications and action sheet rows draw Spectrum 2's blue focus ring when they have keyboard focus, and not after a tap. iOS already draws its own highlight on controls with Full Keyboard Access, so there the ring appears on text fields.
+- Switches are easier to see when off: the off track is now a mid grey, at least 3:1 against the page in light and dark, where it was a pale grey that almost disappeared on white.
+- Notice alerts have their own icon, a diamond, as in Spectrum 2, so they no longer look like error alerts in everything but colour.
+
 ## [0.0.29] - 2027-01-01
 
 Profiles show the whole reporting line, from the top of the organisation down to the person's manager.
