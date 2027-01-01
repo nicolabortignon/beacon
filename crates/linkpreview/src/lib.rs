@@ -20,9 +20,15 @@
 //!     `<title>` and `<meta name="description">`;
 //!   - an image is kept only if it's at most 5 MiB and its bytes say JPEG, PNG, GIF or WebP. A
 //!     link straight to such an image becomes a preview of it, titled with its file name;
-//!   - a whole preview reads at most 16,384 pieces of bodies, as the connection delivers them,
-//!     since each costs CPU time however few its bytes: a page sent in tinier pieces keeps what
-//!     came in them, and an image fails;
+//!   - a whole preview reads at most 8 MiB from the network, counting everything taken off its
+//!     sockets (TLS, status lines, headers, interim responses, chunk framing and bodies, across
+//!     redirects and images), in at most 8,192 reads, and at most 16,384 pieces of bodies, since
+//!     each read and piece costs CPU time however few its bytes. A page cut off keeps what came
+//!     before; an image fails;
+//!   - each response head (status line and headers) may have 64 KiB and 100 header fields, and
+//!     each request 8 interim (`1xx`) responses before its final one;
+//!   - nothing is decompressed: no `Accept-Encoding` is sent, and a response compressed anyway
+//!     is refused before its body is read;
 //!   - 2 previews are fetched at once, by a fetcher and its clones together, so hostile sites
 //!     can't take more of the server than that. Others wait up to 3 seconds for their turn, so
 //!     each keeps at least 3 to fetch in, and fail as [`PreviewError::Busy`] if none comes, which
@@ -36,8 +42,9 @@
 //! - The image is still untrusted: hand [`FetchedImage::bytes`] to the media pipeline, which
 //!   decodes it and stores only what it re-encodes.
 //!
-//! TLS is rustls with ring and Mozilla's roots (webpki-roots), as sqlx uses: no OpenSSL, no
-//! aws-lc.
+//! HTTP is hyper's HTTP/1.1 client connection, one request per connection, driven inside the
+//! preview's own future; TLS is tokio-rustls with ring and Mozilla's roots (webpki-roots), as sqlx
+//! uses: no OpenSSL, no aws-lc. The server name sent and checked is the URL's host.
 //!
 //! # Tests
 //!
@@ -55,6 +62,7 @@
 
 mod address;
 mod canonical;
+mod client;
 mod fetch;
 mod guard;
 mod head;
