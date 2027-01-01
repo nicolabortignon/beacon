@@ -15,28 +15,15 @@ use uuid::Uuid;
 use crate::AppState;
 use crate::auth::rate_limit::{self, Limit};
 use crate::auth::session::AuthSession;
-use crate::engagement::{self, CommentLock};
+use crate::engagement::{self, CommentLock, ReactionCounts, ReactionSummary, ReactionType};
 use crate::http::{ApiError, ApiJson, ApiQuery, Problem};
 use crate::page::{self, Cursor};
 use crate::policy;
 use crate::users::UserSummary;
 
-/// One of Beacon's reactions. Clients show each with its emoji and label, in this order: like 👍,
-/// love ❤️, celebrate 🎉, thanks 🙏, insightful 💡, funny 😄, sad 😢.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize, ToSchema)]
-#[serde(rename_all = "lowercase")]
-pub enum ReactionType {
-    Like,
-    Love,
-    Celebrate,
-    Thanks,
-    Insightful,
-    Funny,
-    Sad,
-}
-
 impl ReactionType {
-    /// Every reaction, in display order.
+    /// Every reaction, in display order. Clients show each with its emoji and label: like 👍,
+    /// love ❤️, celebrate 🎉, thanks 🙏, insightful 💡, funny 😄, sad 😢.
     pub const ALL: [Self; 7] = [
         Self::Like,
         Self::Love,
@@ -71,19 +58,6 @@ impl TryFrom<String> for ReactionType {
     }
 }
 
-/// How many people reacted with each reaction. Every reaction is always present, zeros
-/// included.
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, ToSchema)]
-pub struct ReactionCounts {
-    pub like: i64,
-    pub love: i64,
-    pub celebrate: i64,
-    pub thanks: i64,
-    pub insightful: i64,
-    pub funny: i64,
-    pub sad: i64,
-}
-
 impl ReactionCounts {
     fn add(&mut self, reaction: ReactionType, count: i64) {
         let slot = match reaction {
@@ -97,18 +71,6 @@ impl ReactionCounts {
         };
         *slot += count;
     }
-}
-
-/// The reactions to a post or comment.
-#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, ToSchema)]
-#[serde(rename_all = "camelCase")]
-pub struct ReactionSummary {
-    pub counts: ReactionCounts,
-    /// Everyone who reacted.
-    pub total: i64,
-    /// The caller's reaction, if they reacted.
-    #[schema(required = true)]
-    pub viewer_reaction: Option<ReactionType>,
 }
 
 /// React to a post or comment. A different reaction replaces the caller's earlier one.
@@ -606,7 +568,7 @@ mod tests {
         let mut summary = ReactionSummary::default();
         summary.counts.add(ReactionType::Sad, 2);
 
-        let json = serde_json::to_value(&summary).unwrap();
+        let json = serde_json::to_value(summary).unwrap();
 
         assert_eq!(
             json,

@@ -19,8 +19,10 @@ use crate::audit::{self, Action};
 use crate::auth::rate_limit::{self, Limit};
 use crate::auth::session::AuthSession;
 use crate::content::{self, Extracted};
+use crate::engagement::{Poll, PollInput, ReactionSummary};
 use crate::groups::{self, GroupPosting, GroupPrivacy, GroupRef, GroupRole};
-use crate::http::{ApiError, ApiJson, Problem};
+use crate::http::{ApiError, ApiJson, FieldError, Problem};
+use crate::media::{Attachment, AttachmentInput, LinkPreview};
 use crate::policy::{self, Actor, GroupFacts};
 use crate::users::{User, UserSummary};
 
@@ -40,6 +42,12 @@ pub struct PostViewer {
     pub can_edit: bool,
     pub can_delete: bool,
     pub can_pin: bool,
+    /// Comment and reply: members of the group who can read the post, not in archived groups.
+    pub can_comment: bool,
+    /// React: members of the group who can read the post, not in archived groups.
+    pub can_react: bool,
+    /// See who has seen the post: its author and the group's admins and moderators.
+    pub can_see_seen_by: bool,
 }
 
 /// A post.
@@ -61,7 +69,55 @@ pub struct Post {
     #[schema(required = true)]
     pub edited_at: Option<OffsetDateTime>,
     pub pinned: bool,
+    /// Photos and files, in display order.
+    pub attachments: Vec<Attachment>,
+    /// A preview of the body's first link, or `null`: there's none, it's turned off or not
+    /// fetched yet, or the post has attachments or a poll.
+    #[schema(required = true)]
+    pub link_preview: Option<LinkPreview>,
+    /// The post's poll, whose question is the body, or `null`.
+    #[schema(required = true)]
+    pub poll: Option<Poll>,
+    pub reactions: ReactionSummary,
+    /// Visible comments, replies included.
+    pub comment_count: i64,
+    /// People other than the author who have seen the post, each counted once.
+    pub seen_count: i64,
     pub viewer: PostViewer,
+}
+
+/// What 0.0.4 adds to a post: its media (track A4b) and its engagement (track A4a).
+#[derive(Debug, Clone, PartialEq)]
+pub(crate) struct PostExtras {
+    pub attachments: Vec<Attachment>,
+    pub link_preview: Option<LinkPreview>,
+    pub poll: Option<Poll>,
+    pub reactions: ReactionSummary,
+    pub comment_count: i64,
+    pub seen_count: i64,
+    pub can_comment: bool,
+    pub can_react: bool,
+    pub can_see_seen_by: bool,
+}
+
+/// The one source of placeholders: what every post carries until tracks A4b (media) and A4a
+/// (engagement) load the real values, one query per page. No attachments, link preview or poll,
+/// no reactions, comments or views, and none of the new permissions. Each track replaces its
+/// own lines.
+pub(crate) fn placeholder_extras() -> PostExtras {
+    PostExtras {
+        // Media: track A4b.
+        attachments: Vec::new(),
+        link_preview: None,
+        // Engagement: track A4a.
+        poll: None,
+        reactions: ReactionSummary::default(),
+        comment_count: 0,
+        seen_count: 0,
+        can_comment: false,
+        can_react: false,
+        can_see_seen_by: false,
+    }
 }
 
 /// A post as stored, with its group and the caller's role in that group.
@@ -141,11 +197,15 @@ impl PostRow {
         let facts = self.facts();
         let actor = self.actor(viewer)?;
         let is_author = self.author_id == viewer.id;
+        let extras = placeholder_extras();
         Ok(Post {
             viewer: PostViewer {
                 can_edit: policy::edit_post(&facts, &actor, is_author).is_ok(),
                 can_delete: policy::delete_post(&facts, &actor, is_author).is_ok(),
                 can_pin: policy::pin_post(&facts, &actor).is_ok(),
+                can_comment: extras.can_comment,
+                can_react: extras.can_react,
+                can_see_seen_by: extras.can_see_seen_by,
             },
             id: self.id,
             group: GroupRef {
@@ -163,6 +223,12 @@ impl PostRow {
             created_at: self.created_at,
             edited_at: self.edited_at,
             pinned: self.pinned_at.is_some(),
+            attachments: extras.attachments,
+            link_preview: extras.link_preview,
+            poll: extras.poll,
+            reactions: extras.reactions,
+            comment_count: extras.comment_count,
+            seen_count: extras.seen_count,
         })
     }
 }
@@ -217,10 +283,10 @@ async fn lock_post(
     Ok(post)
 }
 
-/// A post's body, from the request.
+/// A new post.
 #[derive(Debug, Deserialize, ToSchema)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
-pub struct PostBodyRequest {
+pub struct CreatePostRequest {
     /// Beacon Markdown: 1 to 20,000 characters after trimming, at least one of them visible,
     /// mentioning at most 50 people and using at most 30 hashtags. No control characters but tab
     /// and newline. Lists and quotes nest at most 19 levels deep, and no line may be indented so
@@ -229,6 +295,68 @@ pub struct PostBodyRequest {
         example = "Welcome, @[Ada Lovelace](user:0190f5a4-1c2d-7e3f-8a9b-0c1d2e3f4a5b)! #hello"
     )]
     pub body: String,
+    /// Up to 10 uploads of the caller's, in display order; not with a poll. Not available yet:
+    /// anything but an empty list is `validation_failed`.
+    #[serde(default, deserialize_with = "groups::not_null")]
+    #[schema(nullable = false)]
+    pub attachments: Option<Vec<AttachmentInput>>,
+    /// A poll whose question is the body. Not available yet: a poll is `validation_failed`.
+    #[serde(default)]
+    pub poll: Option<PollInput>,
+    /// `false` turns off the preview of the body's first link. Accepted and ignored for now.
+    #[serde(default, deserialize_with = "groups::not_null")]
+    #[schema(nullable = false)]
+    pub link_preview: Option<bool>,
+}
+
+/// Changes to a post: at least one field. Fields left out stay as they are; a poll can't be
+/// added, changed or removed.
+#[derive(Debug, Deserialize, ToSchema)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct UpdatePostRequest {
+    /// The new body, with the same rules as a new post's. The earlier version is kept.
+    #[serde(default, deserialize_with = "groups::not_null")]
+    #[schema(
+        nullable = false,
+        example = "Welcome, @[Ada Lovelace](user:0190f5a4-1c2d-7e3f-8a9b-0c1d2e3f4a5b)! #hello"
+    )]
+    pub body: Option<String>,
+    /// The whole new list, in display order: keep, reorder, add, remove or describe. Not
+    /// available yet: anything but an empty list is `validation_failed`.
+    #[serde(default, deserialize_with = "groups::not_null")]
+    #[schema(nullable = false)]
+    pub attachments: Option<Vec<AttachmentInput>>,
+    /// `false` turns the link preview off and `true` back on; the setting sticks through edits
+    /// until it's sent again. Accepted and ignored for now.
+    #[serde(default, deserialize_with = "groups::not_null")]
+    #[schema(nullable = false)]
+    pub link_preview: Option<bool>,
+}
+
+/// What an edit that changes nothing is told.
+const NOTHING_TO_CHANGE: &str = "Change the body, the attachments or the link preview.";
+
+/// What posts can't carry until their track lands.
+const NOT_AVAILABLE_YET: &str = "Not available yet.";
+
+/// Refuses what posts can't carry yet: attachments (until track A4b) and polls (until track
+/// A4a). An empty list of attachments and a `null` poll ask for nothing, so they're fine.
+fn refuse_unavailable(
+    attachments: Option<&[AttachmentInput]>,
+    poll: Option<&PollInput>,
+) -> Result<(), ApiError> {
+    let mut errors = Vec::new();
+    if attachments.is_some_and(|attachments| !attachments.is_empty()) {
+        errors.push(FieldError::new("attachments", NOT_AVAILABLE_YET));
+    }
+    if poll.is_some() {
+        errors.push(FieldError::new("poll", NOT_AVAILABLE_YET));
+    }
+    if errors.is_empty() {
+        Ok(())
+    } else {
+        Err(ApiError::Validation(errors))
+    }
 }
 
 /// Checks a post body, returning it as stored (trimmed, with Windows line endings normalised)
@@ -512,6 +640,8 @@ fn reused_key() -> ApiError {
 /// returns that post with `200` instead of posting again; reusing the key for a different post
 /// is `validation_failed` on `Idempotency-Key`.
 /// Creating posts and groups shares one limit: 20 a minute per person.
+/// Attachments and polls aren't available yet: asking for either is `validation_failed` on that
+/// field. `linkPreview` is accepted and ignored.
 #[utoipa::path(
     post,
     path = "/v1/groups/{id}/posts",
@@ -522,7 +652,7 @@ fn reused_key() -> ApiError {
         ("id" = Uuid, Path, description = "The group's ID."),
         ("Idempotency-Key" = Option<String>, Header, description = "1 to 64 visible ASCII characters, unique per post: repeating it returns the post it created."),
     ),
-    request_body = PostBodyRequest,
+    request_body = CreatePostRequest,
     responses(
         (status = 201, description = "Posted.", body = Post),
         (status = 200, description = "Already posted with this `Idempotency-Key` (same group, same first body): that post as it is now.", body = Post),
@@ -530,7 +660,7 @@ fn reused_key() -> ApiError {
         (status = 403, description = "`forbidden`: may not post in this group.", body = Problem, content_type = "application/problem+json"),
         (status = 404, description = "`not_found`.", body = Problem, content_type = "application/problem+json"),
         (status = 409, description = "`group_archived`.", body = Problem, content_type = "application/problem+json"),
-        (status = 422, description = "`validation_failed`: the body, or an `Idempotency-Key` that's malformed or was used for a different post.", body = Problem, content_type = "application/problem+json"),
+        (status = 422, description = "`validation_failed`: the body, attachments or a poll (not available yet), or an `Idempotency-Key` that's malformed or was used for a different post.", body = Problem, content_type = "application/problem+json"),
         (status = 429, description = "`rate_limited`.", body = Problem, content_type = "application/problem+json"),
     ),
 )]
@@ -539,8 +669,9 @@ pub(crate) async fn create(
     auth: AuthSession,
     Path(id): Path<String>,
     headers: HeaderMap,
-    ApiJson(request): ApiJson<PostBodyRequest>,
+    ApiJson(request): ApiJson<CreatePostRequest>,
 ) -> Result<Response, ApiError> {
+    refuse_unavailable(request.attachments.as_deref(), request.poll.as_ref())?;
     let checked = check_body_in_background(request.body.clone()).await?;
     let key = idempotency_key(&headers);
     // A group the caller can't see is a 404 before anything is said about the request.
@@ -629,7 +760,9 @@ pub(crate) async fn get(auth: AuthSession, Path(id): Path<String>) -> Result<Jso
 /// Edit a post
 ///
 /// Replaces a post's body; the earlier version is kept. For its author, unless the group is
-/// archived (`group_archived`).
+/// archived (`group_archived`). Send at least one field. Attachments aren't available yet:
+/// anything but an empty list is `validation_failed` on `attachments`. `linkPreview` is accepted
+/// and ignored.
 #[utoipa::path(
     patch,
     path = "/v1/posts/{id}",
@@ -637,22 +770,29 @@ pub(crate) async fn get(auth: AuthSession, Path(id): Path<String>) -> Result<Jso
     operation_id = "updatePost",
     security(("session" = []), ("bearer" = [])),
     params(("id" = Uuid, Path, description = "The post's ID.")),
-    request_body = PostBodyRequest,
+    request_body = UpdatePostRequest,
     responses(
         (status = 200, description = "The edited post.", body = Post),
         (status = 401, description = "`unauthorized`.", body = Problem, content_type = "application/problem+json"),
         (status = 403, description = "`forbidden`: not the author.", body = Problem, content_type = "application/problem+json"),
         (status = 404, description = "`not_found`.", body = Problem, content_type = "application/problem+json"),
         (status = 409, description = "`group_archived`.", body = Problem, content_type = "application/problem+json"),
-        (status = 422, description = "`validation_failed`.", body = Problem, content_type = "application/problem+json"),
+        (status = 422, description = "`validation_failed`: the body, attachments (not available yet), a `poll`, or no field at all.", body = Problem, content_type = "application/problem+json"),
     ),
 )]
 pub(crate) async fn update(
     auth: AuthSession,
     Path(id): Path<String>,
-    ApiJson(request): ApiJson<PostBodyRequest>,
+    ApiJson(request): ApiJson<UpdatePostRequest>,
 ) -> Result<Json<Post>, ApiError> {
-    let checked = check_body_in_background(request.body).await?;
+    if request.body.is_none() && request.attachments.is_none() && request.link_preview.is_none() {
+        return Err(ApiError::invalid("body", NOTHING_TO_CHANGE));
+    }
+    refuse_unavailable(request.attachments.as_deref(), None)?;
+    let checked = match request.body {
+        Some(body) => Some(check_body_in_background(body).await?),
+        None => None,
+    };
     let mut tx = auth.db.begin().await?;
     let current = lock_post(&mut tx, &auth, &id, false, |post| {
         let is_author = post.author_id == auth.user.id;
@@ -663,23 +803,26 @@ pub(crate) async fn update(
         )?)
     })
     .await?;
-    let (body, extracted) = checked?;
-    if body != current.body {
-        sqlx::query(
-            "insert into post_revisions (id, post_id, body, edited_by) values ($1, $2, $3, $4)",
-        )
-        .bind(Uuid::now_v7())
-        .bind(current.id)
-        .bind(&current.body)
-        .bind(auth.user.id)
-        .execute(&mut *tx)
-        .await?;
-        sqlx::query("update posts set body = $2, edited_at = now() where id = $1")
+    if let Some(checked) = checked {
+        let (body, extracted) = checked?;
+        if body != current.body {
+            sqlx::query(
+                "insert into post_revisions (id, post_id, body, edited_by) \
+                 values ($1, $2, $3, $4)",
+            )
+            .bind(Uuid::now_v7())
             .bind(current.id)
-            .bind(&body)
+            .bind(&current.body)
+            .bind(auth.user.id)
             .execute(&mut *tx)
             .await?;
-        save_extracted(&mut tx, current.id, current.group_id, &extracted).await?;
+            sqlx::query("update posts set body = $2, edited_at = now() where id = $1")
+                .bind(current.id)
+                .bind(&body)
+                .execute(&mut *tx)
+                .await?;
+            save_extracted(&mut tx, current.id, current.group_id, &extracted).await?;
+        }
     }
     let post = load(&mut *tx, current.id, auth.user.id)
         .await?

@@ -7,7 +7,7 @@ mod common;
 
 use axum::http::{HeaderName, StatusCode, header};
 use common::accounts::{Call, TestApp};
-use common::groups::{Person, answer, code, group_uri, id_of, post_uri};
+use common::groups::{Person, answer, assert_placeholders, code, group_uri, id_of, post_uri};
 use serde_json::{Value, json};
 use sqlx::PgPool;
 use uuid::Uuid;
@@ -68,14 +68,20 @@ async fn members_post_and_anyone_who_can_read_sees_the_post(db: PgPool) {
     assert_eq!(post["pinned"], false);
     assert_eq!(
         post["viewer"],
-        json!({"canEdit": true, "canDelete": true, "canPin": true})
+        json!({
+            "canEdit": true, "canDelete": true, "canPin": true,
+            "canComment": false, "canReact": false, "canSeeSeenBy": false,
+        })
     );
     let (status, seen) = answer(app.send(grace.get(&post_uri(&post, ""))).await).await;
     assert_eq!(status, StatusCode::OK);
     assert_eq!(seen["body"], post["body"]);
     assert_eq!(
         seen["viewer"],
-        json!({"canEdit": false, "canDelete": false, "canPin": false})
+        json!({
+            "canEdit": false, "canDelete": false, "canPin": false,
+            "canComment": false, "canReact": false, "canSeeSeenBy": false,
+        })
     );
     let (_, group_now) = answer(app.send(ada.get(&group_uri(&group, ""))).await).await;
     assert_eq!(group_now["lastPostAt"], post["createdAt"]);
@@ -700,4 +706,239 @@ async fn creating_posts_and_groups_shares_a_limit_of_20_a_minute(db: PgPool) {
         StatusCode::UNPROCESSABLE_ENTITY,
         "invalid posts are refused first"
     );
+}
+
+#[sqlx::test(migrator = "beacon_server::db::MIGRATOR")]
+#[cfg_attr(not(db_tests), ignore = "needs Postgres: set DATABASE_URL")]
+async fn every_post_answer_carries_engagement_and_media_placeholders(db: PgPool) {
+    let app = TestApp::new(db);
+    let _owner = app.organisation().await;
+    let ada = app.person("Ada", "member").await;
+    let group = app.group(&ada, "Engines", "open").await;
+
+    let (status, created) = answer(
+        app.send(with_key(posting(&ada, &group, "Hello"), "compose-1"))
+            .await,
+    )
+    .await;
+
+    assert_eq!(status, StatusCode::CREATED);
+    assert_placeholders(&created);
+    let uri = post_uri(&created, "");
+    for (what, call) in [
+        (
+            "replay",
+            with_key(posting(&ada, &group, "Hello"), "compose-1"),
+        ),
+        ("get", ada.get(&uri)),
+        ("edit", ada.patch(&uri, json!({"body": "Edited"}))),
+        ("pin", ada.post(&post_uri(&created, "/pin"))),
+        ("unpin", ada.delete(&post_uri(&created, "/pin"))),
+    ] {
+        let (status, post) = answer(app.send(call).await).await;
+        assert_eq!(status, StatusCode::OK, "{what}: {post}");
+        assert_eq!(post["id"], created["id"], "{what}");
+        assert_placeholders(&post);
+    }
+}
+
+#[sqlx::test(migrator = "beacon_server::db::MIGRATOR")]
+#[cfg_attr(not(db_tests), ignore = "needs Postgres: set DATABASE_URL")]
+async fn new_posts_take_attachments_a_poll_and_link_preview_but_refuse_them_for_now(db: PgPool) {
+    let app = TestApp::new(db);
+    let _owner = app.organisation().await;
+    let ada = app.person("Ada", "member").await;
+    let group = app.group(&ada, "Engines", "open").await;
+    let create = |request: Value| ada.post(&group_uri(&group, "/posts")).json(request);
+    let upload = Uuid::now_v7();
+
+    for request in [
+        json!({"body": "Empty lists and null are nothing", "attachments": [], "poll": null}),
+        json!({"body": "Previews are accepted and ignored", "linkPreview": false}),
+        json!({"body": "Both ways", "linkPreview": true}),
+    ] {
+        let (status, post) = answer(app.send(create(request.clone())).await).await;
+        assert_eq!(status, StatusCode::CREATED, "{request}: {post}");
+        assert_eq!(post["body"], request["body"]);
+        assert_placeholders(&post);
+    }
+
+    let not_yet = [
+        (
+            json!({"body": "Photos", "attachments": [{"id": upload, "altText": "A photo"}]}),
+            "attachments",
+        ),
+        (
+            json!({"body": "Files", "attachments": [{"id": upload}]}),
+            "attachments",
+        ),
+        (
+            json!({"body": "Lunch?", "poll": {"options": ["Yes", "No"]}}),
+            "poll",
+        ),
+        (
+            json!({"body": "Lunch?", "poll": {
+                "options": ["Yes", "No"], "multipleChoice": true,
+                "closesAt": "2027-01-02T12:00:00Z",
+            }}),
+            "poll",
+        ),
+    ];
+    for (request, field) in not_yet {
+        let (status, problem) = answer(app.send(create(request.clone())).await).await;
+        assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY, "{request}");
+        assert_eq!(problem["code"], "validation_failed");
+        assert_eq!(
+            problem["errors"],
+            json!([{"field": field, "message": "Not available yet."}]),
+            "{request}"
+        );
+    }
+
+    let malformed = [
+        (json!({"body": "Hi", "attachments": null}), "attachments"),
+        (
+            json!({"body": "Hi", "attachments": [{"altText": "x"}]}),
+            "attachments[0].id",
+        ),
+        (
+            json!({"body": "Hi", "attachments": [{"id": "nope"}]}),
+            "attachments[0].id",
+        ),
+        (
+            json!({"body": "Hi", "attachments": [{"id": upload, "alt": "x"}]}),
+            "attachments[0].alt",
+        ),
+        (json!({"body": "Hi", "linkPreview": "off"}), "linkPreview"),
+        (json!({"body": "Hi", "linkPreview": null}), "linkPreview"),
+        (
+            json!({"body": "Hi", "poll": {"multipleChoice": true}}),
+            "poll.options",
+        ),
+        (
+            json!({"body": "Hi", "poll": {"options": ["A", "B"], "closesAt": "soon"}}),
+            "poll.closesAt",
+        ),
+        (json!({"attachments": []}), "body"),
+    ];
+    for (request, field) in malformed {
+        let (status, problem) = answer(app.send(create(request.clone())).await).await;
+        assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY, "{request}");
+        assert_eq!(problem["code"], "validation_failed");
+        assert_eq!(problem["errors"][0]["field"], field, "{request}: {problem}");
+    }
+    let count: i64 = sqlx::query_scalar("select count(*) from posts")
+        .fetch_one(&app.db)
+        .await
+        .unwrap();
+    assert_eq!(count, 3);
+}
+
+#[sqlx::test(migrator = "beacon_server::db::MIGRATOR")]
+#[cfg_attr(not(db_tests), ignore = "needs Postgres: set DATABASE_URL")]
+async fn a_replay_ignores_the_link_preview_setting(db: PgPool) {
+    let app = TestApp::new(db);
+    let _owner = app.organisation().await;
+    let ada = app.person("Ada", "member").await;
+    let group = app.group(&ada, "Engines", "open").await;
+    let create = |request: Value| {
+        with_key(
+            ada.post(&group_uri(&group, "/posts")).json(request),
+            "compose-1",
+        )
+    };
+
+    let (status, first) = answer(
+        app.send(create(json!({"body": "Once", "linkPreview": false})))
+            .await,
+    )
+    .await;
+    assert_eq!(status, StatusCode::CREATED);
+    let (status, replayed) = answer(app.send(create(json!({"body": "Once"}))).await).await;
+    assert_eq!((status, &replayed), (StatusCode::OK, &first));
+    let (status, problem) = answer(
+        app.send(create(
+            json!({"body": "Once", "poll": {"options": ["A", "B"]}}),
+        ))
+        .await,
+    )
+    .await;
+    assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY);
+    assert_eq!(
+        problem["errors"][0]["field"], "poll",
+        "no post has a poll yet"
+    );
+}
+
+#[sqlx::test(migrator = "beacon_server::db::MIGRATOR")]
+#[cfg_attr(not(db_tests), ignore = "needs Postgres: set DATABASE_URL")]
+async fn edits_change_at_least_one_field_and_refuse_attachments_and_polls_for_now(db: PgPool) {
+    let app = TestApp::new(db);
+    let _owner = app.organisation().await;
+    let ada = app.person("Ada", "member").await;
+    let grace = app.person("Grace", "member").await;
+    let group = app.group(&ada, "Engines", "open").await;
+    let post = app.write(&ada, &group, "Written first").await;
+    let edit = |request: Value| ada.patch(&post_uri(&post, ""), request);
+
+    for request in [
+        json!({"linkPreview": false}),
+        json!({"attachments": []}),
+        json!({"body": " Written first\n", "attachments": [], "linkPreview": true}),
+    ] {
+        let (status, unchanged) = answer(app.send(edit(request.clone())).await).await;
+        assert_eq!(status, StatusCode::OK, "{request}: {unchanged}");
+        assert_eq!(unchanged["body"], "Written first", "{request}");
+        assert_eq!(unchanged["editedAt"], Value::Null, "{request}");
+        assert_placeholders(&unchanged);
+    }
+
+    let refused = [
+        (
+            json!({}),
+            "body",
+            "Change the body, the attachments or the link preview.",
+        ),
+        (
+            json!({"attachments": [{"id": Uuid::now_v7(), "altText": "A photo"}]}),
+            "attachments",
+            "Not available yet.",
+        ),
+        (
+            json!({"body": "With a poll", "poll": {"options": ["Yes", "No"]}}),
+            "poll",
+            "This field isn't allowed here.",
+        ),
+    ];
+    for (request, field, message) in refused {
+        let (status, problem) = answer(app.send(edit(request.clone())).await).await;
+        assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY, "{request}");
+        assert_eq!(problem["code"], "validation_failed");
+        assert_eq!(
+            problem["errors"],
+            json!([{"field": field, "message": message}]),
+            "{request}"
+        );
+    }
+    for (request, field) in [
+        (json!({"body": null}), "body"),
+        (json!({"attachments": null}), "attachments"),
+        (json!({"linkPreview": 1}), "linkPreview"),
+    ] {
+        let (status, problem) = answer(app.send(edit(request.clone())).await).await;
+        assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY, "{request}");
+        assert_eq!(problem["errors"][0]["field"], field, "{request}: {problem}");
+    }
+    // Who may edit is still answered first.
+    assert_eq!(
+        code(
+            app.send(grace.patch(&post_uri(&post, ""), json!({"linkPreview": false})))
+                .await
+        )
+        .await,
+        (StatusCode::FORBIDDEN, json!("forbidden"))
+    );
+    let (_, now) = answer(app.send(ada.get(&post_uri(&post, ""))).await).await;
+    assert_eq!(now["body"], "Written first");
+    assert_eq!(now["editedAt"], Value::Null);
 }

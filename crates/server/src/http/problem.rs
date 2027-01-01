@@ -79,6 +79,12 @@ pub enum ErrorCode {
     PrivacyWidening,
     /// The group already has the most pinned posts it can have.
     PinLimit,
+    /// The poll is closed: it takes no more votes.
+    PollClosed,
+    /// The upload is larger than the server allows (`BEACON_UPLOAD_MAX_MB`).
+    UploadTooLarge,
+    /// The server's media storage is nearly full, so it takes no uploads.
+    StorageFull,
 }
 
 /// One rejected field of a request.
@@ -210,6 +216,12 @@ pub enum ApiError {
     PrivacyWidening,
     #[error("pin limit")]
     PinLimit,
+    #[error("poll closed")]
+    PollClosed,
+    #[error("upload too large")]
+    UploadTooLarge,
+    #[error("storage full")]
+    StorageFull,
     #[error("unsupported media type")]
     UnsupportedMediaType,
     /// The request couldn't be read, such as a body over the size limit.
@@ -299,6 +311,15 @@ impl ApiError {
             ),
             Self::PinLimit => problem(StatusCode::CONFLICT, C::PinLimit)
                 .with_detail("A group can have at most 3 pinned posts. Unpin one first."),
+            Self::PollClosed => problem(StatusCode::CONFLICT, C::PollClosed)
+                .with_detail("This poll is closed, so it takes no more votes."),
+            Self::UploadTooLarge => problem(StatusCode::PAYLOAD_TOO_LARGE, C::UploadTooLarge)
+                .with_detail("This file is larger than this server accepts."),
+            Self::StorageFull => problem(StatusCode::INSUFFICIENT_STORAGE, C::StorageFull)
+                .with_detail(
+                    "The server is running out of space, so it can't take uploads right now. \
+                     Try again later, or tell an administrator.",
+                ),
             Self::UnsupportedMediaType => Problem::from_status(StatusCode::UNSUPPORTED_MEDIA_TYPE)
                 .with_detail(
                     "Send the request body as JSON, with `Content-Type: application/json`.",
@@ -410,6 +431,29 @@ mod tests {
             ApiError::form(name(), None),
             Some(ApiError::Validation(_))
         ));
+    }
+
+    #[test]
+    fn closed_polls_and_refused_uploads_have_their_own_status_and_code() {
+        for (error, status, code) in [
+            (ApiError::PollClosed, StatusCode::CONFLICT, "poll_closed"),
+            (
+                ApiError::UploadTooLarge,
+                StatusCode::PAYLOAD_TOO_LARGE,
+                "upload_too_large",
+            ),
+            (
+                ApiError::StorageFull,
+                StatusCode::INSUFFICIENT_STORAGE,
+                "storage_full",
+            ),
+        ] {
+            let problem = serde_json::to_value(error.problem()).unwrap();
+
+            assert_eq!(problem["status"], status.as_u16(), "{code}");
+            assert_eq!(problem["code"], code);
+            assert!(problem["detail"].is_string(), "{code}");
+        }
     }
 
     #[tokio::test]

@@ -23,12 +23,12 @@ use crate::audit::{self, Action};
 use crate::auth::rate_limit::{self, Limit};
 use crate::auth::session::AuthSession;
 use crate::content::Extracted;
-use crate::engagement::{self, CommentLock, PostTarget};
+use crate::engagement::{self, CommentLock, PostTarget, ReactionSummary};
 use crate::http::{ApiError, ApiJson, ApiQuery, Problem};
 use crate::page::{self, Cursor};
 use crate::policy;
 use crate::posts;
-use crate::reactions::{self, ReactionSummary};
+use crate::reactions;
 use crate::users::{User, UserSummary};
 
 /// Longest comment body, in characters (code points) after trimming.
