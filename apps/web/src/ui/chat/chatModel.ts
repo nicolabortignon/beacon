@@ -1,0 +1,321 @@
+// The chat thread's and composer's decisions, as pure functions: how messages group, what the
+// day separators, receipts and typing indicator say, what screen readers hear, and where the
+// thread scrolls. The native chat blocks (packages/ui-native) follow the same behaviour spec.
+
+import {formatDate, plural} from '../../lib/format';
+
+/** A chat message, as the thread shows it. Plain props: the thread knows nothing of the API. */
+export interface ChatMessage {
+  id: string;
+  authorId: string;
+  authorName: string;
+  /** Plain text of the message: for accessible names, announcements and previews. */
+  text: string;
+  /** When it was sent (ISO 8601). */
+  sentAt: string;
+  /** Sent by the signed-in person. */
+  isOwn: boolean;
+  /** Own messages only. */
+  status?: ChatMessageStatus;
+}
+
+export type ChatMessageStatus = 'sending' | 'sent' | 'seen' | 'failed';
+
+/** Consecutive messages by one person, shown under one header (initials, name and time). */
+export interface ChatMessageGroup {
+  /** The first message's id. */
+  key: string;
+  authorId: string;
+  authorName: string;
+  isOwn: boolean;
+  /** When the first message was sent, for the header. */
+  sentAt: string;
+  messages: ChatMessage[];
+}
+
+/** One local calendar day of a thread, under its day separator. */
+export interface ChatDay {
+  /** The first message's id. */
+  key: string;
+  /** When the day's first message was sent, for the separator. */
+  sentAt: string;
+  groups: ChatMessageGroup[];
+}
+
+/** Messages at most this far apart (inclusive) stay in one group. */
+export const GROUP_WINDOW_SECONDS = 300;
+
+const LOCALE = 'en-GB';
+const time = new Intl.DateTimeFormat(LOCALE, {
+  hour: '2-digit',
+  minute: '2-digit',
+  hourCycle: 'h23'
+});
+const weekday = new Intl.DateTimeFormat(LOCALE, {weekday: 'long'});
+
+/** The local calendar day of `date`, as a whole number of days (daylight saving can't shift it). */
+function localDayNumber(date: Date): number {
+  return Date.UTC(date.getFullYear(), date.getMonth(), date.getDate()) / 86_400_000;
+}
+
+function sameLocalDay(a: string, b: string): boolean {
+  return localDayNumber(new Date(a)) === localDayNumber(new Date(b));
+}
+
+function joinsGroup(previous: ChatMessage, next: ChatMessage): boolean {
+  const gap = (Date.parse(next.sentAt) - Date.parse(previous.sentAt)) / 1000;
+  return (
+    previous.authorId === next.authorId &&
+    sameLocalDay(previous.sentAt, next.sentAt) &&
+    gap >= 0 &&
+    gap <= GROUP_WINDOW_SECONDS
+  );
+}
+
+/**
+ * Groups `messages` (oldest first): consecutive messages join one group when they're by the same
+ * person, on the same local day, and each comes at most five minutes after the one before it.
+ */
+export function groupMessages(messages: readonly ChatMessage[]): ChatMessageGroup[] {
+  const groups: ChatMessageGroup[] = [];
+  let previous: ChatMessage | undefined;
+  for (const message of messages) {
+    const current = groups.at(-1);
+    if (current && previous && joinsGroup(previous, message)) {
+      current.messages.push(message);
+    } else {
+      groups.push({
+        key: message.id,
+        authorId: message.authorId,
+        authorName: message.authorName,
+        isOwn: message.isOwn,
+        sentAt: message.sentAt,
+        messages: [message]
+      });
+    }
+    previous = message;
+  }
+  return groups;
+}
+
+/** The thread's groups (oldest first), split by local calendar day for the day separators. */
+export function threadDays(messages: readonly ChatMessage[]): ChatDay[] {
+  const days: ChatDay[] = [];
+  for (const group of groupMessages(messages)) {
+    const current = days.at(-1);
+    if (current && sameLocalDay(current.sentAt, group.sentAt)) current.groups.push(group);
+    else days.push({key: group.key, sentAt: group.sentAt, groups: [group]});
+  }
+  return days;
+}
+
+/**
+ * A day separator's label, counted in local calendar days before `now`: "Today", "Yesterday",
+ * the weekday ("Monday") from two to six days ago, then the date ("5 Jan 2027"). A day after
+ * `now`'s (a clock running slow) counts as today.
+ */
+export function dayLabel(iso: string, now: number = Date.now()): string {
+  const daysAgo = localDayNumber(new Date(now)) - localDayNumber(new Date(iso));
+  if (daysAgo <= 0) return 'Today';
+  if (daysAgo === 1) return 'Yesterday';
+  if (daysAgo < 7) return weekday.format(new Date(iso));
+  return formatDate(iso);
+}
+
+/** The local time a message was sent, on the 24-hour clock: "14:05". */
+export function formatMessageTime(iso: string): string {
+  return time.format(new Date(iso));
+}
+
+/**
+ * Who is typing, from their names: "Ada Lovelace is typing…", "Ada Lovelace and Ben Carter are
+ * typing…", then "Several people are typing…". Null when nobody is.
+ */
+export function typingText(names: readonly string[]): string | null {
+  const [first, second] = names;
+  if (first === undefined) return null;
+  if (second === undefined) return `${first} is typing…`;
+  if (names.length === 2) return `${first} and ${second} are typing…`;
+  return 'Several people are typing…';
+}
+
+/** What shows under a message about its delivery. */
+export interface ChatReceipt {
+  label: string;
+  /** Failed: it offers "Try again". */
+  canRetry: boolean;
+}
+
+const RECEIPT_LABELS: Record<Exclude<ChatMessageStatus, 'failed'>, string> = {
+  sending: 'Sending…',
+  sent: 'Sent',
+  seen: 'Seen'
+};
+
+/** The id of the reader's newest message in the thread, which carries the receipt. */
+export function lastOwnMessageId(messages: readonly ChatMessage[]): string | null {
+  return messages.findLast(message => message.isOwn)?.id ?? null;
+}
+
+/**
+ * The receipt under `message`: "Sending…", "Sent" or "Seen" under the reader's newest message
+ * only (`lastOwnId`), and "Not sent", with a retry, under any of theirs that failed.
+ */
+export function receiptFor(message: ChatMessage, lastOwnId: string | null): ChatReceipt | null {
+  if (!message.isOwn || !message.status) return null;
+  if (message.status === 'failed') return {label: 'Not sent', canRetry: true};
+  if (message.id !== lastOwnId) return null;
+  return {label: RECEIPT_LABELS[message.status], canRetry: false};
+}
+
+/** Whether the reader's own `message` failed to send. */
+export function hasFailed(message: ChatMessage): boolean {
+  return message.isOwn && message.status === 'failed';
+}
+
+/**
+ * What a screen reader says for a message: "Ada Lovelace, 14:05: Lunch?", or for the reader's
+ * own "You, 14:05: Yes", with ", Not sent" when it failed.
+ */
+export function messageLabel(message: ChatMessage): string {
+  const who = message.isOwn ? 'You' : message.authorName;
+  const label = `${who}, ${formatMessageTime(message.sentAt)}: ${message.text}`;
+  return hasFailed(message) ? `${label}, Not sent` : label;
+}
+
+/** How the thread's messages changed between two renders. */
+export interface MessagesChange {
+  /** After the last message it already had, oldest first. */
+  appended: ChatMessage[];
+  /** Older messages arrived before the first one it had. */
+  prepended: boolean;
+  /** None of the messages it had are left: another conversation, or a fresh load. */
+  replaced: boolean;
+}
+
+/** Compares the thread's messages before and after an update, by id. */
+export function messagesChange(
+  previous: readonly ChatMessage[],
+  next: readonly ChatMessage[]
+): MessagesChange {
+  const known = new Set(previous.map(message => message.id));
+  const firstKnown = next.findIndex(message => known.has(message.id));
+  if (firstKnown === -1) {
+    return previous.length === 0
+      ? {appended: [...next], prepended: false, replaced: false}
+      : {appended: [], prepended: false, replaced: true};
+  }
+  const lastKnown = next.findLastIndex(message => known.has(message.id));
+  return {appended: next.slice(lastKnown + 1), prepended: firstKnown > 0, replaced: false};
+}
+
+/** Announcements of a message quote at most this many characters of it. */
+const ANNOUNCED_CHARACTERS = 100;
+
+/** `text` on one line, cut to about 100 characters with "…" after it. */
+export function shortenForAnnouncement(text: string): string {
+  const line = text.replace(/\s+/g, ' ').trim();
+  // By code point, so an emoji is never cut in half.
+  const characters = Array.from(line);
+  if (characters.length <= ANNOUNCED_CHARACTERS) return line;
+  return `${characters.slice(0, ANNOUNCED_CHARACTERS).join('').trimEnd()}…`;
+}
+
+/**
+ * What to tell screen readers about `change`: the newest appended message from someone else,
+ * "Ada Lovelace: Lunch?". Nothing for the reader's own messages or older ones loaded at the top.
+ */
+export function announcementFor(change: MessagesChange): string | null {
+  const message = change.appended.findLast(appended => !appended.isOwn);
+  return message ? `${message.authorName}: ${shortenForAnnouncement(message.text)}` : null;
+}
+
+/** Where the thread's scroll area is, as the DOM reports it. */
+export interface ScrollMetrics {
+  scrollTop: number;
+  scrollHeight: number;
+  clientHeight: number;
+}
+
+/** The reader counts as at the bottom within this many pixels of it. */
+const BOTTOM_SLACK_PX = 32;
+/** Older messages are asked for within this many pixels of the top. */
+const LOAD_OLDER_PX = 200;
+
+/** Whether the reader is at (or within a few pixels of) the latest message. */
+export function isNearBottom({scrollTop, scrollHeight, clientHeight}: ScrollMetrics): boolean {
+  return scrollHeight - scrollTop - clientHeight <= BOTTOM_SLACK_PX;
+}
+
+/** Whether the reader is near enough the top to load older messages. */
+export function shouldLoadOlder({scrollTop}: ScrollMetrics): boolean {
+  return scrollTop <= LOAD_OLDER_PX;
+}
+
+/** The scroll position that keeps what the reader sees in place after content grew above it. */
+export function keepPlaceScrollTop(
+  before: Pick<ScrollMetrics, 'scrollTop' | 'scrollHeight'>,
+  scrollHeight: number
+): number {
+  return before.scrollTop + (scrollHeight - before.scrollHeight);
+}
+
+export interface ScrollDecision {
+  scroll: 'to-bottom' | 'keep-place' | 'stay';
+  /** Messages from others arrived out of view: offer "New messages". */
+  newMessagesBelow: boolean;
+}
+
+/**
+ * Where the thread scrolls after its messages change (`change` is null on the first render): to
+ * the bottom at first, and for new messages when the reader was there or sent one; otherwise it
+ * stays put, offering "New messages" for others', and keeps the reader's place when older
+ * messages arrive at the top.
+ */
+export function scrollDecision(
+  change: MessagesChange | null,
+  wasAtBottom: boolean
+): ScrollDecision {
+  if (change === null || change.replaced) return {scroll: 'to-bottom', newMessagesBelow: false};
+  const {appended, prepended} = change;
+  if (appended.length > 0 && (wasAtBottom || appended.some(message => message.isOwn))) {
+    return {scroll: 'to-bottom', newMessagesBelow: false};
+  }
+  return {
+    scroll: prepended ? 'keep-place' : 'stay',
+    newMessagesBelow: appended.some(message => !message.isOwn)
+  };
+}
+
+/** A key press in the composer, as far as sending goes. */
+export interface ComposerKey {
+  key: string;
+  shiftKey: boolean;
+  /** An input method (e.g. for Japanese) is composing: Enter confirms its word. */
+  isComposing: boolean;
+}
+
+/**
+ * What a key press in the composer does beyond typing: Enter sends, Shift+Enter adds a line. On
+ * a touch screen (`isCoarsePointer`) Enter adds a line too, and only the button sends.
+ */
+export function composerKeyAction(press: ComposerKey, isCoarsePointer: boolean): 'send' | null {
+  if (press.key !== 'Enter' || press.shiftKey || press.isComposing || isCoarsePointer) return null;
+  return 'send';
+}
+
+/** Typing is signalled at most this often. */
+export const TYPING_SIGNAL_MS = 3000;
+
+/** Whether an edit at `now` should signal typing, given when it was last signalled. */
+export function shouldSignalTyping(lastSignalledAt: number | null, now: number): boolean {
+  return lastSignalledAt === null || now - lastSignalledAt >= TYPING_SIGNAL_MS;
+}
+
+/** "N characters left" in the last tenth of `maxLength`; null before then, or without a limit. */
+export function charactersLeftText(length: number, maxLength: number | undefined): string | null {
+  if (maxLength === undefined) return null;
+  const left = Math.max(0, maxLength - length);
+  if (left > maxLength / 10) return null;
+  return plural(left, 'character left', 'characters left');
+}
