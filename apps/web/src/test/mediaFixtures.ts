@@ -89,3 +89,20 @@ export function linkPreviewFixture(fields: Partial<LinkPreview> = {}): LinkPrevi
     ...fields
   };
 }
+
+/**
+ * Gives `URL.createObjectURL` (which jsdom lacks) a stand-in that names each file, and records
+ * which previews were revoked.
+ */
+export function stubObjectUrls() {
+  const revoked: string[] = [];
+  let count = 0;
+  const createObjectURL = (blob: Blob) =>
+    `blob:preview/${++count}/${blob instanceof File ? blob.name : 'blob'}`;
+  const revokeObjectURL = (url: string) => {
+    revoked.push(url);
+  };
+  Object.defineProperty(URL, 'createObjectURL', {configurable: true, value: createObjectURL});
+  Object.defineProperty(URL, 'revokeObjectURL', {configurable: true, value: revokeObjectURL});
+  return {revoked};
+}

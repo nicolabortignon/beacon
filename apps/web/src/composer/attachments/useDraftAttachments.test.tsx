@@ -1,0 +1,290 @@
+import {act, renderHook} from '@testing-library/react';
+import {beforeEach, describe, expect, it, vi} from 'vitest';
+import {
+  fileFixture,
+  imageFixture,
+  localFile,
+  stubObjectUrls,
+  uploadOf
+} from '../../test/mediaFixtures';
+import {mockApi, noContent} from '../../test/mockApi';
+import {mockXhr} from '../../test/mockXhr';
+import {useDraftAttachments} from './useDraftAttachments';
+
+const DELETE = 'DELETE /api/v1/uploads/:id';
+
+function setUp(initial?: Parameters<typeof useDraftAttachments>[0]['initial']) {
+  const xhr = mockXhr();
+  const api = mockApi({routes: {[DELETE]: () => noContent()}});
+  const announce = vi.fn();
+  const hook = renderHook(() => useDraftAttachments({initial, announce}));
+  const items = () => hook.result.current.items;
+  /** Settles promise callbacks, which update the state. */
+  const settle = () => act(async () => {});
+  return {xhr, api, announce, hook, items, settle, current: () => hook.result.current};
+}
+
+let objectUrls: ReturnType<typeof stubObjectUrls>;
+beforeEach(() => {
+  objectUrls = stubObjectUrls();
+});
+
+describe('useDraftAttachments', () => {
+  it('uploads each file at once, with its progress, and keeps the server’s record', async () => {
+    const {xhr, announce, items, settle, current} = setUp();
+    const photo = localFile('beach.jpg', 'image/jpeg', 4000);
+    const notes = localFile('notes.pdf', 'application/pdf', 2000);
+
+    act(() => current().add([photo, notes]));
+
+    expect(xhr.requests.map(request => request.file?.name)).toEqual(['beach.jpg', 'notes.pdf']);
+    expect(items().map(({name, kind, status, progress}) => ({name, kind, status, progress}))).toEqual([
+      {name: 'beach.jpg', kind: 'image', status: 'uploading', progress: 0},
+      {name: 'notes.pdf', kind: 'file', status: 'uploading', progress: 0}
+    ]);
+    // Images show straight away, from the reader's own copy.
+    expect(items()[0]!.previewUrl).toMatch(/^blob:/);
+    expect(items()[1]!.previewUrl).toBeNull();
+    expect(current().isUploading).toBe(true);
+    expect(announce).toHaveBeenLastCalledWith('Uploading 2 files.');
+
+    act(() => xhr.requests[0]!.progress(2000, 4000));
+    expect(items()[0]!.progress).toBe(0.5);
+    expect(announce).toHaveBeenLastCalledWith('beach.jpg: 50% uploaded.');
+
+    const photoUpload = uploadOf(photo, 1);
+    xhr.requests[0]!.respond(201, photoUpload);
+    await settle();
+    expect(items()[0]).toMatchObject({status: 'uploaded', progress: 1, attachment: photoUpload});
+    expect(announce).toHaveBeenLastCalledWith('beach.jpg uploaded.');
+    expect(current().isUploading).toBe(true);
+
+    xhr.requests[1]!.respond(201, uploadOf(notes, 2));
+    await settle();
+    expect(current().isUploading).toBe(false);
+    expect(current().inputs()).toEqual([
+      {id: photoUpload.id, altText: ''},
+      {id: uploadOf(notes, 2).id}
+    ]);
+  });
+
+  it('cancels an upload on its way', async () => {
+    const {xhr, api, announce, items, settle, current} = setUp();
+    act(() => current().add([localFile('big.mov', 'video/quicktime')]));
+
+    act(() => current().cancel(items()[0]!.key));
+    await settle();
+
+    expect(xhr.latest().aborted).toBe(true);
+    expect(items()).toEqual([]);
+    expect(api.calls(DELETE)).toEqual([]);
+    expect(announce).toHaveBeenLastCalledWith('Upload of big.mov cancelled.');
+  });
+
+  it('deletes an upload that finished just as it was cancelled', async () => {
+    const {xhr, api, items, settle, current} = setUp();
+    const file = localFile('quick.png', 'image/png');
+    act(() => current().add([file]));
+    const upload = uploadOf(file, 4);
+
+    // The answer arrives, but the app hasn't handled it yet when Cancel is pressed.
+    xhr.latest().respond(201, upload);
+    act(() => current().cancel(items()[0]!.key));
+    await settle();
+
+    expect(items()).toEqual([]);
+    expect(api.calls(DELETE).map(call => call.params.id)).toEqual([upload.id]);
+  });
+
+  it('removes an uploaded file, deleting it from the server, and forgets its preview', async () => {
+    const {xhr, api, announce, items, settle, current} = setUp();
+    const file = localFile('beach.jpg', 'image/jpeg');
+    act(() => current().add([file]));
+    xhr.latest().respond(201, uploadOf(file, 1));
+    await settle();
+    const preview = items()[0]!.previewUrl!;
+
+    act(() => current().remove(items()[0]!.key));
+    await settle();
+
+    expect(items()).toEqual([]);
+    expect(api.calls(DELETE).map(call => call.params.id)).toEqual([uploadOf(file, 1).id]);
+    expect(objectUrls.revoked).toContain(preview);
+    expect(announce).toHaveBeenLastCalledWith('beach.jpg removed.');
+  });
+
+  it('says why an upload failed, and tries again when asked', async () => {
+    const {xhr, announce, items, settle, current} = setUp();
+    const file = localFile('beach.jpg', 'image/jpeg');
+    act(() => current().add([file]));
+
+    xhr.latest().fail();
+    await settle();
+
+    expect(items()[0]).toMatchObject({
+      status: 'failed',
+      error: 'Beacon couldn’t be reached. Check your connection and try again.',
+      canRetry: true
+    });
+    expect(current().hasFailed).toBe(true);
+    expect(current().isUploading).toBe(false);
+    expect(announce).toHaveBeenLastCalledWith(
+      'beach.jpg wasn’t uploaded. Beacon couldn’t be reached. Check your connection and try again.'
+    );
+
+    act(() => current().retry(items()[0]!.key));
+    expect(xhr.requests).toHaveLength(2);
+    expect(items()[0]).toMatchObject({status: 'uploading', error: null});
+
+    xhr.latest().respond(201, uploadOf(file, 1));
+    await settle();
+    expect(items()[0]!.status).toBe('uploaded');
+    expect(current().hasFailed).toBe(false);
+  });
+
+  it('doesn’t offer to try again what the server will refuse again', async () => {
+    const {xhr, items, settle, current} = setUp();
+    act(() => current().add([localFile('huge.zip', 'application/zip')]));
+
+    xhr.latest().respond(413, {type: 'about:blank', title: 'x', status: 413, code: 'upload_too_large'});
+    await settle();
+
+    expect(items()[0]).toMatchObject({
+      status: 'failed',
+      error: 'This file is too large to upload.',
+      canRetry: false
+    });
+  });
+
+  it('refuses an empty file without uploading it', () => {
+    const {xhr, items, current} = setUp();
+
+    act(() => current().add([localFile('empty.txt', 'text/plain', 0)]));
+
+    expect(xhr.requests).toEqual([]);
+    expect(items()[0]).toMatchObject({status: 'failed', error: 'This file is empty.', canRetry: false});
+  });
+
+  it('takes 10 at most, and says how many were left out', async () => {
+    const {xhr, items, settle, current} = setUp();
+    const files = (count: number, from: number) =>
+      Array.from({length: count}, (_, index) => localFile(`photo-${from + index}.jpg`, 'image/jpeg'));
+
+    act(() => current().add(files(8, 1)));
+    act(() => current().add(files(4, 9)));
+
+    expect(items()).toHaveLength(10);
+    expect(xhr.requests).toHaveLength(10);
+    expect(current().notice).toBe('You can attach up to 10 files. 2 weren’t added.');
+
+    act(() => current().add(files(1, 20)));
+    expect(current().notice).toBe('You can attach up to 10 files. 1 wasn’t added.');
+
+    act(() => current().remove(items()[0]!.key));
+    await settle();
+    expect(current().notice).toBeNull();
+  });
+
+  it('keeps a description for images only, on one line, and sends it trimmed', async () => {
+    const {xhr, items, settle, current} = setUp();
+    const photo = localFile('beach.jpg', 'image/jpeg');
+    act(() => current().add([photo]));
+    xhr.latest().respond(201, uploadOf(photo, 1));
+    await settle();
+
+    act(() => current().setAltText(items()[0]!.key, '  Waves\non the\tbeach  '));
+
+    expect(items()[0]!.altText).toBe('  Waves on the beach  ');
+    expect(current().inputs()).toEqual([{id: uploadOf(photo, 1).id, altText: 'Waves on the beach'}]);
+    expect(current().attachments()[0]!.altText).toBe('Waves on the beach');
+  });
+
+  it('follows the server when an “image” turns out to be a file', async () => {
+    const {xhr, items, settle, current} = setUp();
+    const disguised = localFile('not-really.png', 'image/png');
+    act(() => current().add([disguised]));
+    const preview = items()[0]!.previewUrl!;
+
+    xhr.latest().respond(201, fileFixture(1, {name: 'not-really.png', contentType: 'text/html'}));
+    await settle();
+
+    expect(items()[0]).toMatchObject({kind: 'file', previewUrl: null});
+    expect(objectUrls.revoked).toContain(preview);
+    expect(current().inputs()).toEqual([{id: fileFixture(1).id}]);
+  });
+
+  it('starts from a post’s attachments when editing, and tells when they change', async () => {
+    const existing = [imageFixture(1, {altText: 'The canal'}), fileFixture(2)];
+    const {api, items, settle, current} = setUp(existing);
+
+    expect(items().map(({status, isExisting, altText}) => ({status, isExisting, altText}))).toEqual([
+      {status: 'uploaded', isExisting: true, altText: 'The canal'},
+      {status: 'uploaded', isExisting: true, altText: ''}
+    ]);
+    expect(items()[0]!.previewUrl).toBe(existing[0]!.urls.thumb);
+    expect(current().isChanged).toBe(false);
+
+    act(() => current().remove(items()[1]!.key));
+    await settle();
+
+    // It stays on the server until the edit is saved, and after, for 30 days.
+    expect(api.calls(DELETE)).toEqual([]);
+    expect(current().isChanged).toBe(true);
+    expect(current().inputs()).toEqual([{id: existing[0]!.id, altText: 'The canal'}]);
+  });
+
+  it('shows a GIF by the server’s still, never animated', async () => {
+    const {xhr, items, settle, current} = setUp();
+    const gif = localFile('wave.gif', 'image/gif');
+    act(() => current().add([gif]));
+
+    expect(items()[0]).toMatchObject({kind: 'image', previewUrl: null});
+
+    const upload = imageFixture(1, {name: 'wave.gif', contentType: 'image/gif', animated: true});
+    xhr.latest().respond(201, upload);
+    await settle();
+
+    expect(items()[0]!.previewUrl).toBe(upload.urls.thumb);
+  });
+
+  it('stops uploads and forgets previews when the composer goes', () => {
+    const {xhr, items, hook, current} = setUp();
+    act(() => current().add([localFile('beach.jpg', 'image/jpeg')]));
+    const preview = items()[0]!.previewUrl!;
+
+    hook.unmount();
+
+    expect(xhr.latest().aborted).toBe(true);
+    expect(objectUrls.revoked).toContain(preview);
+  });
+
+  it('starts afresh after posting, leaving the uploads to the post', async () => {
+    const {xhr, api, items, settle, current} = setUp();
+    const photo = localFile('beach.jpg', 'image/jpeg');
+    act(() => current().add([photo]));
+    xhr.latest().respond(201, uploadOf(photo, 1));
+    await settle();
+    const preview = items()[0]!.previewUrl!;
+
+    act(() => current().reset());
+    await settle();
+
+    expect(items()).toEqual([]);
+    expect(api.calls(DELETE)).toEqual([]);
+    expect(objectUrls.revoked).toContain(preview);
+  });
+
+  it('ignores a failure to delete, which the server cleans up after a day', async () => {
+    const {xhr, api, items, settle, current} = setUp();
+    api.on(DELETE, () => new Response(null, {status: 500}));
+    const photo = localFile('beach.jpg', 'image/jpeg');
+    act(() => current().add([photo]));
+    xhr.latest().respond(201, uploadOf(photo, 1));
+    await settle();
+
+    act(() => current().remove(items()[0]!.key));
+    await settle();
+
+    expect(items()).toEqual([]);
+  });
+});
