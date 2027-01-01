@@ -31,6 +31,9 @@ const UNKNOWN: &str = "application/octet-stream";
 ///   it's `application/octet-stream`. When the magic bytes name only a container (ZIP, an OLE
 ///   compound file, XML), an extension naming a format of that container wins: `deck.key` is a
 ///   Keynote file, not any ZIP.
+/// - Text has no magic bytes, so a text extension (`.txt`, `.csv`, `.tsv`, `.md`, `.log`) beats
+///   any guess from the first characters (HTML, XML, SVG, a `#!` script): `notes.txt` starting
+///   with `<html>` is `text/plain`.
 /// - A file is never given an image type its bytes contradict: `cat.jpg` holding text is
 ///   `application/octet-stream`.
 pub fn sniff(head: &[u8], file_name: &str) -> Sniffed {
@@ -111,7 +114,8 @@ fn extension(file_name: &str) -> Option<String> {
     usable.then(|| extension.to_ascii_lowercase())
 }
 
-/// Containers whose magic bytes don't say which format they hold.
+/// Formats whose magic bytes don't settle the type: containers, whose magic bytes don't say which
+/// format they hold, and text, which has none.
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum Family {
     /// Not a container: the magic bytes, when there are any, win.
@@ -123,16 +127,23 @@ enum Family {
     Ole,
     /// XML documents.
     Xml,
+    /// Plain text, whose first characters can look like HTML, XML, SVG or a `#!` script.
+    Text,
 }
 
 impl Family {
-    /// Whether `magic`, a type from magic bytes, is this family's container.
+    /// Whether `magic`, a type from magic bytes, is this family's container, or for text a guess
+    /// from the first characters.
     fn contains(self, magic: &str) -> bool {
         match self {
             Self::Alone => false,
             Self::Zip => magic == "application/zip",
             Self::Ole => matches!(magic, "application/msword" | "application/x-ole-storage"),
             Self::Xml => magic == "text/xml",
+            Self::Text => matches!(
+                magic,
+                "text/html" | "text/xml" | "text/x-shellscript" | "image/svg+xml"
+            ),
         }
     }
 }
@@ -145,7 +156,7 @@ struct Known {
 /// Types by extension, for formats without magic bytes (text) and for the formats inside
 /// containers. The four image formats aren't here: only their bytes can make an image.
 fn extension_type(extension: String) -> Option<Known> {
-    use Family::{Alone, Ole, Xml, Zip};
+    use Family::{Alone, Ole, Text, Xml, Zip};
     let (content_type, family) = match extension.as_str() {
         // Documents
         "pdf" => ("application/pdf", Alone),
@@ -177,10 +188,10 @@ fn extension_type(extension: String) -> Option<Known> {
         "ics" => ("text/calendar", Alone),
         "vcf" => ("text/vcard", Alone),
         // Text and data
-        "txt" | "text" | "log" => ("text/plain", Alone),
-        "csv" => ("text/csv", Alone),
-        "tsv" => ("text/tab-separated-values", Alone),
-        "md" | "markdown" => ("text/markdown", Alone),
+        "txt" | "text" | "log" => ("text/plain", Text),
+        "csv" => ("text/csv", Text),
+        "tsv" => ("text/tab-separated-values", Text),
+        "md" | "markdown" => ("text/markdown", Text),
         "json" => ("application/json", Alone),
         "yaml" | "yml" => ("application/yaml", Alone),
         "toml" => ("application/toml", Alone),
@@ -265,6 +276,8 @@ mod tests {
             (WEBP, "a.webp", Sniffed::Image(ImageFormat::WebP)),
             // The name doesn't matter: the bytes decide.
             (JPEG, "notes.txt", Sniffed::Image(ImageFormat::Jpeg)),
+            (PNG, "data.csv", Sniffed::Image(ImageFormat::Png)),
+            (WEBP, "README.md", Sniffed::Image(ImageFormat::WebP)),
             (PNG, "page.html", Sniffed::Image(ImageFormat::Png)),
             (PNG, "drawing.svg", Sniffed::Image(ImageFormat::Png)),
             (JPEG, "", Sniffed::Image(ImageFormat::Jpeg)),
@@ -355,6 +368,52 @@ mod tests {
             ),
             (b"text", ".txt", "application/octet-stream"),
             (b"text", "notes.", "application/octet-stream"),
+        ];
+        for (head, name, content_type) in cases {
+            assert_eq!(sniff(head, name), file(content_type), "{name:?}: {head:?}");
+        }
+    }
+
+    #[test]
+    fn text_named_as_text_stays_text() {
+        let cases: &[(&[u8], &str, &str)] = &[
+            // infer guesses HTML, XML or a shell script from the first characters, and SVG is
+            // guessed from them too; a text extension beats every such guess.
+            (b"<html><body>", "notes.txt", "text/plain"),
+            (b"<!DOCTYPE html><html>", "Notes.TXT", "text/plain"),
+            (b"<html><body>", "notes.text", "text/plain"),
+            (b"<script>alert(1)</script>", "server.log", "text/plain"),
+            (b"#!/bin/sh\nrm -rf ~\n", "data.csv", "text/csv"),
+            (
+                b"<?xml version=\"1.0\"?>\n<rows/>",
+                "data.tsv",
+                "text/tab-separated-values",
+            ),
+            (b"<p>Hello</p>\n", "README.md", "text/markdown"),
+            (b"<p>Hello</p>\n", "README.markdown", "text/markdown"),
+            (
+                b"<svg xmlns=\"http://www.w3.org/2000/svg\">",
+                "notes.txt",
+                "text/plain",
+            ),
+            (
+                b"<?xml version=\"1.0\"?>\n<svg width=\"1\">",
+                "notes.md",
+                "text/markdown",
+            ),
+            // Magic bytes of other formats still win.
+            (PDF, "notes.txt", "application/pdf"),
+            (ZIP, "data.csv", "application/zip"),
+            // Without a text extension, the guess stands.
+            (b"<html><body>", "page.html", "text/html"),
+            (b"<html><body>", "data.json", "text/html"),
+            (b"<html><body>", "", "text/html"),
+            (b"#!/bin/sh\n", "install.sh", "text/x-shellscript"),
+            (
+                b"<svg xmlns=\"http://www.w3.org/2000/svg\">",
+                "logo.svg",
+                "image/svg+xml",
+            ),
         ];
         for (head, name, content_type) in cases {
             assert_eq!(sniff(head, name), file(content_type), "{name:?}: {head:?}");
