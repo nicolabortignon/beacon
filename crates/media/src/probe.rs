@@ -25,8 +25,8 @@ pub struct Dimensions {
     /// bit on every block of every component, and deflate expands PNG data at most 1,032 times.
     /// A file with less is refused before a buffer is allocated for the image it claims.
     pub(crate) min_len: u64,
-    /// The file's bytes of image data: a JPEG's scans, up to its end-of-image marker, and the
-    /// whole file for other formats.
+    /// The file's bytes of image data: a JPEG's scans, up to its end-of-image marker; a PNG's
+    /// IDAT chunks; and the whole file for other formats.
     pub(crate) data_len: u64,
 }
 
@@ -38,7 +38,8 @@ impl Dimensions {
 }
 
 /// Reads an image's header: its dimensions and frame count, without decoding any pixels. For a
-/// GIF that means walking its blocks, which is quick and allocates nothing.
+/// GIF that means walking its blocks, and for a PNG its chunks, which is quick and allocates
+/// nothing. A PNG with far more image data than its pixels can need is refused.
 pub fn probe(bytes: &[u8], format: ImageFormat) -> Result<Dimensions, MediaError> {
     match format {
         ImageFormat::Jpeg => probe_jpeg(bytes),
@@ -270,15 +271,89 @@ fn probe_png(bytes: &[u8]) -> Result<Dimensions, MediaError> {
     let decoding = (u64::from(width) * u64::from(height))
         .saturating_mul(channels)
         .saturating_add(2 << 20);
-    // The filtered rows deflate compresses: a filter byte, then the packed samples.
-    let row = (u64::from(width) * u64::from(depth) * samples).div_ceil(8) + 1;
+    let rows = filtered_len(width, height, u64::from(depth) * samples, bytes[28] == 1);
+    let data_len = png_chunks(bytes)
+        .filter(|chunk| chunk.kind == b"IDAT")
+        .map(|chunk| chunk.data.len() as u64)
+        .sum();
+    // Deflate adds little to the rows (an eighth at most, with fixed codes), so twice them and a
+    // megabyte is ample. Far more is a bomb of empty deflate blocks, which cost the decoder time
+    // and draw nothing; it's refused here, so the server never reserves memory for it. Too little
+    // data is refused later, after the limits: a header claiming a huge image has little, and is
+    // refused as too large.
+    if data_len > rows.saturating_mul(2).saturating_add(1 << 20) {
+        return Err(MediaError::unreadable(format!(
+            "{data_len} bytes of image data for a {width}×{height} PNG"
+        )));
+    }
     Ok(Dimensions {
         width,
         height,
         frames: 1,
         memory_estimate: pipeline_estimate(width, height, channels, decoding),
-        min_len: row.saturating_mul(u64::from(height)) / 1032,
-        data_len: bytes.len() as u64,
+        min_len: rows / 1032,
+        data_len,
+    })
+}
+
+/// Bytes of filtered rows a PNG's image data inflates to: for each row, a filter byte and the
+/// packed samples. An interlaced image has the rows of its seven passes instead, which come to a
+/// little more.
+fn filtered_len(width: u32, height: u32, bits_per_pixel: u64, interlaced: bool) -> u64 {
+    let rows = |width: u64, height: u64| {
+        if width == 0 {
+            return 0;
+        }
+        height.saturating_mul((width * bits_per_pixel).div_ceil(8) + 1)
+    };
+    let (width, height) = (u64::from(width), u64::from(height));
+    if !interlaced {
+        return rows(width, height);
+    }
+    // Each Adam7 pass's first column and row, and its steps across and down.
+    [
+        (0, 0, 8, 8),
+        (4, 0, 8, 8),
+        (0, 4, 4, 8),
+        (2, 0, 4, 4),
+        (0, 2, 2, 4),
+        (1, 0, 2, 2),
+        (0, 1, 1, 2),
+    ]
+    .into_iter()
+    .map(|(x, y, across, down)| {
+        rows(
+            width.saturating_sub(x).div_ceil(across),
+            height.saturating_sub(y).div_ceil(down),
+        )
+    })
+    .fold(0, u64::saturating_add)
+}
+
+/// A PNG chunk: its type, and its data as far as the file holds it.
+pub(crate) struct PngChunk<'a> {
+    pub(crate) kind: &'a [u8],
+    pub(crate) data: &'a [u8],
+}
+
+/// A PNG's chunks after its signature, up to IEND or the end of the file, found by their headers
+/// alone: nothing is checked, not even the CRCs, which the decoder does.
+pub(crate) fn png_chunks(bytes: &[u8]) -> impl Iterator<Item = PngChunk<'_>> {
+    let mut next = Some(8);
+    std::iter::from_fn(move || {
+        let at = next.take()?;
+        let len = be32(bytes, at)? as usize;
+        let kind = bytes.get(at + 4..at + 8)?;
+        let start = at + 8;
+        let end = start.saturating_add(len);
+        if kind != b"IEND" && end < bytes.len() {
+            // After the data, a CRC.
+            next = Some(end + 4);
+        }
+        Some(PngChunk {
+            kind,
+            data: &bytes[start..end.min(bytes.len())],
+        })
     })
 }
 
@@ -509,8 +584,10 @@ impl GifScan {
 }
 
 /// Walks a GIF's blocks, counting frames and growing the canvas to cover them, without decoding
-/// anything. It stops once it has counted more than `stop_after` frames, at the trailer, at a
-/// block decoders don't know, or at the end of the data, noting whether that cut a block short.
+/// anything. Extensions are skipped by their sub-blocks whatever their label, as browsers skip
+/// them. It stops once it has counted more than `stop_after` frames, at the trailer, at a block of
+/// an unknown kind (which ends the GIF for browsers too), or at the end of the data, noting
+/// whether that cut a block short.
 pub(crate) fn scan_gif(bytes: &[u8], stop_after: u32) -> Result<GifScan, MediaError> {
     if !(bytes.starts_with(b"GIF87a") || bytes.starts_with(b"GIF89a")) {
         return Err(MediaError::unreadable("no GIF signature"));
@@ -560,7 +637,7 @@ pub(crate) fn scan_gif(bytes: &[u8], stop_after: u32) -> Result<GifScan, MediaEr
                     }
                 }
             }
-            // The trailer, or a block decoders don't know and stop at.
+            // The trailer, or a block of an unknown kind.
             _ => break,
         }
     }
@@ -832,6 +909,65 @@ pub(crate) mod tests {
         for end in 0..header.len() - 4 {
             assert!(probe(&header[..end], ImageFormat::Png).is_err(), "{end}");
         }
+    }
+
+    /// A PNG chunk, with a CRC of zeros (it isn't checked when probing).
+    fn png_chunk(kind: &[u8; 4], data: &[u8]) -> Vec<u8> {
+        [&(data.len() as u32).to_be_bytes()[..], kind, data, &[0; 4]].concat()
+    }
+
+    #[test]
+    fn png_image_data_is_the_idat_chunks_up_to_iend() {
+        let data_len = |bytes: &[u8]| probe(bytes, ImageFormat::Png).unwrap().data_len;
+        let bytes = [
+            png_header(4, 4, 0),
+            png_chunk(b"tEXt", &[b'x'; 1000]),
+            png_chunk(b"IDAT", &[0; 10]),
+            png_chunk(b"IDAT", &[0; 20]),
+            png_chunk(b"IEND", &[]),
+            png_chunk(b"IDAT", &[0; 99]),
+        ]
+        .concat();
+        assert_eq!(data_len(&bytes), 30);
+        // A file cut short counts what it holds.
+        let cut = [png_header(4, 4, 0), png_chunk(b"IDAT", &[0; 100])].concat();
+        assert_eq!(data_len(&cut[..cut.len() - 54]), 50);
+        assert_eq!(data_len(&png_header(4, 4, 0)), 0);
+    }
+
+    #[test]
+    fn png_image_data_far_beyond_what_the_rows_need_is_refused() {
+        let with_data = |width: u32, interlaced: bool, len: usize| {
+            let mut header = png_header(width, 8, 0);
+            header[28] = u8::from(interlaced);
+            [header, png_chunk(b"IDAT", &vec![0; len])].concat()
+        };
+        // Eight rows of 8 grey pixels and their filter bytes are 72 bytes; twice that and a
+        // megabyte is allowed. Interlaced, the rows of the seven passes are 79 bytes.
+        assert!(probe(&with_data(8, false, (1 << 20) + 144), ImageFormat::Png).is_ok());
+        assert!(matches!(
+            probe(&with_data(8, false, (1 << 20) + 145), ImageFormat::Png),
+            Err(MediaError::Unreadable { .. })
+        ));
+        assert!(probe(&with_data(8, true, (1 << 20) + 158), ImageFormat::Png).is_ok());
+        assert!(probe(&with_data(8, true, (1 << 20) + 159), ImageFormat::Png).is_err());
+    }
+
+    #[test]
+    fn png_rows_are_counted_as_the_decoder_inflates_them() {
+        // A filter byte, then the samples packed into whole bytes.
+        assert_eq!(filtered_len(8, 8, 8, false), 8 * 9);
+        assert_eq!(filtered_len(3, 2, 1, false), 2 * 2);
+        assert_eq!(filtered_len(5, 3, 48, false), 3 * 31);
+        // Interlaced: the rows of each Adam7 pass, with none for an empty one.
+        assert_eq!(filtered_len(8, 8, 8, true), 2 + 2 + 3 + 6 + 10 + 20 + 36);
+        assert_eq!(filtered_len(1, 1, 8, true), 2);
+        assert_eq!(filtered_len(1, 3, 8, true), 3 * 2);
+        // The largest header the probe reads, at 64 bits a pixel, doesn't overflow.
+        assert_eq!(
+            filtered_len(i32::MAX as u32, i32::MAX as u32, 64, true),
+            u64::MAX
+        );
     }
 
     #[test]
