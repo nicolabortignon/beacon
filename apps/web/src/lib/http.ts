@@ -10,7 +10,7 @@ export const UNSAFE_METHODS: ReadonlySet<string> = new Set(['POST', 'PUT', 'PATC
  */
 export class ApiProblemError extends ApiError {
   readonly problem: ApiProblem | undefined;
-  /** For 429 responses: how many seconds to wait, from the `Retry-After` header. */
+  /** For 429 and 503 responses: how many seconds to wait, from the `Retry-After` header. */
   readonly retryAfterSeconds: number | undefined;
 
   constructor(status: number, problem?: ApiProblem, retryAfterSeconds?: number) {

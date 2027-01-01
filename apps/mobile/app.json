@@ -2,7 +2,7 @@
   "expo": {
     "name": "Beacon",
     "slug": "beacon",
-    "version": "0.0.3",
+    "version": "0.0.5",
     "scheme": "beacon",
     "platforms": [
       "ios",
@@ -20,7 +20,7 @@
         },
         "NSLocalNetworkUsageDescription": "Beacon connects to your organisation's server on your local network."
       },
-      "buildNumber": "3"
+      "buildNumber": "5"
     },
     "android": {
       "package": "com.beacon.app",
@@ -30,7 +30,7 @@
         "backgroundColor": "#131313"
       },
       "predictiveBackGestureEnabled": false,
-      "versionCode": 3
+      "versionCode": 5
     },
     "plugins": [
       "expo-router",
@@ -50,7 +50,18 @@
             "backgroundColor": "#111111"
           }
         }
-      ]
+      ],
+      "@react-native-community/datetimepicker",
+      [
+        "expo-image-picker",
+        {
+          "photosPermission": "Beacon opens your photo library when you choose photos to attach to a post.",
+          "cameraPermission": "Beacon uses the camera when you take a photo to attach to a post.",
+          "microphonePermission": false
+        }
+      ],
+      "expo-image",
+      "expo-sharing"
     ],
     "experiments": {
       "typedRoutes": true,

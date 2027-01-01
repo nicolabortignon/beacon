@@ -1,11 +1,12 @@
 //! Runs every case in `contracts/beacon-markdown/fixtures.json`, the contract shared with the
 //! TypeScript parser in `@beacon/core`.
 //!
-//! Mentions and hashtags must match exactly. Plain text is compared after collapsing every run of
-//! whitespace to one space, so the two CommonMark engines may differ on where newlines fall.
-//! `too_deep` and `ambiguous_indent_line` must match too. For a post with an ambiguous indent only
-//! that line is compared, and for one that's too deep only the flag: the server rejects both, and
-//! markdown-it shows content there differently, which this crate doesn't try to copy.
+//! Mentions, hashtags and links must match exactly: this crate writes each link's `href` as the
+//! TypeScript tree has it. Plain text is compared after collapsing every run of whitespace to one
+//! space, so the two CommonMark engines may differ on where newlines fall. `too_deep` and `ambiguous_indent_line` must match too. For a
+//! post with an ambiguous indent only that line is compared, and for one that's too deep only the
+//! flag: the server rejects both, and markdown-it shows content there differently, which this
+//! crate doesn't try to copy.
 
 use std::path::Path;
 
@@ -18,6 +19,7 @@ struct Fixture {
     input: String,
     mentions: Vec<String>,
     hashtags: Vec<String>,
+    links: Vec<String>,
     plain_text: String,
     #[serde(default)]
     too_deep: bool,
@@ -84,6 +86,13 @@ fn extract_matches_every_fixture() {
             failures.push(format!(
                 "{}: hashtags {:?}, expected {:?}",
                 fixture.name, extracted.hashtags, fixture.hashtags
+            ));
+        }
+        // Rust writes each href as the TypeScript tree has it, so links compare exactly.
+        if extracted.links != fixture.links {
+            failures.push(format!(
+                "{}: links {:?}, expected {:?}",
+                fixture.name, extracted.links, fixture.links
             ));
         }
         let (actual, expected) = (

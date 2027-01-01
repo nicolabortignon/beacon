@@ -23,7 +23,7 @@
 
 use std::ops::Range;
 
-use pulldown_cmark::{Event, Parser, Tag, TagEnd};
+use pulldown_cmark::{Event, LinkType, Parser, Tag, TagEnd};
 
 use crate::chars::is_markdown_punctuation;
 use crate::linkify::{UrlFinder, UrlRule, is_escaped, url_rule_at};
@@ -197,15 +197,18 @@ fn untab_fences(text: &str) -> String {
 }
 
 pub(crate) fn prepare(original: &str) -> Prepared {
-    // Offsets in `original` of the `<` characters that get a marker and of the tildes that get a
+    // Offsets in `original` of the characters that get a marker after them (`<` read as HTML, and
+    // the `[` of references markdown-it doesn't take, see Scan::html) and of the tildes that get a
     // backslash, and the bare URLs found so far. All stay sorted, and URLs never overlap.
     let mut html: Vec<usize> = Vec::new();
     let mut tildes: Vec<usize> = Vec::new();
     let mut urls: Vec<Range<usize>> = Vec::new();
+    // The syntax of links inside image descriptions, which becomes U+0001 (see Scan::quiet).
+    let mut quiet: Vec<Range<usize>> = Vec::new();
     let escapes = escapes(original);
     for _ in 0..MAX_ROUNDS {
         let inserted = insertions(&html, &tildes);
-        let source = rewrite(original, &inserted, &urls);
+        let source = rewrite(original, &inserted, &urls, &quiet);
         let scan = scan(&source, &inserted);
         let known = html.len();
         html.extend(scan.html);
@@ -216,11 +219,20 @@ pub(crate) fn prepare(original: &str) -> Prepared {
         if html.len() > known {
             continue;
         }
+        // Then links inside image descriptions: without them, brackets around the image can form
+        // the link markdown-it forms.
+        let known = quiet.len();
+        quiet.extend(scan.quiet);
+        quiet.sort_unstable_by_key(|range| range.start);
+        quiet.dedup();
+        if quiet.len() > known {
+            continue;
+        }
         // Then URLs in the text, and only once those are settled URLs in image descriptions:
         // a URL can take the `!` that made an image.
-        let mut found = find_urls(original, &escapes, &scan.text, &urls, false);
+        let mut found = find_urls(original, &escapes, &scan.text, &urls, &quiet, false);
         if found.is_empty() {
-            found = find_urls(original, &escapes, &scan.text, &urls, true);
+            found = find_urls(original, &escapes, &scan.text, &urls, &quiet, true);
         }
         if !found.is_empty() {
             urls.extend(found);
@@ -239,7 +251,7 @@ pub(crate) fn prepare(original: &str) -> Prepared {
         }
     }
     let inserted = insertions(&html, &tildes);
-    let source = rewrite(original, &inserted, &urls);
+    let source = rewrite(original, &inserted, &urls, &quiet);
     finish(original, source, &inserted, urls)
 }
 
@@ -255,11 +267,17 @@ fn insertions(html: &[usize], tildes: &[usize]) -> Vec<(usize, char)> {
     inserted
 }
 
-/// `original` with the `inserted` characters added, and ASCII punctuation inside `urls` replaced
-/// by `%`, which keeps every offset. One backtick may stay (see [`kept_backtick`]).
-fn rewrite(original: &str, inserted: &[(usize, char)], urls: &[Range<usize>]) -> String {
+/// `original` with the `inserted` characters added, ASCII punctuation inside `urls` replaced by
+/// `%`, and each byte inside `quiet` but line endings by U+0001, which keeps every offset and
+/// line. One backtick may stay (see [`kept_backtick`]).
+fn rewrite(
+    original: &str,
+    inserted: &[(usize, char)],
+    urls: &[Range<usize>],
+    quiet: &[Range<usize>],
+) -> String {
     let mut output = String::with_capacity(original.len() + inserted.len());
-    let (mut next_insert, mut next_url) = (0, 0);
+    let (mut next_insert, mut next_url, mut next_quiet) = (0, 0, 0);
     let mut kept = kept_backtick(original, 0, urls);
     for (offset, c) in original.char_indices() {
         while let Some(&(at, character)) = inserted.get(next_insert)
@@ -270,6 +288,23 @@ fn rewrite(original: &str, inserted: &[(usize, char)], urls: &[Range<usize>]) ->
         }
         while urls.get(next_url).is_some_and(|url| url.end <= offset) {
             next_url += 1;
+        }
+        while quiet
+            .get(next_quiet)
+            .is_some_and(|range| range.end <= offset)
+        {
+            next_quiet += 1;
+        }
+        if quiet
+            .get(next_quiet)
+            .is_some_and(|range| range.start <= offset)
+            && c != '\n'
+            && c != '\r'
+        {
+            for _ in 0..c.len_utf8() {
+                output.push(MARKER);
+            }
+            continue;
         }
         let in_url = urls.get(next_url).is_some_and(|url| url.start <= offset);
         output.push(
@@ -339,8 +374,8 @@ fn finish(
 /// New bare URLs that start in the runs of text, measured on the original text as linkify-it
 /// measures it. markdown-it's inline rule takes its URLs first, while inline content is parsed.
 /// The core rule then only sees the text tokens left, which end at the next URL or escape (see
-/// [`escapes`]), and never looks inside images. `in_images` picks the runs inside images or the
-/// others.
+/// [`escapes`]), and never looks inside images. Its pass runs only in a round where the inline
+/// rule finds nothing new. `in_images` picks the runs inside images or the others.
 ///
 /// Each pass looks at the places a URL may start in increasing order, so it takes linear time,
 /// however many there are.
@@ -349,6 +384,7 @@ fn find_urls(
     escapes: &[usize],
     runs: &[Run],
     known: &[Range<usize>],
+    quiet: &[Range<usize>],
     in_images: bool,
 ) -> Vec<Range<usize>> {
     let bytes = original.as_bytes();
@@ -357,7 +393,9 @@ fn find_urls(
         // The inline rule sees the rest of the paragraph, or of the image description.
         let visible = run.description_end.unwrap_or(original.len());
         for at in run.range.clone() {
+            // The syntax of a link inside an image's description is gone (see Scan::quiet).
             if matches!(bytes.get(at), Some(b'h' | b'H'))
+                && !inside(quiet, at)
                 && let Some(rule) = url_rule_at(original, at)
                 && (rule == UrlRule::Inline || !run.in_image)
             {
@@ -385,16 +423,19 @@ fn find_urls(
             }
         }
     }
+    // The core rule's text tokens are what the inline rule's URLs leave, and those can change
+    // how emphasis pairs around them, so it waits for a round that parses them as plain text.
+    if !found.is_empty() {
+        return found;
+    }
 
-    let mut taken: Vec<Range<usize>> = known.iter().chain(&found).cloned().collect();
-    taken.sort_unstable_by_key(|url| url.start);
     let mut covered = 0;
     let mut finder = UrlFinder::new(original);
     for &(at, run_end, _, rule) in &candidates {
-        if rule != UrlRule::Core || at < covered || inside(&taken, at) {
+        if rule != UrlRule::Core || at < covered || inside(known, at) {
             continue;
         }
-        let limit = token_end(escapes, at, run_end.min(next_start(&taken, at)));
+        let limit = token_end(escapes, at, run_end.min(next_start(known, at)));
         if let Some(end) = finder.url_end(at, limit, rule) {
             found.push(at..end);
             covered = end;
@@ -444,12 +485,22 @@ fn token_end(escapes: &[usize], start: usize, limit: usize) -> usize {
 
 /// What a parse of the rewritten source shows. Offsets are in the original text.
 struct Scan {
-    /// `<` characters that pulldown-cmark read as HTML.
+    /// `<` characters that pulldown-cmark read as HTML, and the `[` of each shortcut reference
+    /// that a blank label follows (see [`blank_label_follows`]): a marker after it keeps the label
+    /// from matching its definition, so the reference is text, as in markdown-it.
     html: Vec<usize>,
     /// Runs of text where a bare URL may start.
     text: Vec<Run>,
     /// The first tilde of each run of three that needs a backslash (see [`three_tilde_runs`]).
     tildes: Vec<usize>,
+    /// The syntax of each link inside an image's description: its `[`, and from its `]` to its
+    /// end, a collapsed reference's `[]` included. markdown-it doesn't look inside an image when
+    /// it decides whether brackets around it form a link, while pulldown-cmark, as CommonMark
+    /// says, lets no link hold another at any depth, so `[![a [b](c)](d)](e)` only links `e` in
+    /// markdown-it. With the syntax gone (the extractor drops U+0001, and line endings stay), the
+    /// brackets around pair as there, and the description reads as markdown-it's alt text: the
+    /// link's text alone.
+    quiet: Vec<Range<usize>>,
 }
 
 /// Text outside links and code. A run ends where markdown-it's text token would at the latest: at
@@ -478,6 +529,11 @@ fn scan(source: &str, inserted: &[(usize, char)]) -> Scan {
     let mut html = Vec::new();
     let mut text: Vec<Run> = Vec::new();
     let mut tildes = Vec::new();
+    let mut quiet = Vec::new();
+    // For each link the parser is inside: where it starts, where its content ends so far, whether
+    // it's an inline or reference link inside an image's description, and whether it's a
+    // collapsed reference, whose `[]` its events leave out.
+    let mut links: Vec<(usize, usize, bool, bool)> = Vec::new();
     let tilde_runs = TildeRuns::new(source);
     // The links and images the parser is inside: `true` for an image.
     let mut containers: Vec<bool> = Vec::new();
@@ -504,15 +560,62 @@ fn scan(source: &str, inserted: &[(usize, char)]) -> Scan {
         {
             *end = (*end).max(range.end);
         }
+        // Likewise a link's content. Its end event spans the whole link.
+        if !matches!(event, Event::End(TagEnd::Link))
+            && let Some((_, end, _, _)) = links.last_mut()
+        {
+            *end = (*end).max(range.end);
+        }
         match event {
-            Event::Start(Tag::Link { .. }) => containers.push(false),
-            Event::Start(Tag::Image { .. }) => {
+            Event::Start(Tag::Link { link_type, .. }) => {
+                let in_image = containers.contains(&true);
+                let bracketed = matches!(
+                    link_type,
+                    LinkType::Inline
+                        | LinkType::Reference
+                        | LinkType::Collapsed
+                        | LinkType::Shortcut
+                );
+                let collapsed = link_type == LinkType::Collapsed;
+                if link_type == LinkType::Shortcut
+                    && source.as_bytes().get(range.start) == Some(&b'[')
+                    && blank_label_follows(&source[range.end..])
+                {
+                    html.push(range.start);
+                }
+                links.push((
+                    range.start,
+                    range.start + 1,
+                    in_image && bracketed,
+                    collapsed,
+                ));
+                containers.push(false);
+            }
+            Event::Start(Tag::Image { link_type, .. }) => {
+                if link_type == LinkType::Shortcut
+                    && source.as_bytes().get(range.start + 1) == Some(&b'[')
+                    && blank_label_follows(&source[range.end..])
+                {
+                    html.push(range.start + 1);
+                }
                 containers.push(true);
                 open_images.push(descriptions.len());
                 descriptions.push(range.start);
             }
             Event::End(TagEnd::Link) => {
                 containers.pop();
+                if let Some((start, content_end, true, collapsed)) = links.pop()
+                    && source.as_bytes().get(start) == Some(&b'[')
+                    && source.as_bytes().get(content_end) == Some(&b']')
+                {
+                    let end = if collapsed && source[range.end..].starts_with("[]") {
+                        range.end + 2
+                    } else {
+                        range.end
+                    };
+                    quiet.push(to_original(start)..to_original(start) + 1);
+                    quiet.push(to_original(content_end)..to_original(end));
+                }
             }
             Event::End(TagEnd::Image) => {
                 containers.pop();
@@ -612,7 +715,32 @@ fn scan(source: &str, inserted: &[(usize, char)]) -> Scan {
         })
         .collect();
     let tildes = tildes.into_iter().map(to_original).collect();
-    Scan { html, text, tildes }
+    Scan {
+        html,
+        text,
+        tildes,
+        quiet,
+    }
+}
+
+/// Whether `rest` starts with a label of spaces and tabs alone, with at most one line ending. After
+/// `[text]`, markdown-it takes it as the label of a full reference, which no definition matches
+/// (`[b][ ]` isn't a link), while CommonMark doesn't count it as a label and links `[b]` as a
+/// shortcut reference.
+fn blank_label_follows(rest: &str) -> bool {
+    let Some(inside) = rest.strip_prefix('[') else {
+        return false;
+    };
+    let mut line_endings = 0;
+    for (index, c) in inside.char_indices() {
+        match c {
+            ']' => return index > 0,
+            ' ' | '\t' => {}
+            '\n' if line_endings == 0 => line_endings += 1,
+            _ => return false,
+        }
+    }
+    false
 }
 
 /// Runs of two and three tildes, found once per parse, for [`TildeRuns::find_escapes`].
@@ -859,7 +987,7 @@ mod tests {
         let text = "<b>x https://x.test/a_(b)";
         let url = text.find("https").unwrap_or_default()..text.len();
         assert_eq!(
-            rewrite(text, &insertions(&[0], &[]), &[url]),
+            rewrite(text, &insertions(&[0], &[]), &[url], &[]),
             "<\u{1}b>x https%%%x%test%a%%b%"
         );
     }

@@ -39,6 +39,8 @@ docs
 deploy
 scripts
 *.md
+# ...except the changelog, which the web app builds into its What's new page
+!CHANGELOG.md
 
 # Mobile app: only its package.json, which keeps `npm ci` in sync with the lockfile
 apps/mobile/**

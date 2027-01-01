@@ -4,7 +4,7 @@
 import type { ColorValue } from 'react-native';
 import Svg, { Circle, Path } from 'react-native-svg';
 
-export type GlyphName = 'chevronRight' | 'search' | 'clear' | 'alert' | 'info' | 'checkCircle';
+export type GlyphName = 'chevronRight' | 'search' | 'clear' | 'alert' | 'info' | 'checkCircle' | 'check';
 
 export interface GlyphProps {
   name: GlyphName;
@@ -54,6 +54,7 @@ export function Glyph({ name, color, size = 20 }: GlyphProps) {
           <Path d="m6.75 10.25 2.25 2.25 4.25-4.75" />
         </>
       )}
+      {name === 'check' && <Path d="m5 10.5 3.25 3.25 6.75-7.5" />}
     </Svg>
   );
 }

@@ -1,13 +1,16 @@
 /**
- * Beacon groups, posts and feeds API (v0.0.3): request and response shapes shared by the web and
- * mobile apps.
+ * Beacon groups, posts and feeds API (v0.0.3, with v0.0.4's post changes): request and response
+ * shapes shared by the web and mobile apps.
  *
- * Mirrors the contract in docs/plans/2026-12-31-v0.0.3-groups-posts.md. ./groups.contract.ts checks
- * at compile time that these are exactly the server's OpenAPI contract, as generated into
- * @beacon/api. All timestamps are RFC 3339 strings; all IDs are UUIDv7 strings.
+ * Mirrors the contracts in docs/plans/2026-12-31-v0.0.3-groups-posts.md and
+ * docs/plans/2026-12-31-v0.0.4-engagement-media.md. ./groups.contract.ts checks at compile time
+ * that these are exactly the server's OpenAPI contract, as generated into @beacon/api. All
+ * timestamps are RFC 3339 strings; all IDs are UUIDv7 strings.
  */
 
 import type { Page, UserSummary } from './accounts';
+import type { Poll, PollInput, ReactionSummary } from './engagement';
+import type { Attachment, AttachmentInput, LinkPreview } from './media';
 
 export type GroupPrivacy = 'open' | 'closed' | 'secret';
 /** Who may post: every member, or only group admins and moderators. */
@@ -75,6 +78,12 @@ export interface PostViewer {
   canEdit: boolean;
   canDelete: boolean;
   canPin: boolean;
+  /** Members of the group who can read the post, outside archived groups. */
+  canComment: boolean;
+  /** Members of the group who can read the post, outside archived groups. */
+  canReact: boolean;
+  /** The post's author and the group's admins and moderators. */
+  canSeeSeenBy: boolean;
 }
 
 export interface Post {
@@ -86,6 +95,22 @@ export interface Post {
   createdAt: string;
   editedAt: string | null;
   pinned: boolean;
+  /** Display order. */
+  attachments: Attachment[];
+  /** Null when there's no link, the author turned it off, it isn't fetched yet, or the post has attachments or a poll. */
+  linkPreview: LinkPreview | null;
+  /**
+   * The author turned the link preview off (`linkPreview: false`). It stays off through edits until
+   * an edit sends `linkPreview: true`, so edit mode shows the switch from this, not from `linkPreview`.
+   */
+  linkPreviewOff: boolean;
+  /** The body is the poll's question. */
+  poll: Poll | null;
+  reactions: ReactionSummary;
+  /** Visible comments, replies included. */
+  commentCount: number;
+  /** People other than the author who have seen the post. */
+  seenCount: number;
   viewer: PostViewer;
 }
 
@@ -133,9 +158,24 @@ export interface ChangeRoleRequest {
   role: GroupRole;
 }
 
-/** `POST /groups/{id}/posts` and `PATCH /posts/{id}` */
-export interface PostBodyRequest {
+/**
+ * `POST /groups/{id}/posts`. The body may be empty only when the post has attachments; a poll
+ * post's body is the question, and it can't have attachments.
+ */
+export interface CreatePostRequest {
   body: string;
+  attachments?: AttachmentInput[];
+  poll?: PollInput | null;
+  /** `false` turns off the preview of the body's first link. */
+  linkPreview?: boolean;
+}
+
+/** `PATCH /posts/{id}`: at least one field. `attachments` replaces the whole list; a poll can't be added or changed. */
+export interface UpdatePostRequest {
+  body?: string;
+  attachments?: AttachmentInput[];
+  /** Sticks through edits until it's sent again. */
+  linkPreview?: boolean;
 }
 
 /** Optional header on `POST /groups/{id}/posts`: a repeat with the same key returns the original post. */

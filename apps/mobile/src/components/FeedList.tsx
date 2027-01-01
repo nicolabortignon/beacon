@@ -13,6 +13,7 @@ import { ErrorNotice } from '@/components/ErrorNotice';
 import type { IconName } from '@/components/Icon';
 import { PostCard, usePostMenu } from '@/components/PostCard';
 import type { ApiError } from '@/lib/api';
+import { usePostViewability } from '@/lib/engagement/useViewReporting';
 import { newPostsAnnouncement, pendingCount, type FeedRow } from '@/lib/feed';
 import type { Feed } from '@/lib/useFeed';
 import { useNow } from '@/lib/useNow';
@@ -43,6 +44,11 @@ export interface FeedListProps {
  */
 const SHOWN_WHEN = [{ itemVisiblePercentThreshold: 60 }, { viewAreaCoveragePercentThreshold: 50 }] as const;
 
+/** The post in a feed row, for reporting which posts the person has seen (seen by). */
+export function feedRowPost(row: FeedRow): { id: string; authorId: string } | null {
+  return row.kind === 'post' ? { id: row.post.id, authorId: row.post.author.id } : null;
+}
+
 export function FeedList({ feed, showGroup, empty, loadingLabel, bottomInset = false }: FeedListProps) {
   const { spacing } = useTheme();
   const insets = useSafeAreaInsets();
@@ -64,7 +70,11 @@ export function FeedList({ feed, showGroup, empty, loadingLabel, bottomInset = f
     });
     if (ids.length > 0) shown.current(ids);
   }, []);
-  const viewability = useMemo(() => SHOWN_WHEN.map((viewabilityConfig) => ({ viewabilityConfig, onViewableItemsChanged })), [onViewableItemsChanged]);
+  const reportViews = usePostViewability(feedRowPost);
+  const viewability = useMemo(
+    () => [...SHOWN_WHEN.map((viewabilityConfig) => ({ viewabilityConfig, onViewableItemsChanged })), ...reportViews],
+    [onViewableItemsChanged, reportViews],
+  );
 
   return (
     <View style={{ flex: 1 }}>

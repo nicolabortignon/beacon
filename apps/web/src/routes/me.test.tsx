@@ -1,5 +1,6 @@
 import {screen, within} from '@testing-library/react';
 import {describe, expect, it} from 'vitest';
+import {askBeforeSigningOut, type SignOutQuestion} from '../lib/beforeSignOut';
 import {member, owner} from '../test/fixtures';
 import {renderApp} from '../test/renderApp';
 
@@ -54,5 +55,25 @@ describe('Me page', () => {
 
     expect(await screen.findByRole('heading', {level: 1, name: 'Sign in'})).toBeDefined();
     expect(router.state.location.pathname).toBe('/sign-in');
+  });
+
+  it('asks first when work on the page is waiting, as the account menu does', async () => {
+    let signOutAnyway: (() => void) | null = null;
+    const question: SignOutQuestion = signOut => {
+      signOutAnyway = signOut;
+    };
+    const withdraw = askBeforeSigningOut(question);
+    try {
+      const {user, router} = renderApp('/me');
+
+      await user.click(await screen.findByRole('button', {name: 'Sign out'}));
+      expect(signOutAnyway).not.toBeNull();
+      expect(router.state.location.pathname).toBe('/me');
+
+      signOutAnyway!();
+      expect(await screen.findByRole('heading', {level: 1, name: 'Sign in'})).toBeDefined();
+    } finally {
+      withdraw();
+    }
   });
 });

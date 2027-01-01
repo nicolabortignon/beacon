@@ -34,6 +34,10 @@ impl Person {
         Call::patch(uri).bearer(&self.token).json(body)
     }
 
+    pub fn put(&self, uri: &str, body: Value) -> Call {
+        Call::put(uri).bearer(&self.token).json(body)
+    }
+
     pub fn delete(&self, uri: &str) -> Call {
         Call::delete(uri).bearer(&self.token)
     }
@@ -217,6 +221,56 @@ impl TestApp {
     }
 }
 
+/// `fields` of `object`, with a field that's missing answered as `"missing"`, so a field left out
+/// can't pass for `null`.
+fn fields_of(object: &Value, fields: &[&str]) -> Value {
+    fields
+        .iter()
+        .map(|&field| {
+            let value = object.get(field).cloned().unwrap_or(json!("missing"));
+            (field.to_owned(), value)
+        })
+        .collect()
+}
+
+/// A post without media: no attachments and no link preview, as a post answers when it has
+/// neither (the test servers' link previews are off unless a test turns them on).
+pub fn assert_no_media(post: &Value) {
+    assert_eq!(
+        fields_of(post, &["attachments", "linkPreview"]),
+        json!({"attachments": [], "linkPreview": null}),
+        "{post}"
+    );
+}
+
+/// A post nobody has engaged with yet: no poll, no reactions, comments or views. (What the
+/// caller may do with it depends on who they are; each test checks that itself.)
+pub fn assert_no_engagement(post: &Value) {
+    assert_eq!(
+        fields_of(post, &["poll", "reactions", "commentCount", "seenCount"]),
+        json!({
+            "poll": null,
+            "reactions": {
+                "counts": {
+                    "like": 0, "love": 0, "celebrate": 0, "thanks": 0,
+                    "insightful": 0, "funny": 0, "sad": 0,
+                },
+                "total": 0,
+                "viewerReaction": null,
+            },
+            "commentCount": 0,
+            "seenCount": 0,
+        }),
+        "{post}"
+    );
+}
+
+/// Both of the above: a post without media that nobody has engaged with.
+pub fn assert_placeholders(post: &Value) {
+    assert_no_media(post);
+    assert_no_engagement(post);
+}
+
 /// `/api/v1/groups/{id}` and below.
 pub fn group_uri(group: &Value, rest: &str) -> String {
     format!("/api/v1/groups/{}{rest}", id_of(group))
@@ -233,12 +287,13 @@ pub fn send_in_background(app: &TestApp, call: Call) -> JoinHandle<(StatusCode, 
     tokio::spawn(async move { answer(app.send(call).await).await })
 }
 
-/// Begins a transaction of the test's own that holds the row of `table` with `id` locked until
-/// it commits or is dropped.
+/// Begins a transaction of the test's own that holds the row of `table` with `id` (for polls,
+/// the post's ID) locked until it commits or is dropped.
 pub async fn hold_row(app: &TestApp, table: &str, id: Uuid) -> Transaction<'static, Postgres> {
     let sql = match table {
         "groups" => "select 1 from groups where id = $1 for update",
         "posts" => "select 1 from posts where id = $1 for update",
+        "polls" => "select 1 from polls where post_id = $1 for update",
         _ => panic!("no lock for {table}"),
     };
     let mut held = app.db.begin().await.unwrap();

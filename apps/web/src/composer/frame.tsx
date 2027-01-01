@@ -1,6 +1,7 @@
 import type {GroupRef} from '@beacon/core';
 import {Button} from '@react-spectrum/s2';
 import {iconStyle, style} from '@react-spectrum/s2/style' with {type: 'macro'};
+import type {ReactNode} from 'react';
 import {audienceOf, PrivacyIcon} from '../groups/privacy';
 
 // The composer's frame, shared by the editor (Composer.tsx, which loads with Lexical) and the
@@ -97,13 +98,18 @@ export const hint = style({
   color: 'gray-700'
 });
 
-/** The foot of a new post's frame: who will see the post, the shortcut, and Post. */
+/**
+ * The foot of a new post's frame: who will see the post, anything to add to it (`actions`, such as
+ * attaching files), the shortcut, and Post, which is pending while the post waits to go.
+ */
 export function NewPostFooter({
   group,
   orgName,
   audienceId,
   hintId,
   isPostDisabled,
+  isPostPending = false,
+  actions,
   onPost
 }: {
   group: GroupRef | null;
@@ -111,6 +117,8 @@ export function NewPostFooter({
   audienceId: string;
   hintId: string;
   isPostDisabled: boolean;
+  isPostPending?: boolean;
+  actions?: ReactNode;
   onPost: () => void;
 }) {
   return (
@@ -122,8 +130,13 @@ export function NewPostFooter({
         {group ? audienceOf(group, orgName) : 'Choose a group to see who can read your post.'}
       </span>
       <div className={style({display: 'flex', alignItems: 'center', gap: 12})}>
+        {actions}
         <span id={hintId} className={hint}>{`${shortcut('Enter')} to post`}</span>
-        <Button variant="accent" isDisabled={isPostDisabled} onPress={onPost}>
+        <Button
+          variant="accent"
+          isDisabled={isPostDisabled}
+          isPending={isPostPending}
+          onPress={onPost}>
           Post
         </Button>
       </div>

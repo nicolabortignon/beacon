@@ -9,6 +9,7 @@ import { login, logout } from './accountsApi';
 import { createApiClient, type ApiClient, type ApiResult } from './api';
 import { USER_AGENT } from './deviceInfo';
 import { installMarker } from './installMarker';
+import { useMediaCaches } from './media/useMediaCaches';
 import { secureStore } from './secureStore';
 import { actionForCheck, checkSession, isForegroundTransition } from './sessionCheck';
 import { signInToServer } from './signInFlow';
@@ -77,6 +78,8 @@ export function SessionProvider({ children }: { children: ReactNode }) {
   useEffect(() => {
     if (signedOut) enqueue(() => clearSessionToken(secureStore));
   }, [signedOut]);
+  // Nor the last person's media: downloads, upload copies and cached images (swept at launch too).
+  useMediaCaches(signedOut);
 
   const api = useMemo(
     () =>
