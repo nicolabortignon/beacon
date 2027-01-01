@@ -1,5 +1,6 @@
 import type { ReactNode } from 'react';
 import { Pressable, Switch as NativeSwitch, View } from 'react-native';
+import { combinedLabel } from './componentModel';
 import { focusRingStyle, useFocusRing } from './focusRing';
 import { Glyph } from './Glyph';
 import { checkboxColors, radioAppearance, switchColors } from './selectionControlModel';
@@ -13,6 +14,8 @@ export interface ChoiceProps {
   /** Checks a radio, or toggles a checkbox. */
   onPress: () => void;
   disabled?: boolean;
+  /** A line under the label that explains the option, in Geist Mono; screen readers hear it as a hint. */
+  description?: string;
   accessibilityHint?: string;
   /** On a filled row, like an option in a card, rather than straight on the background. */
   filled?: boolean;
@@ -28,6 +31,7 @@ function ChoiceRow({
   checked,
   onPress,
   disabled = false,
+  description,
   accessibilityHint,
   filled = false,
   children,
@@ -35,18 +39,22 @@ function ChoiceRow({
   const theme = useTheme();
   const { colors, spacing, cornerRadius } = theme;
   const { focusVisible, focusProps } = useFocusRing();
+  const hasDescription = description !== undefined && description.trim() !== '';
+  const hint = combinedLabel([hasDescription ? description : null, accessibilityHint]);
+  const labelStyle = theme.textStyle('ui');
   return (
     <Pressable
       accessibilityRole={role}
       accessibilityLabel={label}
-      accessibilityHint={accessibilityHint}
+      accessibilityHint={hint === '' ? undefined : hint}
       accessibilityState={{ checked, disabled }}
       disabled={disabled}
       onPress={onPress}
       {...focusProps}
       style={({ pressed }) => ({
         flexDirection: 'row',
-        alignItems: 'center',
+        // With a description, the control lines up with the label's first line, as in S2.
+        alignItems: hasDescription ? 'flex-start' : 'center',
         gap: spacing[300],
         minHeight: theme.minTouchTarget,
         paddingVertical: spacing[100],
@@ -55,10 +63,19 @@ function ChoiceRow({
         backgroundColor: pressed ? colors.gray[200] : filled ? colors.backgroundLayer1 : 'transparent',
       })}
     >
-      {children(focusVisible)}
-      <Text variant="ui" tone={disabled ? 'disabled' : 'default'} style={[{ flex: 1 }, disabled ? null : { color: colors.neutralContent }]}>
-        {label}
-      </Text>
+      <View style={hasDescription ? { marginTop: Math.max(0, ((labelStyle.lineHeight ?? 0) - theme.controlSize.medium) / 2) } : null}>
+        {children(focusVisible)}
+      </View>
+      <View style={{ flex: 1, gap: spacing[50] }}>
+        <Text variant="ui" tone={disabled ? 'disabled' : 'default'} style={disabled ? null : { color: colors.neutralContent }}>
+          {label}
+        </Text>
+        {hasDescription ? (
+          <Text variant="meta" tone={disabled ? 'disabled' : 'subdued'}>
+            {description}
+          </Text>
+        ) : null}
+      </View>
     </Pressable>
   );
 }
@@ -93,11 +110,16 @@ export function Checkbox(props: ChoiceProps) {
   );
 }
 
-/** Spectrum 2's radio button, for choosing one option; put the options in a `radiogroup`. */
-export function Radio(props: ChoiceProps) {
+export interface RadioProps extends ChoiceProps {
+  /** Its group has an error: the ring turns negative, as in S2. `RadioGroup` sets it. */
+  invalid?: boolean;
+}
+
+/** Spectrum 2's radio button, for choosing one option; put the options in a `RadioGroup`. */
+export function Radio({ invalid = false, ...props }: RadioProps) {
   const theme = useTheme();
   const size = theme.controlSize.medium;
-  const { borderColor, borderWidth } = radioAppearance(theme.colors, size, { checked: props.checked, disabled: props.disabled ?? false });
+  const { borderColor, borderWidth } = radioAppearance(theme.colors, size, { checked: props.checked, disabled: props.disabled ?? false, invalid });
   return (
     <ChoiceRow {...props} role="radio">
       {(focusVisible) => <View style={[{ width: size, height: size, borderRadius: size / 2, borderWidth, borderColor }, focusRingStyle(theme.colors, focusVisible)]} />}

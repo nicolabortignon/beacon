@@ -14,6 +14,14 @@ Easier to see in the mobile app: a focus ring for keyboard users, switches that 
 - Switches are easier to see when off: the off track is now a mid grey, at least 3:1 against the page in light and dark, where it was a pale grey that almost disappeared on white.
 - Notice alerts have their own icon, a diamond, as in Spectrum 2, so they no longer look like error alerts in everything but colour.
 
+Text fields in the mobile app follow Spectrum 2 more closely, with an icon on every error, and a radio group is ready for reporting posts.
+
+### Added
+- A radio group among the mobile app's building blocks, as in Spectrum 2: a question, its options (each with an optional line of explanation), help underneath, and an error message that turns the options red and is read out when it appears. The mobile "Report" sheet will use it for its reasons.
+
+### Fixed
+- Text fields in the mobile app follow Spectrum 2 more closely: its spacing inside the field, a darker border with focus, help text that's easier to read and greys out with the field, and an alert icon before every error message, so errors don't rely on colour alone. Search fields get the same darker border with focus.
+
 ## [0.0.29] - 2027-01-01
 
 Profiles show the whole reporting line, from the top of the organisation down to the person's manager.

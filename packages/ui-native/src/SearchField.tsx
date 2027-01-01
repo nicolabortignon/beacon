@@ -1,5 +1,6 @@
 import { useRef, useState, type ComponentRef } from 'react';
 import { Pressable, TextInput, View, type StyleProp, type TextInputProps, type ViewStyle } from 'react-native';
+import { fieldBorderColor } from './fieldModel';
 import { focusRingStyle, useFocusRing } from './focusRing';
 import { Glyph } from './Glyph';
 import { useTheme } from './theme';
@@ -20,6 +21,7 @@ export function SearchField({ label, value, onChangeText, onFocus, onBlur, onPre
   const theme = useTheme();
   const { colors, spacing } = theme;
   const [focused, setFocused] = useState(false);
+  const [hovered, setHovered] = useState(false);
   const input = useRef<ComponentRef<typeof TextInput>>(null);
   const { focusVisible, focusProps } = useFocusRing({
     textInput: true,
@@ -39,6 +41,9 @@ export function SearchField({ label, value, onChangeText, onFocus, onBlur, onPre
 
   return (
     <View
+      // A pointer over the field (an iPad trackpad) darkens its border, as S2's hover does.
+      onPointerEnter={() => setHovered(true)}
+      onPointerLeave={() => setHovered(false)}
       style={[
         {
           flexDirection: 'row',
@@ -48,7 +53,7 @@ export function SearchField({ label, value, onChangeText, onFocus, onBlur, onPre
           paddingLeft: spacing[300],
           paddingRight: spacing[100],
           borderWidth: theme.borderWidth[200],
-          borderColor: focused ? colors.borderStrong : colors.border,
+          borderColor: fieldBorderColor(colors, { focused, hovered, invalid: false, disabled: false }),
           borderRadius: 9999,
           borderCurve: 'continuous',
           backgroundColor: colors.backgroundBase,

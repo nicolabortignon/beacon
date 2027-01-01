@@ -1,5 +1,7 @@
-import { useEffect, useRef, useState, type ComponentRef, type Ref } from 'react';
-import { AccessibilityInfo, TextInput, View, type StyleProp, type TextInputProps, type ViewStyle } from 'react-native';
+import { useState, type ComponentRef, type Ref } from 'react';
+import { TextInput, View, type StyleProp, type TextInputProps, type ViewStyle } from 'react-native';
+import { FieldHelpText, useAnnouncedError } from './FieldHelpText';
+import { fieldBorderColor, fieldHelp, fieldPadding } from './fieldModel';
 import { focusRingStyle, useFocusRing } from './focusRing';
 import { Text } from './Text';
 import { useTheme } from './theme';
@@ -16,7 +18,10 @@ export interface TextFieldProps extends Omit<TextInputProps, 'style' | 'editable
   ref?: Ref<ComponentRef<typeof TextInput>>;
 }
 
-/** Spectrum 2 style text field: label above, 2px outline, helper or error text below; S2's focus ring with a keyboard. */
+/**
+ * Spectrum 2 style text field: label above, 2px outline, helper or error text below (the error after
+ * S2's alert icon); S2's padding and border colours, and its focus ring with a keyboard.
+ */
 export function TextField({
   label,
   description,
@@ -36,6 +41,7 @@ export function TextField({
   const theme = useTheme();
   const { colors, spacing } = theme;
   const [focused, setFocused] = useState(false);
+  const [hovered, setHovered] = useState(false);
   const { focusVisible, focusProps } = useFocusRing({
     textInput: true,
     onFocus: (event) => {
@@ -51,27 +57,15 @@ export function TextField({
     onKeyDown,
     onKeyUp,
   });
-  const invalid = errorMessage !== undefined && errorMessage !== '';
-  const helper = invalid ? errorMessage : description;
-  const announcedError = useRef<string | undefined>(undefined);
+  const help = fieldHelp(description, errorMessage);
+  const invalid = help?.invalid === true;
+  useAnnouncedError(errorMessage);
 
-  // Screen readers don't read text that appears later on their own, so announce each new error.
-  useEffect(() => {
-    if (errorMessage !== undefined && errorMessage !== '' && errorMessage !== announcedError.current) {
-      // Queued, so VoiceOver doesn't cut it off right after the button press that caused it.
-      AccessibilityInfo.announceForAccessibilityWithOptions(errorMessage, { queue: true });
-    }
-    announcedError.current = errorMessage === '' ? undefined : errorMessage;
-  }, [errorMessage]);
-
-  let borderColor: string = colors.border;
-  if (disabled) borderColor = colors.disabledBorder;
-  else if (invalid) borderColor = focused ? colors.negativeBorderFocus : colors.negativeBorder;
-  else if (focused) borderColor = colors.borderStrong;
-
+  const borderColor = fieldBorderColor(colors, { focused, hovered, invalid, disabled });
   const textStyle = theme.textStyle('ui');
-  // Multiline fields (a bio) start four lines tall and keep the ramp's line height.
-  const lines = textStyle.lineHeight ?? textStyle.fontSize ?? 17;
+  const lineHeight = textStyle.lineHeight ?? textStyle.fontSize ?? 17;
+  const border = theme.borderWidth[200];
+  const padding = fieldPadding(theme.minTouchTarget, lineHeight, border);
 
   return (
     <View style={[{ gap: spacing[85], alignSelf: 'stretch' }, style]}>
@@ -83,7 +77,7 @@ export function TextField({
       <TextInput
         ref={ref}
         accessibilityLabel={label}
-        accessibilityHint={helper}
+        accessibilityHint={help?.text}
         accessibilityState={{ disabled }}
         editable={!disabled}
         placeholderTextColor={colors.detailText}
@@ -91,16 +85,20 @@ export function TextField({
         keyboardAppearance={theme.colorScheme}
         multiline={multiline}
         {...focusProps}
+        // A pointer over the field (an iPad trackpad) darkens its border, as S2's hover does.
+        onPointerEnter={() => setHovered(true)}
+        onPointerLeave={() => setHovered(false)}
         style={[
           textStyle,
           {
             // Line height on a single-line TextInput misplaces the text on iOS; height does the job.
             lineHeight: multiline ? textStyle.lineHeight : undefined,
-            minHeight: multiline ? lines * 4 + spacing[200] * 2 : theme.minTouchTarget,
+            // Multiline fields (a bio) start four lines tall.
+            minHeight: multiline ? lineHeight * 4 + padding.vertical * 2 + border * 2 : theme.minTouchTarget,
             textAlignVertical: multiline ? 'top' : 'center',
-            paddingHorizontal: spacing[300],
-            paddingVertical: multiline ? spacing[200] : spacing[100],
-            borderWidth: theme.borderWidth[200],
+            paddingHorizontal: padding.horizontal,
+            paddingVertical: padding.vertical,
+            borderWidth: border,
             borderRadius: theme.cornerRadius.medium,
             borderCurve: 'continuous',
             borderColor,
@@ -111,11 +109,7 @@ export function TextField({
         ]}
         {...props}
       />
-      {helper !== undefined && helper !== '' ? (
-        <Text variant="meta" tone={invalid ? 'negative' : 'default'} aria-hidden>
-          {helper}
-        </Text>
-      ) : null}
+      <FieldHelpText help={help} disabled={disabled} hidden />
     </View>
   );
 }

@@ -49,6 +49,20 @@ describe('radioAppearance', () => {
     const c = colors.dark;
     expect(radioAppearance(c, size, { checked: true, disabled: true }).borderColor).toBe(c.disabledContent);
   });
+
+  it('turns the ring negative in an invalid group, checked or not, as S2 does', () => {
+    for (const scheme of schemes) {
+      const c = colors[scheme];
+      expect(radioAppearance(c, size, { checked: false, disabled: false, invalid: true })).toEqual({ borderColor: c.negativeBorder, borderWidth: 2 });
+      expect(radioAppearance(c, size, { checked: true, disabled: false, invalid: true }).borderColor).toBe(c.negativeBorder);
+      expect(contrastRatio(c.negativeBorder, c.backgroundBase), scheme).toBeGreaterThanOrEqual(3);
+    }
+  });
+
+  it('keeps a disabled radio in the disabled colour even when its group is invalid', () => {
+    const c = colors.light;
+    expect(radioAppearance(c, size, { checked: false, disabled: true, invalid: true }).borderColor).toBe(c.disabledContent);
+  });
 });
 
 describe('switchColors', () => {
