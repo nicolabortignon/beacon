@@ -1,0 +1,246 @@
+import {act, screen, within} from '@testing-library/react';
+import {useState} from 'react';
+import {describe, expect, it, vi} from 'vitest';
+import {PageHeading} from '../app/PageHeading';
+import {postHref} from '../lib/links';
+import {renderComponent} from '../test/renderComponent';
+import {type Announcement, AnnouncementBanner, AnnouncementStrip} from './AnnouncementBanner';
+
+const hoursAgo = (hours: number) => new Date(Date.now() - hours * 3_600_000).toISOString();
+
+function announcementFixture(n: number, overrides: Partial<Announcement> = {}): Announcement {
+  return {
+    id: `a${n}`,
+    title: `Announcement ${n}`,
+    authorName: 'Maya Lindqvist',
+    groupName: 'Everyone',
+    publishedAt: hoursAgo(n),
+    excerpt: `What announcement ${n} says.`,
+    href: postHref(`p${n}`),
+    ...overrides
+  };
+}
+
+const office = announcementFixture(1, {
+  title: 'The office is closed on Friday',
+  excerpt: 'The building is being rewired. Work from home if you can.',
+  publishedAt: hoursAgo(3)
+});
+
+const articleNamed = (name: string) => screen.getByRole('article', {name});
+
+describe('AnnouncementBanner', () => {
+  it('is an article named by its title, which links to the announcement', () => {
+    renderComponent(<AnnouncementBanner {...office} onAcknowledge={() => {}} />);
+    const article = articleNamed('The office is closed on Friday');
+
+    expect(within(article).getByRole('heading', {level: 2}).textContent).toBe(office.title);
+    const links = within(article).getAllByRole('link');
+    expect(links.map(link => link.textContent)).toEqual([office.title]);
+    expect(links[0]!.getAttribute('href')).toBe('/posts/p1');
+  });
+
+  it('says it is an announcement, who posted it, where and when, and what it says', () => {
+    renderComponent(<AnnouncementBanner {...office} onAcknowledge={() => {}} />);
+    const article = articleNamed(office.title);
+
+    expect(within(article).getByText('Announcement')).toBeDefined();
+    expect(within(article).getByText('Maya Lindqvist')).toBeDefined();
+    expect(within(article).getByText('Everyone')).toBeDefined();
+    const time = article.querySelector('time');
+    expect(time?.getAttribute('dateTime')).toBe(office.publishedAt);
+    expect(time?.textContent).toBe('3 hours ago');
+    expect(within(article).getByText(office.excerpt)).toBeDefined();
+    const description = document.getElementById(article.getAttribute('aria-describedby')!);
+    expect(description?.textContent).toBe(office.excerpt);
+  });
+
+  it('leaves the group out when there is none', () => {
+    renderComponent(
+      <AnnouncementBanner {...office} groupName={undefined} onAcknowledge={() => {}} />
+    );
+
+    expect(within(articleNamed(office.title)).queryByText('Everyone')).toBeNull();
+  });
+
+  it('calls back when Acknowledge is pressed, with the keyboard too', async () => {
+    const onAcknowledge = vi.fn();
+    const {user} = renderComponent(
+      <AnnouncementBanner {...office} onAcknowledge={onAcknowledge} />
+    );
+    const button = screen.getByRole('button', {name: 'Acknowledge'});
+
+    await user.click(button);
+    expect(onAcknowledge).toHaveBeenCalledTimes(1);
+
+    await user.keyboard('{Enter}');
+    expect(onAcknowledge).toHaveBeenCalledTimes(2);
+    expect(document.activeElement).toBe(button);
+  });
+
+  it('describes Acknowledge with the title, so each button says what it acknowledges', () => {
+    renderComponent(<AnnouncementBanner {...office} onAcknowledge={() => {}} />);
+    const button = screen.getByRole('button', {name: 'Acknowledge'});
+
+    const ids = button.getAttribute('aria-describedby')?.split(' ') ?? [];
+    expect(ids.map(id => document.getElementById(id)?.textContent)).toContain(office.title);
+  });
+
+  it('is pending while acknowledging: still focusable, but pressing does nothing', async () => {
+    const onAcknowledge = vi.fn();
+    const {user} = renderComponent(
+      <AnnouncementBanner {...office} onAcknowledge={onAcknowledge} isAcknowledging />
+    );
+    const button = screen.getByRole('button', {name: /Acknowledge/});
+
+    expect(button.getAttribute('aria-disabled')).toBe('true');
+    await user.click(button);
+    expect(onAcknowledge).not.toHaveBeenCalled();
+    expect(document.activeElement).toBe(button);
+  });
+});
+
+/**
+ * The strip as a page holds it: the page heading above it, and the announcements in state, so a
+ * test can show a shorter list, as the page would once the server has the acknowledgement.
+ */
+function renderStrip(initial: Announcement[], acknowledgingIds?: ReadonlySet<string>) {
+  const onAcknowledge = vi.fn();
+  let setAnnouncements: (next: Announcement[]) => void = () => {};
+  function Page() {
+    const [announcements, set] = useState(initial);
+    setAnnouncements = set;
+    return (
+      <>
+        <PageHeading>Home</PageHeading>
+        <AnnouncementStrip
+          announcements={announcements}
+          onAcknowledge={onAcknowledge}
+          acknowledgingIds={acknowledgingIds}
+        />
+        <button type="button">Elsewhere</button>
+      </>
+    );
+  }
+  const result = renderComponent(<Page />);
+  const show = (next: Announcement[]) => act(() => setAnnouncements(next));
+  return {...result, onAcknowledge, show};
+}
+
+const strip = () => screen.queryByRole('region', {name: 'Announcements'});
+const acknowledgeIn = (title: string) =>
+  within(articleNamed(title)).getByRole('button', {name: 'Acknowledge'});
+const liveRegion = () => document.querySelector('[aria-live="polite"]');
+
+describe('AnnouncementStrip', () => {
+  const first = announcementFixture(1);
+  const second = announcementFixture(2);
+  const third = announcementFixture(3);
+
+  it('is a region named "Announcements" with the banners in the given order', () => {
+    renderStrip([second, first, third]);
+
+    const titles = within(strip()!)
+      .getAllByRole('article')
+      .map(article => within(article).getByRole('heading').textContent);
+    expect(titles).toEqual(['Announcement 2', 'Announcement 1', 'Announcement 3']);
+  });
+
+  it('shows nothing when there are no announcements, but keeps its live region', () => {
+    renderStrip([]);
+
+    expect(strip()).toBeNull();
+    expect(screen.queryByRole('article')).toBeNull();
+    expect(liveRegion()?.textContent).toBe('');
+  });
+
+  it('calls back with the id of the announcement acknowledged', async () => {
+    const {user, onAcknowledge} = renderStrip([first, second]);
+
+    await user.click(acknowledgeIn('Announcement 2'));
+
+    expect(onAcknowledge).toHaveBeenCalledExactlyOnceWith('a2');
+  });
+
+  it('shows which announcements are being acknowledged', () => {
+    renderStrip([first, second], new Set(['a2']));
+
+    expect(acknowledgeIn('Announcement 1').getAttribute('aria-disabled')).toBeNull();
+    expect(
+      within(articleNamed('Announcement 2'))
+        .getByRole('button', {name: /Acknowledge/})
+        .getAttribute('aria-disabled')
+    ).toBe('true');
+  });
+
+  it('moves focus to the next announcement once the acknowledged one goes', async () => {
+    const {user, show} = renderStrip([first, second, third]);
+
+    await user.click(acknowledgeIn('Announcement 2'));
+    show([first, third]);
+
+    expect(document.activeElement).toBe(articleNamed('Announcement 3'));
+    expect(liveRegion()?.textContent).toBe('Announcement acknowledged');
+  });
+
+  it('moves focus to the previous announcement when the last one goes', async () => {
+    const {user, show} = renderStrip([first, second, third]);
+
+    // Each banner is two tab stops, its title and Acknowledge; the banner itself is not one.
+    for (let stop = 0; stop < 6; stop++) await user.tab();
+    expect(document.activeElement).toBe(acknowledgeIn('Announcement 3'));
+    await user.keyboard('{Enter}');
+    show([first, second]);
+
+    expect(document.activeElement).toBe(articleNamed('Announcement 2'));
+    expect(liveRegion()?.textContent).toBe('Announcement acknowledged');
+  });
+
+  it('moves focus to the page heading when none are left', async () => {
+    const {user, show} = renderStrip([first]);
+
+    await user.click(acknowledgeIn('Announcement 1'));
+    show([]);
+
+    expect(strip()).toBeNull();
+    expect(document.activeElement).toBe(screen.getByRole('heading', {name: 'Home', level: 1}));
+    expect(liveRegion()?.textContent).toBe('Announcement acknowledged');
+  });
+
+  it('leaves focus alone when the reader has moved on before the announcement goes', async () => {
+    const {user, show} = renderStrip([first, second]);
+
+    await user.click(acknowledgeIn('Announcement 1'));
+    const elsewhere = screen.getByRole('button', {name: 'Elsewhere'});
+    act(() => elsewhere.focus());
+    show([second]);
+
+    expect(document.activeElement).toBe(elsewhere);
+    expect(liveRegion()?.textContent).toBe('Announcement acknowledged');
+  });
+
+  it('neither moves focus nor announces when one goes that wasn’t acknowledged here', async () => {
+    const {user, show} = renderStrip([first, second]);
+
+    await user.click(acknowledgeIn('Announcement 2'));
+    show([second]);
+
+    expect(document.activeElement).toBe(acknowledgeIn('Announcement 2'));
+    expect(liveRegion()?.textContent).toBe('');
+  });
+
+  it('announces each acknowledgement, even when the words are the same', async () => {
+    const {user, show} = renderStrip([first, second]);
+
+    await user.click(acknowledgeIn('Announcement 1'));
+    show([second]);
+    const firstMessage = liveRegion()?.firstElementChild;
+    expect(firstMessage?.textContent).toBe('Announcement acknowledged');
+    await user.click(acknowledgeIn('Announcement 2'));
+    show([]);
+
+    // A new node, not the same text left in place: screen readers announce additions.
+    expect(liveRegion()?.textContent).toBe('Announcement acknowledged');
+    expect(liveRegion()?.firstElementChild).not.toBe(firstMessage);
+  });
+});
