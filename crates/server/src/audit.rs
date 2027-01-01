@@ -48,6 +48,12 @@ pub enum Action {
     SampleDataAdded,
     /// An owner removed sample data (with what was removed).
     SampleDataRemoved,
+    /// An organisation owner or admin published one of their posts as an announcement.
+    AnnouncementPublished,
+    /// An announcement was ended, unpinning it for everyone (with its report as it ended).
+    AnnouncementEnded,
+    /// An announcement was un-published, taken back (with its report at that moment).
+    AnnouncementUnpublished,
 }
 
 impl Action {
@@ -76,6 +82,9 @@ impl Action {
             Self::PollClosed => "poll.closed",
             Self::SampleDataAdded => "sample_data.added",
             Self::SampleDataRemoved => "sample_data.removed",
+            Self::AnnouncementPublished => "announcement.published",
+            Self::AnnouncementEnded => "announcement.ended",
+            Self::AnnouncementUnpublished => "announcement.unpublished",
         }
     }
 }
@@ -85,8 +94,8 @@ impl Action {
 pub struct Entry {
     pub actor: Option<Uuid>,
     pub action: Action,
-    /// The kind of thing acted on: `instance`, `invite`, `session`, `user`, `group`, `post` or
-    /// `comment`. Sample data is about the `instance`.
+    /// The kind of thing acted on: `instance`, `invite`, `session`, `user`, `group`, `post`,
+    /// `comment` or `announcement`. Sample data is about the `instance`.
     pub target_type: &'static str,
     pub target_id: Option<Uuid>,
     /// Facts about the change. Never secrets, and for profile edits only field names.

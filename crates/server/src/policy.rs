@@ -62,6 +62,10 @@ pub enum Denied {
     PinLimit,
     /// The poll is closed: `409 poll_closed`.
     PollClosed,
+    /// The announcement has ended: `409 announcement_ended`.
+    AnnouncementEnded,
+    /// [`MAX_LIVE_ANNOUNCEMENTS`] announcements are live already: `409 announcement_limit`.
+    AnnouncementLimit,
 }
 
 /// A rule's answer.
@@ -78,6 +82,8 @@ impl From<Denied> for ApiError {
             Denied::PrivacyWidening => Self::PrivacyWidening,
             Denied::PinLimit => Self::PinLimit,
             Denied::PollClosed => Self::PollClosed,
+            Denied::AnnouncementEnded => Self::AnnouncementEnded,
+            Denied::AnnouncementLimit => Self::AnnouncementLimit,
         }
     }
 }
@@ -489,6 +495,92 @@ pub fn view_counts(group: &GroupFacts, actor: &Actor, is_author: bool) -> bool {
     !is_author && read_posts(group, actor).is_ok()
 }
 
+// Company announcements.
+//
+// An announcement is a post in the company group that its author, an organisation owner or
+// admin, published as one. Everything about it follows the post: someone who can't read the post
+// gets `NotFound`, as for comments and reactions. The company group is open, so today that's
+// nobody, but the rules don't count on it.
+
+/// Most announcements that can be live at once, across the organisation.
+pub const MAX_LIVE_ANNOUNCEMENTS: i64 = 3;
+
+/// Whether `actor` may publish company announcements, end them and un-publish them: the
+/// organisation's owners and admins. The one place that names who publishes, so a comms admin
+/// role can join it later.
+pub fn can_publish_announcements(actor: OrgRole) -> bool {
+    matches!(actor, OrgRole::Owner | OrgRole::Admin)
+}
+
+/// Publishing a post as an announcement: its author, when they may publish announcements and
+/// the post is in the company group. Nobody puts someone else's words at the top of everyone's
+/// feed.
+pub fn publish_announcement(group: &GroupFacts, actor: &Actor, is_author: bool) -> Decision {
+    read_engagement(group, actor)?;
+    allow_if(
+        can_publish_announcements(actor.org_role),
+        "Only the organisation's owners and admins can publish announcements.",
+    )?;
+    allow_if(
+        group.is_company,
+        "Only posts in the company group can be announcements.",
+    )?;
+    allow_if(
+        is_author,
+        "Only its author can make a post an announcement.",
+    )
+}
+
+/// Publishing one more announcement when `live` are live already.
+pub fn announcement_limit(live: i64) -> Decision {
+    if live < MAX_LIVE_ANNOUNCEMENTS {
+        Ok(())
+    } else {
+        Err(Denied::AnnouncementLimit)
+    }
+}
+
+/// Ending and un-publishing an announcement: whoever may publish announcements, not only its
+/// author.
+pub fn manage_announcement(group: &GroupFacts, actor: &Actor) -> Decision {
+    read_engagement(group, actor)?;
+    allow_if(
+        can_publish_announcements(actor.org_role),
+        "Only the organisation's owners and admins can end or un-publish announcements.",
+    )
+}
+
+/// Seeing who has acknowledged an announcement and who hasn't: its author (even once they're no
+/// longer an owner or admin), and whoever may publish announcements.
+pub fn see_announcement_report(group: &GroupFacts, actor: &Actor, is_author: bool) -> Decision {
+    read_engagement(group, actor)?;
+    allow_if(
+        is_author || can_publish_announcements(actor.org_role),
+        "Only the announcement's author and the organisation's owners and admins can see who \
+         has acknowledged it.",
+    )
+}
+
+/// Acknowledging an announcement, or dismissing one that doesn't ask for acknowledgement:
+/// everyone who can read it but its author, while it's `live`.
+pub fn acknowledge_announcement(
+    group: &GroupFacts,
+    actor: &Actor,
+    is_author: bool,
+    live: bool,
+) -> Decision {
+    read_engagement(group, actor)?;
+    allow_if(
+        !is_author,
+        "You published this announcement, so it needs no acknowledgement from you.",
+    )?;
+    if live {
+        Ok(())
+    } else {
+        Err(Denied::AnnouncementEnded)
+    }
+}
+
 /// SQL for [`read_posts`], so lists and feeds filter exactly as single posts are checked:
 /// whether the caller may read posts in group `g`, where `vm` is the caller's membership row,
 /// left-joined (null when they aren't a member). A literal for `concat!`.
@@ -578,7 +670,7 @@ mod group_tests {
     //! posting mode, group role and organisation role. Tables have one row per kind of group and
     //! one letter per group role (admin, moderator, member, not a member):
     //! `Y` allowed, `N` not found (404), `F` forbidden (403), `A` group archived (409),
-    //! `C` company group (409), `X` poll closed (409).
+    //! `C` company group (409), `X` poll closed (409), `E` announcement ended (409).
 
     use super::*;
 
@@ -617,6 +709,8 @@ mod group_tests {
             Err(Denied::PrivacyWidening) => 'W',
             Err(Denied::PinLimit) => 'P',
             Err(Denied::PollClosed) => 'X',
+            Err(Denied::AnnouncementEnded) => 'E',
+            Err(Denied::AnnouncementLimit) => 'M',
         }
     }
 
@@ -1593,10 +1687,152 @@ mod group_tests {
         );
     }
 
+    // Company announcements.
+
+    /// A table where every group answers `readers`, and everyone who can't read its posts `N`:
+    /// the shape of every announcement rule, whose answer doesn't depend on the group beyond
+    /// that (and, for publishing, on being the company group).
+    fn readers_answer(readers: &str) -> Table<'static> {
+        let all: &'static str = match readers {
+            "Y" => "Y Y Y Y",
+            "F" => "F F F F",
+            "E" => "E E E E",
+            _ => panic!("no table for {readers}"),
+        };
+        let members: &'static str = match readers {
+            "Y" => "Y Y Y N",
+            "F" => "F F F N",
+            "E" => "E E E N",
+            _ => unreachable!(),
+        };
+        [
+            ("open", all),
+            ("open archived", all),
+            ("closed", members),
+            ("closed archived", members),
+            ("secret", members),
+            ("secret archived", members),
+            ("company", all),
+            ("company archived", all),
+        ]
+    }
+
+    #[test]
+    fn owners_and_admins_publish_announcements() {
+        let allowed: Vec<OrgRole> = EVERYONE
+            .into_iter()
+            .filter(|role| can_publish_announcements(*role))
+            .collect();
+
+        assert_eq!(allowed, [OrgRole::Owner, OrgRole::Admin]);
+    }
+
+    #[test]
+    fn owners_and_admins_make_their_own_company_group_posts_announcements() {
+        let author = |g: &GroupFacts, a: &Actor| publish_announcement(g, a, true);
+        let not_author = |g: &GroupFacts, a: &Actor| publish_announcement(g, a, false);
+        check(
+            author,
+            &ANY_POSTING,
+            &ORG_ADMINS,
+            [
+                ("open", "F F F F"),
+                ("open archived", "F F F F"),
+                ("closed", "F F F N"),
+                ("closed archived", "F F F N"),
+                ("secret", "F F F N"),
+                ("secret archived", "F F F N"),
+                ("company", "Y Y Y Y"),
+                ("company archived", "Y Y Y Y"),
+            ],
+        );
+        check(not_author, &ANY_POSTING, &ORG_ADMINS, readers_answer("F"));
+        for rule in [author, not_author] {
+            check(rule, &ANY_POSTING, &[OrgRole::Member], readers_answer("F"));
+        }
+    }
+
+    #[test]
+    fn owners_and_admins_end_and_unpublish_announcements_they_can_read() {
+        check(
+            manage_announcement,
+            &ANY_POSTING,
+            &ORG_ADMINS,
+            readers_answer("Y"),
+        );
+        check(
+            manage_announcement,
+            &ANY_POSTING,
+            &[OrgRole::Member],
+            readers_answer("F"),
+        );
+    }
+
+    #[test]
+    fn the_author_owners_and_admins_see_an_announcements_report() {
+        let author = |g: &GroupFacts, a: &Actor| see_announcement_report(g, a, true);
+        let not_author = |g: &GroupFacts, a: &Actor| see_announcement_report(g, a, false);
+        // Even an author who is no longer an owner or admin.
+        check(author, &ANY_POSTING, &EVERYONE, readers_answer("Y"));
+        check(not_author, &ANY_POSTING, &ORG_ADMINS, readers_answer("Y"));
+        check(
+            not_author,
+            &ANY_POSTING,
+            &[OrgRole::Member],
+            readers_answer("F"),
+        );
+    }
+
+    #[test]
+    fn readers_but_the_author_acknowledge_live_announcements() {
+        let rule = |is_author: bool, live: bool| {
+            move |g: &GroupFacts, a: &Actor| acknowledge_announcement(g, a, is_author, live)
+        };
+        check(
+            rule(false, true),
+            &ANY_POSTING,
+            &EVERYONE,
+            readers_answer("Y"),
+        );
+        check(
+            rule(false, false),
+            &ANY_POSTING,
+            &EVERYONE,
+            readers_answer("E"),
+        );
+        for live in [true, false] {
+            check(
+                rule(true, live),
+                &ANY_POSTING,
+                &EVERYONE,
+                readers_answer("F"),
+            );
+        }
+    }
+
+    #[test]
+    fn at_most_three_announcements_are_live_at_once() {
+        let answers: Vec<char> = (0..=4)
+            .map(|live| letter(announcement_limit(live)))
+            .collect();
+
+        assert_eq!(answers, ['Y', 'Y', 'Y', 'M', 'M']);
+    }
+
     #[test]
     fn denials_answer_with_their_problem() {
         use axum::http::StatusCode;
         let answers = [
+            (
+                Denied::AnnouncementEnded,
+                StatusCode::CONFLICT,
+                "announcement_ended",
+            ),
+            (
+                Denied::AnnouncementLimit,
+                StatusCode::CONFLICT,
+                "announcement_limit",
+            ),
             (Denied::NotFound, StatusCode::NOT_FOUND, "not_found"),
             (Denied::Forbidden("no"), StatusCode::FORBIDDEN, "forbidden"),
             (Denied::Archived, StatusCode::CONFLICT, "group_archived"),
