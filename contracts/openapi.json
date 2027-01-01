@@ -4418,6 +4418,234 @@
         ]
       }
     },
+    "/api/v1/org-chart": {
+      "get": {
+        "tags": [
+          "people"
+        ],
+        "summary": "The top of the org chart",
+        "description": "Active people without an active manager: nobody set, or a manager who has been\ndeactivated. People with reports come first, so the head of the organisation leads, then\neveryone by name. Paginated with `cursor` and `limit`.",
+        "operationId": "getOrgChartTop",
+        "parameters": [
+          {
+            "name": "cursor",
+            "in": "query",
+            "description": "The `nextCursor` of the previous page.",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "limit",
+            "in": "query",
+            "description": "Page size, 1 to 200 (default 50).",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "format": "int32",
+              "maximum": 200,
+              "minimum": 1
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "A page of the top of the chart.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/OrgChartPage"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "`unauthorized`.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiProblem"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "`validation_failed`: a bad `limit` or `cursor`.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiProblem"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "session": []
+          },
+          {
+            "bearer": []
+          }
+        ]
+      }
+    },
+    "/api/v1/org-chart/{id}/chain": {
+      "get": {
+        "tags": [
+          "people"
+        ],
+        "summary": "Where a person sits in the org chart",
+        "description": "The person's managers, from the highest one reachable down to the person, who comes last:\nwhat \"Show in org chart\" opens. Each with their number of reports.",
+        "operationId": "getOrgChartChain",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "description": "The person's ID.",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Their chain, from the top down.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/OrgChartChain"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "`unauthorized`.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiProblem"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "`not_found`: nobody active has this ID.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiProblem"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "session": []
+          },
+          {
+            "bearer": []
+          }
+        ]
+      }
+    },
+    "/api/v1/org-chart/{id}/reports": {
+      "get": {
+        "tags": [
+          "people"
+        ],
+        "summary": "A person's direct reports",
+        "description": "The active people who report to a person directly, by name, each with their own number of\nreports. Paginated with `cursor` and `limit`.",
+        "operationId": "getOrgChartReports",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "description": "The manager's ID.",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          },
+          {
+            "name": "cursor",
+            "in": "query",
+            "description": "The `nextCursor` of the previous page.",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "limit",
+            "in": "query",
+            "description": "Page size, 1 to 200 (default 50).",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "format": "int32",
+              "maximum": 200,
+              "minimum": 1
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "A page of their direct reports.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/OrgChartPage"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "`unauthorized`.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiProblem"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "`not_found`: nobody active has this ID.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiProblem"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "`validation_failed`: a bad `limit` or `cursor`.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiProblem"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "session": []
+          },
+          {
+            "bearer": []
+          }
+        ]
+      }
+    },
     "/api/v1/post-views": {
       "post": {
         "tags": [
@@ -8106,6 +8334,87 @@
               "null"
             ],
             "description": "Pass as `cursor` for the next page; `null` on the last page."
+          }
+        }
+      },
+      "OrgChartChain": {
+        "type": "object",
+        "description": "Where a person sits in the org chart.",
+        "required": [
+          "people"
+        ],
+        "properties": {
+          "people": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/OrgChartPerson"
+            },
+            "description": "From the highest manager reachable down to the person, who comes last. It stops at\nsomeone without an active manager, before meeting anyone twice, or after 64 people."
+          }
+        }
+      },
+      "OrgChartPage": {
+        "type": "object",
+        "description": "A page of one level of the org chart.",
+        "required": [
+          "items",
+          "nextCursor"
+        ],
+        "properties": {
+          "items": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/OrgChartPerson"
+            }
+          },
+          "nextCursor": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Pass as `cursor` for the next page; `null` on the last page."
+          }
+        }
+      },
+      "OrgChartPerson": {
+        "type": "object",
+        "description": "A person in the org chart.",
+        "required": [
+          "id",
+          "displayName",
+          "jobTitle",
+          "department",
+          "reportCount"
+        ],
+        "properties": {
+          "department": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "example": "Engines"
+          },
+          "displayName": {
+            "type": "string",
+            "example": "Ada Lovelace"
+          },
+          "id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "jobTitle": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "example": "Analyst"
+          },
+          "reportCount": {
+            "type": "integer",
+            "format": "int64",
+            "description": "Active people who report to them directly.",
+            "example": 4,
+            "minimum": 0
           }
         }
       },

@@ -7,6 +7,13 @@ Each release opens with a one-line summary: a sentence under its heading, before
 
 ## [Unreleased]
 
+## [0.0.17] - 2027-01-01
+
+An org chart under People: everyone arranged by reporting line, on web and mobile.
+
+### Added
+- Org chart, under People on web and mobile. It starts from the top of the organisation and opens branch by branch, 100 people at a time. Each person shows their initials, name, job and number of direct reports, and lines join managers to their reports. On the web it's a tab beside the directory, laid out as a chart or as an indented list: arrow keys open and close branches, screen readers hear each person's level and position, and Enter opens a profile. On mobile you drill down one manager at a time, with the chain above them. "Show in org chart" on a profile opens the chart at that person, with their chain opened. It shows active people only; someone whose manager has left appears at the top.
+
 ## [0.0.16] - 2027-01-01
 
 Choose a light or dark theme, or let Beacon follow your device.
