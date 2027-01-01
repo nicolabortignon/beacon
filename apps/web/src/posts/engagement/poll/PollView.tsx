@@ -17,6 +17,7 @@ import CheckmarkCircleIcon from '@react-spectrum/s2/icons/CheckmarkCircle';
 import {iconStyle, style} from '@react-spectrum/s2/style' with {type: 'macro'};
 import {useMutation, useQueryClient} from '@tanstack/react-query';
 import {useEffect, useId, useRef, useState} from 'react';
+import {VisuallyHidden} from 'react-aria-components';
 import {engagementApi} from '../../../lib/engagementApi';
 import {errorMessage} from '../../../lib/errors';
 import {formatRelativeTime, plural} from '../../../lib/format';
@@ -26,7 +27,7 @@ import {announce} from '../../../ui/announce';
 import {MetaButton} from '../../../ui/MetaButton';
 import {writeOverFetches} from '../cacheWrites';
 import {patchCachedPost, postFilters} from '../postCache';
-import {metadataText, visuallyHidden} from '../styles';
+import {metadataText} from '../styles';
 import {useNow} from '../useNow';
 import {isPollClosed, pollSummary, votePercent} from './pollFormat';
 
@@ -287,7 +288,7 @@ function Results({postId, poll: current}: {postId: string; poll: Poll}) {
                       aria-hidden="true"
                       styles={iconStyle({size: 'S', color: 'neutral'})}
                     />
-                    <span className={visuallyHidden}>, your vote</span>
+                    <VisuallyHidden elementType="span">, your vote</VisuallyHidden>
                   </>
                 )}
               </span>

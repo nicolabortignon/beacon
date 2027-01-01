@@ -14,6 +14,7 @@ import {keepPreviousData, useQuery} from '@tanstack/react-query';
 import {$createTextNode, type TextNode} from 'lexical';
 import {type ReactNode, useCallback, useEffect, useMemo, useRef, useState} from 'react';
 import {createPortal} from 'react-dom';
+import {VisuallyHidden} from 'react-aria-components';
 import {Initials} from '../app/Initials';
 import {accountsApi} from '../lib/accounts';
 import {plural} from '../lib/format';
@@ -91,15 +92,6 @@ const optionText = style({display: 'flex', flexDirection: 'column', minWidth: 0}
 const metadata = style({
   ...metaFont(),
   color: 'gray-700'
-});
-
-const visuallyHidden = style({
-  position: 'absolute',
-  width: 1,
-  height: 1,
-  overflow: 'hidden',
-  clipPath: 'inset(50%)',
-  whiteSpace: 'nowrap'
 });
 
 /** The value `value` had `delay` ms ago, once it stops changing. */
@@ -216,9 +208,7 @@ export function TypeaheadPlugin() {
 
   return (
     <>
-      <div role="status" className={visuallyHidden}>
-        {announcement}
-      </div>
+      <VisuallyHidden role="status">{announcement}</VisuallyHidden>
       <LexicalTypeaheadMenuPlugin<SuggestionOption>
         options={options}
         triggerFn={triggerFn}
