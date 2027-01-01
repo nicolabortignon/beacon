@@ -23,9 +23,9 @@ pub use dispatch::{POLL_INTERVAL, RETENTION, prune, run};
 pub use events::{
     AnnouncementAcknowledgedData, AnnouncementEndReason, AnnouncementEndedData,
     AnnouncementPublishedData, CommentChangedData, CommentCreatedData, CommentDeletedData,
-    EmptyData, MembershipChangedData, PollChangedData, PollOptionCount, PostChangedData,
-    PostCreatedData, ReactionsChangedData, ReadyData, RealtimeEvent, RealtimeMessage,
-    SeenChangedData,
+    EmptyData, MembershipChangedData, NotificationCreatedData, PollChangedData, PollOptionCount,
+    PostChangedData, PostCreatedData, ReactionsChangedData, ReadyData, RealtimeEvent,
+    RealtimeMessage, SeenChangedData,
 };
 pub(crate) use events::{Change, Scope};
 pub use hub::{Limits, Realtime};

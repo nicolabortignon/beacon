@@ -14,6 +14,8 @@
 //! - **Retention.** The hourly clean-up deletes notifications older than [`RETENTION_DAYS`]
 //!   ([`delete_old`]).
 
+use std::collections::HashSet;
+
 use axum::Json;
 use axum::extract::{Path, State};
 use serde::{Deserialize, Serialize};
@@ -32,6 +34,7 @@ use crate::http::{ApiError, ApiJson, ApiQuery, Problem};
 use crate::jobs::{self, Ran};
 use crate::page::{self, Cursor};
 use crate::policy::{sql_notification_visible, sql_notify};
+use crate::realtime::{self, Change, Scope};
 use crate::users::UserSummary;
 
 /// Tells the voters of a poll that closed by itself: `{post}`, due at the poll's `closesAt`, one
@@ -233,20 +236,46 @@ async fn write(
 /// `created`. Each notification becomes a `notification.created` event for its recipient (a
 /// person event, one `realtime_outbox` row with `user_id` the recipient), with `data`
 /// `{notificationId, kind}` and nothing of its content: clients refetch the first page and
-/// `GET /me/unread-counts`, which apply the visibility rules at that moment. Until the event
-/// stream is there, it only logs.
-async fn announce_created(
-    _conn: &mut PgConnection,
-    created: &[Created],
-) -> Result<(), sqlx::Error> {
-    if let Some(first) = created.first() {
-        tracing::debug!(
-            count = created.len(),
-            kind = first.kind.as_str(),
-            "notification.created"
-        );
+/// `GET /me/unread-counts`, which apply the visibility rules at that moment. The stream sends it
+/// only while the notification still shows ([`showing`]). The writers wake the stream once they
+/// commit ([`crate::realtime::Realtime::wake`]).
+async fn announce_created(conn: &mut PgConnection, created: &[Created]) -> Result<(), sqlx::Error> {
+    realtime::emit(
+        conn,
+        created.iter().map(|created| {
+            let change = Change::NotificationCreated {
+                notification_id: created.id,
+                kind: created.kind,
+            };
+            (Scope::Person(created.recipient_id), change)
+        }),
+    )
+    .await
+}
+
+/// Which of `notifications` still show to their recipients, as the list and the unread counts
+/// decide ([`crate::policy::show_notification`]): the realtime stream sends `notification.created`
+/// only for those.
+pub(crate) async fn showing(
+    db: &PgPool,
+    notifications: &[Uuid],
+) -> Result<HashSet<Uuid>, sqlx::Error> {
+    if notifications.is_empty() {
+        return Ok(HashSet::new());
     }
-    Ok(())
+    let showing: Vec<Uuid> = sqlx::query_scalar(concat!(
+        "select n.id from notifications n join posts p on p.id = n.post_id \
+         join groups g on g.id = p.group_id \
+         left join group_members vm on vm.group_id = g.id and vm.user_id = n.recipient_id \
+         left join comments c on c.id = n.comment_id \
+         left join comments pc on pc.id = c.parent_id \
+         where n.id = any($1) and ",
+        sql_notification_visible!()
+    ))
+    .bind(notifications)
+    .fetch_all(db)
+    .await?;
+    Ok(showing.into_iter().collect())
 }
 
 /// Tells the people `mentions` names that `author` mentioned them in `post`: everyone mentioned
@@ -425,12 +454,14 @@ struct ClosingPoll {
     /// Seconds until it closes by itself: 0 or less once it has; `None` when it never does.
     closes_in: Option<f64>,
     author_id: Uuid,
+    group_id: Uuid,
     post_deleted: bool,
 }
 
 /// Runs a [`POLL_NOTIFY_CLOSED`] job: tells the voters of a poll that closed by itself, as its
-/// author, unless it was closed by hand first (that told them) or its post is gone. Early, it's
-/// put off until the closing time.
+/// author, and the realtime stream that its results are final (`poll.changed`), unless it was
+/// closed by hand first (that told them) or its post is gone. Early, it's put off until the
+/// closing time.
 pub(crate) async fn run_poll_closed_job(state: &AppState, payload: &Value) -> Result<Ran, String> {
     let Some(post) = payload["post"]
         .as_str()
@@ -439,9 +470,11 @@ pub(crate) async fn run_poll_closed_job(state: &AppState, payload: &Value) -> Re
         return Err(format!("no poll to tell about: {payload}"));
     };
     let db = state.db().ok_or_else(|| "no database".to_owned())?;
-    notify_poll_closed(db, post)
+    let ran = notify_poll_closed(db, post)
         .await
-        .map_err(|error| error.to_string())
+        .map_err(|error| error.to_string())?;
+    state.realtime().wake();
+    Ok(ran)
 }
 
 async fn notify_poll_closed(db: &PgPool, post: Uuid) -> Result<Ran, sqlx::Error> {
@@ -450,7 +483,7 @@ async fn notify_poll_closed(db: &PgPool, post: Uuid) -> Result<Ran, sqlx::Error>
     let poll: Option<ClosingPoll> = sqlx::query_as(
         "select p.closed_at is not null as closed_by_hand, \
                 extract(epoch from p.closes_at - statement_timestamp())::float8 as closes_in, \
-                x.author_id, x.deleted_at is not null as post_deleted \
+                x.author_id, x.group_id, x.deleted_at is not null as post_deleted \
          from polls p join posts x on x.id = p.post_id where p.post_id = $1 for share of p",
     )
     .bind(post)
@@ -470,6 +503,8 @@ async fn notify_poll_closed(db: &PgPool, post: Uuid) -> Result<Ran, sqlx::Error>
         }),
         Some(_) => {
             poll_closed(&mut tx, post, poll.author_id).await?;
+            let changed = Change::PollChanged { post_id: post };
+            realtime::emit(&mut tx, [(Scope::Group(poll.group_id), changed)]).await?;
             tx.commit().await?;
             Ok(Ran::Done)
         }

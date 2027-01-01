@@ -24,14 +24,14 @@ use super::cursor::{CursorKey, Position};
 use super::events::{
     AnnouncementAcknowledgedData, AnnouncementEndedData, AnnouncementPublishedData, Change,
     CommentChangedData, CommentCreatedData, CommentDeletedData, MembershipChangedData,
-    PollChangedData, PollOptionCount, PostChangedData, PostCreatedData, ReactionsChangedData,
-    RealtimeEvent, RealtimeMessage, Scope, SeenChangedData, merge,
+    NotificationCreatedData, PollChangedData, PollOptionCount, PostChangedData, PostCreatedData,
+    ReactionsChangedData, RealtimeEvent, RealtimeMessage, Scope, SeenChangedData, merge,
 };
 use super::hub::{Audience, Outgoing, Prepared, Realtime};
 use crate::groups::{GroupPosting, GroupPrivacy, GroupRole};
 use crate::policy::{self, Actor, GroupFacts};
 use crate::users::OrgRole;
-use crate::{AppState, comments, polls, reactions, views};
+use crate::{AppState, comments, notifications, polls, reactions, views};
 
 /// How often the dispatcher looks for events when nothing wakes it.
 pub const POLL_INTERVAL: Duration = Duration::from_secs(1);
@@ -240,6 +240,8 @@ struct Facts {
     comment_counts: HashMap<Uuid, i64>,
     seen_counts: HashMap<Uuid, i64>,
     polls: HashMap<Uuid, polls::PollResults>,
+    /// The notifications that still show to their recipients.
+    showing_notifications: HashSet<Uuid>,
 }
 
 impl Facts {
@@ -256,6 +258,7 @@ impl Facts {
         let mut counted_posts = HashSet::new();
         let mut seen_posts = HashSet::new();
         let mut poll_posts = HashSet::new();
+        let mut notified = Vec::new();
         for event in events {
             if let Scope::Group(group) = event.scope {
                 groups.insert(group);
@@ -312,6 +315,9 @@ impl Facts {
                     posts.insert(post_id);
                     seen_posts.insert(post_id);
                 }
+                Change::NotificationCreated {
+                    notification_id, ..
+                } => notified.push(notification_id),
             }
         }
         let list = |set: HashSet<Uuid>| set.into_iter().collect::<Vec<_>>();
@@ -391,6 +397,7 @@ impl Facts {
         facts.comment_counts = comments::counts(db, &list(counted_posts)).await?;
         facts.seen_counts = views::counts(db, &list(seen_posts)).await?;
         facts.polls = polls::results(db, &list(poll_posts)).await?;
+        facts.showing_notifications = notifications::showing(db, &notified).await?;
         Ok(facts)
     }
 }
@@ -484,8 +491,29 @@ fn message(facts: &Facts, event: &StoredEvent) -> Option<RealtimeEvent> {
                 announcement_id,
             })
         }
+        (
+            Change::NotificationCreated {
+                notification_id,
+                kind,
+            },
+            None,
+        ) => {
+            facts
+                .showing_notifications
+                .contains(&notification_id)
+                .then_some(())?;
+            RealtimeEvent::NotificationCreated(NotificationCreatedData {
+                notification_id,
+                kind,
+            })
+        }
         (_, None)
-        | (Change::MembershipChanged { .. } | Change::AnnouncementAcknowledged { .. }, Some(_)) => {
+        | (
+            Change::MembershipChanged { .. }
+            | Change::AnnouncementAcknowledged { .. }
+            | Change::NotificationCreated { .. },
+            Some(_),
+        ) => {
             return None;
         }
         (

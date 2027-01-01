@@ -8267,6 +8267,23 @@
           }
         }
       },
+      "NotificationCreatedData": {
+        "type": "object",
+        "description": "`notification.created`: which notification, and its kind, but nothing of its content.",
+        "required": [
+          "notificationId",
+          "kind"
+        ],
+        "properties": {
+          "kind": {
+            "$ref": "#/components/schemas/NotificationKind"
+          },
+          "notificationId": {
+            "type": "string",
+            "format": "uuid"
+          }
+        }
+      },
       "NotificationKind": {
         "type": "string",
         "description": "What a notification is about.",
@@ -9235,6 +9252,26 @@
           },
           {
             "type": "object",
+            "description": "The person has a new notification: refetch the first page of notifications and the\nunread counts. Sent only while the notification shows (see `GET /me/notifications`).",
+            "required": [
+              "data",
+              "type"
+            ],
+            "properties": {
+              "data": {
+                "$ref": "#/components/schemas/NotificationCreatedData",
+                "description": "The person has a new notification: refetch the first page of notifications and the\nunread counts. Sent only while the notification shows (see `GET /me/notifications`)."
+              },
+              "type": {
+                "type": "string",
+                "enum": [
+                  "notification.created"
+                ]
+              }
+            }
+          },
+          {
+            "type": "object",
             "description": "What was missed can't be replayed: refetch whatever is on screen.",
             "required": [
               "data",
@@ -9294,7 +9331,7 @@
             }
           }
         ],
-        "description": "What a message says, by `type`, with its `data`. Events about a group's content reach\nwhoever can read that group's posts when the event is delivered; `membership.changed` reaches\nonly the person it's about; `resync`, `ready` and `heartbeat` belong to the socket."
+        "description": "What a message says, by `type`, with its `data`. Events about a group's content reach\nwhoever can read that group's posts when the event is delivered; `membership.changed`,\n`announcement.acknowledged` and `notification.created` reach only the person they're about;\n`resync`, `ready` and `heartbeat` belong to the socket."
       },
       "RealtimeMessage": {
         "allOf": [

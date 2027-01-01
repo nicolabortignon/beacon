@@ -38,6 +38,7 @@ export type RealtimeMatchesTheContract = [
   Expect<Same<Schemas['PollOptionCount'], Events.PollOptionCount>>,
   Expect<Same<Schemas['GroupRole'], Events.GroupRole>>,
   Expect<Same<Schemas['AnnouncementEndReason'], Events.AnnouncementEndReason>>,
+  Expect<Same<Schemas['NotificationKind'], Events.NotificationKind>>,
   // Every event type is listed in REALTIME_EVENT_TYPES.
   Expect<Same<(typeof Events.REALTIME_EVENT_TYPES)[number], Events.RealtimeEventType>>,
 ];

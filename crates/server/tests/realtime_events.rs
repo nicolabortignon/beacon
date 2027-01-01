@@ -1043,3 +1043,126 @@ async fn announcements_send_published_ended_and_acknowledged(db: PgPool) {
     owners.event("post.deleted").await;
     owners.assert_quiet(Duration::from_millis(200)).await;
 }
+
+#[sqlx::test]
+async fn notifications_send_created_to_their_recipient_while_they_show(db: PgPool) {
+    let app = app_with(db, test_limits());
+    let owner = app.organisation().await;
+    let ada = app.person("Ada", "member").await;
+    let bob = app.person("Bob", "member").await;
+    let group = app.group(&owner, "Open", "open").await;
+    app.make_member(&group, &ada, "member").await;
+    let post = app.write(&ada, &group, "Notes from the offsite").await;
+    let server = TestServer::start(&app).await;
+    let mut adas = server.ready(&ada).await;
+    let mut adas_phone = server.ready(&ada).await;
+    let mut bobs = server.connect(&bob).await;
+    let bobs_cursor = bobs.expect("ready").await["id"]
+        .as_str()
+        .unwrap()
+        .to_owned();
+    let mut owners = server.ready(&owner).await;
+
+    let mention = format!("Thanks! @[Bob](user:{})", bob.id);
+    let comment = app.comment(&owner, &post, &mention).await;
+    // Ada hears her post has a comment; Bob that he's mentioned; the owner, who wrote it, nothing.
+    let told = adas.event("notification.created").await;
+    assert_eq!(adas_phone.event("notification.created").await, told);
+    adas.event("comment.created").await;
+    let listed = ok(&app, ada.get("/api/v1/me/notifications"), StatusCode::OK).await;
+    assert_eq!(
+        told,
+        json!({"notificationId": listed["items"][0]["id"], "kind": "post_comment"})
+    );
+    assert_eq!(
+        bobs.event("notification.created").await["kind"],
+        "comment_mention"
+    );
+    bobs.event("comment.created").await;
+    owners.event("comment.created").await;
+    owners.assert_quiet(Duration::from_millis(200)).await;
+
+    // Bob was away: the comment is deleted before he's back, so its notification no longer
+    // shows, and replaying leaves it out, with the comment.
+    bobs.close().await;
+    let again = format!("And @[Bob](user:{}) again.", bob.id);
+    let second = app.comment(&owner, &post, &again).await;
+    ok(
+        &app,
+        owner.delete(&comment_uri(&second, "")),
+        StatusCode::NO_CONTENT,
+    )
+    .await;
+    server.caught_up().await;
+    let mut bobs = server.connect_after(&bob, Some(&bobs_cursor)).await;
+    let replayed = bobs.event("notification.created").await;
+    assert_eq!(replayed["kind"], "comment_mention");
+    bobs.event("comment.created").await;
+    assert_eq!(
+        bobs.event("comment.deleted").await["commentId"],
+        second["id"]
+    );
+    bobs.expect("ready").await;
+    assert_ne!(comment["id"], second["id"]);
+}
+
+#[sqlx::test]
+async fn polls_closing_by_themselves_send_changed_and_tell_the_voters(db: PgPool) {
+    let app = app_with(db, test_limits());
+    let owner = app.organisation().await;
+    let ada = app.person("Ada", "member").await;
+    let bob = app.person("Bob", "member").await;
+    let group = app.group(&owner, "Open", "open").await;
+    app.make_member(&group, &ada, "member").await;
+    let closes_at = (time::OffsetDateTime::now_utc() + time::Duration::hours(1))
+        .format(&time::format_description::well_known::Rfc3339)
+        .unwrap();
+    let post = ok(
+        &app,
+        owner.post(&group_uri(&group, "/posts")).json(json!({
+            "body": "Lunch?",
+            "poll": {"options": ["Pizza", "Salad"], "closesAt": closes_at},
+        })),
+        StatusCode::CREATED,
+    )
+    .await;
+    let pizza = post["poll"]["options"][0]["id"].clone();
+    ok(
+        &app,
+        ada.put(
+            &post_uri(&post, "/poll/votes"),
+            json!({"optionIds": [pizza]}),
+        ),
+        StatusCode::OK,
+    )
+    .await;
+    let server = TestServer::start(&app).await;
+    let mut adas = server.ready(&ada).await;
+    let mut bobs = server.ready(&bob).await;
+
+    sqlx::query("update polls set closes_at = now() - interval '1 second' where post_id = $1")
+        .bind(id_of(&post))
+        .execute(&app.db)
+        .await
+        .unwrap();
+    sqlx::query("update jobs set run_at = now() where kind = 'poll.notify_closed'")
+        .execute(&app.db)
+        .await
+        .unwrap();
+    assert!(
+        beacon_server::jobs::run_next_job(&app.state, &app.db)
+            .await
+            .unwrap()
+    );
+
+    assert_eq!(
+        adas.event("notification.created").await["kind"],
+        "poll_closed"
+    );
+    let closed = adas.event("poll.changed").await;
+    assert!(closed["closedAt"].is_string(), "{closed}");
+    assert_eq!(closed["voterCount"], 1);
+    // Bob didn't vote: he hears the poll closed, and nothing else.
+    assert_eq!(bobs.event("poll.changed").await, closed);
+    bobs.assert_quiet(Duration::from_millis(200)).await;
+}

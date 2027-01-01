@@ -2299,6 +2299,12 @@ export interface components {
              */
             readAt: string | null;
         };
+        /** @description `notification.created`: which notification, and its kind, but nothing of its content. */
+        NotificationCreatedData: {
+            kind: components["schemas"]["NotificationKind"];
+            /** Format: uuid */
+            notificationId: string;
+        };
         /**
          * @description What a notification is about.
          * @enum {string}
@@ -2599,8 +2605,9 @@ export interface components {
         };
         /**
          * @description What a message says, by `type`, with its `data`. Events about a group's content reach
-         *     whoever can read that group's posts when the event is delivered; `membership.changed` reaches
-         *     only the person it's about; `resync`, `ready` and `heartbeat` belong to the socket.
+         *     whoever can read that group's posts when the event is delivered; `membership.changed`,
+         *     `announcement.acknowledged` and `notification.created` reach only the person they're about;
+         *     `resync`, `ready` and `heartbeat` belong to the socket.
          */
         RealtimeEvent: {
             /** @description A post was written. */
@@ -2670,6 +2677,14 @@ export interface components {
             data: components["schemas"]["AnnouncementAcknowledgedData"];
             /** @enum {string} */
             type: "announcement.acknowledged";
+        } | {
+            /**
+             * @description The person has a new notification: refetch the first page of notifications and the
+             *     unread counts. Sent only while the notification shows (see `GET /me/notifications`).
+             */
+            data: components["schemas"]["NotificationCreatedData"];
+            /** @enum {string} */
+            type: "notification.created";
         } | {
             /** @description What was missed can't be replayed: refetch whatever is on screen. */
             data: components["schemas"]["EmptyData"];

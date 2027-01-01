@@ -73,14 +73,14 @@ export interface PollOptionCount {
   voteCount: number;
 }
 
-/** `poll.changed`: votes changed, or the poll was closed by hand. */
+/** `poll.changed`: votes changed, or the poll closed (by hand, or by itself at `closesAt`). */
 export interface PollChangedData {
   postId: string;
   groupId: string;
   /** Every option, in display order. */
   options: PollOptionCount[];
   voterCount: number;
-  /** When it closed, or `null` while open. Polls closing at `closesAt` send nothing. */
+  /** When it closed, or `null` while open. */
   closedAt: string | null;
 }
 
@@ -122,6 +122,22 @@ export interface AnnouncementAcknowledgedData {
   announcementId: string;
 }
 
+export type NotificationKind =
+  | 'post_mention'
+  | 'comment_mention'
+  | 'post_comment'
+  | 'comment_reply'
+  | 'poll_closed';
+
+/**
+ * `notification.created`: you have a new notification. It carries nothing of its content:
+ * refetch the first page of `GET /me/notifications` and `GET /me/unread-counts`.
+ */
+export interface NotificationCreatedData {
+  notificationId: string;
+  kind: NotificationKind;
+}
+
 /** `ready`: replay is done; live from here. */
 export interface ReadyData {
   /** How often `heartbeat` comes; hearing nothing for twice as long means the socket is dead. */
@@ -146,6 +162,7 @@ export interface RealtimeEventMap {
   'announcement.published': AnnouncementPublishedData;
   'announcement.ended': AnnouncementEndedData;
   'announcement.acknowledged': AnnouncementAcknowledgedData;
+  'notification.created': NotificationCreatedData;
 }
 
 /** Every message type, the socket's own included (`resync`, `ready`, `heartbeat`). */
@@ -184,6 +201,7 @@ export const REALTIME_EVENT_TYPES = [
   'announcement.published',
   'announcement.ended',
   'announcement.acknowledged',
+  'notification.created',
 ] as const satisfies readonly RealtimeEventType[];
 
 /** The close codes the server uses. */

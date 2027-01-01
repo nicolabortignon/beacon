@@ -10,6 +10,7 @@ use uuid::Uuid;
 
 use crate::engagement::ReactionCounts;
 use crate::groups::GroupRole;
+use crate::notifications::NotificationKind;
 
 /// One message on the realtime stream, a JSON text frame: `{id, type, data, at}`.
 #[derive(Debug, Clone, PartialEq, Serialize, ToSchema)]
@@ -26,8 +27,9 @@ pub struct RealtimeMessage {
 }
 
 /// What a message says, by `type`, with its `data`. Events about a group's content reach
-/// whoever can read that group's posts when the event is delivered; `membership.changed` reaches
-/// only the person it's about; `resync`, `ready` and `heartbeat` belong to the socket.
+/// whoever can read that group's posts when the event is delivered; `membership.changed`,
+/// `announcement.acknowledged` and `notification.created` reach only the person they're about;
+/// `resync`, `ready` and `heartbeat` belong to the socket.
 #[derive(Debug, Clone, PartialEq, Serialize, ToSchema)]
 #[serde(tag = "type", content = "data")]
 pub enum RealtimeEvent {
@@ -71,6 +73,10 @@ pub enum RealtimeEvent {
     /// others.
     #[serde(rename = "announcement.acknowledged")]
     AnnouncementAcknowledged(AnnouncementAcknowledgedData),
+    /// The person has a new notification: refetch the first page of notifications and the
+    /// unread counts. Sent only while the notification shows (see `GET /me/notifications`).
+    #[serde(rename = "notification.created")]
+    NotificationCreated(NotificationCreatedData),
     /// What was missed can't be replayed: refetch whatever is on screen.
     #[serde(rename = "resync")]
     Resync(EmptyData),
@@ -228,6 +234,14 @@ pub struct AnnouncementAcknowledgedData {
     pub announcement_id: Uuid,
 }
 
+/// `notification.created`: which notification, and its kind, but nothing of its content.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, ToSchema)]
+#[serde(rename_all = "camelCase")]
+pub struct NotificationCreatedData {
+    pub notification_id: Uuid,
+    pub kind: NotificationKind,
+}
+
 /// `ready`.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, ToSchema)]
 #[serde(rename_all = "camelCase")]
@@ -297,6 +311,11 @@ pub(crate) enum Change {
     },
     #[serde(rename = "announcement.acknowledged")]
     AnnouncementAcknowledged { announcement_id: Uuid },
+    #[serde(rename = "notification.created")]
+    NotificationCreated {
+        notification_id: Uuid,
+        kind: NotificationKind,
+    },
 }
 
 /// What two changes that may be merged have in common: only the last of them in a batch is
@@ -448,6 +467,10 @@ mod tests {
             Change::MembershipChanged {
                 group_id: id(4),
                 role: Some(GroupRole::Moderator),
+            },
+            Change::NotificationCreated {
+                notification_id: id(5),
+                kind: NotificationKind::CommentReply,
             },
         ];
 

@@ -10,7 +10,7 @@
 - **In-process fan-out.** A dispatcher task reads new events, works out each one's audience among the people connected to this server, and puts the message on each of their sockets' bounded queues. Writers wake it after they commit; it also looks every second. More replicas later: each runs its own dispatcher over the same table, and `LISTEN/NOTIFY` replaces the in-process wake-up. Only `Realtime::wake` changes.
 - **Cursors are sealed.** An event's position in the stream is a global number, so showing it would tell a client how many events happened elsewhere, including in groups it can't read. Each `id` is that number and the time it was current, sealed with ChaCha20-Poly1305 under a key kept in the database (ring, which rustls already brings): opaque, unforgeable, and the same length for everyone.
 
-**Not in this release:** UI (Alioth, Alkaid), notifications (Alnilam), chat, typing and presence (Arcturus, Betelgeuse), several replicas (`LISTEN/NOTIFY`), events for link previews arriving, group settings changing and polls closing at `closesAt`, and push.
+**Not in this release:** UI (Alioth, Alkaid), chat, typing and presence (Arcturus, Betelgeuse), several replicas (`LISTEN/NOTIFY`), events for link previews arriving, group settings changing and notifications being read, and push.
 
 ---
 
@@ -42,12 +42,13 @@
 | `comment.updated` | G | `{commentId, postId, groupId}` | A comment's body changed. |
 | `comment.deleted` | G | `{commentId, postId, groupId, commentCount}` | A comment was deleted (a top-level one hides its replies). |
 | `reactions.changed` | G | `{postId, commentId, groupId, counts, total}` | Reactions to a post (`commentId` `null`) or a comment changed. `counts` has all seven types, as in `ReactionSummary`, without the viewer's own. |
-| `poll.changed` | G | `{postId, groupId, options: [{id, voteCount}], voterCount, closedAt}` | Someone voted, changed or withdrew votes, or the poll was closed by hand. Polls closing at `closesAt` send nothing: clients know `closesAt`. |
+| `poll.changed` | G | `{postId, groupId, options: [{id, voteCount}], voterCount, closedAt}` | Someone voted, changed or withdrew votes, or the poll closed: by hand, or by itself at `closesAt` (sent by Alnilam's `poll.notify_closed` job, so within a minute or so of it). |
 | `seen.changed` | G | `{postId, groupId, seenCount}` | Someone saw a post for the first time. |
 | `membership.changed` | P | `{groupId, role}` | The person joined, left, was added, removed or given another role, or asked to join, cancelled or was answered. `role` is their role now, `null` when they aren't a member. Refetch the group. |
 | `announcement.published` | G | `{announcementId, postId, groupId}` | A post was published as a company announcement (Altair): refetch `GET /announcements/pending`. |
 | `announcement.ended` | G | `{announcementId, postId, groupId, reason}` | An announcement stopped being pinned: `reason` is `ended`, `unpublished` or `post_deleted`. Drop it. |
 | `announcement.acknowledged` | P | `{announcementId}` | The person acknowledged (or dismissed) an announcement on one device: drop it on the others. |
+| `notification.created` | P | `{notificationId, kind}` | The person has a new notification (Alnilam): refetch the first page of `GET /me/notifications` and `GET /me/unread-counts`. Nothing of its content. Sent only while the notification shows to them, as the list decides (`policy::show_notification`), so one about a comment deleted, or in a group they left, before delivery is dropped. |
 | `resync` | S | `{}` | What was missed can't be replayed: refetch whatever is on screen. |
 | `ready` | S | `{heartbeatSeconds}` | Replay is done; live from here. `heartbeatSeconds` is 25. |
 | `heartbeat` | S | `{}` | Every 25 seconds. Its `id` moves the cursor on, so a quiet socket can still resume. |
@@ -134,6 +135,8 @@ create table realtime_state (
 | `POST /post-views` | `seen.changed` for each post with a new view |
 | `groups::add_member` (creating a group, joining, adding, approving), changing a role, leaving or removing, asking to join, cancelling, declining | `membership.changed` to the person |
 | Altair's `announcements::emit`: publishing, ending, un-publishing, deleting an announced post, acknowledging | `announcement.published`, `.ended`, and `.acknowledged` to the person |
+| Alnilam's `notifications::announce_created`, called by `notifications::write` for every notification it inserts (mentions in posts and comments, comments on a post, replies, polls closing) | `notification.created` to its recipient |
+| Alnilam's `poll.notify_closed` job, when a poll closed by itself | `poll.changed` |
 
 Sample data writes no events: it's bulk seeding, and clients load it over REST. Accepting an invite and first-run setup add memberships for someone with no socket yet.
 
@@ -163,7 +166,7 @@ export function createRealtimeClient(options: RealtimeClientOptions): RealtimeCl
 - **Rust, over a real socket** (`tokio-tungstenite` client against the server on `127.0.0.1`, `#[sqlx::test]`):
   - **Auth:** no credentials, an ended session, a deactivated person and a sample person are `401`; a bearer token and a cookie with Beacon's `Origin` connect; a mobile token sent as a cookie is refused.
   - **Origin:** a cookie with another site's `Origin`, or none, is `403`; a bearer token with another `Origin` connects.
-  - **Events:** each write above produces its event with the documented `data`, and nothing for writes that change nothing or roll back.
+  - **Events:** each write above produces its event with the documented `data`, and nothing for writes that change nothing or roll back; `notification.created` reaches only its recipient, and isn't replayed once the notification no longer shows; a poll closing by itself sends `poll.changed` when its job runs.
   - **Visibility:** a non-member never receives a closed or secret group's events (while members do, in the same run); an open group's events reach everyone; joining starts and leaving stops them at once; a person's `membership.changed` reaches only their sockets; replay applies the same rule at replay time (someone removed from a group doesn't get its events replayed).
   - **Resume:** reconnecting with the last `id` replays exactly what was missed, in order, then `ready`; a heartbeat's `id` resumes a quiet socket; a cursor that's unsealable, tampered with, over 10 minutes old or ahead of the stream gets `resync`; more than 1,000 missed events get `resync`.
   - **Closing:** signing out, revoking the session and revoking other sessions close the right sockets with `4001` within a second; deactivation closes them within the session check; shutdown closes with `1001`.
@@ -173,5 +176,5 @@ export function createRealtimeClient(options: RealtimeClientOptions): RealtimeCl
 
 ## Follow-ups
 - `LISTEN/NOTIFY` wake-ups, when Beacon runs more than one replica.
-- `post.updated` when a link preview arrives, `poll.changed` when a poll closes at `closesAt` (a scheduled job), and `group.updated` when a group's settings change.
+- `post.updated` when a link preview arrives, `group.updated` when a group's settings change, and `notifications.read` so a person's other devices update their badges.
 - Make the per-IP cap a setting if an organisation needs more than 1,000 sockets behind one address.
