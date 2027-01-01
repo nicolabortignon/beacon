@@ -135,4 +135,23 @@ describe('comments cache', () => {
 
     expect(topLevel(queryClient)).toEqual(['Comment 1', 'Comment 3', 'Comment 4']);
   });
+
+  it('moves a reply written before its thread had loaded to its place once it loads', () => {
+    const queryClient = seeded();
+    const parentId = comment(3).id;
+    queryClient.setQueryData<RepliesData>(commentKeys.replies(parentId), {
+      pages: [{items: [comment(5, {parentId})], nextCursor: 'newer'}],
+      pageParams: [null]
+    });
+    const mine = comment(8, {parentId});
+    appendComment(queryClient, mine);
+    expect(replies(queryClient)).toEqual(['Comment 5', 'Comment 8']);
+
+    // The rest of the thread, which ends with the new reply.
+    queryClient.setQueryData<RepliesData>(commentKeys.replies(parentId), data => ({
+      pages: [...data!.pages, {items: [comment(6, {parentId}), mine], nextCursor: null}],
+      pageParams: [...data!.pageParams, 'newer']
+    }));
+    expect(replies(queryClient)).toEqual(['Comment 5', 'Comment 6', 'Comment 8']);
+  });
 });

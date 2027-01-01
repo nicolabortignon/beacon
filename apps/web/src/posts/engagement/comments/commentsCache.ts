@@ -46,11 +46,17 @@ function once(comments: Comment[]): Comment[] {
 
 /** Top-level comments as they're read: oldest first. */
 export function commentsInOrder(data: CommentsData | undefined): Comment[] {
-  return once(data ? data.pages.toReversed().flatMap(page => page.items) : []);
+  return once(data ? [...data.pages].reverse().flatMap(page => page.items) : []);
 }
 
+/**
+ * A thread's replies, oldest first. A reply written before the rest of the thread has loaded
+ * shows at the end of what has; when the page that has it loads, it moves to its place there.
+ */
 export function repliesInOrder(data: RepliesData | undefined): Comment[] {
-  return once(data ? data.pages.flatMap(page => page.items) : []);
+  const replies = data ? data.pages.flatMap(page => page.items) : [];
+  const last = new Map(replies.map((reply, index) => [reply.id, index]));
+  return replies.filter((reply, index) => last.get(reply.id) === index);
 }
 
 /** A comment on its way to the server has this ID until the server answers. */
