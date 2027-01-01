@@ -63,6 +63,13 @@ export default function MeScreen() {
           onPress={() => router.push('/settings/security')}
           accessibilityHint="Shows where you're signed in, and lets you sign out of other devices"
         />
+        <ListItem
+          title="Options"
+          leading={<Icon name="options" color={colors.neutralContent} />}
+          chevron
+          onPress={() => router.push('/settings/options')}
+          accessibilityHint="Opens your options, such as the theme"
+        />
       </ListGroup>
       {user !== null ? (
         <ProfileFacts user={user} />
