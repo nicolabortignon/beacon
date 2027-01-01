@@ -5,8 +5,10 @@ import {
   DialogContainer,
   Link,
   MenuItem,
+  MenuSection,
   Text
 } from '@react-spectrum/s2';
+import BookmarkSingleFilledIcon from '@react-spectrum/s2/icons/BookmarkSingleFilled';
 import DeleteIcon from '@react-spectrum/s2/icons/Delete';
 import EditIcon from '@react-spectrum/s2/icons/Edit';
 import PinOffIcon from '@react-spectrum/s2/icons/PinOff';
@@ -28,6 +30,7 @@ import {usePollMenu} from './engagement/poll/usePollMenu';
 import {useViewReport} from './engagement/useViewReport';
 import {PostMedia} from './media/PostMedia';
 import {metadata, RelativeTime} from './RelativeTime';
+import {usePostSettingsMenu} from './usePostSettingsMenu';
 
 export const card = style({
   display: 'flex',
@@ -170,6 +173,21 @@ export const PostCard = memo(function PostCard({
                   </span>
                 </>
               )}
+              {post.viewer.saved && (
+                <>
+                  <span aria-hidden="true" className={metadata}>
+                    ·
+                  </span>
+                  {/* Only the reader sees it: their Saved list has the post. */}
+                  <span className={`${metadata} ${pinnedLabel}`}>
+                    <BookmarkSingleFilledIcon
+                      styles={iconStyle({size: 'XS', color: 'neutral'})}
+                      aria-hidden="true"
+                    />
+                    Saved
+                  </span>
+                </>
+              )}
             </div>
           </div>
           {!isEditing && (
@@ -236,7 +254,10 @@ export function Byline({
   );
 }
 
-/** The post's overflow menu, with only what `post.viewer` allows. Deleting asks first. */
+/**
+ * The post's overflow menu: the reader's own settings (save, follow, mute), which every reader
+ * has, then what `post.viewer` allows. Deleting asks first.
+ */
 function PostActions({
   post,
   onDeleted,
@@ -250,6 +271,7 @@ function PostActions({
 }) {
   const queryClient = useQueryClient();
   const [confirmingDelete, setConfirmingDelete] = useState(false);
+  const settingsMenu = usePostSettingsMenu(post);
   const pollMenu = usePollMenu(post);
   const announcementMenu = useAnnouncementMenu(post);
 
@@ -286,8 +308,34 @@ function PostActions({
   });
 
   const {canEdit, canPin, canDelete} = post.viewer;
-  const extraItems = [...pollMenu.items, ...announcementMenu.items];
-  if (!canEdit && !canPin && !canDelete && extraItems.length === 0) return null;
+  const managing = [
+    canEdit && (
+      <MenuItem key="edit" id="edit" textValue="Edit">
+        <EditIcon />
+        <Text slot="label">Edit</Text>
+      </MenuItem>
+    ),
+    canPin &&
+      (post.pinned ? (
+        <MenuItem key="unpin" id="unpin" textValue="Unpin">
+          <PinOffIcon />
+          <Text slot="label">Unpin</Text>
+        </MenuItem>
+      ) : (
+        <MenuItem key="pin" id="pin" textValue="Pin">
+          <PinOnIcon />
+          <Text slot="label">Pin</Text>
+        </MenuItem>
+      )),
+    ...pollMenu.items,
+    ...announcementMenu.items,
+    canDelete && (
+      <MenuItem key="delete" id="delete" textValue="Delete">
+        <DeleteIcon />
+        <Text slot="label">Delete…</Text>
+      </MenuItem>
+    )
+  ].filter(item => item !== false);
   return (
     <>
       <ActionMenu
@@ -295,38 +343,25 @@ function PostActions({
         isQuiet
         aria-label={`Actions for the post by ${post.author.displayName}`}
         onAction={key => {
-          if (pollMenu.onAction(key) || announcementMenu.onAction(key)) return;
+          if (
+            settingsMenu.onAction(key) ||
+            pollMenu.onAction(key) ||
+            announcementMenu.onAction(key)
+          ) {
+            return;
+          }
           if (key === 'edit') onEdit();
           else if (key === 'pin' || key === 'unpin') pin.mutate(key === 'pin');
           else if (key === 'delete') setConfirmingDelete(true);
         }}>
-        {[
-          canEdit && (
-            <MenuItem key="edit" id="edit" textValue="Edit">
-              <EditIcon />
-              <Text slot="label">Edit</Text>
-            </MenuItem>
-          ),
-          canPin &&
-            (post.pinned ? (
-              <MenuItem key="unpin" id="unpin" textValue="Unpin">
-                <PinOffIcon />
-                <Text slot="label">Unpin</Text>
-              </MenuItem>
-            ) : (
-              <MenuItem key="pin" id="pin" textValue="Pin">
-                <PinOnIcon />
-                <Text slot="label">Pin</Text>
-              </MenuItem>
-            )),
-          ...extraItems,
-          canDelete && (
-            <MenuItem key="delete" id="delete" textValue="Delete">
-              <DeleteIcon />
-              <Text slot="label">Delete…</Text>
-            </MenuItem>
-          )
-        ].filter(Boolean)}
+        <MenuSection key="yours" aria-label="Your settings for this post">
+          {settingsMenu.items}
+        </MenuSection>
+        {managing.length > 0 && (
+          <MenuSection key="manage" aria-label="Manage the post">
+            {managing}
+          </MenuSection>
+        )}
       </ActionMenu>
       <DialogContainer onDismiss={() => setConfirmingDelete(false)}>
         {confirmingDelete && (

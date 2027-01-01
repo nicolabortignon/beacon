@@ -70,16 +70,18 @@ describe('person page', () => {
     await waitFor(() => expect(document.activeElement).toBe(heading));
   });
 
-  it('offers to edit only your own profile', async () => {
+  it('offers to edit only your own profile, and your saved posts', async () => {
     renderPerson(owner.id);
     const edit = await screen.findByRole('link', {name: 'Edit profile'});
     expect(edit.getAttribute('href')).toBe('/settings/profile');
+    expect(screen.getByRole('link', {name: 'Saved posts'}).getAttribute('href')).toBe('/saved');
   });
 
-  it('has no edit link on someone else’s profile', async () => {
+  it('has no edit or saved posts link on someone else’s profile', async () => {
     renderPerson(member.id);
     await screen.findByRole('heading', {level: 1, name: 'Theo Mensah'});
     expect(screen.queryByRole('link', {name: 'Edit profile'})).toBeNull();
+    expect(screen.queryByRole('link', {name: 'Saved posts'})).toBeNull();
   });
 
   it('explains when the person is not in the directory', async () => {
