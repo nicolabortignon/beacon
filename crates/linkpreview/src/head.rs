@@ -9,6 +9,7 @@
 //! the bytes and calls [`parse_head`], which runs start to finish.
 
 use std::cell::RefCell;
+use std::time::Instant;
 
 use encoding_rs::{Encoding, UTF_8, UTF_16BE, UTF_16LE, WINDOWS_1252, X_USER_DEFINED};
 use html5ever::TokenizerResult;
@@ -43,18 +44,29 @@ pub(crate) struct Head {
 /// The charset comes from a byte order mark, then from `declared` (the `Content-Type` header's),
 /// then from a `<meta charset>` or `<meta http-equiv="Content-Type">` in the head. Failing all
 /// three, the bytes are read as UTF-8 when they are valid UTF-8, and as windows-1252 otherwise.
-pub(crate) fn parse_head(bytes: &[u8], declared: Option<&'static Encoding>) -> Head {
+///
+/// The head ends at `</head>` or `<body>`. Both tags are optional, so a page that leaves them out
+/// is read to the end of `bytes`, taking the first value of each field wherever it appears.
+///
+/// Reading stops at `deadline`, keeping what was found by then: html5ever compares each attribute
+/// with every earlier one on its tag, so a crafted tag with a great many attributes would
+/// otherwise take seconds or minutes. The first few KiB are always read.
+pub(crate) fn parse_head(
+    bytes: &[u8],
+    declared: Option<&'static Encoding>,
+    deadline: Instant,
+) -> Head {
     if let Some((encoding, bom_length)) = Encoding::for_bom(bytes) {
-        return scan(&bytes[bom_length..], encoding).into_head();
+        return scan(&bytes[bom_length..], encoding, deadline).into_head();
     }
     if let Some(encoding) = declared {
-        return scan(bytes, encoding).into_head();
+        return scan(bytes, encoding, deadline).into_head();
     }
     let guess = if is_utf8(bytes) { UTF_8 } else { WINDOWS_1252 };
-    let scanned = scan(bytes, guess);
+    let scanned = scan(bytes, guess, deadline);
     match scanned.charset {
         // Tags are ASCII in every charset a <meta> can name, so the guess found it.
-        Some(charset) if charset != guess => scan(bytes, charset).into_head(),
+        Some(charset) if charset != guess => scan(bytes, charset, deadline).into_head(),
         _ => scanned.into_head(),
     }
 }
@@ -80,15 +92,34 @@ fn is_utf8(bytes: &[u8]) -> bool {
     }
 }
 
-/// Tokenizes `bytes` as `encoding` until the head ends.
-fn scan(bytes: &[u8], encoding: &'static Encoding) -> Collected {
+/// Text handed to the tokenizer between looks at the clock.
+const SLICE_BYTES: usize = 4 * 1024;
+
+/// Tokenizes `bytes` as `encoding` until the head ends, the text runs out, or `deadline` passes.
+fn scan(bytes: &[u8], encoding: &'static Encoding, deadline: Instant) -> Collected {
     let (text, _) = encoding.decode_without_bom_handling(bytes);
     let tokenizer = Tokenizer::new(HeadSink::default(), TokenizerOpts::default());
     let input = BufferQueue::default();
-    input.push_back(StrTendril::from_slice(&text));
-    // The sink pauses the tokenizer, as if for a script, once the head has ended.
-    if let TokenizerResult::Done = tokenizer.feed(&input) {
-        tokenizer.end();
+    let mut rest: &str = &text;
+    loop {
+        let mut end = rest.len().min(SLICE_BYTES);
+        while !rest.is_char_boundary(end) {
+            end += 1;
+        }
+        let (slice, remainder) = rest.split_at(end);
+        rest = remainder;
+        input.push_back(StrTendril::from_slice(slice));
+        // The sink pauses the tokenizer, as if for a script, once the head has ended.
+        if !matches!(tokenizer.feed(&input), TokenizerResult::Done) {
+            break;
+        }
+        if rest.is_empty() {
+            tokenizer.end();
+            break;
+        }
+        if Instant::now() >= deadline {
+            break;
+        }
     }
     tokenizer.sink.collected.take()
 }
@@ -328,9 +359,16 @@ fn charset_in_content(content: &str) -> Option<&str> {
 
 #[cfg(test)]
 mod tests {
+    use std::time::Duration;
+
     use encoding_rs::{SHIFT_JIS, UTF_8, WINDOWS_1252};
 
     use super::*;
+
+    /// Parses without any practical deadline.
+    fn parse_head(bytes: &[u8], declared: Option<&'static Encoding>) -> Head {
+        super::parse_head(bytes, declared, Instant::now() + Duration::from_secs(60))
+    }
 
     fn head(html: &str) -> Head {
         parse_head(html.as_bytes(), None)
@@ -516,6 +554,39 @@ mod tests {
 
     fn head_title(html: &str) -> String {
         head(html).title.unwrap()
+    }
+
+    /// A 1 MiB tag of distinct attribute names. html5ever compares each attribute with every
+    /// earlier one on its tag, so reading all of it would take seconds, or minutes when slower.
+    fn countless_attributes() -> Vec<u8> {
+        let mut page = b"<head><title>Before</title><meta ".to_vec();
+        let mut n = 0u32;
+        while page.len() < 1024 * 1024 {
+            page.extend(format!("a{n:x} ").bytes());
+            n += 1;
+        }
+        page
+    }
+
+    #[test]
+    fn tokenizing_stops_at_the_deadline() {
+        let page = countless_attributes();
+        let started = Instant::now();
+        let head = super::parse_head(&page, None, started + Duration::from_millis(100));
+        assert!(
+            started.elapsed() < Duration::from_secs(2),
+            "took {:?}",
+            started.elapsed()
+        );
+        assert_eq!(head.title.as_deref(), Some("Before"));
+        assert!(!head.ended);
+    }
+
+    #[test]
+    fn a_passed_deadline_still_reads_the_first_slice() {
+        let page = countless_attributes();
+        let head = super::parse_head(&page, None, Instant::now() - Duration::from_secs(1));
+        assert_eq!(head.title.as_deref(), Some("Before"));
     }
 
     #[test]

@@ -488,10 +488,13 @@ async fn cuts_off_an_endless_page() {
         .unwrap();
 
     assert_eq!(preview.title.as_deref(), Some("Forever"));
+    // Once the server has seen the connection close, it has sent the 1 MiB read plus whatever the
+    // sockets buffered: about 2 MiB on macOS.
+    tokio::time::sleep(Duration::from_millis(200)).await;
     let sent = server
         .endless_bytes
         .load(std::sync::atomic::Ordering::Relaxed);
-    assert!(sent < 64 * MIB, "the server sent {sent} bytes");
+    assert!(sent < 8 * MIB, "the server sent {sent} bytes");
 }
 
 #[tokio::test]
@@ -662,6 +665,85 @@ async fn an_unusable_image_url_gives_way_to_the_next() {
 
     assert_eq!(preview.image.unwrap().url, server.url("/twitter.png"));
     assert_eq!(preview.title, None);
+}
+
+#[tokio::test]
+async fn a_failed_image_gives_way_to_the_next_candidate() {
+    let server = Server::start(|request| match request.path.as_str() {
+        "/" => Reply::html(
+            r#"<meta property="og:title" content="T">
+            <meta property="og:image" content="/missing.png">
+            <meta property="og:image:secure_url" content="/missing.png">
+            <meta name="twitter:image" content="/page.png">
+            <meta name="twitter:image:src" content="/card.png">"#,
+        ),
+        "/page.png" => Reply::html("<title>Not an image</title>"),
+        "/card.png" => Reply::ok("image/png", png(100)),
+        _ => Reply::status(404),
+    })
+    .await;
+
+    let preview = fetcher_for(&server)
+        .preview(&server.url("/"))
+        .await
+        .unwrap();
+
+    assert_eq!(preview.image.unwrap().url, server.url("/card.png"));
+    assert_eq!(
+        server.paths(),
+        ["/", "/missing.png", "/page.png", "/card.png"]
+    );
+}
+
+#[tokio::test]
+async fn at_most_three_images_are_tried() {
+    let server = Server::start(|request| match request.path.as_str() {
+        "/" => Reply::html(
+            r#"<meta property="og:title" content="T">
+            <meta property="og:image" content="/1.png"><meta property="og:image" content="/2.png">
+            <meta property="og:image" content="/3.png"><meta property="og:image" content="/4.png">"#,
+        ),
+        "/4.png" => Reply::ok("image/png", png(100)),
+        _ => Reply::status(404),
+    })
+    .await;
+
+    let preview = fetcher_for(&server)
+        .preview(&server.url("/"))
+        .await
+        .unwrap();
+
+    assert!(preview.image.is_none());
+    assert_eq!(server.paths(), ["/", "/1.png", "/2.png", "/3.png"]);
+}
+
+#[tokio::test]
+async fn a_page_built_to_burn_cpu_is_cut_short() {
+    // A 1 MiB tag of distinct attribute names, which html5ever reads in quadratic time, with
+    // strings that look like the end of the head to make the fetcher parse it again and again.
+    let mut page = br#"<html><head><meta property="og:title" content="Before"><meta "#.to_vec();
+    let mut n = 0u32;
+    while page.len() < MIB {
+        page.extend(format!("a{n:x} ").bytes());
+        if n % 20_000 == 0 {
+            page.extend(b"</head ");
+        }
+        n += 1;
+    }
+    let server = Server::start(move |_| Reply::ok("text/html", page.clone())).await;
+
+    let started = Instant::now();
+    let preview = hasty(&server, Duration::from_secs(60))
+        .preview(&server.url("/"))
+        .await
+        .unwrap();
+
+    assert_eq!(preview.title.as_deref(), Some("Before"));
+    assert!(
+        started.elapsed() < Duration::from_secs(3),
+        "took {:?}",
+        started.elapsed()
+    );
 }
 
 #[tokio::test]

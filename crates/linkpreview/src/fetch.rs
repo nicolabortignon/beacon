@@ -32,9 +32,13 @@ const MAX_HEAD_END_CHECKS: usize = 4;
 /// Bytes before a new chunk searched again, so a `</head` split between chunks is still found.
 const HEAD_END_OVERLAP: usize = b"</head>".len();
 
-/// HTML up to this size is parsed right on the async runtime: it takes microseconds. Larger
-/// buffers go to tokio's blocking pool, since a crafted 1 MiB page can take tens of milliseconds.
-const INLINE_PARSE_BYTES: usize = 64 * 1024;
+/// CPU time allowed for parsing one page, across every parse of it. A typical head takes
+/// microseconds and 1 MiB of ordinary HTML about 30 ms, but a crafted page can take minutes (see
+/// [`parse_head`]), so parsing stops here and keeps what it found.
+const PARSE_BUDGET: Duration = Duration::from_millis(250);
+
+/// Image URLs tried, at most, when the first ones fail.
+const MAX_IMAGE_ATTEMPTS: usize = 3;
 
 /// Long enough to reuse the page's connection for its image; previews are rare enough that
 /// keeping connections longer would only hold sockets open.
@@ -257,13 +261,7 @@ impl Fetcher {
             }
             Page::Html { final_url, head } => (final_url, head),
         };
-        let image = match self.image_url(&head.images, &final_url) {
-            Some(image_url) => timeout_at(deadline, self.image(&image_url))
-                .await
-                .ok()
-                .and_then(Result::ok),
-            None => None,
-        };
+        let image = self.first_image(&head.images, &final_url, deadline).await;
         if head.title.is_none() && head.description.is_none() && image.is_none() {
             return Err(PreviewError::Empty);
         }
@@ -300,13 +298,39 @@ impl Fetcher {
         }
     }
 
-    /// The first of the page's image URLs that could be fetched: it resolves against the final URL
-    /// into a canonical `http(s)` URL that passes the checks made before connecting.
-    fn image_url(&self, candidates: &[String], base: &Url) -> Option<Url> {
-        candidates.iter().find_map(|candidate| {
-            let url = canonicalise(base.join(candidate).ok()?.as_str())?;
-            self.policy.check(&url).ok().map(|()| url)
-        })
+    /// The first of the page's images that can be fetched before `deadline`. Candidates that
+    /// can't be fetched at all are skipped without a request, and each URL is tried once, for at
+    /// most three requests.
+    async fn first_image(
+        &self,
+        candidates: &[String],
+        base: &Url,
+        deadline: Instant,
+    ) -> Option<FetchedImage> {
+        let mut tried: Vec<Url> = Vec::new();
+        for candidate in candidates {
+            if tried.len() == MAX_IMAGE_ATTEMPTS || Instant::now() >= deadline {
+                break;
+            }
+            let Some(url) = self.image_url(candidate, base) else {
+                continue;
+            };
+            if tried.contains(&url) {
+                continue;
+            }
+            if let Ok(Ok(image)) = timeout_at(deadline, self.image(&url)).await {
+                return Some(image);
+            }
+            tried.push(url);
+        }
+        None
+    }
+
+    /// An image URL from the page, resolved against the final URL into a canonical `http(s)` URL
+    /// that passes the checks made before connecting.
+    fn image_url(&self, candidate: &str, base: &Url) -> Option<Url> {
+        let url = canonicalise(base.join(candidate).ok()?.as_str())?;
+        self.policy.check(&url).ok().map(|()| url)
     }
 
     /// A preview image. Its `Content-Type` is ignored: only its bytes count.
@@ -365,7 +389,8 @@ impl Fetcher {
         }
     }
 
-    /// Reads HTML up to the limit, stopping as soon as the head has ended.
+    /// Reads HTML up to the limit, stopping as soon as the head has ended, or the parse budget is
+    /// spent.
     async fn read_head(
         &self,
         mut response: Response,
@@ -374,6 +399,7 @@ impl Fetcher {
         let limit = self.limits.max_html_bytes;
         let mut bytes = Vec::new();
         let mut checks = 0;
+        let mut budget = PARSE_BUDGET;
         while bytes.len() < limit {
             let chunk = match response.chunk().await {
                 Ok(Some(chunk)) => chunk,
@@ -386,14 +412,15 @@ impl Fetcher {
             bytes.extend_from_slice(&chunk[..chunk.len().min(limit - bytes.len())]);
             if checks < MAX_HEAD_END_CHECKS && may_end_head(&bytes[searched_from..]) {
                 checks += 1;
-                let (returned, head) = parse(bytes, charset).await?;
-                bytes = returned;
-                if head.ended {
+                let (returned, head, spent) = parse(bytes, charset, budget).await?;
+                budget = budget.saturating_sub(spent);
+                if head.ended || budget.is_zero() {
                     return Ok(head);
                 }
+                bytes = returned;
             }
         }
-        Ok(parse(bytes, charset).await?.1)
+        Ok(parse(bytes, charset, budget).await?.1)
     }
 
     /// Reads an image, refusing it as soon as it's too large or its first bytes aren't an image.
@@ -429,18 +456,17 @@ enum Page {
     Image(FetchedImage),
 }
 
-/// Parses the HTML read so far, handing the buffer back to be read into further.
+/// Parses the HTML read so far on tokio's blocking pool, within `budget`, so no page can stall
+/// the runtime's workers. Hands the buffer back to be read into further, with the time spent.
 async fn parse(
     bytes: Vec<u8>,
     charset: Option<&'static Encoding>,
-) -> Result<(Vec<u8>, Head), PreviewError> {
-    if bytes.len() <= INLINE_PARSE_BYTES {
-        let head = parse_head(&bytes, charset);
-        return Ok((bytes, head));
-    }
+    budget: Duration,
+) -> Result<(Vec<u8>, Head, Duration), PreviewError> {
     let parsed = tokio::task::spawn_blocking(move || {
-        let head = parse_head(&bytes, charset);
-        (bytes, head)
+        let started = std::time::Instant::now();
+        let head = parse_head(&bytes, charset, started + budget);
+        (bytes, head, started.elapsed())
     });
     match parsed.await {
         Ok(parsed) => Ok(parsed),
@@ -504,16 +530,20 @@ mod tests {
     use super::*;
 
     #[tokio::test]
-    async fn big_pages_parse_off_the_runtime_with_the_same_result() {
-        let small = br#"<head><meta property="og:title" content="Big"></head>"#.to_vec();
-        let mut big = small.clone();
-        big.resize(INLINE_PARSE_BYTES * 4, b' ');
-        for bytes in [small, big] {
-            let expected = parse_head(&bytes, None);
-            let (returned, head) = parse(bytes.clone(), None).await.unwrap();
-            assert_eq!(returned, bytes);
-            assert_eq!(head.title.as_deref(), Some("Big"));
-            assert_eq!(head, expected);
-        }
+    async fn parsing_off_the_runtime_hands_back_the_buffer_and_the_time_spent() {
+        let mut bytes = br#"<head><meta property="og:title" content="Far away">"#.to_vec();
+        bytes.resize(256 * 1024, b' ');
+        let expected = parse_head(
+            &bytes,
+            None,
+            std::time::Instant::now() + Duration::from_secs(60),
+        );
+
+        let (returned, head, spent) = parse(bytes.clone(), None, PARSE_BUDGET).await.unwrap();
+
+        assert_eq!(returned, bytes);
+        assert_eq!(head.title.as_deref(), Some("Far away"));
+        assert_eq!(head, expected);
+        assert!(spent < PARSE_BUDGET);
     }
 }
