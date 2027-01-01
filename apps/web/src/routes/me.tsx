@@ -15,6 +15,7 @@ import UserEditIcon from '@react-spectrum/s2/icons/UserEdit';
 import {style} from '@react-spectrum/s2/style' with {type: 'macro'};
 import type {LinkProps} from 'react-aria-components';
 import {PageLayout} from '../app/PageLayout';
+import {signOutWhenReady} from '../lib/beforeSignOut';
 import {personHref} from '../lib/links';
 import {isAdminRole, useCurrentUser} from '../lib/session';
 import {useSignOut} from '../lib/useSignOut';
@@ -48,9 +49,8 @@ interface MeLink {
 export function MePage() {
   const user = useCurrentUser();
   const signOut = useSignOut();
-  // TODO(v0.0.4 integration): sign out through signOutWhenReady, as the account menu does, so a
-  // post still waiting for its uploads asks first.
-  const signOutNow = () => signOut.mutate();
+  // As the account menu does: a post still waiting for its uploads asks first.
+  const signOutNow = () => signOutWhenReady(() => signOut.mutate());
 
   const links: MeLink[] = [];
   if (user) links.push({href: personHref(user.id), label: 'Profile', Icon: UserIcon});
