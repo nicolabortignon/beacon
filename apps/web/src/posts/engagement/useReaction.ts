@@ -5,6 +5,7 @@ import {engagementApi, type ReactionTarget} from '../../lib/engagementApi';
 import {errorMessage} from '../../lib/errors';
 import {toast} from '../../lib/toast';
 import {withViewerReaction} from './reactions';
+import {sendAsMutation} from './sendAsMutation';
 
 /**
  * The requests for one post's or comment's reaction, one after another, so the server sees the
@@ -73,9 +74,11 @@ export function useReaction(
       latest.current.summary = optimistic;
       latest.current.write(optimistic);
       const send = () =>
-        next === null
-          ? engagementApi.clearReaction({kind, id})
-          : engagementApi.setReaction({kind, id}, next);
+        sendAsMutation(queryClient, () =>
+          next === null
+            ? engagementApi.clearReaction({kind, id})
+            : engagementApi.setReaction({kind, id}, next)
+        );
       entry.tail = entry.tail.then(send).then(
         answer => {
           entry.confirmed = answer;

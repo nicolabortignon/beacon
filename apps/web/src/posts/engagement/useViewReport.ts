@@ -1,8 +1,10 @@
 import {type Post, SEEN_LIMITS} from '@beacon/core';
 import {type QueryClient, useQueryClient} from '@tanstack/react-query';
 import {type Ref, useCallback, useEffect} from 'react';
+import {engagementApi} from '../../lib/engagementApi';
 import {sessionQueryKey, useCurrentUser} from '../../lib/session';
 import {useInView} from '../useInView';
+import {sendAsMutation} from './sendAsMutation';
 import {ViewReporter} from './views';
 
 /** One reporter per signed-in person (and per query client, so each test has its own). */
@@ -16,7 +18,9 @@ function reporterFor(queryClient: QueryClient, userId: string): ViewReporter {
   if (entry?.userId !== userId) {
     // Someone else signed in: nothing of the last session's goes with theirs.
     entry?.stop();
-    const reporter = new ViewReporter();
+    const reporter = new ViewReporter((postIds, options) =>
+      sendAsMutation(queryClient, () => engagementApi.reportViews(postIds, options))
+    );
     const stopFlushing = reporter.flushWhenHidden();
     // Signing out forgets the session, and with it the views still waiting to be sent.
     const stopWatching = queryClient.getQueryCache().subscribe(event => {

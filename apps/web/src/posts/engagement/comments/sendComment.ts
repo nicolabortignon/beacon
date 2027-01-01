@@ -7,6 +7,7 @@ import {formatWait} from '../../../lib/format';
 import {problemOf} from '../../../lib/http';
 import {newIdempotencyKey} from '../../../lib/posts';
 import {writeOverFetches} from '../cacheWrites';
+import {sendAsMutation} from '../sendAsMutation';
 import {noReactions} from '../reactions';
 import {
   appendComment,
@@ -72,14 +73,16 @@ export async function sendComment(
     commentAdded(queryClient, pending);
   });
   let key = idempotencyKey;
+  const attempt = () =>
+    sendAsMutation(queryClient, () => engagementApi.createComment(postId, {body, parentId}, key));
   const create = async () => {
     try {
-      return await engagementApi.createComment(postId, {body, parentId}, key);
+      return await attempt();
     } catch (error) {
       if (!isReusedKey(error)) throw error;
       // Once, with a key of its own.
       key = newIdempotencyKey();
-      return engagementApi.createComment(postId, {body, parentId}, key);
+      return attempt();
     }
   };
   let comment: Comment;

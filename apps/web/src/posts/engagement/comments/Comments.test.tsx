@@ -9,7 +9,7 @@ import {fireEvent, screen, waitFor, within} from '@testing-library/react';
 import {useState} from 'react';
 import {describe, expect, it, vi} from 'vitest';
 import {postKeys} from '../../../lib/posts';
-import {clearAccountData} from '../../../lib/session';
+import {clearAccountData, sessionQueryKey, watchForSignOut} from '../../../lib/session';
 import {EDITOR_LOADS} from '../../../test/editorLoads';
 import {
   commentFixture,
@@ -299,6 +299,20 @@ describe('Comments', () => {
     expect(await screen.findByText(/^Your comment wasn’t posted\./)).toBeDefined();
     expect(screen.queryByText(/Its text will be back/)).toBeNull();
     expect(queryClient.getQueryData(unsentCommentKey(post.id, null))).toBeUndefined();
+  });
+
+  it('signs the reader out when the server says their session has ended', async () => {
+    const {user, composer, queryClient} = renderComments({
+      [CREATE]: () => problem(401, 'unauthorized')
+    });
+    const signedOut = vi.fn();
+    watchForSignOut(queryClient, signedOut);
+    await waitFor(() => expect(queryClient.getQueryData(sessionQueryKey)).toBeDefined());
+
+    await user.click(await composer());
+    await user.keyboard('Congratulations!{Enter}');
+
+    await waitFor(() => expect(signedOut).toHaveBeenCalledTimes(1));
   });
 
   it('gives kept text back only to the person who wrote it', async () => {

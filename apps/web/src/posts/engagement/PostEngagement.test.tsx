@@ -3,7 +3,7 @@ import {useQuery} from '@tanstack/react-query';
 import {act, screen, waitFor, within} from '@testing-library/react';
 import {describe, expect, it, vi} from 'vitest';
 import {postKeys, postQuery} from '../../lib/posts';
-import {clearAccountData, sessionQueryKey} from '../../lib/session';
+import {clearAccountData, sessionQueryKey, watchForSignOut} from '../../lib/session';
 import {EDITOR_LOADS} from '../../test/editorLoads';
 import {
   commentFixture,
@@ -154,6 +154,20 @@ describe('post engagement', () => {
     expect(screen.getByRole('button', {name: 'Like'}).getAttribute('aria-pressed')).toBe('true');
   });
 
+  it('signs the reader out when a reaction finds their session has ended', async () => {
+    const post = postFixture(1, {viewer: member});
+    const {user, queryClient} = renderCard(post, {
+      'PUT /api/v1/posts/:id/reaction': () => problem(401, 'unauthorized')
+    });
+    const signedOut = vi.fn();
+    watchForSignOut(queryClient, signedOut);
+    await waitFor(() => expect(queryClient.getQueryData(sessionQueryKey)).toBeDefined());
+
+    await user.click(await screen.findByRole('button', {name: 'Like'}));
+
+    await waitFor(() => expect(signedOut).toHaveBeenCalledTimes(1));
+  });
+
   it('puts the post’s reactions back when the server refuses', async () => {
     const post = postFixture(1, {viewer: member, reactions: reactionsFixture({love: 1})});
     const {user} = renderCard(post, {
@@ -238,6 +252,28 @@ describe('view reporting', () => {
       expect(api.calls('POST /api/v1/post-views').map(request => request.body)).toEqual([
         {postIds: [post.id]}
       ]);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it('signs the reader out when a view report finds their session has ended', async () => {
+    vi.useFakeTimers({shouldAdvanceTime: true});
+    try {
+      const visibility = watchVisibility();
+      const {queryClient} = renderCard(postFixture(1), {
+        'POST /api/v1/post-views': () => problem(401, 'unauthorized')
+      });
+      const signedOut = vi.fn();
+      watchForSignOut(queryClient, signedOut);
+      const article = await screen.findByRole('article');
+      await waitFor(() => expect(visibility.isWatched(article)).toBe(true));
+
+      act(() => visibility.show(article, 0.6));
+      act(() => void vi.advanceTimersByTime(1000));
+      await act(() => vi.advanceTimersByTimeAsync(5000));
+
+      await waitFor(() => expect(signedOut).toHaveBeenCalledTimes(1));
     } finally {
       vi.useRealTimers();
     }
