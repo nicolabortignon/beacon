@@ -487,3 +487,40 @@ export function unreadLineScrollOffset(
   const offset = Math.max(0, lineOffset - inset);
   return offset >= latest ? null : offset;
 }
+
+/** What the thread does to show its messages for the first time (see `openingStep`). */
+export type OpeningStep =
+  /** Not yet: nothing to show, or the unread line and the heights aren't measured. */
+  | { readonly kind: 'wait' }
+  /** Scroll to this offset, which puts the unread line near the top, and stop following the latest. */
+  | { readonly kind: 'offset'; readonly offset: number }
+  /** Show the latest message and follow it. */
+  | { readonly kind: 'latest' };
+
+export interface OpeningState {
+  /** The thread has rows to show. An empty thread waits, and the page that arrives in it opens it. */
+  readonly hasRows: boolean;
+  /** The thread has an "Unread messages" line. */
+  readonly hasLine: boolean;
+  /** Where the line itself is drawn in the content (its row's top plus the row's top padding); null until laid out. */
+  readonly lineY: number | null;
+  /** The content's height; 0 until measured. */
+  readonly contentHeight: number;
+  /** The height of the view the thread scrolls in; 0 until measured. */
+  readonly viewportHeight: number;
+}
+
+/**
+ * How a thread opens, decided again each time the view, the content or the line's row is laid out,
+ * until it has opened: it waits while it's empty; without a line it opens at the latest message
+ * straight away (following it as the content grows); with one, it waits until the line's position and
+ * both heights are known, then opens with the line 12 points below the top of the view, or at the
+ * latest message when everything from the line down fits (`unreadLineScrollOffset`).
+ */
+export function openingStep({ hasRows, hasLine, lineY, contentHeight, viewportHeight }: OpeningState, inset = UNREAD_LINE_INSET): OpeningStep {
+  if (!hasRows) return { kind: 'wait' };
+  if (!hasLine) return { kind: 'latest' };
+  if (lineY === null || contentHeight <= 0 || viewportHeight <= 0) return { kind: 'wait' };
+  const offset = unreadLineScrollOffset({ lineOffset: lineY, contentHeight, viewportHeight }, inset);
+  return offset === null ? { kind: 'latest' } : { kind: 'offset', offset };
+}

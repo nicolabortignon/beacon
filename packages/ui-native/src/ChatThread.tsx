@@ -37,13 +37,13 @@ import {
   isNearEnd,
   messageAvatar,
   newMessageAnnouncement,
+  openingStep,
   shouldLoadOlder,
   showsNewMessages,
   threadColors,
   threadRows,
   typingText,
   unreadLineColors,
-  unreadLineScrollOffset,
   type ChatMessage,
   type ChatThreadRow,
 } from './chatThreadModel';
@@ -161,36 +161,37 @@ export function ChatThread({
   const showLatest = () => list.current?.scrollToEnd({ animated: false });
 
   /**
-   * Shows the messages for the first time: with the unread line near the top if there is one and
-   * what follows it doesn't fit in the view, otherwise at the latest message. Called as the view, the
-   * content and the line's row are laid out; a commit reports them in that order, so by the line's
-   * report the other two are up to date.
+   * Shows the messages for the first time, as `openingStep` decides: with the unread line near the
+   * top if there is one and what follows it doesn't fit in the view, otherwise at the latest message.
+   * Called as the view, the content and the line's row are laid out; a commit reports them in that
+   * order, so by the line's report the other two are up to date.
    */
   const open = () => {
-    if (opened.current || rows.length === 0) return;
-    if (unreadIndex !== -1) {
-      const lineY = unreadRowY.current;
-      if (lineY === null || contentHeight.current === 0 || viewportHeight.current === 0) {
-        // Not measured yet: stay put rather than follow the latest message.
-        following.current = false;
+    if (opened.current) return;
+    const lineRowY = unreadRowY.current;
+    const step = openingStep({
+      hasRows: rows.length > 0,
+      hasLine: unreadIndex !== -1,
+      // The line itself is drawn below its row's top padding.
+      lineY: lineRowY === null ? null : lineRowY + spacing[400],
+      contentHeight: contentHeight.current,
+      viewportHeight: viewportHeight.current,
+    });
+    switch (step.kind) {
+      case 'wait':
+        // Waiting for the line to be measured: stay put rather than follow the latest message.
+        if (unreadIndex !== -1) following.current = false;
         return;
-      }
-      opened.current = true;
-      const offset = unreadLineScrollOffset({
-        // The line itself is drawn below its row's top padding.
-        lineOffset: lineY + spacing[400],
-        contentHeight: contentHeight.current,
-        viewportHeight: viewportHeight.current,
-      });
-      if (offset !== null) {
+      case 'offset':
+        opened.current = true;
         following.current = false;
-        list.current?.scrollToOffset({ offset, animated: false });
+        list.current?.scrollToOffset({ offset: step.offset, animated: false });
         return;
-      }
+      case 'latest':
+        opened.current = true;
+        following.current = true;
+        showLatest();
     }
-    opened.current = true;
-    following.current = true;
-    showLatest();
   };
 
   // The cells report the line's layout through a context whose value never changes, so it calls the

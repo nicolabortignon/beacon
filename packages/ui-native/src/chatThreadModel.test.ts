@@ -14,6 +14,7 @@ import {
   isNearEnd,
   messageLabel,
   newMessageAnnouncement,
+  openingStep,
   receiptText,
   shouldLoadOlder,
   showsNewMessages,
@@ -362,6 +363,47 @@ describe('unreadLineScrollOffset', () => {
 
   it('takes another inset', () => {
     expect(unreadLineScrollOffset({ lineOffset: 800, contentHeight: 3000, viewportHeight: 600 }, 24)).toBe(776);
+  });
+});
+
+describe('openingStep', () => {
+  const measured = { hasRows: true, hasLine: true, lineY: 800, contentHeight: 3000, viewportHeight: 600 };
+
+  it("waits until the line's position and both heights are known", () => {
+    expect(openingStep({ ...measured, lineY: null })).toEqual({ kind: 'wait' });
+    expect(openingStep({ ...measured, contentHeight: 0 })).toEqual({ kind: 'wait' });
+    expect(openingStep({ ...measured, viewportHeight: 0 })).toEqual({ kind: 'wait' });
+    expect(openingStep({ ...measured, lineY: null, contentHeight: 0, viewportHeight: 0 })).toEqual({ kind: 'wait' });
+  });
+
+  it('opens with the line 12 points below the top of the view', () => {
+    expect(openingStep(measured)).toEqual({ kind: 'offset', offset: 800 - UNREAD_LINE_INSET });
+    // A line measured at the very top still opens at the top, never above it.
+    expect(openingStep({ ...measured, lineY: 4 })).toEqual({ kind: 'offset', offset: 0 });
+  });
+
+  it('opens at the latest message when everything from the line down fits', () => {
+    expect(openingStep({ ...measured, lineY: 2600 })).toEqual({ kind: 'latest' });
+    expect(openingStep({ ...measured, lineY: 100, contentHeight: 500 })).toEqual({ kind: 'latest' });
+  });
+
+  it('opens at the latest message when there is no line, without waiting for measurements', () => {
+    expect(openingStep({ hasRows: true, hasLine: false, lineY: null, contentHeight: 0, viewportHeight: 0 })).toEqual({ kind: 'latest' });
+    expect(openingStep({ ...measured, hasLine: false })).toEqual({ kind: 'latest' });
+  });
+
+  it('waits while the thread is empty, and treats a page arriving in it as a load that opens the thread', () => {
+    const empty = { hasRows: false, hasLine: false, lineY: null, contentHeight: 0, viewportHeight: 600 };
+    expect(openingStep(empty)).toEqual({ kind: 'wait' });
+
+    const page = [msg('1', at(2027, 1, 13, 9, 0)), msg('2', at(2027, 1, 13, 9, 1), own), msg('3', at(2027, 1, 13, 9, 2), ben)];
+    // A load, not new messages: nothing is announced and no "New messages" button shows.
+    expect(newMessageAnnouncement([], page)).toBeNull();
+    expect(showsNewMessages(false, [], page, false)).toBe(false);
+    // Once it's laid out, the thread opens, at the latest message or, with a line, at the line.
+    expect(openingStep({ ...empty, hasRows: true, contentHeight: 240 })).toEqual({ kind: 'latest' });
+    expect(openingStep({ ...empty, hasRows: true, hasLine: true, lineY: null, contentHeight: 3000 })).toEqual({ kind: 'wait' });
+    expect(openingStep({ ...empty, hasRows: true, hasLine: true, lineY: 800, contentHeight: 3000 })).toEqual({ kind: 'offset', offset: 788 });
   });
 });
 
