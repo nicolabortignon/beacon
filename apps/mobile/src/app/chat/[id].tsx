@@ -142,21 +142,22 @@ export default function ConversationScreen() {
     });
   }, [conversation, removed, title, leave, router, showActionSheet]);
 
-  const header = (
-    <Stack.Screen
-      options={{
-        title,
-        headerRight:
-          conversation === null
-            ? undefined
-            : () => (
-                <ActionButton label="More actions" accessibilityHint="Opens a list of actions" onPress={openMenu}>
-                  <Icon name="more" color={colors.neutralContent} />
-                </ActionButton>
-              ),
-      }}
-    />
+  // Changed only with the title and the menu, not with every message.
+  const hasMenu = conversation !== null;
+  const options = useMemo(
+    () => ({
+      title,
+      headerRight: hasMenu
+        ? () => (
+            <ActionButton label="More actions" accessibilityHint="Opens a list of actions" onPress={openMenu}>
+              <Icon name="more" color={colors.neutralContent} />
+            </ActionButton>
+          )
+        : undefined,
+    }),
+    [title, hasMenu, openMenu, colors.neutralContent],
   );
+  const header = <Stack.Screen options={options} />;
 
   if (thread.isLoading) {
     return (
