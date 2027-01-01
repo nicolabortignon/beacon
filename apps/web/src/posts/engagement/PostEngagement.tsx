@@ -88,7 +88,11 @@ export function PostEngagement({post, showComments = false, questionId}: PostEng
                     aria-expanded={commentsOpen}
                     aria-controls={commentsId}
                     className={renderProps => metadataButton(renderProps)}
-                    onPress={() => setCommentsOpen(open => !open)}>
+                    onPress={() => {
+                      setCommentsOpen(open => !open);
+                      // Opened this way, focus stays here; only Comment sends it to the composer.
+                      setFocusSignal(0);
+                    }}>
                     {plural(commentCount, 'comment', 'comments')}
                   </Button>
                 )}

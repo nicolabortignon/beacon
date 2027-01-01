@@ -3,7 +3,7 @@ import {useQuery} from '@tanstack/react-query';
 import {act, screen, waitFor, within} from '@testing-library/react';
 import {describe, expect, it, vi} from 'vitest';
 import {postQuery} from '../../lib/posts';
-import {sessionQueryKey} from '../../lib/session';
+import {clearAccountData, sessionQueryKey} from '../../lib/session';
 import {EDITOR_LOADS} from '../../test/editorLoads';
 import {
   commentFixture,
@@ -92,6 +92,22 @@ describe('post engagement', () => {
 
     const composer = await screen.findByRole('textbox', {name: 'Write a comment'}, EDITOR_LOADS);
     await waitFor(() => expect(document.activeElement).toBe(composer));
+  });
+
+  it('leaves focus on N comments when that opens them, even after Comment did', async () => {
+    const {user} = renderCard(postFixture(1, {commentCount: 1, viewer: member}), {
+      'GET /api/v1/posts/:id/comments': () => json(commentsPageFixture([commentFixture(1)]))
+    });
+    await user.click(await screen.findByRole('button', {name: 'Comment on the post by Theo Mensah'}));
+    const composer = await screen.findByRole('textbox', {name: 'Write a comment'}, EDITOR_LOADS);
+    await waitFor(() => expect(document.activeElement).toBe(composer));
+
+    const toggle = screen.getByRole('button', {name: '1 comment'});
+    await user.click(toggle);
+    await user.click(toggle);
+
+    await screen.findByRole('textbox', {name: 'Write a comment'}, EDITOR_LOADS);
+    expect(document.activeElement).toBe(toggle);
   });
 
   it('reacts to the post at once, wherever the post is shown', async () => {
@@ -191,6 +207,27 @@ describe('view reporting', () => {
       expect(api.calls('POST /api/v1/post-views').map(request => request.body)).toEqual([
         {postIds: [post.id]}
       ]);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it('drops the views still waiting when the reader signs out', async () => {
+    vi.useFakeTimers({shouldAdvanceTime: true});
+    try {
+      const visibility = watchVisibility();
+      const {api, queryClient} = renderCard(postFixture(1), {
+        'POST /api/v1/post-views': () => noContent()
+      });
+      const article = await screen.findByRole('article');
+      await waitFor(() => expect(visibility.isWatched(article)).toBe(true));
+
+      act(() => visibility.show(article, 0.6));
+      act(() => void vi.advanceTimersByTime(1000));
+      act(() => clearAccountData(queryClient));
+      await act(() => vi.advanceTimersByTimeAsync(10_000));
+
+      expect(api.calls('POST /api/v1/post-views')).toHaveLength(0);
     } finally {
       vi.useRealTimers();
     }

@@ -1,7 +1,7 @@
 import {type Post, SEEN_LIMITS} from '@beacon/core';
 import {type QueryClient, useQueryClient} from '@tanstack/react-query';
 import {type Ref, useCallback, useEffect} from 'react';
-import {useCurrentUser} from '../../lib/session';
+import {sessionQueryKey, useCurrentUser} from '../../lib/session';
 import {useInView} from '../useInView';
 import {ViewReporter} from './views';
 
@@ -18,14 +18,22 @@ function reporterFor(queryClient: QueryClient, userId: string): ViewReporter {
     entry?.stop();
     const reporter = new ViewReporter();
     const stopFlushing = reporter.flushWhenHidden();
-    entry = {
+    // Signing out forgets the session, and with it the views still waiting to be sent.
+    const stopWatching = queryClient.getQueryCache().subscribe(event => {
+      if (event.type !== 'removed' || event.query.queryKey[0] !== sessionQueryKey[0]) return;
+      created.stop();
+      if (reporters.get(queryClient) === created) reporters.delete(queryClient);
+    });
+    const created = {
       userId,
       reporter,
       stop: () => {
+        stopWatching();
         stopFlushing();
         reporter.stop();
       }
     };
+    entry = created;
     reporters.set(queryClient, entry);
   }
   return entry.reporter;

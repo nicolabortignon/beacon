@@ -12,9 +12,12 @@ export interface InViewOptions {
   visibleMs?: number;
 }
 
-/** The ratios at which the observer reports, so shares of tall elements are noticed too. */
+/**
+ * The ratios at which the observer reports. The small ones are for elements many screens tall,
+ * which fill the screen while only a sliver of them is on it.
+ */
 function thresholdsFor(fraction: number): number[] {
-  return [...new Set([0, 0.1, 0.25, fraction, 0.75, 1])].sort((a, b) => a - b);
+  return [...new Set([0, 0.01, 0.02, 0.05, 0.1, 0.25, fraction, 0.75, 1])].sort((a, b) => a - b);
 }
 
 function isVisibleEnough(entry: IntersectionObserverEntry, fraction: number): boolean {
