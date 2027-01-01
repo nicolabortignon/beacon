@@ -346,9 +346,9 @@ function DaySeparator({ label }: { label: string }) {
 }
 
 /**
- * "Unread messages" between rules, like a day separator but in the informative colour, exposed to
- * screen readers as a header so they can jump to it. Its top padding is the day separator's, which
- * the opening jump allows for.
+ * "Unread messages" between rules, like a day separator: neutral, in Geist Mono 12 Medium, with darker
+ * words and a stronger rule (see `unreadLineColors`). Exposed to screen readers as a header so they
+ * can jump to it. Its top padding is the day separator's, which the opening jump allows for.
  */
 function UnreadSeparator({ label }: { label: string }) {
   const { colors, spacing } = useTheme();

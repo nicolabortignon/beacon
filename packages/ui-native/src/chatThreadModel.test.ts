@@ -366,24 +366,38 @@ describe('unreadLineScrollOffset', () => {
 });
 
 describe('unreadLineColors', () => {
-  it('sets the text in the informative colour at least 4.5:1, and the rule at least 3:1, against the thread in both schemes', () => {
+  it('is neutral: the text in neutral-subdued, the rule in the neutral visual grey', () => {
+    for (const scheme of schemes) {
+      const c = colors[scheme];
+      expect(unreadLineColors(c)).toEqual({ text: c.neutralSubduedContent, rule: c.neutralVisual });
+    }
+  });
+
+  it('keeps the text at least 4.5:1, and the rule at least 3:1, against the thread in both schemes', () => {
     for (const scheme of schemes) {
       const c = colors[scheme];
       const { background } = threadColors(c);
       const { text, rule } = unreadLineColors(c);
-      expect(text).toBe(c.informativeContent);
-      expect(rule).toBe(c.informativeVisual);
       expect(contrast(text, background), scheme).toBeGreaterThanOrEqual(4.5);
       expect(contrast(rule, background), scheme).toBeGreaterThanOrEqual(3);
     }
   });
 
-  it("stands apart from the day separators' grey", () => {
+  it('never uses the accent or informative blues, which are for the primary action (playbook A19)', () => {
     for (const scheme of schemes) {
       const c = colors[scheme];
-      const line = Object.values(unreadLineColors(c));
-      expect(line).not.toContain(threadColors(c).meta);
-      expect(line).not.toContain(c.gray[300]);
+      const blues = [c.accentBackground, c.accentContent, c.informativeContent, c.informativeVisual];
+      for (const colour of Object.values(unreadLineColors(c))) expect(blues, scheme).not.toContain(colour);
+    }
+  });
+
+  it("stands apart from the day separators: darker words than their label, and a stronger rule than their hairline", () => {
+    for (const scheme of schemes) {
+      const c = colors[scheme];
+      const { background, meta } = threadColors(c);
+      const { text, rule } = unreadLineColors(c);
+      expect(contrast(text, background), scheme).toBeGreaterThan(contrast(meta, background));
+      expect(contrast(rule, background), scheme).toBeGreaterThan(contrast(c.gray[300], background));
     }
   });
 });

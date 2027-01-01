@@ -412,12 +412,14 @@ export interface ChatUnreadLineColors {
 }
 
 /**
- * The "Unread messages" line: drawn like a day separator, but in the informative colour rather than
- * grey, so it stands out. Only its text and rules are coloured; nothing is filled, so the Send button
- * stays the view's one accent-filled element.
+ * The "Unread messages" line: neutral, like a day separator, because accent and informative blues
+ * are for the primary action, not dividers (Spectrum playbook A19; the Send button is the view's one
+ * accent element). It stands apart from a day separator by weight, not hue: its words in
+ * neutral-subdued rather than the detail grey, and a 1pt rule in the neutral visual grey (at least
+ * 3:1, unlike the border grey) rather than a gray-300 hairline.
  */
 export function unreadLineColors(c: ColorPalette): ChatUnreadLineColors {
-  return { text: c.informativeContent, rule: c.informativeVisual };
+  return { text: c.neutralSubduedContent, rule: c.neutralVisual };
 }
 
 /** How close to the latest message, in points, still counts as being at it. */
