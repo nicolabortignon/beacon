@@ -2,8 +2,9 @@ import MarkdownIt from 'markdown-it';
 import type { MarkdownIt as MarkdownItInstance, Token } from 'markdown-it';
 import type { Block, Inline } from './ast';
 import { splitHashtags } from './hashtags';
+import { ambiguousIndentLine } from './indent';
 import { classifyDestination } from './links';
-import { isBlankAfterMarkers, normaliseBlockTabs, trimWhiteSpace } from './text';
+import { normaliseBlockTabs, trimWhiteSpace } from './text';
 
 interface Parser {
   md: MarkdownItInstance;
@@ -22,6 +23,9 @@ function getParser(): Parser {
   // Raw HTML is text. text_join would merge escapes and character references into the text
   // around them; they're kept apart so an escaped `#` or `@` stays literal.
   md.disable(['html_block', 'html_inline', 'text_join']);
+  // Link definitions keep their tokens, which nothing renders: ambiguousIndentLine needs to know
+  // where each one ends.
+  md.disable('strip_references');
   // `linkify` names both the inline rule (bare URLs found while parsing, before emphasis) and the
   // core rule (URLs left in text afterwards).
   md.enable(['strikethrough', 'linkify']);
@@ -76,50 +80,7 @@ export function parseWithoutFallback(source: string): Block[] {
 function parseNormalised(source: string): ParsedPost {
   const { md, encodeHref } = getParser();
   const tokens = md.parse(source, {});
-  return { blocks: convertBlocks(tokens, md, encodeHref), ambiguousIndentLine: codeAfterParagraph(tokens, source) };
-}
-
-/**
- * The 1-based line of the first indented code block that starts on the line right after a
- * paragraph or a link reference definition, with no blank line and no new quote or list item
- * between them, or null. CommonMark never allows that: a definition belongs to a paragraph there,
- * and indented code can't interrupt a paragraph. So it marks exactly where markdown-it ended a
- * paragraph that CommonMark continues (see BeaconMarkdownExtract.ambiguousIndentLine).
- */
-function codeAfterParagraph(tokens: Token[], source: string): number | null {
-  let lines: string[] | undefined;
-  // Where the last paragraph, heading, code block or break ended, and whether it was a paragraph.
-  let leafEnd = -1;
-  let afterParagraph = false;
-  let containerStart = -1;
-  for (const token of tokens) {
-    if (token.map === null) continue;
-    const [start, end] = token.map;
-    switch (token.type) {
-      case 'code_block':
-        if (start > 0 && start !== containerStart && (start === leafEnd ? afterParagraph : start > leafEnd)) {
-          // A definition leaves no token: a line no block holds, other than markers, is one.
-          lines ??= source.split(/\r\n|\r|\n/);
-          if (start === leafEnd || !isBlankAfterMarkers(lines[start - 1] ?? '')) return start + 1;
-        }
-        leafEnd = end;
-        afterParagraph = false;
-        break;
-      case 'paragraph_open':
-        leafEnd = end;
-        afterParagraph = true;
-        break;
-      case 'heading_open':
-      case 'fence':
-      case 'hr':
-        leafEnd = end;
-        afterParagraph = false;
-        break;
-      default:
-        if (token.nesting === 1) containerStart = start;
-    }
-  }
-  return null;
+  return { blocks: convertBlocks(tokens, md, encodeHref), ambiguousIndentLine: ambiguousIndentLine(tokens, source) };
 }
 
 type BlockFrame =
