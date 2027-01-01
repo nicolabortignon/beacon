@@ -6,16 +6,19 @@
 // and the same line whenever both flag. Posts that both find too deep are counted apart: markdown-it
 // hides part of them, so it can't see every line, and both refuse them anyway. The other fields
 // are compared too, for posts neither flags nor finds too deep, and their differences are listed;
-// contracts/beacon-markdown/README.md explains the known ones.
+// contracts/beacon-markdown/README.md explains the known ones. Links are compared exactly, and the
+// first link (the one a post's preview shows) is counted for every post the server accepts.
 //
 // Run it from the repository root after `source scripts/dev/env.sh`:
 //
 //   node packages/core/scripts/cross-check.mjs [--posts 500000] [--seed 20270101] [--examples 5] [--out file.json] [--no-build]
 //
-// Posts come from four generators, a quarter each: random tokens, structured blocks (quotes,
-// lists, fences, headings, breaks, definitions, tabs, CRLF and CR), mutated fixtures, and sections
-// of the repository's Markdown files and of the Markdown files in node_modules, some of them
-// wrapped in quotes or list items. The same seed gives the same posts.
+// Posts come from six generators, a sixth each: random tokens, structured blocks (quotes, lists,
+// fences, headings, breaks, definitions, tabs, CRLF and CR), mutated fixtures, sections of the
+// repository's Markdown files and of the Markdown files in node_modules (some of them wrapped in
+// quotes or list items), chat-like messages (links, capitalised and internationalised hosts,
+// right-to-left text, mentions, hashtags, formatting), and duplicate link definitions in quotes
+// and lists. The same seed gives the same posts.
 
 import { spawnSync } from 'node:child_process';
 import { readdirSync, readFileSync, statSync, writeFileSync } from 'node:fs';
@@ -248,6 +251,67 @@ function markdownSection() {
   return section.join('\n').slice(0, 20_000);
 }
 
+// --- Chat-like messages -----------------------------------------------------------------------
+
+const WORDS = ['see', 'the', 'notes', 'for', 'today', 'Thanks!', 'FYI', 'meeting', 'at', '3pm', 'please', 'review', 'ok', 'done', 'new', 'build', 'is', 'out'];
+const RTL = ['ראו', 'עכשיו', 'תודה', 'انظر', 'شكرا', 'الآن'];
+const HOSTS = ['example.com', 'Example.com', 'wiki.example.org', 'MÜNCHEN.de', 'münchen.de', 'Ärzteblatt.de', 'École.fr', 'İstanbul.example', 'Пример.рф', 'ΟΔΟΣ.gr', 'ＥＸＡＭＰＬＥ.com', 'ｅｘａｍｐｌｅ．ｃｏｍ', '例え.テスト', 'X.test', 'xn--mnchen-3ya.de', '[::1]:8080', 'docs.example.com:8443'];
+const PATHS = ['', '/', '/a', '/Release_notes_2', '/wiki/Foo_(bar)', '/ä?q=é', '/p?x=1&y=2#Top', '/a/b.html', '/100%', '/straße'];
+const MARKS = ['', '', '', '\u200f', '\u200e', '\u061c'];
+const TRAILS = ['', '', '', '.', ',', '!', '?', ')', ':', '*', '_'];
+
+function chatUrl() {
+  return `${pick(['https', 'https', 'http', 'HTTPS'])}://${pick(HOSTS)}${pick(PATHS)}`;
+}
+
+function chatPiece() {
+  const url = chatUrl();
+  switch (below(14)) {
+    case 0: return `[${pick(WORDS)}](${url})`;
+    case 1: return `<${url}>`;
+    case 2: return `![${pick(WORDS)}](${url})`;
+    case 3: return `[![${pick(WORDS)} ${chance(0.5) ? MENTION : `[x](${chatUrl()})`}](${url})](${chatUrl()})`;
+    case 4: return `(${url})`;
+    case 5: return url.replace('://', '\\://');
+    case 6: return MENTION;
+    case 7: return `#${pick(['Launch', 'release_notes', 'café', 'Q3'])}`;
+    case 8: return `*${pick(WORDS)}*`;
+    case 9: return `**${url}**`;
+    case 10: return `\`${url}\``;
+    case 11: return pick(RTL);
+    default: return `${url}${pick(MARKS)}${pick(TRAILS)}`;
+  }
+}
+
+function chatMessage() {
+  const lines = [];
+  for (let line = 0, count = 1 + below(4); line < count; line++) {
+    const words = [];
+    for (let word = 0, length = 1 + below(8); word < length; word++) words.push(chance(0.4) ? chatPiece() : pick([...WORDS, ...RTL]));
+    lines.push(pick(['', '', '', '- ', '1. ', '> ', '>> ', '  ']) + words.join(' '));
+  }
+  return lines.join(pick(['\n', '\n', '\n\n']));
+}
+
+// --- Duplicate link definitions ---------------------------------------------------------------
+
+const DEFINITION_PREFIXES = ['', '> ', '>> ', '- ', '1. ', '- > ', '> - ', '>> - '];
+const DEFINITION_CONTINUATIONS = ['', ' ', '   ', '    ', '\t', '      ', '> ', '>     ', '>> ', '>>\t'];
+const DEFINITION_TAILS = (destination) => [destination, '#', '- x', '> x', '```', '***', `"${destination}"`, `${destination} "t"`, '1. x', '# h', `${destination} x`];
+
+function definition(label, destination) {
+  const prefix = pick(DEFINITION_PREFIXES);
+  if (chance(0.2)) return `${prefix}[${label}]: ${destination}`;
+  return `${prefix}[${label}]:\n${pick(DEFINITION_CONTINUATIONS)}${pick(DEFINITION_TAILS(destination))}`;
+}
+
+function duplicateDefinitions() {
+  const parts = [definition('r', 'https://first.test/'), definition(pick(['r', 'R', ' r ']), 'https://second.test/')];
+  if (chance(0.3)) parts.push(definition('r', 'https://third.test/'));
+  const post = parts.join(pick(['\n\n', '\n']));
+  return chance(0.5) ? `${post}\n\n[a][r]` : `[a][r] ${pick(WORDS)}\n\n${post}`;
+}
+
 // --- Comparison ------------------------------------------------------------------------------
 
 const GENERATORS = [
@@ -255,27 +319,19 @@ const GENERATORS = [
   ['structured blocks', structured],
   ['mutated fixtures', mutatedFixture],
   ['Markdown sections', markdownSection],
+  ['chat-like messages', chatMessage],
+  ['duplicate definitions', duplicateDefinitions],
 ];
-
-function canonicalLinks(links) {
-  return links.map((link) => {
-    try {
-      return new URL(link).href;
-    } catch {
-      return `unparsable ${link}`;
-    }
-  });
-}
 
 const collapse = (text) => text.split(/\s+/u).filter(Boolean).join(' ');
 const same = (a, b) => JSON.stringify(a) === JSON.stringify(b);
 
 const totals = { posts: 0, flaggedByBoth: 0, flaggedByRust: 0, flaggedByTypeScript: 0, rustOnly: 0, typeScriptOnly: 0, differentLine: 0, bothTooDeep: 0 };
 const perGenerator = Object.fromEntries(
-  GENERATORS.map(([name]) => [name, { posts: 0, flagged: 0, rustOnly: 0, typeScriptOnly: 0, differentLine: 0, bothTooDeep: 0 }]),
+  GENERATORS.map(([name]) => [name, { posts: 0, flagged: 0, rustOnly: 0, typeScriptOnly: 0, differentLine: 0, bothTooDeep: 0, accepted: 0, withLinks: 0, firstLink: 0 }]),
 );
 const others = { compared: 0, tooDeep: 0, mentions: 0, hashtags: 0, links: 0, plainText: 0 };
-const examples = { rustOnly: [], typeScriptOnly: [], differentLine: [], bothTooDeep: [], tooDeep: [], mentions: [], hashtags: [], links: [], plainText: [] };
+const examples = { rustOnly: [], typeScriptOnly: [], differentLine: [], bothTooDeep: [], tooDeep: [], firstLink: [], mentions: [], hashtags: [], links: [], plainText: [] };
 const mismatches = [];
 const keep = (list, item) => {
   if (list.length < options.examples) list.push(item);
@@ -308,6 +364,15 @@ for (let done = 0; done < options.posts; done += BATCH) {
     stats.posts++;
     const tsLine = ts.ambiguousIndentLine;
     const rsLine = rs.ambiguousIndentLine;
+    // The first link of every post the server accepts: what its preview shows.
+    if (rsLine === null && !rs.tooDeep) {
+      stats.accepted++;
+      if (ts.links.length > 0 || rs.links.length > 0) stats.withLinks++;
+      if ((ts.links[0] ?? null) !== (rs.links[0] ?? null)) {
+        stats.firstLink++;
+        keep(examples.firstLink, { post, typeScript: ts.links[0] ?? null, rust: rs.links[0] ?? null });
+      }
+    }
     if (tsLine !== null) totals.flaggedByTypeScript++;
     if (rsLine !== null) totals.flaggedByRust++;
     if (tsLine !== null || rsLine !== null) stats.flagged++;
@@ -335,7 +400,7 @@ for (let done = 0; done < options.posts; done += BATCH) {
     for (const [field, a, b] of [
       ['mentions', ts.mentions, rs.mentions],
       ['hashtags', ts.hashtags, rs.hashtags],
-      ['links', canonicalLinks(ts.links), canonicalLinks(rs.links)],
+      ['links', ts.links, rs.links],
       ['plainText', collapse(ts.plainText), collapse(rs.plainText)],
     ]) {
       if (!same(a, b)) {
@@ -359,8 +424,12 @@ console.log(`  either, too deep for both: ${totals.bothTooDeep}`);
 console.log('\n  by generator:');
 for (const [name, stats] of Object.entries(perGenerator)) {
   console.log(
-    `    ${name.padEnd(18)} ${String(stats.posts).padStart(7)} posts, ${String(stats.flagged).padStart(6)} flagged by either, Rust only ${stats.rustOnly}, different line ${stats.differentLine}, TypeScript only ${stats.typeScriptOnly}, too deep for both ${stats.bothTooDeep}`,
+    `    ${name.padEnd(21)} ${String(stats.posts).padStart(7)} posts, ${String(stats.flagged).padStart(6)} flagged by either, Rust only ${stats.rustOnly}, different line ${stats.differentLine}, TypeScript only ${stats.typeScriptOnly}, too deep for both ${stats.bothTooDeep}`,
   );
+}
+console.log('\nFirst links, for the posts the server accepts');
+for (const [name, stats] of Object.entries(perGenerator)) {
+  console.log(`    ${name.padEnd(21)} ${String(stats.accepted).padStart(7)} accepted, ${String(stats.withLinks).padStart(6)} with links, first link differs in ${stats.firstLink}`);
 }
 console.log(`\nOther fields, for the ${others.compared} posts neither flags (the README lists known differences)`);
 console.log(`  tooDeep differs: ${others.tooDeep}; for posts neither finds too deep: mentions ${others.mentions}, hashtags ${others.hashtags}, links ${others.links}, plain text ${others.plainText}`);
