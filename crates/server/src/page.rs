@@ -48,8 +48,25 @@ pub trait Cursor: Serialize + DeserializeOwned {
             .ok()
             .and_then(|bytes| serde_json::from_slice(&bytes).ok())
             .map(Some)
-            .ok_or_else(|| ApiError::invalid("cursor", "This cursor isn't valid for this list."))
+            .ok_or_else(invalid_cursor)
     }
+
+    /// [`Cursor::decode`] for a list whose cursors carry a sort name, which `name` gives: also
+    /// `validation_failed` when it's a name nothing listed could have (see [`fits_cursor`]).
+    fn decode_named(
+        text: Option<&str>,
+        name: impl Fn(&Self) -> &str,
+    ) -> Result<Option<Self>, ApiError> {
+        match Self::decode(text)? {
+            Some(cursor) if !fits_cursor(name(&cursor)) => Err(invalid_cursor()),
+            cursor => Ok(cursor),
+        }
+    }
+}
+
+/// `validation_failed` on `cursor`.
+fn invalid_cursor() -> ApiError {
+    ApiError::invalid("cursor", "This cursor isn't valid for this list.")
 }
 
 /// An RFC 3339 moment the database can be asked about, in UTC: `None` unless `text` is one.
@@ -206,6 +223,38 @@ mod tests {
         let (page, next) = split(ids.clone(), 3, to_cursor);
         assert_eq!(page, ids);
         assert_eq!(next, None);
+    }
+
+    #[derive(Debug, PartialEq, Eq, Serialize, Deserialize)]
+    #[serde(deny_unknown_fields)]
+    struct NameCursor {
+        #[serde(rename = "n")]
+        name: String,
+    }
+
+    impl Cursor for NameCursor {}
+
+    #[test]
+    fn named_cursors_are_refused_for_names_nothing_could_have() {
+        let decode = |name: &str| {
+            let text = URL_SAFE_NO_PAD.encode(serde_json::json!({ "n": name }).to_string());
+            NameCursor::decode_named(Some(&text), |cursor| &cursor.name)
+        };
+
+        assert_eq!(
+            decode("ada lovelace").unwrap(),
+            Some(NameCursor {
+                name: "ada lovelace".to_owned()
+            })
+        );
+        assert_eq!(
+            NameCursor::decode_named(None, |cursor| &cursor.name).unwrap(),
+            None
+        );
+        for unfit in ["nul\u{0}byte".to_owned(), "a".repeat(201)] {
+            assert!(decode(&unfit).is_err(), "{unfit:?}");
+        }
+        assert!(NameCursor::decode_named(Some("e30"), |cursor| &cursor.name).is_err());
     }
 
     #[test]

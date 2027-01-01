@@ -178,6 +178,7 @@ describe('admin: manage people', () => {
     const nav = await screen.findByRole('navigation', {name: 'Admin'});
     expect(within(nav).getAllByRole('link').map(link => link.textContent)).toEqual([
       'People',
+      'Announcements',
       'Audit log',
       'Sample data'
     ]);
@@ -201,6 +202,7 @@ describe('admin: manage people', () => {
     const nav = screen.getByRole('navigation', {name: 'Admin'});
     expect(within(nav).getAllByRole('link').map(link => link.textContent)).toEqual([
       'People',
+      'Announcements',
       'Audit log'
     ]);
     expect(screen.queryByRole('link', {name: 'Sample data'})).toBeNull();
