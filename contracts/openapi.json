@@ -354,7 +354,7 @@
           "auth"
         ],
         "summary": "Sign out",
-        "description": "Ends the session making the request and removes the session cookie.",
+        "description": "Ends the session making the request and removes the session cookie. Its realtime sockets\nclose with `4001`.",
         "operationId": "logout",
         "responses": {
           "204": {
@@ -3233,7 +3233,7 @@
           "sessions"
         ],
         "summary": "Sign out other devices",
-        "description": "Ends every session of the caller's except the one making the request.",
+        "description": "Ends every session of the caller's except the one making the request. Their realtime sockets\nclose with `4001`.",
         "operationId": "revokeMyOtherSessions",
         "responses": {
           "200": {
@@ -3273,7 +3273,7 @@
           "sessions"
         ],
         "summary": "Sign out a device",
-        "description": "Ends one of the caller's sessions. Ending the current one signs the caller out.",
+        "description": "Ends one of the caller's sessions. Ending the current one signs the caller out. Its realtime\nsockets close with `4001`.",
         "operationId": "revokeMySession",
         "parameters": [
           {
@@ -4942,6 +4942,101 @@
         ]
       }
     },
+    "/api/v1/realtime": {
+      "get": {
+        "tags": [
+          "realtime"
+        ],
+        "summary": "Open the realtime stream",
+        "description": "Upgrades to a WebSocket that carries `RealtimeMessage`s, JSON text frames of\n`{id, type, data, at}`: first `resync` if `cursor` can't be used, or the events missed since\nit; then `ready`; then live events, with a `heartbeat` (and a ping) every 25 seconds. Events\nabout a group's content reach whoever can read its posts when each is delivered;\n`membership.changed` only the person it's about. Resume by reconnecting with the `id` of the\nlast message, within 10 minutes. With the session cookie, the handshake must come from\nBeacon's own pages (its `Origin`). Each person may have 5 sockets open, and each IP address\n1,000. Close codes: `1001` shutting down, `1009` a message over 1 KiB, `1011` server error,\n`4001` the session ended (sign in again), `4008` too slow and `4010` idle (reconnect and\nresume).",
+        "operationId": "connectRealtime",
+        "parameters": [
+          {
+            "name": "cursor",
+            "in": "query",
+            "description": "The `id` of the last message received, to resume after it. One that can't be used (too\nold, from another server, altered) answers `resync`.",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "maxLength": 128
+            }
+          }
+        ],
+        "responses": {
+          "101": {
+            "description": "Switched to a WebSocket carrying `RealtimeMessage`s."
+          },
+          "401": {
+            "description": "`unauthorized`.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiProblem"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "`forbidden`: signed in with the cookie, but not from Beacon's own pages (another site's `Origin`, or none).",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiProblem"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "`validation_failed`: a `cursor` over 128 characters.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiProblem"
+                }
+              }
+            }
+          },
+          "426": {
+            "description": "Not a WebSocket handshake.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiProblem"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "`rate_limited`: this person, or this address, has as many sockets open as allowed.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiProblem"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "`busy`: the stream is starting, shutting down or full; or the database isn't available yet.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiProblem"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "session": []
+          },
+          {
+            "bearer": []
+          }
+        ]
+      }
+    },
     "/api/v1/setup": {
       "get": {
         "tags": [
@@ -5802,6 +5897,101 @@
           }
         }
       },
+      "CommentChangedData": {
+        "type": "object",
+        "description": "`comment.updated`.",
+        "required": [
+          "commentId",
+          "postId",
+          "groupId"
+        ],
+        "properties": {
+          "commentId": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "groupId": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "postId": {
+            "type": "string",
+            "format": "uuid"
+          }
+        }
+      },
+      "CommentCreatedData": {
+        "type": "object",
+        "description": "`comment.created`.",
+        "required": [
+          "commentId",
+          "postId",
+          "groupId",
+          "parentId",
+          "authorId",
+          "commentCount"
+        ],
+        "properties": {
+          "authorId": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "commentCount": {
+            "type": "integer",
+            "format": "int64",
+            "description": "The post's `commentCount` now."
+          },
+          "commentId": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "groupId": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "parentId": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "uuid",
+            "description": "The thread's top-level comment for a reply, or `null`."
+          },
+          "postId": {
+            "type": "string",
+            "format": "uuid"
+          }
+        }
+      },
+      "CommentDeletedData": {
+        "type": "object",
+        "description": "`comment.deleted`.",
+        "required": [
+          "commentId",
+          "postId",
+          "groupId",
+          "commentCount"
+        ],
+        "properties": {
+          "commentCount": {
+            "type": "integer",
+            "format": "int64",
+            "description": "The post's `commentCount` now."
+          },
+          "commentId": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "groupId": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "postId": {
+            "type": "string",
+            "format": "uuid"
+          }
+        }
+      },
       "CommentViewer": {
         "type": "object",
         "description": "What the caller may do with a comment.",
@@ -5979,6 +6169,10 @@
           }
         },
         "additionalProperties": false
+      },
+      "EmptyData": {
+        "type": "object",
+        "description": "`resync` and `heartbeat` carry no data."
       },
       "FeedPage": {
         "type": "object",
@@ -6779,6 +6973,31 @@
           }
         }
       },
+      "MembershipChangedData": {
+        "type": "object",
+        "description": "`membership.changed`.",
+        "required": [
+          "groupId",
+          "role"
+        ],
+        "properties": {
+          "groupId": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "role": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/GroupRole",
+                "description": "The person's role in the group now, or `null` when they aren't a member."
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        }
+      },
       "NotReady": {
         "type": "object",
         "description": "The server is running but can't serve requests yet.",
@@ -6868,6 +7087,46 @@
           }
         }
       },
+      "PollChangedData": {
+        "type": "object",
+        "description": "`poll.changed`: the results now.",
+        "required": [
+          "postId",
+          "groupId",
+          "options",
+          "voterCount",
+          "closedAt"
+        ],
+        "properties": {
+          "closedAt": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "date-time",
+            "description": "When it closed, or `null` while it's open."
+          },
+          "groupId": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "options": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/PollOptionCount"
+            },
+            "description": "Every option, in display order."
+          },
+          "postId": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "voterCount": {
+            "type": "integer",
+            "format": "int64"
+          }
+        }
+      },
       "PollInput": {
         "type": "object",
         "description": "A poll to create with its post. It can't be added, changed or removed later.",
@@ -6916,6 +7175,24 @@
           },
           "text": {
             "type": "string"
+          },
+          "voteCount": {
+            "type": "integer",
+            "format": "int64"
+          }
+        }
+      },
+      "PollOptionCount": {
+        "type": "object",
+        "description": "One poll option's votes.",
+        "required": [
+          "id",
+          "voteCount"
+        ],
+        "properties": {
+          "id": {
+            "type": "string",
+            "format": "uuid"
           },
           "voteCount": {
             "type": "integer",
@@ -7038,6 +7315,47 @@
           },
           "viewer": {
             "$ref": "#/components/schemas/PostViewer"
+          }
+        }
+      },
+      "PostChangedData": {
+        "type": "object",
+        "description": "`post.updated` and `post.deleted`.",
+        "required": [
+          "postId",
+          "groupId"
+        ],
+        "properties": {
+          "groupId": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "postId": {
+            "type": "string",
+            "format": "uuid"
+          }
+        }
+      },
+      "PostCreatedData": {
+        "type": "object",
+        "description": "`post.created`.",
+        "required": [
+          "postId",
+          "groupId",
+          "authorId"
+        ],
+        "properties": {
+          "authorId": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "groupId": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "postId": {
+            "type": "string",
+            "format": "uuid"
           }
         }
       },
@@ -7215,6 +7533,42 @@
           "sad"
         ]
       },
+      "ReactionsChangedData": {
+        "type": "object",
+        "description": "`reactions.changed`: the reactions now, without anyone's own.",
+        "required": [
+          "postId",
+          "commentId",
+          "groupId",
+          "counts",
+          "total"
+        ],
+        "properties": {
+          "commentId": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "uuid",
+            "description": "The comment whose reactions changed, or `null` for the post's."
+          },
+          "counts": {
+            "$ref": "#/components/schemas/ReactionCounts"
+          },
+          "groupId": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "postId": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "total": {
+            "type": "integer",
+            "format": "int64"
+          }
+        }
+      },
       "Reactor": {
         "type": "object",
         "description": "Someone who reacted.",
@@ -7275,6 +7629,313 @@
             ]
           }
         }
+      },
+      "ReadyData": {
+        "type": "object",
+        "description": "`ready`.",
+        "required": [
+          "heartbeatSeconds"
+        ],
+        "properties": {
+          "heartbeatSeconds": {
+            "type": "integer",
+            "format": "int64",
+            "description": "How often the server sends `heartbeat`: a client that hears nothing for twice this long\nshould reconnect.",
+            "minimum": 0
+          }
+        }
+      },
+      "RealtimeEvent": {
+        "oneOf": [
+          {
+            "type": "object",
+            "description": "A post was written.",
+            "required": [
+              "data",
+              "type"
+            ],
+            "properties": {
+              "data": {
+                "$ref": "#/components/schemas/PostCreatedData",
+                "description": "A post was written."
+              },
+              "type": {
+                "type": "string",
+                "enum": [
+                  "post.created"
+                ]
+              }
+            }
+          },
+          {
+            "type": "object",
+            "description": "A post was edited (body, attachments or link preview setting), pinned or unpinned.",
+            "required": [
+              "data",
+              "type"
+            ],
+            "properties": {
+              "data": {
+                "$ref": "#/components/schemas/PostChangedData",
+                "description": "A post was edited (body, attachments or link preview setting), pinned or unpinned."
+              },
+              "type": {
+                "type": "string",
+                "enum": [
+                  "post.updated"
+                ]
+              }
+            }
+          },
+          {
+            "type": "object",
+            "description": "A post was deleted.",
+            "required": [
+              "data",
+              "type"
+            ],
+            "properties": {
+              "data": {
+                "$ref": "#/components/schemas/PostChangedData",
+                "description": "A post was deleted."
+              },
+              "type": {
+                "type": "string",
+                "enum": [
+                  "post.deleted"
+                ]
+              }
+            }
+          },
+          {
+            "type": "object",
+            "description": "A comment or reply was written.",
+            "required": [
+              "data",
+              "type"
+            ],
+            "properties": {
+              "data": {
+                "$ref": "#/components/schemas/CommentCreatedData",
+                "description": "A comment or reply was written."
+              },
+              "type": {
+                "type": "string",
+                "enum": [
+                  "comment.created"
+                ]
+              }
+            }
+          },
+          {
+            "type": "object",
+            "description": "A comment's body changed.",
+            "required": [
+              "data",
+              "type"
+            ],
+            "properties": {
+              "data": {
+                "$ref": "#/components/schemas/CommentChangedData",
+                "description": "A comment's body changed."
+              },
+              "type": {
+                "type": "string",
+                "enum": [
+                  "comment.updated"
+                ]
+              }
+            }
+          },
+          {
+            "type": "object",
+            "description": "A comment was deleted; deleting a top-level comment hides its replies too.",
+            "required": [
+              "data",
+              "type"
+            ],
+            "properties": {
+              "data": {
+                "$ref": "#/components/schemas/CommentDeletedData",
+                "description": "A comment was deleted; deleting a top-level comment hides its replies too."
+              },
+              "type": {
+                "type": "string",
+                "enum": [
+                  "comment.deleted"
+                ]
+              }
+            }
+          },
+          {
+            "type": "object",
+            "description": "The reactions to a post or comment changed.",
+            "required": [
+              "data",
+              "type"
+            ],
+            "properties": {
+              "data": {
+                "$ref": "#/components/schemas/ReactionsChangedData",
+                "description": "The reactions to a post or comment changed."
+              },
+              "type": {
+                "type": "string",
+                "enum": [
+                  "reactions.changed"
+                ]
+              }
+            }
+          },
+          {
+            "type": "object",
+            "description": "Someone voted, changed or withdrew votes, or the poll was closed by hand.",
+            "required": [
+              "data",
+              "type"
+            ],
+            "properties": {
+              "data": {
+                "$ref": "#/components/schemas/PollChangedData",
+                "description": "Someone voted, changed or withdrew votes, or the poll was closed by hand."
+              },
+              "type": {
+                "type": "string",
+                "enum": [
+                  "poll.changed"
+                ]
+              }
+            }
+          },
+          {
+            "type": "object",
+            "description": "Someone saw a post for the first time.",
+            "required": [
+              "data",
+              "type"
+            ],
+            "properties": {
+              "data": {
+                "$ref": "#/components/schemas/SeenChangedData",
+                "description": "Someone saw a post for the first time."
+              },
+              "type": {
+                "type": "string",
+                "enum": [
+                  "seen.changed"
+                ]
+              }
+            }
+          },
+          {
+            "type": "object",
+            "description": "The person's membership of a group, or their request to join it, changed.",
+            "required": [
+              "data",
+              "type"
+            ],
+            "properties": {
+              "data": {
+                "$ref": "#/components/schemas/MembershipChangedData",
+                "description": "The person's membership of a group, or their request to join it, changed."
+              },
+              "type": {
+                "type": "string",
+                "enum": [
+                  "membership.changed"
+                ]
+              }
+            }
+          },
+          {
+            "type": "object",
+            "description": "What was missed can't be replayed: refetch whatever is on screen.",
+            "required": [
+              "data",
+              "type"
+            ],
+            "properties": {
+              "data": {
+                "$ref": "#/components/schemas/EmptyData",
+                "description": "What was missed can't be replayed: refetch whatever is on screen."
+              },
+              "type": {
+                "type": "string",
+                "enum": [
+                  "resync"
+                ]
+              }
+            }
+          },
+          {
+            "type": "object",
+            "description": "Replay is done: live from here.",
+            "required": [
+              "data",
+              "type"
+            ],
+            "properties": {
+              "data": {
+                "$ref": "#/components/schemas/ReadyData",
+                "description": "Replay is done: live from here."
+              },
+              "type": {
+                "type": "string",
+                "enum": [
+                  "ready"
+                ]
+              }
+            }
+          },
+          {
+            "type": "object",
+            "description": "Sent every `heartbeatSeconds`; its `id` moves the cursor on.",
+            "required": [
+              "data",
+              "type"
+            ],
+            "properties": {
+              "data": {
+                "$ref": "#/components/schemas/EmptyData",
+                "description": "Sent every `heartbeatSeconds`; its `id` moves the cursor on."
+              },
+              "type": {
+                "type": "string",
+                "enum": [
+                  "heartbeat"
+                ]
+              }
+            }
+          }
+        ],
+        "description": "What a message says, by `type`, with its `data`. Events about a group's content reach\nwhoever can read that group's posts when the event is delivered; `membership.changed` reaches\nonly the person it's about; `resync`, `ready` and `heartbeat` belong to the socket."
+      },
+      "RealtimeMessage": {
+        "allOf": [
+          {
+            "$ref": "#/components/schemas/RealtimeEvent"
+          },
+          {
+            "type": "object",
+            "required": [
+              "id",
+              "at"
+            ],
+            "properties": {
+              "at": {
+                "type": "string",
+                "format": "date-time",
+                "description": "When the change happened; for `ready`, `heartbeat` and `resync`, when it was sent."
+              },
+              "id": {
+                "type": "string",
+                "description": "The cursor after this message: send the last one received as `cursor` to resume. It's\nopaque (sealed by the server): don't parse or compare it.",
+                "example": "q1L2iqcC8mVfH0u1mxM1tQ1cFk0Lw3dOYqjSxZ1rBv2Xkz0Pp4fJ0k0f3sA"
+              }
+            }
+          }
+        ],
+        "description": "One message on the realtime stream, a JSON text frame: `{id, type, data, at}`."
       },
       "RepliesPage": {
         "type": "object",
@@ -7537,6 +8198,30 @@
             "type": "integer",
             "format": "int64",
             "description": "Everyone who has seen the post."
+          }
+        }
+      },
+      "SeenChangedData": {
+        "type": "object",
+        "description": "`seen.changed`.",
+        "required": [
+          "postId",
+          "groupId",
+          "seenCount"
+        ],
+        "properties": {
+          "groupId": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "postId": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "seenCount": {
+            "type": "integer",
+            "format": "int64",
+            "description": "The post's `seenCount` now."
           }
         }
       },
@@ -8101,6 +8786,10 @@
     {
       "name": "media",
       "description": "Uploads, the images and files attached to posts, and link previews."
+    },
+    {
+      "name": "realtime",
+      "description": "The realtime event stream: a WebSocket telling clients what changed, with resume."
     },
     {
       "name": "admin",

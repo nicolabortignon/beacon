@@ -6,6 +6,7 @@ use utoipa_axum::router::OpenApiRouter;
 
 use crate::AppState;
 use crate::http::{API_PREFIX, documented_api_routes};
+use crate::realtime::RealtimeMessage;
 
 #[derive(OpenApi)]
 #[openapi(
@@ -35,8 +36,11 @@ use crate::http::{API_PREFIX, documented_api_routes};
         (name = "views", description = "Who has seen posts."),
         (name = "polls", description = "Voting in polls, closing them, and who voted."),
         (name = "media", description = "Uploads, the images and files attached to posts, and link previews."),
+        (name = "realtime", description = "The realtime event stream: a WebSocket telling clients what changed, with resume."),
         (name = "admin", description = "Running the organisation: sample data, for owners."),
     ),
+    // The messages of the realtime stream, which a WebSocket carries outside any response.
+    components(schemas(RealtimeMessage)),
     modifiers(&SecuritySchemes),
 )]
 struct ApiDoc;

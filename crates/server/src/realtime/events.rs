@@ -1,0 +1,443 @@
+//! What the realtime stream says: the messages clients receive ([`RealtimeMessage`]), and the
+//! changes writers record in the outbox ([`Change`]), which the dispatcher turns into messages.
+
+use std::collections::HashSet;
+
+use serde::{Deserialize, Serialize};
+use time::OffsetDateTime;
+use utoipa::ToSchema;
+use uuid::Uuid;
+
+use crate::engagement::ReactionCounts;
+use crate::groups::GroupRole;
+
+/// One message on the realtime stream, a JSON text frame: `{id, type, data, at}`.
+#[derive(Debug, Clone, PartialEq, Serialize, ToSchema)]
+pub struct RealtimeMessage {
+    /// The cursor after this message: send the last one received as `cursor` to resume. It's
+    /// opaque (sealed by the server): don't parse or compare it.
+    #[schema(example = "q1L2iqcC8mVfH0u1mxM1tQ1cFk0Lw3dOYqjSxZ1rBv2Xkz0Pp4fJ0k0f3sA")]
+    pub id: String,
+    #[serde(flatten)]
+    pub event: RealtimeEvent,
+    /// When the change happened; for `ready`, `heartbeat` and `resync`, when it was sent.
+    #[serde(with = "time::serde::rfc3339")]
+    pub at: OffsetDateTime,
+}
+
+/// What a message says, by `type`, with its `data`. Events about a group's content reach
+/// whoever can read that group's posts when the event is delivered; `membership.changed` reaches
+/// only the person it's about; `resync`, `ready` and `heartbeat` belong to the socket.
+#[derive(Debug, Clone, PartialEq, Serialize, ToSchema)]
+#[serde(tag = "type", content = "data")]
+pub enum RealtimeEvent {
+    /// A post was written.
+    #[serde(rename = "post.created")]
+    PostCreated(PostCreatedData),
+    /// A post was edited (body, attachments or link preview setting), pinned or unpinned.
+    #[serde(rename = "post.updated")]
+    PostUpdated(PostChangedData),
+    /// A post was deleted.
+    #[serde(rename = "post.deleted")]
+    PostDeleted(PostChangedData),
+    /// A comment or reply was written.
+    #[serde(rename = "comment.created")]
+    CommentCreated(CommentCreatedData),
+    /// A comment's body changed.
+    #[serde(rename = "comment.updated")]
+    CommentUpdated(CommentChangedData),
+    /// A comment was deleted; deleting a top-level comment hides its replies too.
+    #[serde(rename = "comment.deleted")]
+    CommentDeleted(CommentDeletedData),
+    /// The reactions to a post or comment changed.
+    #[serde(rename = "reactions.changed")]
+    ReactionsChanged(ReactionsChangedData),
+    /// Someone voted, changed or withdrew votes, or the poll was closed by hand.
+    #[serde(rename = "poll.changed")]
+    PollChanged(PollChangedData),
+    /// Someone saw a post for the first time.
+    #[serde(rename = "seen.changed")]
+    SeenChanged(SeenChangedData),
+    /// The person's membership of a group, or their request to join it, changed.
+    #[serde(rename = "membership.changed")]
+    MembershipChanged(MembershipChangedData),
+    /// What was missed can't be replayed: refetch whatever is on screen.
+    #[serde(rename = "resync")]
+    Resync(EmptyData),
+    /// Replay is done: live from here.
+    #[serde(rename = "ready")]
+    Ready(ReadyData),
+    /// Sent every `heartbeatSeconds`; its `id` moves the cursor on.
+    #[serde(rename = "heartbeat")]
+    Heartbeat(EmptyData),
+}
+
+/// `post.created`.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, ToSchema)]
+#[serde(rename_all = "camelCase")]
+pub struct PostCreatedData {
+    pub post_id: Uuid,
+    pub group_id: Uuid,
+    pub author_id: Uuid,
+}
+
+/// `post.updated` and `post.deleted`.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, ToSchema)]
+#[serde(rename_all = "camelCase")]
+pub struct PostChangedData {
+    pub post_id: Uuid,
+    pub group_id: Uuid,
+}
+
+/// `comment.created`.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, ToSchema)]
+#[serde(rename_all = "camelCase")]
+pub struct CommentCreatedData {
+    pub comment_id: Uuid,
+    pub post_id: Uuid,
+    pub group_id: Uuid,
+    /// The thread's top-level comment for a reply, or `null`.
+    #[schema(required = true)]
+    pub parent_id: Option<Uuid>,
+    pub author_id: Uuid,
+    /// The post's `commentCount` now.
+    pub comment_count: i64,
+}
+
+/// `comment.updated`.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, ToSchema)]
+#[serde(rename_all = "camelCase")]
+pub struct CommentChangedData {
+    pub comment_id: Uuid,
+    pub post_id: Uuid,
+    pub group_id: Uuid,
+}
+
+/// `comment.deleted`.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, ToSchema)]
+#[serde(rename_all = "camelCase")]
+pub struct CommentDeletedData {
+    pub comment_id: Uuid,
+    pub post_id: Uuid,
+    pub group_id: Uuid,
+    /// The post's `commentCount` now.
+    pub comment_count: i64,
+}
+
+/// `reactions.changed`: the reactions now, without anyone's own.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, ToSchema)]
+#[serde(rename_all = "camelCase")]
+pub struct ReactionsChangedData {
+    pub post_id: Uuid,
+    /// The comment whose reactions changed, or `null` for the post's.
+    #[schema(required = true)]
+    pub comment_id: Option<Uuid>,
+    pub group_id: Uuid,
+    pub counts: ReactionCounts,
+    pub total: i64,
+}
+
+/// `poll.changed`: the results now.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, ToSchema)]
+#[serde(rename_all = "camelCase")]
+pub struct PollChangedData {
+    pub post_id: Uuid,
+    pub group_id: Uuid,
+    /// Every option, in display order.
+    pub options: Vec<PollOptionCount>,
+    pub voter_count: i64,
+    /// When it closed, or `null` while it's open.
+    #[serde(with = "time::serde::rfc3339::option")]
+    #[schema(required = true)]
+    pub closed_at: Option<OffsetDateTime>,
+}
+
+/// One poll option's votes.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, ToSchema)]
+#[serde(rename_all = "camelCase")]
+pub struct PollOptionCount {
+    pub id: Uuid,
+    pub vote_count: i64,
+}
+
+/// `seen.changed`.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, ToSchema)]
+#[serde(rename_all = "camelCase")]
+pub struct SeenChangedData {
+    pub post_id: Uuid,
+    pub group_id: Uuid,
+    /// The post's `seenCount` now.
+    pub seen_count: i64,
+}
+
+/// `membership.changed`.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, ToSchema)]
+#[serde(rename_all = "camelCase")]
+pub struct MembershipChangedData {
+    pub group_id: Uuid,
+    /// The person's role in the group now, or `null` when they aren't a member.
+    #[schema(required = true)]
+    pub role: Option<GroupRole>,
+}
+
+/// `ready`.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, ToSchema)]
+#[serde(rename_all = "camelCase")]
+pub struct ReadyData {
+    /// How often the server sends `heartbeat`: a client that hears nothing for twice this long
+    /// should reconnect.
+    pub heartbeat_seconds: u64,
+}
+
+/// `resync` and `heartbeat` carry no data.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, ToSchema)]
+pub struct EmptyData {}
+
+/// Who an outbox row is for: everyone who can read a group's posts, or one person.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub(crate) enum Scope {
+    Group(Uuid),
+    Person(Uuid),
+}
+
+/// A change, as the outbox and the stream keep it: references only, in `data`. The group (or
+/// person) it's about is kept beside it ([`Scope`]); counts are read when it's delivered.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(tag = "kind", content = "data", rename_all_fields = "camelCase")]
+pub(crate) enum Change {
+    #[serde(rename = "post.created")]
+    PostCreated { post_id: Uuid, author_id: Uuid },
+    #[serde(rename = "post.updated")]
+    PostUpdated { post_id: Uuid },
+    #[serde(rename = "post.deleted")]
+    PostDeleted { post_id: Uuid },
+    #[serde(rename = "comment.created")]
+    CommentCreated {
+        comment_id: Uuid,
+        post_id: Uuid,
+        parent_id: Option<Uuid>,
+        author_id: Uuid,
+    },
+    #[serde(rename = "comment.updated")]
+    CommentUpdated { comment_id: Uuid, post_id: Uuid },
+    #[serde(rename = "comment.deleted")]
+    CommentDeleted { comment_id: Uuid, post_id: Uuid },
+    #[serde(rename = "reactions.changed")]
+    ReactionsChanged {
+        post_id: Uuid,
+        comment_id: Option<Uuid>,
+    },
+    #[serde(rename = "poll.changed")]
+    PollChanged { post_id: Uuid },
+    #[serde(rename = "seen.changed")]
+    SeenChanged { post_id: Uuid },
+    #[serde(rename = "membership.changed")]
+    MembershipChanged {
+        group_id: Uuid,
+        role: Option<GroupRole>,
+    },
+}
+
+/// What two changes that may be merged have in common: only the last of them in a batch is
+/// delivered, with the counts as they are by then.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+enum MergeKey {
+    Reactions(Uuid, Option<Uuid>),
+    Poll(Uuid),
+    Seen(Uuid),
+}
+
+impl Change {
+    /// The `kind` column and the `data` column of the outbox.
+    pub(crate) fn into_columns(self) -> (String, serde_json::Value) {
+        match serde_json::to_value(self).expect("changes serialize") {
+            serde_json::Value::Object(mut object) => {
+                let kind = match object.remove("kind") {
+                    Some(serde_json::Value::String(kind)) => kind,
+                    _ => unreachable!("changes are tagged with their kind"),
+                };
+                let data = object.remove("data").unwrap_or_default();
+                (kind, data)
+            }
+            _ => unreachable!("changes serialize as objects"),
+        }
+    }
+
+    /// The change stored as `kind` and `data`, or `None` for a kind this server doesn't know.
+    pub(crate) fn from_columns(kind: &str, data: serde_json::Value) -> Option<Self> {
+        serde_json::from_value(serde_json::json!({"kind": kind, "data": data})).ok()
+    }
+
+    fn merge_key(&self) -> Option<MergeKey> {
+        match *self {
+            Self::ReactionsChanged {
+                post_id,
+                comment_id,
+            } => Some(MergeKey::Reactions(post_id, comment_id)),
+            Self::PollChanged { post_id } => Some(MergeKey::Poll(post_id)),
+            Self::SeenChanged { post_id } => Some(MergeKey::Seen(post_id)),
+            _ => None,
+        }
+    }
+}
+
+/// Keeps, of the changes that may be merged (`reactions.changed`, `poll.changed`,
+/// `seen.changed` about the same thing), only the last; everything else stays, in order.
+pub(crate) fn merge<T>(items: Vec<T>, change: impl Fn(&T) -> &Change) -> Vec<T> {
+    let mut seen = HashSet::new();
+    let keep: Vec<bool> = items
+        .iter()
+        .rev()
+        .map(|item| match change(item).merge_key() {
+            Some(key) => seen.insert(key),
+            None => true,
+        })
+        .collect();
+    items
+        .into_iter()
+        .zip(keep.into_iter().rev())
+        .filter_map(|(item, keep)| keep.then_some(item))
+        .collect()
+}
+
+#[cfg(test)]
+mod tests {
+    use serde_json::json;
+
+    use super::*;
+
+    fn id(n: u128) -> Uuid {
+        Uuid::from_u128(n)
+    }
+
+    #[test]
+    fn messages_are_id_type_data_and_at() {
+        let message = RealtimeMessage {
+            id: "cursor".into(),
+            event: RealtimeEvent::PostCreated(PostCreatedData {
+                post_id: id(1),
+                group_id: id(2),
+                author_id: id(3),
+            }),
+            at: OffsetDateTime::from_unix_timestamp(1_798_761_600).unwrap(),
+        };
+
+        let json = serde_json::to_value(&message).unwrap();
+
+        assert_eq!(
+            json,
+            json!({
+                "id": "cursor",
+                "type": "post.created",
+                "data": {
+                    "postId": id(1), "groupId": id(2), "authorId": id(3),
+                },
+                "at": "2027-01-01T00:00:00Z",
+            })
+        );
+        let keys: Vec<&String> = json.as_object().unwrap().keys().collect();
+        assert_eq!(keys.len(), 4);
+    }
+
+    #[test]
+    fn socket_messages_carry_empty_or_small_data() {
+        let at = OffsetDateTime::from_unix_timestamp(0).unwrap();
+        let message = |event| {
+            serde_json::to_value(RealtimeMessage {
+                id: "c".into(),
+                event,
+                at,
+            })
+        };
+
+        assert_eq!(
+            message(RealtimeEvent::Resync(EmptyData {})).unwrap()["data"],
+            json!({})
+        );
+        assert_eq!(
+            message(RealtimeEvent::Ready(ReadyData {
+                heartbeat_seconds: 25
+            }))
+            .unwrap()["data"],
+            json!({"heartbeatSeconds": 25})
+        );
+        assert_eq!(
+            message(RealtimeEvent::Heartbeat(EmptyData {})).unwrap()["type"],
+            "heartbeat"
+        );
+    }
+
+    #[test]
+    fn changes_round_trip_through_their_columns() {
+        let changes = [
+            Change::PostCreated {
+                post_id: id(1),
+                author_id: id(2),
+            },
+            Change::CommentCreated {
+                comment_id: id(3),
+                post_id: id(1),
+                parent_id: None,
+                author_id: id(2),
+            },
+            Change::ReactionsChanged {
+                post_id: id(1),
+                comment_id: Some(id(3)),
+            },
+            Change::MembershipChanged {
+                group_id: id(4),
+                role: Some(GroupRole::Moderator),
+            },
+        ];
+
+        for change in changes {
+            let (kind, data) = change.clone().into_columns();
+            assert_eq!(Change::from_columns(&kind, data), Some(change));
+        }
+        let (kind, data) = Change::PostCreated {
+            post_id: id(1),
+            author_id: id(2),
+        }
+        .into_columns();
+        assert_eq!(kind, "post.created");
+        assert_eq!(data, json!({"postId": id(1), "authorId": id(2)}));
+    }
+
+    #[test]
+    fn unknown_kinds_are_not_changes() {
+        assert_eq!(Change::from_columns("post.exploded", json!({})), None);
+        assert_eq!(Change::from_columns("post.created", json!({})), None);
+    }
+
+    #[test]
+    fn only_the_last_of_each_count_change_is_kept() {
+        let seen = |post| Change::SeenChanged { post_id: id(post) };
+        let reactions = |post, comment: Option<u128>| Change::ReactionsChanged {
+            post_id: id(post),
+            comment_id: comment.map(id),
+        };
+        let created = |post| Change::PostCreated {
+            post_id: id(post),
+            author_id: id(9),
+        };
+        let items = vec![
+            (1, seen(1)),
+            (2, created(2)),
+            (3, reactions(1, None)),
+            (4, seen(1)),
+            (5, reactions(1, Some(7))),
+            (6, created(2)),
+            (7, reactions(1, None)),
+            (8, seen(2)),
+            (9, Change::PollChanged { post_id: id(1) }),
+            (10, Change::PollChanged { post_id: id(1) }),
+        ];
+
+        let kept: Vec<i32> = merge(items, |(_, change)| change)
+            .into_iter()
+            .map(|(n, _)| n)
+            .collect();
+
+        assert_eq!(kept, [2, 4, 5, 6, 7, 8, 10]);
+    }
+}

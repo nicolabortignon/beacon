@@ -24,7 +24,7 @@ use crate::groups::{self, members, requests};
 use crate::media::{serve as media, upload as uploads};
 use crate::{
     AppState, comments, feed, hashtags, invites, link_previews, openapi, polls, posts, reactions,
-    sample_data, setup, users, views,
+    realtime, sample_data, setup, users, views,
 };
 
 /// Where the JSON API is mounted.
@@ -102,6 +102,7 @@ pub(crate) fn documented_api_routes() -> OpenApiRouter<AppState> {
         .routes(routes!(polls::vote, polls::withdraw))
         .routes(routes!(polls::close))
         .routes(routes!(polls::voters))
+        .routes(routes!(realtime::socket::connect))
         // Uploads stream their own bodies, up to BEACON_UPLOAD_MAX_MB; every other route keeps
         // axum's default limit.
         .merge(

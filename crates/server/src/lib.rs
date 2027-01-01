@@ -24,6 +24,7 @@ pub mod policy;
 pub mod polls;
 pub mod posts;
 pub mod reactions;
+pub mod realtime;
 pub mod sample_data;
 mod server;
 pub mod setup;
