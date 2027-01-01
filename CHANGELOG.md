@@ -7,6 +7,14 @@ Each release opens with a one-line summary: a sentence under its heading, before
 
 ## [Unreleased]
 
+Notifications arrive in the mobile app, with a badge on the tab.
+
+### Added
+- A Notifications tab in the mobile app: who mentioned you, commented on your post, replied to your comment or closed a poll you voted in, and where, newest first, with an excerpt and the time, in the same words as on the web. Pull to refresh; older ones load as you scroll. Tapping one opens the post, or the comment in place on it, and marks it read at once. "Mark all as read" marks everything up to the newest shown, and screen readers hear when it's done. Each row reads as one sentence, such as "Unread, Ana Silva mentioned you in Marketing, 5 minutes ago". A kind of notification the app doesn't know yet, from a newer server, still shows, as "Ana Silva was active in Marketing", and opens the post, so older versions of the app keep their badge right.
+- An unread badge on the mobile app's Notifications tab, "99+" above 99, which screen readers hear with the tab's name ("Notifications, 3 unread"). It's checked every minute while the app is open, when you come back to it and when you open the tab, and marking read updates it at once.
+- Links to a comment in the mobile app: a post's screen can open at a comment, or at a reply in its thread, loading earlier comments if need be, and moves screen readers to it.
+- `@beacon/core` words each kind of notification (`notificationSummary`, with "was active in" for a kind the app doesn't know) and says where it leads (`notificationDestination`), for the web and mobile apps alike.
+
 ## [0.0.21] - 2027-01-01
 
 Owners and admins can read the audit log: who changed what, and when.
