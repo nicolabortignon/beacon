@@ -12,6 +12,9 @@ Owners and admins can read the audit log: who changed what, and when.
 ### Added
 - Admin › Audit log, for owners and admins: every audited change, newest first, with when it happened (to the second on hover or focus), who made it, what they did in words, and what it was about, linked where it has a page. Open an entry to see everything recorded about it. Filter by action or kind of action, by person (or Beacon itself), and by dates; more entries load with "Show more". Reading the log isn't recorded, and a secret group you aren't in stays nameless. Admins now see the Admin navigation too, with People and Audit log.
 
+### Fixed
+- A time past the year 9999 once in UTC, in a list's page cursor (who reacted, who has seen a post, who voted, announcements and who acknowledged them), is refused as an invalid cursor instead of causing a server error.
+
 ## [0.0.16] - 2027-01-01
 
 Choose a light or dark theme, or let Beacon follow your device.
