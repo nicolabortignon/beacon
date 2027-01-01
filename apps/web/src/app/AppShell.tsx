@@ -236,6 +236,8 @@ const accountButton = style({
   ...focusRing(),
   display: 'flex',
   flexShrink: 0,
+  // The header's last item: pushed to the far end, past the search field (which stops at 480px).
+  marginStart: 'auto',
   padding: 0,
   borderStyle: 'none',
   borderRadius: 'full',
