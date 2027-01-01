@@ -71,6 +71,10 @@ declare module 'react-aria-components' {
       | PersonHref
       | GroupHref
       | PostHref
+      // An announcement's acknowledgement report (Ankaa).
+      | `/announcements/${string}`
+      // People with search parameters, such as the org chart: `?tab=org-chart&focus=…` (Markab).
+      | `/people?${string}`
       | HashtagHref
       | ExternalHref
       | MediaHref

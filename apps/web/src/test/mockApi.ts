@@ -86,7 +86,9 @@ function defaultRoutes(state: MockState, {needsSetup = false}: MockApiOptions): 
     },
     // An organisation where nobody has posted yet.
     'GET /api/v1/feed': () => json({items: [], nextCursor: null, seenPostId: null}),
-    'GET /api/v1/groups': () => json({items: [], nextCursor: null})
+    'GET /api/v1/groups': () => json({items: [], nextCursor: null}),
+    // Nothing announced, and (whoever is signed in) nothing to offer publishing on.
+    'GET /api/v1/announcements/pending': () => json({items: [], viewerCanPublish: false})
   };
 }
 
