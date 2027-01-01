@@ -1,0 +1,62 @@
+import type {NotificationKind} from '@beacon/core';
+import {describe, expect, it} from 'vitest';
+import {commentId} from '../test/engagementFixtures';
+import {postId} from '../test/fixtures';
+import {notificationFixture} from '../test/notificationFixtures';
+import {notificationItem} from './notificationItem';
+
+/** The sentence a row shows, as NotificationList joins it. */
+function sentence(kind: NotificationKind): string {
+  const {actorName, action, target} = notificationItem(notificationFixture(1, {kind}));
+  return [actorName, action, target].filter(Boolean).join(' ');
+}
+
+describe('notificationItem', () => {
+  it('says what happened, and where, for each kind', () => {
+    expect(sentence('post_mention')).toBe('Theo Mensah mentioned you in Design');
+    expect(sentence('comment_mention')).toBe('Theo Mensah mentioned you in a comment in Design');
+    expect(sentence('post_comment')).toBe('Theo Mensah commented on your post in Design');
+    expect(sentence('comment_reply')).toBe('Theo Mensah replied to your comment in Design');
+    expect(sentence('poll_closed')).toBe('Theo Mensah closed a poll you voted in, in Design');
+  });
+
+  it('still says who and where for a kind added to the server since this was built', () => {
+    expect(sentence('post_reaction' as NotificationKind)).toBe('Theo Mensah was active in Design');
+  });
+
+  it('keeps the excerpt, the time and whether it’s been read', () => {
+    const unread = notificationItem(notificationFixture(1, {excerpt: 'Launch on Friday?'}));
+    const read = notificationItem(
+      notificationFixture(2, {excerpt: null, readAt: '2027-01-01T09:00:00Z'})
+    );
+
+    expect(unread).toMatchObject({
+      id: notificationFixture(1).id,
+      excerpt: 'Launch on Friday?',
+      createdAt: notificationFixture(1).createdAt,
+      isUnread: true
+    });
+    expect(read.excerpt).toBeUndefined();
+    expect(read.isUnread).toBe(false);
+  });
+
+  it('opens the post, or the comment on the post’s page', () => {
+    const post = notificationItem(notificationFixture(1, {kind: 'post_mention'}));
+    const poll = notificationItem(notificationFixture(1, {kind: 'poll_closed'}));
+    const comment = notificationItem(
+      notificationFixture(1, {kind: 'post_comment', commentId: commentId(7)})
+    );
+    const reply = notificationItem(
+      notificationFixture(1, {
+        kind: 'comment_reply',
+        commentId: commentId(9),
+        commentParentId: commentId(7)
+      })
+    );
+
+    expect(post.href).toBe(`/posts/${postId(1)}`);
+    expect(poll.href).toBe(`/posts/${postId(1)}`);
+    expect(comment.href).toBe(`/posts/${postId(1)}?comment=${commentId(7)}`);
+    expect(reply.href).toBe(`/posts/${postId(1)}?comment=${commentId(7)}&reply=${commentId(9)}`);
+  });
+});

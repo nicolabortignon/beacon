@@ -312,7 +312,7 @@ Details are finalised with `docs/research/deployment-release.md`.
 | 9 | **Alioth** | Live updates on web: a new-posts notice; comments, reactions and seen-by counts update live | web | — | F27 | |
 | 10 | **Alkaid** | Live updates on mobile | mobile | — | F27 | |
 | 11 | **Alnilam** | Notifications: mentions, comments on your posts, replies, closed polls; unread counts; mark as read | server, dark | — | F21 | 0.0.14 |
-| 12 | **Alphard** | Notifications on web: the header bell, the notification list, unread badges | web | `NotificationsLink`, `NotificationList`, unread badges | F21 | |
+| 12 | **Alphard** | Notifications on web: the header bell, the notification list, unread badges | web | `NotificationsLink`, `NotificationList`, unread badges | F21 | 0.0.20 |
 | 13 | **Alphecca** | Notifications on mobile | mobile | `NotificationBadge`, `NotificationListItem` | F21 | |
 | 14 | **Alpheratz** | Save posts; follow, unfollow and mute a post | server, web, mobile | — | F20 | |
 | 15 | **Altair** | Company announcements: comms admins mark a post; it's pinned atop every feed until acknowledged; acknowledgements are tracked | server, dark | — | F18 | 0.0.13 |

@@ -1,6 +1,7 @@
 import type {HashtagPostsPage} from '@beacon/core';
 import {screen, waitFor, within} from '@testing-library/react';
 import {describe, expect, it} from 'vitest';
+import {commentFixture, commentId, commentsPageFixture} from '../test/engagementFixtures';
 import {design, groupRefOf, postFixture, postId, postsFixture} from '../test/fixtures';
 import {json, noContent, problem} from '../test/mockApi';
 import {renderApp} from '../test/renderApp';
@@ -46,6 +47,47 @@ describe('a single post', () => {
     );
 
     await waitFor(() => expect(router.state.location.pathname).toBe(`/groups/${design.id}`));
+  });
+});
+
+describe('a comment’s address', () => {
+  it('shows the post with that comment in view and focused', async () => {
+    const post = postFixture(7, {commentCount: 2});
+    renderApp(`/posts/${post.id}?comment=${commentId(1)}`, {
+      routes: {
+        'GET /api/v1/posts/:id': () => json(post),
+        'GET /api/v1/posts/:id/comments': () =>
+          json(commentsPageFixture([commentFixture(1), commentFixture(2)]))
+      }
+    });
+
+    await waitFor(() => expect(document.activeElement?.id).toBe(`comment-${commentId(1)}`));
+    expect(document.activeElement?.textContent).toContain('Comment number 1');
+  });
+
+  it('opens the thread for a reply’s address', async () => {
+    const post = postFixture(7, {commentCount: 1});
+    const top = commentFixture(1, {replyCount: 1});
+    renderApp(`/posts/${post.id}?comment=${top.id}&reply=${commentId(2)}`, {
+      routes: {
+        'GET /api/v1/posts/:id': () => json(post),
+        'GET /api/v1/posts/:id/comments': () => json(commentsPageFixture([top])),
+        'GET /api/v1/comments/:id/replies': () =>
+          json({items: [commentFixture(2, {parentId: top.id})], nextCursor: null})
+      }
+    });
+
+    await waitFor(() => expect(document.activeElement?.id).toBe(`comment-${commentId(2)}`));
+  });
+
+  it('ignores a comment that isn’t an ID', async () => {
+    const post = postFixture(7);
+    const {router} = renderApp(`/posts/${post.id}?comment=nonsense&reply=${commentId(2)}`, {
+      routes: {'GET /api/v1/posts/:id': () => json(post)}
+    });
+
+    await screen.findByRole('heading', {level: 1, name: 'Post by Theo Mensah'});
+    expect(router.state.location.search).toEqual({});
   });
 });
 

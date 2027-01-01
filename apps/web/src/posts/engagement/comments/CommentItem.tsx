@@ -33,6 +33,7 @@ import {
   patchComment,
   removeComment
 } from './commentsCache';
+import {commentAuthorId} from './anchors';
 import {LazyCommentEditor} from './LazyCommentEditor';
 
 const row = style({display: 'flex', alignItems: 'start', gap: 8});
@@ -178,7 +179,7 @@ export function CommentItem({comment, onReply, now}: CommentItemProps) {
       <div className={main}>
         <div className={bubble({isPending: pending})}>
           <div className={header}>
-            <p className={name}>
+            <p id={commentAuthorId(comment.id)} className={name}>
               <Link href={personHref(author.id)} isStandalone isQuiet>
                 {author.displayName}
               </Link>
