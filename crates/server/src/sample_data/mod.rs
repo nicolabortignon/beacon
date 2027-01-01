@@ -113,7 +113,7 @@ pub enum SampleDataStep {
     People,
     Groups,
     Posts,
-    /// Comments, reactions and polls.
+    /// Comments, reactions and polls, and chats.
     Engagement,
     /// Who has seen each post.
     Views,
@@ -160,6 +160,14 @@ pub struct SampleDataCounts {
     pub reactions: i64,
     pub votes: i64,
     pub views: i64,
+    /// Chat conversations, one-to-one and group. (Counts stored before chat have none.)
+    #[serde(default)]
+    #[schema(required = true)]
+    pub conversations: i64,
+    /// Chat messages.
+    #[serde(default)]
+    #[schema(required = true)]
+    pub messages: i64,
 }
 
 /// Where sample data stands, and what the owner can do about it.

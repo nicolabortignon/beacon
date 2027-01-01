@@ -318,7 +318,7 @@ Details are finalised with `docs/research/deployment-release.md`.
 | 15 | **Altair** | Company announcements: comms admins mark a post; it's pinned on Home until acknowledged; acknowledgements are tracked | server, dark | — | F18 | 0.0.13 |
 | 16 | **Ankaa** | Announcements on web, with the acknowledgement report | web | `AnnouncementBanner`, `AnnouncementStrip` | F18 | 0.0.23 |
 | 17 | **Antares** | Announcements on mobile | mobile | native `AnnouncementBanner` | F18 | 0.0.25 |
-| 18 | **Arcturus** | Chat: 1:1 and group conversations, messages in Beacon Markdown, over the event stream | server, dark | — | F23 | |
+| 18 | **Arcturus** | Chat: 1:1 and group conversations, messages in Beacon Markdown, over the event stream | server, dark | — | F23 | 0.0.27 |
 | 19 | **Atria** | Chat on web | web | chat thread, chat composer | F23 | |
 | 20 | **Avior** | Chat on mobile | mobile | native chat thread and composer | F23 | |
 | 21 | **Bellatrix** | Chat: attachments, reactions, replies, edit and delete | server, web, mobile | — | F23 | |

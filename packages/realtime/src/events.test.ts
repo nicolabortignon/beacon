@@ -38,6 +38,19 @@ describe('parseEnvelope', () => {
     }
     expect(isKnownType('chat.message')).toBe(false);
   });
+
+  it('knows the chat events, which carry their conversation', () => {
+    for (const type of ['message.created', 'conversation.updated', 'conversation.membership.changed']) {
+      expect(isKnownType(type), type).toBe(true);
+    }
+    const frame = JSON.stringify({
+      id: 'c',
+      type: 'message.created',
+      data: { conversationId: 'k', message: { id: 'm', conversationId: 'k', body: 'Hi' } },
+      at: '2027-01-01T00:00:00Z',
+    });
+    expect(parseEnvelope(frame)?.data.conversationId).toBe('k');
+  });
 });
 
 describe('realtimeUrl', () => {

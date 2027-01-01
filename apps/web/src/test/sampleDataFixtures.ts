@@ -44,7 +44,9 @@ export const sampleDataCounts: SampleDataCounts = {
   comments: 9874,
   reactions: 23456,
   votes: 4321,
-  views: 123456
+  views: 123456,
+  conversations: 2345,
+  messages: 17890
 };
 
 export const readySampleData: SampleDataStatus = {
