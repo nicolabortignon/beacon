@@ -13,6 +13,7 @@ import {
   searchErrorMessage,
   searchReducer,
   searchRows,
+  searchSubmission,
   searchView,
   writtenMeta,
   type SearchAction,
@@ -250,6 +251,22 @@ describe('announcements and messages', () => {
       'The search took too long. Try more specific words.',
     );
     expect(searchErrorMessage(network).title).toBe("Can't reach the server");
+  });
+});
+
+describe('searchSubmission', () => {
+  it('searches what was typed, as the server will read it', () => {
+    expect(searchSubmission('  launch\tplan ')).toEqual({ kind: 'search', query: 'launch plan' });
+    expect(searchSubmission('🚀'.repeat(200))).toEqual({ kind: 'search', query: '🚀'.repeat(200) });
+  });
+
+  it('explains a query over 200 characters, as the web does, instead of sending it', () => {
+    expect(searchSubmission('a'.repeat(201))).toEqual({ kind: 'invalid', message: 'Use at most 200 characters.' });
+  });
+
+  it('does nothing with an empty field', () => {
+    expect(searchSubmission('')).toEqual({ kind: 'empty' });
+    expect(searchSubmission(' \n ')).toEqual({ kind: 'empty' });
   });
 });
 

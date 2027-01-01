@@ -1,7 +1,8 @@
 import {
   normaliseSearchQuery,
-  SEARCH_LIMITS,
+  SEARCH_QUERY_TOO_LONG,
   SEARCH_TYPES,
+  searchQueryProblem,
   type SearchResult,
   searchResultKey,
   type SearchType
@@ -50,8 +51,6 @@ const sectionHeading = style({font: 'title-lg', color: 'heading', margin: 0});
 
 const note = style({font: 'body', color: 'body', margin: 0});
 
-const TOO_LONG = `Use at most ${SEARCH_LIMITS.maxQueryLength} characters.`;
-
 /**
  * Search: people, groups, posts and comments, finding only what the reader may see. The query
  * (`q`) and what to look through (`type`) live in the address, so results can be shared and Back
@@ -75,7 +74,7 @@ export function SearchPage() {
 
   function submit(value: string) {
     const next = normaliseSearchQuery(value);
-    if ([...next].length > SEARCH_LIMITS.maxQueryLength) {
+    if (searchQueryProblem(next) !== null) {
       setTooLong(true);
       return;
     }
@@ -113,7 +112,7 @@ export function SearchPage() {
           onSubmit={submit}
           onClear={() => submit('')}
           isInvalid={tooLong}
-          errorMessage={TOO_LONG}
+          errorMessage={SEARCH_QUERY_TOO_LONG}
           styles={style({width: 'full', maxWidth: 480})}
         />
       </search>

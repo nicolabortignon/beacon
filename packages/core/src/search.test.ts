@@ -4,6 +4,8 @@ import {
   isSearchableQuery,
   normaliseSearchQuery,
   parseSearchType,
+  SEARCH_QUERY_TOO_LONG,
+  searchQueryProblem,
   searchResultKey,
   type SearchResult,
 } from './search';
@@ -66,6 +68,17 @@ describe('queries', () => {
     expect(isSearchableQuery('a')).toBe(true);
     expect(isSearchableQuery('🚀'.repeat(200))).toBe(true);
     expect(isSearchableQuery('a'.repeat(201))).toBe(false);
+  });
+
+  it('over 200 characters are refused in the server’s words before they’re sent', () => {
+    expect(SEARCH_QUERY_TOO_LONG).toBe('Use at most 200 characters.');
+    expect(searchQueryProblem('a'.repeat(201))).toBe(SEARCH_QUERY_TOO_LONG);
+    expect(searchQueryProblem('a'.repeat(200))).toBeNull();
+    // Characters, not UTF-16 code units, once normalised.
+    expect(searchQueryProblem('🚀'.repeat(200))).toBeNull();
+    expect(searchQueryProblem(`  ${'a'.repeat(200)}\n `)).toBeNull();
+    // Empty is no search at all, for the caller to judge.
+    expect(searchQueryProblem('  ')).toBeNull();
   });
 
   it('read their type from an address, defaulting to all', () => {

@@ -17,6 +17,7 @@ import {
   searchErrorMessage,
   searchReducer,
   searchRows,
+  searchSubmission,
   searchView,
   type SearchRequestKind,
   type SearchRow,
@@ -47,6 +48,8 @@ export default function SearchScreen() {
   const [type, setType] = useState<SearchType>(() => searchTypeParam(params.type));
   const [state, dispatch] = useReducer(searchReducer, initialSearchState);
   const [suggestions, setSuggestions] = useState<Suggestions | null>(null);
+  /** Why the text in the field can't be searched, said at the field until it changes. */
+  const [queryError, setQueryError] = useState<string | null>(null);
   const requestCount = useRef(0);
   const inFlight = useRef<AbortController | null>(null);
 
@@ -70,14 +73,25 @@ export default function SearchScreen() {
   // A search given in the route runs at once.
   const initial = useRef(text);
   useEffect(() => {
-    if (isSearchableQuery(initial.current)) run('search', initial.current, type, null);
+    const submission = searchSubmission(initial.current);
+    if (submission.kind === 'search') run('search', submission.query, type, null);
+    else if (submission.kind === 'invalid') setQueryError(submission.message);
     // Only when the screen opens: later searches are submitted.
   }, []);
 
   const submit = (value: string = text) => {
-    if (!isSearchableQuery(value)) return;
+    const submission = searchSubmission(value);
+    if (submission.kind === 'invalid') {
+      // Said now, and kept as the field's hint; queued, so VoiceOver doesn't cut it off after
+      // the Search key.
+      setQueryError(submission.message);
+      AccessibilityInfo.announceForAccessibilityWithOptions(submission.message, { queue: true });
+      return;
+    }
+    if (submission.kind === 'empty') return;
+    setQueryError(null);
     setSuggestions(null);
-    run('search', value, type, null);
+    run('search', submission.query, type, null);
   };
 
   const chooseType = (next: SearchType) => {
@@ -104,6 +118,7 @@ export default function SearchScreen() {
 
   const changeText = (value: string) => {
     setText(value);
+    setQueryError(null);
     if (normaliseSearchQuery(value) === '') {
       // Cleared: back to the start.
       inFlight.current?.abort();
@@ -271,7 +286,15 @@ export default function SearchScreen() {
             autoFocus={!isSearchableQuery(initial.current)}
             autoCapitalize="none"
             autoComplete="off"
+            // The field carries what's wrong for screen readers, as text fields do.
+            accessibilityHint={queryError ?? undefined}
           />
+          {queryError !== null ? (
+            // Read as the field's hint, so screen readers don't come across it twice.
+            <Text variant="meta" tone="negative" aria-hidden style={{ marginTop: spacing[85], marginHorizontal: spacing[300] }}>
+              {queryError}
+            </Text>
+          ) : null}
         </View>
         <View style={contentWidth}>
           <TypeFilter types={SEARCH_TYPES} value={type} onChange={chooseType} />

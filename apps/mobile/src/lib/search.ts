@@ -5,6 +5,7 @@
 import {
   highlightSegments,
   normaliseSearchQuery,
+  searchQueryProblem,
   searchResultKey,
   type GroupResult,
   type HighlightedText,
@@ -127,6 +128,23 @@ export function searchReducer(state: SearchState, action: SearchAction): SearchS
 /** True when the list can ask for its next page. */
 export function canLoadMore(state: SearchState): boolean {
   return state.status === 'done' && state.nextCursor !== null;
+}
+
+/** What submitting the search field does. */
+export type SearchSubmission =
+  /** Searches `query`, as the server will read it. */
+  | { readonly kind: 'search'; readonly query: string }
+  /** Says `message` at the field instead: the server would refuse the query. */
+  | { readonly kind: 'invalid'; readonly message: string }
+  /** Nothing: the field is empty. */
+  | { readonly kind: 'empty' };
+
+/** What submitting `text` from the search field does. Too long is said as the web says it. */
+export function searchSubmission(text: string): SearchSubmission {
+  const query = normaliseSearchQuery(text);
+  if (query === '') return { kind: 'empty' };
+  const problem = searchQueryProblem(query);
+  return problem !== null ? { kind: 'invalid', message: problem } : { kind: 'search', query };
 }
 
 /** What the screen shows. */

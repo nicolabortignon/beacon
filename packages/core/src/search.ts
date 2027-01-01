@@ -164,6 +164,17 @@ export function isSearchableQuery(q: string): boolean {
   return normalised !== '' && [...normalised].length <= SEARCH_LIMITS.maxQueryLength;
 }
 
+/** The server's words for a query over the limit. */
+export const SEARCH_QUERY_TOO_LONG = `Use at most ${SEARCH_LIMITS.maxQueryLength} characters.`;
+
+/**
+ * What's wrong with `q` as a search, in the server's words, so the apps can say so without
+ * sending it; `null` when nothing is. An empty query is for the caller to judge: it's no search.
+ */
+export function searchQueryProblem(q: string): string | null {
+  return [...normaliseSearchQuery(q)].length > SEARCH_LIMITS.maxQueryLength ? SEARCH_QUERY_TOO_LONG : null;
+}
+
 /** `type` from an address or a link, or `all` when it isn't one. */
 export function parseSearchType(value: unknown): SearchType {
   return SEARCH_TYPES.includes(value as SearchType) ? (value as SearchType) : 'all';
