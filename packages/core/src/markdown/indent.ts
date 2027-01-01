@@ -149,62 +149,113 @@ function ambiguousDefinitionLine(token: Token, quotes: number, items: number, li
 }
 
 /**
+ * A label alone (see labelAlone): where its `[` is on its first line, the line where it ends, and
+ * whether a list marker comes right before it, so that it starts a list item.
+ */
+interface LabelAlone {
+  bracket: number;
+  close: number;
+  item: boolean;
+}
+
+/**
  * If `lines[open]`, after its block prefix (spaces, tabs, `>` and list markers), starts a link
  * definition's label that ends with `]:` and nothing after it, so that its destination comes on
- * the next line, the number of the line where the label ends; otherwise -1. The label can go on
- * over later lines, each read after its spaces, tabs and `>`, up to a blank one. It needs a
- * character other than a space or tab, and no unescaped bracket. The same as `label_alone_end` in
- * crates/content/src/indent.rs.
+ * the next line, where its `[` is and the number of the line where the label ends; otherwise null.
+ * The label can go on over later lines, each read after its spaces, tabs and `>`, up to a blank
+ * one. It needs a character other than a space or tab, and no unescaped bracket. The same as
+ * `label_alone_end` in crates/content/src/indent.rs.
  */
-function labelAloneEnd(lines: string[], open: number): number {
+function labelAlone(lines: string[], open: number): LabelAlone | null {
   let line = lines[open] ?? '';
   let index = 0;
+  let item = false;
   for (;;) {
     const unit = line.charCodeAt(index);
-    if (unit === 0x20 || unit === 0x09 || unit === 0x3e) index++;
-    else {
+    if (unit === 0x20 || unit === 0x09) index++;
+    else if (unit === 0x3e) {
+      index++;
+      item = false;
+    } else {
       const marker = listMarkerLength(line, index, line.length);
       if (marker === 0) break;
       index += marker;
+      item = true;
     }
   }
-  if (line.charAt(index) !== '[') return -1;
+  if (line.charAt(index) !== '[') return null;
+  const bracket = index;
   let close = open;
   let text = false;
   for (index++; ; index++) {
     if (index >= line.length) {
       close++;
-      if (close >= lines.length) return -1;
+      if (close >= lines.length) return null;
       line = lines[close] ?? '';
       index = 0;
       while (index < line.length && ' \t>'.includes(line.charAt(index))) index++;
-      if (index >= line.length) return -1;
+      if (index >= line.length) return null;
     }
     const char = line.charAt(index);
     if (char === ']') break;
-    if (char === '[') return -1;
+    if (char === '[') return null;
     if (char === '\\' && index + 1 < line.length) index++;
     else if (char === ' ' || char === '\t') continue;
     text = true;
   }
-  if (!text || line.charAt(index + 1) !== ':') return -1;
+  if (!text || line.charAt(index + 1) !== ':') return null;
   for (index += 2; index < line.length; index++) {
     const char = line.charAt(index);
-    if (char !== ' ' && char !== '\t') return -1;
+    if (char !== ' ' && char !== '\t') return null;
   }
-  return close;
+  return { bracket, close, item };
+}
+
+/** The column of `line[index]`, with tab stops every 4 columns from the start of the line. */
+function columnOf(line: string, index: number): number {
+  let column = 0;
+  for (let at = 0; at < index && at < line.length; at++) column = line.charCodeAt(at) === 0x09 ? column + 4 - (column % 4) : column + 1;
+  return column;
+}
+
+/**
+ * Whether `line`, read as `read`, starts a block nested where a label alone whose `[` is at
+ * `column`, on a line with `quoteMarkers` quote markers, goes on: with as many quote markers, and
+ * its text from that column to 3 columns past it, such as a nested list. Both engines read such a
+ * block as ending the label's paragraph, so the label is text and hides nothing. The same as
+ * `nests_under_label` in crates/content/src/indent.rs.
+ */
+function nestsUnderLabel(line: string, read: ContinuationLine, column: number, quoteMarkers: number): boolean {
+  if (read.quoteMarkers !== quoteMarkers || !startsABlock(line, read.textStart)) return false;
+  const textColumn = columnOf(line, read.textStart);
+  return textColumn >= column && textColumn < column + 4;
+}
+
+/** Whether `line` holds nothing but spaces, tabs and quote markers. */
+function isBlank(line: string): boolean {
+  return /^[ \t>]*$/.test(line);
 }
 
 /**
  * The 0-based number of the first ambiguous line inside `quotes` block quotes and `items` list
- * items after a line from `start` to `end` that starts a label alone (see labelAloneEnd), up to
- * the line after the label, or null.
+ * items after a line from `start` to `end` that starts a label alone (see labelAlone), up to the
+ * line after the label, or null. A line that nests under the label (see nestsUnderLabel) doesn't
+ * count when the label starts a list item or a paragraph after a blank line: one that continues a
+ * paragraph, as a later definition can, may be lazy, less indented than its list item, where
+ * markdown-it measures the next line wrongly.
  */
 function ambiguousLineAfterLabel(start: number, end: number, quotes: number, items: number, lines: string[]): number | null {
   for (let open = start; open < end; open++) {
-    const close = labelAloneEnd(lines, open);
-    for (let line = open + 1; close >= 0 && line <= close + 1; line++) {
-      if (isAmbiguous(readContinuationLine(lines[line] ?? ''), quotes, items)) return line;
+    const label = labelAlone(lines, open);
+    if (label === null) continue;
+    const first = lines[open] ?? '';
+    const column = columnOf(first, label.bracket);
+    const quoteMarkers = readContinuationLine(first).quoteMarkers;
+    const starts = label.item || open === 0 || isBlank(lines[open - 1] ?? '');
+    for (let line = open + 1; line <= label.close + 1; line++) {
+      const text = lines[line] ?? '';
+      const read = readContinuationLine(text);
+      if (isAmbiguous(read, quotes, items) && !(starts && nestsUnderLabel(text, read, column, quoteMarkers))) return line;
     }
   }
   return null;
@@ -226,9 +277,10 @@ function firstLine(one: number | null, other: number | null): number | null {
  *   ambiguousDefinitionLine). pulldown-cmark, on the server, keeps only that one.
  * - A line after one that starts a link label alone there, `[label]:` with nothing after it, in a
  *   paragraph, heading or any link definition, up to the line after the label, read the same way
- *   (see ambiguousLineAfterLabel). The server reads every such line, whether it defines a label
- *   or not, so it needs no definitions pulldown-cmark drops. A later definition's destination
- *   that markdown-it shows as code would hide what follows.
+ *   unless it starts a block nested under the label (see ambiguousLineAfterLabel). The server
+ *   reads every such line, whether it defines a label or not, so it needs no definitions
+ *   pulldown-cmark drops. A later definition's destination that markdown-it shows as code would
+ *   hide what follows.
  * - The first line of an indented code block that starts on the line right after a paragraph or a
  *   link definition, with no blank line and no new quote or list item between them. CommonMark
  *   never allows that: a definition belongs to a paragraph there, and indented code can't

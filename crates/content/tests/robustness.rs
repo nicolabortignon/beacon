@@ -250,6 +250,18 @@ fn adversarial() -> Vec<(&'static str, Build)> {
         ("control characters", build("\u{1}<\u{0}a\u{1}")),
         ("schemes before direction marks", build("a://\u{200e}")),
         ("URLs before direction marks", build("http://x\u{200e}")),
+        (
+            "URL paths before direction marks",
+            build("https://x.test/\u{200e}"),
+        ),
+        (
+            "short URL paths before direction marks",
+            build("http://x/\u{200e}"),
+        ),
+        (
+            "URL paths before right-to-left text",
+            build("https://x.test/a\u{200f}\u{5e9}\u{5dc}\u{5d5}\u{5dd}"),
+        ),
     ]
 }
 
@@ -611,6 +623,62 @@ fn indents() -> Vec<(&'static str, &'static str, Option<u32>)> {
             "a label that a blank line ends",
             "[r]: /a\n\n>> [r\n\n]:\n    #",
             None,
+        ),
+        // A label alone that a nested block follows, with the same quote markers and indented
+        // from the label's `[` up to 3 columns past it, is text before that block in both
+        // engines.
+        (
+            "a label alone before a nested list",
+            "1. [Shopping list]:\n    - eggs\n    - milk",
+            None,
+        ),
+        (
+            "a label alone before a nested ordered list",
+            "* [Agenda]:\n    1. Intro\n    2. Demo",
+            None,
+        ),
+        (
+            "a label alone in a nested list item before a nested list",
+            "- Plan\n  - [Week 1]:\n    - kickoff",
+            None,
+        ),
+        (
+            "a label alone before a nested list of links",
+            "1. [Links]:\n    * [Docs](https://docs.test/)",
+            None,
+        ),
+        (
+            "a label alone before a nested list in a quote",
+            "> 10. [List]:\n>     - eggs",
+            None,
+        ),
+        (
+            "a label alone before a list indented 4 columns past its bracket",
+            "1. [r]:\n       - x",
+            Some(2),
+        ),
+        (
+            "a label alone before a list with fewer quote markers",
+            ">> 1. [r]:\n       - x",
+            Some(2),
+        ),
+        (
+            "a label alone after a blank line before a nested list",
+            "- intro\n\n  [Shopping list]:\n     - eggs",
+            None,
+        ),
+        // A label alone that continues a paragraph, as a later definition after another, can be
+        // lazy: less indented than its list item, where markdown-it measures the next line
+        // wrongly.
+        (
+            "a lazy label alone after a later definition",
+            "[r]: /a\n\n123.   [r]:\n123.===\n   [r]:\n     #\n        - y",
+            Some(6),
+        ),
+        (
+            "a lazy label alone after a definition, before a mention",
+            "[r]: /a\n\n123.   [r]:\n/u\n   [r]:\n     #\n        - @[V](user:0190a1b2-c3d4-7e5f-8a9b-0c1d2e3f4a5b)",
+            Some(6),
         ),
         (
             "a label alone with an escaped bracket",
