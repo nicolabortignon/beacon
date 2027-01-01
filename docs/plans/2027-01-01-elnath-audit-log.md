@@ -51,7 +51,7 @@ Keeping the lists whole: `Action::target_type()` matches every action with no ca
 - A group target whose row is gone (removed sample data) counts as hidden, since nobody can tell any more whether it was secret.
 - The group's members see everything, name included.
 
-### Migration `0014_audit_log_filters.sql`
+### Migration `0013_audit_log_filters.sql`
 
 Indexes that keep the log's order, so a page is read off an index without sorting what matches:
 
