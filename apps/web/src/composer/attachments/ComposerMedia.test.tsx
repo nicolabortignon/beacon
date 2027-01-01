@@ -115,7 +115,8 @@ describe('attaching files to a new post', () => {
           .getAttribute('aria-valuenow')
       ).toBe('50')
     );
-    expect(liveRegion()).toBe('beach.jpg: 50% uploaded.');
+    // Several files are announced as one: a third of their bytes has gone.
+    expect(liveRegion()).toBe('Uploading 2 files: 25%.');
 
     // The image shows straight away, from the reader's own copy.
     expect(within(tray()).getAllByRole('presentation')[0]!.getAttribute('src')).toMatch(/^blob:/);
@@ -128,6 +129,7 @@ describe('attaching files to a new post', () => {
     );
     expect(screen.queryByRole('progressbar')).toBeNull();
     expect(screen.getByRole('button', {name: 'Remove agenda.pdf, 2 of 2'})).toBeDefined();
+    expect(liveRegion()).toBe('2 files uploaded.');
 
     await user.click(await editor());
     await user.keyboard(`Offsite plans${sendShortcut}`);
@@ -155,7 +157,8 @@ describe('attaching files to a new post', () => {
     await user.click(screen.getByRole('button', {name: 'Cancel upload of first.jpg, 1 of 2'}));
 
     expect(xhr.requests[0]!.aborted).toBe(true);
-    expect(liveRegion()).toBe('Upload of first.jpg cancelled.');
+    // The last of the batch: how it went, too.
+    expect(liveRegion()).toBe('Upload of first.jpg cancelled. 1 file uploaded.');
     await waitFor(() =>
       expect(document.activeElement).toBe(screen.getByRole('button', {name: 'Remove second.jpg'}))
     );

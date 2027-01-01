@@ -130,6 +130,30 @@ function percent(fraction: number): string {
 }
 
 /**
+ * Uploads that overlap, for announcing them together. One file alone is announced as it goes
+ * (each quarter, then "uploaded"); several, only as a whole: each quarter of all their bytes,
+ * then a summary once none is left on its way. Failures are always announced.
+ */
+interface Batch {
+  /** Its files still in the composer. */
+  keys: Set<string>;
+  /** The most files it has had at once: more than one means it's announced as a whole. */
+  peak: number;
+  /** The last quarter announced. */
+  announced: number;
+}
+
+/** How a batch went, once none of its files is on its way; nothing if a failure said it all. */
+function summaryOf(items: readonly DraftAttachment[]): string | null {
+  const count = items.length;
+  const uploaded = items.filter(item => item.status === 'uploaded').length;
+  if (count === 0) return null;
+  if (uploaded === count) return count === 1 ? '1 file uploaded.' : `${count} files uploaded.`;
+  if (uploaded === 0) return count === 1 ? null : `None of the ${count} files were uploaded.`;
+  return `${uploaded} of ${count} files uploaded.`;
+}
+
+/**
  * The files being attached to a post, each uploaded as soon as it's added: progress, cancelling,
  * removing, trying again and descriptions. At most MEDIA_LIMITS.maxAttachments. `announce` tells
  * screen readers what's happening (see AttachmentTray's live region).
@@ -148,7 +172,7 @@ export function useDraftAttachments({
   const current = useRef(items);
   const handles = useRef(new Map<string, UploadHandle>());
   const files = useRef(new Map<string, File>());
-  const announced = useRef(new Map<string, number>());
+  const batch = useRef<Batch | null>(null);
   const say = useRef(announce);
   useEffect(() => {
     say.current = announce;
@@ -172,23 +196,51 @@ export function useDraftAttachments({
       const item = current.current.find(candidate => candidate.key === key);
       forgetPreview(item?.previewUrl ?? null);
       files.current.delete(key);
-      announced.current.delete(key);
       commit(list => list.filter(candidate => candidate.key !== key));
       setNotice(null);
     },
     [commit]
   );
 
+  /**
+   * Says `message` (if any) and, once none of the batch's files is on its way, how a batch of
+   * several went, in the same breath so neither replaces the other.
+   */
+  const settleBatch = useCallback((message?: string) => {
+    const group = batch.current;
+    const members = group ? current.current.filter(item => group.keys.has(item.key)) : [];
+    let summary: string | null = null;
+    if (group && !members.some(item => item.status === 'uploading')) {
+      batch.current = null;
+      if (group.peak > 1) summary = summaryOf(members);
+    }
+    const words = [message, summary].filter(Boolean).join(' ');
+    if (words !== '') say.current(words);
+  }, []);
+
   const start = useCallback(
     (key: string, file: File) => {
+      const group = (batch.current ??= {keys: new Set(), peak: 0, announced: 0});
+      group.keys.add(key);
+      group.peak = Math.max(group.peak, group.keys.size);
       const handle = uploadFile(file, fraction => {
-        // Screen readers hear each quarter, not every step.
-        const quarter = Math.floor(fraction * 4) / 4;
-        if (quarter > 0 && quarter < 1 && quarter > (announced.current.get(key) ?? 0)) {
-          announced.current.set(key, quarter);
-          say.current(`${file.name}: ${percent(quarter)} uploaded.`);
-        }
         patch(key, {progress: fraction});
+        // Screen readers hear each quarter, not every step: of this file alone, or of all the
+        // files on their way.
+        if (batch.current !== group) return;
+        const sending = current.current.filter(
+          item => group.keys.has(item.key) && item.status !== 'failed'
+        );
+        const bytes = sending.reduce((sum, item) => sum + item.size, 0);
+        const sent = sending.reduce((sum, item) => sum + item.size * item.progress, 0);
+        const quarter = Math.floor((bytes > 0 ? sent / bytes : fraction) * 4) / 4;
+        if (quarter <= group.announced || quarter >= 1) return;
+        group.announced = quarter;
+        say.current(
+          group.peak > 1
+            ? `Uploading ${sending.length} files: ${percent(quarter)}.`
+            : `${file.name}: ${percent(quarter)} uploaded.`
+        );
       });
       handles.current.set(key, handle);
       handle.result.then(
@@ -216,18 +268,18 @@ export function useDraftAttachments({
             previewUrl,
             altText: upload.kind === 'image' ? item.altText : ''
           });
-          say.current(`${file.name} uploaded.`);
+          settleBatch(group.peak > 1 ? undefined : `${file.name} uploaded.`);
         },
         (error: unknown) => {
           handles.current.delete(key);
           if (isUploadAborted(error) || !current.current.some(item => item.key === key)) return;
           const {message, canRetry} = uploadFailure(error);
           patch(key, {status: 'failed', error: message, canRetry});
-          say.current(`${file.name} wasn’t uploaded. ${message}`);
+          settleBatch(`${file.name} wasn’t uploaded. ${message}`);
         }
       );
     },
-    [patch]
+    [patch, settleBatch]
   );
 
   const add = useCallback(
@@ -289,9 +341,10 @@ export function useDraftAttachments({
       handle?.abort();
       if (item.attachment && !item.isExisting) discard(item.attachment.id);
       drop(key);
-      say.current(message(item.name));
+      batch.current?.keys.delete(key);
+      settleBatch(message(item.name));
     },
-    [drop]
+    [drop, settleBatch]
   );
 
   const cancel = useCallback(
@@ -306,7 +359,6 @@ export function useDraftAttachments({
       const file = files.current.get(key);
       const item = current.current.find(candidate => candidate.key === key);
       if (!file || !item || item.status !== 'failed' || !item.canRetry) return;
-      announced.current.delete(key);
       patch(key, {status: 'uploading', progress: 0, error: null, canRetry: false});
       start(key, file);
       say.current(`Uploading ${item.name}.`);
@@ -324,7 +376,7 @@ export function useDraftAttachments({
     handles.current.clear();
     for (const item of current.current) forgetPreview(item.previewUrl);
     files.current.clear();
-    announced.current.clear();
+    batch.current = null;
     commit(() => []);
     setNotice(null);
   }, [commit]);

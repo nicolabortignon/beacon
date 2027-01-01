@@ -56,22 +56,108 @@ describe('useDraftAttachments', () => {
 
     act(() => xhr.requests[0]!.progress(2000, 4000));
     expect(items()[0]!.progress).toBe(0.5);
-    expect(announce).toHaveBeenLastCalledWith('beach.jpg: 50% uploaded.');
+    // Both together: a third of the bytes.
+    expect(announce).toHaveBeenLastCalledWith('Uploading 2 files: 25%.');
 
     const photoUpload = uploadOf(photo, 1);
     xhr.requests[0]!.respond(201, photoUpload);
     await settle();
     expect(items()[0]).toMatchObject({status: 'uploaded', progress: 1, attachment: photoUpload});
-    expect(announce).toHaveBeenLastCalledWith('beach.jpg uploaded.');
     expect(current().isUploading).toBe(true);
 
     xhr.requests[1]!.respond(201, uploadOf(notes, 2));
     await settle();
+    expect(announce).toHaveBeenLastCalledWith('2 files uploaded.');
     expect(current().isUploading).toBe(false);
     expect(current().inputs()).toEqual([
       {id: photoUpload.id, altText: ''},
       {id: uploadOf(notes, 2).id}
     ]);
+  });
+
+  it('announces one upload as it goes', async () => {
+    const {xhr, announce, settle, current} = setUp();
+    const photo = localFile('beach.jpg', 'image/jpeg', 4000);
+    act(() => current().add([photo]));
+
+    act(() => xhr.latest().progress(2000, 4000));
+    xhr.latest().respond(201, uploadOf(photo, 1));
+    await settle();
+
+    expect(announce.mock.calls.map(([message]) => message)).toEqual([
+      'Uploading beach.jpg.',
+      'beach.jpg: 50% uploaded.',
+      'beach.jpg uploaded.'
+    ]);
+  });
+
+  it('announces several uploads in a few words: each quarter of the whole, then a summary', async () => {
+    const {xhr, announce, settle, current} = setUp();
+    const files = Array.from({length: 10}, (_, index) =>
+      localFile(`p${index}.jpg`, 'image/jpeg', 1000)
+    );
+    act(() => current().add(files));
+
+    for (const sent of [250, 500, 750, 1000]) {
+      act(() => {
+        for (const request of xhr.requests) request.progress(sent, 1000);
+      });
+    }
+    xhr.requests.forEach((request, index) => request.respond(201, uploadOf(files[index]!, index)));
+    await settle();
+
+    expect(announce.mock.calls.map(([message]) => message)).toEqual([
+      'Uploading 10 files.',
+      'Uploading 10 files: 25%.',
+      'Uploading 10 files: 50%.',
+      'Uploading 10 files: 75%.',
+      '10 files uploaded.'
+    ]);
+  });
+
+  it('still says when one of several fails, and counts it in the summary', async () => {
+    const {xhr, announce, settle, current} = setUp();
+    const files = ['a.jpg', 'b.jpg', 'c.jpg'].map(name => localFile(name, 'image/jpeg'));
+    act(() => current().add(files));
+    const offline = 'Beacon couldn’t be reached. Check your connection and try again.';
+
+    xhr.requests[0]!.fail();
+    await settle();
+    expect(announce).toHaveBeenLastCalledWith(`a.jpg wasn’t uploaded. ${offline}`);
+
+    xhr.requests[1]!.respond(201, uploadOf(files[1]!, 2));
+    await settle();
+    xhr.requests[2]!.fail();
+    await settle();
+
+    // The last failure and the summary, together, so neither replaces the other.
+    expect(announce).toHaveBeenLastCalledWith(
+      `c.jpg wasn’t uploaded. ${offline} 1 of 3 files uploaded.`
+    );
+  });
+
+  it('counts a file tried again by how it ends, and says when none of several arrived', async () => {
+    const {xhr, announce, items, settle, current} = setUp();
+    const files = ['a.jpg', 'b.jpg'].map(name => localFile(name, 'image/jpeg'));
+    act(() => current().add(files));
+
+    xhr.requests[0]!.respond(503, {type: 'about:blank', title: 'x', status: 503});
+    await settle();
+    act(() => current().retry(items()[0]!.key));
+    xhr.requests[2]!.respond(201, uploadOf(files[0]!, 1));
+    xhr.requests[1]!.respond(201, uploadOf(files[1]!, 2));
+    await settle();
+    expect(announce).toHaveBeenLastCalledWith('2 files uploaded.');
+
+    act(() => current().reset());
+    act(() => current().add(files));
+    xhr.requests[3]!.fail();
+    xhr.requests[4]!.fail();
+    await settle();
+    expect(announce).toHaveBeenLastCalledWith(
+      'b.jpg wasn’t uploaded. Beacon couldn’t be reached. Check your connection and try ' +
+        'again. None of the 2 files were uploaded.'
+    );
   });
 
   it('cancels an upload on its way', async () => {
