@@ -3170,7 +3170,7 @@
           "media"
         ],
         "summary": "Upload a file",
-        "description": "Stores one image or file as an unattached upload, for the caller's next post or edit. Send\n`multipart/form-data` with one part, named `file`, with a file name. Images are cleaned (no\nmetadata but the colour profile, orientation applied) and stored in three sizes; other files\nare kept as they are. Unattached uploads are deleted after 24 hours. Up to\n`BEACON_UPLOAD_MAX_MB` (100 MB unless configured); 30 a minute per person.",
+        "description": "Stores one image or file as an unattached upload, for the caller's next post or edit. Send\n`multipart/form-data` with one part, named `file`, with a file name. Images are cleaned (no\nmetadata but the colour profile, orientation applied) and stored in three sizes; other files\nare kept as they are. Unattached uploads are deleted after 24 hours. Up to\n`BEACON_UPLOAD_MAX_MB` (100 MB unless configured); 30 a minute per person, with at most 2 of\ntheir images queued or processing at once.",
         "operationId": "createUpload",
         "requestBody": {
           "content": {
@@ -3254,7 +3254,7 @@
             }
           },
           "422": {
-            "description": "`validation_failed` on `file`: not one part named `file` with a file name, more than 64 KiB of form data around the file (the preamble, the part's headers, the boundaries and the epilogue together), an empty file, or an image that's too large, can't be read, takes over 15 seconds to process, or whose file is over 128 MiB.",
+            "description": "`validation_failed` on `file`: not one part named `file` with a file name, more than 64 KiB of form data around the file (the preamble, the part's headers, the boundaries and the epilogue together), an empty file, or an image that's too large, needs more memory to process than the server allows, can't be read, takes over 15 seconds to process, or whose file is over 128 MiB.",
             "content": {
               "application/problem+json": {
                 "schema": {
@@ -3264,7 +3264,17 @@
             }
           },
           "429": {
-            "description": "`rate_limited`.",
+            "description": "`rate_limited`: over 30 uploads a minute, or an image while 2 of the caller's images are still queued or processing. Try again after the `Retry-After` header's seconds: 15 for an image.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiProblem"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "The server is busy with other images: this one waited 2 minutes for its turn to be processed. Try again after the `Retry-After` header's seconds (30).",
             "content": {
               "application/problem+json": {
                 "schema": {
@@ -3274,7 +3284,7 @@
             }
           },
           "507": {
-            "description": "`storage_full`: the server would have less than 2 GiB free, counting the uploads in progress.",
+            "description": "`storage_full`: the server would have less than 2 GiB free, counting the uploads in progress. Checked before the body is read, and again as the file arrives.",
             "content": {
               "application/problem+json": {
                 "schema": {

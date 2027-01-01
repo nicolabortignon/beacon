@@ -790,7 +790,8 @@ export interface paths {
          *     `multipart/form-data` with one part, named `file`, with a file name. Images are cleaned (no
          *     metadata but the colour profile, orientation applied) and stored in three sizes; other files
          *     are kept as they are. Unattached uploads are deleted after 24 hours. Up to
-         *     `BEACON_UPLOAD_MAX_MB` (100 MB unless configured); 30 a minute per person.
+         *     `BEACON_UPLOAD_MAX_MB` (100 MB unless configured); 30 a minute per person, with at most 2 of
+         *     their images queued or processing at once.
          */
         post: operations["createUpload"];
         delete?: never;
@@ -4020,7 +4021,7 @@ export interface operations {
                     "application/problem+json": components["schemas"]["ApiProblem"];
                 };
             };
-            /** @description `validation_failed` on `file`: not one part named `file` with a file name, more than 64 KiB of form data around the file (the preamble, the part's headers, the boundaries and the epilogue together), an empty file, or an image that's too large, can't be read, takes over 15 seconds to process, or whose file is over 128 MiB. */
+            /** @description `validation_failed` on `file`: not one part named `file` with a file name, more than 64 KiB of form data around the file (the preamble, the part's headers, the boundaries and the epilogue together), an empty file, or an image that's too large, needs more memory to process than the server allows, can't be read, takes over 15 seconds to process, or whose file is over 128 MiB. */
             422: {
                 headers: {
                     [name: string]: unknown;
@@ -4029,7 +4030,7 @@ export interface operations {
                     "application/problem+json": components["schemas"]["ApiProblem"];
                 };
             };
-            /** @description `rate_limited`. */
+            /** @description `rate_limited`: over 30 uploads a minute, or an image while 2 of the caller's images are still queued or processing. Try again after the `Retry-After` header's seconds: 15 for an image. */
             429: {
                 headers: {
                     [name: string]: unknown;
@@ -4038,7 +4039,16 @@ export interface operations {
                     "application/problem+json": components["schemas"]["ApiProblem"];
                 };
             };
-            /** @description `storage_full`: the server would have less than 2 GiB free, counting the uploads in progress. */
+            /** @description The server is busy with other images: this one waited 2 minutes for its turn to be processed. Try again after the `Retry-After` header's seconds (30). */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ApiProblem"];
+                };
+            };
+            /** @description `storage_full`: the server would have less than 2 GiB free, counting the uploads in progress. Checked before the body is read, and again as the file arrives. */
             507: {
                 headers: {
                     [name: string]: unknown;
