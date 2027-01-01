@@ -502,6 +502,45 @@ async fn attachments_are_as_private_as_their_posts(db: PgPool) {
 
 #[sqlx::test(migrator = "beacon_server::db::MIGRATOR")]
 #[cfg_attr(not(db_tests), ignore = "needs Postgres: set DATABASE_URL")]
+async fn leaving_a_group_ends_access_to_its_attachments(db: PgPool) {
+    let app = TestApp::new(db);
+    let _owner = app.organisation().await;
+    let ada = app.person("Ada", "member").await;
+    let mo = app.person("Mo", "member").await;
+    let group = app.group(&ada, "Skunkworks", "closed").await;
+    app.make_member(&group, &mo, "member").await;
+    let report = app.upload(&ada, "report.pdf", PDF).await;
+    let (status, _) = answer(
+        app.send(posting(
+            &ada,
+            &group,
+            json!({"body": "Inside", "attachments": [{"id": report["id"]}]}),
+        ))
+        .await,
+    )
+    .await;
+    assert_eq!(status, StatusCode::CREATED);
+    let uri = media_uri(&report, "full");
+    assert_eq!(app.send(mo.get(&uri)).await.status(), StatusCode::OK);
+
+    let left = app
+        .send(mo.delete(&group_uri(&group, &format!("/members/{}", mo.id))))
+        .await;
+    assert_eq!(left.status(), StatusCode::NO_CONTENT);
+
+    let former_member = app.send(mo.get(&uri)).await;
+    assert_eq!(
+        former_member.status(),
+        StatusCode::NOT_FOUND,
+        "a former member can't tell it exists"
+    );
+    assert_eq!(code(former_member).await.1, json!("not_found"));
+    let author = app.send(ada.get(&uri)).await;
+    assert_eq!(author.status(), StatusCode::OK, "members still read it");
+}
+
+#[sqlx::test(migrator = "beacon_server::db::MIGRATOR")]
+#[cfg_attr(not(db_tests), ignore = "needs Postgres: set DATABASE_URL")]
 async fn a_deleted_posts_attachments_are_gone_for_everyone(db: PgPool) {
     let app = TestApp::new(db);
     let _owner = app.organisation().await;
