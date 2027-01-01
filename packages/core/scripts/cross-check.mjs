@@ -10,7 +10,7 @@
 //
 // Run it from the repository root after `source scripts/dev/env.sh`:
 //
-//   node packages/core/scripts/cross-check.mjs [--posts 500000] [--seed 20270101] [--out file.json] [--no-build]
+//   node packages/core/scripts/cross-check.mjs [--posts 500000] [--seed 20270101] [--examples 5] [--out file.json] [--no-build]
 //
 // Posts come from four generators, a quarter each: random tokens, structured blocks (quotes,
 // lists, fences, headings, breaks, definitions, tabs, CRLF and CR), mutated fixtures, and sections
@@ -39,11 +39,12 @@ registerHooks({
 });
 const { extractBeaconMarkdown } = await import('../src/markdown/index.ts');
 
-const options = { posts: 500_000, seed: 20270101, out: null, build: true };
+const options = { posts: 500_000, seed: 20270101, examples: 5, out: null, build: true };
 for (let index = 2; index < process.argv.length; index++) {
   const argument = process.argv[index];
   if (argument === '--posts') options.posts = Number(process.argv[++index]);
   else if (argument === '--seed') options.seed = Number(process.argv[++index]);
+  else if (argument === '--examples') options.examples = Number(process.argv[++index]);
   else if (argument === '--out') options.out = process.argv[++index];
   else if (argument === '--no-build') options.build = false;
   else {
@@ -277,7 +278,7 @@ const others = { compared: 0, tooDeep: 0, mentions: 0, hashtags: 0, links: 0, pl
 const examples = { rustOnly: [], typeScriptOnly: [], differentLine: [], bothTooDeep: [], tooDeep: [], mentions: [], hashtags: [], links: [], plainText: [] };
 const mismatches = [];
 const keep = (list, item) => {
-  if (list.length < 5) list.push(item);
+  if (list.length < options.examples) list.push(item);
 };
 
 const BATCH = 10_000;
