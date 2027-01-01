@@ -60,6 +60,14 @@ function renderComments(routes: MockRoutes = {}, shown: Post = post) {
 }
 
 const commentList = () => screen.findByRole('list', {name: 'Comments'});
+
+/** The text that describes `element`, through aria-describedby. */
+function descriptionOf(element: Element): string {
+  return (element.getAttribute('aria-describedby') ?? '')
+    .split(' ')
+    .map(id => document.getElementById(id)?.textContent ?? '')
+    .join(' ');
+}
 const bodies = (list: HTMLElement) =>
   within(list)
     .getAllByRole('listitem')
@@ -191,8 +199,10 @@ describe('Comments', () => {
 
   it('starts a new line with Shift+Enter, and sends with Enter', async () => {
     const {api, user, composer} = renderComments();
+    const box = await composer();
+    expect(descriptionOf(box)).toBe('Enter to send, Shift+Enter for a new line');
 
-    await user.click(await composer());
+    await user.click(box);
     await user.keyboard('First line{Shift>}{Enter}{/Shift}second line{Enter}');
 
     await waitFor(() =>
@@ -323,6 +333,7 @@ describe('Comments', () => {
     await user.click(within(list).getByRole('button', {name: /^Actions for the comment/}));
     await user.click(await screen.findByRole('menuitem', {name: 'Edit'}));
     const editor = await within(list).findByRole('textbox', {name: 'Edit comment'}, EDITOR_LOADS);
+    expect(descriptionOf(editor)).toBe('Enter to save, Shift+Enter for a new line');
     await waitFor(() => expect(document.activeElement).toBe(editor));
     await user.keyboard(' again{Enter}');
 

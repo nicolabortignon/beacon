@@ -274,7 +274,7 @@ export function CommentEditor({
           </div>
           <div className={footer}>
             <span id={hintId} className={hint}>
-              Enter to send, Shift+Enter for a new line
+              {`Enter to ${onCancel ? 'save' : 'send'}, Shift+Enter for a new line`}
             </span>
             <div className={style({display: 'flex', gap: 8})}>
               {onCancel && (
