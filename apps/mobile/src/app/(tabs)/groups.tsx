@@ -11,6 +11,7 @@ import type { ApiError } from '@/lib/api';
 import { SEARCH_DEBOUNCE_MS, normalizeQuery } from '@/lib/directory';
 import { appEvents } from '@/lib/events';
 import { discoverGroups, listMyGroups } from '@/lib/groupsApi';
+import { useLiveSignal } from '@/lib/live/context';
 import { canLoadMoreItems, createListReducer, initialListState, matchesSearch, searchAnnouncement, type ListRequest } from '@/lib/pagedList';
 import { useApi } from '@/lib/session';
 import { useNow } from '@/lib/useNow';
@@ -101,6 +102,14 @@ export default function GroupsScreen() {
       }),
     [loadMine, runDiscover],
   );
+
+  // The reader was added, removed, approved or given another role elsewhere (the realtime stream), or
+  // what was missed while away can't be replayed.
+  useLiveSignal((signal) => {
+    if (signal.type !== 'membership-changed' && signal.type !== 'resync') return;
+    loadMine();
+    if (requestCount.current > 0) runDiscover('refresh', latestQuery.current, null);
+  });
 
   const announcement = tab === 'discover' ? searchAnnouncement(discover, { one: 'group', other: 'groups' }) : null;
   useEffect(() => {

@@ -52,6 +52,7 @@ import {
 import { failureDialog } from '@/lib/messages';
 import { canLoadMoreItems, createListReducer, initialListState, type ListRequest } from '@/lib/pagedList';
 import { jobLine } from '@/lib/profile';
+import { useLiveSignal } from '@/lib/live/context';
 import { useApi, useSession } from '@/lib/session';
 import { formatDate, parseTime } from '@/lib/time';
 import { useFeed } from '@/lib/useFeed';
@@ -216,6 +217,16 @@ export default function GroupScreen() {
       if (!viewerKnown) checkSession();
     }, [viewerKnown, checkSession]),
   );
+
+  // The reader's membership here changed elsewhere (added, removed, approved, another role), as the
+  // realtime stream says: the group loads again, and its posts with it if their access changed. After
+  // `resync`, the group loads again; its posts look for themselves.
+  useLiveSignal((signal) => {
+    if (signal.type === 'membership-changed' && signal.groupId === id) {
+      loadGroup();
+      refreshMembers();
+    } else if (signal.type === 'resync') loadGroup();
+  });
 
   // Pending requests, counted for admins and moderators.
   const canManage = group?.viewer.canManageMembers === true;
