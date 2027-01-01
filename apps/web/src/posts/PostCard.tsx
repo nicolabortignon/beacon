@@ -13,6 +13,7 @@ import DeleteIcon from '@react-spectrum/s2/icons/Delete';
 import EditIcon from '@react-spectrum/s2/icons/Edit';
 import PinOffIcon from '@react-spectrum/s2/icons/PinOff';
 import PinOnIcon from '@react-spectrum/s2/icons/PinOn';
+import VolumeOffIcon from '@react-spectrum/s2/icons/VolumeOff';
 import {iconStyle, style} from '@react-spectrum/s2/style' with {type: 'macro'};
 import {useMutation, useQueryClient} from '@tanstack/react-query';
 import {memo, type Ref, useId, useMemo, useRef, useState} from 'react';
@@ -27,6 +28,7 @@ import {BeaconMarkdown} from './BeaconMarkdown';
 import type {CommentTarget} from './engagement/comments/Comments';
 import {PostEngagement} from './engagement/PostEngagement';
 import {usePollMenu} from './engagement/poll/usePollMenu';
+import {visuallyHidden} from './engagement/styles';
 import {useViewReport} from './engagement/useViewReport';
 import {PostMedia} from './media/PostMedia';
 import {metadata, RelativeTime} from './RelativeTime';
@@ -185,6 +187,24 @@ export const PostCard = memo(function PostCard({
                       aria-hidden="true"
                     />
                     Saved
+                  </span>
+                </>
+              )}
+              {post.viewer.muted && (
+                <>
+                  <span aria-hidden="true" className={metadata}>
+                    ·
+                  </span>
+                  {/* Only the reader sees it: why the post's comments and mentions don't reach them. */}
+                  <span className={`${metadata} ${pinnedLabel}`}>
+                    <VolumeOffIcon
+                      styles={iconStyle({size: 'XS', color: 'neutral'})}
+                      aria-hidden="true"
+                    />
+                    <span>Muted</span>
+                    <span className={visuallyHidden}>
+                      : you won’t be notified about this post. Unmute it from the post’s actions.
+                    </span>
                   </span>
                 </>
               )}

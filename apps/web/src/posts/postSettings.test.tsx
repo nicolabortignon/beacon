@@ -146,6 +146,25 @@ describe('the post menu’s own settings', () => {
     expect(api.calls('DELETE /api/v1/posts/:id/mute')).toHaveLength(1);
   });
 
+  it('marks a muted post “Muted”, saying what that means and where to undo it', async () => {
+    const post = postFixture(1);
+    const {user} = renderPost(post, {
+      'PUT /api/v1/posts/:id/mute': () => json(settings({muted: true})),
+      'DELETE /api/v1/posts/:id/mute': () => json(settings())
+    });
+    const card = await screen.findByRole('article');
+    expect(within(card).queryByText('Muted')).toBeNull();
+
+    await user.click(within(await openMenu(user)).getByRole('menuitem', {name: 'Mute post'}));
+    const marker = await within(card).findByText('Muted');
+    expect(marker.parentElement?.textContent).toBe(
+      'Muted: you won’t be notified about this post. Unmute it from the post’s actions.'
+    );
+
+    await user.click(within(await openMenu(user)).getByRole('menuitem', {name: 'Unmute post'}));
+    await waitFor(() => expect(within(card).queryByText('Muted')).toBeNull());
+  });
+
   it('refreshes the notifications and their badges once muting or unmuting is made', async () => {
     const mute = held();
     const post = postFixture(1, {viewer: {following: true}});
