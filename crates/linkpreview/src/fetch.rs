@@ -32,6 +32,10 @@ const MAX_HEAD_END_CHECKS: usize = 4;
 /// Bytes before a new chunk searched again, so a `</head` split between chunks is still found.
 const HEAD_END_OVERLAP: usize = b"</head>".len();
 
+/// HTML up to this size is parsed right on the async runtime: it takes microseconds. Larger
+/// buffers go to tokio's blocking pool, since a crafted 1 MiB page can take tens of milliseconds.
+const INLINE_PARSE_BYTES: usize = 64 * 1024;
+
 /// Long enough to reuse the page's connection for its image; previews are rare enough that
 /// keeping connections longer would only hold sockets open.
 const POOL_IDLE_TIMEOUT: Duration = Duration::from_secs(10);
@@ -382,13 +386,14 @@ impl Fetcher {
             bytes.extend_from_slice(&chunk[..chunk.len().min(limit - bytes.len())]);
             if checks < MAX_HEAD_END_CHECKS && may_end_head(&bytes[searched_from..]) {
                 checks += 1;
-                let head = parse_head(&bytes, charset);
+                let (returned, head) = parse(bytes, charset).await?;
+                bytes = returned;
                 if head.ended {
                     return Ok(head);
                 }
             }
         }
-        Ok(parse_head(&bytes, charset))
+        Ok(parse(bytes, charset).await?.1)
     }
 
     /// Reads an image, refusing it as soon as it's too large or its first bytes aren't an image.
@@ -422,6 +427,28 @@ impl Fetcher {
 enum Page {
     Html { final_url: Url, head: Head },
     Image(FetchedImage),
+}
+
+/// Parses the HTML read so far, handing the buffer back to be read into further.
+async fn parse(
+    bytes: Vec<u8>,
+    charset: Option<&'static Encoding>,
+) -> Result<(Vec<u8>, Head), PreviewError> {
+    if bytes.len() <= INLINE_PARSE_BYTES {
+        let head = parse_head(&bytes, charset);
+        return Ok((bytes, head));
+    }
+    let parsed = tokio::task::spawn_blocking(move || {
+        let head = parse_head(&bytes, charset);
+        (bytes, head)
+    });
+    match parsed.await {
+        Ok(parsed) => Ok(parsed),
+        // A panic while parsing is a bug: it surfaces just as it would have inline.
+        Err(error) if error.is_panic() => std::panic::resume_unwind(error.into_panic()),
+        // Only a runtime that's shutting down cancels a blocking task.
+        Err(_) => Err(PreviewError::Timeout),
+    }
 }
 
 /// Maps reqwest's errors, finding the resolver's refusals among their causes.
@@ -470,4 +497,23 @@ fn tls_config() -> Result<rustls::ClientConfig, ConfigError> {
         .with_no_client_auth();
     config.alpn_protocols = vec![b"http/1.1".to_vec()];
     Ok(config)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[tokio::test]
+    async fn big_pages_parse_off_the_runtime_with_the_same_result() {
+        let small = br#"<head><meta property="og:title" content="Big"></head>"#.to_vec();
+        let mut big = small.clone();
+        big.resize(INLINE_PARSE_BYTES * 4, b' ');
+        for bytes in [small, big] {
+            let expected = parse_head(&bytes, None);
+            let (returned, head) = parse(bytes.clone(), None).await.unwrap();
+            assert_eq!(returned, bytes);
+            assert_eq!(head.title.as_deref(), Some("Big"));
+            assert_eq!(head, expected);
+        }
+    }
 }
