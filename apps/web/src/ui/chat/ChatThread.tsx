@@ -35,7 +35,7 @@ import {
   threadDays,
   typingText
 } from './chatModel';
-import {useNow} from './hooks';
+import {useNow} from '../useNow';
 
 export interface ChatThreadProps {
   /** The conversation's messages, oldest first. */
@@ -252,6 +252,26 @@ function metricsOf(element: HTMLElement): ScrollMetrics {
   return {scrollTop, scrollHeight, clientHeight};
 }
 
+/*
+ * The chat thread.
+ * - S2 gap (S2 1.9.0): S2 has no chat message list. `ListView` is a grid of single-line rows,
+ *   virtualised in a box of fixed height, with no bubbles, no grouping by author and day, and no
+ *   "stay at the latest message" scrolling; the playbook counts chat bubbles among the patterns
+ *   S2 doesn't have (§5.1).
+ * - Composes: S2 `Button` ("New messages"), `ActionButton` ("Try again"), `ProgressCircle` and
+ *   `Text`; React Aria `Heading` (day separators and the unread line, so screen readers can jump
+ *   to them) and `VisuallyHidden`; Beacon's `Initials` (the person avatar); an ordered list per
+ *   day.
+ * - Tokens: bubbles `gray-100` (others) and `informative-subtle` (the reader's), neutral text,
+ *   `lg` radius, a `ButtonBorder` outline in forced colours; names in `ui` bold; times, day
+ *   separators, receipts and the unread line in Geist Mono 12/16, `neutral-subdued` (negative for
+ *   "Not sent"); the unread line's rules in S2's medium Divider tokens.
+ * - Behaviour: a labelled region that keyboard users can focus and scroll; each message is a list
+ *   item that reads "Ada Lovelace, 14:05: Lunch?"; others' new messages are announced through the
+ *   shared announcer, once; "New messages" takes focus back to the region.
+ * - Exit: an S2 chat or message-list component.
+ */
+
 /**
  * A conversation's messages: day separators (headings), messages grouped by author with the
  * author's initials, name and time once per group, the receipt under the reader's last message,
@@ -291,6 +311,9 @@ export function ChatThread({
   const unreadHeading = useRef<HTMLHeadingElement>(null);
   // The messages as last rendered, null before the first render.
   const previous = useRef<readonly ChatMessage[] | null>(null);
+  // Whether it has opened: drawn with messages for the first time. A thread mounted empty while
+  // its first page loads opens when the page arrives.
+  const opened = useRef(false);
   // Whether the reader is at the latest message, as of their last scroll.
   const atBottom = useRef(true);
   // Where the scroll area was after the last render, scroll or resize.
@@ -321,10 +344,13 @@ export function ChatThread({
     if (!element) return;
     const before = previous.current;
     previous.current = messages;
-    const change = before === null ? null : messagesChange(before, messages);
+    const isOpening = !opened.current && messages.length > 0;
+    if (isOpening) opened.current = true;
+    // Opening is a load, not news: nothing to announce, and it goes where opening goes.
+    const change = before === null || isOpening ? null : messagesChange(before, messages);
     const decision = scrollDecision(change, atBottom.current);
     const line = unreadHeading.current;
-    if (before === null && line) {
+    if (isOpening && line) {
       // Opening at what the reader hasn't read.
       const lineTop =
         line.getBoundingClientRect().top - element.getBoundingClientRect().top + element.scrollTop;

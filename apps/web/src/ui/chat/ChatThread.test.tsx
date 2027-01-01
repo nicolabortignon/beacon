@@ -1,3 +1,4 @@
+import {initialsHueFor} from '@beacon/tokens';
 import {Provider} from '@react-spectrum/s2';
 import {fireEvent, render, screen, within} from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
@@ -151,6 +152,37 @@ describe('ChatThread', () => {
     expect(screen.queryByRole('heading', {name: 'Unread messages'})).toBeNull();
   });
 
+  it('shows each author’s initials in their own colour', () => {
+    renderThread();
+
+    expect(within(items()[1]!).getByText('AL').dataset.hue).toBe(initialsHueFor('ada'));
+  });
+
+  it('puts the line after the reader’s own last read message, before the next from someone else', () => {
+    const messages = [
+      ada('m1', at(8, 9, 0), 'Lunch?'),
+      mine('m2', at(8, 9, 1), 'Where?'),
+      mine('m3', at(8, 9, 2), 'Anywhere is fine'),
+      ada('m4', at(8, 9, 3), 'The usual')
+    ];
+    renderThread({messages, lastReadMessageId: 'm2'});
+
+    const line = screen.getByRole('heading', {name: 'Unread messages'});
+    const [, , anywhere, usual] = items();
+    expect(anywhere!.compareDocumentPosition(line) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+    expect(line.compareDocumentPosition(usual!) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+  });
+
+  it('puts the day first, then the line, when the first unread message starts a new day', () => {
+    renderThread({lastReadMessageId: 'm1'});
+
+    expect(screen.getAllByRole('heading').map(heading => heading.textContent)).toEqual([
+      'Yesterday',
+      'Today',
+      'Unread messages'
+    ]);
+  });
+
   it('shows no name or initials on the reader’s own messages', () => {
     renderThread();
     const own = items()[3]!;
@@ -283,6 +315,56 @@ describe('ChatThread scrolling', () => {
     rerender({messages: [...conversation, newMessage], lastReadMessageId: 'm2'});
     expect(thread().scrollTop).toBe(888);
     expect(screen.getByRole('button', {name: 'New messages'})).toBeDefined();
+  });
+
+  /** The unread line is `lineY` px down the content; everything else sits at the top. */
+  function placeLine(lineY: number) {
+    vi.spyOn(Element.prototype, 'getBoundingClientRect').mockImplementation(function (
+      this: Element
+    ) {
+      const isLine = this.tagName === 'H2' && this.textContent === 'Unread messages';
+      return DOMRect.fromRect({y: isLine ? lineY : 0});
+    });
+  }
+
+  it('opens at the line when its first messages arrive after it was drawn empty', () => {
+    placeLine(900);
+    contentHeight = 0;
+    const {rerender} = renderThread({messages: [], lastReadMessageId: 'm2'});
+
+    contentHeight = 2000;
+    rerender({messages: conversation, lastReadMessageId: 'm2'});
+
+    expect(thread().scrollTop).toBe(888);
+    // Loading isn't news.
+    expect(announce).not.toHaveBeenCalled();
+  });
+
+  it('opens at the latest message when everything from the line down fits', () => {
+    placeLine(1700);
+    renderThread({lastReadMessageId: 'm2'});
+
+    expect(thread().scrollTop).toBe(1500);
+  });
+
+  it('keeps the reader’s place when older messages bring the line in later', () => {
+    placeLine(300);
+    const onLoadOlder = vi.fn();
+    // The last read message (m1) isn't loaded yet, so there's no line.
+    const {rerender} = renderThread({
+      messages: conversation.slice(1),
+      lastReadMessageId: 'm1',
+      onLoadOlder
+    });
+    expect(screen.queryByRole('heading', {name: 'Unread messages'})).toBeNull();
+    scrollTo(40);
+
+    contentHeight = 2400;
+    rerender({messages: conversation, lastReadMessageId: 'm1', onLoadOlder});
+
+    expect(screen.getByRole('heading', {name: 'Unread messages'})).toBeDefined();
+    expect(thread().scrollTop).toBe(440);
+    expect(announce).not.toHaveBeenCalled();
   });
 
   it('stays at the bottom when new messages arrive and the reader is there', () => {

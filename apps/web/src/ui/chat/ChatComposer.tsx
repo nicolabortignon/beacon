@@ -4,7 +4,7 @@ import {baseColor, style} from '@react-spectrum/s2/style' with {type: 'macro'};
 import {type KeyboardEvent, useId, useLayoutEffect, useRef, useState} from 'react';
 import {TextArea, TextField} from 'react-aria-components';
 import {charactersLeftText, composerKeyAction, shouldSignalTyping} from './chatModel';
-import {useCoarsePointer} from './hooks';
+import {useMediaQuery} from '../useMediaQuery';
 
 export interface ChatComposerProps {
   /** Names the field, e.g. "Message Design team". */
@@ -71,6 +71,23 @@ const helper = style({
   color: 'neutral-subdued'
 });
 
+/*
+ * The chat composer.
+ * - S2 gap (S2 1.9.0): S2's `TextArea` grows with its text without limit (it sets its height from
+ *   its scroll height, and `styles` can't cap the inner field), so a long message would push the
+ *   thread off a page that fills the window. This keeps S2's field look on a React Aria
+ *   `TextField`/`TextArea` that stops growing at six lines and then scrolls.
+ * - Composes: React Aria `TextField` and `TextArea`; S2 `Button` (accent, size L) with the S2
+ *   `Send` icon.
+ * - Tokens: S2 field colours (`gray-25` fill, `gray-300` border, `gray-900` when focused,
+ *   `disabled`), `lg` radius, `body` font, `focus-ring`; helper text in Geist Mono 12/16,
+ *   `neutral-subdued`.
+ * - Behaviour: a labelled multi-line text field; Enter sends and Shift+Enter adds a line (Enter
+ *   adds a line on a touch screen); the count in the last tenth and a disabled field's reason are
+ *   tied to the field with aria-describedby; Send keeps focus in the field.
+ * - Exit: an S2 `TextArea` with a maximum height (or `maxRows`).
+ */
+
 /**
  * Writing a chat message: a field that grows to about six lines, and Send, the view's one
  * accent button. Enter sends and Shift+Enter adds a line; on a touch screen Enter adds a line and
@@ -88,7 +105,8 @@ export function ChatComposer({
   const [text, setText] = useState('');
   const area = useRef<HTMLTextAreaElement>(null);
   const lastTypingSignal = useRef<number | null>(null);
-  const isCoarsePointer = useCoarsePointer();
+  // A finger (a phone or tablet): Enter adds a line there. Without matchMedia (jsdom), a mouse.
+  const isCoarsePointer = useMediaQuery('(pointer: coarse)', false);
   const countId = useId();
   const reasonId = useId();
 
