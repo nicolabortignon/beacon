@@ -71,7 +71,7 @@ export function PeopleList<T>({ list, personOf, metaOf, trailingOf, labelOf, hea
             strong
             description={jobLine(person)}
             meta={meta === null ? [] : [meta]}
-            leading={<Avatar name={person.displayName} size={44} />}
+            leading={<Avatar name={person.displayName} id={person.id} size={44} />}
             trailing={trailingOf?.(item)}
             accessibilityLabel={labelOf?.(item)}
             accessibilityHint="Opens their profile"

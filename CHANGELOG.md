@@ -7,6 +7,13 @@ Each release opens with a one-line summary: a sentence under its heading, before
 
 ## [Unreleased]
 
+## [0.0.11] - 2027-01-01
+
+Everyone's initials sit on their own colour from the Spectrum 2 palette, starting with your account button.
+
+### Added
+- People without a profile photo show their initials on a colour of their own, picked from their account so it's the same everywhere, on the web and in the mobile app: your account button at the top right, the Me page, profiles, posts, comments, reaction and seen-by lists, mention suggestions and group members. The 17 colours come from the Spectrum 2 palette, and the initials stay readable on every one, in light and dark themes.
+
 ## [0.0.10] - 2027-01-01
 
 On phones the web app has a tab bar along the bottom, and a Me page.
