@@ -11,6 +11,7 @@ export { InlineAlert, type InlineAlertProps } from './InlineAlert';
 export { MAX_CONTENT_WIDTH } from './layout';
 export { ListGroup, ListItem, type ListGroupProps, type ListItemProps } from './ListItem';
 export { NotificationBadge, type NotificationBadgeProps } from './NotificationBadge';
+export { NotificationListItem, type NotificationListItemProps } from './NotificationListItem';
 export { SearchField, type SearchFieldProps } from './SearchField';
 export { SegmentedControl, type SegmentedControlOption, type SegmentedControlProps } from './SegmentedControl';
 export { boxShadow } from './shadow';
