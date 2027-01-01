@@ -7,6 +7,8 @@ Each release opens with a one-line summary: a sentence under its heading, before
 
 ## [Unreleased]
 
+## [0.0.4] - 2027-01-01
+
 Comments, reactions, polls and seen-by; photos, files and link previews; and a What's new page.
 
 ### Added
