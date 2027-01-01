@@ -101,6 +101,11 @@ fn jpeg(bytes: &[u8], dimensions: &Dimensions) -> Result<Decoded, MediaError> {
     // Left to itself, the decoder fills whatever a truncated file lacks with grey and calls it a
     // success, so the file's structure is checked first. (Its incremental mode would report the
     // truncation instead, but keeps a second copy of a progressive JPEG's coefficients.)
+    //
+    // A scan cut short and then closed with an end marker still decodes, grey where data is
+    // missing, as browsers show it. A truncated upload can't end that way, since entropy-coded
+    // data never holds a marker, so only a crafted file does; catching it takes strict decoding,
+    // which also refuses photos with minor damage that browsers display.
     if probe::jpeg_scan_end(bytes, scan_start).is_some() {
         decoder
             .decode_into(&mut data)
