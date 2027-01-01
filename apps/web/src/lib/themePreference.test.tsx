@@ -135,6 +135,16 @@ describe('the boot script (public/theme.js)', () => {
     expect(page.hasAttribute('data-color-scheme')).toBe(false);
   });
 
+  it('leaves no globals behind when it runs at the top of the page, as a script tag does', () => {
+    localStorage.setItem(THEME_STORAGE_KEY, 'dark');
+    const before = new Set(Object.keys(globalThis));
+    // An indirect eval runs at the top level, like a classic <script>: a top-level `var` there
+    // becomes a property of the page's global object.
+    (0, eval)(bootScript);
+    expect(page.dataset.colorScheme).toBe('dark');
+    expect(Object.keys(globalThis).filter(key => !before.has(key))).toEqual([]);
+  });
+
   it('does not stop the page loading when storage is turned off', () => {
     const getItem = vi.spyOn(Storage.prototype, 'getItem').mockImplementation(() => {
       throw new DOMException('Denied', 'SecurityError');
