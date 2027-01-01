@@ -1,4 +1,4 @@
-import type { Notification } from '@beacon/core';
+import type { ListedNotification } from '@beacon/core';
 import { NotificationListItem, ProgressCircle, useTheme } from '@beacon/ui-native';
 import { useFocusEffect, useRouter } from 'expo-router';
 import { useCallback, type ReactElement } from 'react';
@@ -34,7 +34,7 @@ export default function NotificationsScreen() {
   );
 
   const open = useCallback(
-    (notification: Notification) => {
+    (notification: ListedNotification) => {
       markRead(notification);
       router.push(notificationRoute(notification));
     },
@@ -85,11 +85,17 @@ export default function NotificationsScreen() {
       headerAction={
         items.length > 0 ? (
           // Stays, dimmed, once everything is read, so screen readers don't lose their place.
-          <HeaderButton label="Mark all as read" disabled={!list.hasUnread} accessibilityHint="Marks every notification as read" onPress={markAll} />
+          <HeaderButton
+            label="Mark all as read"
+            disabled={!list.hasUnread && !list.markingAll}
+            busy={list.markingAll}
+            accessibilityHint="Marks every notification as read"
+            onPress={markAll}
+          />
         ) : null
       }
     >
-      <FlatList<Notification>
+      <FlatList<ListedNotification>
         data={items}
         extraData={now}
         keyExtractor={(notification) => notification.id}

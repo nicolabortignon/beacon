@@ -1,9 +1,9 @@
 // @vitest-environment jsdom
 // useNotifications against a stand-in server whose requests each test answers when it chooses.
 
-import type { Notification } from '@beacon/core';
+import type { ListedNotification, Notification } from '@beacon/core';
 import { act, cleanup, renderHook } from '@testing-library/react';
-import { afterEach, describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 import { fakeServer } from '../test/fakeServer';
 import { createNotificationsStore } from './notifications';
 import { useNotifications } from './useNotifications';
@@ -25,8 +25,8 @@ const notification = (n: number, overrides: Partial<Notification> = {}): Notific
   ...overrides,
 });
 
-const ids = (items: readonly Notification[]) => items.map((item) => Number(item.id.slice(-12)));
-const unread = (items: readonly Notification[]) => items.filter((item) => item.readAt === null).map((item) => Number(item.id.slice(-12)));
+const ids = (items: readonly ListedNotification[]) => items.map((item) => Number(item.id.slice(-12)));
+const unread = (items: readonly ListedNotification[]) => items.filter((item) => item.readAt === null).map((item) => Number(item.id.slice(-12)));
 
 function setup() {
   const server = fakeServer();
@@ -97,8 +97,10 @@ describe('useNotifications', () => {
     await expect(outcome).resolves.toEqual({ ok: true });
   });
 
-  it('puts everything back when marking all fails, and says why', async () => {
+  it('shows them unread again when marking all fails, checks the counts afresh, and says why', async () => {
     const { to, store, hook } = setup();
+    const invalidated = vi.fn();
+    store.onInvalidate(invalidated);
     store.setCounts({ notifications: 2, chat: 0 });
     await to('/me/notifications')[0]!.answer(200, { items: [notification(2), notification(1)], nextCursor: null });
     let outcome: Promise<unknown> = Promise.resolve();
@@ -108,7 +110,53 @@ describe('useNotifications', () => {
     await to('/me/notifications/read')[0]!.answer(429, { type: 'about:blank', title: 'Too many requests', status: 429, code: 'rate_limited' });
     await expect(outcome).resolves.toMatchObject({ ok: false, error: { kind: 'http', code: 'rate_limited' } });
     expect(unread(hook.result.current.items)).toEqual([2, 1]);
-    expect(store.counts()).toEqual({ notifications: 2, chat: 0 });
+    expect(invalidated).toHaveBeenCalledTimes(1);
+  });
+
+  it('is busy marking all until the server answers', async () => {
+    const { to, hook } = setup();
+    await to('/me/notifications')[0]!.answer(200, { items: [notification(1)], nextCursor: null });
+    expect(hook.result.current.markingAll).toBe(false);
+    act(() => void hook.result.current.markAllRead());
+    expect(hook.result.current.markingAll).toBe(true);
+    await to('/me/notifications/read')[0]!.answer(200, { notifications: 0, chat: 0 });
+    expect(hook.result.current.markingAll).toBe(false);
+  });
+
+  it('marks all up to the newest notification sent, even one too malformed to show', async () => {
+    const { to, hook } = setup();
+    await to('/me/notifications')[0]!.answer(200, { items: [{ ...notification(5), actor: null }, notification(2)], nextCursor: null });
+    expect(ids(hook.result.current.items)).toEqual([2]);
+    act(() => void hook.result.current.markAllRead());
+    expect(to('/me/notifications/read')[0]!.body).toEqual({ upTo: nid(5) });
+  });
+
+  it('lists a kind it doesn’t know, so it can be read and counted', async () => {
+    const { to, hook } = setup();
+    await to('/me/notifications')[0]!.answer(200, { items: [{ ...notification(2), kind: 'post_reaction' }, notification(1)], nextCursor: null });
+    expect(hook.result.current.items.map((item) => item.kind)).toEqual(['unknown', 'post_mention']);
+  });
+
+  it('ignores the counts of a mark-read answered after a newer one was made', async () => {
+    const { to, store, hook } = setup();
+    store.setCounts({ notifications: 5, chat: 0 });
+    await to('/me/notifications')[0]!.answer(200, { items: [notification(2), notification(1)], nextCursor: null });
+    act(() => hook.result.current.markRead(hook.result.current.items[0]!));
+    act(() => hook.result.current.markRead(hook.result.current.items[1]!));
+    expect(store.counts()).toEqual({ notifications: 3, chat: 0 });
+    await to(`/me/notifications/${nid(1)}/read`)[0]!.answer(200, { notifications: 3, chat: 0 });
+    await to(`/me/notifications/${nid(2)}/read`)[0]!.answer(200, { notifications: 4, chat: 0 });
+    expect(store.counts()).toEqual({ notifications: 3, chat: 0 });
+  });
+
+  it('ignores a mark-read answered after signing out', async () => {
+    const { to, store, hook } = setup();
+    store.setCounts({ notifications: 1, chat: 0 });
+    await to('/me/notifications')[0]!.answer(200, { items: [notification(1)], nextCursor: null });
+    act(() => hook.result.current.markRead(hook.result.current.items[0]!));
+    act(() => store.clear());
+    await to(`/me/notifications/${nid(1)}/read`)[0]!.answer(200, { notifications: 0, chat: 0 });
+    expect(store.counts()).toBeNull();
   });
 
   it('has nothing to mark before anything is shown', async () => {

@@ -45,7 +45,7 @@ function clientAnswering(status: number, body?: unknown) {
 describe('listNotifications', () => {
   it('asks for the newest notifications, 20 at a time', async () => {
     const { fetch, api } = clientAnswering(200, { items: [ana, ben], nextCursor: 'c2' });
-    expect(await listNotifications(api, {})).toEqual({ ok: true, data: { items: [ana, ben], nextCursor: 'c2' } });
+    expect(await listNotifications(api, {})).toEqual({ ok: true, data: { items: [ana, ben], nextCursor: 'c2', newestId: ana.id } });
     expect(NOTIFICATIONS_PAGE_SIZE).toBe(20);
     expect(fetch.mock.calls[0]![0]).toBe('https://beacon.example.com/api/v1/me/notifications?limit=20');
     expect(fetch.mock.calls[0]![1].method).toBe('GET');
@@ -57,12 +57,29 @@ describe('listNotifications', () => {
     expect(fetch.mock.calls[0]![0]).toBe('https://beacon.example.com/api/v1/me/notifications?cursor=c2&limit=20');
   });
 
-  it('drops malformed notifications and kinds it doesn’t know, but keeps the rest', async () => {
+  it('drops malformed notifications but keeps the rest', async () => {
     const { api } = clientAnswering(200, {
-      items: [ana, { ...ana, id: 'x', kind: 'post_reaction' }, { ...ana, id: 'y', actor: null }, { ...ana, id: 'z', readAt: 5 }, ben],
+      items: [ana, { ...ana, id: 'y', actor: null }, { ...ana, id: 'z', readAt: 5 }, ben],
       nextCursor: null,
     });
-    expect(await listNotifications(api, {})).toEqual({ ok: true, data: { items: [ana, ben], nextCursor: null } });
+    expect(await listNotifications(api, {})).toMatchObject({ ok: true, data: { items: [ana, ben], nextCursor: null } });
+  });
+
+  it('keeps a kind it doesn’t know, from a newer server, to show in general words', async () => {
+    const reaction = { ...ana, id: '01900000-0000-7000-8000-000000000003', kind: 'post_reaction' };
+    const { api } = clientAnswering(200, { items: [reaction, ana], nextCursor: null });
+    expect(await listNotifications(api, {})).toEqual({
+      ok: true,
+      data: { items: [{ ...ana, id: reaction.id, kind: 'unknown', rawKind: 'post_reaction' }, ana], nextCursor: null, newestId: reaction.id },
+    });
+  });
+
+  it('says which is the newest notification sent, even one too malformed to show, for "Mark all as read"', async () => {
+    const newest = '01900000-0000-7000-8000-000000000009';
+    const { api } = clientAnswering(200, { items: [{ ...ana, id: newest, actor: null }, ana, ben], nextCursor: null });
+    expect(await listNotifications(api, {})).toEqual({ ok: true, data: { items: [ana, ben], nextCursor: null, newestId: newest } });
+    const empty = clientAnswering(200, { items: [], nextCursor: null });
+    expect(await listNotifications(empty.api, {})).toMatchObject({ ok: true, data: { newestId: null } });
   });
 
   it('refuses a page without items or with a malformed cursor', async () => {
@@ -115,6 +132,11 @@ describe('parseNotification', () => {
   it('reads a missing excerpt, comment or read time as null', () => {
     const { excerpt: _excerpt, commentId: _commentId, commentParentId: _parent, readAt: _readAt, ...rest } = ben;
     expect(parseNotification(rest)).toEqual({ ...ben, readAt: null });
+  });
+
+  it('reads a kind it doesn’t know, or none, as unknown', () => {
+    expect(parseNotification({ ...ana, kind: 'post_reaction' })).toEqual({ ...ana, kind: 'unknown', rawKind: 'post_reaction' });
+    expect(parseNotification({ ...ana, kind: 7 })).toEqual({ ...ana, kind: 'unknown' });
   });
 
   it('refuses one without an ID, a post, a group or an actor', () => {

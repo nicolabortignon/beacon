@@ -3,7 +3,7 @@
 // malformed answer becomes an `invalid-response` error instead of a crash while rendering. Marking
 // read answers with the person's unread counts, so the tab badge updates without another request.
 
-import { NOTIFICATION_KINDS, type Notification, type NotificationKind, type NotificationsPage, type UnreadCounts } from '@beacon/core';
+import { isNotificationKind, type ListedNotification, type Page, type UnreadCounts } from '@beacon/core';
 import { parseUserSummary } from './accountsApi';
 import { isRecord, type ApiClient, type ApiResult } from './api';
 import { contractPath, type QueryParams, type RequestJson, type ResponseJson } from './contract';
@@ -14,6 +14,15 @@ import { nullableText, parseList, wholeNumber } from './parsing';
 export const NOTIFICATIONS_PAGE_SIZE = 20;
 
 type ListQuery = QueryParams<'/me/notifications', 'get'>;
+
+/** A page as the app reads it: the notifications it can show, newest first. */
+export interface ListedNotificationsPage extends Page<ListedNotification> {
+  /**
+   * The newest notification's ID on the page, even one too malformed to show, so "Mark all as read"
+   * reaches it and the badge doesn't stay stuck. Null for an empty page.
+   */
+  readonly newestId: string | null;
+}
 
 export interface NotificationsQuery {
   /** Null for the first page. */
@@ -26,7 +35,7 @@ export function listNotifications(
   api: ApiClient,
   query: NotificationsQuery,
   signal?: AbortSignal,
-): Promise<ApiResult<ResponseJson<'/me/notifications', 'get'>>> {
+): Promise<ApiResult<ListedNotificationsPage>> {
   return api.request('GET', contractPath('/me/notifications'), {
     query: { cursor: query.cursor, limit: query.limit ?? NOTIFICATIONS_PAGE_SIZE },
     signal,
@@ -55,19 +64,13 @@ export function markAllNotificationsRead(
   return api.request('POST', contractPath('/me/notifications/read'), { body, parse: parseUnreadCounts });
 }
 
-const KINDS: ReadonlySet<string> = new Set(NOTIFICATION_KINDS);
-
-function parseKind(value: unknown): NotificationKind | undefined {
-  return typeof value === 'string' && KINDS.has(value) ? (value as NotificationKind) : undefined;
-}
-
 /**
- * A notification. A kind from a newer server is dropped, because the app has no words for it; so is
- * one without who did it, where, or the post it leads to.
+ * A notification. A kind the app doesn't know (from a newer server) reads as `unknown`, shown in
+ * general words (see `notificationSummary`); one without who did it, where, or the post it leads to
+ * is dropped.
  */
-export function parseNotification(data: unknown): Notification | undefined {
+export function parseNotification(data: unknown): ListedNotification | undefined {
   if (!isRecord(data) || typeof data.id !== 'string' || typeof data.postId !== 'string' || typeof data.createdAt !== 'string') return undefined;
-  const kind = parseKind(data.kind);
   const actor = parseUserSummary(data.actor);
   const group = parseGroupRef(data.group);
   const commentId = nullableText(data.commentId);
@@ -75,7 +78,6 @@ export function parseNotification(data: unknown): Notification | undefined {
   const excerpt = nullableText(data.excerpt);
   const readAt = nullableText(data.readAt);
   if (
-    kind === undefined ||
     actor === undefined ||
     group === undefined ||
     commentId === undefined ||
@@ -85,15 +87,21 @@ export function parseNotification(data: unknown): Notification | undefined {
   ) {
     return undefined;
   }
-  return { id: data.id, kind, actor, group, postId: data.postId, commentId, commentParentId, excerpt, createdAt: data.createdAt, readAt };
+  const fields = { id: data.id, actor, group, postId: data.postId, commentId, commentParentId, excerpt, createdAt: data.createdAt, readAt };
+  if (isNotificationKind(data.kind)) return { ...fields, kind: data.kind };
+  return typeof data.kind === 'string' ? { ...fields, kind: 'unknown', rawKind: data.kind } : { ...fields, kind: 'unknown' };
 }
 
 /** A page: malformed notifications are dropped, so one bad record doesn't hide the rest. */
-function parseNotificationsPage(data: unknown): NotificationsPage | undefined {
+function parseNotificationsPage(data: unknown): ListedNotificationsPage | undefined {
   if (!isRecord(data)) return undefined;
   const items = parseList(data.items, parseNotification);
   const nextCursor = nullableText(data.nextCursor);
-  return items === undefined || nextCursor === undefined ? undefined : { items, nextCursor };
+  if (items === undefined || nextCursor === undefined) return undefined;
+  // IDs are UUIDv7s, the same length in lowercase hex, so they sort in time order as text.
+  const ids = (Array.isArray(data.items) ? data.items : []).flatMap((item: unknown) => (isRecord(item) && typeof item.id === 'string' ? [item.id] : []));
+  const newestId = ids.reduce<string | null>((newest, id) => (newest === null || id > newest ? id : newest), null);
+  return { items, nextCursor, newestId };
 }
 
 /** The counts; a missing chat count is 0 (chat isn't there yet). */

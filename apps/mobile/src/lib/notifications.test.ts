@@ -1,4 +1,4 @@
-import type { Notification, UnreadCounts } from '@beacon/core';
+import type { ListedNotification, Notification, UnreadCounts } from '@beacon/core';
 import { describe, expect, it, vi } from 'vitest';
 import { initialListState, type ListState } from './pagedList';
 import {
@@ -34,7 +34,7 @@ const notification = (n: number, overrides: Partial<Notification> = {}): Notific
   ...overrides,
 });
 
-const ids = (items: readonly Notification[]) => items.map((item) => Number(item.id.slice(-12)));
+const ids = (items: readonly ListedNotification[]) => items.map((item) => Number(item.id.slice(-12)));
 const counts = (notifications: number): UnreadCounts => ({ notifications, chat: 0 });
 
 describe('the notifications store', () => {
@@ -86,6 +86,26 @@ describe('the notifications store', () => {
     stop();
     store.invalidate();
     expect(listener).toHaveBeenCalledTimes(1);
+  });
+
+  it('ignores the counts of a mark-read a newer one has overtaken', () => {
+    const store = createNotificationsStore();
+    const first = store.beginMutation();
+    store.setCounts(counts(4), first);
+    const second = store.beginMutation();
+    store.setCounts(counts(3), second);
+    // The first answer arrives last, from before the second was made.
+    store.setCounts(counts(3), second);
+    store.setCounts(counts(4), first);
+    expect(store.counts()).toEqual(counts(3));
+  });
+
+  it('ignores answers to mark-reads made before signing out', () => {
+    const store = createNotificationsStore();
+    const token = store.beginMutation();
+    store.clear();
+    store.setCounts(counts(2), token);
+    expect(store.counts()).toBeNull();
   });
 
   it('forgets the counts on signing out, and answers still on their way', () => {
@@ -183,6 +203,24 @@ describe('notificationListReducer', () => {
     expect(checked.nextCursor).toBe('c2');
   });
 
+  it('starts again from the check when its page doesn’t reach those loaded, leaving no gap', () => {
+    // Three a page: [3, 2, 1] loaded, and five arrived since, so the check's page is [8, 7, 6].
+    const state = loaded([notification(3), notification(2), notification(1)], 'c1');
+    const checked = notificationListReducer(state, {
+      type: 'checked',
+      page: { items: [notification(8), notification(7), notification(6)], nextCursor: 'c6' },
+    });
+    expect(ids(checked.items)).toEqual([8, 7, 6]);
+    expect(checked.nextCursor).toBe('c6');
+  });
+
+  it('takes a last page as the whole list, dropping older ones no longer listed', () => {
+    const state = loaded([notification(5), notification(4), notification(3), notification(2), notification(1)]);
+    const checked = notificationListReducer(state, { type: 'checked', page: { items: [notification(6), notification(5), notification(3)], nextCursor: null } });
+    expect(ids(checked.items)).toEqual([6, 5, 3]);
+    expect(checked.nextCursor).toBeNull();
+  });
+
   it('drops notifications the check no longer lists, such as one whose post was deleted', () => {
     const state = loaded([notification(5), notification(4), notification(3)]);
     const checked = notificationListReducer(state, { type: 'checked', page: { items: [notification(5), notification(3)], nextCursor: null } });
@@ -240,6 +278,12 @@ describe('notificationRow', () => {
   it('opens the comment for comment kinds, and says when it was read', () => {
     const row = notificationRow(notification(1, { kind: 'post_comment', commentId: 'c-7', readAt: 'x' }), now + 60 * MINUTE_MS);
     expect(row).toMatchObject({ action: 'commented on your post in', time: '1 hour ago', isUnread: false, accessibilityHint: 'Opens the comment' });
+  });
+
+  it('says a kind the app doesn’t know in general words, and opens its post', () => {
+    const row = notificationRow({ ...notification(1, { commentId: 'c-7' }), kind: 'unknown', rawKind: 'post_reaction' }, now);
+    expect(row).toMatchObject({ actorName: 'Ana Silva', action: 'was active in', target: 'Marketing', accessibilityHint: 'Opens the post' });
+    expect(notificationRoute({ ...notification(1, { commentId: 'c-7' }), kind: 'unknown' })).toEqual({ pathname: '/posts/[id]', params: { id: 'p-1' } });
   });
 
   it('leaves the time out when the server sent none it can read', () => {

@@ -3,7 +3,7 @@
 // list, a page at a time, with background checks that bring new notifications in on top. Pure, so it
 // can be unit-tested in Node.
 
-import { NOTIFICATION_LIMITS, notificationDestination, notificationSummary, type Notification, type NotificationsPage, type UnreadCounts } from '@beacon/core';
+import { NOTIFICATION_LIMITS, notificationDestination, notificationSummary, type ListedNotification, type Page, type UnreadCounts } from '@beacon/core';
 import { createListReducer, type ListAction, type ListState } from './pagedList';
 import { formatTimeAgo, parseTime } from './time';
 
@@ -21,8 +21,13 @@ export interface NotificationsStore {
   readonly beginFetch: () => number;
   /** A fetch's answer. Ignored if the counts changed here since it began: it would undo marking read. */
   readonly fetched: (token: number, counts: UnreadCounts) => void;
-  /** The counts marking read answered with, or changed here ahead of that answer. */
-  readonly setCounts: (counts: UnreadCounts) => void;
+  /** Call before marking read, and pass what it returns to `setCounts` with that mark-read's counts. */
+  readonly beginMutation: () => number;
+  /**
+   * The counts marking read answered with, or changed here ahead of that answer. Ignored when
+   * `token` is from a mark-read that a newer one, or signing out, has overtaken.
+   */
+  readonly setCounts: (counts: UnreadCounts, token?: number) => void;
   /**
    * Notifications may have changed on the server: the counts are fetched again, and the list, if it's
    * open, checks for new ones. The realtime stream's `notification.created` event only needs this.
@@ -38,6 +43,8 @@ export function createNotificationsStore(): NotificationsStore {
   let current: UnreadCounts | null = null;
   // Bumped by every change made here, so a fetch that began before one can't undo it.
   let version = 0;
+  // The latest mark-read: answers to older ones are out of date.
+  let mutation = 0;
   const listeners = new Set<() => void>();
   const invalidations = new Set<() => void>();
 
@@ -61,7 +68,12 @@ export function createNotificationsStore(): NotificationsStore {
     fetched: (token, counts) => {
       if (token === version) write(counts);
     },
-    setCounts: (counts) => {
+    beginMutation: () => {
+      mutation += 1;
+      return mutation;
+    },
+    setCounts: (counts, token) => {
+      if (token !== undefined && token !== mutation) return;
       version += 1;
       write(counts);
     },
@@ -76,6 +88,7 @@ export function createNotificationsStore(): NotificationsStore {
     },
     clear: () => {
       version += 1;
+      mutation += 1;
       write(null);
     },
   };
@@ -123,14 +136,14 @@ export function markAllRead(marks: ReadMarks, upTo: string, at: string): ReadMar
   return { ...marks, upTo: { id: upTo, at } };
 }
 
-function readAtHere(notification: Notification, marks: ReadMarks): string | null {
+function readAtHere(notification: ListedNotification, marks: ReadMarks): string | null {
   const one = marks.ids[notification.id];
   if (one !== undefined) return one;
   return marks.upTo !== null && notification.id <= marks.upTo.id ? marks.upTo.at : null;
 }
 
 /** The notifications as shown: those the server lists unread but were read here show as read. */
-export function withReadMarks(items: readonly Notification[], marks: ReadMarks): readonly Notification[] {
+export function withReadMarks(items: readonly ListedNotification[], marks: ReadMarks): readonly ListedNotification[] {
   if (marks === NO_READ_MARKS) return items;
   return items.map((notification) => {
     if (notification.readAt !== null) return notification;
@@ -143,41 +156,54 @@ export function withReadMarks(items: readonly Notification[], marks: ReadMarks):
  * Whether "Mark all as read" has anything to do: a notification shown is unread, or unread ones are
  * further down than those loaded. Nothing shown means nothing to mark up to.
  */
-export function hasUnread(items: readonly Notification[], counts: UnreadCounts | null): boolean {
+export function hasUnread(items: readonly ListedNotification[], counts: UnreadCounts | null): boolean {
   if (items.length === 0) return false;
   return items.some((notification) => notification.readAt === null) || (counts?.notifications ?? 0) > 0;
 }
 
 // The list
 
-export type NotificationListAction = ListAction<Notification> | { readonly type: 'checked'; readonly page: NotificationsPage };
+export type NotificationListAction = ListAction<ListedNotification> | { readonly type: 'checked'; readonly page: Page<ListedNotification> };
 
-const listReducer = createListReducer<Notification>((notification) => notification.id);
+const listReducer = createListReducer<ListedNotification>((notification) => notification.id);
 
 /** Whether the first page is there: loaded once, whatever has happened since. */
-export function isListLoaded(state: ListState<Notification>): boolean {
+export function isListLoaded(state: ListState<ListedNotification>): boolean {
   return state.request !== 'search' || state.status === 'done';
+}
+
+/**
+ * The notifications loaded further down than a checked first page, kept under it: those older than
+ * its oldest. None when the page is the whole list (no next page), or when it doesn't reach those
+ * loaded: keeping them would leave a gap of notifications never shown, which "Mark all as read"
+ * would mark read unseen.
+ */
+function keptUnderCheck(items: readonly ListedNotification[], page: Page<ListedNotification>): readonly ListedNotification[] {
+  const oldest = page.items[page.items.length - 1];
+  const newestLoaded = items[0];
+  // IDs are UUIDv7s, the same length in lowercase hex, so they sort in time order as text.
+  if (oldest === undefined || page.nextCursor === null || newestLoaded === undefined || newestLoaded.id < oldest.id) return [];
+  return items.filter((notification) => notification.id < oldest.id);
 }
 
 /**
  * Pages as other lists do (pagedList.ts), plus `checked`: the first page fetched again in the
  * background. It stands for everything from its newest notification to its oldest, so new ones come
  * in on top, changed ones are updated and hidden ones (a deleted post, a group left) go; those
- * further down stay where they are.
+ * further down stay where they are, if the page reaches them (see keptUnderCheck).
  */
-export function notificationListReducer(state: ListState<Notification>, action: NotificationListAction): ListState<Notification> {
+export function notificationListReducer(state: ListState<ListedNotification>, action: NotificationListAction): ListState<ListedNotification> {
   if (action.type !== 'checked') return listReducer(state, action);
   if (!isListLoaded(state) || (state.request === 'refresh' && state.status === 'loading')) return state;
   const { page } = action;
-  const oldest = page.items[page.items.length - 1];
-  const further = oldest === undefined ? [] : state.items.filter((notification) => notification.id < oldest.id);
+  const further = keptUnderCheck(state.items, page);
   // A failed refresh is over once a check gets through; a next page that failed still has to be tried again.
   const cleared = state.status === 'error' && state.request !== 'load-more' ? { status: 'done' as const, error: null } : {};
   return {
     ...state,
     ...cleared,
     items: [...page.items, ...further],
-    // The next page follows the last one loaded, unless the check's page took them all.
+    // The next page follows the last one loaded, unless the check's page took their place.
     nextCursor: further.length > 0 ? state.nextCursor : page.nextCursor,
   };
 }
@@ -196,14 +222,14 @@ export interface NotificationRow {
   readonly accessibilityHint: string;
 }
 
-export function notificationRow(notification: Notification, now: number): NotificationRow {
+export function notificationRow(notification: ListedNotification, now: number): NotificationRow {
   const created = parseTime(notification.createdAt);
   return {
     ...notificationSummary(notification),
     excerpt: notification.excerpt,
     time: created === null ? '' : formatTimeAgo(created, now),
     isUnread: notification.readAt === null,
-    accessibilityHint: notification.commentId === null ? 'Opens the post' : 'Opens the comment',
+    accessibilityHint: notificationDestination(notification).commentId === null ? 'Opens the post' : 'Opens the comment',
   };
 }
 
@@ -213,7 +239,7 @@ export interface NotificationRoute {
   readonly params: { readonly id: string; readonly commentId?: string; readonly replyId?: string };
 }
 
-export function notificationRoute(notification: Notification): NotificationRoute {
+export function notificationRoute(notification: ListedNotification): NotificationRoute {
   const { postId, commentId, replyId } = notificationDestination(notification);
   const params: { id: string; commentId?: string; replyId?: string } = { id: postId };
   if (commentId !== null) params.commentId = commentId;

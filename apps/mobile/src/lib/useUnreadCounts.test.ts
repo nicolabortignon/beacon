@@ -22,7 +22,7 @@ vi.mock('react-native', () => ({
   },
 }));
 
-function moveApp(next: 'active' | 'background') {
+function moveApp(next: 'active' | 'inactive' | 'background') {
   app.state = next;
   act(() => {
     for (const listener of app.listeners) listener(next);
@@ -77,6 +77,27 @@ describe('useUnreadCountsUpdates', () => {
     moveApp('active');
     expect(invalidated).toHaveBeenCalledTimes(1);
     expect(counts()).toHaveLength(2);
+  });
+
+  it('doesn’t check when the app was only inactive, such as behind the app switcher or a system alert', async () => {
+    const { counts, store } = setup();
+    const invalidated = vi.fn();
+    store.onInvalidate(invalidated);
+    await counts()[0]!.answer(200, { notifications: 3, chat: 0 });
+    moveApp('inactive');
+    moveApp('active');
+    expect(invalidated).not.toHaveBeenCalled();
+    expect(counts()).toHaveLength(1);
+  });
+
+  it('checks when the app comes back from the background by way of inactive', async () => {
+    const { store } = setup();
+    const invalidated = vi.fn();
+    store.onInvalidate(invalidated);
+    moveApp('background');
+    moveApp('inactive');
+    moveApp('active');
+    expect(invalidated).toHaveBeenCalledTimes(1);
   });
 
   it('checks when notifications are invalidated, cancelling a check already on its way', async () => {

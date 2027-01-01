@@ -1,6 +1,6 @@
 // The unread counts for the tab badge, against React and the network. Until the realtime stream
 // arrives (Aldebaran), they're fetched when the tabs open, every minute while the app is in the
-// foreground, when it comes back to the foreground, and whenever notifications are invalidated (the
+// foreground, when it comes back from the background, and whenever notifications are invalidated (the
 // Notifications tab comes into view). Marking read sets them from the server's answer (see
 // useNotifications), so the badge moves without another request.
 
@@ -40,9 +40,15 @@ export function useUnreadCountsUpdates(api: ApiClient, store: NotificationsStore
     const timer = setInterval(() => {
       if (AppState.currentState === 'active') fetchCounts();
     }, UNREAD_COUNTS_REFRESH_MS);
-    // Back in the foreground: the list may have news too.
+    // Back from the background (even by way of inactive): the list may have news too. Not after only
+    // being inactive, behind the app switcher or a system alert, which is too brief to matter.
+    let wasInBackground = AppState.currentState === 'background';
     const subscription = AppState.addEventListener('change', (next) => {
-      if (next === 'active') store.invalidate();
+      if (next === 'background') wasInBackground = true;
+      else if (next === 'active' && wasInBackground) {
+        wasInBackground = false;
+        store.invalidate();
+      }
     });
     return () => {
       stopListening();

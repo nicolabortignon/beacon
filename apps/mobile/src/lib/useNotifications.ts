@@ -2,9 +2,9 @@
 // to refresh, the next page at the end, and quiet checks for new ones whenever notifications are
 // invalidated (the tab comes into view, the app comes back to the foreground, realtime later) or the
 // unread count rises. Marking read shows at once, moves the tab badge at once, and then takes the
-// counts the server answers with.
+// counts the server answers with, unless a newer mark-read (or signing out) has overtaken it.
 
-import type { Notification, UnreadCounts } from '@beacon/core';
+import type { ListedNotification, UnreadCounts } from '@beacon/core';
 import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react';
 import type { ApiClient, ApiError } from './api';
 import {
@@ -29,9 +29,9 @@ import { canLoadMoreItems, initialListState, type ListRequest, type ListState } 
 export type MarkAllOutcome = { readonly ok: true } | { readonly ok: false; readonly error: ApiError };
 
 export interface NotificationsList {
-  readonly state: ListState<Notification>;
+  readonly state: ListState<ListedNotification>;
   /** As shown: those marked read here show as read. Newest first. */
-  readonly items: readonly Notification[];
+  readonly items: readonly ListedNotification[];
   readonly counts: UnreadCounts | null;
   /** Whether "Mark all as read" has anything to do. */
   readonly hasUnread: boolean;
@@ -45,17 +45,28 @@ export interface NotificationsList {
    * unread again and everything is checked afresh; it's not worth a message on the screen the reader
    * went to.
    */
-  readonly markRead: (notification: Notification) => void;
+  readonly markRead: (notification: ListedNotification) => void;
   /**
-   * Everything up to and including the newest shown, so any that arrived since stay unread: at once,
-   * then on the server. If that fails it's all put back. Null when nothing is shown.
+   * Everything up to and including the newest sent in the pages shown (even one too malformed to
+   * show), so any that arrived since stay unread: at once, then on the server. If that fails they're
+   * unread again and the counts are checked afresh. Null when nothing is shown.
    */
   readonly markAllRead: () => Promise<MarkAllOutcome | null>;
+  /** While "Mark all as read" waits for the server. */
+  readonly markingAll: boolean;
+}
+
+/** The newer of two UUIDv7s (the same length in lowercase hex, so they sort in time order as text). */
+function newer(a: string | null, b: string | null): string | null {
+  if (a === null) return b;
+  return b !== null && b > a ? b : a;
 }
 
 export function useNotifications(api: ApiClient, store: NotificationsStore = notificationsStore): NotificationsList {
-  const [state, setState] = useState<ListState<Notification>>(initialListState);
+  const [state, setState] = useState<ListState<ListedNotification>>(initialListState);
   const latest = useRef(state);
+  // The newest notification the pages shown were sent with, readable or not: what "Mark all" reaches.
+  const newestSent = useRef<string | null>(null);
   const requests = useRef(0);
   const inFlight = useRef<AbortController | null>(null);
   const checking = useRef<AbortController | null>(null);
@@ -81,7 +92,9 @@ export function useNotifications(api: ApiClient, store: NotificationsStore = not
       const controller = new AbortController();
       inFlight.current = controller;
       const result = await listNotifications(api, { cursor }, controller.signal);
-      if (result.ok) dispatch({ type: 'page', requestId, page: result.data });
+      if (result.ok) {
+        if (dispatch({ type: 'page', requestId, page: result.data })) newestSent.current = newer(newestSent.current, result.data.newestId);
+      }
       else if (result.error.kind !== 'aborted') dispatch({ type: 'failed', requestId, error: result.error });
     },
     [api, dispatch],
@@ -107,7 +120,9 @@ export function useNotifications(api: ApiClient, store: NotificationsStore = not
     const controller = new AbortController();
     checking.current = controller;
     const result = await listNotifications(api, {}, controller.signal);
-    if (!controller.signal.aborted && result.ok) dispatch({ type: 'checked', page: result.data });
+    if (!controller.signal.aborted && result.ok && dispatch({ type: 'checked', page: result.data })) {
+      newestSent.current = newer(newestSent.current, result.data.newestId);
+    }
   }, [api, dispatch, run]);
 
   useEffect(() => store.onInvalidate(() => void check()), [store, check]);
@@ -139,16 +154,17 @@ export function useNotifications(api: ApiClient, store: NotificationsStore = not
   });
 
   const markOneRead = useCallback(
-    (notification: Notification) => {
+    (notification: ListedNotification) => {
       const current = shown.current.find((item) => item.id === notification.id) ?? notification;
       if (current.readAt !== null) return;
       updateMarks((marked) => markRead(marked, notification.id, new Date().toISOString()));
+      const token = store.beginMutation();
       const before = store.counts();
-      if (before !== null) store.setCounts(countsAfterReadingOne(before));
+      if (before !== null) store.setCounts(countsAfterReadingOne(before), token);
       // Carries on after the screen has gone (opening a notification leaves it).
       void markNotificationRead(api, notification.id).then((result) => {
         if (result.ok) {
-          store.setCounts(result.data);
+          store.setCounts(result.data, token);
           return;
         }
         updateMarks((marked) => unmarkRead(marked, notification.id));
@@ -158,20 +174,26 @@ export function useNotifications(api: ApiClient, store: NotificationsStore = not
     [api, store, updateMarks],
   );
 
+  const [markingAll, setMarkingAll] = useState(false);
   const markEverythingRead = useCallback(async (): Promise<MarkAllOutcome | null> => {
-    const newest = shown.current[0];
-    if (newest === undefined) return null;
+    const newestShown = shown.current[0];
+    if (newestShown === undefined) return null;
+    const upTo = newer(newestShown.id, newestSent.current) ?? newestShown.id;
     const previousUpTo = latestMarks.current.upTo;
-    const previousCounts = store.counts();
-    updateMarks((marked) => markAllRead(marked, newest.id, new Date().toISOString()));
-    if (previousCounts !== null) store.setCounts(countsAfterReadingAll(previousCounts));
-    const result = await markAllNotificationsRead(api, { upTo: newest.id });
+    updateMarks((marked) => markAllRead(marked, upTo, new Date().toISOString()));
+    const token = store.beginMutation();
+    const before = store.counts();
+    if (before !== null) store.setCounts(countsAfterReadingAll(before), token);
+    setMarkingAll(true);
+    const result = await markAllNotificationsRead(api, { upTo });
+    setMarkingAll(false);
     if (result.ok) {
-      store.setCounts(result.data);
+      store.setCounts(result.data, token);
       return { ok: true };
     }
     updateMarks((marked) => ({ ...marked, upTo: previousUpTo }));
-    if (previousCounts !== null) store.setCounts(previousCounts);
+    // The counts may have moved meanwhile: fetch them rather than put back the old ones.
+    store.invalidate();
     return { ok: false, error: result.error };
   }, [api, store, updateMarks]);
 
@@ -193,5 +215,6 @@ export function useNotifications(api: ApiClient, store: NotificationsStore = not
     }, [run]),
     markRead: markOneRead,
     markAllRead: markEverythingRead,
+    markingAll,
   };
 }
