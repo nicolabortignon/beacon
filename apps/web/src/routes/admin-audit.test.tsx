@@ -175,6 +175,19 @@ describe('admin: audit log', () => {
     await waitFor(() => expect(lastQuery(api.calls(AUDIT))).toEqual({limit: '50'}));
   });
 
+  it('drops the person filter when the field is emptied', async () => {
+    const {user, api} = renderAudit(`/admin/audit?actor=${admin.id}`, {
+      [`GET /api/v1/users/${admin.id}`]: () => json(profileOf(admin))
+    });
+    await auditTable();
+    const field = screen.getByRole<HTMLInputElement>('combobox', {name: 'Person'});
+    await waitFor(() => expect(field.value).toBe('Priya Raman'));
+
+    await user.clear(field);
+
+    await waitFor(() => expect(lastQuery(api.calls(AUDIT))).toEqual({limit: '50'}));
+  });
+
   it('filters by person, searching the directory as you type', async () => {
     const {user, api} = renderAudit();
     await auditTable();
@@ -191,6 +204,28 @@ describe('admin: audit log', () => {
     expect(screen.getByRole<HTMLInputElement>('combobox', {name: 'Person'}).value).toBe(
       'Priya Raman'
     );
+  });
+
+  it('keeps the chosen person when you type and leave without choosing', async () => {
+    const {user, api} = renderAudit(`/admin/audit?actor=${admin.id}`, {
+      [`GET /api/v1/users/${admin.id}`]: () => json(profileOf(admin)),
+      'GET /api/v1/users': ({url}) =>
+        url.searchParams.get('q') ? json({items: [], nextCursor: null}) : json({items: [summaryOf(admin)], nextCursor: null})
+    });
+    await auditTable();
+    const field = screen.getByRole<HTMLInputElement>('combobox', {name: 'Person'});
+    await waitFor(() => expect(field.value).toBe('Priya Raman'));
+
+    // Typing over the name: the field never empties, which would clear the filter.
+    await user.type(field, 'zz', {initialSelectionStart: 0, initialSelectionEnd: field.value.length});
+    expect(field.value).toBe('zz');
+    await waitFor(() =>
+      expect(api.calls('GET /api/v1/users').at(-1)?.url.searchParams.get('q')).toBe('zz')
+    );
+    await user.tab();
+
+    await waitFor(() => expect(field.value).toBe('Priya Raman'));
+    expect(lastQuery(api.calls(AUDIT))).toEqual({actor: admin.id, limit: '50'});
   });
 
   it('offers Beacon itself as the person, for what nobody did by hand', async () => {

@@ -370,9 +370,14 @@ function PersonFilter({
       selectedKey={value ?? null}
       onSelectionChange={key => {
         const option = options.find(candidate => candidate.id === key);
-        if (!option) return;
-        setPicked(option);
-        onChange(option.id);
+        if (option) {
+          setPicked(option);
+          setText(option.name);
+          if (option.id !== value) onChange(option.id);
+        } else {
+          // Leaving the field without choosing: it shows the current choice again.
+          setText(name ?? '');
+        }
       }}
       loadingState={people.isFetching ? 'filtering' : 'idle'}>
       {option => (
