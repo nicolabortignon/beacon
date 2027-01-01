@@ -194,6 +194,38 @@ describe('ChooseReactionButton', () => {
     }
   });
 
+  it('keeps the Escape that closes a hover picker from what has focus, such as an edit', async () => {
+    vi.useFakeTimers({shouldAdvanceTime: true});
+    try {
+      const cancelled = vi.fn();
+      const {user} = renderComponent(
+        <>
+          <input
+            aria-label="Edit comment"
+            onKeyDown={event => {
+              if (event.key === 'Escape') cancelled();
+            }}
+          />
+          <Chooser />
+        </>
+      );
+
+      screen.getByRole('textbox', {name: 'Edit comment'}).focus();
+      await user.hover(screen.getByRole('button', {name: 'Choose reaction'}));
+      act(() => void vi.advanceTimersByTime(600));
+      await screen.findByRole('toolbar', {name: 'Reactions'});
+      await user.keyboard('{Escape}');
+
+      await waitFor(() => expect(screen.queryByRole('toolbar', {name: 'Reactions'})).toBeNull());
+      expect(cancelled).not.toHaveBeenCalled();
+      // With the picker closed, Escape reaches it again.
+      await user.keyboard('{Escape}');
+      expect(cancelled).toHaveBeenCalledTimes(1);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
   it('chooses with the pointer from a picker opened by hover', async () => {
     vi.useFakeTimers({shouldAdvanceTime: true});
     try {

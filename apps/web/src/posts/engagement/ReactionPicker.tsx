@@ -123,14 +123,18 @@ export function ChooseReactionButton({value, onChange}: ChooseReactionButtonProp
     []
   );
 
-  // Content that hover opened must close with Escape without moving focus or the pointer.
+  // Content that hover opened must close with Escape without moving focus or the pointer. The
+  // Escape is caught on its way down and goes no further, so it doesn't also cancel whatever has
+  // focus, such as a comment being edited.
   useEffect(() => {
     if (openedBy !== 'hover') return;
     const onKeyDown = (event: globalThis.KeyboardEvent) => {
-      if (event.key === 'Escape') setOpenedBy(null);
+      if (event.key !== 'Escape') return;
+      event.stopPropagation();
+      setOpenedBy(null);
     };
-    document.addEventListener('keydown', onKeyDown);
-    return () => document.removeEventListener('keydown', onKeyDown);
+    document.addEventListener('keydown', onKeyDown, true);
+    return () => document.removeEventListener('keydown', onKeyDown, true);
   }, [openedBy]);
 
   function pointerEnter(event: PointerEvent) {
