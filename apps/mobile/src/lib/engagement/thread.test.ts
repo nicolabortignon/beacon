@@ -1,5 +1,6 @@
 import type { Comment, CommentsPage, UserSummary } from '@beacon/core';
 import { describe, expect, it } from 'vitest';
+import { noReactionsFixture } from '../../test/fixtures';
 import {
   initialThreadState,
   removedCommentCount,
@@ -25,7 +26,7 @@ const comment = (n: number, overrides: Partial<Comment> = {}): Comment => ({
   createdAt: '2027-01-01T09:00:00Z',
   editedAt: null,
   replyCount: 0,
-  reactions: { counts: { like: 0, love: 0, celebrate: 0, thanks: 0, insightful: 0, funny: 0, sad: 0 }, total: 0, viewerReaction: null },
+  reactions: noReactionsFixture(),
   viewer: { canEdit: false, canDelete: false, canReply: true, canReact: true },
   ...overrides,
 });

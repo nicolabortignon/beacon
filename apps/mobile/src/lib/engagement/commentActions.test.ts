@@ -1,5 +1,6 @@
 import type { Comment, CommentViewer } from '@beacon/core';
 import { describe, expect, it } from 'vitest';
+import { noReactionsFixture } from '../../test/fixtures';
 import { commentActions, commentCopyText, pendingActions } from './commentActions';
 import type { PendingComment } from './thread';
 
@@ -14,7 +15,7 @@ const comment = (flags: Partial<CommentViewer> = {}, body = 'Hello'): Comment =>
   createdAt: '2027-01-01T09:00:00Z',
   editedAt: null,
   replyCount: 0,
-  reactions: { counts: { like: 0, love: 0, celebrate: 0, thanks: 0, insightful: 0, funny: 0, sad: 0 }, total: 0, viewerReaction: null },
+  reactions: noReactionsFixture(),
   viewer: viewer(flags),
 });
 

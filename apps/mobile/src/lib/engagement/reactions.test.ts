@@ -1,5 +1,6 @@
 import type { ReactionSummary, ReactionType } from '@beacon/core';
 import { describe, expect, it } from 'vitest';
+import { noReactionsFixture } from '../../test/fixtures';
 import {
   initialReactionSync,
   parseReactionCountsParam,
@@ -18,7 +19,7 @@ import {
 } from './reactions';
 
 const summary = (counts: Partial<Record<ReactionType, number>> = {}, viewerReaction: ReactionType | null = null, total?: number): ReactionSummary => {
-  const all = { like: 0, love: 0, celebrate: 0, thanks: 0, insightful: 0, funny: 0, sad: 0, ...counts };
+  const all = { ...noReactionsFixture().counts, ...counts };
   return { counts: all, total: total ?? Object.values(all).reduce((sum, value) => sum + value, 0), viewerReaction };
 };
 

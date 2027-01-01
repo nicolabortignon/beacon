@@ -5,6 +5,7 @@
 import type { ReactionSummary, ReactionType } from '@beacon/core';
 import { act, cleanup, renderHook } from '@testing-library/react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
+import { noReactionsFixture } from '../../test/fixtures';
 import type { ApiClient, ApiResult } from '../api';
 import { removeReaction, setReaction } from '../engagementApi';
 import { useReaction } from './useReaction';
@@ -14,7 +15,7 @@ vi.mock('../engagementApi', () => ({ setReaction: vi.fn(), removeReaction: vi.fn
 const api = {} as ApiClient;
 
 const summary = (counts: Partial<Record<ReactionType, number>> = {}, viewerReaction: ReactionType | null = null): ReactionSummary => {
-  const all = { like: 0, love: 0, celebrate: 0, thanks: 0, insightful: 0, funny: 0, sad: 0, ...counts };
+  const all = { ...noReactionsFixture().counts, ...counts };
   return { counts: all, total: Object.values(all).reduce((sum, value) => sum + value, 0), viewerReaction };
 };
 
