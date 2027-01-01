@@ -28,9 +28,9 @@ export interface NotificationListItemProps {
 }
 
 /**
- * A notification in a list: the actor's initials in their own colour, "**Ada Lovelace** mentioned
- * you in **Design**", an excerpt and the time, with a dot while unread. One button for screen
- * readers, at least the platform's touch target tall; pressed rows turn grey.
+ * A notification in a list: the actor's initials, "**Ada Lovelace** mentioned you in **Design**", an
+ * excerpt and the time, with a dot while unread. One button for screen readers, at least the
+ * platform's touch target tall; pressed rows turn grey.
  */
 export function NotificationListItem({
   actorName,
