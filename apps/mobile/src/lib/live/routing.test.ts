@@ -129,6 +129,19 @@ describe('new posts', () => {
     expect(live.of('new-posts').map((signal) => signal.type === 'new-posts' && signal.feed.kind)).toEqual(['home', 'group', 'hashtag']);
   });
 
+  it('keeps a membership that changed while the reader’s groups were loading', async () => {
+    const live = setup();
+    live.socket().send('post.created', { postId: 'p-1', groupId: 'g-new', authorId: 'u-1' });
+    live.socket().send('membership.changed', { groupId: 'g-new', role: 'member' });
+    // The listing was taken before they joined.
+    await live.requests[0]?.answer(200, { items: [], nextCursor: null });
+    await live.waits();
+    live.received.length = 0;
+    live.socket().send('post.created', { postId: 'p-2', groupId: 'g-new', authorId: 'u-1' });
+    await live.waits();
+    expect(live.of('new-posts').map((signal) => signal.type === 'new-posts' && signal.feed.kind)).toEqual(['home', 'group', 'hashtag']);
+  });
+
   it('asks for the reader’s groups once, even when that fails, until the next resync', async () => {
     const live = setup();
     live.socket().send('post.created', { postId: 'p-1', groupId: 'g-1', authorId: 'u-1' });
@@ -159,6 +172,30 @@ describe('posts', () => {
     expect(live.requests.map((request) => request.path)).toEqual(['/api/v1/posts/p-1']);
     await live.requests[0]?.answer(200, post('p-1'));
     expect(live.of('post-refreshed')).toEqual([{ type: 'post-refreshed', post: post('p-1') }]);
+  });
+
+  it('keeps counts that arrive while an edited post is on its way over its older copy', async () => {
+    const live = setup();
+    live.holders.hold(() => true);
+    live.socket().send('post.updated', { postId: 'p-1', groupId: 'g-1' });
+    await live.waits();
+    live.socket().send('seen.changed', { postId: 'p-1', groupId: 'g-1', seenCount: 9 });
+    live.socket().send('seen.changed', { postId: 'p-2', groupId: 'g-1', seenCount: 4 });
+    await live.requests[0]?.answer(200, post('p-1'));
+    expect(live.of('post-refreshed')).toEqual([{ type: 'post-refreshed', post: { ...post('p-1'), seenCount: 9 } }]);
+  });
+
+  it('calls off an older fetch of the same edited post, so its copy can’t land last', async () => {
+    const live = setup();
+    live.holders.hold(() => true);
+    live.socket().send('post.updated', { postId: 'p-1', groupId: 'g-1' });
+    await live.waits();
+    live.socket().send('post.updated', { postId: 'p-1', groupId: 'g-1' });
+    await live.waits();
+    const [older, newer] = live.requests;
+    await newer?.answer(200, { ...post('p-1'), body: 'Newer' });
+    await older?.answer(200, { ...post('p-1'), body: 'Older' });
+    expect(live.of('post-refreshed').map((signal) => signal.type === 'post-refreshed' && signal.post.body)).toEqual(['Newer']);
   });
 
   it('says nothing when the edited post can’t be fetched: its deletion takes it from there', async () => {

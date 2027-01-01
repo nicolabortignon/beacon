@@ -9,7 +9,7 @@ import type { ApiClient } from '../api';
 import { getPost, listMyGroups } from '../groupsApi';
 import { notificationsStore } from '../notifications';
 import { localChanges as appLocalChanges, localChangeKeys, type LocalChanges } from './localChanges';
-import { liveSignals, postHolders, type CommentChange, type LiveCounts, type LiveFeed, type LiveSignals, type PostHolders } from './signals';
+import { liveSignals, postHolders, withLiveCounts, type CommentChange, type LiveCounts, type LiveFeed, type LiveSignals, type PostHolders } from './signals';
 
 /**
  * The longest the app waits before fetching for an event, in milliseconds. Each device waits a random
@@ -122,7 +122,11 @@ export function routeLiveEvents(client: RealtimeClient, options: LiveRoutingOpti
     return true;
   }
 
+  // Edited posts being fetched, by ID, with the counts that arrived meanwhile: the answer may be older.
+  const postFetches = new Map<string, { readonly controller: AbortController; readonly counts: LiveCounts[] }>();
+
   function setCounts(postId: string, counts: LiveCounts) {
+    postFetches.get(postId)?.counts.push(counts);
     signals.emit({ type: 'post-counts', postId, counts });
   }
 
@@ -135,17 +139,31 @@ export function routeLiveEvents(client: RealtimeClient, options: LiveRoutingOpti
   // post first needs it, then kept up to date from their membership events. Without them (too many,
   // or the fetch failed, until the next resync), every new post may be in it.
   let myGroups: Set<string> | 'unknown' | 'loading' | 'too-many' | 'failed' = 'unknown';
+  // Membership changes that arrive while the groups are loading: the listing may predate them.
+  let membershipWhileLoading: { readonly groupId: string; readonly role: string | null }[] = [];
 
   function mayBeInHomeFeed(groupId: string): boolean {
     if (myGroups === 'unknown') {
       myGroups = 'loading';
+      membershipWhileLoading = [];
       void request((signal) => listMyGroups(api, signal)).then((result) => {
         if (isStopped || myGroups !== 'loading') return;
         if (!result.ok) myGroups = 'failed';
-        else myGroups = result.data.items.length >= MY_GROUPS_LIMIT ? 'too-many' : new Set(result.data.items.map((group) => group.id));
+        else if (result.data.items.length >= MY_GROUPS_LIMIT) myGroups = 'too-many';
+        else {
+          const mine = new Set(result.data.items.map((group) => group.id));
+          for (const change of membershipWhileLoading) updateMyGroups(mine, change.groupId, change.role);
+          myGroups = mine;
+        }
+        membershipWhileLoading = [];
       });
     }
     return typeof myGroups === 'string' || myGroups.has(groupId);
+  }
+
+  function updateMyGroups(mine: Set<string>, groupId: string, role: string | null) {
+    if (role === null) mine.delete(groupId);
+    else mine.add(groupId);
   }
 
   function lookForNewPosts(feed: LiveFeed) {
@@ -153,15 +171,27 @@ export function routeLiveEvents(client: RealtimeClient, options: LiveRoutingOpti
     soon(key, LIVE_REFETCH_SPREAD_MS.newPosts, () => signals.emit({ type: 'new-posts', feed }));
   }
 
-  /** A post that changed is fetched once, after a spread wait, if a screen holds it; they all take it. */
+  /**
+   * A post that changed is fetched once, after a spread wait, if a screen holds it; they all take it,
+   * with any counts that arrived while it was on its way. A newer fetch of the same post calls off an
+   * older one, so an older edit can't land last.
+   */
   function refreshPost(postId: string) {
     if (!holders.isHeld(postId)) return;
     soon(`post:${postId}`, LIVE_REFETCH_SPREAD_MS.content, () => {
       // It may have gone from the screens during the wait.
       if (!holders.isHeld(postId)) return;
-      void request((signal) => getPost(api, postId, signal)).then((result) => {
+      postFetches.get(postId)?.controller.abort();
+      const fetch = { controller: new AbortController(), counts: [] as LiveCounts[] };
+      postFetches.set(postId, fetch);
+      void request((signal) => {
+        signal.addEventListener('abort', () => fetch.controller.abort());
+        return getPost(api, postId, fetch.controller.signal);
+      }).then((result) => {
+        if (postFetches.get(postId) === fetch) postFetches.delete(postId);
         // Gone or unreadable since: `post.deleted` (or the screen itself) takes it from here.
-        if (!isStopped && result.ok) signals.emit({ type: 'post-refreshed', post: result.data });
+        if (isStopped || fetch.controller.signal.aborted || !result.ok) return;
+        signals.emit({ type: 'post-refreshed', post: fetch.counts.reduce(withLiveCounts, result.data) });
       });
     });
   }
@@ -224,10 +254,8 @@ export function routeLiveEvents(client: RealtimeClient, options: LiveRoutingOpti
     client.on('seen.changed', ({ postId, seenCount }) => setCounts(postId, { seenCount })),
 
     client.on('membership.changed', ({ groupId, role }) => {
-      if (myGroups instanceof Set) {
-        if (role === null) myGroups.delete(groupId);
-        else myGroups.add(groupId);
-      }
+      if (myGroups instanceof Set) updateMyGroups(myGroups, groupId, role);
+      else if (myGroups === 'loading') membershipWhileLoading.push({ groupId, role });
       soon(`membership:${groupId}`, LIVE_REFETCH_SPREAD_MS.personal, () => signals.emit({ type: 'membership-changed', groupId, role }));
     }),
 
@@ -264,6 +292,8 @@ export function routeLiveEvents(client: RealtimeClient, options: LiveRoutingOpti
     timers.clear();
     afterLocal.clear();
     commentChanges.clear();
+    for (const fetch of postFetches.values()) fetch.controller.abort();
+    postFetches.clear();
     for (const controller of requests) controller.abort();
     requests.clear();
   };

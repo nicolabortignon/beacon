@@ -339,6 +339,35 @@ describe('useCommentThread, live', () => {
     clock.mockRestore();
   });
 
+  it('looks at the newest comments once earlier ones that got in the way have loaded', async () => {
+    const { first, thread } = render();
+    await first.answer({ ok: true, data: { items: [comment('c-3')], olderCursor: 'older', total: 3 } });
+    const older = deferred<ApiResult<CommentsPage>>();
+    vi.mocked(listComments).mockReturnValueOnce(older.promise);
+    act(() => thread().loadOlder());
+    changed({ commentId: 'c-4', parentId: null, mine: false });
+    expect(listComments).toHaveBeenCalledTimes(2);
+    vi.mocked(listComments).mockResolvedValueOnce({ ok: true, data: { items: [comment('c-3'), comment('c-4')], olderCursor: 'older', total: 4 } });
+    await older.answer({ ok: true, data: { items: [comment('c-1')], olderCursor: null, total: 3 } });
+    expect(listComments).toHaveBeenCalledTimes(3);
+    expect(vi.mocked(listComments).mock.calls[2]![2]).toEqual({});
+    expect(ids(thread().state.comments)).toEqual(['c-1', 'c-3', 'c-4']);
+  });
+
+  it('keeps looking for an edited comment when a later look calls off the one that was', async () => {
+    const { first, thread } = render();
+    await first.answer({ ok: true, data: { items: [comment('c-3')], olderCursor: 'older', total: 2 } });
+    vi.mocked(listComments).mockResolvedValueOnce({ ok: true, data: { items: [comment('c-1')], olderCursor: null, total: 2 } });
+    await act(async () => thread().loadOlder());
+    vi.mocked(listComments).mockReturnValueOnce(new Promise(() => undefined));
+    changed({ commentId: 'c-1', parentId: undefined, mine: false });
+    vi.mocked(listComments)
+      .mockResolvedValueOnce({ ok: true, data: { items: [comment('c-3'), comment('c-4')], olderCursor: 'older', total: 3 } })
+      .mockResolvedValueOnce({ ok: true, data: { items: [comment('c-1', { body: 'Edited' })], olderCursor: null, total: 3 } });
+    await act(async () => changed({ commentId: 'c-4', parentId: null, mine: false }));
+    expect(thread().state.comments.map((item) => item.body)).toEqual(['Edited', 'Comment c-3', 'Comment c-4']);
+  });
+
   // A post of their own: other tests leave sends on post p-1 that never settle.
   it('counts as the reader’s own change while a comment is sent, so the routing leaves the count to it', async () => {
     const { first, thread } = render('p-7');

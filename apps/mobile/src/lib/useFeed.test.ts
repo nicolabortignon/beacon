@@ -11,7 +11,7 @@ import { appEvents, type FeedScope } from './events';
 import { FEED_CHECK_INTERVAL_MS, type FeedPageData } from './feed';
 import { LIVE_FALLBACK_POLL_MS, LiveContext, RESYNC_FRESH_MS } from './live/context';
 import { liveSignals, postHolders } from './live/signals';
-import { useFeed, type UseFeedOptions } from './useFeed';
+import { FOCUS_TARGET_MS, useFeed, type UseFeedOptions } from './useFeed';
 import { postPlaceholders, postViewer } from '../test/fixtures';
 
 /** Screens the hook is focused on; `refocus()` blurs and focuses them again, as navigating back does. */
@@ -388,6 +388,78 @@ describe('useFeed, live', () => {
     expect(live.server.requests).toHaveLength(1);
     act(() => vi.advanceTimersByTime(LIVE_FALLBACK_POLL_MS - FEED_CHECK_INTERVAL_MS));
     expect(live.server.requests).toHaveLength(2);
+  });
+
+  it('looks for new posts once a next page that got in the way has come', async () => {
+    const { server, feed } = renderFeed();
+    await server.last.answer(page([post(5), post(4)], { nextCursor: 'c2' }));
+    act(() => feed().loadMore());
+    const more = server.last;
+    act(() => liveSignals.emit({ type: 'new-posts', feed: { kind: 'home' } }));
+    expect(server.requests).toHaveLength(2);
+    await more.answer(page([post(3)]));
+    expect(server.requests).toHaveLength(3);
+    expect(server.last.cursor).toBeNull();
+  });
+
+  it('makes a check again when a next page calls it off', async () => {
+    const { server, feed } = renderFeed();
+    await server.last.answer(page([post(5), post(4)], { nextCursor: 'c2' }));
+    act(() => liveSignals.emit({ type: 'new-posts', feed: { kind: 'home' } }));
+    const check = server.last;
+    act(() => feed().loadMore());
+    expect(check.signal.aborted).toBe(true);
+    await server.last.answer(page([post(3)]));
+    expect(server.requests).toHaveLength(4);
+    expect(server.last.cursor).toBeNull();
+  });
+
+  it('still looks again on resync just after a next page', async () => {
+    vi.useFakeTimers({ toFake: ['Date'] });
+    vi.setSystemTime(new Date('2027-01-01T12:00:00Z'));
+    const { server, feed } = renderFeed();
+    await server.last.answer(page([post(5), post(4)], { nextCursor: 'c2' }));
+    vi.setSystemTime(new Date(Date.now() + RESYNC_FRESH_MS));
+    act(() => feed().loadMore());
+    await server.last.answer(page([post(3)]));
+    act(() => liveSignals.emit({ type: 'resync' }));
+    expect(server.requests).toHaveLength(3);
+    expect(server.last.cursor).toBeNull();
+  });
+
+  it('reads the notice out once for each burst of new posts', async () => {
+    const { server, feed } = renderFeed();
+    await server.last.answer(page([post(5), post(4)]));
+    expect(feed().claimNoticeAnnouncement()).toBe(false);
+    act(() => liveSignals.emit({ type: 'new-posts', feed: { kind: 'home' } }));
+    await server.last.answer(page([post(6), post(5), post(4)]));
+    expect(feed().claimNoticeAnnouncement()).toBe(true);
+    // More arrive: the count changes, nothing more is read out.
+    act(() => liveSignals.emit({ type: 'new-posts', feed: { kind: 'home' } }));
+    await server.last.answer(page([post(7), post(6), post(5), post(4)]));
+    expect(feed().claimNoticeAnnouncement()).toBe(false);
+    act(() => {
+      feed().showPending();
+    });
+    act(() => liveSignals.emit({ type: 'new-posts', feed: { kind: 'home' } }));
+    await server.last.answer(page([post(8), post(7), post(6), post(5), post(4)]));
+    expect(feed().claimNoticeAnnouncement()).toBe(true);
+  });
+
+  it('forgets the post to move to if its card doesn’t take focus soon', async () => {
+    const { server, feed } = renderFeed();
+    await server.last.answer(page([post(5), post(4)]));
+    act(() => liveSignals.emit({ type: 'new-posts', feed: { kind: 'home' } }));
+    await server.last.answer(page([post(6), post(5), post(4)]));
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
+    let first: string | null = null;
+    act(() => {
+      first = feed().showPending();
+    });
+    expect(first).toBe(pid(6));
+    expect(feed().focusPostId).toBe(pid(6));
+    act(() => vi.advanceTimersByTime(FOCUS_TARGET_MS));
+    expect(feed().focusPostId).toBeNull();
   });
 });
 

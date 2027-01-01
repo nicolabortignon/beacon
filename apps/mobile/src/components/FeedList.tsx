@@ -199,19 +199,14 @@ export function NewPostsOverlay({ feed, onShow }: { feed: Feed; onShow: () => vo
   const notice = newPostsNotice(feed.state);
   // Rendered after the list so it's drawn on top, which also puts it after the list's rows for
   // screen readers. React Native 0.88 can't reorder that: experimental_accessibilityOrder is behind
-  // a feature flag that's off. So its arrival is read out, once for each burst of new posts, with
-  // the count and where to find it; more arriving while it's there only change its count.
-  const announced = useRef(false);
+  // a feature flag that's off. So its arrival is read out, once for each burst of new posts (the feed
+  // remembers, so drawing it again on a group's Posts tab doesn't repeat it), with the count and where
+  // to find it; more arriving while it's there only change its count.
   const announcement = notice?.announcement ?? null;
+  const { claimNoticeAnnouncement } = feed;
   useEffect(() => {
-    if (announcement === null) {
-      announced.current = false;
-      return;
-    }
-    if (announced.current) return;
-    announced.current = true;
-    AccessibilityInfo.announceForAccessibilityWithOptions(announcement, { queue: true });
-  }, [announcement]);
+    if (announcement !== null && claimNoticeAnnouncement()) AccessibilityInfo.announceForAccessibilityWithOptions(announcement, { queue: true });
+  }, [announcement, claimNoticeAnnouncement]);
   if (notice === null) return null;
   return (
     <View style={[StyleSheet.absoluteFill, { pointerEvents: 'box-none', alignItems: 'center', paddingTop: theme.spacing[200] }]}>
@@ -219,8 +214,10 @@ export function NewPostsOverlay({ feed, onShow }: { feed: Feed; onShow: () => vo
         variant="primary"
         accessibilityHint={notice.hint}
         onPress={() => {
-          feed.showPending();
+          const first = feed.showPending();
           onShow();
+          // Screen readers move to the first new post; without one, they hear that it worked.
+          if (first === null) AccessibilityInfo.announceForAccessibilityWithOptions('Showing the newest posts.', { queue: true });
         }}
         style={{ alignSelf: 'center', boxShadow: boxShadow(theme.shadows.elevated) }}
       >

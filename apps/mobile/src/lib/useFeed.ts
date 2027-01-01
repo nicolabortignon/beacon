@@ -53,15 +53,26 @@ export interface Feed {
   readonly retry: () => void;
   /** Loads the first page again (a refresh once loaded), unless one is already loading. */
   readonly reload: () => void;
-  /** "N new posts": shows what the last check found, and has screen readers move to the first new post. */
-  readonly showPending: () => void;
-  /** The post screen readers should move to, after "N new posts"; null otherwise. */
+  /**
+   * "N new posts": shows what the last check found, and has screen readers move to the first new
+   * post. Returns that post's ID, or null when there's none to move to.
+   */
+  readonly showPending: () => string | null;
+  /** The post screen readers should move to, after "N new posts", for a moment; null otherwise. */
   readonly focusPostId: string | null;
   /** The post took focus (or couldn't): `focusPostId` goes back to null. */
   readonly tookFocus: () => void;
+  /**
+   * True once for each burst of new posts (until they're shown or dropped), for reading the notice
+   * out once however often it's drawn again.
+   */
+  readonly claimNoticeAnnouncement: () => boolean;
   /** Tells the feed which posts are on screen, so the home feed can move its marker. */
   readonly postsShown: (postIds: readonly string[]) => void;
 }
+
+/** How long screen readers' move to the first new post waits for its card before giving up. */
+export const FOCUS_TARGET_MS = 3_000;
 
 export function useFeed({ scope, load, pinnedSection = false, markSeen, enabled = true, onUnreadable }: UseFeedOptions): Feed {
   const [state, setState] = useState(() => initialFeedState({ pinnedSection }));
@@ -84,11 +95,18 @@ export function useFeed({ scope, load, pinnedSection = false, markSeen, enabled 
     };
   }, []);
 
+  // Whether the notice has been read out for the posts now waiting behind it.
+  const noticeAnnounced = useRef(false);
+  // A check for new posts that a next page got in the way of: made once that page has come.
+  const checkWanted = useRef(false);
+  const checkAgain = useRef<() => void>(() => undefined);
+
   /** Applies an action; false when it changed nothing (a next page while one is loading). */
   const dispatch = useCallback((action: FeedAction): boolean => {
     const next = feedReducer(latest.current, action);
     if (next === latest.current) return false;
     latest.current = next;
+    if (next.pending === null) noticeAnnounced.current = false;
     setState(next);
     return true;
   }, []);
@@ -103,17 +121,26 @@ export function useFeed({ scope, load, pinnedSection = false, markSeen, enabled 
       if (!dispatch({ type: 'start', request, requestId })) return;
       requestCount.current = requestId;
       inFlight.current?.abort();
-      // A check still running would answer with the feed as it was before this request.
+      // A check still running would answer with the feed as it was before this request. A first
+      // page answers for it; a next page doesn't, so the check is made once that has come.
+      if (request !== 'load-more') checkWanted.current = false;
+      else if (checking.current !== null && !checking.current.signal.aborted) checkWanted.current = true;
       checking.current?.abort();
+      checking.current = null;
       const controller = new AbortController();
       inFlight.current = controller;
-      lastFetch.current = Date.now();
+      // What resync would ask for again is the first page.
+      if (request !== 'load-more') lastFetch.current = Date.now();
       const finish = collect();
       const result = await load(cursor, controller.signal);
       const during = finish();
       if (result.ok) {
         if (dispatch({ type: 'page', requestId, page: result.data })) for (const action of during) dispatch(action);
       } else if (result.error.kind !== 'aborted') dispatch({ type: 'failed', requestId, error: result.error });
+      if (request === 'load-more' && checkWanted.current && !controller.signal.aborted) {
+        checkWanted.current = false;
+        checkAgain.current();
+      }
     },
     [dispatch, load, collect],
   );
@@ -137,7 +164,12 @@ export function useFeed({ scope, load, pinnedSection = false, markSeen, enabled 
    * hears about it.
    */
   const check = useCallback(async () => {
-    if (!enabled || !latest.current.loaded || latest.current.status === 'loading') return;
+    if (!enabled || !latest.current.loaded) return;
+    if (latest.current.status === 'loading') {
+      // A first page loading answers for it; a next page doesn't.
+      if (latest.current.request === 'load-more') checkWanted.current = true;
+      return;
+    }
     checking.current?.abort();
     const controller = new AbortController();
     checking.current = controller;
@@ -145,6 +177,7 @@ export function useFeed({ scope, load, pinnedSection = false, markSeen, enabled 
     const finish = collect();
     const result = await load(null, controller.signal);
     const during = finish();
+    if (checking.current === controller) checking.current = null;
     if (controller.signal.aborted) return;
     if (result.ok) {
       dispatch({ type: 'checked', page: result.data });
@@ -154,6 +187,9 @@ export function useFeed({ scope, load, pinnedSection = false, markSeen, enabled 
       unreadable.current?.();
     }
   }, [dispatch, enabled, load, run, collect]);
+  useEffect(() => {
+    checkAgain.current = () => void check();
+  });
 
   const focusedBefore = useRef(false);
   const focused = useRef(false);
@@ -230,8 +266,11 @@ export function useFeed({ scope, load, pinnedSection = false, markSeen, enabled 
     [],
   );
 
-  // After "N new posts": the first post that wasn't shown before, for screen readers.
+  // After "N new posts": the first post that wasn't shown before, for screen readers, for a moment
+  // (a card that never shows, or goes first, doesn't take focus later).
   const [focusPostId, setFocusPostId] = useState<string | null>(null);
+  const focusTimer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
+  useEffect(() => () => clearTimeout(focusTimer.current), []);
 
   const sent = useRef<string | null>(null);
   const postsShown = useCallback(
@@ -271,14 +310,26 @@ export function useFeed({ scope, load, pinnedSection = false, markSeen, enabled 
       const requestId = requestCount.current + 1;
       const before = latest.current;
       const shownBefore = new Set([...before.pinned, ...before.items].map((post) => post.id));
-      if (!dispatch({ type: 'show-pending', requestId })) return;
+      if (!dispatch({ type: 'show-pending', requestId })) return null;
       requestCount.current = requestId;
       // A next page still loading belongs to the old list.
       inFlight.current?.abort();
-      setFocusPostId(firstNewPostId(shownBefore, latest.current));
+      const target = firstNewPostId(shownBefore, latest.current);
+      setFocusPostId(target);
+      clearTimeout(focusTimer.current);
+      if (target !== null) focusTimer.current = setTimeout(() => setFocusPostId(null), FOCUS_TARGET_MS);
+      return target;
     }, [dispatch]),
     focusPostId,
-    tookFocus: useCallback(() => setFocusPostId(null), []),
+    tookFocus: useCallback(() => {
+      clearTimeout(focusTimer.current);
+      setFocusPostId(null);
+    }, []),
+    claimNoticeAnnouncement: useCallback(() => {
+      if (noticeAnnounced.current || latest.current.pending === null) return false;
+      noticeAnnounced.current = true;
+      return true;
+    }, []),
     postsShown,
   };
 }

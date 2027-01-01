@@ -89,13 +89,26 @@ export function useCommentThread({ api, postId, self, onCountChange }: UseCommen
     return true;
   }, []);
 
+  // A look at the newest comments that earlier comments loading got in the way of: made once they've
+  // come. Edited comments still to be looked for stay here until a look has found them.
+  const lookWanted = useRef(false);
+  const editedWanted = useRef(new Set<string>());
+  const lookAgainLater = useRef<() => void>(() => undefined);
+
   const run = useCallback(
     async (request: ThreadRequest) => {
       const requestId = ++requests.current;
       const before = request === 'older' ? latest.current.olderCursor : null;
       if (!dispatch({ type: 'start', request, requestId })) return;
       inFlight.current?.abort();
+      // A look still out would answer with the thread as it was. The newest page answers for it;
+      // earlier comments don't, so it's made again once they've come.
+      if (request !== 'older') {
+        lookWanted.current = false;
+        editedWanted.current.clear();
+      } else if (checking.current !== null && !checking.current.signal.aborted) lookWanted.current = true;
       checking.current?.abort();
+      checking.current = null;
       const controller = new AbortController();
       inFlight.current = controller;
       if (request !== 'older') lastFetch.current = Date.now();
@@ -105,6 +118,10 @@ export function useCommentThread({ api, postId, self, onCountChange }: UseCommen
       if (result.ok) {
         if (dispatch({ type: 'page', requestId, page: result.data })) for (const action of during) dispatch(action);
       } else if (result.error.kind !== 'aborted') dispatch({ type: 'failed', requestId, error: result.error });
+      if (request === 'older' && lookWanted.current && !controller.signal.aborted) {
+        lookWanted.current = false;
+        lookAgainLater.current();
+      }
     },
     [api, postId, dispatch, collect],
   );
@@ -129,7 +146,13 @@ export function useCommentThread({ api, postId, self, onCountChange }: UseCommen
    */
   const lookAgain = useCallback(
     async (edited: readonly string[] = []) => {
-      if (!latest.current.loaded || latest.current.status === 'loading') return;
+      for (const id of edited) editedWanted.current.add(id);
+      if (!latest.current.loaded) return;
+      if (latest.current.status === 'loading') {
+        // The newest page loading answers for it; earlier comments don't.
+        if (latest.current.request === 'older') lookWanted.current = true;
+        return;
+      }
       checking.current?.abort();
       const controller = new AbortController();
       checking.current = controller;
@@ -137,13 +160,15 @@ export function useCommentThread({ api, postId, self, onCountChange }: UseCommen
       const since = latest.current.changes;
       lastFetch.current = Date.now();
       const finish = collect();
-      const wanted = new Set(edited);
+      const looking = [...editedWanted.current];
+      const wanted = new Set(looking);
       const pages: CommentsPage[] = [];
       let before: string | null = null;
       while (pages.length < MAX_PAGES_BACK) {
         const result = await listComments(api, postId, before === null ? {} : { before }, controller.signal);
         if (controller.signal.aborted || !result.ok) {
           finish();
+          if (checking.current === controller) checking.current = null;
           return;
         }
         pages.push(result.data);
@@ -151,9 +176,12 @@ export function useCommentThread({ api, postId, self, onCountChange }: UseCommen
         if (wanted.size === 0 || result.data.olderCursor === null) break;
         before = result.data.olderCursor;
       }
+      if (checking.current === controller) checking.current = null;
       const during = finish();
       const newest = pages[0];
       if (newest === undefined) return;
+      // Looked for: found, or further back than a look goes.
+      for (const id of looking) editedWanted.current.delete(id);
       // Oldest first, as a page lists them.
       const items = [...pages].reverse().flatMap((fetched) => fetched.items);
       dispatch({ type: 'checked', page: { items, olderCursor: pages[pages.length - 1]?.olderCursor ?? null, total: newest.total }, since });
@@ -161,6 +189,9 @@ export function useCommentThread({ api, postId, self, onCountChange }: UseCommen
     },
     [api, postId, dispatch, collect],
   );
+  useEffect(() => {
+    lookAgainLater.current = () => void lookAgain();
+  });
   const check = useCallback(() => lookAgain(), [lookAgain]);
 
   const focusedBefore = useRef(false);
@@ -267,7 +298,9 @@ export function useCommentThread({ api, postId, self, onCountChange }: UseCommen
       case 'resync': {
         // Back in the foreground, the newest comments were just asked for.
         if (Date.now() - lastFetch.current < RESYNC_FRESH_MS) return;
-        void lookAgain();
+        // Back to the oldest comment loaded (a few pages at most), so edits and counts there catch up.
+        const oldest = latest.current.comments[0];
+        void lookAgain(oldest === undefined ? [] : [oldest.id]);
         for (const [parentId, thread] of Object.entries(latest.current.replies)) if (thread.expanded) void refreshReplies(parentId);
         return;
       }

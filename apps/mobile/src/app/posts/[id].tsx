@@ -49,26 +49,29 @@ export default function PostScreen() {
   // Live counts that arrive while the post is loading are set again on the answer, which may be older.
   const countsDuringLoad = useRef(new Set<LiveCounts[]>());
 
-  const load = useCallback(
-    async (signal?: AbortSignal) => {
-      const during: LiveCounts[] = [];
-      countsDuringLoad.current.add(during);
-      const result = await getPost(api, id, signal);
-      countsDuringLoad.current.delete(during);
-      if (result.ok) setState({ status: 'loaded', post: during.reduce(withLiveCounts, result.data) });
-      // A failed reload keeps the post on screen, unless it's gone or no longer readable.
-      else if (result.error.kind !== 'aborted') {
-        const { error } = result;
-        setState((current) => (current.status === 'loaded' && !isUnreadable(error) ? current : { status: 'error', error }));
-      }
-    },
-    [api, id],
-  );
+  // One load at a time: a newer one calls off the older, so answers can't land out of order.
+  const loading = useRef<AbortController | null>(null);
+  const load = useCallback(async () => {
+    loading.current?.abort();
+    const controller = new AbortController();
+    loading.current = controller;
+    const during: LiveCounts[] = [];
+    countsDuringLoad.current.add(during);
+    const result = await getPost(api, id, controller.signal);
+    countsDuringLoad.current.delete(during);
+    if (controller.signal.aborted) return;
+    // A post deleted while it was loading stays deleted: the answer may predate it.
+    if (result.ok) setState((current) => (current.status === 'deleted' ? current : { status: 'loaded', post: during.reduce(withLiveCounts, result.data) }));
+    // A failed reload keeps the post on screen, unless it's gone or no longer readable.
+    else if (result.error.kind !== 'aborted') {
+      const { error } = result;
+      setState((current) => (current.status === 'deleted' || (current.status === 'loaded' && !isUnreadable(error)) ? current : { status: 'error', error }));
+    }
+  }, [api, id]);
 
   useEffect(() => {
-    const controller = new AbortController();
-    load(controller.signal);
-    return () => controller.abort();
+    void load();
+    return () => loading.current?.abort();
   }, [load]);
 
   // Edited or pinned from its menu here or elsewhere. Deleted here, the screen leaves; deleted from
