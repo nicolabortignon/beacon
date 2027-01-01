@@ -7,6 +7,8 @@ Each release opens with a one-line summary: a sentence under its heading, before
 
 ## [Unreleased]
 
+## [0.0.28] - 2027-01-01
+
 Save posts to come back to, follow the ones you care about, and mute the ones that won't stop.
 
 ### Added
