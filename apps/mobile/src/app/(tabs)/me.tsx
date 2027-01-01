@@ -43,6 +43,13 @@ export default function MeScreen() {
       {user !== null ? <ProfileHeader user={user} /> : null}
       <ListGroup>
         <ListItem
+          title="Saved"
+          leading={<Icon name="bookmark" color={colors.neutralContent} />}
+          chevron
+          onPress={() => router.push('/saved')}
+          accessibilityHint="Opens the posts you've saved. Only you can see them"
+        />
+        <ListItem
           title="Edit profile"
           leading={<Icon name="edit" color={colors.neutralContent} />}
           chevron

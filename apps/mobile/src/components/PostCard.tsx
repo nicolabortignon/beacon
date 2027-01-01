@@ -1,6 +1,7 @@
 // A post in a feed: its group (on feeds that mix groups), author, time, labels and body, with a
-// "More" action sheet built from the post's viewer flags, then its photos, files and link preview or
-// its poll, and its engagement footer (reactions, comments, seen by).
+// "More" action sheet (the person's own settings, then what the post's viewer flags allow), then its
+// photos, files and link preview or its poll, and its engagement footer (reactions, comments, seen
+// by).
 
 import { parseBeaconMarkdown, type Post } from '@beacon/core';
 import { ActionButton, Avatar, Text, useTheme } from '@beacon/ui-native';
@@ -18,6 +19,7 @@ import { appEvents } from '@/lib/events';
 import { postMenuActions, type PostMenuAction } from '@/lib/groups';
 import { deletePost, pinPost, unpinPost } from '@/lib/groupsApi';
 import { failureDialog } from '@/lib/messages';
+import { POST_SETTINGS_COPY, changePostSetting, type PostSettingsAction } from '@/lib/postSettings';
 import { useApi } from '@/lib/session';
 import { formatDateTime, formatTimeAgo, parseTime } from '@/lib/time';
 
@@ -29,21 +31,39 @@ function showFailure(title: string, error: ApiError) {
   if (dialog !== null) Alert.alert(dialog.title, dialog.message, undefined, { cancelable: true });
 }
 
-const ACTION_LABELS: Readonly<Record<PostMenuAction, string>> = {
+type ManageAction = Exclude<PostMenuAction, PostSettingsAction>;
+
+const MANAGE_LABELS: Readonly<Record<ManageAction, string>> = {
   edit: 'Edit post',
   pin: 'Pin post',
   unpin: 'Unpin post',
   delete: 'Delete post',
 };
 
-const ACTION_HINTS: Readonly<Record<PostMenuAction, string>> = {
+const MANAGE_HINTS: Readonly<Record<ManageAction, string>> = {
   edit: 'Opens the post for editing',
   pin: 'Shows it at the top of the group’s posts',
   unpin: 'Returns it to its place among the group’s posts',
   delete: 'Asks you to confirm first',
 };
 
-/** Opens a post's action sheet: edit, pin or unpin, delete, as its viewer flags allow. */
+function isSettingsAction(action: PostMenuAction): action is PostSettingsAction {
+  return action in POST_SETTINGS_COPY;
+}
+
+/** Each action's label, named by what pressing it does ("Save post" or "Remove from saved"). */
+function actionLabel(action: PostMenuAction): string {
+  return isSettingsAction(action) ? POST_SETTINGS_COPY[action].label : MANAGE_LABELS[action];
+}
+
+function actionHint(action: PostMenuAction): string {
+  return isSettingsAction(action) ? POST_SETTINGS_COPY[action].hint : MANAGE_HINTS[action];
+}
+
+/**
+ * Opens a post's action sheet: the person's own settings (save, follow, mute, or their opposites),
+ * then edit, pin or unpin and delete, as its viewer flags allow.
+ */
 export function usePostMenu(): (post: Post) => void {
   const api = useApi();
   const router = useRouter();
@@ -71,6 +91,11 @@ export function usePostMenu(): (post: Post) => void {
         }
       };
       const run = (action: PostMenuAction) => {
+        if (isSettingsAction(action)) {
+          // Shown at once on every screen listing the post, announced once the server has it.
+          void changePostSetting({ api, emit: appEvents.emit, announce, fail: showFailure }, post, action);
+          return;
+        }
         switch (action) {
           case 'edit':
             router.push({ pathname: '/compose', params: { postId: post.id } });
@@ -97,9 +122,9 @@ export function usePostMenu(): (post: Post) => void {
         title: `Post by ${post.author.displayName}`,
         actions: postMenuActions(post).map((action) => ({
           key: action,
-          label: ACTION_LABELS[action],
+          label: actionLabel(action),
           destructive: action === 'delete',
-          accessibilityHint: ACTION_HINTS[action],
+          accessibilityHint: actionHint(action),
           onPress: () => run(action),
         })),
       });

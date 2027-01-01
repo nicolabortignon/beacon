@@ -5,6 +5,7 @@
 // leaving their organisation role. Copy is British English. Pure, so it can be unit-tested in Node.
 
 import type { Group, GroupMember, GroupPosting, GroupPrivacy, GroupRef, GroupRole, GroupSummary, OrgRole, Post } from '@beacon/core';
+import type { PostSettingsAction } from './postSettings';
 import { formatTimeAgo, parseTime } from './time';
 
 export const PRIVACY_OPTIONS: readonly GroupPrivacy[] = ['open', 'closed', 'secret'];
@@ -187,11 +188,18 @@ export function removeMemberMessage(privacy: GroupPrivacy): string {
 
 // Posts
 
-export type PostMenuAction = 'edit' | 'pin' | 'unpin' | 'delete';
+export type PostMenuAction = PostSettingsAction | 'edit' | 'pin' | 'unpin' | 'delete';
 
-/** A post's "More" sheet, from its viewer flags. */
+/**
+ * A post's "More" sheet, from its viewer flags: first the person's own settings, which everyone who
+ * can read the post has (save, follow, mute, or their opposites; while it's muted only Unmute speaks
+ * for notifications, since following would unmute it too), then what they may manage.
+ */
 export function postMenuActions(post: Pick<Post, 'viewer' | 'pinned'>): PostMenuAction[] {
-  const actions: PostMenuAction[] = [];
+  const { saved, following, muted } = post.viewer;
+  const actions: PostMenuAction[] = [saved ? 'unsave' : 'save'];
+  if (!muted) actions.push(following ? 'unfollow' : 'follow');
+  actions.push(muted ? 'unmute' : 'mute');
   if (post.viewer.canEdit) actions.push('edit');
   if (post.viewer.canPin) actions.push(post.pinned ? 'unpin' : 'pin');
   if (post.viewer.canDelete) actions.push('delete');

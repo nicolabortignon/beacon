@@ -136,11 +136,19 @@ describe('posting', () => {
 describe('post actions', () => {
   const post = (flags: Partial<Post['viewer']>, pinned = false) => ({ viewer: postViewer(flags), pinned });
 
-  it('follow the post’s viewer flags', () => {
-    expect(postMenuActions(post({ canEdit: false, canDelete: false, canPin: false }))).toEqual([]);
-    expect(postMenuActions(post({ canEdit: true, canDelete: true, canPin: false }))).toEqual(['edit', 'delete']);
-    expect(postMenuActions(post({ canEdit: false, canDelete: true, canPin: true }))).toEqual(['pin', 'delete']);
-    expect(postMenuActions(post({ canEdit: false, canDelete: false, canPin: true }, true))).toEqual(['unpin']);
+  const own = ['save', 'follow', 'mute'];
+
+  it('follow the post’s viewer flags, after the person’s own settings', () => {
+    expect(postMenuActions(post({ canEdit: false, canDelete: false, canPin: false }))).toEqual(own);
+    expect(postMenuActions(post({ canEdit: true, canDelete: true, canPin: false }))).toEqual([...own, 'edit', 'delete']);
+    expect(postMenuActions(post({ canEdit: false, canDelete: true, canPin: true }))).toEqual([...own, 'pin', 'delete']);
+    expect(postMenuActions(post({ canEdit: false, canDelete: false, canPin: true }, true))).toEqual([...own, 'unpin']);
+  });
+
+  it('name the person’s own settings by what pressing them does', () => {
+    expect(postMenuActions(post({ saved: true, following: true }))).toEqual(['unsave', 'unfollow', 'mute']);
+    // While muted, only Unmute speaks for notifications: following would unmute it too.
+    expect(postMenuActions(post({ muted: true }))).toEqual(['save', 'unmute']);
   });
 });
 

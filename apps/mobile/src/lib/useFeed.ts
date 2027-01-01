@@ -37,6 +37,12 @@ export interface UseFeedOptions {
    * the screen can update the rest: a group screen reloads the group for its header.
    */
   readonly onUnreadable?: () => void;
+  /**
+   * Whether to check for new posts in the background (on focus, every minute). Off for Saved, which
+   * is in saving order, not post order, so the checks can't tell what's new: it's loaded when
+   * opened and pulled.
+   */
+  readonly backgroundChecks?: boolean;
 }
 
 export interface Feed {
@@ -53,7 +59,7 @@ export interface Feed {
   readonly postsShown: (postIds: readonly string[]) => void;
 }
 
-export function useFeed({ scope, load, pinnedSection = false, markSeen, enabled = true, onUnreadable }: UseFeedOptions): Feed {
+export function useFeed({ scope, load, pinnedSection = false, markSeen, enabled = true, onUnreadable, backgroundChecks = true }: UseFeedOptions): Feed {
   const [state, setState] = useState(() => initialFeedState({ pinnedSection }));
   const requestCount = useRef(0);
   const inFlight = useRef<AbortController | null>(null);
@@ -111,7 +117,7 @@ export function useFeed({ scope, load, pinnedSection = false, markSeen, enabled 
    * hears about it.
    */
   const check = useCallback(async () => {
-    if (!enabled || !latest.current.loaded || latest.current.status === 'loading') return;
+    if (!enabled || !backgroundChecks || !latest.current.loaded || latest.current.status === 'loading') return;
     checking.current?.abort();
     const controller = new AbortController();
     checking.current = controller;
@@ -122,7 +128,7 @@ export function useFeed({ scope, load, pinnedSection = false, markSeen, enabled 
       run('initial', null);
       unreadable.current?.();
     }
-  }, [dispatch, enabled, load, run]);
+  }, [dispatch, enabled, backgroundChecks, load, run]);
 
   const focusedBefore = useRef(false);
   useFocusEffect(
@@ -144,7 +150,7 @@ export function useFeed({ scope, load, pinnedSection = false, markSeen, enabled 
   );
 
   // Changes the person makes elsewhere: new, edited, pinned and deleted posts, left groups.
-  const scopeKey = scope.kind === 'home' ? 'home' : scope.kind === 'group' ? `group:${scope.groupId}` : `tag:${scope.tag}`;
+  const scopeKey = scope.kind === 'group' ? `group:${scope.groupId}` : scope.kind === 'hashtag' ? `tag:${scope.tag}` : scope.kind;
   const scopeRef = useRef(scope);
   useEffect(() => {
     scopeRef.current = scope;

@@ -56,11 +56,22 @@ describe('feedActionFor', () => {
     }
   });
 
-  it("removes a left group's posts from the home and hashtag feeds", () => {
+  it("removes a left group's posts from the home and hashtag feeds, and Saved", () => {
     const left: AppEvent = { type: 'group-left', groupId: 'g-1' };
     expect(feedActionFor({ kind: 'home' }, left)).toEqual({ type: 'group-left', groupId: 'g-1' });
     expect(feedActionFor({ kind: 'hashtag', tag: 'x' }, left)).toEqual({ type: 'group-left', groupId: 'g-1' });
+    expect(feedActionFor({ kind: 'saved' }, left)).toEqual({ type: 'group-left', groupId: 'g-1' });
     expect(feedActionFor({ kind: 'group', groupId: 'g-1' }, left)).toBeNull();
+  });
+
+  it('keeps new posts out of Saved, and shows changes to the posts it lists', () => {
+    expect(feedActionFor({ kind: 'saved' }, { type: 'post-created', post: post('g-1') })).toBeNull();
+    const viewer = postViewer({ saved: false });
+    expect(feedActionFor({ kind: 'saved' }, { type: 'post-patched', postId: 'p-1', patch: { viewer } })).toEqual({
+      type: 'post-patched',
+      postId: 'p-1',
+      patch: { viewer },
+    });
   });
 });
 

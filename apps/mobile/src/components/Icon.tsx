@@ -32,7 +32,8 @@ export type IconName =
   | 'code'
   | 'link'
   | 'checkmark'
-  | 'options';
+  | 'options'
+  | 'bookmark';
 
 export interface IconProps {
   name: IconName;
@@ -204,6 +205,7 @@ export function Icon({ name, color, size = 24, filled = false }: IconProps) {
           <Circle fill={fill} cx={9} cy={14.75} r={1.75} />
         </>
       )}
+      {name === 'bookmark' && <Path fill={fill} d="M5.5 3.25h9a.75.75 0 0 1 .75.75v12.75L10 13.25l-5.25 3.5V4a.75.75 0 0 1 .75-.75Z" />}
     </Svg>
   );
 }

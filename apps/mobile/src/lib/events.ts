@@ -6,8 +6,11 @@
 import type { Group, Post } from '@beacon/core';
 import type { FeedAction } from './feed';
 
-/** Part of a post's engagement, changed here: each screen changes only these fields in its own copy. */
-export type PostPatch = Partial<Pick<Post, 'reactions' | 'commentCount' | 'poll'>>;
+/**
+ * Part of a post changed here, its engagement or the person's own settings (in `viewer`): each
+ * screen changes only these fields in its own copy.
+ */
+export type PostPatch = Partial<Pick<Post, 'reactions' | 'commentCount' | 'poll' | 'viewer'>>;
 
 export function patchPost(post: Post, patch: PostPatch): Post {
   return { ...post, ...patch };
@@ -48,8 +51,12 @@ export function createEventBus(): EventBus {
 /** The app's one bus. */
 export const appEvents: EventBus = createEventBus();
 
-/** Which posts a feed lists, so it only takes the changes that belong to it. */
-export type FeedScope = { readonly kind: 'home' } | { readonly kind: 'group'; readonly groupId: string } | { readonly kind: 'hashtag'; readonly tag: string };
+/** Which posts a feed lists, so it only takes the changes that belong to it. Saved lists the person's saved posts. */
+export type FeedScope =
+  | { readonly kind: 'home' }
+  | { readonly kind: 'group'; readonly groupId: string }
+  | { readonly kind: 'hashtag'; readonly tag: string }
+  | { readonly kind: 'saved' };
 
 /**
  * The feed action for an event, or null when the event doesn't concern this feed. New posts go to
@@ -70,7 +77,9 @@ export function feedActionFor(scope: FeedScope, event: AppEvent): FeedAction | n
     case 'post-removed':
       return { type: 'post-removed', postId: event.postId };
     case 'group-left':
-      // The group's own screen reloads its feed once the person's role there has changed.
+      // The group's own screen reloads its feed once the person's role there has changed. Saved
+      // drops the group's posts too: a closed group's can no longer be read, and an open group's
+      // come back when Saved is next loaded.
       return scope.kind === 'group' ? null : { type: 'group-left', groupId: event.groupId };
     case 'group-changed':
       return null;
