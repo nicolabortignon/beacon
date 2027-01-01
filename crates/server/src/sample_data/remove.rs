@@ -6,8 +6,9 @@
 //! commits first, and its row is removed too, or waits and then finds the post or group gone.
 
 use anyhow::Context;
+use serde::Serialize;
 use serde_json::json;
-use sqlx::{Connection, PgConnection, Postgres, Transaction};
+use sqlx::{AssertSqlSafe, Connection, PgConnection, Postgres, Transaction};
 use uuid::Uuid;
 
 use super::{Progress, Requester, SampleDataCounts};
@@ -34,6 +35,25 @@ struct Doomed {
     people: Vec<Uuid>,
 }
 
+/// What went: rows by sample people, and rows by real people (what they added to sample posts
+/// and inside sample groups), counted apart.
+#[derive(Default)]
+struct Removed {
+    sample: SampleDataCounts,
+    real: SampleDataCounts,
+}
+
+/// The real posts and comments the audit entry names, in ID order.
+const NAMED: i64 = 500;
+
+/// A real post or comment that went, for the audit entry.
+#[derive(Serialize, sqlx::FromRow)]
+#[serde(rename_all = "camelCase")]
+struct Authored {
+    id: Uuid,
+    author_id: Uuid,
+}
+
 /// Removes everything sample, audits it as `requester`'s, and clears the status, all in one
 /// transaction on `conn` (the run's connection).
 pub(super) async fn remove(
@@ -44,8 +64,14 @@ pub(super) async fn remove(
     let mut tx = conn.begin().await?;
     let doomed = lock_what_goes(&mut tx).await?;
     refuse_real_reports(&mut tx, &doomed).await?;
+    let real_posts = real_ones(&mut tx, "posts", &doomed.posts).await?;
+    let real_comments = real_ones(&mut tx, "comments", &doomed.comments).await?;
     progress.set(None, 10).await;
-    let counts = delete_everything(&mut tx, &doomed, progress).await?;
+    let removed = delete_everything(&mut tx, &doomed, progress).await?;
+    // Real people's posts and comments go too (inside sample groups, and on sample posts): the
+    // entry counts them apart and names them, so what went can be told to whoever wrote it.
+    let more_posts = removed.real.posts - len(&real_posts);
+    let more_comments = removed.real.comments - len(&real_comments);
     audit::record(
         &mut tx,
         audit::Entry {
@@ -53,7 +79,12 @@ pub(super) async fn remove(
             action: Action::SampleDataRemoved,
             target_type: "instance",
             target_id: None,
-            details: json!({ "counts": counts }),
+            details: json!({
+                "sample": removed.sample,
+                "real": removed.real,
+                "realPosts": {"items": real_posts, "more": more_posts},
+                "realComments": {"items": real_comments, "more": more_comments},
+            }),
             ip: requester.ip,
         },
     )
@@ -132,6 +163,49 @@ async fn refuse_real_reports(
     Err(Refusal(message).into())
 }
 
+fn len(items: &[Authored]) -> i64 {
+    i64::try_from(items.len()).unwrap_or(i64::MAX)
+}
+
+/// The first of `ids` (rows of `table`, posts or comments) that real people wrote, up to
+/// [`NAMED`], in ID order.
+async fn real_ones(
+    tx: &mut Transaction<'_, Postgres>,
+    table: &'static str,
+    ids: &[Uuid],
+) -> Result<Vec<Authored>, sqlx::Error> {
+    // `table` is one of two names written here, never input.
+    sqlx::query_as(AssertSqlSafe(format!(
+        "select t.id, t.author_id from {table} t join users u on u.id = t.author_id \
+         where t.id = any($1) and not u.is_sample order by t.id limit $2"
+    )))
+    .bind(ids)
+    .bind(NAMED)
+    .fetch_all(&mut **tx)
+    .await
+}
+
+/// Runs `sql`, a `delete … returning` the person each row was by as `by`, with `$1` the
+/// comments, `$2` the posts and `$3` the people going, and counts the rows it deleted by sample
+/// and by real people.
+async fn delete_by(
+    tx: &mut Transaction<'_, Postgres>,
+    doomed: &Doomed,
+    sql: &'static str,
+) -> Result<(i64, i64), sqlx::Error> {
+    // `sql` is one of the statements written here, never input.
+    sqlx::query_as(AssertSqlSafe(format!(
+        "with gone as ({sql}) \
+         select count(*) filter (where u.is_sample), count(*) filter (where not u.is_sample) \
+         from gone join users u on u.id = gone.by"
+    )))
+    .bind(&doomed.comments)
+    .bind(&doomed.posts)
+    .bind(&doomed.people)
+    .fetch_one(&mut **tx)
+    .await
+}
+
 /// Runs `sql` with `$1` the comments, `$2` the posts and `$3` the people going, returning how
 /// many rows it deleted (or changed).
 async fn delete(
@@ -152,16 +226,19 @@ async fn delete_everything(
     tx: &mut Transaction<'_, Postgres>,
     doomed: &Doomed,
     progress: &mut Progress,
-) -> anyhow::Result<SampleDataCounts> {
-    let mut counts = SampleDataCounts::default();
+) -> anyhow::Result<Removed> {
+    let mut removed = Removed::default();
+    let (sample, real) = (&mut removed.sample, &mut removed.real);
 
     // What's attached to the comments going, and what sample people did to other comments.
-    counts.reactions += delete(
+    let (s, r) = delete_by(
         tx,
         doomed,
-        "delete from comment_reactions where comment_id = any($1) or user_id = any($3)",
+        "delete from comment_reactions where comment_id = any($1) or user_id = any($3) \
+         returning user_id as by",
     )
     .await?;
+    (sample.reactions, real.reactions) = (s, r);
     // Mentions of sample people in real comments go too (the rows only; the text stays).
     delete(
         tx,
@@ -176,27 +253,36 @@ async fn delete_everything(
     )
     .await?;
     // Replies and their parents in one statement: the foreign key is checked at its end.
-    counts.comments = delete(tx, doomed, "delete from comments where id = any($1)").await?;
+    (sample.comments, real.comments) = delete_by(
+        tx,
+        doomed,
+        "delete from comments where id = any($1) returning author_id as by",
+    )
+    .await?;
     progress.set(None, 35).await;
 
     // What's attached to the posts going, and what sample people did to other posts.
-    counts.reactions += delete(
+    let (s, r) = delete_by(
         tx,
         doomed,
-        "delete from post_reactions where post_id = any($2) or user_id = any($3)",
+        "delete from post_reactions where post_id = any($2) or user_id = any($3) \
+         returning user_id as by",
     )
     .await?;
-    counts.views = delete(
+    (sample.reactions, real.reactions) = (sample.reactions + s, real.reactions + r);
+    (sample.views, real.views) = delete_by(
         tx,
         doomed,
-        "delete from post_views where post_id = any($2) or user_id = any($3)",
+        "delete from post_views where post_id = any($2) or user_id = any($3) \
+         returning user_id as by",
     )
     .await?;
     progress.set(None, 60).await;
-    counts.votes = delete(
+    (sample.votes, real.votes) = delete_by(
         tx,
         doomed,
-        "delete from poll_votes where post_id = any($2) or user_id = any($3)",
+        "delete from poll_votes where post_id = any($2) or user_id = any($3) \
+         returning user_id as by",
     )
     .await?;
     delete(
@@ -205,7 +291,14 @@ async fn delete_everything(
         "delete from poll_options where post_id = any($2)",
     )
     .await?;
-    counts.polls = delete(tx, doomed, "delete from polls where post_id = any($2)").await?;
+    // A poll is its post's author's.
+    (sample.polls, real.polls) = delete_by(
+        tx,
+        doomed,
+        "delete from polls using posts p where polls.post_id = any($2) and p.id = polls.post_id \
+         returning p.author_id as by",
+    )
+    .await?;
     delete(
         tx,
         doomed,
@@ -242,7 +335,12 @@ async fn delete_everything(
         "delete from post_hashtags where post_id = any($2)",
     )
     .await?;
-    counts.posts = delete(tx, doomed, "delete from posts where id = any($2)").await?;
+    (sample.posts, real.posts) = delete_by(
+        tx,
+        doomed,
+        "delete from posts where id = any($2) returning author_id as by",
+    )
+    .await?;
     progress.set(None, 80).await;
 
     // Sample people's requests to join real groups, and their memberships of them (the company
@@ -270,10 +368,10 @@ async fn delete_everything(
         .bind(&doomed.groups)
         .execute(&mut **tx)
         .await?;
-    counts.groups = i64::try_from(groups.rows_affected()).unwrap_or(i64::MAX);
-    counts.people = delete(tx, doomed, "delete from users where id = any($3)").await?;
+    sample.groups = i64::try_from(groups.rows_affected()).unwrap_or(i64::MAX);
+    sample.people = delete(tx, doomed, "delete from users where id = any($3)").await?;
     progress.set(None, 95).await;
-    Ok(counts)
+    Ok(removed)
 }
 
 /// Takes the posts going out of the hashtag counts of the groups that stay, as deleting them one

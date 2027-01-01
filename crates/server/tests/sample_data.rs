@@ -675,7 +675,7 @@ async fn removal_takes_everything_sample_and_leaves_every_real_row(db: PgPool) {
     let before = snapshot(&app.db).await;
 
     // Sample data arrives.
-    add(&app, &owner, 50).await;
+    let added = add(&app, &owner, 50).await;
     let sample_people: HashSet<Uuid> = ids(&app.db, "select id from users where is_sample")
         .await
         .into_iter()
@@ -705,7 +705,7 @@ async fn removal_takes_everything_sample_and_leaves_every_real_row(db: PgPool) {
     let on_sample = app
         .comment(&bo, &sample_post, "Real comment on a sample post")
         .await;
-    app.reply(&cy, &sample_post, &on_sample, "Real reply").await;
+    let real_reply = app.reply(&cy, &sample_post, &on_sample, "Real reply").await;
     let sample_comment: Uuid = sqlx::query_scalar(
         "select id from comments where post_id = $1 and parent_id is null \
          and author_id in (select id from users where is_sample) order by id limit 1",
@@ -715,13 +715,14 @@ async fn removal_takes_everything_sample_and_leaves_every_real_row(db: PgPool) {
     .await
     .unwrap()
     .unwrap_or(id_of(&on_sample));
-    app.reply(
-        &ada,
-        &sample_post,
-        &json!({"id": sample_comment}),
-        "Real reply to a sample comment",
-    )
-    .await;
+    let reply_to_sample = app
+        .reply(
+            &ada,
+            &sample_post,
+            &json!({"id": sample_comment}),
+            "Real reply to a sample comment",
+        )
+        .await;
     let response = app
         .send(cy.put(
             &format!("/api/v1/comments/{sample_comment}/reaction"),
@@ -790,7 +791,7 @@ async fn removal_takes_everything_sample_and_leaves_every_real_row(db: PgPool) {
     )
     .await;
     assert_eq!(status, StatusCode::CREATED, "{in_club}");
-    app.comment(&cy, &in_club, "Real comment there").await;
+    let there = app.comment(&cy, &in_club, "Real comment there").await;
     let closed_sample: Uuid = sqlx::query_scalar(
         "select id from groups where is_sample and privacy = 'closed' order by name limit 1",
     )
@@ -973,7 +974,33 @@ async fn removal_takes_everything_sample_and_leaves_every_real_row(db: PgPool) {
     let removed_entries = app.audit("sample_data.removed").await;
     assert_eq!(removed_entries.len(), 1);
     assert_eq!(removed_entries[0].actor_user_id, Some(owner.id));
-    assert_eq!(removed_entries[0].details["counts"]["people"], 50);
+    // It counts what was sample and what was real apart, and names the real posts and comments
+    // that went, with their authors.
+    let details = &removed_entries[0].details;
+    assert_eq!(details["sample"], added["counts"], "{details}");
+    assert_eq!(
+        details["real"],
+        json!({
+            "people": 0, "groups": 0, "posts": 1, "polls": 0, "comments": 4,
+            "reactions": 2, "votes": 1, "views": 1,
+        })
+    );
+    assert_eq!(
+        details["realPosts"],
+        json!({"items": [{"id": in_club["id"], "authorId": bo.id}], "more": 0})
+    );
+    let mut real_comments = [
+        (id_of(&on_sample), bo.id),
+        (id_of(&real_reply), cy.id),
+        (id_of(&reply_to_sample), ada.id),
+        (id_of(&there), cy.id),
+    ];
+    real_comments.sort();
+    let items: Vec<Value> = real_comments
+        .iter()
+        .map(|(id, author)| json!({"id": id, "authorId": author}))
+        .collect();
+    assert_eq!(details["realComments"], json!({"items": items, "more": 0}));
     // Adding works again afterwards.
     add(&app, &owner, 50).await;
 }
@@ -1273,7 +1300,12 @@ async fn removing_with_nothing_there_clears_a_failed_status(db: PgPool) {
     remove(&app, &owner).await;
     let removed = app.audit("sample_data.removed").await;
     assert_eq!(removed.len(), 1);
-    assert_eq!(removed[0].details["counts"]["people"], 0);
+    assert_eq!(removed[0].details["sample"]["people"], 0);
+    assert_eq!(removed[0].details["real"]["posts"], 0);
+    assert_eq!(
+        removed[0].details["realPosts"],
+        json!({"items": [], "more": 0})
+    );
 }
 
 /// Times adding and removing each size against the real database, for the report.
@@ -1382,4 +1414,58 @@ async fn removal_refuses_while_real_people_report_to_sample_people(db: PgPool) {
         .await
         .unwrap();
     remove(&app, &owner).await;
+}
+
+#[sqlx::test(migrator = "beacon_server::db::MIGRATOR")]
+#[cfg_attr(not(db_tests), ignore = "needs Postgres: set DATABASE_URL")]
+async fn the_removal_audit_names_up_to_500_real_posts_and_comments(db: PgPool) {
+    let app = app(db);
+    let owner = app.organisation().await;
+    let bo = app.person("Bo Member", "member").await;
+    add(&app, &owner, 50).await;
+    // Lots of real comments on a sample post, and real posts in a sample group, written
+    // straight into the database (the API would take a while).
+    let (sample_post, sample_group): (Uuid, Uuid) = sqlx::query_as(
+        "select p.id, p.group_id from posts p join groups g on g.id = p.group_id \
+         where g.is_sample order by p.id limit 1",
+    )
+    .fetch_one(&app.db)
+    .await
+    .unwrap();
+    sqlx::query(
+        "insert into comments (post_id, author_id, body) \
+         select $1, $2, 'Real comment ' || n from generate_series(1, 502) as n",
+    )
+    .bind(sample_post)
+    .bind(bo.id)
+    .execute(&app.db)
+    .await
+    .unwrap();
+    sqlx::query(
+        "insert into posts (group_id, author_id, body) \
+         select $1, $2, 'Real post ' || n from generate_series(1, 503) as n",
+    )
+    .bind(sample_group)
+    .bind(bo.id)
+    .execute(&app.db)
+    .await
+    .unwrap();
+
+    remove(&app, &owner).await;
+
+    let removed = app.audit("sample_data.removed").await;
+    let details = &removed[0].details;
+    assert_eq!(details["real"]["comments"], 502);
+    assert_eq!(details["real"]["posts"], 503);
+    for (list, more) in [("realComments", 2), ("realPosts", 3)] {
+        let items = details[list]["items"].as_array().unwrap();
+        assert_eq!(items.len(), 500, "{list}");
+        assert_eq!(details[list]["more"], more, "{list}");
+        assert!(
+            items
+                .iter()
+                .all(|item| item["authorId"] == json!(bo.id) && item["id"].is_string()),
+            "{list}"
+        );
+    }
 }
