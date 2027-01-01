@@ -60,6 +60,150 @@
         }
       }
     },
+    "/api/v1/admin/audit": {
+      "get": {
+        "tags": [
+          "admin"
+        ],
+        "summary": "Audit log",
+        "description": "Who changed what the organisation answers for, newest first, paginated with `cursor` and\n`limit`, and filtered by action, actor, target and time. For owners and admins. Reading the\nlog isn't itself audited.",
+        "operationId": "listAuditLog",
+        "parameters": [
+          {
+            "name": "action",
+            "in": "query",
+            "description": "Only these actions: a comma-separated list of up to 50 action names (`post.removed`) and\nprefixes (`group.`, every group action).",
+            "required": false,
+            "schema": {
+              "type": "string"
+            },
+            "example": "group.,post.removed"
+          },
+          {
+            "name": "actor",
+            "in": "query",
+            "description": "Only what this person did (their ID), or `system` for what Beacon did by itself.",
+            "required": false,
+            "schema": {
+              "type": "string"
+            },
+            "example": "system"
+          },
+          {
+            "name": "targetType",
+            "in": "query",
+            "description": "Only entries about this kind of thing.",
+            "required": false,
+            "schema": {
+              "$ref": "#/components/schemas/AuditTargetType"
+            }
+          },
+          {
+            "name": "targetId",
+            "in": "query",
+            "description": "Only entries about this thing. Give `targetType` with it.",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          },
+          {
+            "name": "from",
+            "in": "query",
+            "description": "Only entries from this moment on (RFC 3339, inclusive).",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "format": "date-time"
+            },
+            "example": "2027-01-01T00:00:00Z"
+          },
+          {
+            "name": "to",
+            "in": "query",
+            "description": "Only entries before this moment (RFC 3339, exclusive), which is after `from`.",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "format": "date-time"
+            },
+            "example": "2027-02-01T00:00:00Z"
+          },
+          {
+            "name": "cursor",
+            "in": "query",
+            "description": "The `nextCursor` of the previous page.",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "limit",
+            "in": "query",
+            "description": "Page size, 1 to 100 (default 50).",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "format": "int32",
+              "maximum": 100,
+              "minimum": 1
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "A page of the audit log.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AuditPage"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "`unauthorized`.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiProblem"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "`forbidden`: not an owner or admin.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiProblem"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "`validation_failed`: a bad filter, `limit` or `cursor`; every one is named.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiProblem"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "session": []
+          },
+          {
+            "bearer": []
+          }
+        ]
+      }
+    },
     "/api/v1/admin/sample-data": {
       "get": {
         "tags": [
@@ -5700,6 +5844,146 @@
           "file"
         ]
       },
+      "AuditAction": {
+        "type": "string",
+        "description": "What happened. The first part names the kind of thing acted on (`group.`, `post.` and so on), which filters can ask for as a prefix.",
+        "enum": [
+          "setup.completed",
+          "invite.created",
+          "invite.revoked",
+          "invite.accepted",
+          "session.revoked",
+          "user.updated",
+          "group.created",
+          "group.updated",
+          "group.archived",
+          "group.unarchived",
+          "group.member_added",
+          "group.joined_as_org_admin",
+          "group.member_removed",
+          "group.role_changed",
+          "group.request_approved",
+          "group.request_declined",
+          "post.removed",
+          "post.pinned",
+          "post.unpinned",
+          "comment.removed",
+          "poll.closed",
+          "sample_data.added",
+          "sample_data.removed"
+        ]
+      },
+      "AuditDetails": {
+        "type": "object",
+        "description": "Facts about a change, as recorded, which differ by action: for example the person added and their role. Never secrets, and never the values of profile fields. Show them as text.",
+        "additionalProperties": true
+      },
+      "AuditEntry": {
+        "type": "object",
+        "description": "One entry of the audit log.",
+        "required": [
+          "id",
+          "createdAt",
+          "actor",
+          "action",
+          "targetType",
+          "targetId",
+          "targetLabel",
+          "ip",
+          "details"
+        ],
+        "properties": {
+          "action": {
+            "$ref": "#/components/schemas/AuditAction"
+          },
+          "actor": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/UserSummary",
+                "description": "Who did it; `null` for what Beacon did by itself, such as a migration."
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "createdAt": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "details": {
+            "$ref": "#/components/schemas/AuditDetails"
+          },
+          "id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "ip": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Where the request came from, when known.",
+            "example": "203.0.113.10"
+          },
+          "targetId": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "uuid",
+            "description": "What it was about; `null` for the organisation itself."
+          },
+          "targetLabel": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "A name for what it was about, where there's one: a group's (unless it's a secret group\nthe caller isn't in), a person's, or an invite's email address. `null` for everything\nelse, and once the target is gone.",
+            "example": "Engineering"
+          },
+          "targetType": {
+            "$ref": "#/components/schemas/AuditTargetType"
+          }
+        }
+      },
+      "AuditPage": {
+        "type": "object",
+        "description": "A page of the audit log.",
+        "required": [
+          "items",
+          "nextCursor"
+        ],
+        "properties": {
+          "items": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/AuditEntry"
+            },
+            "description": "Newest first."
+          },
+          "nextCursor": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Pass as `cursor` for the next page; `null` on the last page."
+          }
+        }
+      },
+      "AuditTargetType": {
+        "type": "string",
+        "description": "The kind of thing an entry is about. `instance` is the organisation itself (setup and sample data).",
+        "enum": [
+          "instance",
+          "invite",
+          "session",
+          "user",
+          "group",
+          "post",
+          "comment"
+        ]
+      },
       "AuthResponse": {
         "type": "object",
         "description": "Signed in: the account and, for mobile clients, the session token. Web clients get an\nHttpOnly `beacon_session` cookie instead.",
@@ -8104,7 +8388,7 @@
     },
     {
       "name": "admin",
-      "description": "Running the organisation: sample data, for owners."
+      "description": "Running the organisation: sample data, for owners, and the audit log, for owners and admins."
     }
   ]
 }

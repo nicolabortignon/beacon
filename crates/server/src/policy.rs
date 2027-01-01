@@ -33,6 +33,12 @@ pub fn can_manage_sample_data(actor: OrgRole) -> bool {
     actor == OrgRole::Owner
 }
 
+/// Whether `actor` may read the audit log: owners and admins, who answer for the organisation.
+/// Entries about a secret group they aren't in leave out its name (see [`see_group`]).
+pub fn can_read_audit_log(actor: OrgRole) -> bool {
+    matches!(actor, OrgRole::Owner | OrgRole::Admin)
+}
+
 // Groups and posts.
 //
 // Each rule answers for one person and one group. Someone who can't see the group always gets
@@ -492,6 +498,15 @@ macro_rules! sql_can_read_posts {
 }
 pub(crate) use sql_can_read_posts;
 
+/// SQL for [`see_group`]: whether the caller may see group `g`, where `vm` is the caller's
+/// membership row, left-joined (null when they aren't a member). A literal for `concat!`.
+macro_rules! sql_can_see_group {
+    () => {
+        "(g.privacy <> 'secret' or vm.user_id is not null)"
+    };
+}
+pub(crate) use sql_can_see_group;
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -553,6 +568,16 @@ mod tests {
             .collect();
 
         assert_eq!(allowed, [OrgRole::Owner]);
+    }
+
+    #[test]
+    fn owners_and_admins_read_the_audit_log() {
+        let allowed: Vec<OrgRole> = ROLES
+            .into_iter()
+            .filter(|role| can_read_audit_log(*role))
+            .collect();
+
+        assert_eq!(allowed, [OrgRole::Owner, OrgRole::Admin]);
     }
 
     #[test]
@@ -1570,11 +1595,12 @@ mod group_tests {
     }
 
     /// `sql_can_read_posts!`, which the feeds and hashtag counts filter by, agrees with
-    /// [`read_posts`] for every kind of group that can be stored, posting mode, group role and
+    /// [`read_posts`], and `sql_can_see_group!`, which the audit log labels groups by, with
+    /// [`see_group`], for every kind of group that can be stored, posting mode, group role and
     /// organisation role.
     #[sqlx::test(migrator = "crate::db::MIGRATOR")]
     #[cfg_attr(not(db_tests), ignore = "needs Postgres: set DATABASE_URL")]
-    async fn the_sql_for_reading_posts_agrees_with_the_rule(db: sqlx::PgPool) {
+    async fn the_sql_for_groups_agrees_with_the_rules(db: sqlx::PgPool) {
         let mut people = Vec::new();
         for (n, org_role) in EVERYONE.into_iter().enumerate() {
             for (m, group_role) in GROUP_ROLES.into_iter().enumerate() {
@@ -1630,9 +1656,11 @@ mod group_tests {
                     }
                 }
                 for (person, actor) in &people {
-                    let readable: bool = sqlx::query_scalar(concat!(
+                    let (readable, visible): (bool, bool) = sqlx::query_as(concat!(
                         "select ",
                         sql_can_read_posts!(),
+                        ", ",
+                        sql_can_see_group!(),
                         " from groups g left join group_members vm \
                          on vm.group_id = g.id and vm.user_id = $2 where g.id = $1"
                     ))
@@ -1645,6 +1673,11 @@ mod group_tests {
                         readable,
                         read_posts(&facts, actor).is_ok(),
                         "{kind} group, posting {posting:?}, {actor:?}"
+                    );
+                    assert_eq!(
+                        visible,
+                        see_group(&facts, actor).is_ok(),
+                        "seeing a {kind} group, posting {posting:?}, {actor:?}"
                     );
                 }
                 tx.rollback().await.unwrap();
