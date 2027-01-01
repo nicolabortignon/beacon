@@ -7,7 +7,6 @@ import {
   announcementMeta,
 } from './announcementBannerModel';
 import { Button } from './Button';
-import { statusColors } from './componentModel';
 import { Text } from './Text';
 import { useTheme } from './theme';
 
@@ -35,9 +34,10 @@ export interface AnnouncementBannerProps {
 
 /**
  * A company announcement pinned above the feed until it's acknowledged: an "Announcement" eyebrow,
- * the title, author · group · time, an excerpt and an Acknowledge button. Bordered in the
- * informative colour like an inline alert. The text opens the announcement as one element for
- * screen readers; Acknowledge stays separately reachable.
+ * the title, author · group · time, an excerpt and an Acknowledge button. A neutral card on layer 1
+ * with a hairline grey border, as on the web: calm, and no extra blue beside the unread dots. The
+ * text opens the announcement as one element for screen readers; Acknowledge stays separately
+ * reachable.
  */
 export function AnnouncementBanner({
   title,
@@ -58,11 +58,11 @@ export function AnnouncementBanner({
         {
           gap: spacing[300],
           padding: spacing[300],
-          borderWidth: theme.borderWidth[200],
-          borderColor: statusColors(colors, 'informative').visual,
+          borderWidth: theme.borderWidth[100],
+          borderColor: colors.gray[200],
           borderRadius: cornerRadius.large,
           borderCurve: 'continuous',
-          backgroundColor: colors.backgroundBase,
+          backgroundColor: colors.backgroundLayer1,
         },
         style,
       ]}
