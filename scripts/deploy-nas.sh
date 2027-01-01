@@ -172,7 +172,6 @@ stack_note_version() {
 }
 # beaconctl would refuse to deploy anyway: say so before spending minutes on a build. The one
 # exception is the updater's note asking for the stack files this run installs: it's cleared then.
-STACK_NOTE=""  # that note's checksum, so only that very note is cleared
 for marker in RESTORING NEEDS_ATTENTION; do
   nas "test -e '$STACK/$marker'" || continue
   if [ "$marker" = NEEDS_ATTENTION ]; then
@@ -181,11 +180,10 @@ for marker in RESTORING NEEDS_ATTENTION; do
       err "The NAS updater stopped because $STACK/NEEDS_ATTENTION asks for stack version $needed, but this checkout has version $STACK_VERSION: deploy from a checkout that has it (git pull)."
       exit 1
     fi
-    if [ -n "$needed" ] && STACK_NOTE="$(nas "cksum < '$STACK/NEEDS_ATTENTION'")" && [ -n "$STACK_NOTE" ]; then
+    if [ -n "$needed" ]; then
       ok "NEEDS_ATTENTION only asks for stack version $needed: this deploy installs version $STACK_VERSION, then clears it"
       continue
     fi
-    STACK_NOTE=""
   fi
   err "The NAS stack needs a person first, so nothing is deployed. $STACK/$marker says:"
   nas "cat '$STACK/$marker'" 2> /dev/null | sed 's/^/    /' >&2 || true
@@ -239,19 +237,26 @@ MEMBERS+=(stack-version)
   nas "flock -w 900 '$STACK/deploy.lock' tar -xzf - -C '$STACK' --no-same-owner"
 ok "compose.yaml, beaconctl, updater files, stack version $STACK_VERSION and ${#FONTS[@]} Switzer font file(s)"
 
-if [ -n "$STACK_NOTE" ]; then
-  # The stack files the updater's note asked for are in place: clear the note, under the deploy
-  # lock, unless it changed meanwhile (then beaconctl refuses the deploy, and says why).
-  clear_note='[ -e NEEDS_ATTENTION ] || exit 0
-if [ "$(cksum < NEEDS_ATTENTION)" != "$1" ]; then
-  echo "NEEDS_ATTENTION changed meanwhile, so it stays: see beaconctl status"
-  exit 0
+# The stack files are in place: clear the updater's note that a release needs them, under the
+# deploy lock and as the note is now (the updater may have written it during the build, or
+# replaced it with another). Any other note stays, and beaconctl refuses the deploy, saying why.
+clear_stack_note() {  # runs on the NAS, in the stack directory: <stack version> <docker>
+  declare -f stack_note_version
+  cat <<'REMOTE'
+[ -e NEEDS_ATTENTION ] || exit 0
+needed="$(stack_note_version "$(head -n 1 NEEDS_ATTENTION)")"
+if [ -z "$needed" ]; then
+  echo "NEEDS_ATTENTION says something else, so it stays: see beaconctl status"
+elif [ "$needed" -gt "$1" ]; then
+  echo "NEEDS_ATTENTION now asks for stack version $needed, newer than these ($1), so it stays: deploy from a checkout that has it (git pull)"
+else
+  DOCKER="$2" ./beaconctl resolve
 fi
-DOCKER="$2" ./beaconctl resolve'
-  if ! printf '%s\n' "$clear_note" |
-    nas "cd '$STACK' && flock -w 900 deploy.lock bash -s -- '$STACK_NOTE' '$NAS_DOCKER'" 2>&1 | sed 's/^/    /'; then
-    err "Couldn't clear NEEDS_ATTENTION on the NAS: beaconctl refuses the deploy until it's cleared (beaconctl resolve)"
-  fi
+REMOTE
+}
+if ! clear_stack_note |
+  nas "cd '$STACK' && flock -w 900 deploy.lock bash -s -- '$STACK_VERSION' '$NAS_DOCKER'" 2>&1 | sed 's/^/    /'; then
+  err "Couldn't check NEEDS_ATTENTION on the NAS: if it only asks for these stack files, clear it with beaconctl resolve (beaconctl refuses the deploy until then)"
 fi
 
 # compose.yaml declares the database and media volumes external (so `compose down -v` can't

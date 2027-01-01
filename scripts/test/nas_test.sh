@@ -680,7 +680,18 @@ if [ "$(uname -s)" = Darwin ]; then
   printf '%s\n' "$TMP/other-note" "$STACK/NEEDS_ATTENTION" > "$FAKE/after-load"  # another note replaces it meanwhile
   assert_eq 3 "$(push; echo $?)" "a note that changed meanwhile isn't cleared, so beaconctl refuses the deploy"
   assert_ok "...leaving the new note" grep -q "couldn't be restored" "$STACK/NEEDS_ATTENTION"
-  assert_ok "...as the output says" grep -q "NEEDS_ATTENTION changed meanwhile" "$OUT"
+  assert_ok "...as the output says" grep -q "NEEDS_ATTENTION says something else, so it stays" "$OUT"
+  rm -f "$STACK/NEEDS_ATTENTION"
+  # The updater can write its note while the push builds: it's cleared too, if this push
+  # satisfies it.
+  stack_note "$version" > "$TMP/stack-note"
+  printf '%s\n' "$TMP/stack-note" "$STACK/NEEDS_ATTENTION" > "$FAKE/after-load"
+  if push; then pass; else fail "a stack note written during the build is cleared, and the push deploys"; show_output; fi
+  assert_ok "...removing it" test ! -e "$STACK/NEEDS_ATTENTION"
+  stack_note "$((version + 1))" > "$TMP/stack-note"
+  printf '%s\n' "$TMP/stack-note" "$STACK/NEEDS_ATTENTION" > "$FAKE/after-load"
+  assert_eq 3 "$(push; echo $?)" "...but not one that asks for more than this checkout has"
+  assert_ok "...which stays" grep -q "Needs stack version $((version + 1))" "$STACK/NEEDS_ATTENTION"
   rm -f "$STACK/NEEDS_ATTENTION"
 else
   section "scripts/deploy-nas.sh: skipped (it runs on macOS only)"
