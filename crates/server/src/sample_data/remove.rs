@@ -409,17 +409,18 @@ async fn delete_chats(
     sample: &mut SampleDataCounts,
     real: &mut SampleDataCounts,
 ) -> Result<(), sqlx::Error> {
-    if doomed.conversations.is_empty() {
-        return Ok(());
-    }
+    // One-to-ones started with a sample person after the conversations were locked, and before
+    // the people were, are found here too: the people are locked now, so no more can start.
     let whole: Vec<Uuid> = sqlx::query_scalar(
         "select c.id from conversations c \
-         where c.id = any($1) and (c.is_sample or c.kind = 'direct' or not exists ( \
-             select 1 from conversation_members m join users u on u.id = m.user_id \
-             where m.conversation_id = c.id and not u.is_sample)) \
+         where (c.id = any($1) and (c.is_sample or c.kind = 'direct' or not exists ( \
+                   select 1 from conversation_members m join users u on u.id = m.user_id \
+                   where m.conversation_id = c.id and not u.is_sample))) \
+            or c.direct_low = any($2) or c.direct_high = any($2) \
          order by c.id",
     )
     .bind(&doomed.conversations)
+    .bind(&doomed.people)
     .fetch_all(&mut **tx)
     .await?;
     let (by_sample, by_real): (i64, i64) = sqlx::query_as(
