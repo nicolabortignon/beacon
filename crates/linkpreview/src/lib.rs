@@ -2,6 +2,10 @@
 
 mod address;
 mod canonical;
+// Until the fetcher calls them.
+#[cfg_attr(not(test), allow(dead_code))]
+mod head;
+#[cfg_attr(not(test), allow(dead_code))]
 mod text;
 
 pub use address::is_public;
