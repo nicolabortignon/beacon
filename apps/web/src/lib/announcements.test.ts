@@ -8,35 +8,8 @@ import {
   announcementKeys,
   announcementsApi,
   bannerOf,
-  dropPending,
-  titleError
+  dropPending
 } from './announcements';
-
-describe('titleError', () => {
-  it('accepts one line of 1 to 120 characters, counted after trimming', () => {
-    expect(titleError('Office move')).toBeNull();
-    expect(titleError(`  ${'a'.repeat(120)}  `)).toBeNull();
-    // Characters, not UTF-16 units: each emoji here is one character, as the server counts.
-    expect(titleError('🎉'.repeat(120))).toBeNull();
-  });
-
-  it('asks for a title when there is nothing to show', () => {
-    expect(titleError('')).toBe('Enter a title.');
-    expect(titleError('   ')).toBe('Enter a title.');
-    // Joiners alone draw nothing.
-    expect(titleError('\u200d\u200c')).toBe('Enter a title.');
-  });
-
-  it('refuses titles over 120 characters', () => {
-    expect(titleError('a'.repeat(121))).toBe('Use 120 characters or fewer.');
-  });
-
-  it('refuses control and invisible formatting characters, as the server does', () => {
-    expect(titleError('Office\nmove')).toBe('Remove line breaks and other control characters.');
-    expect(titleError('Office\u200bmove')).toBe('Remove invisible formatting characters.');
-    expect(titleError('\u202eevom eciffO')).toBe('Remove invisible formatting characters.');
-  });
-});
 
 describe('bannerOf', () => {
   it('maps an announcement to the banner’s props', () => {

@@ -11,6 +11,7 @@ import {
   isNewer,
   newPostsAnnouncement,
   pendingCount,
+  pullToRefresh,
   refreshInPlace,
   seenMarkerToSend,
   unreadDividerIndex,
@@ -511,5 +512,17 @@ describe("the person's own changes", () => {
       homeLoaded(),
     );
     expect(ids(left.items)).toEqual([4]);
+  });
+});
+
+describe('pullToRefresh', () => {
+  it('refreshes a loaded feed, tries a failed first load again, and waits while the first page loads', () => {
+    const loading = feedReducer(initialFeedState(), { type: 'start', request: 'initial', requestId: 1 });
+    expect(pullToRefresh(loading)).toBeNull();
+    const failed = feedReducer(loading, { type: 'failed', requestId: 1, error: { kind: 'network' } });
+    // Home's pinned announcements sit above the error, and pulling checks them too.
+    expect(pullToRefresh(failed)).toBe('retry');
+    const loaded = feedReducer(loading, { type: 'page', requestId: 1, page: { items: [], nextCursor: null } });
+    expect(pullToRefresh(loaded)).toBe('refresh');
   });
 });
