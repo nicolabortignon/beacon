@@ -2,9 +2,9 @@
 
 /// Longest name, in code points.
 const MAX_CHARS: usize = 200;
-/// Longest ending after the last dot that still counts as an extension when a name is shortened.
+/// Longest ending after the last dot that still counts as an extension.
 const MAX_EXTENSION_CHARS: usize = 16;
-/// What a name with nothing left becomes.
+/// What a name, or the part before its extension, with nothing visible becomes.
 const FALLBACK: &str = "file";
 /// The zero-width non-joiner and joiner: format characters that emoji and some scripts need.
 const JOINERS: [char; 2] = ['\u{200C}', '\u{200D}'];
@@ -45,20 +45,24 @@ const BLANKS: [char; 5] = ['\u{115F}', '\u{1160}', '\u{2800}', '\u{3164}', '\u{F
 ///   the rest) but the joiners U+200C and U+200D are removed, and so are the Hangul fillers and
 ///   the blank Braille pattern;
 /// - surrounding whitespace is trimmed;
+/// - a name with nothing visible before its extension gets `file` as its stem, and other leading
+///   dots are dropped, so no name is hidden: `.env`, `\u{3164}.exe` (a Hangul filler) and
+///   `.config.json` become `file.env`, `file.exe` and `config.json`;
 /// - a name longer than 200 code points is shortened, keeping its extension;
 /// - a name with nothing visible left, or only dots (`.`, `..`), becomes `file`.
 pub fn sanitise_file_name(name: &str) -> String {
     let base = name.rsplit(['/', '\\']).next().unwrap_or_default();
     let cleaned: String = base.chars().filter(|&c| !is_removed(c)).collect();
-    let trimmed = cleaned.trim();
-    let shortened = shorten(trimmed);
-    let visible = shortened
-        .chars()
-        .any(|c| !c.is_whitespace() && c != '.' && !JOINERS.contains(&c));
-    if visible {
-        shortened
-    } else {
-        FALLBACK.to_owned()
+    let (stem, extension) = split_extension(cleaned.trim());
+    let room = extension.map_or(MAX_CHARS, |extension| {
+        MAX_CHARS - 1 - extension.chars().count()
+    });
+    let stem = stem.trim_start_matches(|c: char| c == '.' || c.is_whitespace());
+    let stem = truncate(stem, room);
+    let stem = if is_visible(stem) { stem } else { FALLBACK };
+    match extension {
+        Some(extension) => format!("{stem}.{extension}"),
+        None => stem.to_owned(),
     }
 }
 
@@ -72,33 +76,33 @@ fn is_removed(c: char) -> bool {
         || BLANKS.contains(&c)
 }
 
-/// Shortens `name` to [`MAX_CHARS`] code points, cutting the stem rather than the extension.
-fn shorten(name: &str) -> String {
-    if name.chars().count() <= MAX_CHARS {
-        return name.to_owned();
-    }
-    let extension = name
-        .rsplit_once('.')
-        .filter(|(stem, extension)| {
-            !stem.is_empty()
-                && !extension.is_empty()
-                && extension.chars().count() <= MAX_EXTENSION_CHARS
+/// Splits `name` into its stem and extension: what follows the last dot, when it's visible, has no
+/// whitespace and is at most [`MAX_EXTENSION_CHARS`] code points long. The stem may be empty.
+fn split_extension(name: &str) -> (&str, Option<&str>) {
+    match name.rsplit_once('.') {
+        Some((stem, extension))
+            if is_visible(extension)
                 && !extension.contains(char::is_whitespace)
-        })
-        .map(|(_, extension)| extension);
-    match extension {
-        Some(extension) => {
-            let keep = MAX_CHARS - 1 - extension.chars().count();
-            let stem: String = name.chars().take(keep).collect();
-            format!("{}.{extension}", stem.trim_end())
+                && extension.chars().count() <= MAX_EXTENSION_CHARS =>
+        {
+            (stem, Some(extension))
         }
-        None => name
-            .chars()
-            .take(MAX_CHARS)
-            .collect::<String>()
-            .trim_end()
-            .to_owned(),
+        _ => (name, None),
     }
+}
+
+/// The first `max` code points of `text`, without the whitespace a cut exposes.
+fn truncate(text: &str, max: usize) -> &str {
+    match text.char_indices().nth(max) {
+        Some((end, _)) => text[..end].trim_end(),
+        None => text,
+    }
+}
+
+/// Whether `text` has anything besides whitespace, dots and joiners.
+fn is_visible(text: &str) -> bool {
+    text.chars()
+        .any(|c| !c.is_whitespace() && c != '.' && !JOINERS.contains(&c))
 }
 
 #[cfg(test)]
@@ -109,6 +113,7 @@ mod tests {
     fn names_are_cleaned() {
         let cases: &[(&str, &str)] = &[
             ("report.pdf", "report.pdf"),
+            ("archive.tar.gz", "archive.tar.gz"),
             (
                 "Quarterly report (final).pdf",
                 "Quarterly report (final).pdf",
@@ -117,7 +122,6 @@ mod tests {
             ("写真.jpg", "写真.jpg"),
             ("👩‍👩‍👧 family.png", "👩‍👩‍👧 family.png"),
             ("  padded.txt  ", "padded.txt"),
-            (".env", ".env"),
             // Paths, from either kind of system, lose everything but the last component.
             ("/etc/passwd", "passwd"),
             ("../../secret.txt", "secret.txt"),
@@ -159,6 +163,22 @@ mod tests {
             // Joiners stay, since emoji and some scripts need them, but alone they draw nothing.
             ("a\u{200C}b.txt", "a\u{200C}b.txt"),
             ("\u{200D}\u{200C}", "file"),
+            // A name with nothing visible before its extension gets `file` as its stem.
+            ("\u{3164}\u{3164}.exe", "file.exe"),
+            ("\u{2800}.pdf", "file.pdf"),
+            ("\u{200D} .txt", "file.txt"),
+            ("dir/\u{202E}.exe", "file.exe"),
+            // No name starts with a dot, so none is hidden: leading dots go, and a name that was
+            // only an extension gets `file` as its stem too.
+            (".env", "file.env"),
+            (".gitignore", "file.gitignore"),
+            ("/home/me/.bashrc", "file.bashrc"),
+            ("..env", "file.env"),
+            (". .env", "file.env"),
+            (".config.json", "config.json"),
+            ("...notes.txt", "notes.txt"),
+            (". my notes", "my notes"),
+            (".\u{200D}", "file"),
             // Nothing left.
             ("", "file"),
             ("   ", "file"),
@@ -266,5 +286,9 @@ mod tests {
             sanitise_file_name(&hidden),
             format!("{}.txt", "f".repeat(10))
         );
+
+        // A cut that leaves nothing visible before the extension leaves `file` there.
+        let joined = format!("{}g.pdf", "\u{200D}".repeat(300));
+        assert_eq!(sanitise_file_name(&joined), "file.pdf");
     }
 }
