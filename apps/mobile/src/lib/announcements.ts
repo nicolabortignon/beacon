@@ -171,10 +171,10 @@ export function isGoneAnyway(error: ApiError): boolean {
 }
 
 /**
- * What screen readers hear when the reader acknowledged one that had gone meanwhile: its banner
- * leaves, but "acknowledged" would be untrue.
+ * What screen readers hear when the reader acknowledged one that had gone meanwhile (ended,
+ * unpublished or its post deleted): its banner leaves, but "acknowledged" would be untrue.
  */
-export const ACKNOWLEDGE_GONE_MESSAGE = 'That announcement has already ended.';
+export const ACKNOWLEDGE_GONE_MESSAGE = 'That announcement is no longer live.';
 
 /** The alert for an acknowledgement (or dismissal) that failed; null once the session has ended. */
 export function acknowledgeFailureDialog(announcement: Announcement, error: ApiError): { readonly title: string; readonly message: string } | null {
@@ -198,6 +198,15 @@ export function mayPublishAnnouncement(post: Pick<Post, 'author' | 'group'>, use
     snapshot.companyGroupId !== null &&
     post.group.id === snapshot.companyGroupId
   );
+}
+
+/**
+ * Whether Me offers the list of every announcement: to readers the server lets publish (the
+ * organisation's owners and admins), who may also see every report and unpublish. The app has no
+ * admin area, so this is how they reach reports after leaving them.
+ */
+export function mayListAnnouncements(snapshot: AnnouncementsSnapshot): boolean {
+  return snapshot.pending?.viewerCanPublish === true;
 }
 
 export const PUBLISH_FIELDS = ['title'] as const;
@@ -262,6 +271,20 @@ export function publishFailure(error: ApiError): FormFailure<PublishField> {
 export function reportSummary(announcement: Pick<Announcement, 'requiresAcknowledgement'>, report: AnnouncementReport): string {
   const { verb } = acknowledgementWords(announcement);
   return `${report.acknowledged.toLocaleString('en-GB')} of ${report.audience.toLocaleString('en-GB')} ${verb}`;
+}
+
+/** The report's Meter: "Acknowledged" (or "Dismissed"), and "12 of 40" in words for screen readers too. */
+export function reportMeter(
+  announcement: Pick<Announcement, 'requiresAcknowledgement'>,
+  report: AnnouncementReport,
+): { label: string; value: number; maxValue: number; valueLabel: string } {
+  return {
+    label: acknowledgementWords(announcement).done,
+    value: report.acknowledged,
+    // Nobody in its audience yet: an empty bar.
+    maxValue: Math.max(report.audience, 1),
+    valueLabel: `${report.acknowledged.toLocaleString('en-GB')} of ${report.audience.toLocaleString('en-GB')}`,
+  };
 }
 
 const people = (count: number) => (count === 1 ? '1 person' : `${count.toLocaleString('en-GB')} people`);

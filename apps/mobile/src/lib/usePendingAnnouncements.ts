@@ -31,21 +31,26 @@ export function useAnnouncementsSnapshot(store: AnnouncementsStore = announcemen
 export function usePendingAnnouncementsUpdates(api: ApiClient, store: AnnouncementsStore = announcementsStore): void {
   const inFlight = useRef<AbortController | null>(null);
   const findingCompany = useRef<AbortController | null>(null);
+  // Set once a lookup succeeded without finding the company group: looking again would find the same.
+  const lookedUp = useRef(false);
 
   /**
    * Readers who may publish are offered "Make an announcement…" on their own posts in the company
    * group; if no announcement has named that group yet, it's looked up once (it comes first in their
-   * groups). Failures are quiet: it's tried again after the next check. Called off when Home goes,
-   * so a late answer can't reach the next person's store.
+   * groups). Failures are quiet: it's tried again after the next check. An answer without it isn't
+   * asked for again while Home is mounted; an announcement naming it still teaches the store. Called
+   * off when Home goes, so a late answer can't reach the next person's store.
    */
   const findCompanyGroup = useCallback(async () => {
-    if (findingCompany.current !== null) return;
+    if (findingCompany.current !== null || lookedUp.current) return;
     const controller = new AbortController();
     findingCompany.current = controller;
     const result = await listMyGroups(api, controller.signal);
     if (findingCompany.current === controller) findingCompany.current = null;
-    const company = result.ok ? result.data.items.find((group) => group.isCompany) : undefined;
+    if (!result.ok) return;
+    const company = result.data.items.find((group) => group.isCompany);
     if (company !== undefined) store.learnCompanyGroup(company.id);
+    else lookedUp.current = true;
   }, [api, store]);
 
   /** One check at a time: a newer one cancels the older. Failures are quiet; the banners keep what they had. */

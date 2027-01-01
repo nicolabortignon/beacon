@@ -151,6 +151,33 @@ describe('usePendingAnnouncementsUpdates', () => {
     expect(groups()).toHaveLength(1);
   });
 
+  it('looks for the company group only once when the reader’s groups don’t include it', async () => {
+    const { pending, store, to } = setup();
+    await pending()[0]!.answer(200, pendingFixture([], true));
+    await to('/groups')[0]!.answer(200, { items: [], nextCursor: null });
+    expect(store.snapshot().companyGroupId).toBeNull();
+    refocus();
+    await pending()[1]!.answer(200, pendingFixture([], true));
+    moveApp('background');
+    moveApp('active');
+    await pending()[2]!.answer(200, pendingFixture([], true));
+    expect(to('/groups')).toHaveLength(1);
+  });
+
+  it('looks for the company group again after the next check when looking failed', async () => {
+    const { pending, store, to } = setup();
+    await pending()[0]!.answer(200, pendingFixture([], true));
+    await to('/groups')[0]!.answer(503);
+    refocus();
+    await pending()[1]!.answer(200, pendingFixture([], true));
+    expect(to('/groups')).toHaveLength(2);
+    await to('/groups')[1]!.answer(200, {
+      items: [{ id: COMPANY_GROUP.id, name: 'Everyone', description: '', privacy: 'open', posting: 'members', isCompany: true, memberCount: 40, viewerRole: 'admin', archivedAt: null, lastPostAt: null }],
+      nextCursor: null,
+    });
+    expect(store.snapshot().companyGroupId).toBe(COMPANY_GROUP.id);
+  });
+
   it('doesn’t look for the company group for readers who can’t publish', async () => {
     const { pending, to } = setup();
     await pending()[0]!.answer(200, pendingFixture([], false));
@@ -219,6 +246,30 @@ describe('acknowledging', () => {
     expect(ids()).toEqual([second.id]);
     await pending()[2]!.answer(200, pendingFixture([second]));
     expect(ids()).toEqual([second.id]);
+  });
+
+  it('keeps both gone when two are acknowledged and the first one’s check is overtaken by the second’s', async () => {
+    const { hook, acknowledgements, ids, pending } = await loaded();
+    let firstOutcome: Promise<AcknowledgeOutcome> | undefined;
+    let secondOutcome: Promise<AcknowledgeOutcome> | undefined;
+    act(() => {
+      firstOutcome = hook.result.current.acknowledge(first);
+      secondOutcome = hook.result.current.acknowledge(second);
+    });
+    await acknowledgements(first.id)[0]!.answer(200, first);
+    expect(await firstOutcome).toEqual({ kind: 'acknowledged' });
+    const afterFirst = pending()[1]!;
+    await acknowledgements(second.id)[0]!.answer(200, second);
+    expect(await secondOutcome).toEqual({ kind: 'acknowledged' });
+    expect(ids()).toEqual([]);
+    // The first one's check, made before the second was recorded, is called off; its answer changes nothing.
+    expect(afterFirst.signal.aborted).toBe(true);
+    await afterFirst.answer(200, pendingFixture([second]));
+    expect(ids()).toEqual([]);
+    expect(pending()).toHaveLength(3);
+    await pending()[2]!.answer(200, pendingFixture([]));
+    expect(ids()).toEqual([]);
+    expect(hook.result.current.acknowledgingIds.size).toBe(0);
   });
 
   it('keeps the banner when it fails, saying why, and checks again', async () => {

@@ -12,10 +12,12 @@ import {
   bannerOf,
   createAnnouncementsStore,
   isGoneAnyway,
+  mayListAnnouncements,
   mayPublishAnnouncement,
   publishFailure,
   publishRequest,
   reportEmptyState,
+  reportMeter,
   reportSegments,
   reportSummary,
   validatePublish,
@@ -145,7 +147,8 @@ describe('acknowledging failures', () => {
     expect(isGoneAnyway(http(409, 'announcement_ended'))).toBe(true);
     expect(isGoneAnyway(http(403, 'forbidden'))).toBe(false);
     expect(isGoneAnyway({ kind: 'network' })).toBe(false);
-    expect(ACKNOWLEDGE_GONE_MESSAGE).toBe('That announcement has already ended.');
+    // Also said on a 404, for one that was unpublished or whose post was deleted.
+    expect(ACKNOWLEDGE_GONE_MESSAGE).toBe('That announcement is no longer live.');
   });
 
   it('says what wasn’t done, and why', () => {
@@ -194,6 +197,16 @@ describe('who may publish', () => {
   });
 });
 
+describe('the list of announcements in Me', () => {
+  it('is offered to readers the server lets publish, the organisation’s owners and admins', () => {
+    const snapshot = (pending: ReturnType<typeof pendingFixture> | null) => ({ pending, acknowledging: new Set<string>(), companyGroupId: null });
+    expect(mayListAnnouncements(snapshot(pendingFixture([], true)))).toBe(true);
+    expect(mayListAnnouncements(snapshot(pendingFixture([announcementFixture(1)], false)))).toBe(false);
+    // Before Home has heard from the server.
+    expect(mayListAnnouncements(snapshot(null))).toBe(false);
+  });
+});
+
 describe('the publish form', () => {
   it('checks the title with the shared rules, and sends it trimmed', () => {
     expect(validatePublish({ title: '  ', requiresAcknowledgement: true })).toEqual({ title: 'Enter a title.' });
@@ -239,6 +252,13 @@ describe('the report', () => {
   it('counts who has acknowledged it (or dismissed it) out of its audience', () => {
     expect(reportSummary(live, live.report!)).toBe('12 of 40 acknowledged');
     expect(reportSummary(dismissable, dismissable.report!)).toBe('1,200 of 1,200 dismissed');
+  });
+
+  it('measures who has acknowledged it (or dismissed it) out of its audience, with the value in words', () => {
+    expect(reportMeter(live, live.report!)).toEqual({ label: 'Acknowledged', value: 12, maxValue: 40, valueLabel: '12 of 40' });
+    expect(reportMeter(dismissable, dismissable.report!)).toEqual({ label: 'Dismissed', value: 1200, maxValue: 1200, valueLabel: '1,200 of 1,200' });
+    // Nobody in its audience yet: an empty bar, not a division by zero.
+    expect(reportMeter(live, { audience: 0, acknowledged: 0 })).toEqual({ label: 'Acknowledged', value: 0, maxValue: 1, valueLabel: '0 of 0' });
   });
 
   it('has a segment for who has and who hasn’t, with their counts', () => {
