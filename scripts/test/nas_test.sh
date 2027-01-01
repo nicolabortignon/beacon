@@ -583,6 +583,19 @@ assert_fails "...which gives it no mode: COPY makes the directory 0755 whatever 
 assert_fails "...but doesn't set BEACON_MEDIA_DIR: without the volume, the server must refuse to start" \
   grep -q 'BEACON_MEDIA_DIR=' "$ROOT/deploy/Dockerfile"
 assert_fails "...or declare a VOLUME, which would keep uploads in an anonymous volume" grep -q '^VOLUME' "$ROOT/deploy/Dockerfile"
+# cargo-chef's recipe holds only the workspace's own manifests, so the builder must copy every
+# [patch] path (the vendored crates) before `cargo chef cook`: without it cargo can't resolve the
+# patch and the image doesn't build (v0.0.4).
+builder_stage="$(sed -n '/^FROM chef AS builder$/,/^FROM /p' "$ROOT/deploy/Dockerfile")"
+before_cook="$(sed -n '1,/^[^#]*cargo chef cook/p' <<< "$builder_stage")"
+patch_paths="$(sed -n '/^\[patch\./,/^\[/s/.*path *= *"\([^"]*\)".*/\1/p' "$ROOT/Cargo.toml")"
+if grep -q '^\[patch\.' "$ROOT/Cargo.toml"; then
+  assert_ok "Cargo.toml's [patch] paths can be read" test -n "$patch_paths"
+fi
+for p in $patch_paths; do
+  assert_ok "the Docker builder copies $p before cargo chef cook" \
+    grep -Eq "^COPY (--[^ ]+ )*(${p%%/*}|$p)/? " <<< "$before_cook"
+done
 # Recovery hints start Beacon without its dependencies: `compose up -d beacon` also brings up
 # postgres, and Compose 2.32 and later would recreate it on the volume compose.yaml names, empty if
 # a switch is pending, where Beacon would then start afresh.
