@@ -3,17 +3,21 @@
 // Keychain and the server.
 //
 // - The choice is cached on the device, and the cache is read before the splash screen hides, so the
-//   app opens in the right theme without a flash.
-// - The server's value wins once the session has loaded: it's the same person's choice on every
-//   device.
-// - A change shows at once and is cached straight away, then saved. Saves go one at a time; if the
-//   newest one fails, the theme goes back to the last one the server accepted.
+//   app opens in the right theme without a flash. Signing out keeps it, like the server address.
+// - The server's value (GET /me/preferences) wins once it arrives: it's the same person's choice on
+//   every device. It's read each time the session is confirmed, so a change made on another device
+//   shows when the app comes back to the foreground. If it can't be read, the cached choice stays.
+// - A change shows at once and is cached straight away, then saved (PATCH /me/preferences). Saves go
+//   one at a time, and what the server answers is the confirmed theme; if the newest save fails, the
+//   theme goes back to the last one the server confirmed.
 
+import type { Theme } from '@beacon/core';
 import type { ColorScheme } from '@beacon/tokens';
-import type { User } from '@beacon/core';
+import type { SessionCheck } from './sessionState';
 import type { KeyValueStore } from './storedSession';
 
-export type ThemePreference = 'system' | 'light' | 'dark';
+/** The contract's `Theme`: the person's choice in Options. */
+export type ThemePreference = Theme;
 
 /** Until the person chooses, the app follows the device. */
 export const DEFAULT_THEME_PREFERENCE: ThemePreference = 'system';
@@ -62,19 +66,16 @@ export function statusBarStyleFor(scheme: ColorScheme): 'light' | 'dark' {
 }
 
 /**
- * The signed-in user as the app keeps it, with their theme when the server sends one.
- * TODO(Menkent): `theme` comes with Martin's `feature/menkent-theme` and isn't in the generated API
- * types yet; once it is, this becomes plain `User`.
+ * Whether to read the person's theme from the server: each time the session is confirmed, which is
+ * on signing in, at launch, back in the foreground (the session decides how often) and on pull to
+ * refresh. Never when signed out, and not before the server has accepted a stored session.
  */
-export type UserWithTheme = User & { readonly theme?: ThemePreference };
-
-/** The person's theme as the server last gave it, or undefined when it hasn't (yet) said. */
-export function serverThemePreference(user: User | null): ThemePreference | undefined {
-  return user === null ? undefined : parseThemePreference((user as { readonly theme?: unknown }).theme);
+export function readsServerTheme(signedIn: boolean, check: SessionCheck | null): boolean {
+  return signedIn && check === 'confirmed';
 }
 
-// State. `preference` is what's shown; `confirmed` is the last choice the server accepted (or, before
-// it has said, the cached one), which a failed save goes back to.
+// State. `preference` is what's shown; `confirmed` is the last theme the server gave (or, before it
+// has, the cached one), which a failed save goes back to.
 
 export interface ThemeState {
   /** False until the cache has been read (or something fresher arrived first). */
@@ -85,6 +86,11 @@ export interface ThemeState {
   readonly latest: number;
   /** Saves sent and not yet answered. */
   readonly saving: number;
+  /**
+   * Counts changes and the answers to their saves, so a read of the server can tell whether the
+   * theme moved on while it was out.
+   */
+  readonly changes: number;
 }
 
 export const initialThemeState: ThemeState = {
@@ -93,13 +99,16 @@ export const initialThemeState: ThemeState = {
   confirmed: DEFAULT_THEME_PREFERENCE,
   latest: 0,
   saving: 0,
+  changes: 0,
 };
 
 export type ThemeAction =
   | { readonly type: 'cache-loaded'; readonly preference: ThemePreference }
-  | { readonly type: 'server'; readonly preference: ThemePreference }
+  /** The server's theme, from a read sent when `changes` was `since`. */
+  | { readonly type: 'server'; readonly preference: ThemePreference; readonly since: number }
   /** `saving` is false when there's no one to save for (signed out): the choice is only cached. */
   | { readonly type: 'chosen'; readonly preference: ThemePreference; readonly id: number; readonly saving: boolean }
+  /** The save of change `id` succeeded, and the server answered with `preference`. */
   | { readonly type: 'saved'; readonly preference: ThemePreference; readonly id: number }
   | { readonly type: 'save-failed'; readonly id: number };
 
@@ -109,20 +118,31 @@ export function themeReducer(state: ThemeState, action: ThemeAction): ThemeState
       // The server or the person may have spoken first; either is fresher than the cache.
       return state.loaded ? state : { ...state, loaded: true, preference: action.preference, confirmed: action.preference };
     case 'server':
-      // A save in flight is newer than whatever the server said before it; its answer settles it.
-      if (state.saving > 0) return state.loaded ? state : { ...state, loaded: true };
+      // A save in flight, or a change or save answered since the read was sent, is newer than what
+      // the server said; the save's answer settles it, and the next read catches up.
+      if (state.saving > 0 || action.since !== state.changes) return state.loaded ? state : { ...state, loaded: true };
       return { ...state, loaded: true, preference: action.preference, confirmed: action.preference };
-    case 'chosen':
+    case 'chosen': {
+      const changes = state.changes + 1;
       return action.saving
-        ? { ...state, loaded: true, preference: action.preference, latest: action.id, saving: state.saving + 1 }
-        : { ...state, loaded: true, preference: action.preference, confirmed: action.preference, latest: action.id };
+        ? { ...state, loaded: true, preference: action.preference, latest: action.id, saving: state.saving + 1, changes }
+        : { ...state, loaded: true, preference: action.preference, confirmed: action.preference, latest: action.id, changes };
+    }
     case 'saved':
       // Saves run in order, so the server now holds this one, even if a newer change is on its way.
-      return { ...state, confirmed: action.preference, saving: Math.max(0, state.saving - 1) };
+      // Its answer is the confirmed theme, and, for the newest change, the one shown.
+      return {
+        ...state,
+        preference: action.id === state.latest ? action.preference : state.preference,
+        confirmed: action.preference,
+        saving: Math.max(0, state.saving - 1),
+        changes: state.changes + 1,
+      };
     case 'save-failed': {
       const saving = Math.max(0, state.saving - 1);
+      const changes = state.changes + 1;
       // An older change failing doesn't matter: the newer one is saved after it, and decides.
-      return action.id === state.latest ? { ...state, preference: state.confirmed, saving } : { ...state, saving };
+      return action.id === state.latest ? { ...state, preference: state.confirmed, saving, changes } : { ...state, saving, changes };
     }
   }
 }

@@ -1,9 +1,10 @@
 // @vitest-environment jsdom
-// The theme hook (Menkent) against an in-memory cache and stand-in saves that each test answers when
-// it chooses: the cached theme at launch, the server's once the session loads, a change shown and
-// cached at once, and put back, with an alert, when its save fails.
+// The theme hook (Menkent) against an in-memory cache, and stand-in reads and saves of
+// /me/preferences that each test answers when it chooses: the cached theme at launch, the server's
+// once it's read (and read again), a change shown and cached at once, confirmed by the save's answer,
+// and put back, with an alert, when its save fails.
 
-import type { User } from '@beacon/core';
+import type { Preferences } from '@beacon/core';
 import { act, cleanup, renderHook, waitFor } from '@testing-library/react';
 import { createElement, type ReactNode } from 'react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
@@ -12,13 +13,19 @@ import type { KeyValueStore } from './storedSession';
 import { THEME_PREFERENCE_KEY, type ThemePreference } from './themePreference';
 import { ThemePreferenceProvider, useThemePreference, useThemePreferenceState, type ThemePreferenceOptions } from './useThemePreference';
 
-const native = vi.hoisted(() => ({ setColorScheme: vi.fn(), showFailure: vi.fn(), useSession: vi.fn(), save: vi.fn() }));
+const native = vi.hoisted(() => ({
+  setColorScheme: vi.fn(),
+  showFailure: vi.fn(),
+  useSession: vi.fn(),
+  getPreferences: vi.fn(),
+  updatePreferences: vi.fn(),
+}));
 const memory = vi.hoisted(() => new Map<string, string>());
 
 vi.mock('react-native', () => ({ Appearance: { setColorScheme: native.setColorScheme } }));
 vi.mock('./feedback', () => ({ showFailure: native.showFailure }));
 vi.mock('./session', () => ({ useSession: native.useSession }));
-vi.mock('./accountsApi', () => ({ saveThemePreference: native.save }));
+vi.mock('./accountsApi', () => ({ getPreferences: native.getPreferences, updatePreferences: native.updatePreferences }));
 vi.mock('./secureStore', () => ({
   secureStore: {
     getItem: async (key: string) => memory.get(key) ?? null,
@@ -27,22 +34,9 @@ vi.mock('./secureStore', () => ({
   },
 }));
 
-const person: User = {
-  id: 'u1',
-  email: 'ada@example.com',
-  displayName: 'Ada Lovelace',
-  jobTitle: null,
-  department: null,
-  location: null,
-  pronouns: null,
-  bio: null,
-  timeZone: null,
-  orgRole: 'member',
-  status: 'active',
-  createdAt: '2026-12-30T10:00:00Z',
-};
-const withTheme = (theme: ThemePreference) => ({ ...person, theme }) as User;
 const networkError: ApiError = { kind: 'network' };
+const serverError: ApiError = { kind: 'http', status: 503, code: null, title: null, detail: null, fieldErrors: [], retryAfterSeconds: 30 };
+const preferences = (theme: ThemePreference): ApiResult<Preferences> => ({ ok: true, data: { theme } });
 
 /** A cache in memory; `cached()` is what it holds once pending writes have landed. */
 function memoryStore(initial: string | null = null) {
@@ -57,24 +51,39 @@ function memoryStore(initial: string | null = null) {
 }
 
 /** Saves that wait until the test answers them, in the order they were sent. */
-function server() {
-  const calls: { preference: ThemePreference; answer: (result: ApiResult<unknown>) => Promise<void> }[] = [];
+function saves() {
+  const calls: { preference: ThemePreference; answer: (result: ApiResult<Preferences>) => Promise<void> }[] = [];
   const save = vi.fn(
     (preference: ThemePreference) =>
-      new Promise<ApiResult<unknown>>((resolve) => {
+      new Promise<ApiResult<Preferences>>((resolve) => {
         calls.push({ preference, answer: (result) => act(async () => resolve(result)) });
       }),
   );
   return { save, calls };
 }
 
+/**
+ * Reads of the server that wait until the test answers them. Each `load()` is a new read function,
+ * as the provider makes each time the session is confirmed.
+ */
+function reads() {
+  const calls: { signal: AbortSignal; answer: (result: ApiResult<Preferences>) => Promise<void> }[] = [];
+  const load = () =>
+    vi.fn(
+      (signal: AbortSignal) =>
+        new Promise<ApiResult<Preferences>>((resolve) => {
+          calls.push({ signal, answer: (result) => act(async () => resolve(result)) });
+        }),
+    );
+  return { load, calls };
+}
+
 function renderTheme(options: Partial<ThemePreferenceOptions> & { store: KeyValueStore }) {
-  const updateUser = vi.fn();
   const onSaveFailed = vi.fn();
-  const hook = renderHook((props: Partial<ThemePreferenceOptions>) => useThemePreferenceState({ user: null, save: null, updateUser, onSaveFailed, ...options, ...props }), {
+  const hook = renderHook((props: Partial<ThemePreferenceOptions>) => useThemePreferenceState({ load: null, save: null, onSaveFailed, ...options, ...props }), {
     initialProps: {},
   });
-  return { hook, updateUser, onSaveFailed, current: () => hook.result.current };
+  return { hook, onSaveFailed, current: () => hook.result.current };
 }
 
 afterEach(() => {
@@ -102,36 +111,80 @@ describe('at launch', () => {
 });
 
 describe('the server’s theme', () => {
-  it('wins once the session has loaded, and is cached for the next launch', async () => {
+  it('wins once the person is signed in and it’s read, and is cached for the next launch', async () => {
     const { store, cached } = memoryStore('dark');
+    const server = reads();
     const { hook, current } = renderTheme({ store });
     await waitFor(() => expect(current().ready).toBe(true));
-    hook.rerender({ user: withTheme('light') });
+
+    hook.rerender({ load: server.load() });
+    expect(server.calls).toHaveLength(1);
+    await server.calls[0]!.answer(preferences('light'));
     expect(current().preference).toBe('light');
     await waitFor(() => expect(cached()).toBe('light'));
   });
 
-  it('changes the theme when it changes, as when the person chose another on a second device', async () => {
+  it('is read again with each new read, as back in the foreground, and shows a change made on another device', async () => {
     const { store } = memoryStore('light');
-    const { hook, current } = renderTheme({ store, user: withTheme('light') });
+    const server = reads();
+    const { hook, current } = renderTheme({ store, load: server.load() });
     await waitFor(() => expect(current().ready).toBe(true));
-    hook.rerender({ user: withTheme('dark') });
+    await server.calls[0]!.answer(preferences('light'));
+
+    // The session is checked again (the provider passes null meanwhile), and confirmed.
+    hook.rerender({ load: null });
+    hook.rerender({ load: server.load() });
+    expect(server.calls).toHaveLength(2);
+    await server.calls[1]!.answer(preferences('dark'));
     expect(current().preference).toBe('dark');
   });
 
-  it('leaves the cached theme alone when the server doesn’t send one', async () => {
-    const { store } = memoryStore('dark');
-    const { current } = renderTheme({ store, user: person });
+  it('isn’t read when signed out, and the cached theme stays', async () => {
+    const { store, cached } = memoryStore('dark');
+    const { current } = renderTheme({ store, load: null });
     await waitFor(() => expect(current().ready).toBe(true));
+    expect(current().preference).toBe('dark');
+    expect(cached()).toBe('dark');
+  });
+
+  it('leaves the cached theme in place, without a word, when it can’t be read', async () => {
+    const { store, cached } = memoryStore('dark');
+    const server = reads();
+    const { hook, current, onSaveFailed } = renderTheme({ store, load: server.load() });
+    await waitFor(() => expect(current().ready).toBe(true));
+
+    await server.calls[0]!.answer({ ok: false, error: networkError });
+    expect(current().preference).toBe('dark');
+
+    hook.rerender({ load: server.load() });
+    await server.calls[1]!.answer({ ok: false, error: serverError });
+    expect(current().preference).toBe('dark');
+
+    hook.rerender({ load: vi.fn(() => Promise.reject(new Error('boom'))) });
+    await act(async () => undefined);
+    expect(current().preference).toBe('dark');
+    expect(cached()).toBe('dark');
+    expect(onSaveFailed).not.toHaveBeenCalled();
+  });
+
+  it('drops a read still out when the person signs out', async () => {
+    const { store } = memoryStore('dark');
+    const server = reads();
+    const { hook, current } = renderTheme({ store, load: server.load() });
+    await waitFor(() => expect(current().ready).toBe(true));
+
+    hook.rerender({ load: null });
+    expect(server.calls[0]!.signal.aborted).toBe(true);
+    await server.calls[0]!.answer(preferences('light'));
     expect(current().preference).toBe('dark');
   });
 });
 
 describe('changing the theme', () => {
-  it('shows and caches the change at once, then saves it and records it on the session’s user', async () => {
+  it('shows and caches the change at once, then saves it, and confirms the theme the server answers with', async () => {
     const { store, cached } = memoryStore('system');
-    const { save, calls } = server();
-    const { current, updateUser } = renderTheme({ store, user: withTheme('system'), save });
+    const { save, calls } = saves();
+    const { current } = renderTheme({ store, save });
     await waitFor(() => expect(current().ready).toBe(true));
 
     act(() => current().setPreference('dark'));
@@ -140,16 +193,23 @@ describe('changing the theme', () => {
     await waitFor(() => expect(calls).toHaveLength(1));
     expect(save).toHaveBeenCalledWith('dark');
 
-    await calls[0]!.answer({ ok: true, data: undefined });
+    await calls[0]!.answer(preferences('dark'));
     expect(current().preference).toBe('dark');
-    expect(updateUser).toHaveBeenCalledWith({ ...person, theme: 'dark' });
+
+    // The confirmed theme is what a later failed save goes back to.
+    act(() => current().setPreference('light'));
+    await waitFor(() => expect(calls).toHaveLength(2));
+    await calls[1]!.answer({ ok: false, error: networkError });
+    expect(current().preference).toBe('dark');
   });
 
   it('goes back, in the cache too, and tells the person when the save fails', async () => {
     const { store, cached } = memoryStore('light');
-    const { save, calls } = server();
-    const { current, onSaveFailed, updateUser } = renderTheme({ store, user: withTheme('light'), save });
+    const server = reads();
+    const { save, calls } = saves();
+    const { current, onSaveFailed } = renderTheme({ store, load: server.load(), save });
     await waitFor(() => expect(current().ready).toBe(true));
+    await server.calls[0]!.answer(preferences('light'));
 
     act(() => current().setPreference('dark'));
     await waitFor(() => expect(cached()).toBe('dark'));
@@ -159,12 +219,11 @@ describe('changing the theme', () => {
     expect(current().preference).toBe('light');
     await waitFor(() => expect(cached()).toBe('light'));
     expect(onSaveFailed).toHaveBeenCalledExactlyOnceWith(networkError);
-    expect(updateUser).not.toHaveBeenCalled();
   });
 
-  it('sends saves one at a time, and reports only the newest change failing', async () => {
+  it('sends saves one at a time, and undoes and reports only the newest change failing', async () => {
     const { store } = memoryStore('system');
-    const { save, calls } = server();
+    const { save, calls } = saves();
     const { current, onSaveFailed } = renderTheme({ store, save });
     await waitFor(() => expect(current().ready).toBe(true));
 
@@ -178,21 +237,39 @@ describe('changing the theme', () => {
 
     await waitFor(() => expect(calls).toHaveLength(2));
     expect(calls[1]!.preference).toBe('dark');
-    await calls[1]!.answer({ ok: true, data: undefined });
-    expect(current().preference).toBe('dark');
+    await calls[1]!.answer({ ok: false, error: serverError });
+    expect(current().preference).toBe('system');
+    expect(onSaveFailed).toHaveBeenCalledExactlyOnceWith(serverError);
   });
 
-  it('keeps the change while it’s being saved, even if the server answers with the older theme meanwhile', async () => {
+  it('ignores the server’s theme read while a change is being saved, and keeps the change', async () => {
     const { store } = memoryStore('system');
-    const { save, calls } = server();
-    const { hook, current } = renderTheme({ store, user: withTheme('system'), save });
+    const server = reads();
+    const { save, calls } = saves();
+    const { hook, current } = renderTheme({ store, save });
     await waitFor(() => expect(current().ready).toBe(true));
 
     act(() => current().setPreference('dark'));
     await waitFor(() => expect(calls).toHaveLength(1));
-    hook.rerender({ user: withTheme('light') });
+    hook.rerender({ load: server.load() });
+    await server.calls[0]!.answer(preferences('light'));
     expect(current().preference).toBe('dark');
-    await calls[0]!.answer({ ok: true, data: undefined });
+
+    await calls[0]!.answer(preferences('dark'));
+    expect(current().preference).toBe('dark');
+  });
+
+  it('ignores a read sent before a change but answered after its save', async () => {
+    const { store } = memoryStore('system');
+    const server = reads();
+    const { save, calls } = saves();
+    const { current } = renderTheme({ store, load: server.load(), save });
+    await waitFor(() => expect(current().ready).toBe(true));
+
+    act(() => current().setPreference('dark'));
+    await waitFor(() => expect(calls).toHaveLength(1));
+    await calls[0]!.answer(preferences('dark'));
+    await server.calls[0]!.answer(preferences('system'));
     expect(current().preference).toBe('dark');
   });
 
@@ -207,7 +284,7 @@ describe('changing the theme', () => {
 
   it('sends nothing when the theme chosen is the one already in use', async () => {
     const { store } = memoryStore('dark');
-    const { save } = server();
+    const { save } = saves();
     const { current } = renderTheme({ store, save });
     await waitFor(() => expect(current().ready).toBe(true));
     act(() => current().setPreference('dark'));
@@ -217,26 +294,52 @@ describe('changing the theme', () => {
 
 describe('ThemePreferenceProvider', () => {
   const wrapper = ({ children }: { children: ReactNode }) => createElement(ThemePreferenceProvider, null, children);
+  const signedIn = (api: object, check: string) => ({ api, signedIn: true, check, user: null });
 
   it('has what the operating system draws for the app follow the theme, and System remove the override', async () => {
-    native.useSession.mockReturnValue({ user: null, api: null, signedIn: false, updateUser: vi.fn() });
+    native.useSession.mockReturnValue({ api: null, signedIn: false, check: null, user: null });
     memory.set(THEME_PREFERENCE_KEY, 'dark');
     const { result } = renderHook(() => useThemePreference(), { wrapper });
     await waitFor(() => expect(native.setColorScheme).toHaveBeenLastCalledWith('dark'));
     act(() => result.current.setPreference('system'));
     expect(native.setColorScheme).toHaveBeenLastCalledWith('unspecified');
+    expect(native.getPreferences).not.toHaveBeenCalled();
   });
 
-  it('saves through the one API call, and says the theme wasn’t saved when it fails', async () => {
+  it('reads the server’s theme once the session is confirmed, and again each time it’s confirmed again', async () => {
     const api = {};
-    native.useSession.mockReturnValue({ user: withTheme('light'), api, signedIn: true, updateUser: vi.fn() });
-    native.save.mockResolvedValue({ ok: false, error: networkError });
+    native.useSession.mockReturnValue(signedIn(api, 'checking'));
+    native.getPreferences.mockResolvedValue(preferences('dark'));
+    const { result, rerender } = renderHook(() => useThemePreference(), { wrapper });
+    await waitFor(() => expect(result.current.ready).toBe(true));
+    expect(native.getPreferences).not.toHaveBeenCalled();
+
+    native.useSession.mockReturnValue(signedIn(api, 'confirmed'));
+    rerender();
+    await waitFor(() => expect(result.current.preference).toBe('dark'));
+    expect(native.getPreferences).toHaveBeenCalledWith(api, expect.any(AbortSignal));
+
+    // Back in the foreground the session is checked and confirmed again; the theme changed elsewhere.
+    native.getPreferences.mockResolvedValue(preferences('light'));
+    native.useSession.mockReturnValue(signedIn(api, 'checking'));
+    rerender();
+    native.useSession.mockReturnValue(signedIn(api, 'confirmed'));
+    rerender();
+    await waitFor(() => expect(result.current.preference).toBe('light'));
+    expect(native.getPreferences).toHaveBeenCalledTimes(2);
+  });
+
+  it('saves only the theme through the one API call, and says the theme wasn’t saved when it fails', async () => {
+    const api = {};
+    native.useSession.mockReturnValue(signedIn(api, 'confirmed'));
+    native.getPreferences.mockResolvedValue(preferences('light'));
+    native.updatePreferences.mockResolvedValue({ ok: false, error: networkError });
     const { result } = renderHook(() => useThemePreference(), { wrapper });
     await waitFor(() => expect(result.current.preference).toBe('light'));
 
     act(() => result.current.setPreference('dark'));
     await waitFor(() => expect(native.showFailure).toHaveBeenCalledWith("Your theme wasn't saved", networkError));
-    expect(native.save).toHaveBeenCalledWith(api, 'dark');
+    expect(native.updatePreferences).toHaveBeenCalledWith(api, { theme: 'dark' });
     expect(result.current.preference).toBe('light');
   });
 });

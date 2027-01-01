@@ -7,7 +7,7 @@ import type { components } from '@beacon/api';
 import { isRecord, type ApiClient, type ApiResult } from './api';
 import { contractPath, type QueryParams, type RequestJson, type ResponseJson } from './contract';
 import { nullableText, parseEvery, parseList } from './parsing';
-import { parseThemePreference, type ThemePreference, type UserWithTheme } from './themePreference';
+import { parseThemePreference } from './themePreference';
 
 type Schemas = components['schemas'];
 type OrgRole = Schemas['OrgRole'];
@@ -83,14 +83,17 @@ export function updateProfile(api: ApiClient, update: RequestJson<'/users/me', '
   return api.request('PATCH', contractPath('/users/me'), { body: update, parse: parseUser });
 }
 
-/**
- * Saves the person's theme (Options). The only call that does, so a change of endpoint is one line.
- * TODO(Menkent): assumes `PATCH /users/me` with `{ theme }`, from Martin's `feature/menkent-theme`,
- * which isn't in the generated API types yet; switch to the endpoint it posts, and type the body
- * from the contract, once it's in @beacon/api. The answer isn't read: success is enough.
- */
-export function saveThemePreference(api: ApiClient, theme: ThemePreference): Promise<ApiResult<void>> {
-  return api.request('PATCH', contractPath('/users/me'), { body: { theme } });
+/** `GET /me/preferences`: the signed-in person's own preferences, such as their theme. */
+export function getPreferences(api: ApiClient, signal?: AbortSignal): Promise<ApiResult<ResponseJson<'/me/preferences', 'get'>>> {
+  return api.request('GET', contractPath('/me/preferences'), { signal, parse: parsePreferences });
+}
+
+/** `PATCH /me/preferences` with only the fields that changed; the answer is all of them, as saved. */
+export function updatePreferences(
+  api: ApiClient,
+  update: RequestJson<'/me/preferences', 'patch'>,
+): Promise<ApiResult<ResponseJson<'/me/preferences', 'patch'>>> {
+  return api.request('PATCH', contractPath('/me/preferences'), { body: update, parse: parsePreferences });
 }
 
 type UsersQuery = QueryParams<'/users', 'get'>;
@@ -138,7 +141,7 @@ export function parseUserSummary(data: unknown): Schemas['UserSummary'] | undefi
   return { id: data.id, displayName: data.displayName, jobTitle, department };
 }
 
-export function parseUser(data: unknown): UserWithTheme | undefined {
+export function parseUser(data: unknown): Schemas['User'] | undefined {
   const summary = parseUserSummary(data);
   if (summary === undefined || !isRecord(data) || typeof data.email !== 'string') return undefined;
   const location = nullableText(data.location);
@@ -146,11 +149,7 @@ export function parseUser(data: unknown): UserWithTheme | undefined {
   const bio = nullableText(data.bio);
   const timeZone = nullableText(data.timeZone);
   if (location === undefined || pronouns === undefined || bio === undefined || timeZone === undefined) return undefined;
-  // TODO(Menkent): the person's theme, from Martin's `feature/menkent-theme` (not in the generated
-  // types yet). Kept only when it's one the app knows; otherwise the device's cached choice stays.
-  const theme = parseThemePreference(data.theme);
   return {
-    ...(theme !== undefined ? { theme } : {}),
     ...summary,
     email: data.email,
     location,
@@ -171,6 +170,16 @@ export function parseUserProfile(data: unknown): Schemas['UserProfile'] | undefi
   const manager = data.manager === null || data.manager === undefined ? null : parseUserSummary(data.manager);
   if (manager === undefined) return undefined;
   return { ...user, manager, reports: parseList(data.reports, parseUserSummary) ?? [] };
+}
+
+/**
+ * The person's preferences. A theme this app doesn't know (from a newer server) makes the answer
+ * malformed, rather than guessing at one: the device's cached choice stays until a known one arrives.
+ */
+export function parsePreferences(data: unknown): Schemas['Preferences'] | undefined {
+  if (!isRecord(data)) return undefined;
+  const theme = parseThemePreference(data.theme);
+  return theme === undefined ? undefined : { theme };
 }
 
 /**
