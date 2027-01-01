@@ -289,6 +289,30 @@ pub fn png(width: u32, height: u32, channels: usize, pixels: &[u8], extras: &Png
     out
 }
 
+/// A palette PNG of `indices` into `palette` (RGB triples), with a tRNS chunk of alpha values for
+/// the first entries when given.
+pub fn png_palette(
+    width: u32,
+    height: u32,
+    palette: &[u8],
+    transparency: Option<&[u8]>,
+    indices: &[u8],
+) -> Vec<u8> {
+    let mut info = png::Info::with_size(width, height);
+    info.color_type = png::ColorType::Indexed;
+    info.bit_depth = png::BitDepth::Eight;
+    info.palette = Some(palette.to_vec().into());
+    info.trns = transparency.map(|alpha| alpha.to_vec().into());
+    let mut out = Vec::new();
+    {
+        let encoder = png::Encoder::with_info(&mut out, info).unwrap();
+        let mut writer = encoder.write_header().unwrap();
+        writer.write_image_data(indices).unwrap();
+        writer.finish().unwrap();
+    }
+    out
+}
+
 /// A lossless WebP of `pixels` (RGB or RGBA), with EXIF, XMP and an ICC profile when asked.
 pub fn webp(
     width: u32,
@@ -449,6 +473,20 @@ pub fn gif_block_ends(bytes: &[u8]) -> Vec<(usize, u32)> {
         ends.push((at, frames));
     }
     ends
+}
+
+/// The extensions of a well-formed GIF, in order: each one's label and first sub-block (for an
+/// application extension, its name).
+pub fn gif_extensions(bytes: &[u8]) -> Vec<(u8, Vec<u8>)> {
+    let starts = gif_block_ends(bytes);
+    starts
+        .iter()
+        .filter(|&&(at, _)| bytes.get(at) == Some(&0x21))
+        .map(|&(at, _)| {
+            let len = bytes[at + 2] as usize;
+            (bytes[at + 1], bytes[at + 3..at + 3 + len].to_vec())
+        })
+        .collect()
 }
 
 /// A decoded frame of a GIF the pipeline produced.

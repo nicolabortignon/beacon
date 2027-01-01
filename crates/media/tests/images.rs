@@ -371,6 +371,28 @@ fn opaque_images_are_stored_as_jpeg() {
     assert_variants(&image, [(48, 32); 3], "image/webp");
     let full = decode(&image.variant(VariantName::Full).bytes);
     assert_eq!(full.rgba(5, 0), [5, 5, 5, 5]);
+
+    // Palette PNGs, in stripes of red, green, blue and yellow: opaque, then with yellow made
+    // transparent by a tRNS chunk.
+    let palette = [255, 0, 0, 0, 255, 0, 0, 0, 255, 255, 255, 0];
+    let indices: Vec<u8> = (0..48 * 32).map(|i| (i % 48 / 12) as u8).collect();
+    let image = process(
+        &png_palette(48, 32, &palette, None, &indices),
+        ImageFormat::Png,
+    );
+    assert_variants(&image, [(48, 32); 3], "image/jpeg");
+    let full = decode(&image.variant(VariantName::Full).bytes);
+    let stripes = [6, 18, 30, 42].map(|x| colour(full.rgba(x, 16)));
+    assert_eq!(stripes, ['R', 'G', 'B', 'Y']);
+
+    let image = process(
+        &png_palette(48, 32, &palette, Some(&[255, 255, 255, 0]), &indices),
+        ImageFormat::Png,
+    );
+    assert_variants(&image, [(48, 32); 3], "image/webp");
+    let full = decode(&image.variant(VariantName::Full).bytes);
+    assert_eq!(full.rgba(6, 16), [255, 0, 0, 255]);
+    assert_eq!(full.rgba(42, 16)[3], 0);
 }
 
 #[test]
@@ -448,8 +470,14 @@ fn animated_gifs_are_rebuilt_without_metadata() {
         assert_eq!(out.transparent, frame.transparent);
         assert_eq!(out.indices, frame.indices);
     }
-    // Only the looping extension and the frames' own blocks are left.
-    assert!(contains(&full.bytes, b"NETSCAPE2.0"));
+    // Only the looping extension and the frames' timing (graphic control) extensions are left.
+    let mut extensions = gif_extensions(&full.bytes);
+    assert_eq!(extensions.remove(0), (0xFF, b"NETSCAPE2.0".to_vec()));
+    assert_eq!(extensions.len(), frames.len());
+    assert!(
+        extensions.iter().all(|(label, _)| *label == 0xF9),
+        "{extensions:?}"
+    );
 
     // `large` and `thumb` are stills of the first frame: red, green, blue and white stripes.
     for name in [VariantName::Large, VariantName::Thumb] {
