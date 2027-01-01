@@ -2,8 +2,8 @@ import MarkdownIt from 'markdown-it';
 import { describe, expect, it } from 'vitest';
 import { createHrefEncoder, mapHost, toAscii } from './href';
 
-// punycode.js is markdown-it's dependency; this checks the port against it.
-const punycode = ((await import('punycode.js' as string)) as { default: { toASCII(input: string): string } }).default;
+// markdown-it converts a host with punycode.js in its own normalizeLink, which checks the port.
+const reference = new MarkdownIt();
 
 /** A small deterministic generator, so a failure names the same input each run. */
 function random(seed: number): () => number {
@@ -14,7 +14,7 @@ function random(seed: number): () => number {
   };
 }
 
-const PIECES = ['a', 'Z', '0', '-', '.', '@', 'ü', 'ß', 'Σ', 'ς', 'İ', '例', 'テ', '😀', '\u3002', '\uff0e', '\uff61', 'ａ', 'ℌ'];
+const PIECES = ['a', 'Z', '0', '-', '.', 'ü', 'ß', 'Σ', 'ς', 'İ', '例', 'テ', '😀', '\u3002', '\uff0e', '\uff61', 'ａ', 'ℌ'];
 
 describe('toAscii', () => {
   it('converts as punycode.js converts', () => {
@@ -23,8 +23,15 @@ describe('toAscii', () => {
       let domain = '';
       const length = Math.floor(next() * 12);
       for (let index = 0; index < length; index++) domain += PIECES[Math.floor(next() * PIECES.length)] ?? '';
-      expect(toAscii(domain), JSON.stringify(domain)).toBe(punycode.toASCII(domain));
+      expect(`http://${toAscii(domain)}/`, JSON.stringify(domain)).toBe(reference.normalizeLink(`http://${domain}/`));
     }
+  });
+
+  it('converts only the host after a user name, as punycode.js does', () => {
+    expect(toAscii('ü@ü.de')).toBe('ü@xn--tda.de');
+    expect(toAscii('a@b@ü.de')).toBe('a@b');
+    expect(toAscii('@ü')).toBe('@xn--tda');
+    expect(toAscii('例@例え。テスト')).toBe('例@xn--r8jz45g.xn--zckzah');
   });
 
   it('converts each label with anything but ASCII, keeping the case of ASCII letters', () => {
