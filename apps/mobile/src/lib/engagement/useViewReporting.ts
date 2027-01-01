@@ -58,7 +58,7 @@ const HALF = SEEN_LIMITS.visibleFraction * 100;
  * post taller than the screen, when it fills at least half of it. `postOf` picks the post out of a
  * row, or null for rows that aren't posts.
  */
-export function usePostViewability<T>(postOf: (item: T) => ViewedPost | null): readonly ViewabilityPair[] {
+export function usePostViewability<T>(postOf: (item: T) => ViewedPost | null): ViewabilityPair[] {
   useViewReporter();
   const id = useId();
   const postOfRef = useRef(postOf);
