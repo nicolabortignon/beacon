@@ -11,6 +11,7 @@ use crate::auth::{password, session};
 use crate::config::Config;
 use crate::link_previews::LinkPreviews;
 use crate::media::Media;
+use crate::media::sandbox::Worker;
 use crate::media::store::LocalStore;
 use crate::{AppState, VERSION, app, cleanup, db, jobs, realtime, setup};
 
@@ -18,6 +19,7 @@ use crate::{AppState, VERSION, app, cleanup, db, jobs, realtime, setup};
 /// HTTP, then lets in-flight requests finish before returning.
 pub async fn run(config: Config) -> anyhow::Result<()> {
     let media = open_media(&config)?;
+    check_media_worker(&media).await?;
     let link_previews = LinkPreviews::from_config(config.link_previews, &config.link_preview_deny)
         .context("can't set up link previews")?;
     if !link_previews.enabled() {
@@ -122,7 +124,37 @@ fn open_media(config: &Config) -> anyhow::Result<Media> {
         )
     })?;
     tracing::info!(path = %dir.display(), "media directory ready");
-    Ok(Media::new(store, config.upload_max_bytes()))
+    let worker = match &config.media_worker {
+        Some(path) => Worker::new(path),
+        None => Worker::next_to_server(),
+    }
+    .with_memory(config.media_worker_memory_bytes());
+    Ok(Media::new(store, config.upload_max_bytes()).with_worker(worker))
+}
+
+/// Runs the media worker once: it must start and be contained (an empty environment, descriptors
+/// 0 to 2 only, `/` as its directory, its limits set), or no image could be processed safely, so
+/// the server refuses to start.
+async fn check_media_worker(media: &Media) -> anyhow::Result<()> {
+    let worker = media.worker();
+    let check = worker.check().await.with_context(|| {
+        format!(
+            "the media worker ({}) doesn't work; it should be next to the server's executable, \
+             or at BEACON_MEDIA_WORKER",
+            worker.path().display()
+        )
+    })?;
+    tracing::info!(
+        path = %worker.path().display(),
+        took_ms = check.took.as_millis(),
+        memory_mb = worker.memory() / (1024 * 1024),
+        address_space_enforced = check.report.address_space_enforced,
+        "media worker ready"
+    );
+    if cfg!(target_os = "linux") && !check.report.address_space_enforced {
+        tracing::warn!("the media worker's address-space limit isn't enforced");
+    }
+    Ok(())
 }
 
 /// Serves the application on `listener` until `shutdown` completes, then waits for in-flight
