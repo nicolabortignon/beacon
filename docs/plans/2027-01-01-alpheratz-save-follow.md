@@ -139,13 +139,18 @@ No new event. Settings are private, so they can't ride on `post.updated` (a grou
   Labels say what pressing does, from the current state. Then the existing items (edit, pin, announcement, poll, delete).
 - **Optimistic:** the post's viewer fields change at once in every cached copy (`patchCachedPost`); the server's answer then writes all three. On failure the copy goes back and a toast explains ("The post wasn't saved. …", with `saved_limit`'s own words).
 - **Announcements:** each change is announced politely through the shared announcer (`ui/announce`): "Post saved.", "Removed from saved.", "Following this post. You'll be notified about new comments.", "Unfollowed. You'll still be notified about replies and mentions.", "Post muted. You won't be notified about it.", "Post unmuted."
-- **"Saved" marker:** a saved post shows "Saved" with a bookmark in its meta row, like "Pinned", so the change is visible too.
+- **"Saved" and "Muted" markers:** a saved post shows "Saved" with a bookmark in its meta row, like "Pinned", so the change is visible too; a muted post shows "Muted" (VolumeOff), and screen readers hear "Muted: you won't be notified about this post. Unmute it from the post's actions.", so a mention that didn't reach the reader has an explanation and a way back.
+- **Badges:** muting or unmuting invalidates the notifications (`notificationKeys.all`) once the server has it, since muting hides what the post already told.
+- **Quick changes:** only the last change's answer is shown and announced; a failed change that a change to another setting followed still shows its toast and puts its own setting back.
 - **Saved page** (`/saved`, `routes/saved.tsx`): the saved posts as post cards, a page at a time; the page grows with them and "Show more saved posts" loads the next page (`lib/useShowMore.ts`, layout rule 1); an empty state that says how to save. Its pages are cached as a feed (`['feed', 'saved']`, `FeedSource` `saved`), so edits, deletions, reactions and live updates reach them like any feed. A post removed from Saved while the page is open stays, with "Save post" in its menu, until the page is next opened: nothing moves under the reader, and a mistake is one press to undo.
 - **Reaching it:** "Saved" on the Me page (the Me tab, narrow screens), and "Saved posts" on the reader's own profile. **For Aston:** a "Saved" item in the account menu (`app/AppShell.tsx`, between Profile and Settings) linking to `/saved`, so wide screens reach it directly.
 
 ### Mobile
 - **Action sheet** (`components/PostCard.tsx`, `lib/groups.ts` `postMenuActions`): the same six actions and labels, first, with hints; every post now has "More".
-- **Optimistic** through the app's event bus (`post-patched` with the viewer fields), put back on failure with the usual failure dialog; announced with `AccessibilityInfo`.
+- **Optimistic** through the app's event bus (`post-patched` with `settings`, which each screen sets in its own copy's `viewer`, leaving its other flags), put back on failure with the usual failure dialog; announced with `AccessibilityInfo`. Quick changes and failures as on the web.
+- **Live updates:** a live refresh of an edited post (`post-refreshed`) keeps the settings shown here when the reader changed them while it was on its way, or still is (`ownSettings` in `lib/postSettings.ts`, applied by `lib/live/routing.ts`): the fetched copy may predate the change.
+- **Badges:** muting or unmuting calls `notificationsStore.invalidate()` once the server has it.
+- **"Muted" marker** in the post's header, beside "Pinned", with the spoken label "Muted: you won't be notified about this post. Unmute it from More actions."
 - **Saved screen** (`app/saved.tsx`), from a "Saved" row on the Me tab: the list as a feed (`FeedList`, scope `saved`), pull to refresh, next pages near the end. Its background checks for new posts are off (the list is in saving order, not post order), so it refreshes when pulled or opened.
 
 ### Accessibility
@@ -165,3 +170,11 @@ No new event. Settings are private, so they can't ride on `post.updated` (a grou
 - **Policy:** `track_post` in every group table; `notify` and `show_notification` with `muted`.
 
 **TypeScript:** the contract checks under `npm run typecheck`; Vitest for the menu items and their labels, optimistic changes and rollback, announcements, the Saved page (list, empty state, Show more, errors) and mobile's pure helpers (menu actions, feed patches, `saved_limit` wording).
+
+---
+
+## Follow-ups
+
+- **A partial index for unread followed-post notifications.** Replacing a follower's unread `followed_post_comment` deletes by `post_id`, recipients, kind and `read_at is null`, which `notifications_post_idx (post_id)` serves well while a post has few notifications. If very busy posts make it slow, add `(recipient_id, post_id) where kind = 'followed_post_comment' and read_at is null`. Skipped for now.
+- **Settings across devices:** a per-person `post.settings.changed` event, if people miss changes made on another device (see "Realtime").
+- **Saved on mobile's cards:** mobile shows "Muted" but not yet "Saved" in a post's header, as the web does.
