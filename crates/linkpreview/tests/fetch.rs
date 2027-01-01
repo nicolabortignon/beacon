@@ -915,6 +915,53 @@ async fn the_pieces_a_preview_reads_are_counted_across_its_images() {
 }
 
 #[tokio::test]
+async fn endless_interim_responses_time_out_early() {
+    // The HTTP client skips 1xx responses, however many come, without a word to the fetcher.
+    let server = Server::start_on_own_thread(|_| Reply::EarlyHints);
+    let limits = Limits {
+        headers_timeout: Duration::from_secs(1),
+        total_timeout: Duration::from_secs(30),
+        ..Limits::default()
+    };
+
+    let fetcher = fetcher(TestSeam::allowing(server.addr).limits(limits));
+    let (preview, cpu, wall) = measure(fetcher.preview(&server.url("/"))).await;
+
+    let error = preview.unwrap_err();
+    assert!(matches!(error, PreviewError::Timeout), "{error:?}");
+    // About a second of each in a release build. In a debug build, parsing is slow enough that
+    // the runtime's one thread looks at its timers only 2 or 3 seconds later; a fetcher without
+    // the limit would go on for all 30.
+    assert!(wall < Duration::from_secs(15), "took {wall:?}");
+    assert!(cpu < Duration::from_secs(10), "used {cpu:?} of CPU");
+}
+
+#[tokio::test]
+async fn the_wait_for_headers_is_limited_across_a_previews_requests() {
+    let server = Server::start(|request| {
+        let reply = match request.path.as_str() {
+            "/" => Reply::redirect("/next"),
+            _ => Reply::html(PAGE),
+        };
+        Reply::After(Duration::from_millis(600), Box::new(reply))
+    })
+    .await;
+    let limits = Limits {
+        headers_timeout: Duration::from_secs(1),
+        total_timeout: Duration::from_secs(30),
+        ..Limits::default()
+    };
+
+    let error = fetcher(TestSeam::allowing(server.addr).limits(limits))
+        .preview(&server.url("/"))
+        .await
+        .unwrap_err();
+
+    assert!(matches!(error, PreviewError::Timeout), "{error:?}");
+    assert_eq!(server.paths(), ["/", "/next"]);
+}
+
+#[tokio::test]
 async fn a_slow_image_is_dropped_within_the_time_limit() {
     let server = Server::start(|request| match request.path.as_str() {
         "/" => Reply::html(r#"<meta property="og:title" content="Fast page"><meta property="og:image" content="/slow.png">"#),
@@ -992,6 +1039,7 @@ async fn the_production_limits_are_the_plans() {
             max_html_bytes: MIB,
             max_image_bytes: 5 * MIB,
             max_body_frames: 16 * 1024,
+            headers_timeout: Duration::from_secs(3),
         }
     );
 }

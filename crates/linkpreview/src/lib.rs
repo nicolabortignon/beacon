@@ -14,7 +14,8 @@
 //!     addresses it returned;
 //!   - redirects are followed by hand, at most 5, each checked again from scratch, and a whole
 //!     preview makes at most 10 requests, its images' included;
-//!   - 3 seconds to connect, and 6 for the whole preview, image included;
+//!   - 3 seconds to connect, 3 in all for responses to start (connecting included), and 6 for
+//!     the whole preview, image included;
 //!   - HTML is read up to 1 MiB and no further than `</head>`: `og:*`, then `twitter:*`, then
 //!     `<title>` and `<meta name="description">`;
 //!   - an image is kept only if it's at most 5 MiB and its bytes say JPEG, PNG, GIF or WebP. A

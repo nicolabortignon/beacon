@@ -10,7 +10,7 @@ use std::time::Duration;
 use encoding_rs::Encoding;
 use reqwest::header::{ACCEPT, CONTENT_TYPE, HeaderValue, LOCATION};
 use reqwest::{Client, Response, StatusCode};
-use tokio::time::{Instant, timeout_at};
+use tokio::time::{Instant, timeout, timeout_at};
 use url::Url;
 
 use crate::canonical::canonicalise;
@@ -64,6 +64,11 @@ pub struct Limits {
     /// Pieces of response bodies a whole preview reads, at most. A body sent a byte at a time
     /// costs CPU time for every piece, however few its bytes.
     pub max_body_frames: usize,
+    /// How long a whole preview may wait for responses to start, across all its requests:
+    /// connecting, sending each request and receiving its status line and headers. The HTTP
+    /// client skips `1xx` responses however many come, so endless `103 Early Hints` would
+    /// otherwise cost CPU time for as long as the preview lasts.
+    pub headers_timeout: Duration,
 }
 
 impl Limits {
@@ -76,6 +81,7 @@ impl Limits {
         max_html_bytes: MIB,
         max_image_bytes: 5 * MIB,
         max_body_frames: 16 * 1024,
+        headers_timeout: Duration::from_secs(3),
     };
 }
 
@@ -139,7 +145,8 @@ pub enum PreviewError {
     RedirectLoop,
     #[error("a redirect's Location isn't a URL")]
     BadRedirect,
-    /// The connection didn't open in 3 seconds, or the preview wasn't done in 6.
+    /// The connection didn't open in 3 seconds, responses took over 3 seconds in all to start,
+    /// or the preview wasn't done in 6.
     #[error("the site took too long")]
     Timeout,
     /// The final response wasn't a success.
@@ -286,6 +293,7 @@ impl Fetcher {
         let mut budget = Budget {
             requests: self.limits.max_requests,
             frames: self.limits.max_body_frames,
+            headers: self.limits.headers_timeout,
         };
         let page = timeout_at(deadline, self.page(url, &mut budget))
             .await
@@ -402,12 +410,15 @@ impl Fetcher {
         loop {
             self.policy.check(&url)?;
             budget.take_request()?;
-            let response = self
-                .client
-                .get(url.clone())
-                .header(ACCEPT, accept)
-                .send()
-                .await
+            let started = Instant::now();
+            let sent = timeout(
+                budget.headers,
+                self.client.get(url.clone()).header(ACCEPT, accept).send(),
+            )
+            .await;
+            budget.headers = budget.headers.saturating_sub(started.elapsed());
+            let response = sent
+                .map_err(|_| PreviewError::Timeout)?
                 .map_err(request_error)?;
             let status = response.status();
             let is_redirect = matches!(
@@ -520,12 +531,15 @@ enum Page {
 }
 
 /// What a preview may still spend. Bytes alone don't measure its cost: every request and every
-/// piece of a body costs CPU time, however small.
+/// piece of a body costs CPU time, however small, and so can waiting for headers, since the HTTP
+/// client skips `1xx` responses however many come.
 struct Budget {
     /// Requests, redirects included.
     requests: usize,
     /// Pieces of response bodies, as the connection delivers them.
     frames: usize,
+    /// Time to wait for responses to start, connecting included.
+    headers: Duration,
 }
 
 impl Budget {
@@ -538,7 +552,7 @@ impl Budget {
     }
 
     fn is_spent(&self) -> bool {
-        self.requests == 0 || self.frames == 0
+        self.requests == 0 || self.frames == 0 || self.headers.is_zero()
     }
 }
 

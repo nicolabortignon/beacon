@@ -48,6 +48,10 @@ pub enum Reply {
         content_type: String,
         prefix: Vec<u8>,
     },
+    /// `103 Early Hints` responses, one after another, until the client goes away.
+    EarlyHints,
+    /// Another reply, after a pause.
+    After(Duration, Box<Reply>),
     /// The headers and `prefix`, then nothing more for a minute.
     Stall {
         content_type: String,
@@ -99,7 +103,8 @@ impl Reply {
 pub struct Server {
     pub addr: SocketAddr,
     requests: Arc<Mutex<Vec<Request>>>,
-    /// Body bytes sent by `Reply::Endless` and `Reply::Drip` replies after their prefix.
+    /// Body bytes sent by `Reply::Endless` and `Reply::Drip` replies after their prefix, and
+    /// every byte sent by `Reply::EarlyHints` replies.
     pub endless_bytes: Arc<AtomicUsize>,
     /// Dropped with the server, which stops it accepting connections.
     _stop: oneshot::Sender<()>,
@@ -201,7 +206,11 @@ async fn serve(
         return;
     };
     requests.lock().unwrap().push(request.clone());
-    match handler(&request) {
+    respond(&mut stream, handler(&request), &endless_bytes).await;
+}
+
+async fn respond(stream: &mut TcpStream, reply: Reply, endless_bytes: &AtomicUsize) {
+    match reply {
         Reply::Full {
             status,
             headers,
@@ -224,14 +233,14 @@ async fn serve(
             content_type,
             prefix,
         } => {
-            if write_chunked_head(&mut stream, &content_type, &prefix)
+            if write_chunked_head(stream, &content_type, &prefix)
                 .await
                 .is_err()
             {
                 return;
             }
             let filler = vec![b'x'; 16 * 1024];
-            while write_chunk(&mut stream, &filler).await.is_ok() {
+            while write_chunk(stream, &filler).await.is_ok() {
                 endless_bytes.fetch_add(filler.len(), Ordering::Relaxed);
             }
         }
@@ -241,7 +250,7 @@ async fn serve(
         } => {
             // Each write leaves as a packet of its own.
             let _ = stream.set_nodelay(true);
-            if write_chunked_head(&mut stream, &content_type, &prefix)
+            if write_chunked_head(stream, &content_type, &prefix)
                 .await
                 .is_err()
             {
@@ -251,11 +260,21 @@ async fn serve(
                 endless_bytes.fetch_add(1, Ordering::Relaxed);
             }
         }
+        Reply::EarlyHints => {
+            let hints = b"HTTP/1.1 103 Early Hints\r\n\r\n".repeat(1024);
+            while stream.write_all(&hints).await.is_ok() {
+                endless_bytes.fetch_add(hints.len(), Ordering::Relaxed);
+            }
+        }
+        Reply::After(pause, reply) => {
+            tokio::time::sleep(pause).await;
+            Box::pin(respond(stream, *reply, endless_bytes)).await;
+        }
         Reply::Stall {
             content_type,
             prefix,
         } => {
-            let _ = write_chunked_head(&mut stream, &content_type, &prefix).await;
+            let _ = write_chunked_head(stream, &content_type, &prefix).await;
             tokio::time::sleep(Duration::from_secs(60)).await;
         }
         Reply::Hang => tokio::time::sleep(Duration::from_secs(60)).await,
