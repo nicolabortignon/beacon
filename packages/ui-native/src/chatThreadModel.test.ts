@@ -25,6 +25,7 @@ import {
   type ChatMessage,
   type ChatMessageRow,
   type ChatThreadRow,
+  messageAvatar,
 } from './chatThreadModel';
 
 const schemes = ['light', 'dark'] as const;
@@ -598,5 +599,11 @@ describe('showsNewMessages', () => {
   it('stays until the reader is back at the latest message', () => {
     expect(showsNewMessages(true, before, before, false)).toBe(true);
     expect(showsNewMessages(true, before, before, true)).toBe(false);
+  });
+});
+
+describe('messageAvatar', () => {
+  it('gives the author’s initials their own colour, through their account id', () => {
+    expect(messageAvatar({ authorId: 'u-ada', authorName: 'Ada Lovelace' })).toEqual({ name: 'Ada Lovelace', id: 'u-ada' });
   });
 });

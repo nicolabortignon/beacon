@@ -149,6 +149,14 @@ export function typingText(names: readonly string[]): string | null {
   return 'Several people are typing…';
 }
 
+/**
+ * The avatar beside the first message of a group: the author's initials in their own colour, which
+ * their account id picks (as everywhere a person's initials show).
+ */
+export function messageAvatar(message: Pick<ChatMessage, 'authorId' | 'authorName'>): { readonly name: string; readonly id: string } {
+  return { name: message.authorName, id: message.authorId };
+}
+
 /** A message's accessible label: "Ada Lovelace, 14:05: text"; own ones are "You, …", plus ", Not sent" when sending failed. */
 export function messageLabel(message: ChatMessage): string {
   const who = message.isOwn ? 'You' : message.authorName;

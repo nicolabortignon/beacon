@@ -28,12 +28,14 @@ import {
 import { ProgressCircle } from './ActionButton';
 import { Avatar } from './Avatar';
 import { Button } from './Button';
+import { boxShadow } from './shadow';
 import {
   RETRY_LABEL,
   appendsOwnMessage,
   bubbleColors,
   firstUnreadMessageId,
   isNearEnd,
+  messageAvatar,
   newMessageAnnouncement,
   shouldLoadOlder,
   showsNewMessages,
@@ -290,7 +292,7 @@ export function ChatThread({
       {newMessages ? (
         // Neutral, not accent: the Send button is the view's one accent element.
         <View style={{ position: 'absolute', bottom: spacing[200], left: 0, right: 0, alignItems: 'center' }}>
-          <Button variant="primary" onPress={jumpToLatest} accessibilityHint="Goes to the latest message">
+          <Button variant="primary" onPress={jumpToLatest} accessibilityHint="Goes to the latest message" style={{ boxShadow: boxShadow(theme.shadows.elevated) }}>
             New messages
           </Button>
         </View>
@@ -389,7 +391,7 @@ const MessageRow = memo(function MessageRow({ message, groupStart, time, label, 
     // Groups are set apart; bubbles within a group stack tightly.
     <View style={{ paddingHorizontal: spacing[300], paddingTop: groupStart ? spacing[300] : spacing[50] }}>
       <View accessible accessibilityLabel={label} style={{ flexDirection: 'row', justifyContent: isOwn ? 'flex-end' : 'flex-start', gap: spacing[100] }}>
-        {isOwn ? null : groupStart ? <Avatar name={message.authorName} size={AVATAR_SIZE} /> : <View style={{ width: AVATAR_SIZE }} />}
+        {isOwn ? null : groupStart ? <Avatar {...messageAvatar(message)} size={AVATAR_SIZE} /> : <View style={{ width: AVATAR_SIZE }} />}
         <View style={{ flexShrink: 1, maxWidth: '80%', alignItems: isOwn ? 'flex-end' : 'flex-start', gap: spacing[50] }}>
           {groupStart ? (
             <View style={{ flexDirection: 'row', alignItems: 'baseline', gap: spacing[100] }}>
