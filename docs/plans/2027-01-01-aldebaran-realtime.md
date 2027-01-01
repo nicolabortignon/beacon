@@ -55,6 +55,8 @@
 
 Counts are read when the event is delivered, not when it was written, so the last event for a post always carries its settled counts. Events whose post or comment has since been deleted are dropped, except `post.deleted` and `comment.deleted`.
 
+**Clocks and timing.** Cursors are sealed with the time an event was numbered (the database's clock), but never later than the server's own now, and judged by the server's clock, so a database clock running ahead can't make fresh cursors look ahead of the stream. Live delivery goes in batches, and count changes are merged within a batch; how events fall into batches depends on when the dispatcher is woken, which any commit does. So how many `reactions.changed` a burst becomes, and how soon they arrive, varies with the server's load, as latency does with any shared server; it carries no content or counts from groups a person can't read. Accepted.
+
 ### Close codes
 
 | Code | Meaning | Client |
@@ -72,17 +74,18 @@ Counts are read when the event is delivered, not when it was written, so the las
 | Limit | Value | Why |
 |---|---|---|
 | Sockets per person | 5 | Tabs and a phone; a sixth handshake is `429`. |
+| Sockets opened per person | 30 a minute (the rate limiter's `RealtimeConnect`; refused handshakes don't count) | A client reconnecting in a loop can't make the server replay for it over and over; then `429` with `Retry-After`. |
 | Sockets per IP address | 1,000 | A single host can't take the whole server; offices behind one NAT still fit (about 1,500 sockets are expected for 3,000 people in all). Behind a reverse proxy, set `BEACON_TRUSTED_PROXIES`, as for the other per-IP limits. |
 | Sockets in all | 10,000 | Bounds memory: about 20 KiB a socket with its buffers and queue. |
 | Heartbeat | every 25 s | A WebSocket ping and a `heartbeat` message, under common 30–60 s proxy idle timeouts. |
-| Idle timeout | 60 s without a frame from the client | Two missed pings and some slack. |
+| Idle timeout | 60 s without a frame from the client, timed from the last one heard (not checked only at heartbeats) | Two missed pings and some slack. |
 | Client message | 1 KiB per message and frame | Clients send nothing. |
 | Socket buffers | 4 KiB read; writes flushed per message | The design doc's ~6.5 KB target instead of tungstenite's ~137 KB defaults. |
 | Queue per socket | 256 messages | About 5 s of a busy burst; then `4008`. |
 | Send timeout | 10 s per message | Then `4008`. |
 | Resume window | cursors up to 10 minutes old | Within retention with 5 minutes to spare. |
-| Replay | at most 1,000 events; more is `resync` | Catching up by REST is cheaper by then. Counted in events the person can read, so the answer never depends on activity elsewhere. |
-| Retention | events kept 15 minutes, pruned every minute | Replay needs no more than the resume window. |
+| Replay | at most 1,000 events; more is `resync` | Catching up by REST is cheaper by then. Counted in events the person can read, with count changes merged across the whole replay (not per page of 500, whose bounds depend on all activity), so neither the answer nor what's sent depends on activity elsewhere. |
+| Retention | events kept 15 minutes, pruned every minute, but only those the dispatcher has already routed | Replay needs no more than the resume window; events it hasn't reached (while the database was failing) are kept until it has. |
 | Delivery | woken by each commit, and every 1 s; batches of 500 | A missed wake-up costs at most a second. |
 | Session check | every 5 s | Sign-out and revocation close sockets at once; this catches the rest (deactivation, expiry). |
 | Shutdown | close `1001`, wait up to 5 s | Clients reconnect to the new server with jitter. |
@@ -141,7 +144,7 @@ create table realtime_state (
 Sample data writes no events: it's bulk seeding, and clients load it over REST. Accepting an invite and first-run setup add memberships for someone with no socket yet.
 
 ### Closing sockets
-- **Sign-out and revocation** (`POST /auth/logout`, `DELETE /me/sessions/{id}`, `POST /me/sessions/revoke-others`) close that session's sockets with `4001` as soon as they commit.
+- **Sign-out and revocation** (`POST /auth/logout`, `DELETE /me/sessions/{id}`, `POST /me/sessions/revoke-others`) close that session's sockets with `4001` as soon as they commit. A handshake that authenticated just before the revocation committed, and registers just after it closed the session's sockets, isn't caught then: the 5-second session check closes it, and it receives only what the person could read anyway. Accepted: closing that gap would mean a lock shared by every handshake and every sign-out.
 - **Everything else** that ends a session (deactivation, which revokes sessions in a trigger; expiry) is caught by the 5-second check, which uses the session extractor's conditions.
 - **On delivery** the dispatcher also reads whether each recipient is still active, so a deactivated person gets nothing even before their socket closes.
 

@@ -1166,3 +1166,92 @@ async fn polls_closing_by_themselves_send_changed_and_tell_the_voters(db: PgPool
     assert_eq!(bobs.event("poll.changed").await, closed);
     bobs.assert_quiet(Duration::from_millis(200)).await;
 }
+
+#[sqlx::test]
+async fn pruning_keeps_recent_events_and_those_not_yet_delivered(db: PgPool) {
+    // Events 1 to 3 are past their retention, 4 is recent; only 1 and 2 have been delivered.
+    sqlx::query(
+        "insert into realtime_events (id, user_id, kind, data, occurred_at, created_at) \
+         select n, gen_random_uuid(), 'post.deleted', '{}', now(), \
+                case when n < 4 then now() - interval '1 hour' else now() end \
+         from generate_series(1, 4) as n",
+    )
+    .execute(&db)
+    .await
+    .unwrap();
+
+    let pruned = beacon_server::realtime::prune(&db, 2).await.unwrap();
+
+    let left: Vec<i64> = sqlx::query_scalar("select id from realtime_events order by id")
+        .fetch_all(&db)
+        .await
+        .unwrap();
+    assert_eq!((pruned, left), (2, vec![3, 4]));
+}
+
+#[sqlx::test]
+async fn replay_merges_count_changes_across_its_pages(db: PgPool) {
+    let app = app_with(db, test_limits());
+    let owner = app.organisation().await;
+    let group = app.group(&owner, "Open", "open").await;
+    let post = app.write(&owner, &group, "Popular").await;
+    let server = TestServer::start(&app).await;
+    let mut socket = server.connect(&owner).await;
+    let cursor = socket.expect("ready").await["id"]
+        .as_str()
+        .unwrap()
+        .to_owned();
+    socket.close().await;
+
+    // More reaction changes to one post than a page of events holds.
+    sqlx::query(
+        "insert into realtime_outbox (group_id, kind, data) \
+         select $1, 'reactions.changed', jsonb_build_object('postId', $2::uuid, 'commentId', null) \
+         from generate_series(1, 700)",
+    )
+    .bind(id_of(&group))
+    .bind(id_of(&post))
+    .execute(&app.db)
+    .await
+    .unwrap();
+    app.state.realtime().wake();
+    server.caught_up().await;
+    let mut socket = server.connect_after(&owner, Some(&cursor)).await;
+
+    assert_eq!(
+        socket.expect("reactions.changed").await["data"]["postId"],
+        post["id"]
+    );
+    socket.expect("ready").await;
+}
+
+#[sqlx::test]
+async fn cursors_keep_working_when_the_database_clock_runs_ahead(db: PgPool) {
+    let app = app_with(db, test_limits());
+    let owner = app.organisation().await;
+    let group = app.group(&owner, "Open", "open").await;
+    let server = TestServer::start(&app).await;
+    let mut socket = server.connect(&owner).await;
+    let cursor = socket.expect("ready").await["id"]
+        .as_str()
+        .unwrap()
+        .to_owned();
+    socket.close().await;
+    let post = app.write(&owner, &group, "Written by a fast clock").await;
+    server.caught_up().await;
+    sqlx::query("update realtime_events set created_at = created_at + interval '1 hour'")
+        .execute(&app.db)
+        .await
+        .unwrap();
+
+    let mut socket = server.connect_after(&owner, Some(&cursor)).await;
+    let replayed = socket.expect("post.created").await;
+    socket.expect("ready").await;
+    socket.close().await;
+    let mut resumed = server
+        .connect_after(&owner, Some(replayed["id"].as_str().unwrap()))
+        .await;
+
+    assert_eq!(replayed["data"]["postId"], post["id"]);
+    resumed.expect("ready").await;
+}

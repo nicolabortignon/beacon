@@ -224,6 +224,39 @@ async fn nobody_opens_more_sockets_than_allowed(db: PgPool) {
 }
 
 #[sqlx::test]
+async fn nobody_opens_sockets_too_often(db: PgPool) {
+    let app = app_with(
+        db,
+        Limits {
+            per_person: 100,
+            ..test_limits()
+        },
+    );
+    let owner = app.organisation().await;
+    let ada = app.person("Ada", "member").await;
+    let server = TestServer::start(&app).await;
+
+    let mut open = Vec::new();
+    for _ in 0..30 {
+        open.push(server.ready(&owner).await);
+    }
+    let refused = server
+        .open(Handshake::bearer(&owner.token))
+        .await
+        .err()
+        .unwrap();
+
+    assert_eq!(
+        (refused.status, &refused.code),
+        (StatusCode::TOO_MANY_REQUESTS, &json!("rate_limited"))
+    );
+    let retry_after: u64 = refused.retry_after.unwrap().parse().unwrap();
+    assert!((1..=60).contains(&retry_after), "{retry_after}");
+    // Someone else isn't held back.
+    server.ready(&ada).await;
+}
+
+#[sqlx::test]
 async fn heartbeats_come_with_pings_and_a_cursor(db: PgPool) {
     let app = app_with(
         db,
@@ -264,6 +297,25 @@ async fn clients_that_stop_answering_are_closed_as_idle(db: PgPool) {
     tokio::time::sleep(Duration::from_millis(900)).await;
 
     assert_eq!(socket.close_code().await, Some(4010));
+}
+
+#[sqlx::test]
+async fn idle_clients_are_closed_on_time_not_at_the_next_heartbeat(db: PgPool) {
+    let app = app_with(
+        db,
+        Limits {
+            idle_timeout: Duration::from_millis(300),
+            ..test_limits()
+        },
+    );
+    let owner = app.organisation().await;
+    let server = TestServer::start(&app).await;
+    let mut socket = server.ready(&owner).await;
+
+    // The heartbeat is an hour away; the client says nothing.
+    let closed = tokio::time::timeout(Duration::from_secs(3), socket.close_code()).await;
+
+    assert_eq!(closed.ok().flatten(), Some(4010));
 }
 
 #[sqlx::test]

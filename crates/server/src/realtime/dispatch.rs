@@ -417,6 +417,7 @@ pub(crate) async fn prepare(
     }
     let events = merge(events, |event| &event.change);
     let facts = Facts::read(db, &events, recipients).await?;
+    let now = OffsetDateTime::now_utc().unix_timestamp();
     let mut prepared = Vec::with_capacity(events.len());
     for event in events {
         let Some(audience) = audience(&facts, event.scope) else {
@@ -425,9 +426,12 @@ pub(crate) async fn prepare(
         let Some(message) = message(&facts, &event) else {
             continue;
         };
+        // The database's clock and this server's may differ: an event is never sealed as
+        // newer than now here, so cursors are judged by one clock, and a fast database clock
+        // can't make them look ahead of the stream.
         let position = Position {
             id: event.id,
-            at: event.created_at.unix_timestamp(),
+            at: event.created_at.unix_timestamp().min(now),
         };
         let text = serde_json::to_string(&RealtimeMessage {
             id: key.seal(position),
@@ -441,6 +445,7 @@ pub(crate) async fn prepare(
                 text: Utf8Bytes::from(text),
             },
             audience,
+            merge: event.change.merge_key(),
         });
     }
     Ok(prepared)
@@ -692,12 +697,16 @@ pub(crate) async fn check_sessions(realtime: &Realtime, db: &PgPool) -> Result<(
     Ok(())
 }
 
-/// Deletes events older than [`RETENTION`]. Returns how many went.
-pub async fn prune(db: &PgPool) -> Result<u64, sqlx::Error> {
+/// Deletes events older than [`RETENTION`], of those up to `delivered` (the last event this
+/// server has routed), so events the dispatcher hasn't reached, while the database was failing,
+/// say, are kept until it has. Returns how many went.
+pub async fn prune(db: &PgPool, delivered: i64) -> Result<u64, sqlx::Error> {
     Ok(sqlx::query(
-        "delete from realtime_events where created_at < now() - make_interval(secs => $1)",
+        "delete from realtime_events \
+         where created_at < now() - make_interval(secs => $1) and id <= $2",
     )
     .bind(RETENTION.as_secs_f64())
+    .bind(delivered)
     .execute(db)
     .await?
     .rows_affected())
@@ -765,7 +774,7 @@ pub async fn run(state: AppState, db: PgPool) {
                 }
             }
             _ = pruning.tick() => {
-                if let Err(error) = prune(&db).await {
+                if let Err(error) = prune(&db, delivered).await {
                     tracing::warn!(%error, "can't delete old realtime events");
                 }
             }

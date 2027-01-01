@@ -20,6 +20,7 @@ use tokio::sync::{Notify, mpsc, watch};
 use uuid::Uuid;
 
 use super::cursor::{CursorKey, Position};
+use super::events::MergeKey;
 
 /// The numbers the realtime stream runs by. [`Limits::default`] is what servers use; tests
 /// shrink them.
@@ -145,6 +146,8 @@ pub(crate) enum Audience {
 pub(crate) struct Prepared {
     pub outgoing: Outgoing,
     pub audience: Audience,
+    /// What it may be merged on with later events (the counts it carries), if anything.
+    pub merge: Option<MergeKey>,
 }
 
 /// One registered socket, as the hub sees it.
@@ -515,6 +518,7 @@ mod tests {
                 text: Utf8Bytes::from(format!("event {id}")),
             },
             audience,
+            merge: None,
         }
     }
 

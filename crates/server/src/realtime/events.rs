@@ -321,7 +321,7 @@ pub(crate) enum Change {
 /// What two changes that may be merged have in common: only the last of them in a batch is
 /// delivered, with the counts as they are by then.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
-enum MergeKey {
+pub(crate) enum MergeKey {
     Reactions(Uuid, Option<Uuid>),
     Poll(Uuid),
     Seen(Uuid),
@@ -348,7 +348,7 @@ impl Change {
         serde_json::from_value(serde_json::json!({"kind": kind, "data": data})).ok()
     }
 
-    fn merge_key(&self) -> Option<MergeKey> {
+    pub(crate) fn merge_key(&self) -> Option<MergeKey> {
         match *self {
             Self::ReactionsChanged {
                 post_id,

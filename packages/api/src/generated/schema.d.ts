@@ -1338,8 +1338,8 @@ export interface paths {
          *     about a group's content reach whoever can read its posts when each is delivered;
          *     `membership.changed` only the person it's about. Resume by reconnecting with the `id` of the
          *     last message, within 10 minutes. With the session cookie, the handshake must come from
-         *     Beacon's own pages (its `Origin`). Each person may have 5 sockets open, and each IP address
-         *     1,000. Close codes: `1001` shutting down, `1009` a message over 1 KiB, `1011` server error,
+         *     Beacon's own pages (its `Origin`). Each person may have 5 sockets open, and open 30 a minute;
+         *     each IP address may have 1,000 open. Close codes: `1001` shutting down, `1009` a message over 1 KiB, `1011` server error,
          *     `4001` the session ended (sign in again), `4008` too slow and `4010` idle (reconnect and
          *     resume).
          */
@@ -7110,7 +7110,7 @@ export interface operations {
                     "application/problem+json": components["schemas"]["ApiProblem"];
                 };
             };
-            /** @description `rate_limited`: this person, or this address, has as many sockets open as allowed. */
+            /** @description `rate_limited`: this person, or this address, has as many sockets open as allowed, or this person opened 30 in the last minute. */
             429: {
                 headers: {
                     [name: string]: unknown;

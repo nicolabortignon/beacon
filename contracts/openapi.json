@@ -5815,7 +5815,7 @@
           "realtime"
         ],
         "summary": "Open the realtime stream",
-        "description": "Upgrades to a WebSocket that carries `RealtimeMessage`s, JSON text frames of\n`{id, type, data, at}`: first `resync` if `cursor` can't be used, or the events missed since\nit; then `ready`; then live events, with a `heartbeat` (and a ping) every 25 seconds. Events\nabout a group's content reach whoever can read its posts when each is delivered;\n`membership.changed` only the person it's about. Resume by reconnecting with the `id` of the\nlast message, within 10 minutes. With the session cookie, the handshake must come from\nBeacon's own pages (its `Origin`). Each person may have 5 sockets open, and each IP address\n1,000. Close codes: `1001` shutting down, `1009` a message over 1 KiB, `1011` server error,\n`4001` the session ended (sign in again), `4008` too slow and `4010` idle (reconnect and\nresume).",
+        "description": "Upgrades to a WebSocket that carries `RealtimeMessage`s, JSON text frames of\n`{id, type, data, at}`: first `resync` if `cursor` can't be used, or the events missed since\nit; then `ready`; then live events, with a `heartbeat` (and a ping) every 25 seconds. Events\nabout a group's content reach whoever can read its posts when each is delivered;\n`membership.changed` only the person it's about. Resume by reconnecting with the `id` of the\nlast message, within 10 minutes. With the session cookie, the handshake must come from\nBeacon's own pages (its `Origin`). Each person may have 5 sockets open, and open 30 a minute;\neach IP address may have 1,000 open. Close codes: `1001` shutting down, `1009` a message over 1 KiB, `1011` server error,\n`4001` the session ended (sign in again), `4008` too slow and `4010` idle (reconnect and\nresume).",
         "operationId": "connectRealtime",
         "parameters": [
           {
@@ -5874,7 +5874,7 @@
             }
           },
           "429": {
-            "description": "`rate_limited`: this person, or this address, has as many sockets open as allowed.",
+            "description": "`rate_limited`: this person, or this address, has as many sockets open as allowed, or this person opened 30 in the last minute.",
             "content": {
               "application/problem+json": {
                 "schema": {

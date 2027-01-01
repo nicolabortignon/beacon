@@ -1,6 +1,7 @@
 //! The WebSocket endpoint: the handshake's checks, then one task per socket that replays what
 //! was missed, says `ready`, and forwards live events, pings and heartbeats until it closes.
 
+use std::collections::HashMap;
 use std::convert::Infallible;
 use std::time::Duration;
 
@@ -18,10 +19,11 @@ use utoipa::IntoParams;
 
 use super::cursor::{CursorKey, Position};
 use super::dispatch;
-use super::events::{EmptyData, ReadyData, RealtimeEvent, RealtimeMessage};
+use super::events::{EmptyData, MergeKey, ReadyData, RealtimeEvent, RealtimeMessage};
 use super::hub::{Close, Limits, Realtime, Refused, Registration};
 use crate::AppState;
 use crate::auth::csrf;
+use crate::auth::rate_limit::{self, Limit};
 use crate::auth::session::{AuthSession, Credential};
 use crate::http::{ApiError, ApiQuery, Problem};
 
@@ -54,8 +56,8 @@ pub struct RealtimeQuery {
 /// about a group's content reach whoever can read its posts when each is delivered;
 /// `membership.changed` only the person it's about. Resume by reconnecting with the `id` of the
 /// last message, within 10 minutes. With the session cookie, the handshake must come from
-/// Beacon's own pages (its `Origin`). Each person may have 5 sockets open, and each IP address
-/// 1,000. Close codes: `1001` shutting down, `1009` a message over 1 KiB, `1011` server error,
+/// Beacon's own pages (its `Origin`). Each person may have 5 sockets open, and open 30 a minute;
+/// each IP address may have 1,000 open. Close codes: `1001` shutting down, `1009` a message over 1 KiB, `1011` server error,
 /// `4001` the session ended (sign in again), `4008` too slow and `4010` idle (reconnect and
 /// resume).
 #[utoipa::path(
@@ -71,7 +73,7 @@ pub struct RealtimeQuery {
         (status = 403, description = "`forbidden`: signed in with the cookie, but not from Beacon's own pages (another site's `Origin`, or none).", body = Problem, content_type = "application/problem+json"),
         (status = 422, description = "`validation_failed`: a `cursor` over 128 characters.", body = Problem, content_type = "application/problem+json"),
         (status = 426, description = "Not a WebSocket handshake.", body = Problem, content_type = "application/problem+json"),
-        (status = 429, description = "`rate_limited`: this person, or this address, has as many sockets open as allowed.", body = Problem, content_type = "application/problem+json"),
+        (status = 429, description = "`rate_limited`: this person, or this address, has as many sockets open as allowed, or this person opened 30 in the last minute.", body = Problem, content_type = "application/problem+json"),
         (status = 503, description = "`busy`: the stream is starting, shutting down or full; or the database isn't available yet.", body = Problem, content_type = "application/problem+json"),
     ),
 )]
@@ -99,10 +101,16 @@ pub(crate) async fn connect(
     let Ok(upgrade) = WebSocketUpgrade::from_request_parts(&mut parts, &state).await else {
         return Ok(upgrade_required());
     };
+    let attempt = [(Limit::RealtimeConnect, rate_limit::user_key(auth.user.id))];
+    state.rate_limiter().check(&attempt)?;
     let realtime = state.realtime().clone();
     let registration = realtime
         .register(auth.user.id, auth.session.id, auth.meta.ip)
-        .map_err(refusal)?;
+        .map_err(|refused| {
+            // Only sockets that open count.
+            state.rate_limiter().forgive(&attempt);
+            refusal(refused)
+        })?;
     let opening = opening(&realtime, query.cursor.as_deref(), &registration);
     let limits = realtime.limits();
     Ok(upgrade
@@ -277,10 +285,11 @@ async fn run(
                 send(socket, &mut registration.close, text, &limits).await?;
                 position = outgoing.position;
             }
+            // Nothing from the client (not even a pong) for the idle timeout: it's gone quiet.
+            () = tokio::time::sleep_until(heard + limits.idle_timeout) => {
+                return Err(Ended::Close(Close::Idle));
+            }
             _ = ticks.tick() => {
-                if heard.elapsed() >= limits.idle_timeout {
-                    return Err(Ended::Close(Close::Idle));
-                }
                 send(socket, &mut registration.close, Message::Ping(Bytes::new()), &limits).await?;
                 // Read before looking at the queue: once it's empty, every event up to `routed`
                 // has been sent or wasn't for this socket, so the cursor can move on.
@@ -301,8 +310,9 @@ async fn run(
 
 /// Sends the events after `from`, up to where this socket starts, that its person may receive
 /// now; or only `resync` when there are more than [`Limits::max_replay`] of them, since
-/// refetching is cheaper by then. What's counted is what this person may receive, so the
-/// answer never depends on activity they can't see.
+/// refetching is cheaper by then. What's counted is what this person may receive, with count
+/// changes merged across every page read (not just within one, whose bounds depend on all
+/// activity), so neither the answer nor what's sent depends on activity they can't see.
 async fn replay(
     socket: &mut WebSocket,
     registration: &mut Registration,
@@ -317,7 +327,7 @@ async fn replay(
         tracing::warn!(error = %error, "can't replay realtime events");
         Ended::Close(Close::Failed)
     };
-    let mut missed = Vec::new();
+    let mut missed = Missed::default();
     let mut after = from;
     while after < start.id {
         let (events, last) = dispatch::read(db, after, Some(start.id))
@@ -330,16 +340,68 @@ async fn replay(
         let prepared = dispatch::prepare(db, key, events, &[user])
             .await
             .map_err(|error| failed(&format!("{error:#}")))?;
-        missed.extend(prepared.into_iter().map(|event| event.outgoing.text));
+        for event in prepared {
+            missed.push(event.merge, event.outgoing.text);
+        }
         if missed.len() > limits.max_replay {
             let resync = socket_message(key, start, RealtimeEvent::Resync(EmptyData {}));
             return send(socket, &mut registration.close, resync, limits).await;
         }
     }
-    for text in missed {
+    for text in missed.into_texts() {
         send(socket, &mut registration.close, Message::Text(text), limits).await?;
     }
     Ok(())
+}
+
+/// The messages a replay will send, in order, keeping only the last of those merged on the same
+/// key (each carries the counts as they are now, so the last says everything).
+#[derive(Default)]
+struct Missed {
+    texts: Vec<Option<Utf8Bytes>>,
+    latest: HashMap<MergeKey, usize>,
+    len: usize,
+}
+
+impl Missed {
+    fn push(&mut self, merge: Option<MergeKey>, text: Utf8Bytes) {
+        let index = self.texts.len();
+        let replaced = merge.and_then(|key| self.latest.insert(key, index));
+        match replaced {
+            Some(earlier) => self.texts[earlier] = None,
+            None => self.len += 1,
+        }
+        self.texts.push(Some(text));
+        if self.texts.len() > 2 * self.len + 64 {
+            self.compact();
+        }
+    }
+
+    /// Drops the gaps left by merged messages, so memory follows what will be sent, however
+    /// many changes were merged.
+    fn compact(&mut self) {
+        let mut kept = Vec::with_capacity(self.len);
+        let mut moved = HashMap::with_capacity(self.latest.len());
+        for (index, text) in std::mem::take(&mut self.texts).into_iter().enumerate() {
+            if let Some(text) = text {
+                moved.insert(index, kept.len());
+                kept.push(Some(text));
+            }
+        }
+        for index in self.latest.values_mut() {
+            *index = moved[index];
+        }
+        self.texts = kept;
+    }
+
+    /// How many will be sent. It never goes down as more are pushed.
+    fn len(&self) -> usize {
+        self.len
+    }
+
+    fn into_texts(self) -> impl Iterator<Item = Utf8Bytes> {
+        self.texts.into_iter().flatten()
+    }
 }
 
 /// A message of the socket's own (`resync`, `ready`, `heartbeat`) at `position`, sent now.
@@ -389,4 +451,31 @@ fn is_too_big(error: &axum::Error) -> bool {
     std::error::Error::source(error)
         .and_then(|source| source.downcast_ref::<tungstenite::Error>())
         .is_some_and(|error| matches!(error, tungstenite::Error::Capacity(_)))
+}
+
+#[cfg(test)]
+mod tests {
+    use uuid::Uuid;
+
+    use super::*;
+
+    #[test]
+    fn replays_keep_the_last_of_merged_messages_in_order() {
+        let (post, other) = (Uuid::from_u128(1), Uuid::from_u128(2));
+        let mut missed = Missed::default();
+        missed.push(None, "created".into());
+        // Enough merged changes to compact several times on the way.
+        for n in 0..500 {
+            missed.push(Some(MergeKey::Poll(post)), format!("poll {n}").into());
+            if n == 100 {
+                missed.push(Some(MergeKey::Seen(other)), "seen".into());
+            }
+        }
+        missed.push(None, "deleted".into());
+        missed.push(Some(MergeKey::Seen(other)), "seen again".into());
+
+        assert_eq!(missed.len(), 4);
+        let texts: Vec<String> = missed.into_texts().map(|text| text.to_string()).collect();
+        assert_eq!(texts, ["created", "poll 499", "deleted", "seen again"]);
+    }
 }
