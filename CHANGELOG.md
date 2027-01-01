@@ -7,6 +7,8 @@ Each release opens with a one-line summary: a sentence under its heading, before
 
 ## [Unreleased]
 
+## [0.0.5] - 2027-01-01
+
 0.0.4's comments, reactions, polls, seen-by, photos, files and link previews reach the server: its image builds again.
 
 ### Fixed
