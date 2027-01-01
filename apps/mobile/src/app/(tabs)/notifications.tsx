@@ -6,7 +6,7 @@ export default function NotificationsScreen() {
     <Screen title="Notifications">
       <EmptyState
         icon="notifications"
-        title="You're all caught up"
+        title="Notifications are on their way"
         description="Mentions, replies and announcements will appear here."
       />
     </Screen>

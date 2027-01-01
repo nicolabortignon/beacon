@@ -221,6 +221,77 @@ export const colors: Readonly<Record<'light' | 'dark', ColorPalette>> = {
   },
 };
 
+/** A Spectrum 2 hue that initials are set on. */
+export type InitialsHue = 'red' | 'orange' | 'yellow' | 'chartreuse' | 'celery' | 'green' | 'seafoam' | 'turquoise' | 'cyan' | 'blue' | 'indigo' | 'purple' | 'fuchsia' | 'magenta' | 'pink' | 'cinnamon' | 'brown';
+
+/** The hues for initials, in the order a person's ID picks from. Only ever append. */
+export const initialsHues: readonly InitialsHue[] = [
+  'red',
+  'orange',
+  'yellow',
+  'chartreuse',
+  'celery',
+  'green',
+  'seafoam',
+  'turquoise',
+  'cyan',
+  'blue',
+  'indigo',
+  'purple',
+  'fuchsia',
+  'magenta',
+  'pink',
+  'cinnamon',
+  'brown',
+];
+
+/** Initials (`content`) on their circle (`background`), one hue in one colour scheme. */
+export interface InitialsColor {
+  readonly background: string;
+  readonly content: string;
+}
+
+export const initialsColors: Readonly<Record<'light' | 'dark', Readonly<Record<InitialsHue, InitialsColor>>>> = {
+  light: {
+    red: { background: 'rgb(255, 214, 209)', content: 'rgb(156, 33, 19)' },
+    orange: { background: 'rgb(255, 218, 158)', content: 'rgb(144, 51, 0)' },
+    yellow: { background: 'rgb(255, 222, 44)', content: 'rgb(114, 72, 0)' },
+    chartreuse: { background: 'rgb(208, 236, 70)', content: 'rgb(73, 87, 0)' },
+    celery: { background: 'rgb(157, 247, 92)', content: 'rgb(44, 92, 9)' },
+    green: { background: 'rgb(173, 238, 197)', content: 'rgb(2, 93, 60)' },
+    seafoam: { background: 'rgb(169, 237, 216)', content: 'rgb(3, 92, 80)' },
+    turquoise: { background: 'rgb(169, 236, 237)', content: 'rgb(3, 90, 98)' },
+    cyan: { background: 'rgb(183, 231, 252)', content: 'rgb(0, 87, 121)' },
+    blue: { background: 'rgb(203, 226, 254)', content: 'rgb(29, 62, 207)' },
+    indigo: { background: 'rgb(216, 222, 255)', content: 'rgb(84, 36, 219)' },
+    purple: { background: 'rgb(235, 218, 249)', content: 'rgb(115, 13, 204)' },
+    fuchsia: { background: 'rgb(250, 211, 255)', content: 'rgb(135, 27, 154)' },
+    magenta: { background: 'rgb(255, 213, 227)', content: 'rgb(163, 5, 62)' },
+    pink: { background: 'rgb(255, 211, 240)', content: 'rgb(152, 22, 104)' },
+    cinnamon: { background: 'rgb(244, 218, 203)', content: 'rgb(128, 62, 32)' },
+    brown: { background: 'rgb(239, 221, 195)', content: 'rgb(103, 76, 35)' },
+  },
+  dark: {
+    red: { background: 'rgb(87, 17, 7)', content: 'rgb(255, 134, 120)' },
+    orange: { background: 'rgb(80, 27, 0)', content: 'rgb(255, 137, 0)' },
+    yellow: { background: 'rgb(61, 39, 0)', content: 'rgb(218, 159, 0)' },
+    chartreuse: { background: 'rgb(39, 47, 0)', content: 'rgb(151, 181, 0)' },
+    celery: { background: 'rgb(21, 51, 1)', content: 'rgb(100, 190, 35)' },
+    green: { background: 'rgb(0, 51, 38)', content: 'rgb(24, 193, 110)' },
+    seafoam: { background: 'rgb(0, 50, 44)', content: 'rgb(14, 190, 156)' },
+    turquoise: { background: 'rgb(0, 49, 54)', content: 'rgb(16, 186, 202)' },
+    cyan: { background: 'rgb(0, 48, 65)', content: 'rgb(63, 177, 255)' },
+    blue: { background: 'rgb(12, 33, 117)', content: 'rgb(124, 169, 252)' },
+    indigo: { background: 'rgb(47, 0, 140)', content: 'rgb(153, 161, 255)' },
+    purple: { background: 'rgb(64, 0, 122)', content: 'rgb(197, 149, 240)' },
+    fuchsia: { background: 'rgb(79, 0, 95)', content: 'rgb(240, 122, 255)' },
+    magenta: { background: 'rgb(93, 0, 34)', content: 'rgb(255, 128, 171)' },
+    pink: { background: 'rgb(90, 0, 57)', content: 'rgb(255, 122, 210)' },
+    cinnamon: { background: 'rgb(79, 28, 7)', content: 'rgb(220, 154, 118)' },
+    brown: { background: 'rgb(58, 40, 14)', content: 'rgb(199, 163, 112)' },
+  },
+};
+
 export const spacing = {
   25: 1,
   50: 2,

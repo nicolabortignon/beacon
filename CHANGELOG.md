@@ -12,6 +12,44 @@ Search: find people, groups, posts and comments, with suggestions as you type.
 ### Added
 - Search, on web and mobile: people, groups, posts and comments, with matches highlighted. It finds only what you may see: active people, groups you can see (secret groups only if you're in them), and posts and comments in groups whose posts you can read now, never deleted ones. Words match in any form ("launches" finds "launch"), with "quoted phrases" and -word to leave a word out; #hashtags find posts that carry them. Suggestions of people and groups appear as you type. On web it's the Search page; on mobile, the search button on Home.
 
+## [0.0.12] - 2027-01-01
+
+Your account button is back in the top-right corner.
+
+### Fixed
+- The account button sits at the far right of the header again; since 0.0.11 it had drifted next to the search field on wide screens.
+
+## [0.0.11] - 2027-01-01
+
+Everyone's initials sit on their own colour from the Spectrum 2 palette, starting with your account button.
+
+### Added
+- People without a profile photo show their initials on a colour of their own, picked from their account so it's the same everywhere, on the web and in the mobile app: your account button at the top right, the Me page, profiles, posts, comments, reaction and seen-by lists, mention suggestions and group members. The 17 colours come from the Spectrum 2 palette, and the initials stay readable on every one, in light and dark themes.
+
+## [0.0.10] - 2027-01-01
+
+On phones the web app has a tab bar along the bottom, and a Me page.
+
+### Added
+- Mobile web tab bar: below 768px wide, Home, Groups, Chat, Notifications and Me sit in a bar along the bottom of the screen instead of a menu behind the header. The Me page has your profile, settings and sign-out. Chat and Notifications say they're on their way until those features arrive, on the web and in the mobile app alike.
+
+### Fixed
+- Keyboard focus is never hidden behind the sticky header or tab bar, error messages no longer cover the tab bar on phones, the Me tab is highlighted only on your own profile, and Admin shows as the current section on admin pages.
+
+## [0.0.9] - 2027-01-01
+
+Screen readers hear comments, reactions, polls and uploads through one shared announcer.
+
+### Changed
+- Screen-reader announcements for comments and replies, reactions, poll votes and uploads now come from one shared live region on the web. A message said twice is heard twice, and each is cleared a few seconds after it's spoken, so it isn't read out again at the end of a later page. Nothing changes on screen.
+
+## [0.0.8] - 2027-01-01
+
+The Groups and People pages grow with their lists and the whole page scrolls, so the version number stays at the bottom instead of being covered.
+
+### Fixed
+- Groups and People grow with their lists, and the whole page scrolls, so the version number stays at the bottom, after them. On Groups, the list spilled out of its box over the version number, and Discover kept loading more groups on its own until it had them all. Discover and the people directory now show 25 more at a time from a "Show more groups" or "Show more people" button under the list. Focus then moves to the first new one, or to "Try again" if they couldn't be loaded.
+
 ## [0.0.7] - 2027-01-01
 
 Organisation owners and admins join closed groups straight away, without asking.

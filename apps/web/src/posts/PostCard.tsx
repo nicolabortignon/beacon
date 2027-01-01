@@ -138,7 +138,7 @@ export const PostCard = memo(function PostCard({
       )}
       <div className={card}>
         <div className={header}>
-          <Initials name={post.author.displayName} />
+          <Initials name={post.author.displayName} id={post.author.id} />
           <div className={byline}>
             <Byline id={titleId} author={post.author} group={post.group} showGroup={showGroup} />
             <div className={metaRow}>

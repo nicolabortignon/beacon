@@ -1,5 +1,6 @@
-# Postgres for local development and tests. Start it once; it comes back by itself whenever
-# Docker starts, so tests and agents can always reach it without starting containers.
+# Postgres and a headless browser for local development, tests and visual checks. Start them
+# once; they come back by themselves whenever Docker starts, so tests and agents can always reach
+# them without starting containers.
 #
 #   docker compose -f deploy/compose.dev.yaml up -d
 #   DATABASE_URL=postgres://beacon:beacon@localhost:5432/beacon cargo test
@@ -28,6 +29,25 @@ services:
       interval: 2s
       timeout: 5s
       retries: 30
+
+  # A headless browser (Playwright's Chromium, Firefox and WebKit) that agents can drive for
+  # screenshots and visual checks, because a browser can't start in their macOS sandbox. Connect
+  # with playwright-core at ws://127.0.0.1:3300/, for example with scripts/dev/screenshot.mjs.
+  # From inside it, this Mac is host.docker.internal (a dev server must listen beyond localhost,
+  # e.g. `vite --host`), and the NAS is reachable on the local network as usual. The client's
+  # playwright-core version (package.json) must match the version below.
+  browser:
+    image: mcr.microsoft.com/playwright:v1.66.1-noble
+    restart: unless-stopped
+    init: true
+    user: pwuser
+    working_dir: /home/pwuser
+    command: ["npx", "-y", "playwright@1.66.1", "run-server", "--port", "3300", "--host", "0.0.0.0"]
+    ports:
+      - "127.0.0.1:3300:3300" # this Mac only, not the local network
+    extra_hosts:
+      - "host.docker.internal:host-gateway"
+    shm_size: "1gb"
 
 volumes:
   postgres:

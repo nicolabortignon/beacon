@@ -95,6 +95,33 @@ export const COLOR_ROLES = {
 
 const GRAY_STEPS = [25, 50, 75, 100, 200, 300, 400, 500, 600, 700, 800, 900, 1000] as const;
 
+// The Spectrum 2 hues that people's initials are set on, in colour-wheel order, without the grays
+// (which would read as "no colour"). The order is part of how a person's ID picks their hue
+// (src/initials.ts), so only ever add hues at the end: reordering would change everyone's colour.
+export const INITIALS_HUES = [
+  'red',
+  'orange',
+  'yellow',
+  'chartreuse',
+  'celery',
+  'green',
+  'seafoam',
+  'turquoise',
+  'cyan',
+  'blue',
+  'indigo',
+  'purple',
+  'fuchsia',
+  'magenta',
+  'pink',
+  'cinnamon',
+  'brown',
+] as const;
+// Initials at step 1100 on a step 300 background: about 6:1 on every hue in both schemes, as
+// Spectrum's hue scales are perceptually even (WCAG AA asks 4.5:1). Both steps flip in dark mode.
+const INITIALS_BACKGROUND_STEP = 300;
+const INITIALS_CONTENT_STEP = 1100;
+
 const CORNER_RADII = {
   none: 'corner-radius-none',
   small: 'corner-radius-small-default',
@@ -137,6 +164,7 @@ type NumberScale = Record<string, number>;
 export interface SpectrumModel {
   version: string;
   colors: Record<ColorScheme, Record<string, string | Record<string, string>>>;
+  initialsColors: Record<ColorScheme, Record<string, { background: string; content: string }>>;
   spacing: NumberScale;
   cornerRadius: NumberScale;
   borderWidth: NumberScale;
@@ -180,6 +208,17 @@ export function buildSpectrumModel({ version, tokens }: SpectrumSource): Spectru
       ...mapValues(COLOR_ROLES, (name) => color(name, scheme)),
       gray: Object.fromEntries(GRAY_STEPS.map((step) => [step, color(`gray-${step}`, scheme)])),
     })),
+    initialsColors: perScheme((scheme) =>
+      Object.fromEntries(
+        INITIALS_HUES.map((hue) => [
+          hue,
+          {
+            background: color(`${hue}-${INITIALS_BACKGROUND_STEP}`, scheme),
+            content: color(`${hue}-${INITIALS_CONTENT_STEP}`, scheme),
+          },
+        ]),
+      ),
+    ),
     spacing: numberedScale(tokens, /^spacing-(\d+)$/, invariantDimension),
     cornerRadius: mapValues(CORNER_RADII, invariantDimension),
     borderWidth: numberedScale(tokens, /^border-width-(\d+)$/, invariantDimension),
@@ -315,6 +354,24 @@ export function renderSpectrumModule(model: SpectrumModel): string {
     `export type ShadowName = ${Object.keys(SHADOWS).map((name) => `'${name}'`).join(' | ')};`,
     '',
     constant('colors', model.colors, "Readonly<Record<'light' | 'dark', ColorPalette>>"),
+    '',
+    '/** A Spectrum 2 hue that initials are set on. */',
+    `export type InitialsHue = ${INITIALS_HUES.map((hue) => `'${hue}'`).join(' | ')};`,
+    '',
+    '/** The hues for initials, in the order a person\'s ID picks from. Only ever append. */',
+    constant('initialsHues', INITIALS_HUES, 'readonly InitialsHue[]'),
+    '',
+    '/** Initials (`content`) on their circle (`background`), one hue in one colour scheme. */',
+    'export interface InitialsColor {',
+    '  readonly background: string;',
+    '  readonly content: string;',
+    '}',
+    '',
+    constant(
+      'initialsColors',
+      model.initialsColors,
+      "Readonly<Record<'light' | 'dark', Readonly<Record<InitialsHue, InitialsColor>>>>",
+    ),
     '',
     constant('spacing', model.spacing),
     '',

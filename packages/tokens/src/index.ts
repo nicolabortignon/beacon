@@ -7,6 +7,8 @@ export {
   focusRing,
   fontSize,
   fontWeight,
+  initialsColors,
+  initialsHues,
   lineHeight,
   lineHeightMultiplier,
   opacity,
@@ -16,9 +18,13 @@ export {
   spectrumTokensVersion,
   type ColorPalette,
   type GrayStep,
+  type InitialsColor,
+  type InitialsHue,
   type ShadowLayer,
   type ShadowName,
 } from './generated/spectrum';
+
+export { initialsHueFor } from './initials';
 
 export {
   TYPE_WEIGHTS,
