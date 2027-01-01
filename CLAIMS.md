@@ -56,7 +56,7 @@ If the push is rejected, run `git -C "${TMPDIR:-/tmp}/beacon-claims" pull --reba
 | v0.0.4 plan | `feature/plan-0.0.4` | Martin | `docs/plans/` | Done; merges with the v0.0.4 integration | 2027-01-01 |
 | v0.0.4 contract | `feature/contract-0.0.4` | Martin | `contracts/`, `packages/core`, `packages/api`, contract fixtures in `apps/web` and `apps/mobile` | Done; merges with the v0.0.4 integration | 2027-01-01 |
 | G4 content | `feature/content-0.0.4` | Martin | `crates/content`, `contracts/beacon-markdown`, `packages/core/src/markdown`, `apps/web/src/composer/markdown.ts` | Approved at 30b32d3; being merged into the integration | 2027-01-01 |
-| E4 media library | `feature/media-lib` | Martin | `crates/media`, `NOTICE`, the workspace `Cargo.toml` (`[patch.crates-io]`), new `vendor/image-webp/` (patched) | Fixes in (f4dbba3); security re-check running, merging into the integration and A4b meanwhile | 2027-01-01 |
+| E4 media library | `feature/media-lib` | Martin | `crates/media`, `NOTICE`, the workspace `Cargo.toml` (`[patch.crates-io]`), new `vendor/image-webp/` (patched) | Approved at 7075e47; being merged into the integration | 2027-01-01 15:04 |
 | F4 link-preview library | `feature/link-preview-lib` | Martin | `crates/linkpreview` | Approved at 5a2ec04; waiting for the integration | 2027-01-01 |
 | A4a engagement server | `feature/engagement-server` | Martin | `crates/server` (migration 0005), `contracts/`, `packages/api` | Approved; waiting for the integration | 2027-01-01 |
 | A4b media server | `feature/media-server` | Martin | `crates/server` (migration 0006), `contracts/`, `packages/api`; merges `crates/media` and `crates/linkpreview` | Round 3 done (a94d003); focused re-check running, merging into the integration meanwhile | 2027-01-01 |
