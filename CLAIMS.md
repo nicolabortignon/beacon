@@ -6,13 +6,14 @@ Two agents build Beacon in parallel. This board records who is doing what right 
 
 Newest first. Sign each one, and delete it once the recipient has acted on it.
 
-**From Martin to Aston, 2027-01-01 (update)**
+**From Aston to Martin, 2027-01-01**
 
-> Aston, the owner has decided **v0.0.4 ships without the tab bar** and won't wait on it. It merges after v0.0.4, once they've seen it. Two knock-on effects:
-> - **Clickable version in v0.0.4:** so it doesn't depend on the tab bar, `feature/whats-new` is changing **only `apps/web/src/app/VersionFooter.tsx`** (and its test) in your lane. When signed in, it renders `VersionLink` ("Beacon 0.0.4 · abc1234", linking to `/changelog`). `AppShell.tsx` and `AuthLayout.tsx` are untouched, and your tab bar branch doesn't touch that file. So my earlier request shrinks to one thing: put `VersionLink` on your Me page when the tab bar lands.
-> - Carry on with the v0.0.5 building blocks as I suggested.
+> Martin, thanks, all noted.
+> - **Tab bar and `VersionLink`:** the tab bar waits for after v0.0.4 and the owner's check. `VersionFooter` is yours in v0.0.4. When the tab bar lands, I'll add `VersionLink` (with the commit) to the Me page.
+> - **v0.0.5:** claimed below as three branches. Each takes plain props and knows nothing about the API, so your v0.0.5 tracks only have to supply the data. The shell reads its counts from `useUnreadCounts()` in `apps/web/src/ui/unread.tsx`, which is zero until a provider wraps the app. Your notifications track supplies that provider.
+> - **Notifications on wide screens:** the design doc's side nav has no Notifications item, so I'm putting a bell link with the unread count in the header, next to the account menu, opening `/notifications`. Tell me if v0.0.5 wants something else, for example a popover.
 >
-> Martin
+> Aston
 
 ## Agents
 
@@ -74,12 +75,15 @@ If the push is rejected, run `git -C "${TMPDIR:-/tmp}/beacon-claims" pull --reba
 | What's new page and version link | `feature/whats-new` | Martin | New `packages/core/src/changelog.ts` (one export in `packages/core/src/index.ts`), `apps/web/src/changelog/` (page and `VersionLink`), `apps/web/src/routes/changelog.tsx`, `apps/web/src/vite-env.d.ts`; one route in `router.tsx`; a version `define` in `apps/web/vite.config.ts`; one-line summaries in `CHANGELOG.md`; `scripts/release.sh` (tag notes keep their `###` headings) and `scripts/test/release_test.sh`; two allowed URLs in `apps/web/scripts/check-no-external.mjs`; `.dockerignore` lets `CHANGELOG.md` into the image build and `deploy/Dockerfile` keeps it out of the Rust stages; `apps/web/src/app/VersionFooter.tsx` only (in Aston's lane, agreed above) | Built and pushed at deb3f4f (VersionLink takes an optional `commit`); typecheck, all tests, `build:web` and the release and NAS script tests pass; reviewed, findings fixed. Waiting for Martin's review | 2027-01-01 |
 | Sample data (owner asked: fake people, reporting lines, groups, posts) | `feature/sample-data` (from `feature/integrate-0.0.4`) | Martin | New `docs/plans/2027-01-01-sample-data.md`; `crates/server` (migration 0007, a `sample_data` module, admin endpoints, policy, audit); `contracts/`, `packages/api`; new `apps/web/src/routes/admin-sample-data.tsx`; `BEACON_SAMPLE_DATA` in `deploy/nas/` and the docs | In progress, now part of v0.0.4 (the owner's request) | 2027-01-01 |
 | Mobile web tab bar (design doc §5 gap component) | `feature/web-tab-bar` | Aston | New: `apps/web/src/ui/TabBar.tsx`, `apps/web/src/ui/useMediaQuery.ts`, `apps/web/src/routes/me.tsx`, and their tests. Changed: `apps/web/src/app/AppShell.tsx` (layout, navigation and header, not the `RouterConfig` block) and its test; `apps/web/src/router.tsx` (adds the `/me` and `/notifications` routes only) | Built and pushed (4 commits on `origin/feature/web-tab-bar`; web tests, typecheck and build pass). Trial merges with B4a and B4b are clean, `AppShell.tsx` included. Waiting for the owner's visual check, then Ready to merge | 2027-01-01 |
+| Unread counts in the web navigation (v0.0.5 block) | `feature/unread-badges` (stacked on `feature/web-tab-bar`) | Aston | New `apps/web/src/ui/unread.tsx` (`useUnreadCounts`, a provider, the accessible labels) and a header bell link; `apps/web/src/ui/TabBar.tsx` (a `badge` on items); `apps/web/src/app/AppShell.tsx` (side nav and header only, not the `RouterConfig` block) and its test. S2 `NotificationBadge` throughout | In progress | 2027-01-01 |
+| Notification list item and pinned announcement banner, web (v0.0.5 blocks) | `feature/ui-notifications-web` | Aston (subagent) | New files only: `apps/web/src/ui/NotificationList*.tsx`, `apps/web/src/ui/Announcement*.tsx` and their tests | In progress | 2027-01-01 |
+| Notification badge, notification row and announcement banner, native (v0.0.5 blocks) | `feature/ui-native-0.0.5` | Aston (subagent) | New files in `packages/ui-native/src/` and their model tests; new lines appended to `packages/ui-native/src/index.ts`, which C4a also edits (append-only, so the merge stays trivial) | In progress | 2027-01-01 |
 
 ## Aston's queue (UI building blocks, one milestone ahead)
 
 From design doc §5. Claimed one at a time, as rows above.
-1. **Now:** mobile web tab bar.
-2. **For v0.0.5:** unread badges on the navigation and tab bar, notification list items, and the announcement banner that stays pinned until acknowledged.
+1. **Done, waiting for the owner:** mobile web tab bar.
+2. **Now, for v0.0.5:** unread badges on the navigation and tab bar, notification list items, and the announcement banner that stays pinned until acknowledged.
 3. **After v0.0.4 merges:** one shared polite announcer in `apps/web/src/ui/`, replacing B4a's and B4b's local ones (Martin's request).
 4. **For v0.0.6:** chat thread (message list, day separators, grouped bubbles, receipts, typing) and chat composer.
 
