@@ -255,6 +255,173 @@ async fn making_a_group_secret_cancels_its_pending_requests(db: PgPool) {
 
 #[sqlx::test(migrator = "beacon_server::db::MIGRATOR")]
 #[cfg_attr(not(db_tests), ignore = "needs Postgres: set DATABASE_URL")]
+async fn org_owners_and_admins_join_closed_groups_without_asking(db: PgPool) {
+    let app = TestApp::new(db);
+    let owner = app.organisation().await;
+    let admin = app.person("Priya", "admin").await;
+    let ada = app.person("Ada", "member").await;
+    let grace = app.person("Grace", "member").await;
+    let group = app.group(&ada, "Engines", "closed").await;
+    app.write(&ada, &group, "Members only").await;
+
+    let (_, seen) = answer(app.send(admin.get(&group_uri(&group, ""))).await).await;
+    assert_eq!(
+        (&seen["viewer"]["canJoin"], &seen["viewer"]["canRequest"]),
+        (&json!(true), &json!(false)),
+        "offered Join, not Ask to join"
+    );
+    for person in [&owner, &admin] {
+        let (status, joined) =
+            answer(app.send(person.post(&group_uri(&group, "/join"))).await).await;
+        assert_eq!(status, StatusCode::OK, "{joined}");
+        assert_eq!(joined["request"], Value::Null);
+        assert_eq!(
+            joined["group"]["viewerRole"], "member",
+            "a plain member, not a group admin"
+        );
+        assert_eq!(joined["group"]["viewer"]["canJoin"], false);
+        assert_eq!(joined["group"]["viewer"]["canEdit"], false);
+        assert_eq!(joined["group"]["viewer"]["canLeave"], true);
+        let (status, posts) =
+            answer(app.send(person.get(&group_uri(&group, "/posts"))).await).await;
+        assert_eq!(
+            (status, posts["items"].as_array().map(Vec::len)),
+            (StatusCode::OK, Some(1)),
+            "members read the posts at once"
+        );
+    }
+    let (status, again) = answer(app.send(admin.post(&group_uri(&group, "/join"))).await).await;
+    assert_eq!(
+        (status, &again["group"]["memberCount"]),
+        (StatusCode::OK, &json!(3)),
+        "joining again changes nothing"
+    );
+
+    // Everyone else still asks.
+    let (status, asked) = answer(app.send(grace.post(&group_uri(&group, "/join"))).await).await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(asked["request"]["user"]["displayName"], "Grace");
+    assert_eq!(asked["group"]["viewerRole"], Value::Null);
+
+    let entries = app.audit("group.joined_as_org_admin").await;
+    let actors: Vec<_> = entries.iter().map(|entry| entry.actor_user_id).collect();
+    assert_eq!(actors, [Some(owner.id), Some(admin.id)], "once each");
+    assert!(
+        entries
+            .iter()
+            .all(|entry| entry.target_type == "group" && entry.target_id == Some(id_of(&group)))
+    );
+    assert_eq!(
+        app.audited("group.joined_as_org_admin", id_of(&group))
+            .await,
+        [
+            json!({"orgRole": "owner", "role": "member", "requestId": null}),
+            json!({"orgRole": "admin", "role": "member", "requestId": null}),
+        ]
+    );
+    assert!(app.audit("group.member_added").await.is_empty());
+}
+
+#[sqlx::test(migrator = "beacon_server::db::MIGRATOR")]
+#[cfg_attr(not(db_tests), ignore = "needs Postgres: set DATABASE_URL")]
+async fn org_owners_and_admins_join_open_groups_as_everyone_does(db: PgPool) {
+    let app = TestApp::new(db);
+    let _owner = app.organisation().await;
+    let admin = app.person("Priya", "admin").await;
+    let ada = app.person("Ada", "member").await;
+    let group = app.group(&ada, "Engines", "open").await;
+
+    let (status, joined) = answer(app.send(admin.post(&group_uri(&group, "/join"))).await).await;
+
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(joined["group"]["viewerRole"], "member");
+    assert!(
+        app.audit("group.joined_as_org_admin").await.is_empty(),
+        "anyone may join an open group: nothing was overridden"
+    );
+}
+
+#[sqlx::test(migrator = "beacon_server::db::MIGRATOR")]
+#[cfg_attr(not(db_tests), ignore = "needs Postgres: set DATABASE_URL")]
+async fn an_org_owners_pending_request_ends_when_they_join(db: PgPool) {
+    let app = TestApp::new(db);
+    let owner = app.organisation().await;
+    let ada = app.person("Ada", "member").await;
+    let group = app.group(&ada, "Engines", "closed").await;
+    // Asked before owners and admins could join closed groups straight away.
+    let request: uuid::Uuid = sqlx::query_scalar(
+        "insert into group_join_requests (group_id, user_id) values ($1, $2) returning id",
+    )
+    .bind(id_of(&group))
+    .bind(owner.id)
+    .fetch_one(&app.db)
+    .await
+    .unwrap();
+    let (_, seen) = answer(app.send(owner.get(&group_uri(&group, ""))).await).await;
+    assert_eq!(seen["viewer"]["pendingRequest"], true);
+    assert_eq!(seen["viewer"]["canJoin"], true, "no need to keep waiting");
+
+    let (status, joined) = answer(app.send(owner.post(&group_uri(&group, "/join"))).await).await;
+
+    assert_eq!(status, StatusCode::OK, "{joined}");
+    assert_eq!(joined["request"], Value::Null);
+    assert_eq!(joined["group"]["viewerRole"], "member");
+    assert_eq!(joined["group"]["viewer"]["pendingRequest"], false);
+    let (_, list) = answer(
+        app.send(ada.get(&group_uri(&group, "/join-requests")))
+            .await,
+    )
+    .await;
+    assert_eq!(list["items"], json!([]), "nothing left for Ada to answer");
+    let (status, decided_by): (String, Option<uuid::Uuid>) =
+        sqlx::query_as("select status, decided_by from group_join_requests where id = $1")
+            .bind(request)
+            .fetch_one(&app.db)
+            .await
+            .unwrap();
+    assert_eq!(
+        (status.as_str(), decided_by),
+        ("cancelled", Some(owner.id)),
+        "closed as when anyone joins by themselves"
+    );
+    assert_eq!(
+        app.audited("group.joined_as_org_admin", id_of(&group))
+            .await,
+        [json!({"orgRole": "owner", "role": "member", "requestId": request})]
+    );
+}
+
+#[sqlx::test(migrator = "beacon_server::db::MIGRATOR")]
+#[cfg_attr(not(db_tests), ignore = "needs Postgres: set DATABASE_URL")]
+async fn org_owners_and_admins_still_cant_find_secret_groups_or_join_archived_ones(db: PgPool) {
+    let app = TestApp::new(db);
+    let owner = app.organisation().await;
+    let admin = app.person("Priya", "admin").await;
+    let ada = app.person("Ada", "member").await;
+    let secret = app.group(&ada, "Skunkworks", "secret").await;
+    let archived = app.group(&ada, "Old engines", "closed").await;
+    let response = app.send(ada.post(&group_uri(&archived, "/archive"))).await;
+    assert_eq!(response.status(), StatusCode::OK);
+
+    for person in [&owner, &admin] {
+        assert_eq!(
+            code(app.send(person.post(&group_uri(&secret, "/join"))).await).await,
+            (StatusCode::NOT_FOUND, json!("not_found"))
+        );
+        assert_eq!(
+            code(app.send(person.post(&group_uri(&archived, "/join"))).await).await,
+            (StatusCode::CONFLICT, json!("group_archived"))
+        );
+    }
+    for group in [&secret, &archived] {
+        let (_, seen) = answer(app.send(ada.get(&group_uri(group, ""))).await).await;
+        assert_eq!(seen["memberCount"], 1, "{}", seen["name"]);
+    }
+    assert!(app.audit("group.joined_as_org_admin").await.is_empty());
+}
+
+#[sqlx::test(migrator = "beacon_server::db::MIGRATOR")]
+#[cfg_attr(not(db_tests), ignore = "needs Postgres: set DATABASE_URL")]
 async fn only_admins_and_moderators_see_and_answer_requests(db: PgPool) {
     let app = TestApp::new(db);
     let owner = app.organisation().await;

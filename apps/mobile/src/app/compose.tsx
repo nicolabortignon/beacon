@@ -438,7 +438,7 @@ export default function ComposeScreen() {
                   key={person.id}
                   title={person.displayName}
                   strong
-                  leading={<Avatar name={person.displayName} size={32} />}
+                  leading={<Avatar name={person.displayName} id={person.id} size={32} />}
                   accessibilityLabel={`Mention ${person.displayName}`}
                   onPress={() => token !== null && dispatch({ type: 'mention', token, person })}
                 />

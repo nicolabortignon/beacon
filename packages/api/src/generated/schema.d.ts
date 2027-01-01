@@ -46,6 +46,47 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/admin/sample-data": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Sample data
+         * @description Where sample data stands: none, being added (with progress), ready (with what was added),
+         *     being removed, or failed (with what happened), and whether it can be added or removed now.
+         *     For owners. Answers 404 unless the server runs with `BEACON_SAMPLE_DATA=on`.
+         */
+        get: operations["getSampleData"];
+        put?: never;
+        /**
+         * Add sample data
+         * @description Starts adding a made-up organisation of `people` sample people (50, 300 or 3,000), with a
+         *     reporting tree, groups, and posts from the last 30 days with comments, reactions, polls and
+         *     views, and answers straight away; follow it with `GET`. Sample people can't sign in. For
+         *     owners; one run at a time. Answers 404 unless the server runs with `BEACON_SAMPLE_DATA=on`.
+         */
+        post: operations["addSampleData"];
+        /**
+         * Remove sample data
+         * @description Starts removing everything sample and answers straight away; follow it with `GET`. It
+         *     deletes every sample person and sample group, everything sample people wrote or did anywhere,
+         *     and everything attached to sample posts or inside sample groups, including what real people
+         *     did there (posts, comments, replies, reactions, votes and views, and memberships of and
+         *     requests to join sample groups). Real posts and comments that mention a sample person stay
+         *     as written. While real people report to sample people, nothing
+         *     is removed and the run fails saying so. With nothing to remove it only clears a failed
+         *     status. For owners; one run at a time. Answers 404 unless the server runs with
+         *     `BEACON_SAMPLE_DATA=on`.
+         */
+        delete: operations["removeSampleData"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/auth/login": {
         parameters: {
             query?: never;
@@ -336,8 +377,10 @@ export interface paths {
         /**
          * Join a group
          * @description Joins an open group straight away (`request` is `null`). For a closed group, asks to join
-         *     and returns the pending request; asking again returns the same request. Calling it as a
-         *     member changes nothing. Archived groups can't be joined (`group_archived`).
+         *     and returns the pending request; asking again returns the same request. Organisation owners
+         *     and admins join closed groups straight away instead, as members, which closes any request
+         *     they'd made and is audited. Calling it as a member changes nothing. Archived groups can't be
+         *     joined (`group_archived`).
          */
         post: operations["joinGroup"];
         delete?: never;
@@ -1205,11 +1248,15 @@ export interface components {
              */
             added: number;
         };
+        /** @description Add sample data. */
+        AddSampleDataRequest: {
+            people: components["schemas"]["SampleDataSize"];
+        };
         /**
          * @description The kinds of problems clients handle, as the `code` member of a problem.
          * @enum {string}
          */
-        ApiErrorCode: "unauthorized" | "invalid_credentials" | "setup_required" | "setup_completed" | "invalid_setup_token" | "invite_invalid" | "invite_expired" | "weak_password" | "email_taken" | "forbidden" | "not_found" | "rate_limited" | "validation_failed" | "group_archived" | "last_admin" | "company_group" | "privacy_widening" | "pin_limit" | "poll_closed" | "upload_too_large" | "storage_full" | "busy";
+        ApiErrorCode: "unauthorized" | "invalid_credentials" | "setup_required" | "setup_completed" | "invalid_setup_token" | "invite_invalid" | "invite_expired" | "weak_password" | "email_taken" | "forbidden" | "not_found" | "rate_limited" | "validation_failed" | "group_archived" | "last_admin" | "company_group" | "privacy_widening" | "pin_limit" | "poll_closed" | "upload_too_large" | "storage_full" | "busy" | "sample_data_busy" | "sample_data_exists";
         /** @description An RFC 9457 problem details response. */
         ApiProblem: {
             /** @description What went wrong, for programs. */
@@ -1561,12 +1608,17 @@ export interface components {
             canChangeRoles: boolean;
             /** @description Change the name, description, privacy and posting. */
             canEdit: boolean;
+            /**
+             * @description Join straight away: open groups, and closed ones for organisation owners and admins, even
+             *     with a pending request (joining closes it).
+             */
             canJoin: boolean;
             /** @description Leaving can still fail with `last_admin` when they're the group's only admin. */
             canLeave: boolean;
             /** @description Add members and answer join requests. */
             canManageMembers: boolean;
             canPost: boolean;
+            /** @description Ask to join: closed groups, for everyone but organisation owners and admins. */
             canRequest: boolean;
             /** @description They've asked to join and are waiting for an answer. */
             pendingRequest: boolean;
@@ -1660,7 +1712,7 @@ export interface components {
          * @enum {string}
          */
         InviteRole: "admin" | "member";
-        /** @description Joined: the group, and for closed groups the pending request. */
+        /** @description Joined: the group, and the pending request when the caller asked to join instead. */
         JoinGroupResponse: {
             group: components["schemas"]["Group"];
             request: components["schemas"]["JoinRequest"] | null;
@@ -1952,6 +2004,75 @@ export interface components {
             /** Format: int64 */
             revoked: number;
         };
+        /** @description How much sample data there is, by kind. */
+        SampleDataCounts: {
+            /**
+             * Format: int64
+             * @description Comments and replies.
+             */
+            comments: number;
+            /** Format: int64 */
+            groups: number;
+            /** Format: int64 */
+            people: number;
+            /** Format: int64 */
+            polls: number;
+            /** Format: int64 */
+            posts: number;
+            /**
+             * Format: int64
+             * @description Reactions to posts and comments.
+             */
+            reactions: number;
+            /** Format: int64 */
+            views: number;
+            /** Format: int64 */
+            votes: number;
+        };
+        /**
+         * Format: int32
+         * @description How many sample people: 50, 300 or 3,000.
+         * @enum {integer}
+         */
+        SampleDataSize: 50 | 300 | 3000;
+        /**
+         * @description Where sample data stands.
+         * @enum {string}
+         */
+        SampleDataState: "none" | "adding" | "ready" | "removing" | "failed";
+        /** @description Where sample data stands, and what the owner can do about it. */
+        SampleDataStatus: {
+            /** @description Adding is possible: nothing is running and there's no sample data. */
+            canAdd: boolean;
+            /** @description Removing is possible: nothing is running, and there's sample data or a failed run. */
+            canRemove: boolean;
+            counts: components["schemas"]["SampleDataCounts"] | null;
+            /**
+             * Format: date-time
+             * @description When the last run finished (ready or failed).
+             */
+            finishedAt: string | null;
+            /** @description When the last run failed: what happened, for people. */
+            message: string | null;
+            people: components["schemas"]["SampleDataSize"] | null;
+            /**
+             * Format: int32
+             * @description How far along, from 0 to 100, while adding or removing.
+             */
+            progress: number | null;
+            /**
+             * Format: date-time
+             * @description When the current or last run started.
+             */
+            startedAt: string | null;
+            state: components["schemas"]["SampleDataState"];
+            step: components["schemas"]["SampleDataStep"] | null;
+        };
+        /**
+         * @description What adding sample data is doing.
+         * @enum {string}
+         */
+        SampleDataStep: "people" | "groups" | "posts" | "engagement" | "views" | "finishing";
         /** @description Someone who has seen a post. */
         SeenByEntry: {
             /**
@@ -2215,6 +2336,178 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["NotReady"];
+                };
+            };
+        };
+    };
+    getSampleData: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Where sample data stands. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SampleDataStatus"];
+                };
+            };
+            /** @description `unauthorized`. */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ApiProblem"];
+                };
+            };
+            /** @description `forbidden`: not an owner. */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ApiProblem"];
+                };
+            };
+            /** @description `not_found`: sample data is turned off on this server. */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ApiProblem"];
+                };
+            };
+        };
+    };
+    addSampleData: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["AddSampleDataRequest"];
+            };
+        };
+        responses: {
+            /** @description Adding has started. */
+            202: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SampleDataStatus"];
+                };
+            };
+            /** @description `unauthorized`. */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ApiProblem"];
+                };
+            };
+            /** @description `forbidden`: not an owner. */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ApiProblem"];
+                };
+            };
+            /** @description `not_found`: sample data is turned off on this server. */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ApiProblem"];
+                };
+            };
+            /** @description `sample_data_busy`: sample data is being added or removed; `sample_data_exists`: it's already there. */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ApiProblem"];
+                };
+            };
+            /** @description `validation_failed`: `people` isn't 50, 300 or 3,000. */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ApiProblem"];
+                };
+            };
+        };
+    };
+    removeSampleData: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Removing has started. */
+            202: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SampleDataStatus"];
+                };
+            };
+            /** @description `unauthorized`. */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ApiProblem"];
+                };
+            };
+            /** @description `forbidden`: not an owner. */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ApiProblem"];
+                };
+            };
+            /** @description `not_found`: sample data is turned off on this server. */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ApiProblem"];
+                };
+            };
+            /** @description `sample_data_busy`: sample data is being added or removed. */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ApiProblem"];
                 };
             };
         };
