@@ -71,15 +71,19 @@ assert_fails "minor 1000 can't be encoded" version_code 1.1000.0
 # ---------------------------------------------------------------- manifests
 
 # A changelog shaped like the project's, but fixed: copying the real CHANGELOG.md made these
-# tests depend on which releases it already lists.
+# tests depend on which releases it already lists. Like the real one, the next release has a
+# one-line summary above its sections.
+SAMPLE_SUMMARY="Something new, in one line."
 sample_changelog() {
-  cat <<'EOF'
+  cat <<EOF
 # Changelog
 
 All notable changes to Beacon are documented here.
 The format follows Keep a Changelog, and the project uses Semantic Versioning.
 
 ## [Unreleased]
+
+$SAMPLE_SUMMARY
 
 ### Added
 - Something new, waiting for the next release.
@@ -196,11 +200,16 @@ assert_eq "## [Unreleased]|## [0.1.2] - 2026-12-31|## [0.0.0] - 2026-12-01" \
   "$(grep '^## \[' "$W/CHANGELOG.md" | paste -sd'|' -)" "headings: fresh Unreleased, the release, older ones"
 assert_eq "" "$(changelog_unreleased "$W/CHANGELOG.md" | tr -d '[:space:]')" "Unreleased is empty again"
 assert_eq "$unreleased_before" "$(changelog_section "$W/CHANGELOG.md" 0.1.2)" "the release holds the former Unreleased entries"
+assert_eq "|$SAMPLE_SUMMARY||### Added" "$(changelog_section "$W/CHANGELOG.md" 0.1.2 | head -n 4 | paste -sd'|' -)" \
+  "the summary moved with the entries, right under the new heading"
 assert_eq "$(head -n 5 "$TMP/original/CHANGELOG.md")" "$(head -n 5 "$W/CHANGELOG.md")" "the preamble is untouched"
 assert_fails "nothing left to release" changelog_has_entries "$W/CHANGELOG.md"
 cp -R "$W" "$TMP/after-release"
 assert_fails "sync_all refuses an empty Unreleased section" sync_all "$W" 0.1.3 2026-12-31
 assert_ok "...and changes no file" diff -r "$TMP/after-release" "$W"
+printf '%s\n' '/^## \[Unreleased\]$/a' '' 'A summary written before any entry.' '.' 'w' 'q' | ed -s "$W/CHANGELOG.md"
+assert_fails "a summary alone isn't something to release" changelog_has_entries "$W/CHANGELOG.md"
+cp "$TMP/after-release/CHANGELOG.md" "$W/CHANGELOG.md"
 
 section "idempotence and errors"
 for f in package.json apps/web/package.json packages/core/package.json apps/mobile/package.json; do
