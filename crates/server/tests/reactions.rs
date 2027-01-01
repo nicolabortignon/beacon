@@ -166,6 +166,19 @@ async fn who_reacted_is_newest_first_filtered_by_type_and_paged(db: PgPool) {
             .await;
         assert_eq!(names(&rest), named(&[("Ada", "like")]));
         assert_eq!(rest["nextCursor"], Value::Null);
+        let first_like = app
+            .read(&owner, &format!("{uri}/reactions?type=like&limit=1"))
+            .await;
+        assert_eq!(names(&first_like), named(&[("Cy", "like")]));
+        let cursor = first_like["nextCursor"].as_str().unwrap();
+        let next_like = app
+            .read(
+                &owner,
+                &format!("{uri}/reactions?type=like&limit=1&cursor={cursor}"),
+            )
+            .await;
+        assert_eq!(names(&next_like), named(&[("Ada", "like")]));
+        assert_eq!(next_like["nextCursor"], Value::Null);
         // Changing a reaction counts as reacting again.
         react(&app, &ada, &uri, "thanks").await;
         let changed = app.read(&owner, &format!("{uri}/reactions")).await;

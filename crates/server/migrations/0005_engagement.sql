@@ -62,8 +62,10 @@ create table post_reactions (
     primary key (post_id, user_id)
 );
 
--- Counting a post's reactions by type, and "who reacted", newest first.
-create index post_reactions_type_idx on post_reactions (post_id, reaction);
+-- Counting a post's reactions by type and "who reacted" with one type, and "who reacted" with
+-- any, newest first.
+create index post_reactions_type_idx
+    on post_reactions (post_id, reaction, created_at desc, user_id desc);
 create index post_reactions_recent_idx on post_reactions (post_id, created_at desc, user_id desc);
 
 create table comment_reactions (
@@ -75,7 +77,8 @@ create table comment_reactions (
     primary key (comment_id, user_id)
 );
 
-create index comment_reactions_type_idx on comment_reactions (comment_id, reaction);
+create index comment_reactions_type_idx
+    on comment_reactions (comment_id, reaction, created_at desc, user_id desc);
 create index comment_reactions_recent_idx
     on comment_reactions (comment_id, created_at desc, user_id desc);
 

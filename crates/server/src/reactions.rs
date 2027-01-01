@@ -207,25 +207,34 @@ impl On {
         }
     }
 
-    /// Who reacted to `$1` (with `$2` only, unless null), newest first, after the cursor
-    /// (`$3`, `$4`), `$5` of them.
-    fn reactors(self) -> &'static str {
-        match self {
-            Self::Post => {
-                "select u.id, u.display_name, u.job_title, u.department, r.reaction, r.created_at \
-                 from post_reactions r join users u on u.id = r.user_id \
-                 where r.post_id = $1 and ($2::text is null or r.reaction = $2) \
-                   and (r.created_at, r.user_id) < (coalesce($3::timestamptz, 'infinity'), \
-                        coalesce($4::uuid, 'ffffffff-ffff-ffff-ffff-ffffffffffff')) \
-                 order by r.created_at desc, r.user_id desc limit $5"
-            }
-            Self::Comment => {
-                "select u.id, u.display_name, u.job_title, u.department, r.reaction, r.created_at \
-                 from comment_reactions r join users u on u.id = r.user_id \
-                 where r.comment_id = $1 and ($2::text is null or r.reaction = $2) \
-                   and (r.created_at, r.user_id) < (coalesce($3::timestamptz, 'infinity'), \
-                        coalesce($4::uuid, 'ffffffff-ffff-ffff-ffff-ffffffffffff')) \
-                 order by r.created_at desc, r.user_id desc limit $5"
+    /// Who reacted to `$1`, newest first, after the cursor (`$2`, `$3`), `$4` of them; only
+    /// those who reacted with `$5` when `typed`. Typed lists have statements of their own, so
+    /// even a prepared statement's generic plan reads them from the `(target, reaction,
+    /// created_at desc, user_id desc)` index.
+    fn reactors(self, typed: bool) -> &'static str {
+        macro_rules! reactors {
+            ($table:literal, $target:literal, $only:literal) => {
+                concat!(
+                    "select u.id, u.display_name, u.job_title, u.department, r.reaction, \
+                            r.created_at \
+                     from ",
+                    $table,
+                    " r join users u on u.id = r.user_id where r.",
+                    $target,
+                    " = $1 ",
+                    $only,
+                    " and (r.created_at, r.user_id) < (coalesce($2::timestamptz, 'infinity'), \
+                           coalesce($3::uuid, 'ffffffff-ffff-ffff-ffff-ffffffffffff')) \
+                     order by r.created_at desc, r.user_id desc limit $4"
+                )
+            };
+        }
+        match (self, typed) {
+            (Self::Post, false) => reactors!("post_reactions", "post_id", ""),
+            (Self::Post, true) => reactors!("post_reactions", "post_id", "and r.reaction = $5"),
+            (Self::Comment, false) => reactors!("comment_reactions", "comment_id", ""),
+            (Self::Comment, true) => {
+                reactors!("comment_reactions", "comment_id", "and r.reaction = $5")
             }
         }
     }
@@ -325,14 +334,15 @@ async fn reactors<'e>(
     let kind = query.kind()?;
     let limit = page::limit(query.limit.as_deref(), page::DEFAULT_LIMIT, page::MAX_LIMIT)?;
     let cursor = ReactorCursor::decode(query.cursor.as_deref())?;
-    let rows: Vec<ReactorRow> = sqlx::query_as(on.reactors())
+    let mut select = sqlx::query_as(on.reactors(kind.is_some()))
         .bind(target)
-        .bind(kind.map(ReactionType::as_str))
         .bind(cursor.as_ref().map(|cursor| cursor.reacted_at))
         .bind(cursor.as_ref().map(|cursor| cursor.user))
-        .bind(limit + 1)
-        .fetch_all(db)
-        .await?;
+        .bind(limit + 1);
+    if let Some(kind) = kind {
+        select = select.bind(kind.as_str());
+    }
+    let rows: Vec<ReactorRow> = select.fetch_all(db).await?;
     let (rows, next_cursor) = page::split(rows, limit, |last: &ReactorRow| ReactorCursor {
         reacted_at: last.created_at,
         user: last.user.id,
