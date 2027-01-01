@@ -9,6 +9,8 @@
 //! cargo run --release -p beacon-media --example perf -- gif500    # the largest under the old limit
 //! cargo run --release -p beacon-media --example perf -- gif-deadline  # `gif`, stopped after 1 s
 //! cargo run --release -p beacon-media --example perf -- gifnoise  # 250 frames of noise
+//! cargo run --release -p beacon-media --example perf -- 64 64p png64 webp64 webp64lossy \
+//!     webp64alpha webp64alphall gif64                            # each format at 64 MP
 //! ```
 //!
 //! Each photo is a JPEG at quality 92 with 4:2:0 chroma, an EXIF orientation of 6 and an ICC
@@ -71,6 +73,13 @@ fn main() {
                 std::fs::write(&path, gif).expect("the GIF is written");
             }
             (path, 1)
+        } else if let Some((name, generate)) = at_64_megapixels(&case) {
+            let path = std::env::temp_dir().join(name);
+            if !path.exists() {
+                eprintln!("generating {name}…");
+                std::fs::write(&path, generate()).expect("the image is written");
+            }
+            (path, 2)
         } else if case == "png" {
             let path = std::env::temp_dir().join("beacon-perf-4000x3000-alpha.png");
             if !path.exists() {
@@ -180,7 +189,132 @@ fn measure(path: &Path, runs: usize, limits: &str) {
         (ALLOCATOR.max_allocated() - bytes.len()) as f64 / MIB,
         dimensions.memory_estimate as f64 / MIB
     );
+    println!(
+        "  pipeline peak / estimate: {:.2}",
+        (ALLOCATOR.max_allocated() - bytes.len()) as f64 / dimensions.memory_estimate as f64
+    );
     println!("  variants: {}", sizes.join(", "));
+}
+
+/// The file name and a generator for each 8000 × 8000 case: a PNG fading to transparent, a
+/// lossless WebP of the same, a flat lossy WebP, the same with an alpha plane uncompressed or
+/// compressed losslessly, and a GIF of one frame with transparent pixels.
+fn at_64_megapixels(case: &str) -> Option<(&'static str, fn() -> Vec<u8>)> {
+    let generate: (&'static str, fn() -> Vec<u8>) = match case {
+        "png64" => ("beacon-perf-8000x8000-alpha.png", || {
+            transparent_png(8000, 8000)
+        }),
+        "webp64" => ("beacon-perf-8000x8000-lossless.webp", || {
+            let pixels = fading(8000, 8000);
+            let mut out = Vec::new();
+            image_webp::WebPEncoder::new(&mut out)
+                .encode(&pixels, 8000, 8000, image_webp::ColorType::Rgba8)
+                .expect("a lossless WebP");
+            out
+        }),
+        "webp64lossy" => ("beacon-perf-8000x8000-lossy.webp", || {
+            riff(&[vp8_flat(8000, 8000)])
+        }),
+        "webp64alpha" => ("beacon-perf-8000x8000-lossy-alpha.webp", || {
+            let mut alpha = vec![0_u8];
+            alpha.extend((0..8000 * 8000_u32).map(|i| (i % 8000 / 32) as u8));
+            let mut extended = vec![0x10, 0, 0, 0];
+            extended.extend_from_slice(&7999_u32.to_le_bytes()[..3]);
+            extended.extend_from_slice(&7999_u32.to_le_bytes()[..3]);
+            riff(&[
+                riff_chunk(b"VP8X", &extended),
+                riff_chunk(b"ALPH", &alpha),
+                vp8_flat(8000, 8000),
+            ])
+        }),
+        "webp64alphall" => ("beacon-perf-8000x8000-lossy-alpha-lossless.webp", || {
+            // The alpha plane as a lossless bitstream without its header, in the green channel.
+            let alpha: Vec<u8> = (0..8000 * 8000_u32)
+                .map(|i| (i % 8000 / 32) as u8)
+                .collect();
+            let mut lossless = Vec::new();
+            image_webp::WebPEncoder::new(&mut lossless)
+                .encode(&alpha, 8000, 8000, image_webp::ColorType::L8)
+                .expect("a lossless WebP");
+            let stream = &lossless[12 + 8 + 5..];
+            let mut extended = vec![0x10, 0, 0, 0];
+            extended.extend_from_slice(&7999_u32.to_le_bytes()[..3]);
+            extended.extend_from_slice(&7999_u32.to_le_bytes()[..3]);
+            riff(&[
+                riff_chunk(b"VP8X", &extended),
+                riff_chunk(b"ALPH", &[&[0x01][..], stream].concat()),
+                vp8_flat(8000, 8000),
+            ])
+        }),
+        "gif64" => ("beacon-perf-8000x8000-transparent.gif", || {
+            let mut out = Vec::new();
+            let palette = [255, 0, 0, 0, 255, 0, 0, 0, 255, 255, 255, 255];
+            let mut encoder =
+                gif::Encoder::new(&mut out, 8000, 8000, &palette).expect("an encoder");
+            let indices: Vec<u8> = (0..8000 * 8000_u32)
+                .map(|i| (i % 8000 / 500 % 4) as u8)
+                .collect();
+            let frame = gif::Frame {
+                width: 8000,
+                height: 8000,
+                transparent: Some(3),
+                buffer: indices.into(),
+                ..gif::Frame::default()
+            };
+            encoder.write_frame(&frame).expect("a frame");
+            drop(encoder);
+            out
+        }),
+        _ => return None,
+    };
+    Some(generate)
+}
+
+/// RGBA pixels fading from opaque at the left to transparent at the right.
+fn fading(width: u32, height: u32) -> Vec<u8> {
+    let mut pixels = Vec::with_capacity(width as usize * height as usize * 4);
+    for y in 0..height {
+        for x in 0..width {
+            pixels.extend_from_slice(&[
+                (x * 255 / width) as u8,
+                (y * 255 / height) as u8,
+                128,
+                255 - (x * 255 / width) as u8,
+            ]);
+        }
+    }
+    pixels
+}
+
+fn riff_chunk(name: &[u8; 4], data: &[u8]) -> Vec<u8> {
+    let mut out = name.to_vec();
+    out.extend_from_slice(&(data.len() as u32).to_le_bytes());
+    out.extend_from_slice(data);
+    if data.len() % 2 == 1 {
+        out.push(0);
+    }
+    out
+}
+
+fn riff(chunks: &[Vec<u8>]) -> Vec<u8> {
+    let body = chunks.concat();
+    let mut out = b"RIFF".to_vec();
+    out.extend_from_slice(&(4 + body.len() as u32).to_le_bytes());
+    out.extend_from_slice(b"WEBP");
+    out.extend_from_slice(&body);
+    out
+}
+
+/// A VP8 chunk holding a flat key frame: zeroed partitions, large enough for every macroblock.
+fn vp8_flat(width: u16, height: u16) -> Vec<u8> {
+    let partition = 16 + usize::from(width) * usize::from(height) / 256;
+    let tag = (1_u32 << 4) | ((partition as u32) << 5);
+    let mut data = tag.to_le_bytes()[..3].to_vec();
+    data.extend_from_slice(&[0x9D, 0x01, 0x2A]);
+    data.extend_from_slice(&width.to_le_bytes());
+    data.extend_from_slice(&height.to_le_bytes());
+    data.resize(data.len() + 2 * partition, 0);
+    riff_chunk(b"VP8 ", &data)
 }
 
 /// An animation like a screen recording, at 1000 × 1000: bands of colour that scroll, a block

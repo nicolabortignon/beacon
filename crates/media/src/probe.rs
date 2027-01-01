@@ -289,10 +289,10 @@ fn probe_webp(bytes: &[u8]) -> Result<Dimensions, MediaError> {
     }
     let data = bytes.get(20..).unwrap_or_default();
     // Whether lossless data may be decoded: a lossless image, or alpha, or frames of either.
-    let (width, height, animated, lossless) = match bytes.get(12..16) {
+    let (width, height, animated, alpha, lossless) = match bytes.get(12..16) {
         Some(b"VP8 ") => {
             let (width, height) = vp8_size(data)?;
-            (width, height, false, false)
+            (width, height, false, false, false)
         }
         Some(b"VP8L") => {
             let header = data.get(..5).ok_or_else(|| bad("too short"))?;
@@ -304,6 +304,7 @@ fn probe_webp(bytes: &[u8]) -> Result<Dimensions, MediaError> {
                 (bits & 0x3FFF) + 1,
                 ((bits >> 14) & 0x3FFF) + 1,
                 false,
+                false,
                 true,
             )
         }
@@ -314,18 +315,25 @@ fn probe_webp(bytes: &[u8]) -> Result<Dimensions, MediaError> {
             let animated = header[0] & 0x02 != 0;
             let alpha = header[0] & 0x10 != 0;
             let lossy = check_lossy_size(bytes, (width, height), animated)?;
-            (width, height, animated, animated || alpha || !lossy)
+            (width, height, animated, alpha, animated || alpha || !lossy)
         }
         _ => return Err(bad("unknown first chunk")),
     };
     if width == 0 || height == 0 {
         return Err(bad("zero size"));
     }
-    // RGBA output and the decoder's own buffers (a second RGBA image for lossless images without
-    // alpha, YUV planes for lossy ones); an animation's first frame also needs its canvas.
+    // RGBA output and the decoder's own buffers: a second RGBA image for a lossless image without
+    // alpha, YUV planes for a lossy one, and for its alpha a plane and, decoded losslessly, another
+    // RGBA image; an animation's first frame also needs its canvas and the frame's own buffers.
     let pixels = u64::from(width) * u64::from(height);
-    let decoding =
-        pixels * if animated { 12 } else { 8 } + if lossless { LOSSLESS_PREFIX_CODES } else { 0 };
+    let per_pixel = if animated {
+        13
+    } else if alpha {
+        11
+    } else {
+        8
+    };
+    let decoding = pixels * per_pixel + if lossless { LOSSLESS_PREFIX_CODES } else { 0 };
     Ok(Dimensions {
         width,
         height,
@@ -960,6 +968,59 @@ pub(crate) mod tests {
                     Err(MediaError::Unreadable { .. })
                 ),
                 "{bytes:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn lossy_webps_with_alpha_or_frames_are_budgeted_for_every_buffer() {
+        // A lossy image with alpha holds its RGBA output, YUV planes, and the alpha decoded as a
+        // second RGBA image and as a plane: 11 bytes a pixel at least; an animation, 13.
+        let chunk = |name: &[u8; 4], data: &[u8]| {
+            [&name[..], &(data.len() as u32).to_le_bytes(), data].concat()
+        };
+        let side: u32 = 8000;
+        let size = [
+            &(side - 1).to_le_bytes()[..3],
+            &(side - 1).to_le_bytes()[..3],
+        ]
+        .concat();
+        let vp8 = |width: u32| {
+            let mut data = vec![0x10, 0x02, 0x00, 0x9D, 0x01, 0x2A];
+            data.extend_from_slice(&(width as u16).to_le_bytes());
+            data.extend_from_slice(&(width as u16).to_le_bytes());
+            chunk(b"VP8 ", &data)
+        };
+        let riff = |chunks: &[Vec<u8>]| {
+            let body = chunks.concat();
+            [
+                &b"RIFF"[..],
+                &(4 + body.len() as u32).to_le_bytes(),
+                b"WEBP",
+                &body,
+            ]
+            .concat()
+        };
+        let alpha = riff(&[
+            chunk(b"VP8X", &[&[0x10, 0, 0, 0][..], &size].concat()),
+            chunk(b"ALPH", &[0, 0]),
+            vp8(side),
+        ]);
+        let frame = chunk(
+            b"ANMF",
+            &[&[0; 6][..], &size, &[100, 0, 0, 0], &vp8(side)].concat(),
+        );
+        let animated = riff(&[
+            chunk(b"VP8X", &[&[0x02, 0, 0, 0][..], &size].concat()),
+            chunk(b"ANIM", &[0; 6]),
+            frame,
+        ]);
+        let pixels = u64::from(side * side);
+        for (bytes, per_pixel) in [(alpha, 11), (animated, 13)] {
+            let estimate = probe(&bytes, ImageFormat::WebP).unwrap().memory_estimate;
+            assert!(
+                estimate >= per_pixel * pixels,
+                "{estimate} for {per_pixel} a pixel"
             );
         }
     }
