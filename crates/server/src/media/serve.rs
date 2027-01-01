@@ -14,7 +14,7 @@ use utoipa::IntoParams;
 use uuid::Uuid;
 
 use super::pipeline::{self, Sniffed, VariantName};
-use super::{AttachmentKind, Media, MediaRow, media_columns, name_for_type};
+use super::{AttachmentKind, Media, MediaRow, MediaVariant, media_columns, name_for_type};
 use crate::auth::session::AuthSession;
 use crate::http::{ApiError, ApiQuery, Problem};
 use crate::posts;
@@ -56,7 +56,7 @@ struct ServedRow {
     security(("session" = []), ("bearer" = [])),
     params(
         ("id" = Uuid, Path, description = "The upload's or attachment's ID."),
-        ("variant" = String, Path, description = "`full`, `large` or `thumb`."),
+        ("variant" = inline(MediaVariant), Path, description = "Which size: files have `full` only, link-preview images `large` only."),
         MediaQuery,
         ("Range" = Option<String>, Header, description = "One range of bytes, such as `bytes=0-1023`."),
     ),

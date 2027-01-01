@@ -2556,10 +2556,16 @@
           {
             "name": "variant",
             "in": "path",
-            "description": "`full`, `large` or `thumb`.",
+            "description": "Which size: files have `full` only, link-preview images `large` only.",
             "required": true,
             "schema": {
-              "type": "string"
+              "type": "string",
+              "description": "A size an item is stored in: `full` (long side up to 4,096 px), `large` (up to 1,600 px) or\n`thumb` (up to 400 px).",
+              "enum": [
+                "full",
+                "large",
+                "thumb"
+              ]
             }
           },
           {

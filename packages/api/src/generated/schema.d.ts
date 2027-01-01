@@ -3497,8 +3497,8 @@ export interface operations {
             path: {
                 /** @description The upload's or attachment's ID. */
                 id: string;
-                /** @description `full`, `large` or `thumb`. */
-                variant: string;
+                /** @description Which size: files have `full` only, link-preview images `large` only. */
+                variant: "full" | "large" | "thumb";
             };
             cookie?: never;
         };

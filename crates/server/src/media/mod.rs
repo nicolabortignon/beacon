@@ -320,6 +320,18 @@ impl TryFrom<String> for AttachmentKind {
     }
 }
 
+/// A size an item is stored in: `full` (long side up to 4,096 px), `large` (up to 1,600 px) or
+/// `thumb` (up to 400 px).
+// Only documents `GET /media/{id}/{variant}`: requests are read as `pipeline::VariantName`, and
+// an unknown variant is `not_found`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, ToSchema)]
+#[serde(rename_all = "lowercase")]
+pub enum MediaVariant {
+    Full,
+    Large,
+    Thumb,
+}
+
 /// Paths under the server's origin, such as `/api/v1/media/{id}/large`. Add `?download=1` to
 /// download. `full`: long side up to 4,096 px; `large`: up to 1,600 px; `thumb`: up to 400 px.
 /// Files have `full` only.
