@@ -5,12 +5,14 @@ use std::error::Error;
 use std::fmt;
 use std::net::IpAddr;
 use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::Duration;
 
 use encoding_rs::Encoding;
 use reqwest::header::{ACCEPT, CONTENT_TYPE, HeaderValue, LOCATION};
 use reqwest::{Client, Response, StatusCode};
-use tokio::time::{Instant, timeout_at};
+use tokio::sync::Semaphore;
+use tokio::time::{Instant, timeout, timeout_at};
 use url::Url;
 
 use crate::canonical::canonicalise;
@@ -61,6 +63,17 @@ pub struct Limits {
     pub max_html_bytes: usize,
     /// The largest image kept.
     pub max_image_bytes: usize,
+    /// Pieces of response bodies a whole preview reads, at most. A body sent a byte at a time
+    /// costs CPU time for every piece, however few its bytes.
+    pub max_body_frames: usize,
+    /// How long a whole preview may wait for responses to start, across all its requests:
+    /// connecting, sending each request and receiving its status line and headers. The HTTP
+    /// client skips `1xx` responses however many come, so endless `103 Early Hints` would
+    /// otherwise cost CPU time for as long as the preview lasts.
+    pub headers_timeout: Duration,
+    /// Previews fetched at once by a fetcher and its clones. Others wait their turn within their
+    /// time limit, and fail as [`PreviewError::Busy`] when it runs out.
+    pub max_concurrent: usize,
 }
 
 impl Limits {
@@ -72,6 +85,9 @@ impl Limits {
         max_requests: 10,
         max_html_bytes: MIB,
         max_image_bytes: 5 * MIB,
+        max_body_frames: 16 * 1024,
+        headers_timeout: Duration::from_secs(3),
+        max_concurrent: 2,
     };
 }
 
@@ -111,7 +127,8 @@ pub enum ConfigError {
     Client(String),
 }
 
-/// Why a link has no preview. The server caches every failure for an hour, whatever it is.
+/// Why a link has no preview. The server caches each failure for an hour, except
+/// [`PreviewError::Busy`], which says nothing about the link.
 #[derive(Debug, thiserror::Error)]
 pub enum PreviewError {
     /// Not `http` or `https`, with credentials, or over 2,048 bytes (see [`crate::canonicalise`]).
@@ -135,7 +152,8 @@ pub enum PreviewError {
     RedirectLoop,
     #[error("a redirect's Location isn't a URL")]
     BadRedirect,
-    /// The connection didn't open in 3 seconds, or the preview wasn't done in 6.
+    /// The connection didn't open in 3 seconds, responses took over 3 seconds in all to start,
+    /// or the preview wasn't done in 6.
     #[error("the site took too long")]
     Timeout,
     /// The final response wasn't a success.
@@ -150,9 +168,19 @@ pub enum PreviewError {
     /// A link straight to something whose bytes aren't a JPEG, PNG, GIF or WebP image.
     #[error("the file isn't a JPEG, PNG, GIF or WebP image")]
     NotAnImage,
+    /// A link straight to an image that came in too many pieces: over 16,384 for the preview.
+    #[error("the file came in too many small pieces")]
+    Fragmented,
     /// The page gave no title, description or usable image.
     #[error("the page has no title, description or image")]
     Empty,
+    /// The HTML parser panicked on the page: a bug, logged as an error.
+    #[error("the page couldn't be parsed")]
+    Unparsable,
+    /// Other previews kept the fetcher busy until this one's time ran out, so nothing was
+    /// fetched. Don't cache it: the link may have a preview.
+    #[error("too many previews are being fetched")]
+    Busy,
     /// Connecting, TLS or HTTP failed. The message includes every cause.
     #[error("the request failed: {}", causes(.0))]
     Request(reqwest::Error),
@@ -200,12 +228,16 @@ impl fmt::Debug for FetchedImage {
     }
 }
 
-/// Fetches link previews. Cheap to clone: clones share one connection pool.
+/// Fetches link previews, two at a time. Cheap to clone: clones share one connection pool and
+/// take turns with each other.
 #[derive(Clone)]
 pub struct Fetcher {
     client: Client,
     policy: Arc<Policy>,
     limits: Limits,
+    /// Turns to fetch a preview: however many previews are asked for, only this many cost CPU
+    /// time and bandwidth at once.
+    turns: Arc<Semaphore>,
 }
 
 impl fmt::Debug for Fetcher {
@@ -267,19 +299,32 @@ impl Fetcher {
             client,
             policy,
             limits,
+            turns: Arc::new(Semaphore::new(limits.max_concurrent)),
         })
     }
 
     /// Fetches the preview of `url`: the page's metadata and image, or the image it leads to.
     ///
-    /// Everything happens within 6 seconds. When the page arrives in time but its image doesn't,
-    /// or the image fails, the preview comes without one.
+    /// Everything happens within 6 seconds, waiting for a turn included. When the page arrives in
+    /// time but its image doesn't, or the image fails, the preview comes without one.
     pub async fn preview(&self, url: &Url) -> Result<PagePreview, PreviewError> {
         let deadline = Instant::now() + self.limits.total_timeout;
-        let mut requests = Requests {
-            left: self.limits.max_requests,
+        // A link that can't have a preview fails at once, without waiting for a turn.
+        let canonical = canonicalise(url.as_str()).ok_or(PreviewError::InvalidUrl)?;
+        self.policy.check(&canonical)?;
+        // Waiting within the time limit means previews asked for faster than they can be fetched
+        // fail, rather than pile up.
+        let _turn = timeout_at(deadline, self.turns.acquire())
+            .await
+            .ok()
+            .and_then(Result::ok)
+            .ok_or(PreviewError::Busy)?;
+        let mut budget = Budget {
+            requests: self.limits.max_requests,
+            frames: self.limits.max_body_frames,
+            headers: self.limits.headers_timeout,
         };
-        let page = timeout_at(deadline, self.page(url, &mut requests))
+        let page = timeout_at(deadline, self.page(url, &mut budget))
             .await
             .map_err(|_| PreviewError::Timeout)??;
         let (final_url, head) = match page {
@@ -296,7 +341,7 @@ impl Fetcher {
             Page::Html { final_url, head } => (final_url, head),
         };
         let image = self
-            .first_image(&head.images, &final_url, deadline, &mut requests)
+            .first_image(&head.images, &final_url, deadline, &mut budget)
             .await;
         if head.title.is_none() && head.description.is_none() && image.is_none() {
             return Err(PreviewError::Empty);
@@ -310,8 +355,8 @@ impl Fetcher {
         })
     }
 
-    async fn page(&self, url: &Url, requests: &mut Requests) -> Result<Page, PreviewError> {
-        let (final_url, response) = self.get(url, ACCEPT_PAGE, requests).await?;
+    async fn page(&self, url: &Url, budget: &mut Budget) -> Result<Page, PreviewError> {
+        let (final_url, response) = self.get(url, ACCEPT_PAGE, budget).await?;
         let kind = sniff::kind(
             response
                 .headers()
@@ -320,11 +365,11 @@ impl Fetcher {
         );
         match kind {
             Kind::Html(charset) => {
-                let head = self.read_head(response, charset).await?;
+                let head = self.read_head(response, charset, budget).await?;
                 Ok(Page::Html { final_url, head })
             }
             Kind::MaybeImage => {
-                let bytes = self.read_image(response).await?;
+                let bytes = self.read_image(response, budget).await?;
                 Ok(Page::Image(FetchedImage {
                     url: final_url,
                     bytes,
@@ -336,17 +381,17 @@ impl Fetcher {
 
     /// The first of the page's images that can be fetched before `deadline`. Candidates that
     /// can't be fetched at all are skipped without a request. At most three URLs are tried, each
-    /// once, and only while the preview's requests last, since each try may follow redirects.
+    /// once, and only while the preview's budget lasts, since each try may follow redirects.
     async fn first_image(
         &self,
         candidates: &[String],
         base: &Url,
         deadline: Instant,
-        requests: &mut Requests,
+        budget: &mut Budget,
     ) -> Option<FetchedImage> {
         let mut tried: Vec<Url> = Vec::new();
         for candidate in candidates {
-            if tried.len() == MAX_IMAGE_ATTEMPTS || requests.left == 0 || Instant::now() >= deadline
+            if tried.len() == MAX_IMAGE_ATTEMPTS || budget.is_spent() || Instant::now() >= deadline
             {
                 break;
             }
@@ -356,7 +401,7 @@ impl Fetcher {
             if tried.contains(&url) {
                 continue;
             }
-            if let Ok(Ok(image)) = timeout_at(deadline, self.image(&url, requests)).await {
+            if let Ok(Ok(image)) = timeout_at(deadline, self.image(&url, budget)).await {
                 return Some(image);
             }
             tried.push(url);
@@ -372,13 +417,9 @@ impl Fetcher {
     }
 
     /// A preview image. Its `Content-Type` is ignored: only its bytes count.
-    async fn image(
-        &self,
-        url: &Url,
-        requests: &mut Requests,
-    ) -> Result<FetchedImage, PreviewError> {
-        let (final_url, response) = self.get(url, ACCEPT_IMAGE, requests).await?;
-        let bytes = self.read_image(response).await?;
+    async fn image(&self, url: &Url, budget: &mut Budget) -> Result<FetchedImage, PreviewError> {
+        let (final_url, response) = self.get(url, ACCEPT_IMAGE, budget).await?;
+        let bytes = self.read_image(response, budget).await?;
         Ok(FetchedImage {
             url: final_url,
             bytes,
@@ -391,19 +432,22 @@ impl Fetcher {
         &self,
         url: &Url,
         accept: &'static str,
-        requests: &mut Requests,
+        budget: &mut Budget,
     ) -> Result<(Url, Response), PreviewError> {
         let mut url = canonicalise(url.as_str()).ok_or(PreviewError::InvalidUrl)?;
         let mut visited = vec![url.clone()];
         loop {
             self.policy.check(&url)?;
-            requests.take_one()?;
-            let response = self
-                .client
-                .get(url.clone())
-                .header(ACCEPT, accept)
-                .send()
-                .await
+            budget.take_request()?;
+            let started = Instant::now();
+            let sent = timeout(
+                budget.headers,
+                self.client.get(url.clone()).header(ACCEPT, accept).send(),
+            )
+            .await;
+            budget.headers = budget.headers.saturating_sub(started.elapsed());
+            let response = sent
+                .map_err(|_| PreviewError::Timeout)?
                 .map_err(request_error)?;
             let status = response.status();
             let is_redirect = matches!(
@@ -437,18 +481,19 @@ impl Fetcher {
         }
     }
 
-    /// Reads HTML up to the limit, stopping as soon as the head has ended, or the parse budget is
-    /// spent.
+    /// Reads HTML up to the limit, stopping as soon as the head has ended, the parse budget is
+    /// spent, or the preview's pieces run out. A page sent in tiny pieces keeps what came in them.
     async fn read_head(
         &self,
         mut response: Response,
         charset: Option<&'static Encoding>,
+        budget: &mut Budget,
     ) -> Result<Head, PreviewError> {
         let limit = self.limits.max_html_bytes;
         let mut bytes = Vec::new();
         let mut checks = 0;
-        let mut budget = PARSE_BUDGET;
-        while bytes.len() < limit {
+        let mut parse_budget = PARSE_BUDGET;
+        while bytes.len() < limit && budget.frames > 0 {
             let chunk = match response.chunk().await {
                 Ok(Some(chunk)) => chunk,
                 Ok(None) => break,
@@ -456,23 +501,29 @@ impl Fetcher {
                 Err(_) if !bytes.is_empty() => break,
                 Err(error) => return Err(request_error(error)),
             };
+            budget.frames -= 1;
             let searched_from = bytes.len().saturating_sub(HEAD_END_OVERLAP);
             bytes.extend_from_slice(&chunk[..chunk.len().min(limit - bytes.len())]);
             if checks < MAX_HEAD_END_CHECKS && may_end_head(&bytes[searched_from..]) {
                 checks += 1;
-                let (returned, head, spent) = parse(bytes, charset, budget).await?;
-                budget = budget.saturating_sub(spent);
-                if head.ended || budget.is_zero() {
+                let (returned, head, spent) = parse(bytes, charset, parse_budget).await?;
+                parse_budget = parse_budget.saturating_sub(spent);
+                if head.ended || parse_budget.is_zero() {
                     return Ok(head);
                 }
                 bytes = returned;
             }
         }
-        Ok(parse(bytes, charset, budget).await?.1)
+        Ok(parse(bytes, charset, parse_budget).await?.1)
     }
 
-    /// Reads an image, refusing it as soon as it's too large or its first bytes aren't an image.
-    async fn read_image(&self, mut response: Response) -> Result<Vec<u8>, PreviewError> {
+    /// Reads an image, refusing it as soon as it's too large, its first bytes aren't an image, or
+    /// the preview's pieces run out.
+    async fn read_image(
+        &self,
+        mut response: Response,
+        budget: &mut Budget,
+    ) -> Result<Vec<u8>, PreviewError> {
         let limit = self.limits.max_image_bytes;
         let declared = response.content_length().unwrap_or(0);
         if declared > limit as u64 {
@@ -481,6 +532,10 @@ impl Fetcher {
         let mut bytes = Vec::with_capacity(declared as usize);
         let mut recognised = false;
         while let Some(chunk) = response.chunk().await.map_err(request_error)? {
+            budget.frames = budget
+                .frames
+                .checked_sub(1)
+                .ok_or(PreviewError::Fragmented)?;
             if bytes.len() + chunk.len() > limit {
                 return Err(PreviewError::ImageTooLarge);
             }
@@ -504,18 +559,29 @@ enum Page {
     Image(FetchedImage),
 }
 
-/// The requests a preview may still make.
-struct Requests {
-    left: usize,
+/// What a preview may still spend. Bytes alone don't measure its cost: every request and every
+/// piece of a body costs CPU time, however small, and so can waiting for headers, since the HTTP
+/// client skips `1xx` responses however many come.
+struct Budget {
+    /// Requests, redirects included.
+    requests: usize,
+    /// Pieces of response bodies, as the connection delivers them.
+    frames: usize,
+    /// Time to wait for responses to start, connecting included.
+    headers: Duration,
 }
 
-impl Requests {
-    fn take_one(&mut self) -> Result<(), PreviewError> {
-        self.left = self
-            .left
+impl Budget {
+    fn take_request(&mut self) -> Result<(), PreviewError> {
+        self.requests = self
+            .requests
             .checked_sub(1)
             .ok_or(PreviewError::TooManyRequests)?;
         Ok(())
+    }
+
+    fn is_spent(&self) -> bool {
+        self.requests == 0 || self.frames == 0 || self.headers.is_zero()
     }
 }
 
@@ -526,17 +592,54 @@ async fn parse(
     charset: Option<&'static Encoding>,
     budget: Duration,
 ) -> Result<(Vec<u8>, Head, Duration), PreviewError> {
+    parse_with(parse_head, bytes, charset, budget).await
+}
+
+/// How a page is parsed: [`parse_head`], except in tests.
+type Parser = fn(&[u8], Option<&'static Encoding>, std::time::Instant, &AtomicBool) -> Head;
+
+/// [`parse`], with `parser`. The parser is told to stop if this future is dropped.
+async fn parse_with(
+    parser: Parser,
+    bytes: Vec<u8>,
+    charset: Option<&'static Encoding>,
+    budget: Duration,
+) -> Result<(Vec<u8>, Head, Duration), PreviewError> {
+    let cancelled = Arc::new(AtomicBool::new(false));
+    let _stop_when_dropped = StopWhenDropped(cancelled.clone());
     let parsed = tokio::task::spawn_blocking(move || {
         let started = std::time::Instant::now();
-        let head = parse_head(&bytes, charset, started + budget);
+        let head = parser(&bytes, charset, started + budget, &cancelled);
         (bytes, head, started.elapsed())
     });
     match parsed.await {
         Ok(parsed) => Ok(parsed),
-        // A panic while parsing is a bug: it surfaces just as it would have inline.
-        Err(error) if error.is_panic() => std::panic::resume_unwind(error.into_panic()),
+        // A bug, but one page shouldn't take down the job that asked for its preview.
+        Err(error) if error.is_panic() => {
+            let panic = error.into_panic();
+            tracing::error!(panic = panic_message(&*panic), "the HTML parser panicked");
+            Err(PreviewError::Unparsable)
+        }
         // Only a runtime that's shutting down cancels a blocking task.
         Err(_) => Err(PreviewError::Timeout),
+    }
+}
+
+fn panic_message(panic: &(dyn std::any::Any + Send)) -> &str {
+    panic
+        .downcast_ref::<&str>()
+        .copied()
+        .or_else(|| panic.downcast_ref::<String>().map(String::as_str))
+        .unwrap_or("no message")
+}
+
+/// Tells a parse to stop once the preview that wanted it is dropped, at its time limit, so its
+/// blocking thread doesn't go on for nothing.
+struct StopWhenDropped(Arc<AtomicBool>);
+
+impl Drop for StopWhenDropped {
+    fn drop(&mut self) {
+        self.0.store(true, Ordering::Relaxed);
     }
 }
 
@@ -600,6 +703,7 @@ mod tests {
             &bytes,
             None,
             std::time::Instant::now() + Duration::from_secs(60),
+            &AtomicBool::new(false),
         );
 
         let (returned, head, spent) = parse(bytes.clone(), None, PARSE_BUDGET).await.unwrap();
@@ -608,5 +712,55 @@ mod tests {
         assert_eq!(head.title.as_deref(), Some("Far away"));
         assert_eq!(head, expected);
         assert!(spent < PARSE_BUDGET);
+    }
+
+    static TOLD_TO_STOP: AtomicBool = AtomicBool::new(false);
+
+    /// Parses nothing until told to stop, for 10 seconds at most.
+    fn waits_to_be_stopped(
+        _: &[u8],
+        _: Option<&'static Encoding>,
+        _: std::time::Instant,
+        cancelled: &AtomicBool,
+    ) -> Head {
+        let started = std::time::Instant::now();
+        while !cancelled.load(Ordering::Relaxed) && started.elapsed() < Duration::from_secs(10) {
+            std::thread::sleep(Duration::from_millis(1));
+        }
+        TOLD_TO_STOP.store(cancelled.load(Ordering::Relaxed), Ordering::Relaxed);
+        Head::default()
+    }
+
+    fn panics(
+        _: &[u8],
+        _: Option<&'static Encoding>,
+        _: std::time::Instant,
+        _: &AtomicBool,
+    ) -> Head {
+        panic!("a bug in the parser");
+    }
+
+    #[tokio::test]
+    async fn a_parser_panic_is_an_error() {
+        let parsed = parse_with(panics, b"<title>A bug</title>".to_vec(), None, PARSE_BUDGET).await;
+        let error = parsed.err().unwrap();
+        assert!(matches!(error, PreviewError::Unparsable), "{error:?}");
+    }
+
+    #[tokio::test]
+    async fn dropping_a_parse_tells_the_parser_to_stop() {
+        let parse = parse_with(waits_to_be_stopped, Vec::new(), None, PARSE_BUDGET);
+        assert!(
+            tokio::time::timeout(Duration::from_millis(50), parse)
+                .await
+                .is_err()
+        );
+        for _ in 0..200 {
+            if TOLD_TO_STOP.load(Ordering::Relaxed) {
+                return;
+            }
+            tokio::time::sleep(Duration::from_millis(10)).await;
+        }
+        panic!("the parser wasn't told to stop");
     }
 }

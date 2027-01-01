@@ -18,6 +18,8 @@ base64 = "0.22.1"
 # large allocations and to measure peak memory.
 cap = { version = "0.1.2", features = ["stats"] }
 clap = { version = "4.6.10", features = ["derive"] }
+# Tests: a thread's CPU time, to check that hostile responses cost the link previewer little.
+cpu-time = "1.0.0"
 # Link previews: decodes pages in their declared charset, as the WHATWG Encoding Standard says.
 encoding_rs = "0.8.44"
 # Image resizing (Lanczos3), pure Rust with SIMD for x86 and Arm.

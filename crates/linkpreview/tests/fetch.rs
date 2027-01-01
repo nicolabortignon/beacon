@@ -8,6 +8,7 @@ use std::time::{Duration, Instant};
 
 use beacon_linkpreview::test_util::{Limits, TestSeam};
 use beacon_linkpreview::{ConfigError, FetchConfig, Fetcher, PreviewError};
+use cpu_time::ThreadTime;
 use support::{Reply, Server, gif, jpeg, png, webp};
 use url::Url;
 
@@ -842,6 +843,159 @@ async fn a_page_built_to_burn_cpu_is_cut_short() {
     );
 }
 
+/// Awaits `future`, returning its output, the CPU time this thread spent meanwhile, and the wall
+/// time it took. Tests run on a runtime of one thread, so with the server on a thread of its own,
+/// that CPU time is all the fetcher's work but parsing, its connections' included.
+async fn measure<T>(future: impl Future<Output = T>) -> (T, Duration, Duration) {
+    let cpu = ThreadTime::now();
+    let started = Instant::now();
+    let output = future.await;
+    let wall = started.elapsed();
+    // Work the fetcher left running would be counted meanwhile.
+    tokio::time::sleep(Duration::from_millis(200)).await;
+    (output, cpu.elapsed(), wall)
+}
+
+/// A preview that costs more than this, with a body sent a byte at a time, is bounded only by its
+/// time limit. Reading 16,384 pieces takes about 0.15 s in a debug build.
+const DRIP_CPU: Duration = Duration::from_secs(2);
+
+#[tokio::test]
+async fn a_page_sent_a_byte_at_a_time_is_cut_short() {
+    let server = Server::start_on_own_thread(|_| Reply::Drip {
+        content_type: "text/html".into(),
+        prefix: b"<html><head><title>Drip</title>".to_vec(),
+    });
+
+    let fetcher = hasty(&server, Duration::from_secs(30));
+    let (preview, cpu, wall) = measure(fetcher.preview(&server.url("/"))).await;
+
+    assert_eq!(preview.unwrap().title.as_deref(), Some("Drip"));
+    assert!(cpu < DRIP_CPU, "used {cpu:?} of CPU");
+    assert!(wall < Duration::from_secs(10), "took {wall:?}");
+}
+
+#[tokio::test]
+async fn an_image_sent_a_byte_at_a_time_fails() {
+    let server = Server::start_on_own_thread(|_| Reply::Drip {
+        content_type: "image/png".into(),
+        prefix: png(16),
+    });
+
+    let fetcher = hasty(&server, Duration::from_secs(30));
+    let (preview, cpu, wall) = measure(fetcher.preview(&server.url("/drip.png"))).await;
+
+    let error = preview.unwrap_err();
+    assert!(matches!(error, PreviewError::Fragmented), "{error:?}");
+    assert!(cpu < DRIP_CPU, "used {cpu:?} of CPU");
+    assert!(wall < Duration::from_secs(10), "took {wall:?}");
+}
+
+#[tokio::test]
+async fn the_pieces_a_preview_reads_are_counted_across_its_images() {
+    let server = Server::start_on_own_thread(|request| match request.path.as_str() {
+        "/" => Reply::html(
+            r#"<meta property="og:title" content="Dripping images">
+            <meta property="og:image" content="/a.png"><meta name="twitter:image" content="/b.png">"#,
+        ),
+        _ => Reply::Drip {
+            content_type: "image/png".into(),
+            prefix: png(16),
+        },
+    });
+
+    let fetcher = hasty(&server, Duration::from_secs(30));
+    let (preview, cpu, _) = measure(fetcher.preview(&server.url("/"))).await;
+
+    let preview = preview.unwrap();
+    assert_eq!(preview.title.as_deref(), Some("Dripping images"));
+    assert!(preview.image.is_none());
+    assert_eq!(server.paths(), ["/", "/a.png"]);
+    assert!(cpu < DRIP_CPU, "used {cpu:?} of CPU");
+}
+
+#[tokio::test]
+async fn endless_interim_responses_time_out_early() {
+    // The HTTP client skips 1xx responses, however many come, without a word to the fetcher.
+    let server = Server::start_on_own_thread(|_| Reply::EarlyHints);
+    let limits = Limits {
+        headers_timeout: Duration::from_secs(1),
+        total_timeout: Duration::from_secs(30),
+        ..Limits::default()
+    };
+
+    let fetcher = fetcher(TestSeam::allowing(server.addr).limits(limits));
+    let (preview, cpu, wall) = measure(fetcher.preview(&server.url("/"))).await;
+
+    let error = preview.unwrap_err();
+    assert!(matches!(error, PreviewError::Timeout), "{error:?}");
+    // About a second of each in a release build. In a debug build, parsing is slow enough that
+    // the runtime's one thread looks at its timers only 2 or 3 seconds later; a fetcher without
+    // the limit would go on for all 30.
+    assert!(wall < Duration::from_secs(15), "took {wall:?}");
+    assert!(cpu < Duration::from_secs(10), "used {cpu:?} of CPU");
+}
+
+#[tokio::test]
+async fn the_wait_for_headers_is_limited_across_a_previews_requests() {
+    let server = Server::start(|request| {
+        let reply = match request.path.as_str() {
+            "/" => Reply::redirect("/next"),
+            _ => Reply::html(PAGE),
+        };
+        Reply::After(Duration::from_millis(600), Box::new(reply))
+    })
+    .await;
+    let limits = Limits {
+        headers_timeout: Duration::from_secs(1),
+        total_timeout: Duration::from_secs(30),
+        ..Limits::default()
+    };
+
+    let error = fetcher(TestSeam::allowing(server.addr).limits(limits))
+        .preview(&server.url("/"))
+        .await
+        .unwrap_err();
+
+    assert!(matches!(error, PreviewError::Timeout), "{error:?}");
+    assert_eq!(server.paths(), ["/", "/next"]);
+}
+
+#[tokio::test]
+async fn previews_past_the_limit_wait_their_turn_within_their_time() {
+    let server = Server::start(|request| match request.path.as_str() {
+        "/hang" => Reply::Hang,
+        "/page" => Reply::html(PAGE),
+        _ => Reply::ok("image/png", png(100)),
+    })
+    .await;
+    let limits = Limits {
+        max_concurrent: 1,
+        total_timeout: Duration::from_millis(500),
+        ..Limits::default()
+    };
+    let fetcher = fetcher(TestSeam::allowing(server.addr).limits(limits));
+
+    // The first preview takes the only turn, and keeps it for as long as it's unfinished.
+    let hang = server.url("/hang");
+    let mut first = Box::pin(fetcher.preview(&hang));
+    assert!(
+        tokio::time::timeout(Duration::from_millis(100), &mut first)
+            .await
+            .is_err()
+    );
+    let started = Instant::now();
+    let error = fetcher.preview(&server.url("/page")).await.unwrap_err();
+
+    assert!(matches!(error, PreviewError::Busy), "{error:?}");
+    assert!(started.elapsed() < Duration::from_secs(3));
+    assert_eq!(server.paths(), ["/hang"]);
+
+    drop(first);
+    let preview = fetcher.preview(&server.url("/page")).await.unwrap();
+    assert_eq!(preview.title.as_deref(), Some("Beacon & friends"));
+}
+
 #[tokio::test]
 async fn a_slow_image_is_dropped_within_the_time_limit() {
     let server = Server::start(|request| match request.path.as_str() {
@@ -919,6 +1073,9 @@ async fn the_production_limits_are_the_plans() {
             max_requests: 10,
             max_html_bytes: MIB,
             max_image_bytes: 5 * MIB,
+            max_body_frames: 16 * 1024,
+            headers_timeout: Duration::from_secs(3),
+            max_concurrent: 2,
         }
     );
 }

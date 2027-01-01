@@ -14,11 +14,18 @@
 //!     addresses it returned;
 //!   - redirects are followed by hand, at most 5, each checked again from scratch, and a whole
 //!     preview makes at most 10 requests, its images' included;
-//!   - 3 seconds to connect, and 6 for the whole preview, image included;
+//!   - 3 seconds to connect, 3 in all for responses to start (connecting included), and 6 for
+//!     the whole preview, image included;
 //!   - HTML is read up to 1 MiB and no further than `</head>`: `og:*`, then `twitter:*`, then
 //!     `<title>` and `<meta name="description">`;
 //!   - an image is kept only if it's at most 5 MiB and its bytes say JPEG, PNG, GIF or WebP. A
 //!     link straight to such an image becomes a preview of it, titled with its file name;
+//!   - a whole preview reads at most 16,384 pieces of bodies, as the connection delivers them,
+//!     since each costs CPU time however few its bytes: a page sent in tinier pieces keeps what
+//!     came in them, and an image fails;
+//!   - 2 previews are fetched at once, by a fetcher and its clones together, so hostile sites
+//!     can't take more of the server than that. Others wait their turn within their 6 seconds,
+//!     and fail as [`PreviewError::Busy`] when they run out, which the server doesn't cache;
 //!   - the only identifying header is `User-Agent: Mozilla/5.0 (compatible;
 //!     BeaconLinkPreview/<version>)`. No cookies, referrer or language are sent.
 //! - Text is cleaned for display: entities decoded; control characters and invisible format
