@@ -20,7 +20,8 @@
 - The chart starts from the top, with the first level showing. Each card: the person's initials (Aston's `Initials`), their name, their job title and department, and, for managers, a button with their number of direct reports that opens and closes their branch. The card itself links to their profile. Lines join each manager to their reports.
 - **Layouts.** *Chart* (the default on wide screens): managers above their reports; a branch whose reports have no open branches stacks them in a column under the manager, so the chart stays narrow; open branches sit side by side. *List* (the default on narrow screens, or chosen): an indented tree. A segmented control switches between them. The chart area alone scrolls sideways when the chart is wider than the page; the page itself grows downwards and the version stays at the bottom. No fixed-height box with its own vertical scrolling.
 - **Big levels.** A level shows 100 people, then a "Show more" item in the tree.
-- **"Show in org chart"** on a profile opens `/people?tab=org-chart&focus=<id>`: the chart opens the person's whole chain, and their own branch, scrolls them into view and, unless the reader has already moved focus elsewhere, focuses their card. If the person can't be found (left, or a wrong link), the chart says so above the top level.
+- **"Show in org chart"** on a profile (active people only) opens `/people?tab=org-chart&focus=<id>`: the chart opens the person's whole chain, and their own branch, scrolls them into view and, unless the reader has already moved focus elsewhere, focuses their card. If the person can't be found (left, or a wrong link), the chart says so above the top level. If their chain starts somewhere the top hasn't listed (a later page, or a reporting loop), that person is added to the top so the chain still shows.
+  - It's an S2 `Button` that navigates, for now: the app's link type (`RouterConfig` in `AppShell.tsx`, Aston's lane) can't carry a query string. Follow-up for Aston: add `` `/people?${string}` `` to its `href` union, then this becomes a `LinkButton`.
 - **Flat organisations:** when nobody at the top has reports, a note says no reporting lines are set up yet.
 - **Light and dark themes**, from S2's colours; cards and lines use S2's neutral colours, and the card to focus is marked with a thicker border.
 
@@ -74,7 +75,7 @@ export interface OrgChartChain {
 - Cards link to `/people/<id>`.
 
 ### Performance
-3,000 sample people (Acamar), one reporting tree 7 levels deep. Measured with `EXPLAIN (ANALYZE, BUFFERS)` on a test database filled by the sample data generator (`org_chart_query_plans`, an ignored test in `crates/server/tests/org_chart.rs`; run it with `--ignored --nocapture`). Measured on the Mac (debug build, Postgres 19, warm cache):
+3,000 sample people (Acamar), one reporting tree 7 levels deep. Measured with `EXPLAIN (ANALYZE, BUFFERS)` on a test database filled by the sample data generator (`org_chart_query_plans`, an ignored test in `crates/server/tests/org_chart.rs`; run it with `--ignored --nocapture`). Measured on the Mac (debug build, Postgres 19, warm cache), and again with the devtools SQL tool on a scratch database (`markab_scratch`) that a local server filled with the same 3,000 sample people (top 1.0 ms, reports 0.17 ms, chain 0.15 ms):
 
 | Query | Plan | Execution |
 |---|---|---|
