@@ -1,4 +1,4 @@
-import {ANNOUNCEMENT_LIMITS, type Post} from '@beacon/core';
+import {ANNOUNCEMENT_LIMITS, announcementTitleError, type Post} from '@beacon/core';
 import {
   Button,
   ButtonGroup,
@@ -34,8 +34,7 @@ import {
   announcementsApi,
   PENDING_ANNOUNCEMENTS_REFRESH_MS,
   pendingAnnouncementsQuery,
-  storeAnnouncement,
-  titleError
+  storeAnnouncement
 } from '../lib/announcements';
 import {errorMessage} from '../lib/errors';
 import {formatWait} from '../lib/format';
@@ -220,7 +219,7 @@ function PublishDialog({
                 setTitle(value);
                 setFieldErrors({});
               }}
-              validate={titleError}
+              validate={announcementTitleError}
             />
             <Switch
               isSelected={requiresAcknowledgement}

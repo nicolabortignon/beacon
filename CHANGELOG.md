@@ -7,6 +7,17 @@ Each release opens with a one-line summary: a sentence under its heading, before
 
 ## [Unreleased]
 
+## [0.0.25] - 2027-01-01
+
+Company announcements in the mobile app: pinned at the top of Home until you acknowledge them, with a report of who has.
+
+### Added
+- Announcements pinned on the mobile app's Home: your pending company announcements sit above the feed, newest first, each with its title, who published it and when, and the start of what it says; tapping one opens the post. "Acknowledge" (or "Dismiss", when it doesn't ask to be acknowledged) shows progress and removes it once Beacon has recorded it, and only then do screen readers hear "Announcement acknowledged" (or "dismissed"); if it couldn't be recorded, it stays and an alert says why. They're checked every minute while Home is open, whenever you come back to Home or to the app, and when you pull to refresh, even if the feed below couldn't load.
+- Making an announcement in the mobile app: organisation owners and admins get "Make an announcement…" in the action sheet of their own posts in the company group. It asks for a title (up to 120 characters) and whether to ask everyone to acknowledge it (on by default), says why when it can't be published, in the same words as the web, and opens the announcement's report once published.
+- An announcement's report in the mobile app, for its author and owners and admins: Live or Ended, who published it and when, a meter of how many of its audience have acknowledged it ("12 of 40", read out in words), who has (with when) and who hasn't, a page at a time, and ending it or unpublishing it, each after asking. Owners and admins find every announcement, live and ended, under Me › Announcements, each opening its report.
+- The mobile app's building blocks for this: a meter and a status light, as in Spectrum 2.
+- `@beacon/core` checks announcement titles (`announcementTitleError`) and words acknowledgements (`acknowledgementWords`) for the web and mobile apps alike.
+
 ## [0.0.24] - 2027-01-01
 
 Live updates on the web: new posts, comments, reactions and seen-by counts show up as they happen.
