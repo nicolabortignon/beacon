@@ -1,0 +1,527 @@
+import type {OrgChartPerson} from '@beacon/core';
+import {
+  Button as S2Button,
+  ButtonGroup,
+  Content,
+  Heading,
+  IllustratedMessage,
+  InlineAlert,
+  ProgressCircle,
+  SegmentedControl,
+  SegmentedControlItem
+} from '@react-spectrum/s2';
+import ChevronDown from '@react-spectrum/s2/icons/ChevronDown';
+import ChevronRight from '@react-spectrum/s2/icons/ChevronRight';
+import {focusRing, iconStyle, style} from '@react-spectrum/s2/style' with {type: 'macro'};
+import {useQueries, useQuery} from '@tanstack/react-query';
+import {
+  type CSSProperties,
+  type ReactElement,
+  type RefObject,
+  useEffect,
+  useMemo,
+  useRef,
+  useState
+} from 'react';
+import {
+  Button,
+  Collection,
+  type Key,
+  Tree,
+  TreeItem,
+  TreeItemContent,
+  type TreeItemRenderProps
+} from 'react-aria-components';
+import {Initials} from '../app/Initials';
+import {PAGE_HEADING_ID} from '../app/PageHeading';
+import {errorMessage} from '../lib/errors';
+import {plural} from '../lib/format';
+import {problemOf} from '../lib/http';
+import {personHref} from '../lib/links';
+import {roleLine} from '../lib/people';
+import {useMediaQuery} from '../ui/useMediaQuery';
+import {orgChartChainQuery, orgChartLevelQuery} from './orgChartApi';
+import {type Box, type ChartLayout, layoutChart, type LayoutMode} from './orgChartLayout';
+import {
+  buildChart,
+  type ChartNode,
+  chainKeys,
+  expandedManagers,
+  type LevelState,
+  levelFromPages,
+  type MoreNode,
+  type PageResult,
+  type PersonNode,
+  type StatusNode
+} from './orgChartTree';
+
+/** The key the top level's extra pages are kept under. */
+const TOP = '~top';
+
+/** Layout units are medium-scale pixels: touch screens get S2's larger scale. */
+function scaled(value: number): string {
+  return `calc(${value}px * var(--s2-scale, 1))`;
+}
+
+function position(box: Box | undefined): CSSProperties {
+  if (!box) return {display: 'none'};
+  return {
+    position: 'absolute',
+    left: scaled(box.x),
+    top: scaled(box.y),
+    width: scaled(box.width),
+    height: scaled(box.height)
+  };
+}
+
+const section = style({display: 'flex', flexDirection: 'column', gap: 16, paddingTop: 16});
+
+const toolbar = style({display: 'flex', justifyContent: 'end'});
+
+// Only the chart scrolls, and only sideways, when it's wider than the page: the page itself grows
+// downwards with it, so the version stays at the bottom.
+const scroller = style({position: 'relative', overflowX: 'auto', overflowY: 'hidden'});
+
+const lines = style({
+  position: 'absolute',
+  top: 0,
+  left: 0,
+  pointerEvents: 'none',
+  // Lines show structure, so they keep 3:1 against the page in both themes.
+  color: 'gray-600'
+});
+
+const tree = style({position: 'relative', outlineStyle: 'none'});
+
+const card = style<TreeItemRenderProps & {isTarget: boolean}>({
+  ...focusRing(),
+  display: 'flex',
+  alignItems: 'start',
+  gap: 12,
+  padding: 12,
+  boxSizing: 'border-box',
+  overflow: 'hidden',
+  borderRadius: 'lg',
+  borderStyle: 'solid',
+  borderWidth: {default: 1, isTarget: 2},
+  borderColor: {
+    default: 'gray-300',
+    isHovered: 'gray-400',
+    isTarget: 'gray-800',
+    forcedColors: 'ButtonBorder'
+  },
+  backgroundColor: {default: 'layer-2', isHovered: 'gray-75', isPressed: 'gray-100'},
+  color: 'neutral',
+  cursor: 'default',
+  transition: 'default'
+});
+
+const cardText = style({
+  display: 'flex',
+  flexDirection: 'column',
+  alignItems: 'start',
+  gap: 2,
+  minWidth: 0,
+  flexGrow: 1
+});
+
+const name = style({font: 'ui', fontWeight: 'bold', color: 'neutral', truncate: true, maxWidth: 'full'});
+
+const roleText = style({font: 'ui', color: 'gray-700', truncate: true, maxWidth: 'full'});
+
+// The number of reports is a value: Geist Mono at 12px.
+const reportsButton = style({
+  ...focusRing(),
+  display: 'inline-flex',
+  alignItems: 'center',
+  gap: 4,
+  marginTop: 4,
+  height: 24,
+  paddingStart: 4,
+  paddingEnd: 8,
+  borderWidth: 0,
+  borderRadius: 'default',
+  backgroundColor: {default: 'gray-100', isHovered: 'gray-200', isPressed: 'gray-300'},
+  color: 'neutral',
+  fontFamily: '--beacon-font-mono',
+  fontSize: '[12px]',
+  lineHeight: '[16px]',
+  cursor: 'default'
+});
+
+const statusRow = style<TreeItemRenderProps & {isAction: boolean}>({
+  ...focusRing(),
+  display: 'flex',
+  alignItems: 'center',
+  gap: 8,
+  paddingX: 12,
+  boxSizing: 'border-box',
+  borderRadius: 'lg',
+  borderStyle: 'dashed',
+  borderWidth: 1,
+  borderColor: 'gray-400',
+  backgroundColor: {
+    default: 'transparent',
+    isAction: {default: 'transparent', isHovered: 'gray-100', isPressed: 'gray-200'}
+  },
+  font: 'ui',
+  color: 'neutral',
+  cursor: 'default'
+});
+
+const negative = style({font: 'ui', color: 'negative'});
+
+/** "Ada Lovelace, Analyst · Engines, 4 reports": what the card says, in one label. */
+function personLabel(person: OrgChartPerson): string {
+  return [
+    person.displayName,
+    roleLine(person),
+    person.reportCount > 0 ? plural(person.reportCount, 'report', 'reports') : null
+  ]
+    .filter(Boolean)
+    .join(', ');
+}
+
+function moreLabel(node: MoreNode): string {
+  return node.remaining ? `Show ${node.remaining} more` : 'Show more people';
+}
+
+interface LevelRequest {
+  managerId: string | null;
+  cursor: string | null;
+}
+
+/** Each level (by manager, or TOP) from the results of its pages' queries, in order. */
+function levelsOf(
+  requests: readonly LevelRequest[],
+  results: readonly PageResult[]
+): Map<string, LevelState> {
+  const pagesOf = new Map<string, PageResult[]>();
+  requests.forEach(({managerId}, index) => {
+    const key = managerId ?? TOP;
+    pagesOf.set(key, [...(pagesOf.get(key) ?? []), results[index]!]);
+  });
+  return new Map([...pagesOf].map(([key, pages]) => [key, levelFromPages(pages)]));
+}
+
+interface OrgChartProps {
+  /** A person to show: their chain opened, and them in view. */
+  focus?: string;
+}
+
+/**
+ * The org chart: everyone active, by reporting line, as a React Aria tree. The layouts only place
+ * the tree's rows; keyboard, screen reader and reading order are the tree's. Levels load a page at
+ * a time as branches open.
+ */
+export function OrgChart({focus}: OrgChartProps) {
+  const isWide = useMediaQuery('(min-width: 768px)', true);
+  const [chosenMode, setChosenMode] = useState<LayoutMode | null>(null);
+  const mode: LayoutMode = chosenMode ?? (isWide ? 'chart' : 'list');
+  const [expanded, setExpanded] = useState<Set<string>>(() => new Set());
+  // Cursors of the pages asked for after each level's first, by manager (or TOP).
+  const [morePages, setMorePages] = useState<Record<string, string[]>>({});
+
+  // Where the person to show sits; their chain opens once it arrives.
+  const chain = useQuery({...orgChartChainQuery(focus ?? ''), enabled: Boolean(focus)});
+  const chainPeople = focus ? chain.data?.people : undefined;
+  const [openedFor, setOpenedFor] = useState<string | null>(null);
+  if (focus && chainPeople && openedFor !== focus) {
+    setOpenedFor(focus);
+    setExpanded(previous => new Set([...previous, ...chainKeys(chainPeople)]));
+  }
+  const targetKey = chainPeople ? (chainKeys(chainPeople).at(-1) ?? null) : null;
+
+  // One query per page of every level in view: the top, and each open branch.
+  const requests = [null, ...expandedManagers(expanded)].flatMap(managerId =>
+    [null, ...(morePages[managerId ?? TOP] ?? [])].map(cursor => ({managerId, cursor}))
+  );
+  const results = useQueries({
+    queries: requests.map(({managerId, cursor}) => orgChartLevelQuery(managerId, cursor))
+  });
+  // What the queries have brought, rebuilt only when one of them changes.
+  const signature = requests
+    .map(({managerId, cursor}, index) => {
+      const result = results[index]!;
+      return `${managerId ?? TOP}:${cursor ?? ''}:${result.status}:${result.dataUpdatedAt}`;
+    })
+    .join(' ');
+  const levels = useMemo(
+    () => levelsOf(requests, results),
+    // The signature stands for `requests` and `results`, which are new arrays every render.
+    [signature]
+  );
+  const nodes = useMemo(
+    () =>
+      buildChart({
+        levelOf: managerId => levels.get(managerId ?? TOP),
+        expanded,
+        extraRoot: chainPeople?.[0] ?? null
+      }),
+    [levels, expanded, chainPeople]
+  );
+  const layout = useMemo(() => layoutChart(nodes, mode), [nodes, mode]);
+
+  /** Loads a level's failed pages again. */
+  function retry(key: string) {
+    requests.forEach(({managerId}, index) => {
+      const result = results[index]!;
+      if ((managerId ?? TOP) === key && result.isError) void result.refetch();
+    });
+  }
+
+  function showMore(node: MoreNode) {
+    const key = node.managerId ?? TOP;
+    setMorePages(previous => {
+      const cursors = previous[key] ?? [];
+      return cursors.includes(node.cursor) ? previous : {...previous, [key]: [...cursors, node.cursor]};
+    });
+  }
+
+  const chartArea = useRef<HTMLDivElement>(null);
+  useRevealTarget(chartArea, targetKey, layout);
+
+  const top = levels.get(TOP);
+  if (top?.status === 'error' && top.people.length === 0) {
+    return (
+      <div className={section}>
+        <IllustratedMessage styles={style({marginY: 32})}>
+          <Heading>The org chart couldn’t be loaded</Heading>
+          <Content>{errorMessage(results[0]?.error)}</Content>
+          <ButtonGroup>
+            <S2Button variant="secondary" onPress={() => retry(TOP)}>
+              Try again
+            </S2Button>
+          </ButtonGroup>
+        </IllustratedMessage>
+      </div>
+    );
+  }
+  const isFlat =
+    top?.status === 'ready' &&
+    top.nextCursor === null &&
+    top.people.length > 0 &&
+    top.people.every(person => person.reportCount === 0);
+
+  function renderNode(node: ChartNode): ReactElement {
+    switch (node.kind) {
+      case 'person':
+        return (
+          <PersonRow
+            key={node.key}
+            node={node}
+            box={layout.boxes.get(node.key)}
+            isTarget={node.key === targetKey}
+            renderChild={renderNode}
+            layout={layout}
+          />
+        );
+      case 'more':
+        return (
+          <TreeItem
+            key={node.key}
+            id={node.key}
+            textValue={moreLabel(node)}
+            onAction={() => showMore(node)}
+            style={position(layout.boxes.get(node.key))}
+            className={renderProps => statusRow({...renderProps, isAction: true})}>
+            <TreeItemContent>{moreLabel(node)}</TreeItemContent>
+          </TreeItem>
+        );
+      default:
+        return (
+          <StatusRow
+            key={node.key}
+            node={node}
+            box={layout.boxes.get(node.key)}
+            retry={() => retry(node.managerId ?? TOP)}
+          />
+        );
+    }
+  }
+
+  return (
+    <div className={section}>
+      <div className={toolbar}>
+        <SegmentedControl
+          aria-label="Layout"
+          selectedKey={mode}
+          onSelectionChange={key => setChosenMode(key === 'list' ? 'list' : 'chart')}>
+          <SegmentedControlItem id="chart">Chart</SegmentedControlItem>
+          <SegmentedControlItem id="list">List</SegmentedControlItem>
+        </SegmentedControl>
+      </div>
+      {focus && chain.isError && <FocusNotFound error={chain.error} retry={() => void chain.refetch()} />}
+      {isFlat && (
+        <InlineAlert variant="informative">
+          <Heading>No reporting lines yet</Heading>
+          <Content>
+            Nobody in Beacon has a manager set, so everyone is at the top. Managers come from your
+            organisation’s directory.
+          </Content>
+        </InlineAlert>
+      )}
+      <div className={scroller} ref={chartArea}>
+        <svg
+          aria-hidden="true"
+          focusable="false"
+          className={lines}
+          style={{width: scaled(layout.width), height: scaled(layout.height)}}
+          viewBox={`0 0 ${layout.width} ${layout.height}`}>
+          {layout.connectors.map((path, index) => (
+            <path
+              key={index}
+              d={path}
+              fill="none"
+              stroke="currentColor"
+              strokeWidth={1.5}
+              vectorEffect="non-scaling-stroke"
+            />
+          ))}
+        </svg>
+        <Tree
+          aria-label="Org chart"
+          items={nodes}
+          dependencies={[layout, targetKey]}
+          expandedKeys={expanded}
+          onExpandedChange={(keys: Set<Key>) => setExpanded(new Set([...keys].map(String)))}
+          className={tree}
+          style={{width: scaled(layout.width), height: scaled(layout.height)}}>
+          {renderNode}
+        </Tree>
+      </div>
+    </div>
+  );
+}
+
+interface PersonRowProps {
+  node: PersonNode;
+  box: Box | undefined;
+  isTarget: boolean;
+  renderChild: (node: ChartNode) => ReactElement;
+  layout: ChartLayout;
+}
+
+/** A person's card: a link to their profile, and a button that opens or closes their branch. */
+function PersonRow({node, box, isTarget, renderChild, layout}: PersonRowProps) {
+  const {person} = node;
+  const role = roleLine(person);
+  return (
+    <TreeItem
+      id={node.key}
+      textValue={person.displayName}
+      aria-label={personLabel(person)}
+      href={personHref(person.id)}
+      hasChildItems={person.reportCount > 0}
+      style={position(box)}
+      className={renderProps => card({...renderProps, isTarget})}>
+      <TreeItemContent>
+        {({isExpanded}) => (
+          <>
+            <Initials name={person.displayName} id={person.id} />
+            <div className={cardText}>
+              <span className={name}>{person.displayName}</span>
+              {role && <span className={roleText}>{role}</span>}
+              {person.reportCount > 0 && (
+                <Button slot="chevron" className={reportsButton}>
+                  {isExpanded ? (
+                    <ChevronDown styles={iconStyle({size: 'XS'})} />
+                  ) : (
+                    <ChevronRight styles={iconStyle({size: 'XS'})} />
+                  )}
+                  <span>{plural(person.reportCount, 'report', 'reports')}</span>
+                </Button>
+              )}
+            </div>
+          </>
+        )}
+      </TreeItemContent>
+      {node.children.length > 0 && (
+        <Collection items={node.children} dependencies={[layout]}>
+          {renderChild}
+        </Collection>
+      )}
+    </TreeItem>
+  );
+}
+
+/** A level still loading, or one that couldn't be loaded (which "Try again" loads again). */
+function StatusRow({node, box, retry}: {node: StatusNode; box: Box | undefined; retry?: () => void}) {
+  const failed = node.kind === 'error';
+  const label = failed ? 'These people couldn’t be loaded. Try again' : 'Loading people…';
+  return (
+    <TreeItem
+      id={node.key}
+      textValue={label}
+      onAction={failed ? retry : undefined}
+      style={position(box)}
+      className={renderProps => statusRow({...renderProps, isAction: failed})}>
+      <TreeItemContent>
+        {failed ? (
+          <span className={negative}>These people couldn’t be loaded. Try again</span>
+        ) : (
+          <>
+            <ProgressCircle isIndeterminate size="S" aria-label="Loading people" />
+            <span>Loading people…</span>
+          </>
+        )}
+      </TreeItemContent>
+    </TreeItem>
+  );
+}
+
+function FocusNotFound({error, retry}: {error: Error; retry: () => void}) {
+  const notFound = problemOf(error)?.status === 404;
+  return (
+    <InlineAlert variant="notice">
+      <Heading>
+        {notFound ? 'This person isn’t in the org chart' : 'This person couldn’t be found in the chart'}
+      </Heading>
+      <Content>
+        {notFound ? 'They may have left the organisation, or the link is wrong.' : errorMessage(error)}
+        {!notFound && (
+          <>
+            {' '}
+            <S2Button variant="secondary" onPress={retry}>
+              Try again
+            </S2Button>
+          </>
+        )}
+      </Content>
+    </InlineAlert>
+  );
+}
+
+/**
+ * Once the person to show is in the chart, scrolls them into view and, unless the reader has
+ * already moved focus somewhere (the page heading has it after arriving), focuses their card.
+ * Once per person.
+ */
+function useRevealTarget(
+  area: RefObject<HTMLElement | null>,
+  targetKey: string | null,
+  layout: ChartLayout
+) {
+  const revealed = useRef<string | null>(null);
+  const isPlaced = targetKey !== null && layout.boxes.has(targetKey);
+  useEffect(() => {
+    if (!isPlaced || targetKey === null || revealed.current === targetKey) return;
+    revealed.current = targetKey;
+    // The tree draws new rows a moment after it gets them: wait a few frames for this one.
+    let frame = 0;
+    let framesLeft = 10;
+    const reveal = () => {
+      const rows = area.current?.querySelectorAll<HTMLElement>('[role="row"]') ?? [];
+      const row = [...rows].find(element => element.dataset.key === targetKey);
+      if (!row) {
+        if (framesLeft-- > 0) frame = requestAnimationFrame(reveal);
+        return;
+      }
+      row.scrollIntoView({block: 'center', inline: 'center'});
+      const active = document.activeElement;
+      if (!active || active === document.body || active.id === PAGE_HEADING_ID) row.focus();
+    };
+    reveal();
+    return () => cancelAnimationFrame(frame);
+  }, [area, isPlaced, targetKey]);
+}
