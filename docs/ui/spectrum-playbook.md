@@ -483,7 +483,7 @@ All 91 capitalised `.tsx` files in `node_modules/@react-spectrum/s2/src/`, group
 **Toast** (`Toast.tsx`: `ToastContainer`, `ToastQueue`) *[site]*
 - For: confirmations, simple notifications and low-priority alerts. Not for: anything critical or needing a response (`AlertDialog`); several at once; a "Dismiss" action.
 - API: `ToastQueue.neutral | positive | negative | info(message, {actionLabel, onAction, shouldCloseOnAction, timeout, onClose})`, returns a close function. **A timeout is clamped to at least 5000ms, and a toast with an action never times out** *[source]*. `ToastContainer placement` `'top' | 'top end' | 'bottom' | 'bottom end'` (default bottom). At most one action.
-- A11y: a React Aria toast region (a landmark; new toasts are announced). Beacon: `lib/toast.ts` wraps the queue (used); errors stay until dismissed. Add the action option (§6, A4).
+- A11y: a React Aria toast region (a landmark; new toasts are announced). Beacon: `lib/toast.ts` wraps the queue (used); errors stay until dismissed. `toast(variant, message, {actionLabel, onAction, shouldCloseOnAction})` adds the action (closing on press unless `shouldCloseOnAction: false`); `tryAgain(error, retry)` gives failed actions "Try again" unless the server refused (4xx) (§6, A4).
 
 **IllustratedMessage** (`IllustratedMessage.tsx`) *[site]*
 - For: empty states, errors, confirmations and onboarding moments that communicate a state and offer a next step. Not for: promotion or upsells; hands-on tasks like uploading (`DropZone`).
