@@ -84,6 +84,10 @@ export default function ComposeScreen() {
   const [poll, setPoll] = useState<PollDraft | null>(null);
   const sentPoll = useRef<SentPoll | null>(null);
   const now = useNow();
+  // Send checks the poll against the time then: `now` can be a minute old, and a chosen closing time
+  // may have become too soon meanwhile. A failed check shows from then on.
+  const [sendTime, setSendTime] = useState(0);
+  const pollNow = Math.max(now, sendTime);
 
   // Where the post goes, and whether the person may post (or edit) there, as the server says.
   const onPostLoaded = useCallback((post: Post) => {
@@ -105,7 +109,7 @@ export default function ComposeScreen() {
   const allowed = target.kind === 'ready' && target.allowed;
   const status = useMemo(() => composerStatus(source, { editing, initialBody, allowed, rejected }), [source, editing, initialBody, allowed, rejected]);
   const { check } = status;
-  const pollValid = poll === null || checkPoll(poll, now).valid;
+  const pollValid = poll === null || checkPoll(poll, pollNow).valid;
   const dirty = status.dirty || (poll !== null && pollDraftHasContent(poll));
   const canSend = status.canSend && pollValid;
 
@@ -140,8 +144,17 @@ export default function ComposeScreen() {
 
   const send = () => {
     if (!canSend || sending || target.kind !== 'ready') return;
-    // While the poll is as it was for an earlier try, the same poll goes again, so a retry is the same post.
-    if (poll !== null) sentPoll.current = pollToSend(poll, sentPoll.current, Date.now());
+    const at = Date.now();
+    if (poll !== null) {
+      const pollCheck = checkPoll(poll, at);
+      if (!pollCheck.valid) {
+        setSendTime(at);
+        announce(pollCheck.closingProblem ?? pollCheck.hint ?? 'Check the poll before posting.');
+        return;
+      }
+      // While the poll is as it was for an earlier try, the same poll goes again, so a retry is the same post.
+      sentPoll.current = pollToSend(poll, sentPoll.current, at);
+    }
     const draft: Draft = { groupId: target.group.id, groupName: target.group.name, body: check.body, poll: poll === null ? undefined : sentPoll.current?.input };
     // A changed draft after a send that may have been posted gets a new key, so both could end up
     // live: the person decides.
@@ -341,7 +354,7 @@ export default function ComposeScreen() {
           <ScrollView style={{ flexGrow: 0, flexShrink: 1 }} keyboardShouldPersistTaps="handled">
             <PollBuilder
               draft={poll}
-              now={now}
+              now={pollNow}
               onChange={(action) => setPoll((current) => (current === null ? null : pollDraftReducer(current, action)))}
               onRemove={() => setPoll(null)}
             />

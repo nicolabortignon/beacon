@@ -29,6 +29,28 @@ export function initialPollMode(poll: Poll, now: number): PollMode {
   return canChangeVote(poll, now) && poll.viewerVotes.length === 0 ? 'vote' : 'results';
 }
 
+/** What a poll on screen is showing, the options chosen so far, and the votes it started from. */
+export interface PollChoiceState {
+  readonly mode: PollMode;
+  readonly selection: readonly string[];
+  /** The person's votes when this started, in a stable order. */
+  readonly votes: string;
+}
+
+const votesKey = (poll: Pick<Poll, 'viewerVotes'>) => [...poll.viewerVotes].sort().join('\n');
+
+export function initialPollChoice(poll: Poll, now: number): PollChoiceState {
+  return { mode: initialPollMode(poll, now), selection: poll.viewerVotes, votes: votesKey(poll) };
+}
+
+/**
+ * The poll as the server now has it: when the person's votes changed (on another screen, or another
+ * device), the poll starts again from them; otherwise nothing changes, so choices being made stay.
+ */
+export function followPollVotes(state: PollChoiceState, poll: Poll, now: number): PollChoiceState {
+  return votesKey(poll) === state.votes ? state : initialPollChoice(poll, now);
+}
+
 /**
  * Each option's share, as whole percentages. In a single-choice poll they're shares of the votes and
  * add up to 100 (the largest remainders get the rounding); with several choices each is the share of

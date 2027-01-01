@@ -5,6 +5,8 @@ import { DAY_MS, HOUR_MS, MINUTE_MS } from '../time';
 import {
   canChangeVote,
   closingText,
+  followPollVotes,
+  initialPollChoice,
   initialPollMode,
   isPollClosed,
   optionResultLabel,
@@ -148,6 +150,26 @@ describe('choosing', () => {
     expect(selectionChanged(poll({ viewerVotes: ['a'] }), ['a'])).toBe(false);
     expect(selectionChanged(poll({ multipleChoice: true, viewerVotes: ['a', 'b'] }), ['b', 'a'])).toBe(false);
     expect(selectionChanged(poll({ multipleChoice: true, viewerVotes: ['a'] }), ['a', 'b'])).toBe(true);
+  });
+});
+
+describe('following votes made elsewhere', () => {
+  it('starts from the poll: the choices before voting, the results after', () => {
+    expect(initialPollChoice(poll(), NOW)).toMatchObject({ mode: 'vote', selection: [] });
+    expect(initialPollChoice(poll({ viewerVotes: ['b'] }), NOW)).toMatchObject({ mode: 'results', selection: ['b'] });
+  });
+
+  it('starts again from the person’s votes when they change on another screen or device', () => {
+    const voting = { ...initialPollChoice(poll(), NOW), selection: ['a'] };
+    expect(followPollVotes(voting, poll({ viewerVotes: ['b'] }), NOW)).toMatchObject({ mode: 'results', selection: ['b'] });
+    const changing = { ...initialPollChoice(poll({ viewerVotes: ['b'] }), NOW), mode: 'vote' as const, selection: ['c'] };
+    expect(followPollVotes(changing, poll({ viewerVotes: [] }), NOW)).toMatchObject({ mode: 'vote', selection: [] });
+  });
+
+  it('leaves choices being made alone while the votes stay the same, whatever else changed', () => {
+    const changing = { ...initialPollChoice(poll({ viewerVotes: ['a', 'b'], multipleChoice: true }), NOW), mode: 'vote' as const, selection: ['c'] };
+    const reloaded = poll({ viewerVotes: ['b', 'a'], multipleChoice: true, voterCount: 9 });
+    expect(followPollVotes(changing, reloaded, NOW)).toBe(changing);
   });
 });
 

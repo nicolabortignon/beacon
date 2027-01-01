@@ -2,19 +2,21 @@
 // are allowed, and "Vote". After voting (or once it's closed, or for people who can't vote): a bar
 // per option with its share and votes, the person's choices marked, "12 votes · closes in 2 days",
 // and Change vote, Withdraw vote and Close poll as the poll's flags allow. An option's votes open its
-// voters. Changes reach every screen showing the post through the app's event bus.
+// voters. Changes reach every screen showing the post through the app's event bus, and a poll whose
+// votes changed elsewhere (another screen, another device) starts again from them.
 
 import type { Poll, Post } from '@beacon/core';
-import { Button, InlineAlert, Text, useTheme } from '@beacon/ui-native';
+import { Button, Checkbox, InlineAlert, Radio, Text, useTheme } from '@beacon/ui-native';
 import { useRouter } from 'expo-router';
 import { useEffect, useRef, useState } from 'react';
-import { AccessibilityInfo, Alert, Pressable, View } from 'react-native';
+import { Alert, Pressable, View } from 'react-native';
 import { Icon } from '@/components/Icon';
 import { endsSession, isProblem, type ApiResult } from '@/lib/api';
 import { closePoll, votePoll, withdrawVote } from '@/lib/engagementApi';
 import {
   canChangeVote,
-  initialPollMode,
+  followPollVotes,
+  initialPollChoice,
   isPollClosed,
   optionResultLabel,
   pollFailure,
@@ -25,12 +27,11 @@ import {
   type PollMode,
 } from '@/lib/engagement/polls';
 import { appEvents } from '@/lib/events';
+import { announce } from '@/lib/feedback';
 import { getPost } from '@/lib/groupsApi';
 import type { ErrorMessage } from '@/lib/messages';
 import { useApi } from '@/lib/session';
 import { useNow } from '@/lib/useNow';
-
-const announce = (message: string) => AccessibilityInfo.announceForAccessibilityWithOptions(message, { queue: true });
 
 type Busy = 'vote' | 'withdraw' | 'close' | null;
 
@@ -41,8 +42,14 @@ export function PollView({ post, poll }: { post: Post; poll: Poll }) {
   const { colors, spacing, cornerRadius } = theme;
   // Often enough for "closes in 5 minutes" and for a poll that closes while it's on screen.
   const now = useNow(30_000);
-  const [mode, setMode] = useState<PollMode>(() => initialPollMode(poll, now));
-  const [selection, setSelection] = useState<readonly string[]>(poll.viewerVotes);
+  const [stored, setChoice] = useState(() => initialPollChoice(poll, now));
+  // Votes made on another screen or device arrive with the post: start again from them.
+  const choice = followPollVotes(stored, poll, now);
+  if (choice !== stored) setChoice(choice);
+  const { mode, selection } = choice;
+  const setMode = (next: PollMode) => setChoice((current) => ({ ...current, mode: next }));
+  const setSelection = (next: readonly string[] | ((current: readonly string[]) => readonly string[])) =>
+    setChoice((current) => ({ ...current, selection: typeof next === 'function' ? next(current.selection) : next }));
   const [busy, setBusy] = useState<Busy>(null);
   const [error, setError] = useState<ErrorMessage | null>(null);
   const latest = useRef(post);
@@ -101,47 +108,31 @@ export function PollView({ post, poll }: { post: Post; poll: Poll }) {
     );
 
   const meta = pollMeta(poll, now);
+  const choose = poll.multipleChoice ? 'Choose one or more' : 'Choose one';
   const buttons = { flexDirection: 'row', flexWrap: 'wrap', gap: spacing[200] } as const;
 
   return (
     <View style={{ gap: spacing[200], padding: spacing[300], borderRadius: cornerRadius.large, borderCurve: 'continuous', backgroundColor: colors.backgroundLayer2 }}>
       {shown === 'vote' ? (
         <>
-          <View
-            accessibilityRole={poll.multipleChoice ? undefined : 'radiogroup'}
-            accessibilityLabel={poll.multipleChoice ? undefined : 'Poll options'}
-            style={{ gap: spacing[100] }}
-          >
+          {/* The options' group label: read just before them, and named on the group for platforms that read it. */}
+          <Text variant="meta">{choose}</Text>
+          <View accessibilityRole={poll.multipleChoice ? undefined : 'radiogroup'} accessibilityLabel={choose} style={{ gap: spacing[100] }}>
             {poll.options.map((option) => {
-              const checked = selection.includes(option.id);
+              const Choice = poll.multipleChoice ? Checkbox : Radio;
               return (
-                <Pressable
+                <Choice
                   key={option.id}
-                  accessibilityRole={poll.multipleChoice ? 'checkbox' : 'radio'}
-                  accessibilityLabel={option.text}
-                  accessibilityState={{ checked, disabled: busy !== null }}
+                  label={option.text}
+                  checked={selection.includes(option.id)}
                   disabled={busy !== null}
+                  filled
                   onPress={() => setSelection((current) => toggleOption(poll, current, option.id))}
-                  style={({ pressed }) => ({
-                    flexDirection: 'row',
-                    alignItems: 'center',
-                    gap: spacing[300],
-                    minHeight: theme.minTouchTarget,
-                    paddingVertical: spacing[100],
-                    paddingHorizontal: spacing[200],
-                    borderRadius: cornerRadius.medium,
-                    backgroundColor: pressed ? colors.gray[200] : colors.backgroundLayer1,
-                  })}
-                >
-                  {poll.multipleChoice ? <Checkbox checked={checked} /> : <Radio checked={checked} />}
-                  <Text variant="ui" style={{ flex: 1, color: colors.neutralContent }}>
-                    {option.text}
-                  </Text>
-                </Pressable>
+                />
               );
             })}
           </View>
-          <Text variant="meta">{`${poll.multipleChoice ? 'Choose one or more' : 'Choose one'} · ${meta}`}</Text>
+          <Text variant="meta">{meta}</Text>
           <View style={buttons}>
             <Button variant="primary" disabled={!selectionChanged(poll, selection) || (busy !== null && busy !== 'vote')} isPending={busy === 'vote'} onPress={vote}>
               {voted ? 'Save vote' : 'Vote'}
@@ -256,45 +247,6 @@ function Results({ poll, onPressOption }: { poll: Poll; onPressOption: (optionId
           </Pressable>
         );
       })}
-    </View>
-  );
-}
-
-/** Spectrum 2's radio: selected, the ring fills in around a small dot. */
-function Radio({ checked }: { checked: boolean }) {
-  const theme = useTheme();
-  const size = theme.controlSize.medium;
-  return (
-    <View
-      style={{
-        width: size,
-        height: size,
-        borderRadius: size / 2,
-        borderWidth: checked ? (size - theme.radioSelectionIndicator) / 2 : theme.borderWidth[200],
-        borderColor: checked ? theme.colors.neutralContent : theme.colors.borderStrong,
-      }}
-    />
-  );
-}
-
-/** Spectrum 2's checkbox: selected, a filled square with a tick. */
-function Checkbox({ checked }: { checked: boolean }) {
-  const theme = useTheme();
-  const size = theme.controlSize.medium;
-  return (
-    <View
-      style={{
-        width: size,
-        height: size,
-        borderRadius: theme.cornerRadius.small,
-        borderWidth: theme.borderWidth[200],
-        borderColor: checked ? theme.colors.neutralContent : theme.colors.borderStrong,
-        backgroundColor: checked ? theme.colors.neutralContent : 'transparent',
-        alignItems: 'center',
-        justifyContent: 'center',
-      }}
-    >
-      {checked ? <Icon name="checkmark" color={theme.colors.backgroundBase} size={size - 4} /> : null}
     </View>
   );
 }

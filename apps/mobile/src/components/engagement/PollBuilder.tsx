@@ -4,10 +4,10 @@
 // the toolbar's "Add a poll" button.
 
 import { POLL_LIMITS } from '@beacon/core';
-import { ActionButton, Button, Text, TextField, Tray, useTheme } from '@beacon/ui-native';
+import { ActionButton, Button, Switch, Text, TextField, Tray, useTheme } from '@beacon/ui-native';
 import DateTimePicker, { DateTimePickerAndroid } from '@react-native-community/datetimepicker';
 import { useEffect, useRef, useState, type ComponentRef } from 'react';
-import { Platform, Pressable, Switch, TextInput, View } from 'react-native';
+import { Platform, Pressable, TextInput, View } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { useActionSheet } from '@/components/ActionSheetHost';
 import { EngagementIcon } from '@/components/engagement/EngagementIcon';
@@ -168,10 +168,6 @@ export function PollBuilder({ draft, onChange, onRemove, now }: PollBuilderProps
           value={draft.multipleChoice}
           onValueChange={(multipleChoice) => onChange({ type: 'set-multiple', multipleChoice })}
           accessibilityLabel="Allow multiple answers"
-          // Selection is neutral, never the accent.
-          trackColor={{ true: colors.neutralContent, false: colors.gray[300] }}
-          ios_backgroundColor={colors.gray[300]}
-          thumbColor={colors.staticWhite}
         />
       </View>
       <Pressable
