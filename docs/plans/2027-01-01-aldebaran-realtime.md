@@ -27,7 +27,7 @@
 | **Order** | Per socket, events arrive in stream order, each once. Replayed events come before `ready`, live ones after it. Several changes to the same counts in one delivery batch may be merged into the last one (`reactions.changed`, `poll.changed`, `seen.changed`). |
 | **Opening** | After the handshake the server sends, in order: `resync` if a `cursor` was sent but can't be used; the missed events if it can; then `ready`. Without a `cursor`, just `ready`. |
 | **Client messages** | None are needed; the server ignores text and binary messages up to 1 KiB and closes with `1009` on larger ones. It answers pings, and browsers answer its pings. |
-| **Migration** | `0008_realtime.sql` (the coordinator may renumber it): `realtime_outbox`, `realtime_events`, `realtime_state` (below). |
+| **Migration** | `0015_realtime.sql` (numbered by the coordinator; Altair took 0008): `realtime_outbox`, `realtime_events`, `realtime_state` (below). |
 
 ### Event types
 
@@ -45,6 +45,9 @@
 | `poll.changed` | G | `{postId, groupId, options: [{id, voteCount}], voterCount, closedAt}` | Someone voted, changed or withdrew votes, or the poll was closed by hand. Polls closing at `closesAt` send nothing: clients know `closesAt`. |
 | `seen.changed` | G | `{postId, groupId, seenCount}` | Someone saw a post for the first time. |
 | `membership.changed` | P | `{groupId, role}` | The person joined, left, was added, removed or given another role, or asked to join, cancelled or was answered. `role` is their role now, `null` when they aren't a member. Refetch the group. |
+| `announcement.published` | G | `{announcementId, postId, groupId}` | A post was published as a company announcement (Altair): refetch `GET /announcements/pending`. |
+| `announcement.ended` | G | `{announcementId, postId, groupId, reason}` | An announcement stopped being pinned: `reason` is `ended`, `unpublished` or `post_deleted`. Drop it. |
+| `announcement.acknowledged` | P | `{announcementId}` | The person acknowledged (or dismissed) an announcement on one device: drop it on the others. |
 | `resync` | S | `{}` | What was missed can't be replayed: refetch whatever is on screen. |
 | `ready` | S | `{heartbeatSeconds}` | Replay is done; live from here. `heartbeatSeconds` is 25. |
 | `heartbeat` | S | `{}` | Every 25 seconds. Its `id` moves the cursor on, so a quiet socket can still resume. |
@@ -85,7 +88,7 @@ Counts are read when the event is delivered, not when it was written, so the las
 | Client backoff (`packages/realtime`) | 1 s doubling to 30 s, full jitter; reset on `ready` | 1,500 clients don't return at once after a restart. |
 | Client watchdog | no message for 2 × `heartbeatSeconds` + 10 s (60 s) | Then it closes and reconnects. |
 
-### Migration `0008_realtime.sql`
+### Migration `0015_realtime.sql`
 
 ```sql
 -- Written by each change, in its transaction; emptied by the sequencer.
@@ -130,6 +133,7 @@ create table realtime_state (
 | `PUT` and `DELETE /posts/{id}/poll/votes`, `POST /posts/{id}/poll/close` (it was open) | `poll.changed` |
 | `POST /post-views` | `seen.changed` for each post with a new view |
 | `groups::add_member` (creating a group, joining, adding, approving), changing a role, leaving or removing, asking to join, cancelling, declining | `membership.changed` to the person |
+| Altair's `announcements::emit`: publishing, ending, un-publishing, deleting an announced post, acknowledging | `announcement.published`, `.ended`, and `.acknowledged` to the person |
 
 Sample data writes no events: it's bulk seeding, and clients load it over REST. Accepting an invite and first-run setup add memberships for someone with no socket yet.
 
