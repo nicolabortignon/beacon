@@ -218,6 +218,13 @@ impl Fetcher {
         let policy = Arc::new(policy);
         let client = Client::builder()
             .tls_backend_preconfigured(tls_config()?)
+            // Stated outright, so another crate enabling reqwest's features can't change them:
+            // no compressed bodies, whose size the limits couldn't see, and HTTP/1.1 only.
+            .no_gzip()
+            .no_brotli()
+            .no_zstd()
+            .no_deflate()
+            .http1_only()
             // No HTTP(S)_PROXY or system proxy: a proxy would connect where the policy can't see.
             .no_proxy()
             .redirect(reqwest::redirect::Policy::none())

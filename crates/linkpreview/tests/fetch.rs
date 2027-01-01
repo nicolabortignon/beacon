@@ -118,6 +118,26 @@ async fn sends_nothing_that_identifies_anyone() {
 }
 
 #[tokio::test]
+async fn asks_for_no_compressed_bodies() {
+    let server = Server::start(|request| match request.path.as_str() {
+        "/page" => Reply::html(PAGE),
+        _ => Reply::ok("image/png", png(100)),
+    })
+    .await;
+
+    fetcher_for(&server)
+        .preview(&server.url("/page"))
+        .await
+        .unwrap();
+
+    let requests = server.requests();
+    assert_eq!(requests.len(), 2);
+    for request in requests {
+        assert_eq!(request.header("accept-encoding"), None, "{}", request.path);
+    }
+}
+
+#[tokio::test]
 async fn versions_that_could_say_more_are_refused() {
     for version in [
         "",
