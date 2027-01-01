@@ -66,5 +66,6 @@ export function LazyCommentEditor(props: CommentEditorProps) {
       </InlineAlert>
     );
   }
-  return <div role="status" aria-label="Loading the editor" className={placeholder} />;
+  // Only the editor's outline while it loads, in a moment: nothing for screen readers to hear.
+  return <div aria-hidden="true" className={placeholder} />;
 }
