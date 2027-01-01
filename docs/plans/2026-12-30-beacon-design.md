@@ -325,17 +325,24 @@ Details are finalised with `docs/research/deployment-release.md`.
 | 22 | **Canopus** | Profile photos; directory filters by department and location; the full manager chain on profiles | server, web, mobile | — | F05, F06 | |
 | 23 | **Markab** | Org chart under People: people arranged by reporting line, from the top or from any person, expanding and collapsing, with keyboard and screen reader support | server, web, mobile | — | F38 | |
 | 24 | **Capella** | Search: people, groups, posts and comments, permission-aware, with typeahead (chats follow) | server, web, mobile | — | F22 | |
-| 25 | **Deneb** | Essential email, when SMTP is set up: invites, password reset, a missed-activity summary | server | — | F26 | |
-| 26 | **Denebola** | Mobile push, sent straight to APNs and FCM (needs the owner's Apple and Firebase credentials) | server, mobile | — | F25 | |
-| 27 | **Diphda** | Microsoft Entra ID sign-in (OIDC + PKCE) on web and mobile, against a mock provider | server, web, mobile | — | F03 | |
-| 28 | **Dubhe** | Entra directory sync from Microsoft Graph (users, attributes, managers, photos, leavers, group scope), against recorded responses | server | — | F77 | |
-| 29 | **Elnath** | Audit log viewer | web | — | F30 | |
-| 30 | **Eltanin** | Report content; the moderation queue | server, web, mobile | — | F28 | |
-| 31 | **Enif** | Admin console: people (invite, CSV import, deactivate, roles) | server, web | — | F29 | |
-| 32 | **Fomalhaut** | Admin console: groups oversight and org settings (name, logo, SMTP, Entra) | server, web | — | F29 | |
-| 33 | **Gacrux** | Required groups: admins make a group mandatory for everyone or for chosen people | server, web | — | F09 | |
-| 34 | **Gienah** | Images decoded in a separate process with memory and time limits, as defence in depth against decoder bugs | server, dark | — | F12, F34 | |
-| 35 | **Hadar** | Hardening: security baseline, backups and a restore drill, accessibility pass, 3,000-user load test, mobile polish | all | — | F33–F35 | |
-| 36 | **Hamal** | End-to-end Entra test with the owner's tenant (needs an app registration and an HTTPS hostname) | — | — | F03, F77 | |
+| 25 | **Elnath** | Audit log viewer | web | — | F30 | |
+| 26 | **Eltanin** | Report content; the moderation queue | server, web, mobile | — | F28 | |
+| 27 | **Enif** | Admin console: people (invite, CSV import, deactivate, roles) | server, web | — | F29 | |
+| 28 | **Fomalhaut** | Admin console: groups oversight and org settings (name, logo, SMTP, Entra) | server, web | — | F29 | |
+| 29 | **Gacrux** | Required groups: admins make a group mandatory for everyone or for chosen people | server, web | — | F09 | |
+| 30 | **Gienah** | Images decoded in a separate process with memory and time limits, as defence in depth against decoder bugs | server, dark | — | F12, F34 | |
+| 31 | **Hadar** | Hardening: security baseline, backups and a restore drill, accessibility pass, 3,000-user load test, mobile polish | all | — | F33–F35 | |
+
 
 When the queue is done, the next release is **0.1.0, the MVP**.
+
+**After the MVP** (the owner, 2027-01-01): these come after 0.1.0, in this order, so the MVP doesn't wait for them. Until then, local accounts and invites are the way in, and accounts stay keyed on provider, tenant and subject so Entra slots in.
+
+| Codename | Feature | Slice | Building blocks (Aston) | F | Released as |
+|---|---|---|---|---|---|
+| **Deneb** | Essential email, when SMTP is set up: invites, password reset, a missed-activity summary | server | — | F26 | |
+| **Denebola** | Mobile push, sent straight to APNs and FCM (needs the owner's Apple and Firebase credentials) | server, mobile | — | F25 | |
+| **Diphda** | Microsoft Entra ID sign-in (OIDC + PKCE) on web and mobile, against a mock provider | server, web, mobile | — | F03 | |
+| **Dubhe** | Entra directory sync from Microsoft Graph (users, attributes, managers, photos, leavers, group scope), against recorded responses | server | — | F77 | |
+| **Hamal** | End-to-end Entra test with the owner's tenant (needs an app registration and an HTTPS hostname) | — | — | F03, F77 | |
+
