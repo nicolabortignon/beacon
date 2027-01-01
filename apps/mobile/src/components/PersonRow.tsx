@@ -11,7 +11,7 @@ export function PersonRow({ person }: { person: UserSummary }) {
       title={person.displayName}
       strong
       description={jobLine(person)}
-      leading={<Avatar name={person.displayName} size={44} />}
+      leading={<Avatar name={person.displayName} id={person.id} size={44} />}
       onPress={() => router.push({ pathname: '/people/[id]', params: { id: person.id } })}
       accessibilityHint="Opens their profile"
     />

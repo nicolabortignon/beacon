@@ -174,7 +174,7 @@ export function CommentItem({comment, onReply, now}: CommentItemProps) {
   const hasMenu = !pending && !isEditing && (viewer.canEdit || viewer.canDelete);
   return (
     <div ref={rootRef} className={row}>
-      <Initials name={author.displayName} />
+      <Initials name={author.displayName} id={author.id} />
       <div className={main}>
         <div className={bubble({isPending: pending})}>
           <div className={header}>

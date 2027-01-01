@@ -229,7 +229,7 @@ checksum = "2af50177e190e07a26ab74f8b1efbfe2ef87da2116221318cb1c2e82baf7de06"
 
 [[package]]
 name = "beacon-content"
-version = "0.0.7"
+version = "0.0.12"
 dependencies = [
  "pulldown-cmark",
  "regex",
@@ -242,7 +242,7 @@ dependencies = [
 
 [[package]]
 name = "beacon-devtools"
-version = "0.0.7"
+version = "0.0.12"
 dependencies = [
  "anyhow",
  "sqlx",
@@ -251,7 +251,7 @@ dependencies = [
 
 [[package]]
 name = "beacon-linkpreview"
-version = "0.0.7"
+version = "0.0.12"
 dependencies = [
  "beacon-linkpreview",
  "cpu-time",
@@ -269,7 +269,7 @@ dependencies = [
 
 [[package]]
 name = "beacon-media"
-version = "0.0.7"
+version = "0.0.12"
 dependencies = [
  "base64 0.22.1",
  "cap",
@@ -286,7 +286,7 @@ dependencies = [
 
 [[package]]
 name = "beacon-server"
-version = "0.0.7"
+version = "0.0.12"
 dependencies = [
  "anyhow",
  "argon2",

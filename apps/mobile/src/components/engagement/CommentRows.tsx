@@ -32,12 +32,15 @@ function useIndent(reply: boolean): number {
 /** The author's avatar as a link to their profile, a touch target tall, carrying the comment's actions for screen readers. */
 function AuthorLink({
   name,
+  id,
   label,
   size,
   onPress,
   onActions,
 }: {
   name: string;
+  /** The author's account ID, for their avatar's colour; none while it's unknown. */
+  id: string | undefined;
   label: string;
   size: number;
   onPress: () => void;
@@ -59,7 +62,7 @@ function AuthorLink({
       hitSlop={slop}
       style={{ borderRadius: size / 2 }}
     >
-      <Avatar name={name} size={size} />
+      <Avatar name={name} id={id} size={size} />
     </Pressable>
   );
 }
@@ -198,6 +201,7 @@ export const CommentRow = memo(function CommentRow({ comment, replyTo, now, onRe
     <View style={{ flexDirection: 'row', gap: spacing[200], paddingLeft: indent, paddingTop: spacing[200] }}>
       <AuthorLink
         name={comment.author.displayName}
+        id={comment.author.id}
         label={spoken}
         size={reply ? REPLY_AVATAR : AVATAR}
         onPress={() => router.push({ pathname: '/people/[id]', params: { id: comment.author.id } })}
@@ -272,6 +276,7 @@ export const PendingCommentRow = memo(function PendingCommentRow({ pending, canC
     <View style={{ flexDirection: 'row', gap: spacing[200], paddingLeft: indent, paddingTop: spacing[200] }}>
       <AuthorLink
         name={pending.author.displayName}
+        id={pending.author.id === '' ? undefined : pending.author.id}
         label={label}
         size={reply ? REPLY_AVATAR : AVATAR}
         onPress={() => {

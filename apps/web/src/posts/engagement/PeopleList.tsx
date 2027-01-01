@@ -75,7 +75,7 @@ export function PeopleList<T>({label, queryKey, fetchPage, person, detail, empty
           const role = roleLine({jobTitle, department});
           return (
             <li key={`${id}:${index}`} className={row}>
-              <Initials name={displayName} />
+              <Initials name={displayName} id={id} />
               <span className={who}>
                 <Link href={personHref(id)} isStandalone isQuiet>
                   {displayName}
