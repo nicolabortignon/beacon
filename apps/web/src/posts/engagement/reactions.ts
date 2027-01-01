@@ -25,8 +25,9 @@ export function noReactions(): ReactionSummary {
 
 /** The most used reactions, most first (ties in display order), leaving out unused ones. */
 export function topReactions(summary: ReactionSummary, limit = 3): ReactionType[] {
+  // A stable sort of a fresh array: ties stay in display order.
   return REACTION_TYPES.filter(type => summary.counts[type] > 0)
-    .toSorted((a, b) => summary.counts[b] - summary.counts[a])
+    .sort((a, b) => summary.counts[b] - summary.counts[a])
     .slice(0, limit);
 }
 

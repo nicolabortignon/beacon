@@ -86,7 +86,9 @@ export function useReaction(
         (error: unknown) => {
           if (entry.latest !== attempt) return;
           map.delete(key);
-          latest.current.write(entry.confirmed);
+          // The reaction the server last confirmed, on the counts shown now: they may be newer.
+          const {summary: shownNow, write: store} = latest.current;
+          store(withViewerReaction(shownNow, entry.confirmed.viewerReaction));
           toast('negative', `Your reaction wasn’t saved. ${refusal(error)}`);
         }
       );

@@ -17,11 +17,16 @@ const twoLoves: ReactionSummary = {
   total: 2
 };
 
-/** Holds the summary as the query cache does, and shows it. */
-function Harness({initial}: {initial: ReactionSummary}) {
+/** Holds the summary as the query cache does, and shows it. Refresh stores `fresher`. */
+function Harness({initial, fresher}: {initial: ReactionSummary; fresher?: ReactionSummary}) {
   const [summary, setSummary] = useState(initial);
   return (
     <>
+      {fresher && (
+        <button type="button" onClick={() => setSummary(fresher)}>
+          Refresh
+        </button>
+      )}
       <ReactionControls
         target={target}
         summary={summary}
@@ -119,6 +124,29 @@ describe('ReactionControls', () => {
         'Your reaction wasn’t saved. The group has been archived, so nobody can react in it.'
       )
     ).toBeDefined();
+  });
+
+  it('keeps counts that changed meanwhile when it puts the reaction back', async () => {
+    const server = deferredServer();
+    // Two more people reacted while the reader's like was on its way.
+    const fresher: ReactionSummary = {
+      ...twoLoves,
+      counts: {...twoLoves.counts, love: 3, like: 1},
+      total: 4
+    };
+    const {user} = renderComponent(<Harness initial={twoLoves} fresher={fresher} />, {
+      routes: {
+        'PUT /api/v1/posts/:id/reaction': server.answer(() => problem(409, 'group_archived'))
+      }
+    });
+
+    await user.click(screen.getByRole('button', {name: 'Like'}));
+    await waitFor(() => expect(server.pending).toHaveLength(1));
+    await user.click(screen.getByRole('button', {name: 'Refresh'}));
+    server.pending.shift()?.();
+
+    expect(await screen.findByText(/^Your reaction wasn’t saved\./)).toBeDefined();
+    expect(shown()).toBe('none 4');
   });
 
   it('sends quick changes one after another, and shows what the last one left', async () => {
