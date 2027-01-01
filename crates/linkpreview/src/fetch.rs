@@ -71,8 +71,8 @@ pub struct Limits {
     /// client skips `1xx` responses however many come, so endless `103 Early Hints` would
     /// otherwise cost CPU time for as long as the preview lasts.
     pub headers_timeout: Duration,
-    /// Previews fetched at once by a fetcher and its clones. Others wait their turn within their
-    /// time limit, and fail as [`PreviewError::Busy`] when it runs out.
+    /// Previews fetched at once by a fetcher and its clones. Others wait for a turn until only
+    /// `headers_timeout` of their `total_timeout` is left, then fail as [`PreviewError::Busy`].
     pub max_concurrent: usize,
 }
 
@@ -177,8 +177,8 @@ pub enum PreviewError {
     /// The HTML parser panicked on the page: a bug, logged as an error.
     #[error("the page couldn't be parsed")]
     Unparsable,
-    /// Other previews kept the fetcher busy until this one's time ran out, so nothing was
-    /// fetched. Don't cache it: the link may have a preview.
+    /// Other previews kept the fetcher busy for 3 seconds, after which this one wouldn't have had
+    /// time enough to fetch, so nothing was fetched. Don't cache it: the link may have a preview.
     #[error("too many previews are being fetched")]
     Busy,
     /// Connecting, TLS or HTTP failed. The message includes every cause.
@@ -305,16 +305,21 @@ impl Fetcher {
 
     /// Fetches the preview of `url`: the page's metadata and image, or the image it leads to.
     ///
-    /// Everything happens within 6 seconds, waiting for a turn included. When the page arrives in
-    /// time but its image doesn't, or the image fails, the preview comes without one.
+    /// Everything happens within 6 seconds. A preview waits at most 3 of them for its turn, so it
+    /// keeps at least the 3 its responses may take to start, and fails as [`PreviewError::Busy`]
+    /// if no turn comes by then. When the page arrives in time but its image doesn't, or the
+    /// image fails, the preview comes without one.
     pub async fn preview(&self, url: &Url) -> Result<PagePreview, PreviewError> {
         let deadline = Instant::now() + self.limits.total_timeout;
         // A link that can't have a preview fails at once, without waiting for a turn.
         let canonical = canonicalise(url.as_str()).ok_or(PreviewError::InvalidUrl)?;
         self.policy.check(&canonical)?;
-        // Waiting within the time limit means previews asked for faster than they can be fetched
-        // fail, rather than pile up.
-        let _turn = timeout_at(deadline, self.turns.acquire())
+        // Previews asked for faster than they can be fetched fail rather than pile up. A late
+        // turn would leave too little time, and a timeout is cached as if the link were at fault.
+        let last_chance = deadline
+            .checked_sub(self.limits.headers_timeout)
+            .unwrap_or_else(Instant::now);
+        let _turn = timeout_at(last_chance, self.turns.acquire())
             .await
             .ok()
             .and_then(Result::ok)
