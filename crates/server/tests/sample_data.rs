@@ -1007,6 +1007,57 @@ async fn a_sample_admin_doesnt_count_as_a_real_groups_admin(db: PgPool) {
     );
 }
 
+/// Marks `user` as a sample person, as only a mistake could: sample people are created without
+/// a password, an identity or a session.
+async fn mark_as_sample(db: &PgPool, user: Uuid) {
+    sqlx::query("update users set is_sample = true where id = $1")
+        .bind(user)
+        .execute(db)
+        .await
+        .unwrap();
+}
+
+#[sqlx::test(migrator = "beacon_server::db::MIGRATOR")]
+async fn a_sample_person_with_a_password_still_cant_sign_in(db: PgPool) {
+    let app = app(db);
+    app.organisation().await;
+    let mo = app
+        .create_user("mo@example.com", "Mo Member", "member")
+        .await;
+    app.sign_in("mo@example.com").await;
+
+    mark_as_sample(&app.db, mo).await;
+    let (status, code) = code(
+        app.send(Call::post("/api/v1/auth/login").json(json!({
+            "email": "mo@example.com", "password": PASSWORD, "client": "mobile",
+        })))
+        .await,
+    )
+    .await;
+    assert_eq!(
+        (status, code),
+        (StatusCode::UNAUTHORIZED, json!("invalid_credentials"))
+    );
+}
+
+#[sqlx::test(migrator = "beacon_server::db::MIGRATOR")]
+async fn a_sample_persons_session_doesnt_work(db: PgPool) {
+    let app = app(db);
+    app.organisation().await;
+    let mo = app.person("Mo Member", "member").await;
+    assert_eq!(
+        app.send(mo.get("/api/v1/auth/session")).await.status(),
+        StatusCode::OK
+    );
+
+    mark_as_sample(&app.db, mo.id).await;
+    let (status, code) = code(app.send(mo.get("/api/v1/auth/session")).await).await;
+    assert_eq!(
+        (status, code),
+        (StatusCode::UNAUTHORIZED, json!("unauthorized"))
+    );
+}
+
 /// Whether `id` is a comment in `snapshot` on something in `gone` (a post), or by someone in it.
 fn sample_comment_ids_contain(snapshot: &Snapshot, id: Uuid, gone: &HashSet<Uuid>) -> bool {
     let id = id.to_string();
