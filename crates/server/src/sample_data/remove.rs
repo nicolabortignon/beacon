@@ -2,8 +2,14 @@
 //! ones the rules name (see the plan's "Removing").
 //!
 //! One transaction. It first locks what's going in the order other writers take rows (groups,
-//! then posts, then comments, then people), so a request adding to a sample post or group either
-//! commits first, and its row is removed too, or waits and then finds the post or group gone.
+//! then posts, then comments, then conversations, then people), so a request adding to a sample
+//! post, group or conversation either commits first, and its row is removed too, or waits and then
+//! finds it gone.
+//!
+//! Chats: sample conversations go whole, and so do one-to-ones with a sample person (both
+//! people's messages); sample people's memberships and messages leave other group
+//! conversations, a group left with nobody real in it goes, and one whose admin went gets the
+//! person there longest as admin (the one real row removal changes).
 
 use anyhow::Context;
 use serde::Serialize;
@@ -32,6 +38,8 @@ struct Doomed {
     groups: Vec<Uuid>,
     posts: Vec<Uuid>,
     comments: Vec<Uuid>,
+    /// Sample conversations, one-to-ones with sample people, and groups sample people are in.
+    conversations: Vec<Uuid>,
     people: Vec<Uuid>,
 }
 
@@ -128,6 +136,17 @@ async fn lock_what_goes(tx: &mut Transaction<'_, Postgres>) -> anyhow::Result<Do
     .bind(&posts)
     .fetch_all(&mut **tx)
     .await?;
+    let conversations: Vec<Uuid> = sqlx::query_scalar(
+        "select c.id from conversations c \
+         where c.is_sample \
+            or c.direct_low in (select id from users where is_sample) \
+            or c.direct_high in (select id from users where is_sample) \
+            or exists (select 1 from conversation_members m join users u on u.id = m.user_id \
+                       where m.conversation_id = c.id and u.is_sample) \
+         order by c.id for update",
+    )
+    .fetch_all(&mut **tx)
+    .await?;
     let people: Vec<Uuid> =
         sqlx::query_scalar("select id from users where is_sample order by id for update")
             .fetch_all(&mut **tx)
@@ -136,6 +155,7 @@ async fn lock_what_goes(tx: &mut Transaction<'_, Postgres>) -> anyhow::Result<Do
         groups,
         posts,
         comments,
+        conversations,
         people,
     })
 }
@@ -345,6 +365,8 @@ async fn delete_everything(
     .await?;
     progress.set(None, 80).await;
 
+    delete_chats(tx, doomed, sample, real).await?;
+
     // Sample people's requests to join real groups, and their memberships of them (the company
     // group among them); requests and memberships of sample groups, real people's included, go
     // with the groups.
@@ -374,6 +396,72 @@ async fn delete_everything(
     sample.people = delete(tx, doomed, "delete from users where id = any($3)").await?;
     progress.set(None, 95).await;
     Ok(removed)
+}
+
+/// Takes sample people out of chat: sample conversations and one-to-ones with a sample person go
+/// whole, with real people's messages in them; sample people's messages and memberships leave the
+/// other groups they're in; a group left with nobody real goes; and a group whose admins went gets
+/// the person there longest as its admin. Counts the conversations (sample ones apart) and the
+/// messages (by sample and by real people).
+async fn delete_chats(
+    tx: &mut Transaction<'_, Postgres>,
+    doomed: &Doomed,
+    sample: &mut SampleDataCounts,
+    real: &mut SampleDataCounts,
+) -> Result<(), sqlx::Error> {
+    if doomed.conversations.is_empty() {
+        return Ok(());
+    }
+    let whole: Vec<Uuid> = sqlx::query_scalar(
+        "select c.id from conversations c \
+         where c.id = any($1) and (c.is_sample or c.kind = 'direct' or not exists ( \
+             select 1 from conversation_members m join users u on u.id = m.user_id \
+             where m.conversation_id = c.id and not u.is_sample)) \
+         order by c.id",
+    )
+    .bind(&doomed.conversations)
+    .fetch_all(&mut **tx)
+    .await?;
+    let (by_sample, by_real): (i64, i64) = sqlx::query_as(
+        "with gone as (delete from chat_messages \
+             where conversation_id = any($1) or author_id = any($2) returning author_id) \
+         select count(*) filter (where u.is_sample), count(*) filter (where not u.is_sample) \
+         from gone join users u on u.id = gone.author_id",
+    )
+    .bind(&whole)
+    .bind(&doomed.people)
+    .fetch_one(&mut **tx)
+    .await?;
+    (sample.messages, real.messages) = (by_sample, by_real);
+    sqlx::query(
+        "delete from conversation_members where conversation_id = any($1) or user_id = any($2)",
+    )
+    .bind(&whole)
+    .bind(&doomed.people)
+    .execute(&mut **tx)
+    .await?;
+    let (sample_ones, real_ones): (i64, i64) = sqlx::query_as(
+        "with gone as (delete from conversations where id = any($1) returning is_sample) \
+         select count(*) filter (where is_sample), count(*) filter (where not is_sample) from gone",
+    )
+    .bind(&whole)
+    .fetch_one(&mut **tx)
+    .await?;
+    (sample.conversations, real.conversations) = (sample_ones, real_ones);
+    // The groups that stay, each with someone real in it, keep an admin.
+    sqlx::query(
+        "update conversation_members m set role = 'admin' \
+         from (select distinct on (conversation_id) conversation_id, user_id \
+               from conversation_members where conversation_id = any($1) \
+               order by conversation_id, joined_at, user_id) first \
+         where m.conversation_id = first.conversation_id and m.user_id = first.user_id \
+           and not exists (select 1 from conversation_members a \
+                           where a.conversation_id = m.conversation_id and a.role = 'admin')",
+    )
+    .bind(&doomed.conversations)
+    .execute(&mut **tx)
+    .await?;
+    Ok(())
 }
 
 /// How the hashtag counts of the groups that stay change as the posts going are taken out of

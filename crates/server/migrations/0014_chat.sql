@@ -18,6 +18,8 @@ create table conversations (
     -- The last message's time, or when it was made: the list's order.
     activity_at timestamptz not null default now(),
     created_at timestamptz not null default now(),
+    -- Written by sample data, and removed with it, whole.
+    is_sample boolean not null default false,
     check ((kind = 'direct') = (direct_low is not null and direct_high is not null)),
     check (direct_low < direct_high),
     unique (direct_low, direct_high)

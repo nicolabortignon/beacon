@@ -11982,7 +11982,9 @@
           "comments",
           "reactions",
           "votes",
-          "views"
+          "views",
+          "conversations",
+          "messages"
         ],
         "properties": {
           "comments": {
@@ -11990,9 +11992,19 @@
             "format": "int64",
             "description": "Comments and replies."
           },
+          "conversations": {
+            "type": "integer",
+            "format": "int64",
+            "description": "Chat conversations, one-to-one and group. (Counts stored before chat have none.)"
+          },
           "groups": {
             "type": "integer",
             "format": "int64"
+          },
+          "messages": {
+            "type": "integer",
+            "format": "int64",
+            "description": "Chat messages."
           },
           "people": {
             "type": "integer",

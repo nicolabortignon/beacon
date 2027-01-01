@@ -3403,8 +3403,18 @@ export interface components {
              * @description Comments and replies.
              */
             comments: number;
+            /**
+             * Format: int64
+             * @description Chat conversations, one-to-one and group. (Counts stored before chat have none.)
+             */
+            conversations: number;
             /** Format: int64 */
             groups: number;
+            /**
+             * Format: int64
+             * @description Chat messages.
+             */
+            messages: number;
             /** Format: int64 */
             people: number;
             /** Format: int64 */
