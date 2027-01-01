@@ -7,6 +7,8 @@ Each release opens with a one-line summary: a sentence under its heading, before
 
 ## [Unreleased]
 
+## [0.0.6] - 2027-01-01
+
 Sample data for trying Beacon out: owners fill a staging server with a made-up company, and remove it again.
 
 ### Added
