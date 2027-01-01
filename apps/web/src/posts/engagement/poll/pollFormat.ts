@@ -1,7 +1,8 @@
 import type {Poll} from '@beacon/core';
 import {plural} from '../../../lib/format';
 
-const relative = new Intl.RelativeTimeFormat('en-GB', {numeric: 'auto'});
+// Always in numbers: "tomorrow" would read as a calendar day, which "in 1 day" needn't be.
+const relative = new Intl.RelativeTimeFormat('en-GB', {numeric: 'always'});
 
 const MINUTE = 60_000;
 const HOUR = 60 * MINUTE;
@@ -12,7 +13,7 @@ export function isPollClosed(poll: Pick<Poll, 'closedAt' | 'closesAt'>, now = Da
   return poll.closedAt !== null || (poll.closesAt !== null && Date.parse(poll.closesAt) <= now);
 }
 
-/** "closes in 5 minutes", "closes in 2 hours", "closes tomorrow", "closes in 3 days". */
+/** "closes in 5 minutes", "closes in 2 hours", "closes in 1 day", "closes in 3 days". */
 export function formatClosesIn(closesAt: string, now = Date.now()): string {
   const left = Date.parse(closesAt) - now;
   if (left < MINUTE) return 'closes in under a minute';

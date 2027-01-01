@@ -17,7 +17,7 @@ describe('poll formatting', () => {
     expect(formatClosesIn(inMinutes(0.5), NOW)).toBe('closes in under a minute');
     expect(formatClosesIn(inMinutes(5), NOW)).toBe('closes in 5 minutes');
     expect(formatClosesIn(inMinutes(90), NOW)).toBe('closes in 2 hours');
-    expect(formatClosesIn(inMinutes(26 * 60), NOW)).toBe('closes tomorrow');
+    expect(formatClosesIn(inMinutes(26 * 60), NOW)).toBe('closes in 1 day');
     expect(formatClosesIn(inMinutes(2 * 24 * 60 + 60), NOW)).toBe('closes in 2 days');
     expect(formatClosesIn(inMinutes(90 * 24 * 60), NOW)).toBe('closes in 90 days');
   });
