@@ -13,12 +13,13 @@ import { PollView } from '@/components/engagement/PollView';
 import { PostEngagement } from '@/components/engagement/PostEngagement';
 import { Icon } from '@/components/Icon';
 import { PostMedia } from '@/components/media/PostMedia';
+import { announcementsStore, mayPublishAnnouncement } from '@/lib/announcements';
 import type { ApiError } from '@/lib/api';
 import { appEvents } from '@/lib/events';
 import { postMenuActions, type PostMenuAction } from '@/lib/groups';
 import { deletePost, pinPost, unpinPost } from '@/lib/groupsApi';
 import { failureDialog } from '@/lib/messages';
-import { useApi } from '@/lib/session';
+import { useApi, useSession } from '@/lib/session';
 import { formatDateTime, formatTimeAgo, parseTime } from '@/lib/time';
 
 const announce = (message: string) => AccessibilityInfo.announceForAccessibilityWithOptions(message, { queue: true });
@@ -33,6 +34,7 @@ const ACTION_LABELS: Readonly<Record<PostMenuAction, string>> = {
   edit: 'Edit post',
   pin: 'Pin post',
   unpin: 'Unpin post',
+  announce: 'Make an announcement…',
   delete: 'Delete post',
 };
 
@@ -40,14 +42,19 @@ const ACTION_HINTS: Readonly<Record<PostMenuAction, string>> = {
   edit: 'Opens the post for editing',
   pin: 'Shows it at the top of the group’s posts',
   unpin: 'Returns it to its place among the group’s posts',
+  announce: 'Pins it at the top of everyone’s Home until they acknowledge it',
   delete: 'Asks you to confirm first',
 };
 
-/** Opens a post's action sheet: edit, pin or unpin, delete, as its viewer flags allow. */
+/**
+ * Opens a post's action sheet: edit, pin or unpin, delete, as its viewer flags allow, and "Make an
+ * announcement…" on the reader's own posts in the company group when they may publish.
+ */
 export function usePostMenu(): (post: Post) => void {
   const api = useApi();
   const router = useRouter();
   const showSheet = useActionSheet();
+  const userId = useSession().user?.id ?? null;
 
   return useCallback(
     (post: Post) => {
@@ -79,6 +86,9 @@ export function usePostMenu(): (post: Post) => void {
           case 'unpin':
             setPinned(action === 'pin');
             return;
+          case 'announce':
+            router.push({ pathname: '/announcements/new', params: { postId: post.id } });
+            return;
           case 'delete':
             Alert.alert(
               'Delete this post?',
@@ -93,9 +103,11 @@ export function usePostMenu(): (post: Post) => void {
             return;
         }
       };
+      // Read as the sheet opens: Home keeps the store up to date (see usePendingAnnouncementsUpdates).
+      const mayAnnounce = mayPublishAnnouncement(post, userId, announcementsStore.snapshot());
       showSheet({
         title: `Post by ${post.author.displayName}`,
-        actions: postMenuActions(post).map((action) => ({
+        actions: postMenuActions(post, { mayAnnounce }).map((action) => ({
           key: action,
           label: ACTION_LABELS[action],
           destructive: action === 'delete',
@@ -104,7 +116,7 @@ export function usePostMenu(): (post: Post) => void {
         })),
       });
     },
-    [api, router, showSheet],
+    [api, router, showSheet, userId],
   );
 }
 
@@ -126,6 +138,8 @@ export const PostCard = memo(function PostCard({ post, showGroup, now, onPressMo
   const edited = post.editedAt !== null;
   const timeText = [created === null ? null : formatTimeAgo(created, now), edited ? 'edited' : null].filter((part) => part !== null).join(' · ');
   const spokenTime = created === null ? null : `posted ${formatTimeAgo(created, now)}, ${formatDateTime(created)}`;
+  // "Make an announcement…" is only ever on the reader's own posts, which they can always delete, so
+  // the button is there whenever it would be offered.
   const hasActions = postMenuActions(post).length > 0;
 
   const openLink = useCallback((href: string) => {

@@ -12,6 +12,7 @@ import {
   type RouterHistory
 } from '@tanstack/react-router';
 import {AppRoot, AppShell} from './app/AppShell';
+import {announcementQuery} from './lib/announcements';
 import {auditFiltersFrom} from './lib/auditLog';
 import {groupQuery} from './lib/groups';
 import {profileQuery} from './lib/people';
@@ -22,6 +23,7 @@ import {
   watchForSignIn,
   watchForSignOut
 } from './lib/session';
+import {LiveUpdates} from './live';
 import {LiveUnreadCounts} from './notifications/LiveUnreadCounts';
 import {ComingSoon} from './routes/coming-soon';
 import {RouteError} from './routes/error';
@@ -61,6 +63,8 @@ const pages = {
     'AdminSampleDataPage'
   ),
   notifications: lazyRouteComponent(() => import('./routes/notifications'), 'NotificationsPage'),
+  announcements: lazyRouteComponent(() => import('./routes/announcements'), 'AnnouncementsPage'),
+  announcement: lazyRouteComponent(() => import('./routes/announcement'), 'AnnouncementPage'),
   adminAudit: lazyRouteComponent(() => import('./routes/admin-audit'), 'AdminAuditPage'),
   changelog: lazyRouteComponent(() => import('./routes/changelog'), 'ChangelogPage'),
   signIn: lazyRouteComponent(() => import('./routes/sign-in'), 'SignInPage'),
@@ -97,12 +101,17 @@ const rootRoute = createRootRouteWithContext<RouterContext>()({
   notFoundComponent: NotFoundPage
 });
 
-/** The app frame, with the signed-in person's unread counts for its badges. */
+/**
+ * The app frame, with the tab's connection to the realtime stream (live updates) and the
+ * signed-in person's unread counts for its badges.
+ */
 function SignedInShell() {
   return (
-    <LiveUnreadCounts>
-      <AppShell />
-    </LiveUnreadCounts>
+    <LiveUpdates>
+      <LiveUnreadCounts>
+        <AppShell />
+      </LiveUnreadCounts>
+    </LiveUpdates>
   );
 }
 
@@ -221,6 +230,17 @@ const notificationsRoute = createRoute({
   component: pages.notifications
 });
 
+/** One announcement: who has acknowledged it and who hasn't, and ending or un-publishing it. */
+const announcementRoute = createRoute({
+  getParentRoute: () => shellRoute,
+  path: 'announcements/$id',
+  // Loaded before the page shows, so its heading (the focus target) is there on arrival. Errors
+  // are left to the page, which explains them.
+  loader: ({context: {queryClient}, params: {id}}) =>
+    queryClient.prefetchQuery(announcementQuery(id)),
+  component: pages.announcement
+});
+
 // The Me tab on narrow screens: your profile, People, settings, Admin and signing out.
 const meRoute = createRoute({
   getParentRoute: () => shellRoute,
@@ -306,6 +326,13 @@ const adminPeopleRoute = createRoute({
   component: pages.adminPeople
 });
 
+/** Company announcements, live and ended, each linking to its report. */
+const adminAnnouncementsRoute = createRoute({
+  getParentRoute: () => adminRoute,
+  path: 'announcements',
+  component: pages.announcements
+});
+
 const adminSampleDataRoute = createRoute({
   getParentRoute: () => adminRoute,
   path: 'sample-data',
@@ -384,6 +411,7 @@ const routeTree = rootRoute.addChildren([
     groupRoute,
     chatRoute,
     notificationsRoute,
+    announcementRoute,
     meRoute,
     peopleRoute,
     personRoute,
@@ -396,6 +424,7 @@ const routeTree = rootRoute.addChildren([
     adminRoute.addChildren([
       adminIndexRoute,
       adminPeopleRoute,
+      adminAnnouncementsRoute,
       adminAuditRoute,
       adminSampleDataRoute
     ]),

@@ -187,13 +187,17 @@ export function removeMemberMessage(privacy: GroupPrivacy): string {
 
 // Posts
 
-export type PostMenuAction = 'edit' | 'pin' | 'unpin' | 'delete';
+export type PostMenuAction = 'edit' | 'pin' | 'unpin' | 'announce' | 'delete';
 
-/** A post's "More" sheet, from its viewer flags. */
-export function postMenuActions(post: Pick<Post, 'viewer' | 'pinned'>): PostMenuAction[] {
+/**
+ * A post's "More" sheet, from its viewer flags, and "Make an announcement…" when the reader may
+ * publish it (`mayPublishAnnouncement`, in announcements.ts), before Delete as on the web.
+ */
+export function postMenuActions(post: Pick<Post, 'viewer' | 'pinned'>, { mayAnnounce = false }: { readonly mayAnnounce?: boolean } = {}): PostMenuAction[] {
   const actions: PostMenuAction[] = [];
   if (post.viewer.canEdit) actions.push('edit');
   if (post.viewer.canPin) actions.push(post.pinned ? 'unpin' : 'pin');
+  if (mayAnnounce) actions.push('announce');
   if (post.viewer.canDelete) actions.push('delete');
   return actions;
 }

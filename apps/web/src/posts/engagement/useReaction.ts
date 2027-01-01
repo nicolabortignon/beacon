@@ -5,6 +5,7 @@ import {engagementApi, type ReactionTarget} from '../../lib/engagementApi';
 import {errorMessage} from '../../lib/errors';
 import {toast} from '../../lib/toast';
 import {announce} from '../../ui/announce';
+import {localChangeKeys, trackLocalChange} from './localChanges';
 import {REACTION_LABELS, withViewerReaction} from './reactions';
 import {sendAsMutation} from '../../lib/sendAsMutation';
 
@@ -97,6 +98,8 @@ export function useReaction(
           toast('negative', `Your reaction wasn’t saved. ${refusal(error)}`);
         }
       );
+      // Its reactions count as changing here until the answer is shown (localChanges.ts).
+      trackLocalChange(queryClient, localChangeKeys.reaction({kind, id}), entry.tail);
     },
     [queryClient, kind, id]
   );
