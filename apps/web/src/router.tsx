@@ -1,4 +1,4 @@
-import {normaliseHashtag} from '@beacon/core';
+import {normaliseHashtag, parseSearchType, type SearchType} from '@beacon/core';
 import {ProgressCircle} from '@react-spectrum/s2';
 import {style} from '@react-spectrum/s2/style' with {type: 'macro'};
 import {type QueryClient, QueryClientProvider} from '@tanstack/react-query';
@@ -33,6 +33,7 @@ const pages = {
   home: lazyRouteComponent(() => import('./routes/home'), 'HomePage'),
   post: lazyRouteComponent(() => import('./routes/post'), 'PostPage'),
   hashtag: lazyRouteComponent(() => import('./routes/hashtag'), 'HashtagPage'),
+  search: lazyRouteComponent(() => import('./routes/search'), 'SearchPage'),
   groups: lazyRouteComponent(() => import('./routes/groups'), 'GroupsPage'),
   group: lazyRouteComponent(() => import('./routes/group'), 'GroupPage'),
   people: lazyRouteComponent(() => import('./routes/people'), 'PeoplePage'),
@@ -142,6 +143,18 @@ function searchText(value: unknown): string | undefined {
   const text = value == null ? '' : String(value).trim();
   return text === '' ? undefined : text;
 }
+
+const searchRoute = createRoute({
+  getParentRoute: () => shellRoute,
+  path: 'search',
+  // Every key is set explicitly: the router merges this over the raw parameters. `all` is the
+  // default type, so it stays out of the address.
+  validateSearch: (search: Record<string, unknown>): {q?: string; type?: SearchType} => {
+    const type = parseSearchType(search.type);
+    return {q: searchText(search.q), type: type === 'all' ? undefined : type};
+  },
+  component: pages.search
+});
 
 const groupsRoute = createRoute({
   getParentRoute: () => shellRoute,
@@ -340,6 +353,7 @@ const routeTree = rootRoute.addChildren([
     homeRoute,
     postRoute,
     hashtagRoute,
+    searchRoute,
     groupsRoute,
     groupRoute,
     chatRoute,

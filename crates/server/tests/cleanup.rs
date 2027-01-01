@@ -257,6 +257,52 @@ async fn spooled_files_left_by_a_crash_go_after_an_hour(db: PgPool) {
 
 #[sqlx::test(migrator = "beacon_server::db::MIGRATOR")]
 #[cfg_attr(not(db_tests), ignore = "needs Postgres: set DATABASE_URL")]
+async fn posts_and_comments_not_yet_indexed_for_search_are_indexed(db: PgPool) {
+    let app = TestApp::new(db);
+    let owner = app.organisation().await;
+    let group = app.group(&owner, "History", "open").await;
+    // As a post and comment written before search (or by anything that left it out) would be.
+    let post = Uuid::now_v7();
+    sqlx::query("insert into posts (id, group_id, author_id, body) values ($1, $2, $3, $4)")
+        .bind(post)
+        .bind(id_of(&group))
+        .bind(owner.id)
+        .bind("**Walrus** news")
+        .execute(&app.db)
+        .await
+        .unwrap();
+    sqlx::query("insert into comments (id, post_id, author_id, body) values ($1, $2, $3, $4)")
+        .bind(Uuid::now_v7())
+        .bind(post)
+        .bind(owner.id)
+        .bind("_Walrus_ comment")
+        .execute(&app.db)
+        .await
+        .unwrap();
+
+    let report = clean_up(&app).await;
+
+    assert_eq!(report.search_indexed, 2);
+    let texts: Vec<Option<String>> = sqlx::query_scalar(
+        "select plain_text from posts where id = $1 \
+         union all select plain_text from comments where post_id = $1 order by 1",
+    )
+    .bind(post)
+    .fetch_all(&app.db)
+    .await
+    .unwrap();
+    assert_eq!(
+        texts,
+        [
+            Some("Walrus comment".to_owned()),
+            Some("Walrus news".to_owned())
+        ]
+    );
+    assert_eq!(clean_up(&app).await.search_indexed, 0, "nothing left to do");
+}
+
+#[sqlx::test(migrator = "beacon_server::db::MIGRATOR")]
+#[cfg_attr(not(db_tests), ignore = "needs Postgres: set DATABASE_URL")]
 async fn one_replica_cleans_up_at_a_time(db: PgPool) {
     let app = TestApp::new(db);
     let _owner = app.organisation().await;

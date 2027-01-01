@@ -1,9 +1,9 @@
 //! In-memory rate limits for the public endpoints that check secrets (sign-in, setup and invite
 //! acceptance), for creating posts, comments and groups, for editing posts, for reactions, votes
 //! and acknowledgements, for view reports, for uploads and link previews, for publishing
-//! announcements, and for marking notifications read. An attempt counts against every (limit,
-//! key) it carries, each over its own sliding window. Limits are per server process, which is
-//! fine for one replica.
+//! announcements, for marking notifications read, and for searches and typeahead. An attempt
+//! counts against every (limit, key) it carries, each over its own sliding window. Limits are
+//! per server process, which is fine for one replica.
 //!
 //! Sign-in counts failures only (a successful attempt is forgiven). Each address gets 10
 //! failures a minute. Each email gets 50 failures in 15 minutes, but that cap only holds back
@@ -52,6 +52,10 @@ pub enum Limit {
     MarkRead,
     /// Announcements one person publishes: 10 an hour.
     Announce,
+    /// Searches by one person: 60 a minute.
+    Search,
+    /// Typeahead suggestions one person asks for, as they type: 300 a minute.
+    Typeahead,
 }
 
 impl Limit {
@@ -63,7 +67,8 @@ impl Limit {
             Self::Setup => 5,
             Self::Create => 20,
             Self::React | Self::MarkRead => 120,
-            Self::ViewReport => 60,
+            Self::ViewReport | Self::Search => 60,
+            Self::Typeahead => 300,
             Self::Edit | Self::Upload | Self::LinkPreview => 30,
             Self::Announce => 10,
         }

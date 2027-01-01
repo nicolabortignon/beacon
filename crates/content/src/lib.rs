@@ -24,5 +24,5 @@ mod linkify;
 mod prepare;
 
 pub use extract::{Extracted, extract};
-pub use hashtag::{MAX_HASHTAG_LENGTH, normalise_hashtag};
+pub use hashtag::{MAX_HASHTAG_LENGTH, hashtag_spans, normalise_hashtag};
 pub use prepare::normalise_block_tabs;
