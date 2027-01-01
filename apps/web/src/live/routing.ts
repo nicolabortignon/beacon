@@ -152,10 +152,12 @@ export function routeLiveEvents(
     }),
 
     client.on('post.deleted', ({postId}) => {
-      const article = document.querySelector(`article[data-post-id="${CSS.escape(postId)}"]`);
+      const selector = `article[data-post-id="${CSS.escape(postId)}"]`;
+      const article = document.querySelector<HTMLElement>(selector);
       const feed = article?.closest<HTMLElement>('[role="feed"]');
       const articles = [...(feed?.querySelectorAll<HTMLElement>('article') ?? [])];
-      const index = article ? articles.indexOf(article as HTMLElement) : -1;
+      const index = article ? articles.indexOf(article) : -1;
+      // The post after it, or the one before, or the feed itself.
       const next = articles[index + 1] ?? articles[index - 1] ?? feed;
       removeKeepingFocus(article, next, () =>
         forgetPost(queryClient, postId, {refetchShown: true})
