@@ -4,11 +4,12 @@
 //! reach the output, and neither do bytes hidden after the image data.
 
 use std::borrow::Cow;
+use std::io;
 use std::num::NonZeroU64;
 
 use crate::deadline::Deadline;
 use crate::pixels::{Orientation, Pixels};
-use crate::probe::GifScan;
+use crate::probe::{GifScan, rebuilt_capacity};
 use crate::process::still_variants;
 use crate::resize::fit;
 use crate::{MediaError, ProcessedImage, Variant, VariantName};
@@ -20,6 +21,37 @@ fn unreadable(error: impl std::fmt::Display) -> MediaError {
 fn internal(error: impl std::fmt::Display) -> MediaError {
     MediaError::Internal {
         reason: format!("GIF encoding: {error}"),
+    }
+}
+
+/// Why the encoder stopped: the rebuilt file outgrew its capacity, or a bug here.
+fn encoding_error(error: gif::EncodingError) -> MediaError {
+    match error {
+        gif::EncodingError::Io(error) if error.kind() == io::ErrorKind::FileTooLarge => {
+            MediaError::unreadable("GIF: rebuilt, it would be over twice the original's size")
+        }
+        error => internal(error),
+    }
+}
+
+/// The rebuilt file, which may not grow past the capacity it was given (see
+/// [`rebuilt_capacity`]), so its memory is what the estimate counts.
+struct Bounded(Vec<u8>);
+
+impl io::Write for Bounded {
+    fn write(&mut self, bytes: &[u8]) -> io::Result<usize> {
+        if bytes.len() > self.0.capacity() - self.0.len() {
+            return Err(io::Error::new(
+                io::ErrorKind::FileTooLarge,
+                "the rebuilt GIF outgrew its capacity",
+            ));
+        }
+        self.0.extend_from_slice(bytes);
+        Ok(bytes.len())
+    }
+
+    fn flush(&mut self) -> io::Result<()> {
+        Ok(())
     }
 }
 
@@ -52,7 +84,8 @@ pub(crate) fn process(
         });
     }
     let (width, height) = fit(scan.width, scan.height, VariantName::Full.max_side());
-    let animation = rebuild(bytes, scan, (width, height), deadline)?;
+    let capacity = rebuilt_capacity(bytes.len());
+    let animation = rebuild(bytes, scan, (width, height), deadline, capacity)?;
     deadline.check()?;
     let still = first_frame(bytes, scan)?;
     let (stills, placeholder) = still_variants(
@@ -97,6 +130,7 @@ fn rebuild(
     scan: &GifScan,
     target: (u32, u32),
     deadline: &Deadline,
+    capacity: usize,
 ) -> Result<Vec<u8>, MediaError> {
     let mut decoder = decoder(bytes, scan)?;
     let global_palette = decoder.global_palette().map(<[u8]>::to_vec);
@@ -104,9 +138,8 @@ fn rebuild(
         u16::try_from(target.0).map_err(internal)?,
         u16::try_from(target.1).map_err(internal)?,
     );
-    let mut out = Vec::with_capacity(bytes.len());
     let mut encoder = gif::Encoder::new(
-        &mut out,
+        Bounded(Vec::with_capacity(capacity)),
         width,
         height,
         global_palette.as_deref().unwrap_or_default(),
@@ -134,10 +167,9 @@ fn rebuild(
         } else {
             scale_frame(frame, canvas, target)
         };
-        encoder.write_frame(&rebuilt).map_err(internal)?;
+        encoder.write_frame(&rebuilt).map_err(encoding_error)?;
     }
-    drop(encoder);
-    Ok(out)
+    Ok(encoder.into_inner().map_err(encoding_error)?.0)
 }
 
 /// A frame with what it looks like and when, and nothing else.
@@ -296,6 +328,25 @@ mod tests {
         }
         drop(encoder);
         out
+    }
+
+    #[test]
+    fn a_rebuilt_animation_may_not_outgrow_its_budget() {
+        let bytes = animation(3);
+        let scan = scan_gif(&bytes, u32::MAX).unwrap();
+        let open = Deadline::new(None);
+        let rebuilt = rebuild(
+            &bytes,
+            &scan,
+            (64, 48),
+            &open,
+            rebuilt_capacity(bytes.len()),
+        );
+        assert!(rebuilt.unwrap().len() <= rebuilt_capacity(bytes.len()));
+        assert!(matches!(
+            rebuild(&bytes, &scan, (64, 48), &open, bytes.len() / 2),
+            Err(MediaError::Unreadable { .. })
+        ));
     }
 
     #[test]

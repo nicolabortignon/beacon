@@ -435,6 +435,14 @@ pub(crate) struct GifScan {
     pub repeat: Option<u16>,
 }
 
+/// Most bytes a rebuilt animation may take: twice the original, and a megabyte. Encoding the same
+/// frames again comes out within a few per cent of the original's size; only a file made to
+/// compress far better than that, such as one whose LZW stream keeps reusing a full dictionary,
+/// could grow past this, and it's refused.
+pub(crate) fn rebuilt_capacity(input_len: usize) -> usize {
+    input_len.saturating_mul(2).saturating_add(1 << 20)
+}
+
 impl GifScan {
     pub(crate) fn dimensions(self, input_len: usize) -> Dimensions {
         let canvas = u64::from(self.width) * u64::from(self.height);
@@ -450,8 +458,8 @@ impl GifScan {
                 data_len: input_len as u64,
             };
         }
-        // Rebuilding holds one frame's indices and the new file; the first-frame still is an RGBA
-        // canvas, made into `large` and `thumb`.
+        // Rebuilding holds one frame's indices and the new file, which may take up to its
+        // capacity; the first-frame still is an RGBA canvas, made into `large` and `thumb`.
         let (large_width, large_height) =
             fit(self.width, self.height, VariantName::Large.max_side());
         let large = u64::from(large_width) * u64::from(large_height) * 4;
@@ -462,7 +470,11 @@ impl GifScan {
             width: self.width,
             height: self.height,
             frames: self.frames,
-            memory_estimate: 5 * canvas + input_len as u64 + resizing + 4 * large + OVERHEAD,
+            memory_estimate: 5 * canvas
+                + rebuilt_capacity(input_len) as u64
+                + resizing
+                + 4 * large
+                + OVERHEAD,
             min_len: 0,
             data_len: input_len as u64,
         }
