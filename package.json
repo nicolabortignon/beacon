@@ -1,6 +1,6 @@
 {
   "name": "beacon",
-  "version": "0.0.11",
+  "version": "0.0.12",
   "private": true,
   "description": "Beacon: self-hosted company communications (groups, feeds, announcements, chat) for web, iOS and Android.",
   "workspaces": [
@@ -24,5 +24,8 @@
     "openapi-typescript": {
       "typescript": "~6.0.3"
     }
+  },
+  "devDependencies": {
+    "playwright-core": "1.66.1"
   }
 }
