@@ -37,15 +37,15 @@ const announcement: NotificationItem = {
   href: postHref('p3')
 };
 
-function renderList(items: NotificationItem[], navigate = vi.fn()) {
+function renderList(items: NotificationItem[], navigate = vi.fn(), onAction = vi.fn()) {
   const result = renderComponent(
     <RouterProvider navigate={navigate}>
       <button type="button">Before</button>
-      <NotificationList items={items} />
+      <NotificationList items={items} onAction={onAction} />
       <button type="button">After</button>
     </RouterProvider>
   );
-  return {...result, navigate};
+  return {...result, navigate, onAction};
 }
 
 const list = () => screen.getByRole('grid', {name: 'Notifications'});
@@ -133,6 +133,17 @@ describe('NotificationList', () => {
     expect(navigate.mock.calls[0]?.[0]).toBe('/posts/p1');
   });
 
+  it('tells the page which notification was opened, by click or keyboard', async () => {
+    const {user, onAction} = renderList([mention, reply]);
+
+    await user.click(within(rows()[0]!).getByText(mention.excerpt!));
+    expect(onAction).toHaveBeenLastCalledWith(mention.id);
+
+    await user.keyboard('{ArrowDown}{Enter}');
+    expect(onAction).toHaveBeenLastCalledWith(reply.id);
+    expect(onAction).toHaveBeenCalledTimes(2);
+  });
+
   it('has nothing to select', () => {
     renderList([mention]);
 
@@ -153,11 +164,10 @@ describe('NotificationList', () => {
     expect(screen.getByRole('grid', {name: 'Latest notifications'})).toBeDefined();
   });
 
-  it('shows that more are loading when it loads them page by page', () => {
-    renderComponent(
-      <NotificationList items={[mention]} onLoadMore={() => {}} loadingState="loadingMore" />
-    );
+  it('shows a spinner in place of the list while it loads', () => {
+    renderComponent(<NotificationList items={[]} loadingState="loading" />);
 
-    expect(screen.getByRole('progressbar', {name: 'Loading more…'})).toBeDefined();
+    expect(screen.getByRole('progressbar', {name: 'Loading…'})).toBeDefined();
+    expect(screen.queryByText('You’re all caught up')).toBeNull();
   });
 });
