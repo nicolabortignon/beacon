@@ -7,8 +7,10 @@ Each release opens with a one-line summary: a sentence under its heading, before
 
 ## [Unreleased]
 
+Choose a light or dark theme, or let Beacon follow your device.
+
 ### Added
-- Beacon remembers each person's theme, System (the default, which follows the device), Light or Dark, with their account, so the same choice follows them to every device they sign in on. Only they can see or change it.
+- Theme: a new Options page in settings, on the web and in the mobile app, lets you pick System, Light or Dark. System, the default, follows your device's setting. Your choice is saved with your account, so it follows you to every device you sign in on, and only you can see or change it. It takes effect at once, with no flash of the other theme when a page loads.
 
 ## [0.0.14] - 2027-01-01
 

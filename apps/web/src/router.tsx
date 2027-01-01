@@ -47,6 +47,10 @@ const pages = {
     () => import('./routes/settings-security'),
     'SecuritySettingsPage'
   ),
+  optionsSettings: lazyRouteComponent(
+    () => import('./routes/settings-options'),
+    'OptionsSettingsPage'
+  ),
   admin: lazyRouteComponent(() => import('./routes/admin-people'), 'AdminLayout'),
   adminPeople: lazyRouteComponent(() => import('./routes/admin-people'), 'AdminPeoplePage'),
   adminSampleData: lazyRouteComponent(
@@ -234,6 +238,12 @@ const securitySettingsRoute = createRoute({
   component: pages.securitySettings
 });
 
+const optionsSettingsRoute = createRoute({
+  getParentRoute: () => settingsRoute,
+  path: 'options',
+  component: pages.optionsSettings
+});
+
 /** Organisation admin, for owners and admins only. */
 const adminRoute = createRoute({
   getParentRoute: () => shellRoute,
@@ -327,7 +337,12 @@ const routeTree = rootRoute.addChildren([
     meRoute,
     peopleRoute,
     personRoute,
-    settingsRoute.addChildren([settingsIndexRoute, profileSettingsRoute, securitySettingsRoute]),
+    settingsRoute.addChildren([
+      settingsIndexRoute,
+      profileSettingsRoute,
+      securitySettingsRoute,
+      optionsSettingsRoute
+    ]),
     adminRoute.addChildren([adminIndexRoute, adminPeopleRoute, adminSampleDataRoute]),
     changelogRoute,
     unknownPageRoute

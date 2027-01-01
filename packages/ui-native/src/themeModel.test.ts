@@ -1,6 +1,6 @@
 import { TYPE_WEIGHTS, colors, controlSize, shadows, typeRamp, type TypeStyleName } from '@beacon/tokens';
 import { describe, expect, it } from 'vitest';
-import { buildTheme } from './themeModel';
+import { buildTheme, resolveColorScheme } from './themeModel';
 
 const ios = { minTouchTarget: 44, systemMono: 'Menlo' };
 const fonts = { sans: { 400: 'Switzer-Regular', 700: 'Switzer-Bold' } } as const;
@@ -47,5 +47,22 @@ describe('buildTheme', () => {
     expect(theme.textStyle('title')).toBe(theme.textStyle('title'));
     expect(theme.textStyle('ui', 700)).toBe(theme.textStyle('ui', 700));
     expect(theme.textStyle('ui')).not.toBe(theme.textStyle('ui', 700));
+  });
+});
+
+describe('resolveColorScheme', () => {
+  it('uses the person\'s chosen theme over the device setting', () => {
+    expect(resolveColorScheme('dark', 'light')).toBe('dark');
+    expect(resolveColorScheme('light', 'dark')).toBe('light');
+  });
+
+  it('follows the device when nothing is chosen (System)', () => {
+    expect(resolveColorScheme(undefined, 'dark')).toBe('dark');
+    expect(resolveColorScheme(undefined, 'light')).toBe('light');
+  });
+
+  it('falls back to light when the device doesn\'t say', () => {
+    expect(resolveColorScheme(undefined, null)).toBe('light');
+    expect(resolveColorScheme(undefined, undefined)).toBe('light');
   });
 });

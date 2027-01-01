@@ -83,4 +83,9 @@ afterEach(() => {
   closeAllToasts();
   // So is the announcer's live region: a message from one test mustn't be heard in the next.
   resetAnnouncer();
+  // And this device's theme choice (lib/themePreference.ts), in localStorage and on <html>.
+  if (typeof window !== 'undefined') {
+    localStorage.clear();
+    delete document.documentElement.dataset.colorScheme;
+  }
 });

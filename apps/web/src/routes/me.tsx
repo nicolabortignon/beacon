@@ -6,6 +6,7 @@ import {
   SideNavItemLink,
   Text
 } from '@react-spectrum/s2';
+import ContrastIcon from '@react-spectrum/s2/icons/Contrast';
 import DeviceDesktopMobileIcon from '@react-spectrum/s2/icons/DeviceDesktopMobile';
 import PeopleIcon from '@react-spectrum/s2/icons/People';
 import SettingsIcon from '@react-spectrum/s2/icons/Settings';
@@ -57,7 +58,8 @@ export function MePage() {
   links.push(
     {href: '/settings/profile', label: 'Edit profile', Icon: UserEditIcon},
     {href: '/people', label: 'People', Icon: PeopleIcon},
-    {href: '/settings/security', label: 'Signed-in devices', Icon: DeviceDesktopMobileIcon}
+    {href: '/settings/security', label: 'Signed-in devices', Icon: DeviceDesktopMobileIcon},
+    {href: '/settings/options', label: 'Options', Icon: ContrastIcon}
   );
   if (isAdminRole(user?.orgRole)) {
     links.push({href: '/admin/people', label: 'Admin', Icon: SettingsIcon});

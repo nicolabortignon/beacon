@@ -1,6 +1,17 @@
 import type { User } from '@beacon/core';
 import { describe, expect, it, vi } from 'vitest';
-import { getSession, getUser, listSessions, listUsers, login, revokeOtherSessions, revokeSession, updateProfile } from './accountsApi';
+import {
+  getPreferences,
+  getSession,
+  getUser,
+  listSessions,
+  listUsers,
+  login,
+  revokeOtherSessions,
+  revokeSession,
+  updatePreferences,
+  updateProfile,
+} from './accountsApi';
 import { createApiClient, type ApiFetch } from './api';
 
 const user: User = {
@@ -88,6 +99,46 @@ describe('profile and session calls', () => {
   it('returns how many other sessions were revoked', async () => {
     const { api } = clientAnswering(200, { revoked: 2 });
     expect(await revokeOtherSessions(api)).toEqual({ ok: true, data: { revoked: 2 } });
+  });
+
+});
+
+describe('preferences', () => {
+  it('reads the signed-in person’s preferences', async () => {
+    const { fetch, api } = clientAnswering(200, { theme: 'dark' });
+    expect(await getPreferences(api)).toEqual({ ok: true, data: { theme: 'dark' } });
+    expect(fetch.mock.calls[0]![0]).toBe('https://beacon.example.com/api/v1/me/preferences');
+    expect(fetch.mock.calls[0]![1].method).toBe('GET');
+  });
+
+  it('saves a change as a PATCH with only what changed, and returns the preferences as saved', async () => {
+    const { fetch, api } = clientAnswering(200, { theme: 'light' });
+    expect(await updatePreferences(api, { theme: 'light' })).toEqual({ ok: true, data: { theme: 'light' } });
+    expect(fetch.mock.calls[0]![0]).toBe('https://beacon.example.com/api/v1/me/preferences');
+    expect(fetch.mock.calls[0]![1]).toMatchObject({ method: 'PATCH', body: '{"theme":"light"}' });
+  });
+
+  it('reports a theme the server refused as a failure', async () => {
+    const { api } = clientAnswering(422, {
+      type: 'about:blank',
+      title: 'Validation failed',
+      status: 422,
+      code: 'validation_failed',
+      errors: [{ field: 'theme', message: 'unknown theme' }],
+    });
+    expect(await updatePreferences(api, { theme: 'light' })).toMatchObject({ ok: false, error: { kind: 'http', status: 422, code: 'validation_failed' } });
+  });
+
+  it('rejects preferences with a theme this app doesn’t know, or none', async () => {
+    for (const body of [{ theme: 'sepia' }, { theme: 'Dark' }, {}, { theme: null }, ['dark'], 'dark']) {
+      const { api } = clientAnswering(200, body);
+      expect(await getPreferences(api)).toEqual({ ok: false, error: { kind: 'invalid-response', status: 200 } });
+    }
+  });
+
+  it('keeps only the preferences the app knows', async () => {
+    const { api } = clientAnswering(200, { theme: 'system', density: 'compact' });
+    expect(await getPreferences(api)).toEqual({ ok: true, data: { theme: 'system' } });
   });
 });
 
