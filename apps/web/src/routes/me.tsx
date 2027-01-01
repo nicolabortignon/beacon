@@ -1,5 +1,4 @@
 import {
-  Avatar,
   Button,
   SideNav,
   SideNavItem,
@@ -14,6 +13,7 @@ import UserIcon from '@react-spectrum/s2/icons/User';
 import UserEditIcon from '@react-spectrum/s2/icons/UserEdit';
 import {style} from '@react-spectrum/s2/style' with {type: 'macro'};
 import type {LinkProps} from 'react-aria-components';
+import {Initials} from '../app/Initials';
 import {PageLayout} from '../app/PageLayout';
 import {signOutWhenReady} from '../lib/beforeSignOut';
 import {personHref} from '../lib/links';
@@ -67,8 +67,8 @@ export function MePage() {
     <PageLayout title="Me">
       {user && (
         <div className={who}>
-          {/* Beacon has no profile photos yet, so S2's empty avatar stands in for one. */}
-          <Avatar alt="" size={48} />
+          {/* Their initials on their own Spectrum colour, until Beacon has profile photos. */}
+          <Initials name={user.displayName} id={user.id} size="L" />
           <div>
             <p className={name}>{user.displayName}</p>
             {user.jobTitle && <p className={jobTitle}>{user.jobTitle}</p>}

@@ -1,6 +1,4 @@
 import {
-  ActionButton,
-  Avatar,
   Header,
   Heading,
   Menu,
@@ -23,7 +21,7 @@ import PeopleIcon from '@react-spectrum/s2/icons/People';
 import SettingsIcon from '@react-spectrum/s2/icons/Settings';
 import UserIcon from '@react-spectrum/s2/icons/User';
 import UserGroupIcon from '@react-spectrum/s2/icons/UserGroup';
-import {style} from '@react-spectrum/s2/style' with {type: 'macro'};
+import {focusRing, style} from '@react-spectrum/s2/style' with {type: 'macro'};
 import {
   type NavigateOptions,
   Outlet,
@@ -32,7 +30,7 @@ import {
   useRouter
 } from '@tanstack/react-router';
 import {useEffect} from 'react';
-import {RouterProvider} from 'react-aria-components';
+import {Button as AriaButton, RouterProvider} from 'react-aria-components';
 import {signOutWhenReady} from '../lib/beforeSignOut';
 import {
   type ExternalHref,
@@ -47,6 +45,7 @@ import {isAdminRole, useCurrentUser} from '../lib/session';
 import {useSignOut} from '../lib/useSignOut';
 import {TabBar, type TabBarItem} from '../ui/TabBar';
 import {useMediaQuery} from '../ui/useMediaQuery';
+import {Initials} from './Initials';
 import {PAGE_HEADING_ID} from './PageHeading';
 import {VersionFooter} from './VersionFooter';
 
@@ -231,6 +230,19 @@ const tabsArea = style({
   zIndex: 1
 });
 
+// The account menu's trigger is the person's initials: a 32px circle keeps them at 14px, where an
+// S2 ActionButton would shrink an avatar to one line (about 18px) and its initials below 11px.
+const accountButton = style({
+  ...focusRing(),
+  display: 'flex',
+  flexShrink: 0,
+  padding: 0,
+  borderStyle: 'none',
+  borderRadius: 'full',
+  backgroundColor: 'transparent',
+  opacity: {default: 1, isPressed: 0.8}
+});
+
 const mainPanel = style({
   gridArea: 'main',
   display: 'flex',
@@ -311,10 +323,10 @@ function AccountMenu() {
   const signOut = useSignOut();
   return (
     <MenuTrigger align="end">
-      <ActionButton isQuiet aria-label="Account" styles={style({marginStart: 'auto'})}>
-        {/* Beacon has no profile photos yet, so S2's empty avatar stands in for one. */}
-        <Avatar alt="" />
-      </ActionButton>
+      {/* Their initials on their own Spectrum colour, until Beacon has profile photos. */}
+      <AriaButton aria-label="Account" className={renderProps => accountButton(renderProps)}>
+        <Initials name={user?.displayName ?? ''} id={user?.id} />
+      </AriaButton>
       <Menu
         onAction={key => {
           // A post waiting for its files asks first.
