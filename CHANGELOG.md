@@ -7,6 +7,8 @@ Each release opens with a one-line summary: a sentence under its heading, before
 
 ## [Unreleased]
 
+## [0.0.21] - 2027-01-01
+
 Owners and admins can read the audit log: who changed what, and when.
 
 ### Added
