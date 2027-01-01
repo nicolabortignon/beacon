@@ -462,8 +462,8 @@ async fn posts_get_their_first_links_preview_from_a_background_fetch(db: PgPool)
     );
     assert_eq!(
         fetch_jobs(&app).await,
-        [json!({"url": url})],
-        "one job per link"
+        [json!({"url": url, "account": ada.id})],
+        "one job per link, charged to its author"
     );
     assert!(jobs::run_next_job(&app.state, &app.db).await.unwrap());
     assert!(fetch_jobs(&app).await.is_empty());
@@ -720,6 +720,71 @@ async fn each_account_gets_a_ration_of_fetching_time(db: PgPool) {
     assert_eq!(from_cache, first, "the cache still answers her");
     assert_eq!(for_grace["preview"]["title"], "Just a title");
     assert_eq!(site.hits(), 2);
+}
+
+#[sqlx::test(migrator = "beacon_server::db::MIGRATOR")]
+#[cfg_attr(not(db_tests), ignore = "needs Postgres: set DATABASE_URL")]
+async fn repeated_edits_with_new_links_stay_within_the_authors_ration(db: PgPool) {
+    let site = Site::start().await;
+    let previews =
+        site.previews()
+            .with_rations(FETCH_BUDGET, Duration::from_millis(200), FETCH_TIME_WINDOW);
+    let app = app_with(db, previews);
+    let _owner = app.organisation().await;
+    let ada = app.person("Ada", "member").await;
+    let grace = app.person("Grace", "member").await;
+    let group = app.group(&ada, "Engines", "open").await;
+    app.make_member(&group, &grace, "member").await;
+    let post = write(
+        &app,
+        &ada,
+        &group,
+        json!({"body": format!("See {}", site.url("/slow"))}),
+    )
+    .await;
+    let edits = ["/plain", "/article", "/empty"];
+    for path in edits {
+        let edit = json!({"body": format!("See {}", site.url(path))});
+        let (status, _) = answer(app.send(ada.patch(&post_uri(&post, ""), edit)).await).await;
+        assert_eq!(status, StatusCode::OK, "{path}");
+    }
+    write(
+        &app,
+        &grace,
+        &group,
+        json!({"body": format!("Also {}", site.url("/broken"))}),
+    )
+    .await;
+
+    while jobs::run_next_job(&app.state, &app.db).await.unwrap() {}
+
+    assert_eq!(site.hits(), 2, "Ada's first link, then Grace's");
+    let waiting: Vec<(Value, i32, bool, Option<String>)> = sqlx::query_as(
+        "select payload, attempts, failed_at is null and run_at > now(), last_error \
+         from jobs order by id",
+    )
+    .fetch_all(&app.db)
+    .await
+    .unwrap();
+    let payloads: Vec<&Value> = waiting.iter().map(|(payload, ..)| payload).collect();
+    let later: Vec<Value> = edits
+        .iter()
+        .map(|path| json!({"url": site.url(path), "account": ada.id}))
+        .collect();
+    assert_eq!(payloads, later.iter().collect::<Vec<_>>());
+    for (payload, attempts, due_later, last_error) in &waiting {
+        assert_eq!(
+            (*attempts, *due_later),
+            (0, true),
+            "{payload}: put off, not failed"
+        );
+        assert!(
+            last_error
+                .as_deref()
+                .is_some_and(|error| error.contains("share of fetching")),
+            "{last_error:?}"
+        );
+    }
 }
 
 #[sqlx::test(migrator = "beacon_server::db::MIGRATOR")]

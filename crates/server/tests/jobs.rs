@@ -1,12 +1,13 @@
 //! The job queue: de-duplication, claiming with `SKIP LOCKED`, retries with backoff, failure
-//! after the last attempt, and a worker that wakes when its own process adds a job.
+//! after the last attempt, jobs put off without using an attempt, and a worker that wakes when
+//! its own process adds a job.
 //!
 //! Needs Postgres: set `DATABASE_URL` (see `deploy/compose.dev.yaml`).
 
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
-use beacon_server::jobs::{self, Job, JobSignal};
+use beacon_server::jobs::{self, Job, JobSignal, Ran};
 use serde_json::{Value, json};
 use sqlx::PgPool;
 use time::OffsetDateTime;
@@ -45,12 +46,16 @@ async fn make_due(db: &PgPool) {
         .unwrap();
 }
 
-async fn succeeding(_: Job) -> Result<(), String> {
-    Ok(())
+async fn succeeding(_: Job) -> Result<Ran, String> {
+    Ok(Ran::Done)
 }
 
-async fn failing(_: Job) -> Result<(), String> {
+async fn failing(_: Job) -> Result<Ran, String> {
     Err("the site is down".to_owned())
+}
+
+async fn deferring(_: Job) -> Result<Ran, String> {
+    Ok(Ran::Deferred("its author has fetched enough".to_owned()))
 }
 
 #[sqlx::test(migrator = "beacon_server::db::MIGRATOR")]
@@ -67,7 +72,7 @@ async fn a_job_runs_with_its_payload_and_is_deleted(db: PgPool) {
             seen.lock()
                 .unwrap()
                 .push((job.kind, job.payload, job.attempts));
-            Ok(())
+            Ok(Ran::Done)
         }
     })
     .await
@@ -147,6 +152,51 @@ async fn failures_are_retried_later_and_later(db: PgPool) {
         stored(&db, "test.kind").await.is_empty(),
         "a retry that works"
     );
+}
+
+#[sqlx::test(migrator = "beacon_server::db::MIGRATOR")]
+#[cfg_attr(not(db_tests), ignore = "needs Postgres: set DATABASE_URL")]
+async fn a_job_put_off_waits_as_after_a_failure_without_using_an_attempt(db: PgPool) {
+    jobs::enqueue(&db, "test.kind", &Value::Null, Some("key"))
+        .await
+        .unwrap();
+
+    assert!(jobs::run_next(&db, deferring).await.unwrap());
+    let put_off = &stored(&db, "test.kind").await[0];
+    assert_eq!(put_off.attempts, 0, "not an attempt");
+    assert_eq!(
+        put_off.last_error.as_deref(),
+        Some("its author has fetched enough")
+    );
+    assert_eq!((put_off.locked_for, put_off.failed_at), (None, None));
+    let wait = put_off.run_in;
+    assert!((55.0..=60.0).contains(&wait), "30 s × 2¹, got {wait}");
+    assert!(
+        !jobs::run_next(&db, succeeding).await.unwrap(),
+        "not due until then"
+    );
+
+    // However often it's put off, it never fails for good.
+    for _ in 0..10 {
+        make_due(&db).await;
+        assert!(jobs::run_next(&db, deferring).await.unwrap());
+    }
+    let still = &stored(&db, "test.kind").await[0];
+    assert_eq!((still.attempts, still.failed_at), (0, None));
+
+    // Failed attempts still count, and set the wait.
+    make_due(&db).await;
+    assert!(jobs::run_next(&db, failing).await.unwrap());
+    make_due(&db).await;
+    assert!(jobs::run_next(&db, deferring).await.unwrap());
+    let after_failing = &stored(&db, "test.kind").await[0];
+    assert_eq!(after_failing.attempts, 1);
+    let wait = after_failing.run_in;
+    assert!((115.0..=120.0).contains(&wait), "30 s × 2², got {wait}");
+
+    make_due(&db).await;
+    assert!(jobs::run_next(&db, succeeding).await.unwrap());
+    assert!(stored(&db, "test.kind").await.is_empty());
 }
 
 #[sqlx::test(migrator = "beacon_server::db::MIGRATOR")]
@@ -241,7 +291,7 @@ async fn the_worker_wakes_as_soon_as_its_process_adds_a_job(db: PgPool) {
             let done = done.clone();
             async move {
                 done.send(job.id).unwrap();
-                Ok(())
+                Ok(Ran::Done)
             }
         },
     ));
@@ -300,7 +350,7 @@ async fn the_worker_goes_on_after_a_job_panics(db: PgPool) {
             async move {
                 assert_ne!(job.kind, "test.boom", "this job panics");
                 done.send(job.kind).unwrap();
-                Ok(())
+                Ok(Ran::Done)
             }
         },
     ));

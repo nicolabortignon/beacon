@@ -20,10 +20,12 @@
 //!   fetch.
 //! - Each person may have one fetch running, and [`FETCH_TIME_PER_ACCOUNT`] of fetching in any
 //!   [`FETCH_TIME_WINDOW`], counted from a fetch's start to its end, image included (a fetch the
-//!   fetcher was too busy for counts nothing). Past either, `POST /link-previews` answers from
-//!   the cache, expired or not, fetches nothing and caches nothing. What's cached is always
-//!   served, within the 30 requests a minute everyone gets. Fetch jobs aren't anyone's: they
-//!   take the fetcher's turns only.
+//!   fetcher was too busy for counts nothing, and neither does sharing someone else's). A fetch
+//!   is charged to whoever asked for it with `POST /link-previews`, and a post's fetch job to the
+//!   post's author. Past either limit, `POST /link-previews` answers from the cache, expired or
+//!   not, fetches nothing and caches nothing, and a fetch job is put off, without using one of
+//!   its attempts, until the author is within them again. What's cached is always served,
+//!   within the 30 requests a minute everyone gets.
 //!
 //! The rations are kept in memory, which is right while Beacon runs as a single instance; each
 //! instance would ration separately.
@@ -49,7 +51,7 @@ use crate::auth::rate_limit::{self, Limit};
 use crate::auth::session::AuthSession;
 use crate::config::IpNet;
 use crate::http::{ApiError, ApiJson, Problem};
-use crate::jobs::{self, LINK_PREVIEW_FETCH};
+use crate::jobs::{self, LINK_PREVIEW_FETCH, Ran};
 use crate::media::pipeline::{self, Sniffed, VariantName};
 use crate::media::processing::{self, NotCleaned};
 use crate::media::store::storage_key;
@@ -119,24 +121,16 @@ impl LinkPreviews {
     }
 
     /// The fetch of `url` (canonical) that's running, or a new one, which fills the cache even
-    /// if nobody waits for it. `account` is whoever asked, if anyone did: their rations may stop
-    /// a new fetch, never their sharing a running one. `None` when the fetch can't start: it's
-    /// past the rations, or previews are off.
-    fn fetch(
-        &self,
-        state: &AppState,
-        db: &PgPool,
-        url: &str,
-        account: Option<Uuid>,
-    ) -> Option<Fetching> {
+    /// if nobody waits for it. A new fetch is charged to `account`, whose rations may stop it;
+    /// sharing a running one is free. `None` when the fetch can't start: `account` is past its
+    /// rations, or previews are off.
+    fn fetch(&self, state: &AppState, db: &PgPool, url: &str, account: Uuid) -> Option<Fetching> {
         let fetcher = self.fetcher.clone()?;
         let mut running = lock(&self.rations.running);
         if let Some(fetching) = running.get(url) {
             return Some(fetching.clone());
         }
-        if let Some(account) = account
-            && !self.rations.admit(account, Instant::now())
-        {
+        if !self.rations.admit(account, Instant::now()) {
             return None;
         }
         let (done, fetching) = watch::channel(None);
@@ -270,17 +264,16 @@ impl Rations {
 struct Ration {
     rations: Arc<Rations>,
     url: String,
-    account: Option<Uuid>,
+    /// Who the fetch is charged to.
+    account: Uuid,
     started: Instant,
 }
 
 impl Drop for Ration {
     fn drop(&mut self) {
         lock(&self.rations.running).remove(&self.url);
-        if let Some(account) = self.account {
-            self.rations
-                .finished(account, self.started.elapsed(), Instant::now());
-        }
+        self.rations
+            .finished(self.account, self.started.elapsed(), Instant::now());
     }
 }
 
@@ -367,7 +360,7 @@ pub(crate) async fn preview(
     }
     // An expired success is the answer whenever a new one can't be had in time.
     let stale = entry.and_then(CachedPreview::preview);
-    let Some(fetching) = previews.fetch(&state, &auth.db, &url, Some(auth.user.id)) else {
+    let Some(fetching) = previews.fetch(&state, &auth.db, &url, auth.user.id) else {
         return Ok(answer(stale));
     };
     Ok(answer(
@@ -393,12 +386,13 @@ pub(crate) fn preview_url(
 }
 
 /// Makes sure the cache will have `url`: when nothing fresh is there and previews are on, adds a
-/// fetch job, in the caller's transaction. Returns whether it did; wake the worker once it's
-/// committed.
+/// fetch job, in the caller's transaction, charged to `author`, whose post needs it. Returns
+/// whether it did; wake the worker once it's committed.
 pub(crate) async fn request_fetch(
     conn: &mut PgConnection,
     state: &AppState,
     url: &str,
+    author: Uuid,
 ) -> Result<bool, sqlx::Error> {
     if !state.link_previews().enabled() {
         return Ok(false);
@@ -412,24 +406,33 @@ pub(crate) async fn request_fetch(
     if fresh {
         return Ok(false);
     }
+    // One job per link and author: another author's job for the same link, charged to them,
+    // isn't held up when this one is put off.
     jobs::enqueue(
         &mut *conn,
         LINK_PREVIEW_FETCH,
-        &json!({"url": url}),
-        Some(url),
+        &json!({"url": url, "account": author}),
+        Some(&format!("{author} {url}")),
     )
     .await
 }
 
 /// Runs a `link_preview.fetch` job. A site that fails is a result like any other (cached for an
-/// hour), so only a busy fetcher and the server's own failures make the job fail and retry.
-pub(crate) async fn run_fetch_job(state: &AppState, payload: &Value) -> Result<(), String> {
+/// hour), so only a busy fetcher and the server's own failures make the job fail and retry. It's
+/// put off while the author it's charged to is past their rations.
+pub(crate) async fn run_fetch_job(state: &AppState, payload: &Value) -> Result<Ran, String> {
     let Some(url) = payload["url"].as_str().and_then(canonicalise) else {
         return Err(format!("not a link that can have a preview: {payload}"));
     };
+    let Some(author) = payload["account"]
+        .as_str()
+        .and_then(|id| Uuid::parse_str(id).ok())
+    else {
+        return Err(format!("no account to charge the fetch to: {payload}"));
+    };
     let previews = state.link_previews();
     if !previews.enabled() {
-        return Ok(());
+        return Ok(Ran::Done);
     }
     let db = state
         .db()
@@ -440,15 +443,16 @@ pub(crate) async fn run_fetch_job(state: &AppState, payload: &Value) -> Result<(
         .await
         .map_err(|error| error.to_string())?;
     if cached.get(&url).is_some_and(|entry| entry.fresh) {
-        return Ok(());
+        return Ok(Ran::Done);
     }
-    // Nobody asked for this fetch, so it's nobody's to ration. The worker's time limit bounds
-    // the wait.
-    let Some(fetching) = previews.fetch(state, &db, &url, None) else {
-        return Ok(());
+    let Some(fetching) = previews.fetch(state, &db, &url, author) else {
+        return Ok(Ran::Deferred(
+            "its author has had their share of fetching previews: trying again later".into(),
+        ));
     };
+    // The worker's time limit bounds the wait.
     match outcome(fetching, None).await {
-        Some(Fetched::Stored(_)) => Ok(()),
+        Some(Fetched::Stored(_)) => Ok(Ran::Done),
         Some(Fetched::Busy) => {
             Err("too many previews are being fetched: trying again later".into())
         }
@@ -787,7 +791,7 @@ mod tests {
         let ada = Uuid::now_v7();
 
         for n in 0..3 {
-            let fetching = previews.fetch(&state, &db, "http://127.0.0.1:9/", Some(ada));
+            let fetching = previews.fetch(&state, &db, "http://127.0.0.1:9/", ada);
             let fetched = outcome(fetching.expect("not rationed"), None).await;
             assert!(matches!(fetched, Some(Fetched::Busy)), "{n}: {fetched:?}");
         }
