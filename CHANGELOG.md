@@ -7,6 +7,8 @@ Each release opens with a one-line summary: a sentence under its heading, before
 
 ## [Unreleased]
 
+## [0.0.20] - 2027-01-01
+
 Notifications arrive on the web: a bell with unread counts, and a list of what's new.
 
 ### Added
