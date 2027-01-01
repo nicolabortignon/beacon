@@ -23,6 +23,16 @@ export function postHref(id: string): PostHref {
   return `/posts/${encodeURIComponent(id)}`;
 }
 
+/**
+ * A comment on its post's page, which shows it in place: a top-level `commentId`, or with
+ * `replyId` a reply in that comment's thread.
+ */
+export function commentHref(postId: string, commentId: string, replyId?: string): PostHref {
+  const search = new URLSearchParams({comment: commentId});
+  if (replyId) search.set('reply', replyId);
+  return `${postHref(postId)}?${search.toString()}`;
+}
+
 /** `tag` is the normalised hashtag, without '#'. */
 export function hashtagHref(tag: string): HashtagHref {
   return `/hashtags/${encodeURIComponent(tag)}`;
