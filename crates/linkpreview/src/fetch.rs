@@ -174,6 +174,9 @@ pub enum PreviewError {
     /// The page gave no title, description or usable image.
     #[error("the page has no title, description or image")]
     Empty,
+    /// The HTML parser panicked on the page: a bug, logged as an error.
+    #[error("the page couldn't be parsed")]
+    Unparsable,
     /// Other previews kept the fetcher busy until this one's time ran out, so nothing was
     /// fetched. Don't cache it: the link may have a preview.
     #[error("too many previews are being fetched")]
@@ -611,11 +614,23 @@ async fn parse_with(
     });
     match parsed.await {
         Ok(parsed) => Ok(parsed),
-        // A panic while parsing is a bug: it surfaces just as it would have inline.
-        Err(error) if error.is_panic() => std::panic::resume_unwind(error.into_panic()),
+        // A bug, but one page shouldn't take down the job that asked for its preview.
+        Err(error) if error.is_panic() => {
+            let panic = error.into_panic();
+            tracing::error!(panic = panic_message(&*panic), "the HTML parser panicked");
+            Err(PreviewError::Unparsable)
+        }
         // Only a runtime that's shutting down cancels a blocking task.
         Err(_) => Err(PreviewError::Timeout),
     }
+}
+
+fn panic_message(panic: &(dyn std::any::Any + Send)) -> &str {
+    panic
+        .downcast_ref::<&str>()
+        .copied()
+        .or_else(|| panic.downcast_ref::<String>().map(String::as_str))
+        .unwrap_or("no message")
 }
 
 /// Tells a parse to stop once the preview that wanted it is dropped, at its time limit, so its
@@ -714,6 +729,22 @@ mod tests {
         }
         TOLD_TO_STOP.store(cancelled.load(Ordering::Relaxed), Ordering::Relaxed);
         Head::default()
+    }
+
+    fn panics(
+        _: &[u8],
+        _: Option<&'static Encoding>,
+        _: std::time::Instant,
+        _: &AtomicBool,
+    ) -> Head {
+        panic!("a bug in the parser");
+    }
+
+    #[tokio::test]
+    async fn a_parser_panic_is_an_error() {
+        let parsed = parse_with(panics, b"<title>A bug</title>".to_vec(), None, PARSE_BUDGET).await;
+        let error = parsed.err().unwrap();
+        assert!(matches!(error, PreviewError::Unparsable), "{error:?}");
     }
 
     #[tokio::test]
