@@ -1,0 +1,105 @@
+import {AUDIT_ACTIONS} from '@beacon/core';
+import {describe, expect, it} from 'vitest';
+import {
+  ACTION_KINDS,
+  ACTION_LABELS,
+  actionLabel,
+  auditFiltersFrom,
+  auditQueryParams,
+  detailsText
+} from './auditLog';
+
+describe('action labels', () => {
+  it('say what happened, in words, for every action the server audits', () => {
+    const labels = AUDIT_ACTIONS.map(action => ACTION_LABELS[action]);
+
+    for (const [index, label] of labels.entries()) {
+      expect(label, AUDIT_ACTIONS[index]).toMatch(/^[A-Z][a-z]/);
+      expect(label, AUDIT_ACTIONS[index]).not.toContain('_');
+    }
+    expect(new Set(labels).size).toBe(AUDIT_ACTIONS.length);
+    expect(Object.keys(ACTION_LABELS).sort()).toEqual([...AUDIT_ACTIONS].sort());
+    expect(actionLabel('post.removed')).toBe('Removed a post');
+    expect(actionLabel('group.joined_as_org_admin')).toBe(
+      'Joined a group as an organisation admin'
+    );
+  });
+
+  it('show an action this app doesn’t know yet as it is', () => {
+    expect(actionLabel('announcement.published')).toBe('announcement.published');
+    expect(actionLabel('toString')).toBe('toString');
+  });
+
+  it('come in kinds that cover every action between them', () => {
+    const prefixes = ACTION_KINDS.flatMap(kind => kind.id.split(','));
+    for (const action of AUDIT_ACTIONS) {
+      expect(
+        prefixes.filter(prefix => action.startsWith(prefix)),
+        action
+      ).toHaveLength(1);
+    }
+  });
+});
+
+describe('filters in the address', () => {
+  it('keep what the page offers', () => {
+    expect(
+      auditFiltersFrom({
+        action: 'post.,poll.',
+        actor: '0190A5D2-0000-7000-8000-000000000002',
+        from: '2027-01-01',
+        to: '2027-01-31'
+      })
+    ).toEqual({
+      action: 'post.,poll.',
+      actor: '0190a5d2-0000-7000-8000-000000000002',
+      from: '2027-01-01',
+      to: '2027-01-31'
+    });
+    expect(auditFiltersFrom({action: 'post.removed', actor: 'system'})).toEqual({
+      action: 'post.removed',
+      actor: 'system',
+      from: undefined,
+      to: undefined
+    });
+  });
+
+  it('drop anything else, and half a date range', () => {
+    const dropped = {action: undefined, actor: undefined, from: undefined, to: undefined};
+    expect(auditFiltersFrom({action: 'post.', actor: 'ada', from: '2027-01-01'})).toEqual(dropped);
+    expect(auditFiltersFrom({action: 'nope', from: '2027-02-01', to: '2027-01-01'})).toEqual(
+      dropped
+    );
+    expect(auditFiltersFrom({from: '2027-02-30', to: '2027-03-01', actor: 42})).toEqual(dropped);
+  });
+});
+
+describe('the server query', () => {
+  it('runs from the start of the first day to the end of the last, where the reader is', () => {
+    expect(
+      auditQueryParams(
+        {action: 'group.', actor: 'system', from: '2027-01-01', to: '2027-01-31'},
+        'Europe/London'
+      )
+    ).toEqual({
+      action: 'group.',
+      actor: 'system',
+      from: '2027-01-01T00:00:00.000Z',
+      to: '2027-02-01T00:00:00.000Z'
+    });
+    expect(auditQueryParams({from: '2027-07-01', to: '2027-07-01'}, 'Europe/London')).toEqual({
+      action: undefined,
+      actor: undefined,
+      from: '2027-06-30T23:00:00.000Z',
+      to: '2027-07-01T23:00:00.000Z'
+    });
+  });
+});
+
+describe('details', () => {
+  it('are pretty-printed JSON text', () => {
+    expect(detailsText({details: {fields: ['bio'], note: '<b>hi</b>'}})).toBe(
+      '{\n  "fields": [\n    "bio"\n  ],\n  "note": "<b>hi</b>"\n}'
+    );
+  });
+});

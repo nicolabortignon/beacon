@@ -1,0 +1,315 @@
+import type {AuditEntry, User, UserSummary} from '@beacon/core';
+import {act, screen, waitFor, within} from '@testing-library/react';
+import {describe, expect, it} from 'vitest';
+import {
+  DESIGN_GROUP_ID,
+  memberAdded,
+  PINNED_POST_ID,
+  postPinned,
+  postRemoved,
+  profileUpdates,
+  secretGroupUpdated,
+  someEntries,
+  systemEntry
+} from '../test/auditFixtures';
+import {admin, member, owner, profileOf, summaryOf} from '../test/fixtures';
+import {formatDateTime, formatFullDateTime} from '../lib/format';
+import {json, type MockRequest, type MockRoutes, problem} from '../test/mockApi';
+import {renderApp} from '../test/renderApp';
+
+const AUDIT = 'GET /api/v1/admin/audit';
+
+function page(items: AuditEntry[], nextCursor: string | null = null) {
+  return json({items, nextCursor});
+}
+
+/** The directory's first page, for the Person filter. */
+function directory(items: UserSummary[]) {
+  return () => json({items, nextCursor: null});
+}
+
+function renderAudit(path = '/admin/audit', routes: MockRoutes = {}, user: User = owner) {
+  return renderApp(path, {
+    user,
+    routes: {
+      [AUDIT]: () => page(someEntries),
+      'GET /api/v1/users': directory([summaryOf(owner), summaryOf(admin), summaryOf(member)]),
+      ...routes
+    }
+  });
+}
+
+async function auditTable() {
+  expect(await screen.findByRole('heading', {level: 1, name: 'Audit log'})).toBeDefined();
+  return screen.findByRole('grid', {name: 'Audit log'});
+}
+
+/** The row for `entry`, once it's there. */
+async function rowOf(grid: HTMLElement, entry: AuditEntry) {
+  await waitFor(() => expect(grid.querySelector(`[data-key="${entry.id}"]`)).not.toBeNull());
+  return grid.querySelector<HTMLElement>(`[data-key="${entry.id}"]`) as HTMLElement;
+}
+
+/** The query the audit log was last asked for with, as a plain object. */
+function lastQuery(requests: MockRequest[]) {
+  const last = requests.at(-1);
+  return Object.fromEntries(last?.url.searchParams ?? []);
+}
+
+type UserEvents = ReturnType<typeof renderApp>['user'];
+
+async function choose(user: UserEvents, picker: RegExp, option: string) {
+  await user.click(screen.getByRole('button', {name: picker}));
+  await user.click(await screen.findByRole('option', {name: option}));
+}
+
+describe('admin: audit log', () => {
+  it('lists who did what to what, newest first, with times in full on focus', async () => {
+    const {user, api} = renderAudit();
+    const grid = await auditTable();
+
+    const added = await rowOf(grid, memberAdded);
+    const cells = within(added).getAllByRole('gridcell');
+    const time = within(added).getByRole('button', {
+      name: `${formatDateTime(memberAdded.createdAt)}, show details`
+    });
+    expect(time.querySelector('time')?.getAttribute('dateTime')).toBe(memberAdded.createdAt);
+    expect(within(added).getByRole('link', {name: 'Priya Raman'}).getAttribute('href')).toBe(
+      `/people/${admin.id}`
+    );
+    expect(within(added).getByRole('rowheader').textContent).toBe('Added someone to a group');
+    expect(within(added).getByRole('link', {name: 'Design Guild'}).getAttribute('href')).toBe(
+      `/groups/${DESIGN_GROUP_ID}`
+    );
+    expect(cells).toHaveLength(3);
+    expect(
+      within(grid)
+        .getAllByRole('row')
+        .slice(1)
+        .map(row => row.getAttribute('data-key'))
+    ).toEqual(someEntries.map(entry => entry.id));
+
+    // Arrowing from the row into its first cell focuses the time, which shows it in full.
+    act(() => added.focus());
+    await user.keyboard('{ArrowRight}');
+    expect(document.activeElement).toBe(time);
+    const tooltip = await screen.findByRole('tooltip');
+    expect(tooltip.textContent).toBe(formatFullDateTime(memberAdded.createdAt));
+    expect(time.getAttribute('aria-describedby')).toBe(tooltip.id);
+    expect(lastQuery(api.calls(AUDIT))).toEqual({limit: '50'});
+  });
+
+  it('links targets that have a page, and names the rest', async () => {
+    renderAudit();
+    const grid = await auditTable();
+
+    const removed = await rowOf(grid, postRemoved);
+    expect(within(removed).getByText('A post')).toBeDefined();
+    expect(within(removed).queryAllByRole('link').map(link => link.textContent)).toEqual([
+      'Maya Lindqvist'
+    ]);
+    const pinned = await rowOf(grid, postPinned);
+    expect(within(pinned).getByRole('link', {name: 'A post'}).getAttribute('href')).toBe(
+      `/posts/${PINNED_POST_ID}`
+    );
+    const system = await rowOf(grid, systemEntry);
+    expect(within(system).getAllByRole('gridcell')[1]?.textContent).toBe('Beacon');
+    expect(within(system).getByRole('rowheader').textContent).toBe('Created a group');
+    const secret = await rowOf(grid, secretGroupUpdated);
+    expect(within(secret).getByText('A group')).toBeDefined();
+    expect(within(grid).getByText('Invite for sam@northwind.example')).toBeDefined();
+  });
+
+  it('opens an entry, with its details as text', async () => {
+    const withMarkup: AuditEntry = {
+      ...memberAdded,
+      details: {userId: member.id, note: '<img src=x onerror=alert(1)><b>bold</b>'}
+    };
+    const {user} = renderAudit('/admin/audit', {[AUDIT]: () => page([withMarkup])});
+    const grid = await auditTable();
+    const row = await rowOf(grid, withMarkup);
+
+    await user.click(within(row).getByRole('button', {name: /show details/}));
+
+    const dialog = await screen.findByRole('dialog', {name: 'Added someone to a group'});
+    const details = within(dialog).getByRole('heading', {name: 'Details'});
+    const text = dialog.querySelector(`pre[aria-labelledby="${details.id}"]`);
+    expect(text?.textContent).toBe(JSON.stringify(withMarkup.details, null, 2));
+    expect(dialog.querySelector('img, b')).toBeNull();
+    expect(within(dialog).getByText(formatFullDateTime(withMarkup.createdAt))).toBeDefined();
+    expect(within(dialog).getByRole('link', {name: 'Priya Raman'})).toBeDefined();
+    expect(within(dialog).getByText('203.0.113.10')).toBeDefined();
+    expect(within(dialog).getByText(`group ${DESIGN_GROUP_ID}`)).toBeDefined();
+
+    await user.keyboard('{Escape}');
+    await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
+  });
+
+  it('opens an entry from its row, and says when nothing was recorded about where', async () => {
+    const {user} = renderAudit('/admin/audit', {[AUDIT]: () => page([systemEntry])});
+    const grid = await auditTable();
+    const row = await rowOf(grid, systemEntry);
+
+    await user.click(within(row).getByRole('rowheader'));
+
+    const dialog = await screen.findByRole('dialog', {name: 'Created a group'});
+    expect(within(dialog).getByText('Not recorded')).toBeDefined();
+    expect(within(dialog).getAllByText('Beacon').length).toBeGreaterThan(0);
+  });
+
+  it('filters by action or kind of action, in the address too', async () => {
+    const {user, api, router} = renderAudit();
+    await auditTable();
+
+    await choose(user, /Action/, 'Removed a post');
+    await waitFor(() => expect(lastQuery(api.calls(AUDIT))).toEqual({action: 'post.removed', limit: '50'}));
+    expect(router.state.location.search).toEqual({action: 'post.removed'});
+
+    await choose(user, /Action/, 'Posts and polls');
+    await waitFor(() =>
+      expect(lastQuery(api.calls(AUDIT))).toEqual({action: 'post.,poll.', limit: '50'})
+    );
+
+    await choose(user, /Action/, 'Any action');
+    await waitFor(() => expect(lastQuery(api.calls(AUDIT))).toEqual({limit: '50'}));
+  });
+
+  it('filters by person, searching the directory as you type', async () => {
+    const {user, api} = renderAudit();
+    await auditTable();
+
+    await user.type(screen.getByRole('combobox', {name: 'Person'}), 'pri');
+    await waitFor(() =>
+      expect(api.calls('GET /api/v1/users').at(-1)?.url.searchParams.get('q')).toBe('pri')
+    );
+    await user.click(await screen.findByRole('option', {name: /Priya Raman/}));
+
+    await waitFor(() =>
+      expect(lastQuery(api.calls(AUDIT))).toEqual({actor: admin.id, limit: '50'})
+    );
+    expect(screen.getByRole<HTMLInputElement>('combobox', {name: 'Person'}).value).toBe(
+      'Priya Raman'
+    );
+  });
+
+  it('offers Beacon itself as the person, for what nobody did by hand', async () => {
+    const {user, api} = renderAudit();
+    await auditTable();
+
+    await user.click(screen.getByRole('combobox', {name: 'Person'}));
+    await user.keyboard('{ArrowDown}');
+    await user.click(await screen.findByRole('option', {name: /^Beacon/}));
+
+    await waitFor(() => expect(lastQuery(api.calls(AUDIT))).toEqual({actor: 'system', limit: '50'}));
+  });
+
+  it('opens with the filters in its address, naming the person, and clears them', async () => {
+    const {user, api} = renderAudit(
+      `/admin/audit?actor=${admin.id}&action=group.&from=2027-01-01&to=2027-01-31`,
+      {[`GET /api/v1/users/${admin.id}`]: () => json(profileOf(admin))}
+    );
+    await auditTable();
+
+    const query = lastQuery(api.calls(AUDIT));
+    expect(query).toEqual({
+      actor: admin.id,
+      action: 'group.',
+      from: new Date(2027, 0, 1).toISOString(),
+      to: new Date(2027, 1, 1).toISOString(),
+      limit: '50'
+    });
+    await waitFor(() =>
+      expect(screen.getByRole<HTMLInputElement>('combobox', {name: 'Person'}).value).toBe(
+        'Priya Raman'
+      )
+    );
+    expect(screen.getByRole('button', {name: /Action/}).textContent).toContain('Groups');
+    const date = (segment: string) =>
+      screen.getByRole('spinbutton', {name: new RegExp(`^${segment}`)}).getAttribute('aria-valuenow');
+    expect(['day, Start', 'month, Start', 'year, Start'].map(date)).toEqual(['1', '1', '2027']);
+    expect(['day, End', 'month, End', 'year, End'].map(date)).toEqual(['31', '1', '2027']);
+
+    await user.click(screen.getByRole('button', {name: 'Clear filters'}));
+
+    await waitFor(() => expect(lastQuery(api.calls(AUDIT))).toEqual({limit: '50'}));
+    expect(screen.getByRole<HTMLInputElement>('combobox', {name: 'Person'}).value).toBe('');
+    expect(screen.queryByRole('button', {name: 'Clear filters'})).toBeNull();
+  });
+
+  it('shows more entries when asked, moving focus to the first new one', async () => {
+    const first = profileUpdates(50, 100);
+    const second = profileUpdates(3, 150);
+    const {user, api} = renderAudit('/admin/audit', {
+      [AUDIT]: ({url}) =>
+        url.searchParams.get('cursor') === 'page-2' ? page(second) : page(first, 'page-2')
+    });
+    const grid = await auditTable();
+    await rowOf(grid, first[49] as AuditEntry);
+
+    await user.click(screen.getByRole('button', {name: 'Show more entries'}));
+
+    const next = await rowOf(grid, second[0] as AuditEntry);
+    await waitFor(() => expect(document.activeElement).toBe(next));
+    expect(api.calls(AUDIT).at(-1)?.url.searchParams.get('cursor')).toBe('page-2');
+    expect(within(grid).getAllByRole('row')).toHaveLength(1 + 53);
+    expect(screen.queryByRole('button', {name: 'Show more entries'})).toBeNull();
+  });
+
+  it('says when nothing matches the filters, or nothing is recorded yet', async () => {
+    const {unmount} = renderAudit('/admin/audit?action=poll.closed', {[AUDIT]: () => page([])});
+    expect(
+      await screen.findByRole('heading', {name: 'No entries match these filters'})
+    ).toBeDefined();
+    unmount();
+
+    renderAudit('/admin/audit', {[AUDIT]: () => page([])});
+    expect(await screen.findByRole('heading', {name: 'Nothing has been recorded yet'})).toBeDefined();
+  });
+
+  it('says when the log can’t be loaded, and tries again', async () => {
+    let fail = true;
+    const {user} = renderAudit('/admin/audit', {
+      [AUDIT]: () => (fail ? problem(503, 'busy') : page([memberAdded]))
+    });
+
+    expect(
+      await screen.findByRole('heading', {name: 'The audit log couldn’t be loaded'})
+    ).toBeDefined();
+    fail = false;
+    await user.click(screen.getByRole('button', {name: 'Try again'}));
+
+    const grid = await screen.findByRole('grid', {name: 'Audit log'});
+    expect(await rowOf(grid, memberAdded)).toBeDefined();
+  });
+
+  it('is in the Admin navigation for owners and admins', async () => {
+    const {user, router} = renderApp('/admin/people', {
+      user: admin,
+      routes: {'GET /api/v1/invites': () => json({items: []}), [AUDIT]: () => page(someEntries)}
+    });
+
+    const nav = await screen.findByRole('navigation', {name: 'Admin'});
+    await user.click(within(nav).getByRole('link', {name: 'Audit log'}));
+
+    expect(await screen.findByRole('heading', {level: 1, name: 'Audit log'})).toBeDefined();
+    expect(router.state.location.pathname).toBe('/admin/audit');
+    expect(within(nav).getByRole('link', {name: 'Audit log'}).getAttribute('aria-current')).toBe(
+      'page'
+    );
+  });
+
+  it('is neither linked nor shown to members, and never asked for', async () => {
+    const asMember = renderAudit('/me', {}, member);
+    expect(await screen.findByRole('heading', {level: 1})).toBeDefined();
+    expect(screen.queryByRole('link', {name: 'Audit log'})).toBeNull();
+    expect(screen.queryByRole('link', {name: 'Admin'})).toBeNull();
+    asMember.unmount();
+
+    const {api} = renderAudit('/admin/audit', {}, member);
+    expect(
+      await screen.findByRole('heading', {level: 1, name: 'You don’t have access to Admin'})
+    ).toBeDefined();
+    expect(screen.queryByRole('link', {name: 'Audit log'})).toBeNull();
+    expect(api.calls(AUDIT)).toHaveLength(0);
+  });
+});
