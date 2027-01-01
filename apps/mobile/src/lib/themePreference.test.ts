@@ -1,7 +1,7 @@
-// The theme's rules (Menkent): what the cache may hold, System by default, the server over the
-// cache, a change showing at once and going back when its save fails, and what it maps to.
+// The theme's rules (Menkent): what the cache may hold, System by default, when the server is read,
+// the server over the cache, a change showing at once and going back when its save fails, and what
+// it maps to.
 
-import type { User } from '@beacon/core';
 import { describe, expect, it } from 'vitest';
 import type { KeyValueStore } from './storedSession';
 import {
@@ -13,28 +13,13 @@ import {
   initialThemeState,
   loadThemePreference,
   parseThemePreference,
-  serverThemePreference,
+  readsServerTheme,
   statusBarStyleFor,
   storedThemePreference,
   themeReducer,
   type ThemeAction,
   type ThemeState,
 } from './themePreference';
-
-const user: User = {
-  id: 'u1',
-  email: 'ada@example.com',
-  displayName: 'Ada Lovelace',
-  jobTitle: null,
-  department: null,
-  location: null,
-  pronouns: null,
-  bio: null,
-  timeZone: null,
-  orgRole: 'member',
-  status: 'active',
-  createdAt: '2026-12-30T10:00:00Z',
-};
 
 const reduce = (actions: readonly ThemeAction[], state: ThemeState = initialThemeState) => actions.reduce(themeReducer, state);
 
@@ -85,15 +70,19 @@ describe('the cached theme', () => {
   });
 });
 
-describe('the server’s theme', () => {
-  it('is read from the signed-in person', () => {
-    expect(serverThemePreference({ ...user, theme: 'dark' } as User)).toBe('dark');
+describe('reading the server’s theme', () => {
+  it('happens once the session is confirmed: on signing in, at launch, back in the foreground', () => {
+    expect(readsServerTheme(true, 'confirmed')).toBe(true);
   });
 
-  it('is unknown when signed out, from a server without themes, or when it isn’t one this app knows', () => {
-    expect(serverThemePreference(null)).toBeUndefined();
-    expect(serverThemePreference(user)).toBeUndefined();
-    expect(serverThemePreference({ ...user, theme: 'sepia' } as User)).toBeUndefined();
+  it('waits while the session is being checked, and skips a check that couldn’t reach the server', () => {
+    expect(readsServerTheme(true, 'due')).toBe(false);
+    expect(readsServerTheme(true, 'checking')).toBe(false);
+    expect(readsServerTheme(true, 'unreachable')).toBe(false);
+  });
+
+  it('never happens when signed out', () => {
+    expect(readsServerTheme(false, null)).toBe(false);
   });
 });
 
@@ -106,17 +95,26 @@ describe('the server over the cache', () => {
     expect(reduce([{ type: 'cache-loaded', preference: 'dark' }])).toMatchObject({ loaded: true, preference: 'dark', confirmed: 'dark' });
   });
 
-  it('takes the server’s theme once the session loads: the same person chose it on another device', () => {
+  it('takes the server’s theme once it’s read: the same person chose it on another device', () => {
     const state = reduce([
       { type: 'cache-loaded', preference: 'dark' },
-      { type: 'server', preference: 'light' },
+      { type: 'server', preference: 'light', since: 0 },
     ]);
     expect(state).toMatchObject({ preference: 'light', confirmed: 'light' });
   });
 
+  it('takes it again each time it’s read, as when the app comes back to the foreground', () => {
+    const state = reduce([
+      { type: 'cache-loaded', preference: 'system' },
+      { type: 'server', preference: 'light', since: 0 },
+      { type: 'server', preference: 'dark', since: 0 },
+    ]);
+    expect(state).toMatchObject({ preference: 'dark', confirmed: 'dark' });
+  });
+
   it('ignores a cache read that finishes after the server has answered', () => {
     const state = reduce([
-      { type: 'server', preference: 'light' },
+      { type: 'server', preference: 'light', since: 0 },
       { type: 'cache-loaded', preference: 'dark' },
     ]);
     expect(state).toMatchObject({ loaded: true, preference: 'light' });
@@ -126,9 +124,42 @@ describe('the server over the cache', () => {
     const state = reduce([
       { type: 'cache-loaded', preference: 'system' },
       { type: 'chosen', preference: 'dark', id: 1, saving: true },
-      { type: 'server', preference: 'system' },
+      { type: 'server', preference: 'system', since: 1 },
     ]);
-    expect(state.preference).toBe('dark');
+    expect(state).toMatchObject({ preference: 'dark', confirmed: 'system', saving: 1 });
+  });
+
+  it('ignores a read sent before a change whose save has already been answered', () => {
+    const loaded = reduce([{ type: 'cache-loaded', preference: 'system' }]);
+    const since = loaded.changes;
+    const saved = reduce(
+      [
+        { type: 'chosen', preference: 'dark', id: 1, saving: true },
+        { type: 'saved', preference: 'dark', id: 1 },
+        { type: 'server', preference: 'system', since },
+      ],
+      loaded,
+    );
+    expect(saved).toMatchObject({ preference: 'dark', confirmed: 'dark' });
+
+    // Sent while a save was out, and answered after it: which of the two the server saw first is unknown.
+    const during = reduce([{ type: 'chosen', preference: 'dark', id: 1, saving: true }], loaded);
+    const after = reduce(
+      [
+        { type: 'saved', preference: 'dark', id: 1 },
+        { type: 'server', preference: 'system', since: during.changes },
+      ],
+      during,
+    );
+    expect(after.preference).toBe('dark');
+  });
+
+  it('still lets a read the theme moved past mark it loaded, so the splash screen doesn’t wait for the cache', () => {
+    const state = reduce([
+      { type: 'chosen', preference: 'dark', id: 1, saving: true },
+      { type: 'server', preference: 'light', since: 0 },
+    ]);
+    expect(state).toMatchObject({ loaded: true, preference: 'dark' });
   });
 });
 
@@ -139,7 +170,7 @@ describe('changing the theme', () => {
     expect(reduce([{ type: 'chosen', preference: 'dark', id: 1, saving: true }], loaded)).toMatchObject({ preference: 'dark', confirmed: 'system', saving: 1 });
   });
 
-  it('keeps it once saved', () => {
+  it('keeps it once saved, with the server’s answer as the confirmed theme', () => {
     const state = reduce(
       [
         { type: 'chosen', preference: 'dark', id: 1, saving: true },
@@ -148,6 +179,29 @@ describe('changing the theme', () => {
       loaded,
     );
     expect(state).toMatchObject({ preference: 'dark', confirmed: 'dark', saving: 0 });
+  });
+
+  it('shows what the server says it saved for the newest change', () => {
+    const state = reduce(
+      [
+        { type: 'chosen', preference: 'dark', id: 1, saving: true },
+        { type: 'saved', preference: 'light', id: 1 },
+      ],
+      loaded,
+    );
+    expect(state).toMatchObject({ preference: 'light', confirmed: 'light' });
+  });
+
+  it('doesn’t let an older save’s answer replace a newer change on screen', () => {
+    const state = reduce(
+      [
+        { type: 'chosen', preference: 'light', id: 1, saving: true },
+        { type: 'chosen', preference: 'dark', id: 2, saving: true },
+        { type: 'saved', preference: 'light', id: 1 },
+      ],
+      loaded,
+    );
+    expect(state).toMatchObject({ preference: 'dark', confirmed: 'light', saving: 1 });
   });
 
   it('goes back to the last saved theme when the save fails', () => {
@@ -201,16 +255,15 @@ describe('changing the theme', () => {
     expect(reduce([{ type: 'chosen', preference: 'light', id: 1, saving: false }], loaded)).toMatchObject({ preference: 'light', confirmed: 'light', saving: 0 });
   });
 
-  it('takes the server’s theme again once nothing is being saved', () => {
-    const state = reduce(
+  it('takes the server’s theme again from a read sent once nothing was being saved', () => {
+    const saved = reduce(
       [
         { type: 'chosen', preference: 'dark', id: 1, saving: true },
         { type: 'saved', preference: 'dark', id: 1 },
-        { type: 'server', preference: 'light' },
       ],
       loaded,
     );
-    expect(state.preference).toBe('light');
+    expect(reduce([{ type: 'server', preference: 'light', since: saved.changes }], saved).preference).toBe('light');
   });
 });
 
