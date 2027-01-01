@@ -267,8 +267,8 @@ fn insertions(html: &[usize], tildes: &[usize]) -> Vec<(usize, char)> {
 }
 
 /// `original` with the `inserted` characters added, ASCII punctuation inside `urls` replaced by
-/// `%`, and each byte inside `quiet` by U+0001, which keeps every offset. One backtick may stay
-/// (see [`kept_backtick`]).
+/// `%`, and each byte inside `quiet` but line endings by U+0001, which keeps every offset and
+/// line. One backtick may stay (see [`kept_backtick`]).
 fn rewrite(
     original: &str,
     inserted: &[(usize, char)],
@@ -297,6 +297,8 @@ fn rewrite(
         if quiet
             .get(next_quiet)
             .is_some_and(|range| range.start <= offset)
+            && c != '\n'
+            && c != '\r'
         {
             for _ in 0..c.len_utf8() {
                 output.push(MARKER);
@@ -489,11 +491,12 @@ struct Scan {
     /// The first tilde of each run of three that needs a backslash (see [`three_tilde_runs`]).
     tildes: Vec<usize>,
     /// The syntax of each link inside an image's description: its `[`, and from its `]` to its
-    /// end. markdown-it doesn't look inside an image when it decides whether brackets around it
-    /// form a link, while pulldown-cmark, as CommonMark says, lets no link hold another at any
-    /// depth, so `[![a [b](c)](d)](e)` only links `e` in markdown-it. With the syntax gone (the
-    /// extractor drops U+0001), the brackets around pair as there, and the description reads as
-    /// markdown-it's alt text: the link's text alone. Links whose end spans lines stay.
+    /// end, a collapsed reference's `[]` included. markdown-it doesn't look inside an image when
+    /// it decides whether brackets around it form a link, while pulldown-cmark, as CommonMark
+    /// says, lets no link hold another at any depth, so `[![a [b](c)](d)](e)` only links `e` in
+    /// markdown-it. With the syntax gone (the extractor drops U+0001, and line endings stay), the
+    /// brackets around pair as there, and the description reads as markdown-it's alt text: the
+    /// link's text alone.
     quiet: Vec<Range<usize>>,
 }
 
@@ -524,9 +527,10 @@ fn scan(source: &str, inserted: &[(usize, char)]) -> Scan {
     let mut text: Vec<Run> = Vec::new();
     let mut tildes = Vec::new();
     let mut quiet = Vec::new();
-    // For each link the parser is inside: where it starts, where its content ends so far, and
-    // whether it's an inline or reference link inside an image's description.
-    let mut links: Vec<(usize, usize, bool)> = Vec::new();
+    // For each link the parser is inside: where it starts, where its content ends so far, whether
+    // it's an inline or reference link inside an image's description, and whether it's a
+    // collapsed reference, whose `[]` its events leave out.
+    let mut links: Vec<(usize, usize, bool, bool)> = Vec::new();
     let tilde_runs = TildeRuns::new(source);
     // The links and images the parser is inside: `true` for an image.
     let mut containers: Vec<bool> = Vec::new();
@@ -555,7 +559,7 @@ fn scan(source: &str, inserted: &[(usize, char)]) -> Scan {
         }
         // Likewise a link's content. Its end event spans the whole link.
         if !matches!(event, Event::End(TagEnd::Link))
-            && let Some((_, end, _)) = links.last_mut()
+            && let Some((_, end, _, _)) = links.last_mut()
         {
             *end = (*end).max(range.end);
         }
@@ -569,7 +573,8 @@ fn scan(source: &str, inserted: &[(usize, char)]) -> Scan {
                         | LinkType::Collapsed
                         | LinkType::Shortcut
                 );
-                links.push((range.start, range.start + 1, in_image && bracketed));
+                let collapsed = link_type == LinkType::Collapsed;
+                links.push((range.start, range.start + 1, in_image && bracketed, collapsed));
                 containers.push(false);
             }
             Event::Start(Tag::Image { .. }) => {
@@ -579,13 +584,17 @@ fn scan(source: &str, inserted: &[(usize, char)]) -> Scan {
             }
             Event::End(TagEnd::Link) => {
                 containers.pop();
-                if let Some((start, content_end, true)) = links.pop()
+                if let Some((start, content_end, true, collapsed)) = links.pop()
                     && source.as_bytes().get(start) == Some(&b'[')
                     && source.as_bytes().get(content_end) == Some(&b']')
-                    && !source[content_end..range.end].contains(['\n', '\r'])
                 {
+                    let end = if collapsed && source[range.end..].starts_with("[]") {
+                        range.end + 2
+                    } else {
+                        range.end
+                    };
                     quiet.push(to_original(start)..to_original(start) + 1);
-                    quiet.push(to_original(content_end)..to_original(range.end));
+                    quiet.push(to_original(content_end)..to_original(end));
                 }
             }
             Event::End(TagEnd::Image) => {

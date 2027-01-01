@@ -8160,6 +8160,81 @@
     "plainText": "shot a and b"
   },
   {
+    "name": "a link whose end spans lines in the description of a linked image",
+    "input": "[![a [b](https://c.test/ \"t\nt\") d](https://img.test/x.png)](https://site.test/)\n\n> [![e [f](\n> https://g.test/) h](https://img.test/y.png)](https://site.test/y)",
+    "ast": [
+      {
+        "type": "paragraph",
+        "children": [
+          {
+            "type": "link",
+            "href": "https://site.test/",
+            "children": [
+              {
+                "type": "text",
+                "text": "a b d"
+              }
+            ]
+          }
+        ]
+      },
+      {
+        "type": "quote",
+        "children": [
+          {
+            "type": "paragraph",
+            "children": [
+              {
+                "type": "link",
+                "href": "https://site.test/y",
+                "children": [
+                  {
+                    "type": "text",
+                    "text": "e f h"
+                  }
+                ]
+              }
+            ]
+          }
+        ]
+      }
+    ],
+    "mentions": [],
+    "hashtags": [],
+    "links": [
+      "https://site.test/",
+      "https://site.test/y"
+    ],
+    "plainText": "a b d\ne f h"
+  },
+  {
+    "name": "a collapsed reference in the description of a linked image",
+    "input": "[![a [b][] d](https://img.test/x.png)](https://site.test/)\n\n[b]: https://c.test/",
+    "ast": [
+      {
+        "type": "paragraph",
+        "children": [
+          {
+            "type": "link",
+            "href": "https://site.test/",
+            "children": [
+              {
+                "type": "text",
+                "text": "a b d"
+              }
+            ]
+          }
+        ]
+      }
+    ],
+    "mentions": [],
+    "hashtags": [],
+    "links": [
+      "https://site.test/"
+    ],
+    "plainText": "a b d"
+  },
+  {
     "name": "an image with an empty alt text",
     "input": "![](https://example.com/a.png)",
     "ast": [
