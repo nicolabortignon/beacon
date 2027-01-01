@@ -126,7 +126,8 @@ export function MediaViewer({ images, initialIndex, onClose }: MediaViewerProps)
       onRequestClose={onClose}
     >
       <StatusBar style="light" />
-      <View style={{ flex: 1, backgroundColor: theme.colors.staticBlack }} accessibilityViewIsModal>
+      {/* VoiceOver's escape gesture (two-finger Z) closes it, like the Close button. */}
+      <View style={{ flex: 1, backgroundColor: theme.colors.staticBlack }} accessibilityViewIsModal onAccessibilityEscape={onClose}>
         <FlatList
           ref={pager}
           data={images}
@@ -247,6 +248,8 @@ function ViewerPage({ image, label, width, height, active, playing, onZoomChange
         placeholderContentFit="contain"
         contentFit="contain"
         autoplay={active && playing}
+        // Zooming on iOS scales the view, so the page on screen keeps every pixel to stay sharp.
+        allowDownscaling={Platform.OS !== 'ios' || !active}
         recyclingKey={image.id}
         accessible
         accessibilityLabel={label}
