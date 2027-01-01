@@ -1172,6 +1172,22 @@ mod tests {
     use super::*;
 
     #[test]
+    fn the_apps_know_the_servers_limits() {
+        let shared = include_str!("../../../packages/core/src/announcements.ts");
+        for constant in [
+            format!("titleMaxLength: {MAX_TITLE},"),
+            format!("excerptMaxLength: {MAX_EXCERPT},"),
+            format!("maxLive: {},", policy::MAX_LIVE_ANNOUNCEMENTS),
+            format!("publishesPerHour: {},", Limit::Announce.allowed()),
+        ] {
+            assert!(
+                shared.contains(&constant),
+                "packages/core/src/announcements.ts should say `{constant}`"
+            );
+        }
+    }
+
+    #[test]
     fn excerpts_are_plain_text_on_one_line() {
         assert_eq!(
             excerpt(

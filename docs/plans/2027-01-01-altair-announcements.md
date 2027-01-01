@@ -117,7 +117,7 @@ export interface AnnouncementPage extends Page<Announcement> { viewerCanPublish:
 export type AcknowledgementStatus = 'acknowledged' | 'pending';
 export interface AcknowledgementEntry { user: UserSummary; acknowledgedAt: string | null } // null in the pending list
 export interface AcknowledgementsPage extends Page<AcknowledgementEntry> { total: number }
-export const ANNOUNCEMENT_LIMITS = { titleMaxLength: 120, excerptMaxLength: 280, maxLive: 3 } as const;
+export const ANNOUNCEMENT_LIMITS = { titleMaxLength: 120, excerptMaxLength: 280, maxLive: 3, publishesPerHour: 10 } as const;
 ```
 
 `viewerCanPublish` tells clients whether to offer "Publish as announcement" on the caller's own posts in the company group, without copying the role rule into the apps.
@@ -175,4 +175,4 @@ Clients refetch the pending list on focus and every 60 seconds until then, as fe
 - **Concurrency:** an acknowledgement racing an end either lands before it or is refused.
 - **Foreign keys:** the sample-data removal list knows the new keys.
 
-**TypeScript:** `announcements.contract.ts` (compile-time equality with the generated schema) and a Vitest check of `ANNOUNCEMENT_LIMITS`.
+**TypeScript:** `announcements.contract.ts` (compile-time equality with the generated schema). A Rust unit test reads `announcements.ts` and fails when `ANNOUNCEMENT_LIMITS` and the server's limits differ, and another checks excerpts.

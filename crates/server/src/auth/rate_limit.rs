@@ -53,7 +53,7 @@ pub enum Limit {
 }
 
 impl Limit {
-    fn allowed(self) -> usize {
+    pub(crate) fn allowed(self) -> usize {
         match self {
             Self::LoginPerIp | Self::InviteAccept => 10,
             Self::LoginPerAccount => 50,
