@@ -250,6 +250,18 @@ fn adversarial() -> Vec<(&'static str, Build)> {
         ("control characters", build("\u{1}<\u{0}a\u{1}")),
         ("schemes before direction marks", build("a://\u{200e}")),
         ("URLs before direction marks", build("http://x\u{200e}")),
+        (
+            "URL paths before direction marks",
+            build("https://x.test/\u{200e}"),
+        ),
+        (
+            "short URL paths before direction marks",
+            build("http://x/\u{200e}"),
+        ),
+        (
+            "URL paths before right-to-left text",
+            build("https://x.test/a\u{200f}\u{5e9}\u{5dc}\u{5d5}\u{5dd}"),
+        ),
     ]
 }
 

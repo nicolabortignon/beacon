@@ -135,7 +135,7 @@ The plan doesn't spell these out. The fixtures pin each one.
 **Bare URLs** follow markdown-it's linkify rule (linkify-it, `http:` and `https:` only, no fuzzy links, emails or IP addresses):
 - The scheme needs a boundary before it: `xhttps://…` is not a URL.
 - The URL ends at whitespace, at `<` or `>`, at unbalanced brackets, and before trailing punctuation such as `.`, `,`, `!` or `?`. Balanced `()`, `[]` and `{}` stay inside it.
-- It also ends before a left-to-right, right-to-left or Arabic letter mark (U+200E, U+200F, U+061C), as if the text ended there: right-to-left text often puts one right after a URL, and linkify-it alone takes it into the host or path, which breaks the link. Both linkify rules do this, in both languages.
+- It also ends before a left-to-right, right-to-left or Arabic letter mark (U+200E, U+200F, U+061C), as if the text ended there: right-to-left text often puts one right after a URL, and linkify-it alone takes it into the host or path, which breaks the link. Both linkify rules do this, in both languages, and linkify-it only sees the text up to the mark: in `_https://x.test‎_` (a mark before the last `_`) the URL is a link, though linkify-it turns down a host followed by a mark and a `_`. TypeScript replaces markdown-it's inline linkify rule with a copy that cuts the text there, so a long paragraph isn't read again at each `://`.
 - Trailing `*` characters are left out.
 - A URL is matched before emphasis, so `_` and `*` inside it are part of it.
 
@@ -236,4 +236,5 @@ The cross-check script (see Ambiguous indents) compares the other results too, o
 ## Known differences in the web composer
 
 Opened for editing and saved untouched, a post reads the same, with these exceptions, which `apps/web/src/composer/fixtures.test.ts` and `markdown.test.ts` list as expected failures:
+- **A bare URL that a direction mark ends inside emphasis** (`_https://x.test‎_`) is written with its colon as `&#58;`, so it becomes text.
 - **URLs that readers see as text**, such as the text of a link shown as text (`[https://x.test/shown](javascript:x)`) or a URL whose host a browser would read differently (`<https://good.test\@evil.test/>`), are written back as bare URLs, so all or part of them becomes a link. A follow-up will make the editor's autolinking match the readers' linkify, write such a URL with an escaped colon (`https\://`), and take the unchanged post only once the editor's transforms have run.

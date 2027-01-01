@@ -6105,6 +6105,61 @@
     "plainText": "x https://x.test/a‏b and https://y.test/c‎. and ‏https://z.test؜ #tag"
   },
   {
+    "name": "a direction mark ends a URL before linkify-it reads what follows",
+    "input": "_https://x.test‎_ and a_https://y.test‎_b_c",
+    "ast": [
+      {
+        "type": "paragraph",
+        "children": [
+          {
+            "type": "em",
+            "children": [
+              {
+                "type": "link",
+                "href": "https://x.test",
+                "children": [
+                  {
+                    "type": "text",
+                    "text": "https://x.test"
+                  }
+                ]
+              },
+              {
+                "type": "text",
+                "text": "‎"
+              }
+            ]
+          },
+          {
+            "type": "text",
+            "text": " and a_"
+          },
+          {
+            "type": "link",
+            "href": "https://y.test",
+            "children": [
+              {
+                "type": "text",
+                "text": "https://y.test"
+              }
+            ]
+          },
+          {
+            "type": "text",
+            "text": "‎_b_c"
+          }
+        ]
+      }
+    ],
+    "mentions": [],
+    "hashtags": [],
+    "links": [
+      "https://x.test",
+      "https://y.test"
+    ],
+    "plainText": "https://x.test‎ and a_https://y.test‎_b_c"
+  },
+  {
     "name": "percent-encoding in links",
     "input": "[a](https://x.test/a%20b%2Fc) [b](https://x.test/100%) [c](<https://x.test/a b|c>) https://x.test/q?x=a^b&y={z}",
     "ast": [

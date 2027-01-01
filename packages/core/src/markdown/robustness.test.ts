@@ -122,6 +122,9 @@ const ADVERSARIAL: [string, Build][] = [
   ['right-to-left marks', (size) => fill('\u200f#\u05d0 ', size)],
   ['schemes before direction marks', (size) => fill('a://\u200e', size)],
   ['URLs before direction marks', (size) => fill('http://x\u200e', size)],
+  ['URL paths before direction marks', (size) => fill('https://x.test/\u200e', size)],
+  ['short URL paths before direction marks', (size) => fill('http://x/\u200e', size)],
+  ['URL paths before right-to-left text', (size) => fill('https://x.test/a\u200f\u05e9\u05dc\u05d5\u05dd', size)],
   ['control characters', (size) => fill('\u0001<\u0000a\u0001', size)],
 ];
 
@@ -296,6 +299,9 @@ const SCHEMES_AND_MARKS: [name: string, unit: string][] = [
   ['schemes before direction marks', 'a://\u200e'],
   ['URL schemes before direction marks', 'http://\u200e'],
   ['URLs before direction marks', 'http://x\u200e'],
+  ['URL paths before direction marks', 'https://x.test/\u200e'],
+  ['short URL paths before direction marks', 'http://x/\u200e'],
+  ['URL paths before right-to-left text', 'https://x.test/a\u200f\u05e9\u05dc\u05d5\u05dd'],
   ['schemes without direction marks', 'a://'],
 ];
 
