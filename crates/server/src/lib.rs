@@ -22,6 +22,7 @@ pub mod link_previews;
 pub mod media;
 pub mod notifications;
 pub mod openapi;
+pub mod org_chart;
 mod page;
 pub mod policy;
 pub mod polls;

@@ -136,6 +136,9 @@ const hashtagRoute = createRoute({
   notFoundComponent: NotFoundPage
 });
 
+/** A UUID, as Beacon's IDs are. */
+const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+
 /** Search text from the address, trimmed; empty means none. (Numbers arrive parsed as JSON.) */
 function searchText(value: unknown): string | undefined {
   const text = value == null ? '' : String(value).trim();
@@ -200,8 +203,15 @@ const peopleRoute = createRoute({
   getParentRoute: () => shellRoute,
   path: 'people',
   // The router merges what this returns over the raw parameters, so every key is set explicitly.
-  // (A search for "123" arrives as a number, since parameters are parsed as JSON.)
-  validateSearch: (search: Record<string, unknown>): {q?: string} => ({q: searchText(search.q)}),
+  // (A search for "123" arrives as a number, since parameters are parsed as JSON.) `focus` is the
+  // person the org chart opens at: a UUID, or nothing.
+  validateSearch: (
+    search: Record<string, unknown>
+  ): {q?: string; tab?: 'org-chart'; focus?: string} => ({
+    q: searchText(search.q),
+    tab: search.tab === 'org-chart' ? 'org-chart' : undefined,
+    focus: typeof search.focus === 'string' && UUID.test(search.focus) ? search.focus : undefined
+  }),
   component: pages.people
 });
 
