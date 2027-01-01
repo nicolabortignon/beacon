@@ -48,6 +48,7 @@ import {setupStatusQuery, useCurrentUser} from '../lib/session';
 import {toast} from '../lib/toast';
 import {sendNewPost} from '../lib/unsent';
 import {AttachButton} from './attachments/AttachButton';
+import {LeaveGuard} from './attachments/LeaveGuard';
 import {ComposerMediaPanel} from './attachments/ComposerMediaPanel';
 import {type ComposerMedia, useComposerMedia} from './attachments/useComposerMedia';
 import {dropTarget} from './attachments/useFileDrop';
@@ -255,6 +256,16 @@ export function NewPostFrame({group, initialText, autoFocus}: NewPostFrameProps)
           <Content>{error}</Content>
         </InlineAlert>
       )}
+      <LeaveGuard
+        when={waitingToPost}
+        title="Leave without posting?"
+        onLeave={() => {
+          // Together, so the post doesn't go once nothing is uploading.
+          setWaitingToPost(false);
+          media.attachments.abandon();
+        }}>
+        Your post will go once its files have uploaded. If you leave now, it won’t be posted.
+      </LeaveGuard>
     </>
   );
 }
@@ -371,6 +382,16 @@ export function PostEditor({post, onDone}: PostEditorProps) {
           <Content>{error}</Content>
         </InlineAlert>
       )}
+      <LeaveGuard
+        when={waitingToSave}
+        title="Leave without saving?"
+        onLeave={() => {
+          // Together, so the changes aren't saved once nothing is uploading.
+          setWaitingToSave(false);
+          media.attachments.abandon();
+        }}>
+        Your changes will be saved once your files have uploaded. If you leave now, they won’t be.
+      </LeaveGuard>
     </div>
   );
 }

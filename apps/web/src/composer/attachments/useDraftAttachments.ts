@@ -415,6 +415,14 @@ export function useDraftAttachments({
 
   const isUploading = items.some(item => item.status === 'uploading');
   const hasFailed = items.some(item => item.status === 'failed');
+
+  // Closing or reloading the page would stop the uploads: the browser asks first.
+  useEffect(() => {
+    if (!isUploading) return;
+    const ask = (event: BeforeUnloadEvent) => event.preventDefault();
+    window.addEventListener('beforeunload', ask);
+    return () => window.removeEventListener('beforeunload', ask);
+  }, [isUploading]);
   const isChanged =
     items.some(item => item.status !== 'uploaded') ||
     JSON.stringify(uploadedOf(items).map(inputOf)) !== initialInputs;

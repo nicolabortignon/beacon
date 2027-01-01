@@ -1,4 +1,4 @@
-import {IDEMPOTENCY_KEY_HEADER, type Poll} from '@beacon/core';
+import {IDEMPOTENCY_KEY_HEADER, type Poll, type Post} from '@beacon/core';
 import {fireEvent, screen, waitFor, within} from '@testing-library/react';
 import {beforeEach, describe, expect, it, vi} from 'vitest';
 import {
@@ -602,6 +602,100 @@ describe('editing a post’s attachments', () => {
     expect(
       screen.getByRole('button', {name: 'Attach images or files'}).hasAttribute('disabled')
     ).toBe(true);
+  });
+});
+
+describe('leaving while files are on their way', () => {
+  function renderHome(feed: Post[] = []) {
+    return renderApp('/', {
+      routes: {
+        'GET /api/v1/groups': () => json({items: [groupSummaryOf(design)], nextCursor: null}),
+        'GET /api/v1/groups/:id': () => json(design),
+        'GET /api/v1/feed': () => json({items: feed, nextCursor: null, seenPostId: null}),
+        'POST /api/v1/feed/seen': () => noContent(),
+        [CREATE]: created,
+        [DELETE]: () => noContent()
+      }
+    });
+  }
+
+  const goToGroups = (user: ReturnType<typeof renderHome>['user']) =>
+    user.click(
+      within(screen.getByRole('navigation', {name: 'Main'})).getByRole('link', {name: 'Groups'})
+    );
+
+  it('asks before leaving a post that’s waiting for its files: stay, or leave without it', async () => {
+    const {api, user, router} = renderHome();
+    const box = await screen.findByRole('textbox', {name: 'Write a post'});
+    const photo = localFile('beach.jpg', 'image/jpeg');
+    const film = localFile('film.mov', 'video/quicktime');
+    await user.upload(filePicker(), [photo, film]);
+    answerUploads([photo]);
+    await screen.findByRole('button', {name: 'Add description to beach.jpg, 1 of 2'});
+    await user.click(box);
+    await user.keyboard(`Beach day${sendShortcut}`);
+
+    await goToGroups(user);
+    const question = await screen.findByRole('alertdialog', {name: 'Leave without posting?'});
+    await user.click(within(question).getByRole('button', {name: 'Stay'}));
+
+    await waitFor(() => expect(screen.queryByRole('alertdialog')).toBeNull());
+    expect(router.state.location.pathname).toBe('/');
+    expect(box.textContent).toBe('Beach day');
+
+    await goToGroups(user);
+    await user.click(
+      within(await screen.findByRole('alertdialog')).getByRole('button', {name: 'Leave'})
+    );
+
+    await waitFor(() => expect(router.state.location.pathname).toBe('/groups'));
+    expect(xhr.requests.find(request => request.file?.name === 'film.mov')?.aborted).toBe(true);
+    await waitFor(() =>
+      expect(api.calls(DELETE).map(call => call.params.id)).toEqual([uploadOf(photo, 1).id])
+    );
+    expect(api.calls(CREATE)).toHaveLength(0);
+  });
+
+  it('lets the reader go when no post is waiting', async () => {
+    const {user, router} = renderHome();
+    await screen.findByRole('textbox', {name: 'Write a post'});
+    await user.upload(filePicker(), [localFile('film.mov', 'video/quicktime')]);
+
+    await goToGroups(user);
+
+    await waitFor(() => expect(router.state.location.pathname).toBe('/groups'));
+    expect(screen.queryByRole('alertdialog')).toBeNull();
+  });
+
+  it('asks before leaving changes that are waiting for their files', async () => {
+    const post = postFixture(1, {
+      body: 'Offsite',
+      author: summaryOf(owner),
+      group: groupRefOf(design),
+      attachments: [],
+      viewer: {canEdit: true}
+    });
+    const {api, user, router} = renderHome([post]);
+    const [article] = within(await screen.findByRole('feed', {name: 'Home feed'})).getAllByRole(
+      'article'
+    );
+    await user.click(within(article!).getByRole('button', {name: /Actions/}));
+    await user.click(await screen.findByRole('menuitem', {name: 'Edit'}));
+    await within(article!).findByRole('textbox', {name: 'Edit post'});
+    const picker = article!.querySelector<HTMLInputElement>('input[type="file"]')!;
+    await user.upload(picker, [localFile('film.mov', 'video/quicktime')]);
+    await user.click(within(article!).getByRole('button', {name: 'Save'}));
+
+    await goToGroups(user);
+    await user.click(
+      within(
+        await screen.findByRole('alertdialog', {name: 'Leave without saving?'})
+      ).getByRole('button', {name: 'Leave'})
+    );
+
+    await waitFor(() => expect(router.state.location.pathname).toBe('/groups'));
+    expect(xhr.latest().aborted).toBe(true);
+    expect(api.calls(EDIT)).toHaveLength(0);
   });
 });
 

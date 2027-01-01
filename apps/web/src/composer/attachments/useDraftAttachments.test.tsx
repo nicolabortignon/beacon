@@ -377,6 +377,25 @@ describe('useDraftAttachments', () => {
     expect(objectUrls.revoked).toContain(preview);
   });
 
+  it('has the browser ask before the page closes while files are uploading', async () => {
+    const {xhr, settle, current} = setUp();
+    /** Whether closing or reloading the page now would ask first. */
+    const wouldAsk = () => {
+      const event = new Event('beforeunload', {cancelable: true});
+      window.dispatchEvent(event);
+      return event.defaultPrevented;
+    };
+    expect(wouldAsk()).toBe(false);
+    const photo = localFile('beach.jpg', 'image/jpeg');
+
+    act(() => current().add([photo]));
+    expect(wouldAsk()).toBe(true);
+
+    xhr.latest().respond(201, uploadOf(photo, 1));
+    await settle();
+    expect(wouldAsk()).toBe(false);
+  });
+
   it('ignores a failure to delete, which the server cleans up after a day', async () => {
     const {xhr, api, items, settle, current} = setUp();
     api.on(DELETE, () => new Response(null, {status: 500}));
