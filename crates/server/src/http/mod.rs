@@ -24,7 +24,7 @@ use crate::groups::{self, members, requests};
 use crate::media::{serve as media, upload as uploads};
 use crate::{
     AppState, comments, feed, hashtags, invites, link_previews, openapi, polls, posts, reactions,
-    setup, users, views,
+    sample_data, setup, users, views,
 };
 
 /// Where the JSON API is mounted.
@@ -112,6 +112,11 @@ pub(crate) fn documented_api_routes() -> OpenApiRouter<AppState> {
         .routes(routes!(uploads::delete))
         .routes(routes!(media::get))
         .routes(routes!(link_previews::preview))
+        .routes(routes!(
+            sample_data::status,
+            sample_data::add,
+            sample_data::remove
+        ))
 }
 
 async fn openapi_json() -> impl IntoResponse {

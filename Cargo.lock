@@ -302,6 +302,7 @@ dependencies = [
  "memchr",
  "mimalloc",
  "png",
+ "rand",
  "rustix",
  "serde",
  "serde_json",

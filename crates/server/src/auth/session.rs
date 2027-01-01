@@ -181,6 +181,7 @@ impl FromRequestParts<AppState> for AuthSession {
         let Some(hash) = token::hash_token(presented) else {
             return Err(rejected);
         };
+        // Sample people never have a session, and `not u.is_sample` makes sure one wouldn't work.
         let found = sqlx::query_as::<_, SessionLookup>(concat!(
             "select ",
             user_columns!(),
@@ -190,7 +191,7 @@ impl FromRequestParts<AppState> for AuthSession {
              s.expires_at as session_expires_at \
              from sessions s join users u on u.id = s.user_id \
              where s.token_hash = $1 and s.revoked_at is null and s.expires_at > now() \
-             and u.status = 'active'"
+             and u.status = 'active' and not u.is_sample"
         ))
         .bind(&hash[..])
         .fetch_optional(&db)
