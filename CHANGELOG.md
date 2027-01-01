@@ -7,6 +7,13 @@ Each release opens with a one-line summary: a sentence under its heading, before
 
 ## [Unreleased]
 
+Company announcements on the web: pinned at the top of Home until you acknowledge them, with a report of who has.
+
+### Added
+- Announcements pinned on Home: your pending company announcements sit above the feed, newest first, each with its title (which opens the post), who published it and when, and the start of what it says. "Acknowledge" (or "Dismiss", when it doesn't ask to be acknowledged) removes it at once, and it comes back with a message if Beacon couldn't record it. New and ended announcements show up within a minute, and whenever you come back to Beacon.
+- Making an announcement: organisation owners and admins get "Make an announcement…" in the menu of their own posts in the company group. It asks for a title (up to 120 characters) and whether to ask everyone to acknowledge it (on by default), and says why when it can't be published: the post is already an announcement, 3 are already live, or the hourly limit of 10 was reached.
+- An announcement's report, for its author and owners and admins: how many of its audience have acknowledged it, who has (with when) and who hasn't, a page at a time, and ending it (unpinned for everyone, report kept) or unpublishing it (gone, the post stays), each after asking. A list of all announcements, live and ended, links to each report; owners and admins reach it from Home.
+
 ## [0.0.20] - 2027-01-01
 
 Notifications arrive on the web: a bell with unread counts, and a list of what's new.
