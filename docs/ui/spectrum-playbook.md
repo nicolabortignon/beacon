@@ -471,7 +471,7 @@ All 91 capitalised `.tsx` files in `node_modules/@react-spectrum/s2/src/`, group
 - A11y: placeholders are inert; announce loading separately (a `role="status"` line, as `FeedSkeleton` does). Beacon: feed (used), link previews (used); should cover profile, group and post pages (§6, A5).
 
 **SkeletonCollection** (`SkeletonCollection.tsx`)
-- For: placeholder items inside a collection (`CardView`, `ListView`). Props: `children` (a function returning one placeholder item, cached per node). Beacon: directory and groups lists while the first page loads, instead of a spinner in the list.
+- For: placeholder cards inside a `CardView` (in 1.9.0 only `CardView` renders it; `ListView`, `TableView` and `TreeView` show progress through `loadingState` instead) *[source]*. Props: `children` (a function returning one placeholder item, cached per node). Beacon: a "Discover groups" card grid while its first page loads.
 
 ### 3.6 Feedback
 
@@ -585,7 +585,7 @@ Each pattern names the S2 pieces and the rules. Native screens follow the same s
 ### 4.2 Empty, loading and error states
 | State | Use | Rules |
 |---|---|---|
-| First load of a page with known layout (feed, profile, group, post) | `Skeleton isLoading` around the real components; `SkeletonCollection` inside `ListView`/`CardView` | Announce "Loading …" once in a `role="status"` line; placeholders are inert |
+| First load of a page with known layout (feed, profile, group, post) | `Skeleton isLoading` around the real components; `SkeletonCollection` inside `CardView`; `loadingState="loading"` on `ListView`/`TableView` | Announce "Loading …" once in a `role="status"` line; placeholders are inert |
 | Short or unknown wait in a region ("more posts", a thread, a dialog list) | `ProgressCircle isIndeterminate` with `aria-label` | Centre it where the content will appear; stop after a timeout and show an error |
 | Operation with progress (upload, import) | `ProgressBar` with `label` and value | "Uploading… 40%"; cancel next to it |
 | Nothing there yet | `IllustratedMessage`: `Heading` + `Content` + one `Button`/`LinkButton` | Say why it's empty and the one next step ("No posts yet" → "Write the first post") |
