@@ -54,6 +54,7 @@ const pages = {
     () => import('./routes/admin-sample-data'),
     'AdminSampleDataPage'
   ),
+  notifications: lazyRouteComponent(() => import('./routes/notifications'), 'NotificationsPage'),
   changelog: lazyRouteComponent(() => import('./routes/changelog'), 'ChangelogPage'),
   signIn: lazyRouteComponent(() => import('./routes/sign-in'), 'SignInPage'),
   setup: lazyRouteComponent(() => import('./routes/setup'), 'SetupPage'),
@@ -184,13 +185,7 @@ const chatRoute = createRoute({
 const notificationsRoute = createRoute({
   getParentRoute: () => shellRoute,
   path: 'notifications',
-  component: () => (
-    <ComingSoon
-      title="Notifications"
-      heading="Notifications are on their way"
-      description="Mentions, replies and announcements will appear here."
-    />
-  )
+  component: pages.notifications
 });
 
 // The Me tab on narrow screens: your profile, People, settings, Admin and signing out.
