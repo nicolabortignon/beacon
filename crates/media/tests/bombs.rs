@@ -273,18 +273,16 @@ fn endless_animations_are_refused() {
         }
     );
 
-    // Fewer frames, but far more pixels across them than allowed: 600 × 1 megapixel.
-    let bytes = gif_frames((1000, 1000), (1000, 1000), 600);
+    // Fewer frames, but more pixels across them than the 250 megapixels allowed: 300 × 1
+    // megapixel.
+    let bytes = gif_frames((1000, 1000), (1000, 1000), 300);
     let error = refuse(&bytes, ImageFormat::Gif);
-    assert!(
-        matches!(
-            error,
-            MediaError::AnimationTooLarge {
-                megapixels: 600,
-                ..
-            }
-        ),
-        "{error:?}"
+    assert_eq!(
+        error,
+        MediaError::AnimationTooLarge {
+            megapixels: 300,
+            max_megapixels: 250
+        }
     );
 }
 

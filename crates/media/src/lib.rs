@@ -76,14 +76,14 @@ pub struct ImageLimits {
 }
 
 impl Default for ImageLimits {
-    /// Beacon's limits: 64 megapixels, 16,384 px on a side, and for GIFs 1,000 frames and 500
-    /// megapixels across all frames, with no deadline.
+    /// Beacon's limits: 64 megapixels, 16,384 px on a side, and for GIFs 1,000 frames and 250
+    /// megapixels across all frames (1,000 frames of 500 × 500, say), with no deadline.
     fn default() -> Self {
         Self {
             max_pixels: 64_000_000,
             max_side: 16_384,
             max_frames: 1_000,
-            max_animation_pixels: 500_000_000,
+            max_animation_pixels: 250_000_000,
             deadline: None,
         }
     }
