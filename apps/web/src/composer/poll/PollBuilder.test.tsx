@@ -267,7 +267,7 @@ describe('the poll builder', () => {
       await user.click(screen.getByRole('button', {name: 'Post'}));
     }
 
-    it('counts a preset closing time from each send, with a new key', async () => {
+    it('counts a preset closing time from each send, keeping its key', async () => {
       let fail = true;
       const {api, user} = renderApp('/', {
         routes: {
@@ -284,7 +284,8 @@ describe('the poll builder', () => {
 
       await waitFor(() => expect(api.calls(CREATE)).toHaveLength(2));
       const [first, second] = sent(api);
-      expect(second?.key).not.toBe(first?.key);
+      // Only refused so far, so nothing was posted with this key: the poll may change with it.
+      expect(second?.key).toBe(first?.key);
       expect(Date.parse(second!.poll!.closesAt!)).toBeGreaterThan(Date.parse(first!.poll!.closesAt!));
       expect(Date.parse(second!.poll!.closesAt!)).toBeLessThanOrEqual(Date.now() + 3 * DAY);
     });
@@ -307,6 +308,32 @@ describe('the poll builder', () => {
       await waitFor(() => expect(api.calls(CREATE)).toHaveLength(2));
       const [first, second] = sent(api);
       expect(second).toEqual(first);
+    });
+
+    it('repeats the poll exactly while an earlier try may have been posted', async () => {
+      let attempt = 0;
+      const {api, user} = renderApp('/', {
+        routes: {
+          ...FEED_ROUTES,
+          [CREATE]: request => {
+            attempt += 1;
+            if (attempt === 1) return new Response(null, {status: 503});
+            if (attempt === 2) return problem(429, 'rate_limited');
+            return created(request);
+          }
+        }
+      });
+      await postPoll(user);
+      await user.click(await screen.findByRole('button', {name: 'Retry'}));
+      await waitFor(() => expect(api.calls(CREATE)).toHaveLength(2));
+      await new Promise(resolve => setTimeout(resolve, 5));
+
+      await user.click(await screen.findByRole('button', {name: 'Retry'}));
+
+      await waitFor(() => expect(api.calls(CREATE)).toHaveLength(3));
+      const [first, second, third] = sent(api);
+      expect(second).toEqual(first);
+      expect(third).toEqual(first);
     });
 
     it('puts the poll back in the editor to change, and sends it changed', async () => {

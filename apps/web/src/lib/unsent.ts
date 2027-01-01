@@ -40,8 +40,9 @@ export interface UnsentPost {
   /** Why it wasn't published, once it failed. */
   error: string | null;
   /**
-   * Whether the last try may have published it after all, though it failed: no answer came, or
-   * the server ran into a problem. Sending the same text again is safe (same key); changed text
+   * Whether any try with `idempotencyKey` may have published it after all, though it failed: no
+   * answer came, or the server ran into a problem. A refusal since doesn't clear it, since it only
+   * says that try wasn't published. Sending the same text again is safe (same key); changed text
    * could then make a second post.
    */
   maybePosted: boolean;
@@ -224,7 +225,8 @@ async function deliver(queryClient: QueryClient, unsent: UnsentPost): Promise<Po
     patchUnsent(queryClient, unsent.id, {
       status: 'failed',
       error: reason,
-      maybePosted: mayHaveBeenPosted(error)
+      // Sticky for its key: a refusal only says this try wasn't posted, not an earlier one.
+      maybePosted: (key === unsent.idempotencyKey && unsent.maybePosted) || mayHaveBeenPosted(error)
     });
     toast('negative', `Your post in ${unsent.group.name} wasn’t published. ${reason}`);
     return null;
@@ -262,10 +264,10 @@ export function sendNewPost(
 }
 
 /**
- * Sends a failed post again, as the reader edited it if they did (`version`). If the last try
- * may have been published after all, the same post goes again with the same key and poll, so it
- * isn't published twice. Otherwise, or once it has changed, it gets a new key, and a preset
- * closing time counts from now.
+ * Sends a failed post again, as the reader edited it if they did (`version`). Unchanged, it keeps
+ * its key, so a post published after all isn't published twice; changed, it gets a new one. While
+ * any try with the key may have been published, the poll goes exactly as it did then; otherwise
+ * (only refusals, so nothing was published with the key) a preset closing time counts from now.
  */
 export function retryUnsentPost(
   queryClient: QueryClient,
@@ -281,11 +283,12 @@ export function retryUnsentPost(
     ...current,
     body: changed ? version.body : current.body,
     poll,
-    idempotencyKey: replay ? current.idempotencyKey : newIdempotencyKey(),
+    idempotencyKey: changed ? newIdempotencyKey() : current.idempotencyKey,
     pollClosesAt: replay ? current.pollClosesAt : poll ? pollInputAt(poll).closesAt : null,
     status: 'sending',
     error: null,
-    maybePosted: false
+    // Carried into this try, so a refusal can't clear it (see deliver).
+    maybePosted: replay
   };
   patchUnsent(queryClient, id, next);
   return deliver(queryClient, next);
