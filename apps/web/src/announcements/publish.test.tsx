@@ -55,7 +55,7 @@ async function openDialog(user: ReturnType<typeof renderPost>['user']) {
 }
 
 describe('making an announcement', () => {
-  it('is offered on the reader’s own posts in the company group, when they may publish', async () => {
+  it('is offered on the reader’s own company group posts, when they may publish', async () => {
     const {user} = renderPost(ownPost());
 
     await user.click(await menuButton());

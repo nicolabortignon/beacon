@@ -1,4 +1,4 @@
-import type {Post} from '@beacon/core';
+import {ANNOUNCEMENT_LIMITS, type Post} from '@beacon/core';
 import {
   Button,
   ButtonGroup,
@@ -17,7 +17,15 @@ import PublishIcon from '@react-spectrum/s2/icons/Publish';
 import {style} from '@react-spectrum/s2/style' with {type: 'macro'};
 import {useMutation, useQuery, useQueryClient} from '@tanstack/react-query';
 import {useNavigate} from '@tanstack/react-router';
-import {type FormEvent, type Key, type ReactElement, type ReactNode, useEffect, useRef, useState} from 'react';
+import {
+  type FormEvent,
+  type Key,
+  type ReactElement,
+  type ReactNode,
+  useEffect,
+  useRef,
+  useState
+} from 'react';
 import {focusFirstInvalid} from '../app/focusFirstInvalid';
 import {
   announcementHref,
@@ -37,7 +45,7 @@ import {toast} from '../lib/toast';
 const MAKE_ANNOUNCEMENT = 'make-announcement';
 
 export interface AnnouncementMenu {
-  /** Items for the post's menu: "Make an announcement…", when the reader may publish this post. */
+  /** Items for the post's menu: "Make an announcement…", when the reader may publish the post. */
   items: ReactElement[];
   /** Handles the menu's action if it's one of these items; false otherwise. */
   onAction: (key: Key) => boolean;
@@ -137,12 +145,13 @@ function PublishDialog({post, close}: {post: Post; close: () => void}) {
           return;
         }
       }
+      const {maxLive, publishesPerHour} = ANNOUNCEMENT_LIMITS;
+      const wait = formatWait(problem?.retryAfterSeconds);
       const message = errorMessage(error, {
         announcement_exists:
           'This post is already an announcement. To publish it again, unpublish the current one first.',
-        announcement_limit:
-          'There are already 3 live announcements. End one before publishing another.',
-        rate_limited: `You can publish 10 announcements an hour. Try again ${formatWait(problem?.retryAfterSeconds)}.`,
+        announcement_limit: `There are already ${maxLive} live announcements. End one before publishing another.`,
+        rate_limited: `You can publish ${publishesPerHour} announcements an hour. Try again ${wait}.`,
         forbidden:
           'Only your organisation’s owners and admins can make announcements, from their own posts in the company group.',
         not_found: 'This post may have been deleted.'
