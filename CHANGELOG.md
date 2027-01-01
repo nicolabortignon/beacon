@@ -14,6 +14,15 @@ The "Skip to content" link can be read again, and initials show in each person's
 - Initials now show in the person's own colour, a dark shade of the circle's hue, as designed, instead of always in grey.
 - The "+3" over the last image of a post with more images is white on the dimmed image, as intended.
 
+## [0.0.31] - 2027-01-01
+
+Chat on the web: your conversations, live, with unread counts on the Chat tab.
+
+### Added
+- Chat on the web: Chat lists your conversations, latest first, each with its last message, when, and how many messages you haven't read ("99+" from 100), and the Chat tab and side navigation count the conversations with unread messages. Opening one shows its messages, with Markdown as in posts, day by day, grouped by person, with a line where the unread ones start; older ones load as you scroll up. New messages arrive as they're sent, and screen readers hear them; a conversation you're looking at is marked read as they come.
+- Writing a message: Enter sends (Shift+Enter adds a line), up to 4,000 characters. It shows at once as "Sending…", then "Sent"; one that couldn't be sent stays as "Not sent", with a toast saying why, and "Try again" sends it once, even if the first try got through. You can't write to someone whose account is deactivated, and the field says so.
+- Starting a chat: "New chat" finds people by name, email address, job title or department. One person opens your one-to-one with them; two or more start a group, which you can name. "Message" on someone's profile opens your one-to-one with them. In a group, More actions lists its people and lets you leave it; in a one-to-one, it opens their profile.
+
 ## [0.0.30] - 2027-01-01
 
 Easier to see and to use in the mobile app: a focus ring for keyboard users, switches that stand out when off, Spectrum 2 text fields, and everyone's own colour in notifications.
