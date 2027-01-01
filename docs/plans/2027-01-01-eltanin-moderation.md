@@ -98,6 +98,9 @@ export type ReportReason = 'spam' | 'harassment' | 'hate' | 'violence' | 'misinf
 export const REPORT_REASONS: readonly ReportReason[];          // in the order above
 export const REPORT_REASON_LABELS: Readonly<Record<ReportReason, string>>;
 // 'Spam', 'Harassment or bullying', 'Hate', 'Violence or threats', 'Misinformation', 'Something else'
+/** The reasons as a radio group lists them, with a line under each. The same shape as ui-native's
+ * `RadioGroupOption<ReportReason>`, so the report sheet passes it straight to `RadioGroup`. */
+export const REPORT_REASON_OPTIONS: readonly { value: ReportReason; label: string; description: string }[];
 export type ReportedContentKind = 'post' | 'comment' | 'message';
 
 export interface CreateReportRequest { reason: ReportReason; note?: string }
@@ -240,7 +243,7 @@ Pure functions, exhaustively unit-tested:
 ## Part 2 (sketch, planned in full when part 1 is reviewed)
 
 - **Web:** "Report…" in the post menu and comment menu (`posts/…`) for content you didn't write, opening an S2 `Dialog` with a `RadioGroup` of reasons (with short descriptions) and a `TextArea` ("Add details (optional)", 500 characters), "Report" (accent) and "Cancel"; a positive `Toast` "Report sent"; a repeat says "You've already reported this". **Moderation queue** at `/moderation` (and Admin › Reports for owners and admins): S2 `Tabs` Open / Resolved over an S2 `TableView` (what, where, reasons as S2 `Badge`s, reports count right-aligned, opened) with "Show more"; a case page with `Breadcrumbs`, the snapshot rendered through the Beacon Markdown renderer (never HTML), reasons and counts, reporters with their notes, the live state as a `StatusLight` with a label, and "Dismiss" / "Remove…" (an `AlertDialog variant="destructive"`: "Remove this post?" / "It's removed for everyone and shows as removed by a moderator. You can't undo this.") with an optional note `TextArea`. The removed-post page shows `IllustratedMessage` "Removed by a moderator".
-- **Mobile:** "Report" in the post and comment action sheets, opening a report sheet (ui-native radio list and text area); the queue stays web-only.
+- **Mobile:** "Report" in the post and comment action sheets, opening a report sheet: Aston's ui-native `RadioGroup` (`feature/ui-native-radio-group-fields`, label "Why are you reporting this?", `options={REPORT_REASON_OPTIONS}`, `errorMessage` "Choose a reason") and a multiline `TextField` ("Add details (optional)", with the 500-character rule from `checkReportNote`). If that branch isn't on develop when part 2 starts, the sheet is built against the same props so moving onto it is a one-line import change. The queue stays web-only.
 - **Server:** comment tombstones in threads (`Comment.removedByModerator`, body `''`); the `Notification` change (`actor`, `group`, `postId` nullable; `moderation: {contentKind, outcome}`) and the two kinds `report_resolved` (to each reporter) and `content_removed` (to the author). Old phone builds drop notifications without an actor (they already do), so they don't break.
 - **Asks of Aston:** a system row in `NotificationList` and native `NotificationListItem` (an icon instead of initials, for notifications with no person); the "Reports" link in the app shell for people who moderate (and in `AdminLayout` for owners and admins); the reserved "Report" item in the chat message menu (Atria/Avior), using `reportPath({kind: 'message', …})` and `canReport`.
 
