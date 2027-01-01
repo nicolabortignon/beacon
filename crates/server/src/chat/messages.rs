@@ -258,14 +258,18 @@ pub(crate) async fn list(
                     .ok_or_else(invalid_cursor)?,
             ),
         };
+    // The membership is checked again in the same statement, so a page read as the caller is
+    // removed holds nothing sent after.
     let rows: Vec<MessageRow> = sqlx::query_as(concat!(
         select_messages!(),
-        "where msg.conversation_id = $1 and msg.seq > $2 \
-           and ($3::int8 is null or msg.seq < $3) \
+        "join conversation_members m on m.conversation_id = msg.conversation_id and m.user_id = $2 \
+         where msg.conversation_id = $1 and ",
+        crate::policy::sql_sees_message!(),
+        " and ($3::int8 is null or msg.seq < $3) \
          order by msg.seq desc limit $4"
     ))
     .bind(member.conversation)
-    .bind(member.history_from)
+    .bind(auth.user.id)
     .bind(before)
     .bind(limit + 1)
     .fetch_all(&auth.db)
@@ -346,8 +350,7 @@ pub(crate) async fn send(
         .rate_limiter()
         .check(&[(Limit::ChatMessage, rate_limit::user_key(auth.user.id))])?;
     let seq: i64 = sqlx::query_scalar(
-        "update conversations set last_seq = last_seq + 1, activity_at = now() \
-         where id = $1 returning last_seq",
+        "update conversations set last_seq = last_seq + 1 where id = $1 returning last_seq",
     )
     .bind(member.conversation)
     .fetch_one(&mut *tx)

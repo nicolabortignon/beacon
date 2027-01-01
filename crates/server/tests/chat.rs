@@ -9,7 +9,9 @@ mod common;
 use axum::http::{StatusCode, header::HeaderName};
 use common::accounts::{Call, TestApp};
 use common::chat::{CONVERSATIONS, bodies, conversation_uri};
-use common::groups::{Person, answer, code, id_of, send_in_background};
+use common::groups::{
+    Person, answer, code, hold_row, id_of, send_in_background, until_waiting_for_locks,
+};
 use serde_json::{Value, json};
 use sqlx::PgPool;
 use uuid::Uuid;
@@ -105,6 +107,12 @@ async fn a_one_to_one_is_started_once_and_then_returned_to_either_person(db: PgP
         json!({"canSend": true, "canRename": false, "canManageMembers": false, "canLeave": false})
     );
 
+    // Still empty, it's as good as new to whoever opens it.
+    let (status, again) = answer(app.send(start_direct(&ada, bo.id)).await).await;
+    assert_eq!(status, StatusCode::CREATED);
+    assert_eq!(again["id"], first["id"]);
+    // With a message in it, it's the one they have, for either of them.
+    app.say(&ada, &first, "Hello").await;
     let (status, again) = answer(app.send(start_direct(&ada, bo.id)).await).await;
     assert_eq!(status, StatusCode::OK);
     assert_eq!(again["id"], first["id"]);
@@ -125,9 +133,11 @@ async fn two_people_starting_their_one_to_one_at_once_get_the_same_one(db: PgPoo
     let theirs = send_in_background(&app, start_direct(&bo, ada.id));
     let (ours, theirs) = (ours.await.unwrap(), theirs.await.unwrap());
 
-    let mut statuses = [ours.0, theirs.0];
-    statuses.sort();
-    assert_eq!(statuses, [StatusCode::OK, StatusCode::CREATED]);
+    // Both are new to each of them: neither learns that the other got there first.
+    assert_eq!(
+        [ours.0, theirs.0],
+        [StatusCode::CREATED, StatusCode::CREATED]
+    );
     assert_eq!(ours.1["id"], theirs.1["id"]);
     let stored: i64 = sqlx::query_scalar("select count(*) from conversations")
         .fetch_one(&db)
@@ -363,6 +373,135 @@ async fn someone_removed_or_gone_reads_nothing_more(db: PgPool) {
         );
         assert!(app.conversations(person).await.is_empty());
     }
+}
+
+#[sqlx::test(migrator = "beacon_server::db::MIGRATOR")]
+#[cfg_attr(not(db_tests), ignore = "needs Postgres: set DATABASE_URL")]
+async fn a_send_queued_behind_a_removal_is_refused(db: PgPool) {
+    let (app, _) = org(db.clone()).await;
+    let ada = app.person("Ada Lovelace", "member").await;
+    let bo = app.person("Bo Diddley", "member").await;
+    let group = app.group_chat(&ada, &[&bo], None).await;
+
+    let mut held = hold_row(&app, "conversations", id_of(&group)).await;
+    let sending = send_in_background(&app, send(&bo, &group, "Sneaking in"));
+    until_waiting_for_locks(&app, 1).await;
+    sqlx::query("delete from conversation_members where conversation_id = $1 and user_id = $2")
+        .bind(id_of(&group))
+        .bind(bo.id)
+        .execute(&mut *held)
+        .await
+        .unwrap();
+    held.commit().await.unwrap();
+
+    let (status, body) = sending.await.unwrap();
+    assert_eq!(
+        (status, &body["code"]),
+        (StatusCode::NOT_FOUND, &json!("not_found")),
+        "{body}"
+    );
+    let stored: i64 = sqlx::query_scalar("select count(*) from chat_messages")
+        .fetch_one(&db)
+        .await
+        .unwrap();
+    assert_eq!(stored, 0);
+}
+
+#[sqlx::test(migrator = "beacon_server::db::MIGRATOR")]
+#[cfg_attr(not(db_tests), ignore = "needs Postgres: set DATABASE_URL")]
+async fn a_change_queued_behind_a_demotion_answers_to_the_new_role(db: PgPool) {
+    let (app, _) = org(db).await;
+    let ada = app.person("Ada Lovelace", "member").await;
+    let bo = app.person("Bo Diddley", "member").await;
+    let group = app.group_chat(&ada, &[&bo], None).await;
+
+    let mut held = hold_row(&app, "conversations", id_of(&group)).await;
+    let renaming = send_in_background(
+        &app,
+        ada.patch(&conversation_uri(&group, ""), json!({"name": "Mine now"})),
+    );
+    until_waiting_for_locks(&app, 1).await;
+    sqlx::query(
+        "update conversation_members set role = case when user_id = $2 then 'member' else 'admin' end \
+         where conversation_id = $1",
+    )
+    .bind(id_of(&group))
+    .bind(ada.id)
+    .execute(&mut *held)
+    .await
+    .unwrap();
+    held.commit().await.unwrap();
+
+    let (status, body) = renaming.await.unwrap();
+    assert_eq!(
+        (status, &body["code"]),
+        (StatusCode::FORBIDDEN, &json!("forbidden")),
+        "{body}"
+    );
+    assert_eq!(app.conversation(&bo, &group).await["name"], Value::Null);
+}
+
+#[sqlx::test(migrator = "beacon_server::db::MIGRATOR")]
+#[cfg_attr(not(db_tests), ignore = "needs Postgres: set DATABASE_URL")]
+async fn opening_a_one_to_one_and_saying_nothing_tells_the_other_person_nothing(db: PgPool) {
+    let (app, _) = org(db).await;
+    let ada = app.person("Ada Lovelace", "member").await;
+    let bo = app.person("Bo Diddley", "member").await;
+    let opened = app.direct(&ada, &bo).await;
+    tokio::time::sleep(std::time::Duration::from_millis(50)).await;
+
+    let (status, theirs) = answer(app.send(start_direct(&bo, ada.id)).await).await;
+
+    // To Bo it's as new as if he had started it: nothing says Ada opened it earlier.
+    assert_eq!(status, StatusCode::CREATED);
+    assert_eq!(theirs["id"], opened["id"]);
+    assert!(
+        theirs["createdAt"].as_str() > opened["createdAt"].as_str(),
+        "{theirs}"
+    );
+    assert_eq!(theirs["lastActivityAt"], theirs["createdAt"]);
+    assert_eq!(theirs["members"][0]["joinedAt"], theirs["createdAt"]);
+    // Once someone has said something, it's theirs to find.
+    app.say(&bo, &theirs, "Hi Ada").await;
+    let (status, _) = answer(app.send(start_direct(&ada, bo.id)).await).await;
+    assert_eq!(status, StatusCode::OK);
+}
+
+#[sqlx::test(migrator = "beacon_server::db::MIGRATOR")]
+#[cfg_attr(not(db_tests), ignore = "needs Postgres: set DATABASE_URL")]
+async fn newcomers_see_activity_from_when_they_joined(db: PgPool) {
+    let (app, _) = org(db).await;
+    let ada = app.person("Ada Lovelace", "member").await;
+    let bo = app.person("Bo Diddley", "member").await;
+    let cy = app.person("Cy Twombly", "member").await;
+    let group = app.group_chat(&ada, &[&bo], None).await;
+    app.say(&ada, &group, "Before Cy").await;
+    tokio::time::sleep(std::time::Duration::from_millis(50)).await;
+    app.send(
+        ada.post(&conversation_uri(&group, "/members"))
+            .json(json!({"userIds": [cy.id]})),
+    )
+    .await;
+
+    let seen = app.conversation(&cy, &group).await;
+    let (_, members) = answer(
+        app.send(ada.get(&conversation_uri(&group, "/members")))
+            .await,
+    )
+    .await;
+    let cy_joined = members["items"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|m| m["user"]["id"] == json!(cy.id))
+        .expect("Cy is in it")["joinedAt"]
+        .clone();
+    // To Cy, the conversation's last activity is his joining, not the message before it.
+    assert_eq!(seen["lastMessage"], Value::Null);
+    assert_eq!(seen["lastActivityAt"], cy_joined, "{seen}");
+    let adas = app.conversation(&ada, &group).await;
+    assert_eq!(adas["lastActivityAt"], adas["lastMessage"]["createdAt"]);
+    assert!(adas["lastActivityAt"].as_str() < cy_joined.as_str());
 }
 
 // Messages.

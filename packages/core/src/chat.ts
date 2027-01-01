@@ -78,7 +78,7 @@ export interface Conversation {
   /** The newest message the caller has read; "New messages" come after it. `null` when none. */
   lastReadMessageId: string | null;
   createdAt: string;
-  /** When its last message was sent, or when it was started: the list's order. */
+  /** When the last message the caller can see was sent, or when they joined: the list's order. */
   lastActivityAt: string;
   viewer: ConversationViewer;
 }
@@ -106,7 +106,10 @@ export interface CreateConversationRequest {
   name?: string | null;
 }
 
-/** `POST /conversations/direct`: the pair's one-to-one (`200`), or a new one (`201`). */
+/**
+ * `POST /conversations/direct`: the pair's one-to-one with messages in it (`200`), or a new one
+ * (`201`), which an empty one opened before counts as.
+ */
 export interface StartDirectConversationRequest {
   userId: string;
 }

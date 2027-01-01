@@ -15,8 +15,6 @@ create table conversations (
     direct_high uuid references users (id),
     -- The last message's number; the next one gets last_seq + 1.
     last_seq bigint not null default 0,
-    -- The last message's time, or when it was made: the list's order.
-    activity_at timestamptz not null default now(),
     created_at timestamptz not null default now(),
     -- Written by sample data, and removed with it, whole.
     is_sample boolean not null default false,

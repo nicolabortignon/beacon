@@ -192,7 +192,8 @@ pub struct Conversation {
     pub last_read_message_id: Option<Uuid>,
     #[serde(with = "time::serde::rfc3339")]
     pub created_at: OffsetDateTime,
-    /// When its last message was sent, or when it was started: the list's order.
+    /// When the last message the caller can see was sent, or when they joined: the list's order.
+    /// (Nothing from before they joined shows, not even when it was said.)
     #[serde(with = "time::serde::rfc3339")]
     pub last_activity_at: OffsetDateTime,
     pub viewer: ConversationViewer,
@@ -250,7 +251,7 @@ pub struct ConversationsQuery {
     pub limit: Option<String>,
 }
 
-/// Where a page of conversations ends: its last one's activity and ID.
+/// Where a page of conversations ends: its last one's activity (as the caller sees it) and ID.
 #[derive(Debug, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 struct ConversationCursor {
@@ -289,7 +290,8 @@ struct MembershipRow {
 }
 
 /// Selects a [`MembershipRow`] for conversation `$1` and person `$2`, as a literal for
-/// `concat!`: a row only when they're a member.
+/// `concat!`: a row only when they're a member. Writers lock both rows ([`lock`]), so a
+/// membership removed or changed while they waited is read as it is now.
 macro_rules! select_membership {
     () => {
         "select c.id, c.kind, m.role, m.history_from, c.last_seq, \
@@ -343,9 +345,10 @@ pub(crate) async fn membership<'e>(
     }
 }
 
-/// Like [`membership`], locking the conversation's row until the transaction ends: every chat
-/// write takes it first, so sends are numbered in commit order and membership changes queue with
-/// them. Non-members lock nothing.
+/// Like [`membership`], locking the conversation's row and the caller's membership until the
+/// transaction ends: every chat write takes them first, so sends are numbered in commit order and
+/// membership changes queue with them. Someone removed, or given another role, while they waited
+/// is answered as they are now (`not_found` once removed). Non-members lock nothing.
 pub(crate) async fn lock(
     conn: &mut PgConnection,
     id: &str,
@@ -353,7 +356,7 @@ pub(crate) async fn lock(
 ) -> Result<Membership, ApiError> {
     let id = parse_id(id)?;
     let row: Option<MembershipRow> =
-        sqlx::query_as(concat!(select_membership!(), "for update of c"))
+        sqlx::query_as(concat!(select_membership!(), "for update of c, m"))
             .bind(id)
             .bind(user)
             .fetch_optional(&mut *conn)
@@ -396,7 +399,8 @@ struct ConversationRow {
 macro_rules! select_conversations {
     () => {
         concat!(
-            "select c.id, c.kind, c.name, c.created_at, c.activity_at, m.role, \
+            "select c.id, c.kind, c.name, c.created_at, \
+                    coalesce(lm.created_at, m.joined_at) as activity_at, m.role, \
                     (select count(*) from conversation_members x \
                      where x.conversation_id = c.id) as member_count, \
                     (select count(*) from (select 1 from chat_messages u \
@@ -657,8 +661,8 @@ async fn conversation_updated(
 
 /// Conversations
 ///
-/// The caller's conversations, latest activity first (the last message, or when it was
-/// started), paginated with `cursor` and `limit`. A one-to-one shows from its first message on;
+/// The caller's conversations, latest activity first (the last message they can see, or when
+/// they joined), paginated with `cursor` and `limit`. A one-to-one shows from its first message on;
 /// a group from the moment it's started. A conversation that gets a message while pages are read
 /// moves to the top, so refresh the first page on `message.created`.
 #[utoipa::path(
@@ -683,8 +687,9 @@ pub(crate) async fn list(
     let rows: Vec<ConversationRow> = sqlx::query_as(concat!(
         select_conversations!(),
         "and (c.kind = 'group' or c.last_seq > 0) \
-           and ($4::timestamptz is null or (c.activity_at, c.id) < ($4, $5)) \
-         order by c.activity_at desc, c.id desc limit $6"
+           and ($4::timestamptz is null \
+                or (coalesce(lm.created_at, m.joined_at), c.id) < ($4, $5)) \
+         order by coalesce(lm.created_at, m.joined_at) desc, c.id desc limit $6"
     ))
     .bind(auth.user.id)
     .bind(MAX_UNREAD)
@@ -793,9 +798,10 @@ fn not_all_active(field: &str) -> ApiError {
 ///
 /// The caller's one-to-one conversation with someone: the one they already have (`200`), or a
 /// new one (`201`). There is only ever one per pair, whoever starts it. It shows in their lists
-/// from its first message, and nobody is told until then. A new one needs the other person to
-/// be active; an existing one is returned whatever their state. Starting a new one shares the
-/// limit on creating posts, comments and groups: 20 a minute per person.
+/// from its first message, and nobody is told until then: one opened before and left empty is
+/// answered as new (`201`), starting afresh. A new one needs the other person to be active; one
+/// with messages is returned whatever their state. Starting one shares the limit on creating
+/// posts, comments and groups: 20 a minute per person.
 #[utoipa::path(
     post,
     path = "/v1/conversations/direct",
@@ -805,7 +811,7 @@ fn not_all_active(field: &str) -> ApiError {
     request_body = StartDirectConversationRequest,
     responses(
         (status = 201, description = "Started.", body = Conversation),
-        (status = 200, description = "The one the two of them already have.", body = Conversation),
+        (status = 200, description = "The one the two of them already have, with messages in it.", body = Conversation),
         (status = 401, description = "`unauthorized`.", body = Problem, content_type = "application/problem+json"),
         (status = 422, description = "`validation_failed`: `userId` is the caller, nobody, or (for a new conversation) someone deactivated.", body = Problem, content_type = "application/problem+json"),
         (status = 429, description = "`rate_limited`.", body = Problem, content_type = "application/problem+json"),
@@ -835,16 +841,40 @@ pub(crate) async fn start_direct(
     let Some(status) = status else {
         return Err(ApiError::invalid("userId", "There's no such person."));
     };
-    let existing: Option<Uuid> = sqlx::query_scalar(
-        "select id from conversations where direct_low = $1 and direct_high = $2",
+    let existing: Option<(Uuid, i64)> = sqlx::query_as(
+        "select id, last_seq from conversations where direct_low = $1 and direct_high = $2 \
+         for update",
     )
     .bind(low)
     .bind(high)
     .fetch_optional(&mut *tx)
     .await?;
-    if let Some(id) = existing {
-        let conversation = load(&mut tx, id, auth.user.id).await?;
-        return Ok((StatusCode::OK, Json(conversation)).into_response());
+    match existing {
+        Some((id, last_seq)) if last_seq > 0 => {
+            let conversation = load(&mut tx, id, auth.user.id).await?;
+            return Ok((StatusCode::OK, Json(conversation)).into_response());
+        }
+        Some((id, _)) => {
+            // Opened before and left empty: it starts afresh, so nothing tells the caller that
+            // the other person opened it, or when.
+            state
+                .rate_limiter()
+                .check(&[(Limit::Create, rate_limit::user_key(auth.user.id))])?;
+            sqlx::query("update conversations set created_at = now() where id = $1")
+                .bind(id)
+                .execute(&mut *tx)
+                .await?;
+            sqlx::query(
+                "update conversation_members set joined_at = now() where conversation_id = $1",
+            )
+            .bind(id)
+            .execute(&mut *tx)
+            .await?;
+            let conversation = load(&mut tx, id, auth.user.id).await?;
+            tx.commit().await?;
+            return Ok((StatusCode::CREATED, Json(conversation)).into_response());
+        }
+        None => {}
     }
     policy::start_direct(false, status == "active")
         .map_err(|why| ApiError::invalid("userId", why))?;
@@ -862,16 +892,21 @@ pub(crate) async fn start_direct(
     .fetch_optional(&mut *tx)
     .await?;
     let Some(id) = inserted else {
-        // Someone started it at the same moment, and got there first.
-        let id: Uuid = sqlx::query_scalar(
-            "select id from conversations where direct_low = $1 and direct_high = $2",
+        // Someone started it at the same moment, and got there first: it's just as new.
+        let (id, last_seq): (Uuid, i64) = sqlx::query_as(
+            "select id, last_seq from conversations where direct_low = $1 and direct_high = $2",
         )
         .bind(low)
         .bind(high)
         .fetch_one(&mut *tx)
         .await?;
         let conversation = load(&mut tx, id, auth.user.id).await?;
-        return Ok((StatusCode::OK, Json(conversation)).into_response());
+        let status = if last_seq > 0 {
+            StatusCode::OK
+        } else {
+            StatusCode::CREATED
+        };
+        return Ok((status, Json(conversation)).into_response());
     };
     sqlx::query(
         "insert into conversation_members \

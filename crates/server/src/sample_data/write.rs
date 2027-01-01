@@ -458,10 +458,9 @@ async fn write_chats(
         org.chats.len() + members + org.chat_messages.len(),
     )
     .await;
-    let mut last: Vec<(i64, OffsetDateTime)> =
-        org.chats.iter().map(|chat| (0, chat.created_at)).collect();
+    let mut last = vec![0_i64; org.chats.len()];
     for message in &org.chat_messages {
-        last[message.chat] = (message.seq, message.created_at);
+        last[message.chat] = message.seq;
     }
     for (n, batch) in org.chats.chunks(BATCH).enumerate() {
         let first = n * BATCH;
@@ -482,18 +481,16 @@ async fn write_chats(
                 }
             })
             .unzip();
-        let seqs: Vec<i64> = (first..first + batch.len()).map(|i| last[i].0).collect();
-        let activity: Vec<OffsetDateTime> =
-            (first..first + batch.len()).map(|i| last[i].1).collect();
+        let seqs: Vec<i64> = last[first..first + batch.len()].to_vec();
         let created: Vec<OffsetDateTime> = batch.iter().map(|c| c.created_at).collect();
         sqlx::query(
             "insert into conversations (id, kind, name, direct_low, direct_high, last_seq, \
-                 activity_at, created_at, is_sample) \
-             select c.id, c.kind, c.name, c.direct_low, c.direct_high, c.last_seq, c.activity_at, \
-                 c.created_at, true \
+                 created_at, is_sample) \
+             select c.id, c.kind, c.name, c.direct_low, c.direct_high, c.last_seq, c.created_at, \
+                 true \
              from unnest($1::uuid[], $2::text[], $3::text[], $4::uuid[], $5::uuid[], $6::int8[], \
-                 $7::timestamptz[], $8::timestamptz[]) \
-                 as c (id, kind, name, direct_low, direct_high, last_seq, activity_at, created_at)",
+                 $7::timestamptz[]) \
+                 as c (id, kind, name, direct_low, direct_high, last_seq, created_at)",
         )
         .bind(&ids)
         .bind(&kinds)
@@ -501,7 +498,6 @@ async fn write_chats(
         .bind(&lows)
         .bind(&highs)
         .bind(&seqs)
-        .bind(&activity)
         .bind(&created)
         .execute(&mut **tx)
         .await?;

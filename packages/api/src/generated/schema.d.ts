@@ -422,8 +422,8 @@ export interface paths {
         };
         /**
          * Conversations
-         * @description The caller's conversations, latest activity first (the last message, or when it was
-         *     started), paginated with `cursor` and `limit`. A one-to-one shows from its first message on;
+         * @description The caller's conversations, latest activity first (the last message they can see, or when
+         *     they joined), paginated with `cursor` and `limit`. A one-to-one shows from its first message on;
          *     a group from the moment it's started. A conversation that gets a message while pages are read
          *     moves to the top, so refresh the first page on `message.created`.
          */
@@ -456,9 +456,10 @@ export interface paths {
          * Start a one-to-one conversation
          * @description The caller's one-to-one conversation with someone: the one they already have (`200`), or a
          *     new one (`201`). There is only ever one per pair, whoever starts it. It shows in their lists
-         *     from its first message, and nobody is told until then. A new one needs the other person to
-         *     be active; an existing one is returned whatever their state. Starting a new one shares the
-         *     limit on creating posts, comments and groups: 20 a minute per person.
+         *     from its first message, and nobody is told until then: one opened before and left empty is
+         *     answered as new (`201`), starting afresh. A new one needs the other person to be active; one
+         *     with messages is returned whatever their state. Starting one shares the limit on creating
+         *     posts, comments and groups: 20 a minute per person.
          */
         post: operations["startDirectConversation"];
         delete?: never;
@@ -2269,7 +2270,8 @@ export interface components {
             kind: components["schemas"]["ConversationKind"];
             /**
              * Format: date-time
-             * @description When its last message was sent, or when it was started: the list's order.
+             * @description When the last message the caller can see was sent, or when they joined: the list's order.
+             *     (Nothing from before they joined shows, not even when it was said.)
              */
             lastActivityAt: string;
             lastMessage: components["schemas"]["ConversationMessagePreview"] | null;
@@ -5166,7 +5168,7 @@ export interface operations {
             };
         };
         responses: {
-            /** @description The one the two of them already have. */
+            /** @description The one the two of them already have, with messages in it. */
             200: {
                 headers: {
                     [name: string]: unknown;

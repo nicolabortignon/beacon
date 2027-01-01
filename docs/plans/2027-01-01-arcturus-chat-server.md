@@ -28,15 +28,15 @@
 | **Name** | None. Clients show the other person's name. | Optional, up to 80 characters (the rules of group names). Without one, clients name it after its members. |
 | **Roles** | None (both are `member`). | `admin` and `member`. The creator is its first admin. |
 | **Changing** | Nobody joins, leaves or is removed; it can't be renamed. | Admins rename it, add people, remove people and change roles. Anyone leaves. |
-| **Listed** | From its first message on: opening a conversation and saying nothing tells the other person nothing. | From the moment it's made. |
+| **Listed** | From its first message on: opening a conversation and saying nothing tells the other person nothing. Until then, whoever opens it gets it as new (`201`, its times starting afresh), so neither learns the other opened it first. | From the moment it's made. |
 
-- **One per pair.** The two people are stored in ID order (`direct_low < direct_high`) under a unique index, and starting inserts with `on conflict do nothing`, then reads the winner. Two people starting the same conversation at once get the same one.
+- **One per pair.** The two people are stored in ID order (`direct_low < direct_high`) under a unique index, and starting inserts with `on conflict do nothing`, then reads the winner. Two people starting the same conversation at once get the same one, both as new.
 - **Group admins** (the research's "group-chat admin": rename, add and remove people). Admins may make members admins and admins members. The last admin can't make themselves a member (`409 last_admin`). When the last admin **leaves**, the member who has been there longest becomes admin, so a group is never left without one while it has members; removing someone can't leave it without an admin either, since only admins remove. When the **last member leaves**, the conversation is deleted with its messages: nobody could ever read them again.
 - **Everyone else's view.** Organisation owners and admins get no exception anywhere in chat: they can't list, open or read conversations they aren't in, nor learn that they exist. The design doc (§6) and the research (§4, safeguard 4) say admins can't read private chats "except through an audited compliance flow"; that flow is F66's, not this release's, and when it comes it will be its own audited endpoint for the compliance role, not a widening of these rules.
 
 ### History: from when you joined
 
-Someone added to a group sees the messages sent from then on, not the ones before. Each membership stores `history_from`, the conversation's message number when they joined; messages numbered at or below it don't exist for them, in lists, pages, previews, counts and realtime events alike. Leaving deletes the membership, so someone added again starts afresh: they don't see what was said while they were out, nor before. Why: people wrote to the people who were there; a later newcomer reading everything is a choice the conversation's members didn't make. (A "share history" option can come later.) One-to-one conversations start with both people, so this never hides anything there.
+Someone added to a group sees the messages sent from then on, not the ones before. Each membership stores `history_from`, the conversation's message number when they joined; messages numbered at or below it don't exist for them, in lists, pages, previews, counts and realtime events alike, and neither does when they were sent: a conversation's `lastActivityAt` is the last message the caller can see, or when they joined. Leaving deletes the membership, so someone added again starts afresh: they don't see what was said while they were out, nor before. Why: people wrote to the people who were there; a later newcomer reading everything is a choice the conversation's members didn't make. (A "share history" option can come later.) One-to-one conversations start with both people, so this never hides anything there.
 
 ### Messages
 
@@ -68,7 +68,7 @@ Someone added to a group sees the messages sent from then on, not the ones befor
 |---|---|---|---|
 | `GET /conversations` | `?cursor=&limit=` (20, at most 50) | `200 ConversationsPage`, latest activity first | Anyone: their own |
 | `POST /conversations` | `CreateConversationRequest {memberIds, name?}` | `201 Conversation` | Anyone |
-| `POST /conversations/direct` | `StartDirectConversationRequest {userId}` | `200` or `201 Conversation` | Anyone |
+| `POST /conversations/direct` | `StartDirectConversationRequest {userId}` | `200` (it has messages) or `201` (new, or empty until now) `Conversation` | Anyone |
 | `GET /conversations/{id}` | — | `200 Conversation` | Members |
 | `PATCH /conversations/{id}` | `UpdateConversationRequest {name}` (`null` or blank clears it) | `200 Conversation` | Group admins |
 | `GET /conversations/{id}/members` | — | `200 ConversationMembers` (everyone, admins first, then by name) | Members |
@@ -90,7 +90,7 @@ Someone added to a group sees the messages sent from then on, not the ones befor
 - **No new error codes.**
 
 **Paging.**
-- **Conversations:** latest activity first (the last message's time, or when it was made), then ID; `nextCursor` carries both. A conversation that gets a message while someone pages moves to the top, so a later page can repeat or miss it; clients refresh the first page on `message.created` and `conversation.membership.changed`.
+- **Conversations:** latest activity first (the last message the caller can see, or when they joined), then ID; `nextCursor` carries both. A conversation that gets a message while someone pages moves to the top, so a later page can repeat or miss it; clients refresh the first page on `message.created` and `conversation.membership.changed`.
 - **Messages:** the newest page first, oldest first within each page (what the thread shows), `olderCursor` for the page before, as for comments. Cursors name a message (its ID), never a number.
 
 **Types** (`packages/core/src/chat.ts`; `chat.contract.ts` checks them against the generated contract):
@@ -133,7 +133,7 @@ export interface Conversation {
   unreadCount: number;                   // up to 100 ("99+")
   lastReadMessageId: string | null;
   createdAt: string;
-  lastActivityAt: string;                // the list's order
+  lastActivityAt: string;                // the last message the caller can see, or when they joined: the list's order
   viewer: ConversationViewer;
 }
 export type ConversationsPage = Page<Conversation>;
@@ -235,7 +235,7 @@ Capella's search leaves chats out. When chat search comes: a `plain_text` column
 
 - **Sending** is constant work whatever the group's size: lock the conversation's row, number and insert the message, move the sender's marker, one outbox row. Sends in one conversation queue on its row; different conversations don't meet.
 - **Delivery:** per batch, one query for the memberships of the batch's conversations among the connected people (primary key `(conversation_id, user_id)`), one for the messages. Nothing per member is written.
-- **The list:** a person's memberships (index on `user_id`), each with the last message and the unread count from the `(conversation_id, seq)` index: a few hundred index probes for someone in a few hundred conversations. The badge: one probe per membership whose conversation moved past the marker (`last_seq > last_read_seq` filters first).
+- **The list:** a person's memberships (index on `user_id`), each with the last message they can see and the unread count from the `(conversation_id, seq)` index, sorted by that message's time: a few hundred index probes and a small sort for someone in a few hundred conversations. The badge: one probe per membership whose conversation moved past the marker (`last_seq > last_read_seq` filters first).
 - **History pages** are index range scans on `(conversation_id, seq)`.
 - **Volume:** 3,000 people sending 50 messages a day is ~55 million rows a year, about 15 GB with indexes; fine for the NAS's Postgres, and the reason retention policies (F51) matter.
 
@@ -243,12 +243,12 @@ Capella's search leaves chats out. When chat search comes: a `plain_text` column
 
 | Table | Columns |
 |---|---|
-| `conversations` | `id uuid` PK (UUIDv7), `kind` (`direct`, `group`), `name` (groups only), `direct_low`, `direct_high` (→ users; one-to-ones only, lower ID first, unique together), `last_seq bigint` (the last message's number), `activity_at` (the last message's time, or when it was made), `created_at` |
+| `conversations` | `id uuid` PK (UUIDv7), `kind` (`direct`, `group`), `name` (groups only), `direct_low`, `direct_high` (→ users; one-to-ones only, lower ID first, unique together), `last_seq bigint` (the last message's number), `created_at`, `is_sample` (written by sample data, removed with it whole) |
 | `conversation_members` | PK (`conversation_id` → conversations on delete cascade, `user_id` → users), `role` (`admin`, `member`), `joined_at`, `history_from bigint` (sees messages numbered above it), `last_read_seq bigint` (read up to; never below `history_from`) |
 | `chat_messages` | `id uuid` PK (UUIDv7), `conversation_id` → conversations on delete cascade, `seq bigint` (unique per conversation), `author_id` → users, `body`, `idempotency_key` (unique per author), `created_at` |
 
 - **Indexes:** `conversation_members (user_id)` for the list; `chat_messages (conversation_id, seq)` unique, for pages, previews and counts; `(author_id, idempotency_key)` unique, which also serves deleting a person; `conversations (direct_high)` for the same.
-- **Locks:** every chat write takes its conversation's row first (`for update`), then people (through foreign keys); removing sample data locks conversations before people, as it locks groups and posts before people.
+- **Locks:** every chat write takes its conversation's row and the caller's membership first (`for update`), so a membership removed or changed while it waited is read as it is now (a send queued behind a removal is `404`); then people (through foreign keys). Removing sample data locks conversations before people, as it locks groups and posts before people, and locks every conversation it deletes before deleting anything.
 - **Realtime:** the `conversation_id` columns and checks above.
 
 ---

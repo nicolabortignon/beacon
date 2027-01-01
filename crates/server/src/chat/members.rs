@@ -57,16 +57,21 @@ macro_rules! select_members {
     };
 }
 
-/// Everyone in `conversation`: admins first, then by name.
+/// Everyone in `conversation`, as `viewer` (a member) reads it: admins first, then by name.
+/// Nobody, once `viewer` isn't a member, checked in the same statement.
 async fn everyone(
     conn: &mut PgConnection,
     conversation: Uuid,
+    viewer: Uuid,
 ) -> Result<Vec<ConversationMember>, sqlx::Error> {
     let rows: Vec<MemberRow> = sqlx::query_as(concat!(
         select_members!(),
-        "order by x.role = 'admin' desc, lower(u.display_name), u.id"
+        "and exists (select 1 from conversation_members me \
+                     where me.conversation_id = $1 and me.user_id = $2) \
+         order by x.role = 'admin' desc, lower(u.display_name), u.id"
     ))
     .bind(conversation)
+    .bind(viewer)
     .fetch_all(conn)
     .await?;
     Ok(rows.into_iter().map(MemberRow::into_member).collect())
@@ -119,7 +124,7 @@ pub(crate) async fn list(
     let mut conn = auth.db.acquire().await?;
     let member = membership(&mut *conn, &id, auth.user.id).await?;
     Ok(Json(ConversationMembers {
-        items: everyone(&mut conn, member.conversation).await?,
+        items: everyone(&mut conn, member.conversation, auth.user.id).await?,
     }))
 }
 
@@ -211,7 +216,7 @@ pub(crate) async fn add(
         .await?;
         conversation_updated(&mut tx, member.conversation).await?;
     }
-    let items = everyone(&mut tx, member.conversation).await?;
+    let items = everyone(&mut tx, member.conversation, auth.user.id).await?;
     tx.commit().await?;
     state.realtime().wake();
     Ok(Json(ConversationMembers { items }))

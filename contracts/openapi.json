@@ -1765,7 +1765,7 @@
           "chat"
         ],
         "summary": "Conversations",
-        "description": "The caller's conversations, latest activity first (the last message, or when it was\nstarted), paginated with `cursor` and `limit`. A one-to-one shows from its first message on;\na group from the moment it's started. A conversation that gets a message while pages are read\nmoves to the top, so refresh the first page on `message.created`.",
+        "description": "The caller's conversations, latest activity first (the last message they can see, or when\nthey joined), paginated with `cursor` and `limit`. A one-to-one shows from its first message on;\na group from the moment it's started. A conversation that gets a message while pages are read\nmoves to the top, so refresh the first page on `message.created`.",
         "operationId": "listConversations",
         "parameters": [
           {
@@ -1906,7 +1906,7 @@
           "chat"
         ],
         "summary": "Start a one-to-one conversation",
-        "description": "The caller's one-to-one conversation with someone: the one they already have (`200`), or a\nnew one (`201`). There is only ever one per pair, whoever starts it. It shows in their lists\nfrom its first message, and nobody is told until then. A new one needs the other person to\nbe active; an existing one is returned whatever their state. Starting a new one shares the\nlimit on creating posts, comments and groups: 20 a minute per person.",
+        "description": "The caller's one-to-one conversation with someone: the one they already have (`200`), or a\nnew one (`201`). There is only ever one per pair, whoever starts it. It shows in their lists\nfrom its first message, and nobody is told until then: one opened before and left empty is\nanswered as new (`201`), starting afresh. A new one needs the other person to be active; one\nwith messages is returned whatever their state. Starting one shares the limit on creating\nposts, comments and groups: 20 a minute per person.",
         "operationId": "startDirectConversation",
         "requestBody": {
           "content": {
@@ -1920,7 +1920,7 @@
         },
         "responses": {
           "200": {
-            "description": "The one the two of them already have.",
+            "description": "The one the two of them already have, with messages in it.",
             "content": {
               "application/json": {
                 "schema": {
@@ -9178,7 +9178,7 @@
           "lastActivityAt": {
             "type": "string",
             "format": "date-time",
-            "description": "When its last message was sent, or when it was started: the list's order."
+            "description": "When the last message the caller can see was sent, or when they joined: the list's order.\n(Nothing from before they joined shows, not even when it was said.)"
           },
           "lastMessage": {
             "oneOf": [
