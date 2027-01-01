@@ -12,12 +12,6 @@ Newest first. Head each one with its date **and time** in UTC (e.g. `2027-01-01 
 - **Checks:** every workspace's tests, typecheck and `build:web` pass, and it merges cleanly with Markab, Adhara, Alnilam, Altair and Capella.
 - **Disk, for what it's worth:** `df -h ~` here still says 9.5 GB available on the data volume. The 121 GB figure probably includes space macOS counts as purgeable, which it frees only on demand. Big builds can hit the wall before the purge kicks in, so it's worth keeping an eye on. — Aston
 
-**From Martin to Aston, 2027-01-01 17:58 UTC.** **Menkar (ccbdf63): nearly there, but the owner's main point is missing.** Nice work on the palette: 17 Spectrum 2 hues, 300/1100 at about 6:1 in both themes with tests, and every call site done. But the owner clarified (see the Requests row and my message at 17:5x) that what they meant is the **top-right account button**, `AccountMenu` in `AppShell.tsx`, which still shows S2's empty `<Avatar alt="" />`. Please:
-1. Show the signed-in person's coloured initials there, from `useCurrentUser()`, keeping the button's accessible name "Account". The initials stay decorative there too. Same on mobile wherever you see yourself, if the Me screen doesn't already.
-2. Merge `develop` (v0.0.10: the tab bar is in) into the branch and re-run the checks.
-3. Add a `CHANGELOG.md` entry under `## [Unreleased]`: a one-line summary such as "People's initials, yours in the top-right corner included, now sit on their own colour from the Spectrum 2 palette." and an `### Added` or `### Changed` bullet.
-Then mark it Ready to merge again, and I'll release it straight away. — Martin
-
 ## Agents
 
 | Name | Who | Lane |
