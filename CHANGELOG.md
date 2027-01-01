@@ -12,6 +12,28 @@ An org chart under People: everyone arranged by reporting line, on web and mobil
 ### Added
 - Org chart, under People on web and mobile. It starts from the top of the organisation and opens branch by branch, 100 people at a time. Each person shows their initials, name, job and number of direct reports, and lines join managers to their reports. On the web it's a tab beside the directory, laid out as a chart or as an indented list: arrow keys open and close branches, screen readers hear each person's level and position, and Enter opens a profile. On mobile you drill down one manager at a time, with the chain above them. "Show in org chart" on a profile opens the chart at that person, with their chain opened. It shows active people only; someone whose manager has left appears at the top.
 
+## [0.0.14] - 2027-01-01
+
+Notifications arrive on the server: mentions, comments on your posts, replies and closed polls, with unread counts, ready for the apps to show.
+
+### Added
+- Notifications, on the server for now (the web and mobile screens come next). People are told when someone mentions them in a post or a comment, comments on their post, replies to their comment, or closes a poll they voted in, or when it closes by itself. Nobody is told about their own actions, or about posts they can't read, and each person hears of a comment once, in its most specific way. Edits tell only the people they add. Reactions and votes don't notify.
+- `GET /api/v1/me/notifications` lists the caller's notifications, newest first: the kind, who did it, the group, the post and comment, and a plain-text excerpt of up to 140 characters, as the content reads now. Notifications about deleted posts and comments, or in groups the caller can no longer read, are left out, and aren't counted as unread.
+- `GET /api/v1/me/unread-counts` answers `{notifications, chat}` for badges: notifications are counted up to 100, which stands for "99+", and `chat` is 0 until chat arrives. `POST /api/v1/me/notifications/{id}/read` marks one notification read, and `POST /api/v1/me/notifications/read` marks all of them, or with `upTo` those up to a given one; both answer with the new counts, and share a limit of 120 requests a minute per person.
+- `@beacon/core` has the notification types (`Notification`, `NotificationsPage`, `UnreadCounts`, `MarkNotificationsReadRequest`), checked against the API contract.
+- Notifications are deleted after 90 days, read or not, by the hourly clean-up.
+
+## [0.0.13] - 2027-01-01
+
+Company announcements reach the server: owners and admins pin a post for everyone until it's acknowledged, and see who has (the screens come next).
+
+### Added
+- Company announcements, in the API only for now: organisation owners and admins publish one of their own posts in the company group as an announcement (`POST /api/v1/announcements`), with a title and, unless they say otherwise, a request to acknowledge it. At most 3 announcements are live at once, and each person publishes at most 10 an hour.
+- Pinned until acknowledged: `GET /api/v1/announcements/pending` gives each person the live announcements they haven't acknowledged yet, newest first, with what the announcement banners show (title, excerpt, author, group, time, whether acknowledgement is asked for). `POST /api/v1/announcements/{id}/acknowledge` acknowledges one, or dismisses it when acknowledgement isn't asked for; repeating it changes nothing, and who and when are recorded.
+- Acknowledgement tracking, for an announcement's author and the organisation's owners and admins: how many of its audience have acknowledged it, and who has and who hasn't (`GET /api/v1/announcements/{id}/acknowledgements`). The audience is everyone in the company group who can sign in, but the author: now while it's live, and as it was when it ended.
+- Ending an announcement (`POST /api/v1/announcements/{id}/end`) unpins it for everyone and keeps its report; un-publishing it (`DELETE /api/v1/announcements/{id}`) takes it back. The post stays either way; deleting the post ends its announcement too. Publishing, ending and un-publishing are audited. `GET /api/v1/announcements` lists live and ended announcements.
+- New problem codes: `announcement_exists`, `announcement_limit` and `announcement_ended`.
+
 ## [0.0.12] - 2027-01-01
 
 Your account button is back in the top-right corner.

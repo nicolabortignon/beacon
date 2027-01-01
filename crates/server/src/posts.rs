@@ -17,6 +17,7 @@ use utoipa::ToSchema;
 use uuid::Uuid;
 
 use crate::AppState;
+use crate::announcements;
 use crate::audit::{self, Action};
 use crate::auth::rate_limit::{self, Limit};
 use crate::auth::session::AuthSession;
@@ -27,6 +28,7 @@ use crate::http::{ApiError, ApiJson, Problem};
 use crate::link_previews;
 use crate::media::attach::{self, Wanted};
 use crate::media::{Attachment, AttachmentInput, LinkPreview};
+use crate::notifications;
 use crate::policy::{self, Actor, GroupFacts};
 use crate::polls;
 use crate::users::{User, UserSummary};
@@ -603,28 +605,32 @@ pub(crate) fn idempotency_key(headers: &HeaderMap) -> Result<Option<String>, Api
         })
 }
 
-/// Replaces the mentions and hashtags of `post`, an undeleted post in `group`, with
-/// `extracted`'s, and keeps the group's hashtag counts in step. Mentions of IDs that aren't
-/// people are dropped, and so are mentions of people deleted meanwhile (removing sample data
-/// deletes sample people): the people mentioned are locked, in ID order, and only those still
-/// there are kept.
+/// Replaces the mentions and hashtags of `post`, an undeleted post in `group` written by
+/// `author`, with `extracted`'s, keeps the group's hashtag counts in step, and tells the people
+/// it newly mentions: all of them for a new post, and for an edit only those its earlier version
+/// didn't mention, so fixing a typo tells nobody anything. Mentions of IDs that aren't people are
+/// dropped, and so are mentions of people deleted meanwhile (removing sample data deletes sample
+/// people): the people mentioned are locked, in ID order, and only those still there are kept.
 async fn save_extracted(
     conn: &mut PgConnection,
     post: Uuid,
     group: Uuid,
+    author: Uuid,
     extracted: &Extracted,
 ) -> Result<(), sqlx::Error> {
-    sqlx::query("delete from post_mentions where post_id = $1")
-        .bind(post)
-        .execute(&mut *conn)
-        .await?;
-    sqlx::query(
+    let before: Vec<Uuid> =
+        sqlx::query_scalar("delete from post_mentions where post_id = $1 returning user_id")
+            .bind(post)
+            .fetch_all(&mut *conn)
+            .await?;
+    let now: Vec<Uuid> = sqlx::query_scalar(
         "insert into post_mentions (post_id, user_id) \
-         select $1, id from users where id = any($2) order by id for key share",
+         select $1, id from users where id = any($2) order by id for key share \
+         returning user_id",
     )
     .bind(post)
     .bind(&extracted.mentions)
-    .execute(&mut *conn)
+    .fetch_all(&mut *conn)
     .await?;
     let removed: Vec<String> = sqlx::query_scalar(
         "delete from post_hashtags where post_id = $1 and tag <> all($2) returning tag",
@@ -641,7 +647,9 @@ async fn save_extracted(
     .bind(&extracted.hashtags)
     .fetch_all(&mut *conn)
     .await?;
-    count_hashtags(conn, group, &added, &removed).await
+    count_hashtags(&mut *conn, group, &added, &removed).await?;
+    let newly_mentioned: Vec<Uuid> = now.into_iter().filter(|id| !before.contains(id)).collect();
+    notifications::post_mentioned(conn, post, author, &newly_mentioned).await
 }
 
 /// Counts one more post in `group` for each `added` tag and one fewer for each `removed` one
@@ -901,7 +909,7 @@ pub(crate) async fn create(
     };
     attach::replace(&mut tx, post_id, &wanted).await?;
     polls::create(&mut tx, post_id, poll.as_ref()).await?;
-    save_extracted(&mut tx, post_id, group.id, &extracted).await?;
+    save_extracted(&mut tx, post_id, group.id, auth.user.id, &extracted).await?;
     let fetching = match &preview_url {
         Some(url) => {
             link_previews::request_fetch(&mut tx, &state, url, auth.user.id, post_id).await?
@@ -1055,7 +1063,14 @@ pub(crate) async fn update(
             .bind(body)
             .execute(&mut *tx)
             .await?;
-        save_extracted(&mut tx, current.id, current.group_id, extracted).await?;
+        save_extracted(
+            &mut tx,
+            current.id,
+            current.group_id,
+            auth.user.id,
+            extracted,
+        )
+        .await?;
         edited = true;
     }
     if let Some(wanted) = &wanted {
@@ -1136,7 +1151,7 @@ async fn check_new_attachments(
 ///
 /// Deletes a post for everyone. For its author while they can see the group (even after
 /// leaving a closed group), and the group's admins and moderators; deleting someone else's post
-/// is audited.
+/// is audited. A live announcement of the post ends with it (audited as `announcement.ended`).
 #[utoipa::path(
     delete,
     path = "/v1/posts/{id}",
@@ -1166,6 +1181,8 @@ pub(crate) async fn delete(
     })
     .await?;
     let is_author = post.author_id == auth.user.id;
+    // A live announcement of the post ends with it, on the record.
+    announcements::end_with_post(&mut tx, post.id, auth.user.id, auth.meta.ip).await?;
     sqlx::query("update posts set deleted_at = now(), deleted_by = $2 where id = $1")
         .bind(post.id)
         .bind(auth.user.id)
