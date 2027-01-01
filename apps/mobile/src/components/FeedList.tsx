@@ -1,7 +1,7 @@
 // A feed of post cards (home, group, hashtag): pull to refresh, the next page near the end, the
-// "New since you last looked" divider, and a "New posts" button for posts found in the background,
-// so the list never moves under the person's thumb. The parts are exported for lists that show a
-// feed among other content (a group's tabs).
+// "New since you last looked" divider, and an "N new posts" button for posts found in the background
+// (as the realtime stream says they're written), so the list never moves under the person's thumb.
+// The parts are exported for lists that show a feed among other content (a group's tabs).
 
 import type { Post } from '@beacon/core';
 import { Button, MAX_CONTENT_WIDTH, ProgressCircle, Text, boxShadow, useTheme } from '@beacon/ui-native';
@@ -14,7 +14,7 @@ import type { IconName } from '@/components/Icon';
 import { PostCard, usePostMenu } from '@/components/PostCard';
 import type { ApiError } from '@/lib/api';
 import { usePostViewability } from '@/lib/engagement/useViewReporting';
-import { newPostsAnnouncement, pendingCount, pullToRefresh, type FeedRow } from '@/lib/feed';
+import { newPostsNotice, pullToRefresh, type FeedRow } from '@/lib/feed';
 import type { Feed } from '@/lib/useFeed';
 import { useNow } from '@/lib/useNow';
 
@@ -58,6 +58,7 @@ export function FeedList({ feed, showGroup, empty, loadingLabel, bottomInset = f
   const openMenu = usePostMenu();
   const list = useRef<FlatList<FeedRow>>(null);
   const { state, rows } = feed;
+  const extraData = useMemo(() => ({ now, focusPostId: feed.focusPostId }), [now, feed.focusPostId]);
   const pull = pullToRefresh(state);
 
   // FlatList needs the same callback for its whole life; it reads the latest feed through a ref.
@@ -84,9 +85,11 @@ export function FeedList({ feed, showGroup, empty, loadingLabel, bottomInset = f
       <FlatList<FeedRow>
         ref={list}
         data={rows}
-        extraData={now}
+        extraData={extraData}
         keyExtractor={(row) => row.key}
-        renderItem={({ item }) => <FeedRowView row={item} showGroup={showGroup} now={now} onPressMore={openMenu} />}
+        renderItem={({ item }) => (
+          <FeedRowView row={item} showGroup={showGroup} now={now} onPressMore={openMenu} takeFocus={item.kind === 'post' && item.post.id === feed.focusPostId} onTookFocus={feed.tookFocus} />
+        )}
         ListHeaderComponent={header ?? undefined}
         ListEmptyComponent={feedEmpty(feed, { empty, loadingLabel, spacing })}
         ListFooterComponent={feedFooter(feed, spacing)}
@@ -109,12 +112,26 @@ export function FeedList({ feed, showGroup, empty, loadingLabel, bottomInset = f
   );
 }
 
+export interface FeedRowViewProps {
+  row: FeedRow;
+  showGroup: boolean;
+  now: number;
+  onPressMore: (post: Post) => void;
+  /** The first new post after "N new posts": screen readers move to it. */
+  takeFocus?: boolean;
+  onTookFocus?: () => void;
+}
+
 /** One row of a feed: a post card, or the unread divider. Spaced from the next row. */
-export function FeedRowView({ row, showGroup, now, onPressMore }: { row: FeedRow; showGroup: boolean; now: number; onPressMore: (post: Post) => void }) {
+export function FeedRowView({ row, showGroup, now, onPressMore, takeFocus = false, onTookFocus }: FeedRowViewProps) {
   const { spacing } = useTheme();
   return (
     <View style={{ marginBottom: spacing[300] }}>
-      {row.kind === 'divider' ? <UnreadDivider /> : <PostCard post={row.post} showGroup={showGroup} now={now} onPressMore={onPressMore} />}
+      {row.kind === 'divider' ? (
+        <UnreadDivider />
+      ) : (
+        <PostCard post={row.post} showGroup={showGroup} now={now} onPressMore={onPressMore} takeFocus={takeFocus} onTookFocus={takeFocus ? onTookFocus : undefined} />
+      )}
     </View>
   );
 }
@@ -173,41 +190,38 @@ export function feedRefreshing(feed: Feed): boolean {
 }
 
 /**
- * The floating "New posts" button, over the top of the list, while a check has found some. Neutral,
- * not accent: the screen's one accent action stays the one in its header.
+ * The floating "N new posts" button, over the top of the list, while a check has found some. Neutral,
+ * not accent: the screen's one accent action stays the one in its header. Pressing it shows them and
+ * moves screen readers to the first new post (see Feed.focusPostId).
  */
 export function NewPostsOverlay({ feed, onShow }: { feed: Feed; onShow: () => void }) {
   const theme = useTheme();
-  const hasPending = feed.state.pending !== null;
-  const count = pendingCount(feed.state);
-  const posts = count === 1 ? '1 new post' : `${count} new posts`;
+  const notice = newPostsNotice(feed.state);
   // Rendered after the list so it's drawn on top, which also puts it after the list's rows for
   // screen readers. React Native 0.88 can't reorder that: experimental_accessibilityOrder is behind
-  // a feature flag that's off. So its arrival is read out with the count and where to find it.
-  const announced = useRef(false);
+  // a feature flag that's off. So its arrival is read out, once for each burst of new posts (the feed
+  // remembers, so drawing it again on a group's Posts tab doesn't repeat it), with the count and where
+  // to find it; more arriving while it's there only change its count.
+  const announcement = notice?.announcement ?? null;
+  const { claimNoticeAnnouncement } = feed;
   useEffect(() => {
-    if (!hasPending) {
-      announced.current = false;
-      return;
-    }
-    if (announced.current) return;
-    announced.current = true;
-    AccessibilityInfo.announceForAccessibilityWithOptions(newPostsAnnouncement(count), { queue: true });
-  }, [hasPending, count]);
-  if (!hasPending) return null;
+    if (announcement !== null && claimNoticeAnnouncement()) AccessibilityInfo.announceForAccessibilityWithOptions(announcement, { queue: true });
+  }, [announcement, claimNoticeAnnouncement]);
+  if (notice === null) return null;
   return (
     <View style={[StyleSheet.absoluteFill, { pointerEvents: 'box-none', alignItems: 'center', paddingTop: theme.spacing[200] }]}>
       <Button
         variant="primary"
-        accessibilityHint={count > 0 ? `Shows ${posts} at the top of the feed` : 'Shows the newest posts at the top of the feed'}
+        accessibilityHint={notice.hint}
         onPress={() => {
-          feed.showPending();
+          const first = feed.showPending();
           onShow();
-          AccessibilityInfo.announceForAccessibilityWithOptions(count > 0 ? `Showing ${posts}, at the top of the feed.` : 'Showing the newest posts.', { queue: true });
+          // Screen readers move to the first new post; without one, they hear that it worked.
+          if (first === null) AccessibilityInfo.announceForAccessibilityWithOptions('Showing the newest posts.', { queue: true });
         }}
         style={{ alignSelf: 'center', boxShadow: boxShadow(theme.shadows.elevated) }}
       >
-        New posts
+        {notice.label}
       </Button>
     </View>
   );

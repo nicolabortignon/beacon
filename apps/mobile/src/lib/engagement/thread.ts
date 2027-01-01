@@ -5,7 +5,7 @@
 // undo it: changes are counted, and a comment changed since a request started keeps its state here.
 // Pure, so it can be unit-tested in Node.
 
-import type { Comment, CommentsPage, RepliesPage, UserSummary } from '@beacon/core';
+import type { Comment, CommentsPage, ReactionSummary, RepliesPage, UserSummary } from '@beacon/core';
 import type { ApiError } from '../api';
 import type { Segment } from '../composer/segments';
 import { isNewer } from '../feed';
@@ -88,7 +88,14 @@ export type ThreadAction =
   | { readonly type: 'pending-removed'; readonly localId: string }
   /** Edited, or its reactions changed. */
   | { readonly type: 'comment-updated'; readonly comment: Comment }
-  | { readonly type: 'comment-removed'; readonly commentId: string };
+  | { readonly type: 'comment-removed'; readonly commentId: string }
+  /** The realtime stream says a comment's reactions changed: the counts, not the reader's own. Not a change made here. */
+  | { readonly type: 'comment-reactions'; readonly commentId: string; readonly counts: ReactionCounts; readonly total: number }
+  /**
+   * An open thread's replies fetched again, from the first (the realtime stream said they changed);
+   * `since` is the change count when they were asked for.
+   */
+  | { readonly type: 'replies-refreshed'; readonly parentId: string; readonly items: readonly Comment[]; readonly nextCursor: string | null; readonly since: number };
 
 export const initialThreadState: ThreadState = {
   comments: [],
@@ -258,8 +265,33 @@ export function threadReducer(state: ThreadState, action: ThreadAction): ThreadS
       const removed = updateReplies(changeReplyCount(state, parentId, -1), parentId, (thread) => ({ ...thread, items: without(thread.items), added: without(thread.added) }));
       return touch(removed, commentId, parentId);
     }
+    case 'comment-reactions': {
+      const { commentId, counts, total } = action;
+      let changed = false;
+      const patch = (list: readonly Comment[]) => {
+        if (!list.some((comment) => comment.id === commentId && !hasCounts(comment.reactions, counts, total))) return list;
+        changed = true;
+        return list.map((comment) => (comment.id === commentId ? { ...comment, reactions: { ...comment.reactions, counts: { ...counts }, total } } : comment));
+      };
+      const comments = patch(state.comments);
+      const replies = Object.fromEntries(Object.entries(state.replies).map(([parentId, thread]) => [parentId, { ...thread, items: patch(thread.items), added: patch(thread.added) }]));
+      return changed ? { ...state, comments, replies } : state;
+    }
+    case 'replies-refreshed': {
+      const thread = state.replies[action.parentId];
+      if (thread === undefined || !thread.loaded || thread.status === 'loading') return state;
+      const items = asOfNow(state, action.items, action.since, [...thread.items, ...thread.added]);
+      return updateReplies(state, action.parentId, (replies) => ({ ...replies, items, nextCursor: action.nextCursor }));
+    }
   }
   return state;
+}
+
+type ReactionCounts = ReactionSummary['counts'];
+
+/** Whether `summary` has these counts. */
+function hasCounts(summary: ReactionSummary, counts: ReactionCounts, total: number): boolean {
+  return summary.total === total && (Object.keys(counts) as (keyof ReactionCounts)[]).every((type) => summary.counts[type] === counts[type]);
 }
 
 /** How many comments a deletion takes from the post's count: a top-level comment takes its replies too. */

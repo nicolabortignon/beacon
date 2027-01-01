@@ -309,3 +309,40 @@ describe('reply rows', () => {
     expect(rows.map((row) => (row.kind === 'comment' ? row.replyTo : undefined))).toEqual([null, 'Ada Lovelace']);
   });
 });
+
+describe('live changes', () => {
+  const counts = { like: 2, love: 1, celebrate: 0, thanks: 0, insightful: 0, funny: 0, sad: 0 };
+  const withThread = () =>
+    run(
+      loaded({ type: 'page', requestId: 1, page: page([comment(1, { replyCount: 1 }), comment(3)]) }),
+      { type: 'replies-start', parentId: cid(1), requestId: 2 },
+      { type: 'replies-page', parentId: cid(1), requestId: 2, page: { items: [reply(2, 1)], nextCursor: null } },
+    );
+
+  it('sets a comment’s or a reply’s reaction counts, keeping the reader’s own reaction', () => {
+    const mine = run(withThread(), { type: 'comment-updated', comment: reply(2, 1, { reactions: { ...noReactionsFixture(), viewerReaction: 'love' } }) });
+    const state = run(
+      mine,
+      { type: 'comment-reactions', commentId: cid(3), counts, total: 3 },
+      { type: 'comment-reactions', commentId: cid(2), counts, total: 3 },
+    );
+    expect(state.comments[1]?.reactions).toEqual({ counts, total: 3, viewerReaction: null });
+    expect(state.replies[cid(1)]?.items[0]?.reactions).toEqual({ counts, total: 3, viewerReaction: 'love' });
+    // Not a change made here: a check on its way may still bring the comment's edits.
+    expect(state.changes).toBe(mine.changes);
+    expect(run(state, { type: 'comment-reactions', commentId: cid(3), counts, total: 3 })).toBe(state);
+  });
+
+  it('takes an open thread’s replies as they are now, keeping what changed here since they were asked for', () => {
+    const before = withThread();
+    const since = before.changes;
+    const deletedHere = run(before, { type: 'comment-removed', commentId: cid(2) });
+    const state = run(deletedHere, { type: 'replies-refreshed', parentId: cid(1), items: [reply(2, 1), reply(4, 1)], nextCursor: null, since });
+    expect(shown(state)).toEqual(['1', '  4', '  replies:hide:Hide replies', '3']);
+  });
+
+  it('leaves a thread that isn’t loaded, or is loading, to its own request', () => {
+    const state = loaded({ type: 'page', requestId: 1, page: page([comment(1, { replyCount: 1 })]) });
+    expect(run(state, { type: 'replies-refreshed', parentId: cid(1), items: [reply(2, 1)], nextCursor: null, since: 0 })).toEqual(state);
+  });
+});
