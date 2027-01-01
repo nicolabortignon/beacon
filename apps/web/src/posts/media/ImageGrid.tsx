@@ -1,0 +1,180 @@
+import type {Attachment} from '@beacon/core';
+import {style} from '@react-spectrum/s2/style' with {type: 'macro'};
+import type {CSSProperties} from 'react';
+import {Button} from 'react-aria-components';
+import {type GridCell, gridLayout, imageSrc, variantHeight, variantWidth} from './media';
+import {MediaImage} from './MediaImage';
+
+/** The tallest a post's only image is shown, in pixels. */
+const SINGLE_MAX_HEIGHT = 480;
+
+type Kind = 'pair' | 'triple' | 'quad';
+
+const grid = style<{kind: Kind}>({
+  display: 'grid',
+  gap: 2,
+  width: 'full',
+  overflow: 'hidden',
+  borderRadius: 'default',
+  gridTemplateColumns: {kind: {pair: ['1fr', '1fr'], triple: ['2fr', '1fr'], quad: ['1fr', '1fr']}},
+  gridTemplateRows: {kind: {pair: ['1fr'], triple: ['1fr', '1fr'], quad: ['1fr', '1fr']}},
+  aspectRatio: {kind: {pair: '2/1', triple: '3/2', quad: '3/2'}}
+});
+
+const cellButton = style<{isFocusVisible?: boolean; isFirstOfTriple?: boolean}>({
+  position: 'relative',
+  display: 'block',
+  minWidth: 0,
+  minHeight: 0,
+  width: 'full',
+  height: 'full',
+  padding: 0,
+  margin: 0,
+  borderStyle: 'none',
+  backgroundColor: 'gray-100',
+  overflow: 'hidden',
+  gridRowStart: {isFirstOfTriple: '1'},
+  gridRowEnd: {isFirstOfTriple: 'span 2'},
+  outlineStyle: {default: 'none', isFocusVisible: 'solid'},
+  outlineColor: 'focus-ring',
+  outlineWidth: 2,
+  outlineOffset: -2
+});
+
+const singleButton = style<{isFocusVisible?: boolean}>({
+  position: 'relative',
+  display: 'block',
+  maxWidth: 'full',
+  padding: 0,
+  margin: 0,
+  borderStyle: 'none',
+  borderRadius: 'default',
+  backgroundColor: 'gray-100',
+  overflow: 'hidden',
+  outlineStyle: {default: 'none', isFocusVisible: 'solid'},
+  outlineColor: 'focus-ring',
+  outlineWidth: 2,
+  outlineOffset: 2
+});
+
+const gifBadge = style({
+  position: 'absolute',
+  bottom: 8,
+  insetStart: 8,
+  paddingX: 4,
+  borderRadius: 'sm',
+  backgroundColor: 'transparent-black-700',
+  color: 'white',
+  fontFamily: '--beacon-font-mono',
+  fontSize: '[12px]',
+  lineHeight: '[16px]',
+  pointerEvents: 'none'
+});
+
+const moreOverlay = style({
+  position: 'absolute',
+  inset: 0,
+  display: 'flex',
+  alignItems: 'center',
+  justifyContent: 'center',
+  backgroundColor: 'transparent-black-600',
+  color: 'white',
+  font: 'heading',
+  pointerEvents: 'none'
+});
+
+/** What an image is called: its description, or its place among the post's images. */
+export function imageName(image: Pick<Attachment, 'altText'>, index: number, count: number): string {
+  const description = image.altText.trim();
+  return description === '' ? `Image ${index + 1} of ${count}` : description;
+}
+
+function cellName(image: Attachment, cell: GridCell, count: number): string {
+  let name = imageName(image, cell.index, count);
+  if (image.animated) name += ', GIF';
+  if (cell.more > 0) name += `, and ${cell.more} more`;
+  return name;
+}
+
+export interface ImageGridProps {
+  images: Attachment[];
+  /** Opens the image at `index` (in the lightbox). */
+  onOpen: (index: number) => void;
+}
+
+/**
+ * A post's images: one at its own shape (no taller than 480 pixels), two side by side, three as
+ * one large and two stacked, four as two by two, and more as two by two with "+N" on the last.
+ * Each is a button that opens it in the lightbox. Animated GIFs show as stills, marked "GIF";
+ * they play in the lightbox.
+ */
+export function ImageGrid({images, onOpen}: ImageGridProps) {
+  const {kind, cells} = gridLayout(images.length);
+  if (kind === 'none') return null;
+  const label = images.length === 1 ? '1 image' : `${images.length} images`;
+
+  if (kind === 'single') {
+    const image = images[0]!;
+    const width = image.width ?? 4;
+    const height = image.height ?? 3;
+    const frame: CSSProperties = {
+      aspectRatio: `${width} / ${height}`,
+      width: `min(100%, ${Math.round((SINGLE_MAX_HEIGHT * width) / height)}px)`
+    };
+    return (
+      <div role="group" aria-label={label} data-layout={kind}>
+        <Button
+          aria-label={cellName(image, cells[0]!, 1)}
+          className={renderProps => singleButton(renderProps)}
+          style={frame}
+          onPress={() => onOpen(0)}>
+          <CellContent image={image} cell={cells[0]!} />
+        </Button>
+      </div>
+    );
+  }
+
+  return (
+    <div role="group" aria-label={label} data-layout={kind} className={grid({kind})}>
+      {cells.map(cell => {
+        const image = images[cell.index]!;
+        return (
+          <Button
+            key={image.id}
+            aria-label={cellName(image, cell, images.length)}
+            className={renderProps =>
+              cellButton({...renderProps, isFirstOfTriple: kind === 'triple' && cell.index === 0})
+            }
+            onPress={() => onOpen(cell.index)}>
+            <CellContent image={image} cell={cell} />
+          </Button>
+        );
+      })}
+    </div>
+  );
+}
+
+function CellContent({image, cell}: {image: Attachment; cell: GridCell}) {
+  const size = image.width && image.height ? {width: image.width, height: image.height} : null;
+  return (
+    <>
+      <MediaImage
+        src={imageSrc(image, cell.variant)}
+        alt=""
+        width={size ? variantWidth(size, cell.variant) : undefined}
+        height={size ? variantHeight(size, cell.variant) : undefined}
+        placeholder={image.placeholder}
+      />
+      {image.animated && (
+        <span aria-hidden="true" className={gifBadge}>
+          GIF
+        </span>
+      )}
+      {cell.more > 0 && (
+        <span aria-hidden="true" className={moreOverlay}>
+          {`+${cell.more}`}
+        </span>
+      )}
+    </>
+  );
+}
