@@ -43,8 +43,9 @@ export function NewComment({postId, parentId, initialMention, autoFocus, handleR
   const queryClient = useQueryClient();
   const me = useCurrentUser();
   const editor = useRef<CommentEditorHandle>(null);
-  // A comment that came back unsent while this composer was closed.
-  const [kept] = useState(() => keptUnsentComment(queryClient, postId, parentId));
+  const userId = me?.id;
+  // A comment of theirs that came back unsent while this composer was closed.
+  const [kept] = useState(() => keptUnsentComment(queryClient, postId, parentId, userId));
   const [initialBody, setInitialBody] = useState(kept?.body);
   const [error, setError] = useState<string | null>(kept?.error ?? null);
   // The last attempt that failed but may have reached the server, with its key.
@@ -63,16 +64,20 @@ export function NewComment({postId, parentId, initialMention, autoFocus, handleR
 
   useEffect(() => {
     if (kept) dropUnsentComment(queryClient, postId, parentId);
-    return openComposer(queryClient, postId, parentId, comment => {
-      if (comment.idempotencyKey) {
-        uncertain.current = {body: comment.body, key: comment.idempotencyKey};
+    if (!userId) return;
+    return openComposer(queryClient, postId, parentId, {
+      userId,
+      receive: comment => {
+        if (comment.idempotencyKey) {
+          uncertain.current = {body: comment.body, key: comment.idempotencyKey};
+        }
+        if (editor.current) editor.current.restore(comment.body);
+        // The editor is still loading: it starts with the text.
+        else setInitialBody(previous => (previous ? `${comment.body}\n\n${previous}` : comment.body));
+        setError(comment.error);
       }
-      if (editor.current) editor.current.restore(comment.body);
-      // The editor is still loading: it starts with the text.
-      else setInitialBody(previous => (previous ? `${comment.body}\n\n${previous}` : comment.body));
-      setError(comment.error);
     });
-  }, [queryClient, postId, parentId, kept]);
+  }, [queryClient, postId, parentId, kept, userId]);
 
   const what = parentId === null ? 'comment' : 'reply';
   // Kept text that mentions the person already needn't mention them again.
@@ -98,11 +103,13 @@ export function NewComment({postId, parentId, initialMention, autoFocus, handleR
       const unsent: UnsentComment = {
         body,
         error: `Your ${what} wasn’t posted. ${commentRefusal(result.error)}`,
-        idempotencyKey: result.mayHaveBeenPosted ? result.idempotencyKey : null
+        idempotencyKey: result.mayHaveBeenPosted ? result.idempotencyKey : null,
+        userId: me.id
       };
-      if (!returnUnsentComment(queryClient, postId, parentId, unsent)) {
-        toast('negative', `${unsent.error} ${KEPT_FOR_LATER[what]}`);
-      }
+      const returned = returnUnsentComment(queryClient, postId, parentId, unsent);
+      if (returned === 'kept') toast('negative', `${unsent.error} ${KEPT_FOR_LATER[what]}`);
+      // They've signed out: the text goes with their session.
+      else if (returned === 'dropped') toast('negative', unsent.error);
     });
   }
 

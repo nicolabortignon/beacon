@@ -9,6 +9,7 @@ import {fireEvent, screen, waitFor, within} from '@testing-library/react';
 import {useState} from 'react';
 import {describe, expect, it, vi} from 'vitest';
 import {postKeys} from '../../../lib/posts';
+import {clearAccountData} from '../../../lib/session';
 import {EDITOR_LOADS} from '../../../test/editorLoads';
 import {
   commentFixture,
@@ -22,6 +23,7 @@ import {renderComponent} from '../../../test/renderComponent';
 import {Comments} from './Comments';
 import {commentKeys} from './commentsCache';
 import {preloadCommentEditor} from './LazyCommentEditor';
+import {type UnsentComment, unsentCommentKey} from './unsentComments';
 
 await preloadCommentEditor();
 
@@ -272,6 +274,50 @@ describe('Comments', () => {
     expect(second?.headers.get(IDEMPOTENCY_KEY_HEADER)).toBe(
       first?.headers.get(IDEMPOTENCY_KEY_HEADER)
     );
+  });
+
+  it('keeps nothing of a comment that fails after the reader has signed out', async () => {
+    let answer: (response: Response) => void = () => {};
+    const {api, user, composer, queryClient} = renderComments(
+      {
+        [CREATE]: () =>
+          new Promise<Response>(resolve => {
+            answer = resolve;
+          })
+      },
+      post,
+      {closable: true}
+    );
+
+    await user.click(await composer());
+    await user.keyboard('Congratulations!{Enter}');
+    await waitFor(() => expect(api.calls(CREATE)).toHaveLength(1));
+    await user.click(screen.getByRole('button', {name: 'Hide comments'}));
+    clearAccountData(queryClient);
+    answer(new Response(null, {status: 503}));
+
+    expect(await screen.findByText(/^Your comment wasn’t posted\./)).toBeDefined();
+    expect(screen.queryByText(/Its text will be back/)).toBeNull();
+    expect(queryClient.getQueryData(unsentCommentKey(post.id, null))).toBeUndefined();
+  });
+
+  it('gives kept text back only to the person who wrote it', async () => {
+    const someoneElses: UnsentComment = {
+      body: 'Not yours to see',
+      error: 'Your comment wasn’t posted.',
+      idempotencyKey: null,
+      userId: admin.id
+    };
+    const {queryClient, user, composer} = renderComments({}, post, {closable: true});
+    await composer();
+    await user.click(screen.getByRole('button', {name: 'Hide comments'}));
+    queryClient.setQueryData(unsentCommentKey(post.id, null), someoneElses);
+
+    await user.click(screen.getByRole('button', {name: 'Show comments'}));
+
+    const box = await composer();
+    expect(box.textContent).toBe('');
+    expect(screen.queryByText('Your comment wasn’t posted.')).toBeNull();
   });
 
   it('remembers the new key it took after the server refused a reused one', async () => {
