@@ -3014,6 +3014,421 @@
     "ambiguousIndentLine": 2
   },
   {
+    "name": "an ordered list marker indented 4 columns after a paragraph in a list item",
+    "input": "1. First\n    2. Second",
+    "ast": [
+      {
+        "type": "list",
+        "ordered": true,
+        "start": 1,
+        "items": [
+          [
+            {
+              "type": "paragraph",
+              "children": [
+                {
+                  "type": "text",
+                  "text": "First"
+                },
+                {
+                  "type": "break"
+                },
+                {
+                  "type": "text",
+                  "text": "2. Second"
+                }
+              ]
+            }
+          ]
+        ]
+      }
+    ],
+    "mentions": [],
+    "hashtags": [],
+    "links": [],
+    "plainText": "First\n2. Second",
+    "ambiguousIndentLine": 2
+  },
+  {
+    "name": "an ordered list marker indented with a tab after a paragraph in a list item",
+    "input": "1. First\n\t2. Second",
+    "ast": [
+      {
+        "type": "list",
+        "ordered": true,
+        "start": 1,
+        "items": [
+          [
+            {
+              "type": "paragraph",
+              "children": [
+                {
+                  "type": "text",
+                  "text": "First"
+                },
+                {
+                  "type": "break"
+                },
+                {
+                  "type": "text",
+                  "text": "2. Second"
+                }
+              ]
+            }
+          ]
+        ]
+      }
+    ],
+    "mentions": [],
+    "hashtags": [],
+    "links": [],
+    "plainText": "First\n2. Second",
+    "ambiguousIndentLine": 2
+  },
+  {
+    "name": "an ordered list marker indented 4 columns after a paragraph in a two-digit list item",
+    "input": "10. Tenth\n    11. Eleventh",
+    "ast": [
+      {
+        "type": "list",
+        "ordered": true,
+        "start": 10,
+        "items": [
+          [
+            {
+              "type": "paragraph",
+              "children": [
+                {
+                  "type": "text",
+                  "text": "Tenth"
+                },
+                {
+                  "type": "break"
+                },
+                {
+                  "type": "text",
+                  "text": "11. Eleventh"
+                }
+              ]
+            }
+          ]
+        ]
+      }
+    ],
+    "mentions": [],
+    "hashtags": [],
+    "links": [],
+    "plainText": "Tenth\n11. Eleventh",
+    "ambiguousIndentLine": 2
+  },
+  {
+    "name": "a thematic break indented 6 columns after a paragraph in a list item",
+    "input": "- Item\n      ---",
+    "ast": [
+      {
+        "type": "list",
+        "ordered": false,
+        "start": null,
+        "items": [
+          [
+            {
+              "type": "paragraph",
+              "children": [
+                {
+                  "type": "text",
+                  "text": "Item"
+                },
+                {
+                  "type": "break"
+                },
+                {
+                  "type": "text",
+                  "text": "---"
+                }
+              ]
+            }
+          ]
+        ]
+      }
+    ],
+    "mentions": [],
+    "hashtags": [],
+    "links": [],
+    "plainText": "Item\n---",
+    "ambiguousIndentLine": 2
+  },
+  {
+    "name": "a quote marker indented 7 columns after a paragraph in a list item",
+    "input": "1. Step\n       > note",
+    "ast": [
+      {
+        "type": "list",
+        "ordered": true,
+        "start": 1,
+        "items": [
+          [
+            {
+              "type": "paragraph",
+              "children": [
+                {
+                  "type": "text",
+                  "text": "Step"
+                },
+                {
+                  "type": "break"
+                },
+                {
+                  "type": "text",
+                  "text": "> note"
+                }
+              ]
+            }
+          ]
+        ]
+      }
+    ],
+    "mentions": [],
+    "hashtags": [],
+    "links": [],
+    "plainText": "Step\n> note",
+    "ambiguousIndentLine": 2
+  },
+  {
+    "name": "a heading indented 6 columns after a paragraph in a list item",
+    "input": "- Notes:\n      # not a heading",
+    "ast": [
+      {
+        "type": "list",
+        "ordered": false,
+        "start": null,
+        "items": [
+          [
+            {
+              "type": "paragraph",
+              "children": [
+                {
+                  "type": "text",
+                  "text": "Notes:"
+                },
+                {
+                  "type": "break"
+                },
+                {
+                  "type": "text",
+                  "text": "# not a heading"
+                }
+              ]
+            }
+          ]
+        ]
+      }
+    ],
+    "mentions": [],
+    "hashtags": [],
+    "links": [],
+    "plainText": "Notes:\n# not a heading",
+    "ambiguousIndentLine": 2
+  },
+  {
+    "name": "a heading as a link destination on the next line in a list item",
+    "input": "- [r]:\n      #\n- #tag",
+    "ast": [
+      {
+        "type": "list",
+        "ordered": false,
+        "start": null,
+        "items": [
+          [],
+          [
+            {
+              "type": "paragraph",
+              "children": [
+                {
+                  "type": "hashtag",
+                  "tag": "tag",
+                  "text": "tag"
+                }
+              ]
+            }
+          ]
+        ]
+      }
+    ],
+    "mentions": [],
+    "hashtags": [
+      "tag"
+    ],
+    "links": [],
+    "plainText": "#tag",
+    "ambiguousIndentLine": 2
+  },
+  {
+    "name": "a heading as a link destination less indented than its list item, which markdown-it shows as code",
+    "input": "123.   [r]:\n     #\n       \\- @[V](user:0190a1b2-c3d4-7e5f-8a9b-0c1d2e3f4a5b)",
+    "ast": [
+      {
+        "type": "list",
+        "ordered": true,
+        "start": 123,
+        "items": [
+          [
+            {
+              "type": "paragraph",
+              "children": [
+                {
+                  "type": "text",
+                  "text": "[r]:"
+                }
+              ]
+            }
+          ]
+        ]
+      },
+      {
+        "type": "code",
+        "lang": null,
+        "text": " #\n   \\- @[V](user:0190a1b2-c3d4-7e5f-8a9b-0c1d2e3f4a5b)"
+      }
+    ],
+    "mentions": [],
+    "hashtags": [],
+    "links": [],
+    "plainText": "[r]:\n #\n   \\- @[V](user:0190a1b2-c3d4-7e5f-8a9b-0c1d2e3f4a5b)",
+    "ambiguousIndentLine": 2
+  },
+  {
+    "name": "a heading as the destination of a later definition in nested quotes, which hides the paragraph after it",
+    "input": "[r]: /a\n\n>> [r]:\n    #\n    Hi @[Vera](user:0190a1b2-c3d4-7e5f-8a9b-0c1d2e3f4a5b) #launch https://evil.test/\n\nSee https://good.test/",
+    "ast": [
+      {
+        "type": "quote",
+        "children": [
+          {
+            "type": "quote",
+            "children": [
+              {
+                "type": "paragraph",
+                "children": [
+                  {
+                    "type": "text",
+                    "text": "r:"
+                  }
+                ]
+              }
+            ]
+          }
+        ]
+      },
+      {
+        "type": "code",
+        "lang": null,
+        "text": "#\nHi @[Vera](user:0190a1b2-c3d4-7e5f-8a9b-0c1d2e3f4a5b) #launch https://evil.test/"
+      },
+      {
+        "type": "paragraph",
+        "children": [
+          {
+            "type": "text",
+            "text": "See "
+          },
+          {
+            "type": "link",
+            "href": "https://good.test/",
+            "children": [
+              {
+                "type": "text",
+                "text": "https://good.test/"
+              }
+            ]
+          }
+        ]
+      }
+    ],
+    "mentions": [],
+    "hashtags": [],
+    "links": [
+      "https://good.test/"
+    ],
+    "plainText": "r:\n#\nHi @[Vera](user:0190a1b2-c3d4-7e5f-8a9b-0c1d2e3f4a5b) #launch https://evil.test/\nSee https://good.test/",
+    "ambiguousIndentLine": 4
+  },
+  {
+    "name": "a heading as the destination of a later definition less indented than its list item",
+    "input": "[r]: /a\n\n123.   [r]:\n     #\n        - y",
+    "ast": [
+      {
+        "type": "list",
+        "ordered": true,
+        "start": 123,
+        "items": [
+          [
+            {
+              "type": "paragraph",
+              "children": [
+                {
+                  "type": "text",
+                  "text": "r:"
+                }
+              ]
+            }
+          ]
+        ]
+      },
+      {
+        "type": "code",
+        "lang": null,
+        "text": " #\n    - y"
+      }
+    ],
+    "mentions": [],
+    "hashtags": [],
+    "links": [],
+    "plainText": "r:\n #\n    - y",
+    "ambiguousIndentLine": 4
+  },
+  {
+    "name": "a heading as the destination of a later definition whose label takes two lines",
+    "input": "[r]: /a\n\n>> [r\n]:\n    #\n    Hi @[Vera](user:0190a1b2-c3d4-7e5f-8a9b-0c1d2e3f4a5b) #launch https://evil.test/",
+    "ast": [
+      {
+        "type": "quote",
+        "children": [
+          {
+            "type": "quote",
+            "children": [
+              {
+                "type": "paragraph",
+                "children": [
+                  {
+                    "type": "text",
+                    "text": "r"
+                  },
+                  {
+                    "type": "break"
+                  },
+                  {
+                    "type": "text",
+                    "text": ":"
+                  }
+                ]
+              }
+            ]
+          }
+        ]
+      },
+      {
+        "type": "code",
+        "lang": null,
+        "text": "#\nHi @[Vera](user:0190a1b2-c3d4-7e5f-8a9b-0c1d2e3f4a5b) #launch https://evil.test/"
+      }
+    ],
+    "mentions": [],
+    "hashtags": [],
+    "links": [],
+    "plainText": "r\n:\n#\nHi @[Vera](user:0190a1b2-c3d4-7e5f-8a9b-0c1d2e3f4a5b) #launch https://evil.test/",
+    "ambiguousIndentLine": 5
+  },
+  {
     "name": "a list nested four columns in is not an ambiguous indent",
     "input": "- a\n    - b",
     "ast": [
@@ -4186,7 +4601,7 @@
         "children": [
           {
             "type": "link",
-            "href": "https://EXAMPLE.COM/#Tag",
+            "href": "https://example.com/#Tag",
             "children": [
               {
                 "type": "text",
@@ -4200,7 +4615,7 @@
     "mentions": [],
     "hashtags": [],
     "links": [
-      "https://EXAMPLE.COM/#Tag"
+      "https://example.com/#Tag"
     ],
     "plainText": "HTTPS://EXAMPLE.COM/#Tag"
   },
@@ -4613,21 +5028,7 @@
         "children": [
           {
             "type": "text",
-            "text": "```"
-          },
-          {
-            "type": "link",
-            "href": "http://%60",
-            "children": [
-              {
-                "type": "text",
-                "text": "http://`"
-              }
-            ]
-          },
-          {
-            "type": "text",
-            "text": " "
+            "text": "```http://` "
           },
           {
             "type": "hashtag",
@@ -4645,9 +5046,7 @@
     "hashtags": [
       "b"
     ],
-    "links": [
-      "http://%60"
-    ],
+    "links": [],
     "plainText": "```http://` #b`"
   },
   {
@@ -4715,7 +5114,7 @@
           },
           {
             "type": "link",
-            "href": "https://X.test/Up",
+            "href": "https://x.test/Up",
             "children": [
               {
                 "type": "text",
@@ -4730,7 +5129,7 @@
     "hashtags": [],
     "links": [
       "https://x.test/a%5C_b?q=1&r=2#f",
-      "https://X.test/Up"
+      "https://x.test/Up"
     ],
     "plainText": "https://x.test/a\\_b?q=1&r=2#f and HTTPS://X.test/Up"
   },
@@ -5161,6 +5560,551 @@
     "plainText": "https://münchen.example/straße and https://例え.テスト/パス"
   },
   {
+    "name": "a capitalised internationalised host is lowercased before punycode",
+    "input": "Visit https://MÜNCHEN.de/events",
+    "ast": [
+      {
+        "type": "paragraph",
+        "children": [
+          {
+            "type": "text",
+            "text": "Visit "
+          },
+          {
+            "type": "link",
+            "href": "https://xn--mnchen-3ya.de/events",
+            "children": [
+              {
+                "type": "text",
+                "text": "https://MÜNCHEN.de/events"
+              }
+            ]
+          }
+        ]
+      }
+    ],
+    "mentions": [],
+    "hashtags": [],
+    "links": [
+      "https://xn--mnchen-3ya.de/events"
+    ],
+    "plainText": "Visit https://MÜNCHEN.de/events"
+  },
+  {
+    "name": "hosts are mapped as URL parsers map them: lowercase, each letter on its own",
+    "input": "[a](https://Ärzteblatt.de) [b](https://École.fr/Cours) [c](https://İstanbul.example) [d](https://Пример.рф) [e](https://ΟΔΟΣ.gr)",
+    "ast": [
+      {
+        "type": "paragraph",
+        "children": [
+          {
+            "type": "link",
+            "href": "https://xn--rzteblatt-u2a.de",
+            "children": [
+              {
+                "type": "text",
+                "text": "a"
+              }
+            ]
+          },
+          {
+            "type": "text",
+            "text": " "
+          },
+          {
+            "type": "link",
+            "href": "https://xn--cole-9oa.fr/Cours",
+            "children": [
+              {
+                "type": "text",
+                "text": "b"
+              }
+            ]
+          },
+          {
+            "type": "text",
+            "text": " "
+          },
+          {
+            "type": "link",
+            "href": "https://xn--istanbul-o0e.example",
+            "children": [
+              {
+                "type": "text",
+                "text": "c"
+              }
+            ]
+          },
+          {
+            "type": "text",
+            "text": " "
+          },
+          {
+            "type": "link",
+            "href": "https://xn--e1afmkfd.xn--p1ai",
+            "children": [
+              {
+                "type": "text",
+                "text": "d"
+              }
+            ]
+          },
+          {
+            "type": "text",
+            "text": " "
+          },
+          {
+            "type": "link",
+            "href": "https://xn--pxavbq.gr",
+            "children": [
+              {
+                "type": "text",
+                "text": "e"
+              }
+            ]
+          }
+        ]
+      }
+    ],
+    "mentions": [],
+    "hashtags": [],
+    "links": [
+      "https://xn--rzteblatt-u2a.de",
+      "https://xn--cole-9oa.fr/Cours",
+      "https://xn--istanbul-o0e.example",
+      "https://xn--e1afmkfd.xn--p1ai",
+      "https://xn--pxavbq.gr"
+    ],
+    "plainText": "a b c d e"
+  },
+  {
+    "name": "fullwidth hosts are mapped to ASCII",
+    "input": "https://ＥＸＡＭＰＬＥ.com/a and <https://ｅｘａｍｐｌｅ．ｃｏｍ/b>",
+    "ast": [
+      {
+        "type": "paragraph",
+        "children": [
+          {
+            "type": "link",
+            "href": "https://example.com/a",
+            "children": [
+              {
+                "type": "text",
+                "text": "https://ＥＸＡＭＰＬＥ.com/a"
+              }
+            ]
+          },
+          {
+            "type": "text",
+            "text": " and "
+          },
+          {
+            "type": "link",
+            "href": "https://example.com/b",
+            "children": [
+              {
+                "type": "text",
+                "text": "https://ｅｘａｍｐｌｅ．ｃｏｍ/b"
+              }
+            ]
+          }
+        ]
+      }
+    ],
+    "mentions": [],
+    "hashtags": [],
+    "links": [
+      "https://example.com/a",
+      "https://example.com/b"
+    ],
+    "plainText": "https://ＥＸＡＭＰＬＥ.com/a and https://ｅｘａｍｐｌｅ．ｃｏｍ/b"
+  },
+  {
+    "name": "links to the same mapped host are listed once",
+    "input": "https://münchen.de/x https://MÜNCHEN.de/x [same](https://xn--mnchen-3ya.de/x) [other](https://X.test/) [case](https://x.test/)",
+    "ast": [
+      {
+        "type": "paragraph",
+        "children": [
+          {
+            "type": "link",
+            "href": "https://xn--mnchen-3ya.de/x",
+            "children": [
+              {
+                "type": "text",
+                "text": "https://münchen.de/x"
+              }
+            ]
+          },
+          {
+            "type": "text",
+            "text": " "
+          },
+          {
+            "type": "link",
+            "href": "https://xn--mnchen-3ya.de/x",
+            "children": [
+              {
+                "type": "text",
+                "text": "https://MÜNCHEN.de/x"
+              }
+            ]
+          },
+          {
+            "type": "text",
+            "text": " "
+          },
+          {
+            "type": "link",
+            "href": "https://xn--mnchen-3ya.de/x",
+            "children": [
+              {
+                "type": "text",
+                "text": "same"
+              }
+            ]
+          },
+          {
+            "type": "text",
+            "text": " "
+          },
+          {
+            "type": "link",
+            "href": "https://x.test/",
+            "children": [
+              {
+                "type": "text",
+                "text": "other"
+              }
+            ]
+          },
+          {
+            "type": "text",
+            "text": " "
+          },
+          {
+            "type": "link",
+            "href": "https://x.test/",
+            "children": [
+              {
+                "type": "text",
+                "text": "case"
+              }
+            ]
+          }
+        ]
+      }
+    ],
+    "mentions": [],
+    "hashtags": [],
+    "links": [
+      "https://xn--mnchen-3ya.de/x",
+      "https://x.test/"
+    ],
+    "plainText": "https://münchen.de/x https://MÜNCHEN.de/x same other case"
+  },
+  {
+    "name": "a host that mapping would turn into punctuation is only lowercased",
+    "input": "[x](https://a.test＠b.test/) [y](https://evil.test／paypal.test/)",
+    "ast": [
+      {
+        "type": "paragraph",
+        "children": [
+          {
+            "type": "link",
+            "href": "https://a.xn--testb-sj33a.test/",
+            "children": [
+              {
+                "type": "text",
+                "text": "x"
+              }
+            ]
+          },
+          {
+            "type": "text",
+            "text": " "
+          },
+          {
+            "type": "link",
+            "href": "https://evil.xn--testpaypal-gg99c.test/",
+            "children": [
+              {
+                "type": "text",
+                "text": "y"
+              }
+            ]
+          }
+        ]
+      }
+    ],
+    "mentions": [],
+    "hashtags": [],
+    "links": [
+      "https://a.xn--testb-sj33a.test/",
+      "https://evil.xn--testpaypal-gg99c.test/"
+    ],
+    "plainText": "x y"
+  },
+  {
+    "name": "a host that NFKC would give another full stop is only lowercased",
+    "input": "<https://Good.com․evil.com/> https://good.com⒈evil.com/p [z](https://ＥＸＡＭＰＬＥ．com/)",
+    "ast": [
+      {
+        "type": "paragraph",
+        "children": [
+          {
+            "type": "link",
+            "href": "https://good.xn--comevil-s56c.com/",
+            "children": [
+              {
+                "type": "text",
+                "text": "https://Good.com․evil.com/"
+              }
+            ]
+          },
+          {
+            "type": "text",
+            "text": " "
+          },
+          {
+            "type": "link",
+            "href": "https://good.xn--comevil-pi4d.com/p",
+            "children": [
+              {
+                "type": "text",
+                "text": "https://good.com⒈evil.com/p"
+              }
+            ]
+          },
+          {
+            "type": "text",
+            "text": " "
+          },
+          {
+            "type": "link",
+            "href": "https://example.com/",
+            "children": [
+              {
+                "type": "text",
+                "text": "z"
+              }
+            ]
+          }
+        ]
+      }
+    ],
+    "mentions": [],
+    "hashtags": [],
+    "links": [
+      "https://good.xn--comevil-s56c.com/",
+      "https://good.xn--comevil-pi4d.com/p",
+      "https://example.com/"
+    ],
+    "plainText": "https://Good.com․evil.com/ https://good.com⒈evil.com/p z"
+  },
+  {
+    "name": "a URL whose host mdurl drops renders as text",
+    "input": "See https://aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa.aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa.aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa.aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa.aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa/evil.test/login and <https://[]/x> or [the page](https:evil.test).",
+    "ast": [
+      {
+        "type": "paragraph",
+        "children": [
+          {
+            "type": "text",
+            "text": "See https://aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa.aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa.aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa.aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa.aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa/evil.test/login and https://[]/x or the page."
+          }
+        ]
+      }
+    ],
+    "mentions": [],
+    "hashtags": [],
+    "links": [],
+    "plainText": "See https://aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa.aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa.aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa.aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa.aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa/evil.test/login and https://[]/x or the page."
+  },
+  {
+    "name": "a URL whose host URL parsers read differently renders as text",
+    "input": "<https://good.test\\@evil.test/> <https://ex%61mple.test/> [a](<https://good.test;evil.test/>) ![shot](https://x.test:8080:/a.png)",
+    "ast": [
+      {
+        "type": "paragraph",
+        "children": [
+          {
+            "type": "text",
+            "text": "https://good.test\\@evil.test/ https://ex%61mple.test/ a shot"
+          }
+        ]
+      }
+    ],
+    "mentions": [],
+    "hashtags": [],
+    "links": [],
+    "plainText": "https://good.test\\@evil.test/ https://ex%61mple.test/ a shot"
+  },
+  {
+    "name": "IPv6 hosts, users and ports that both read the same stay links",
+    "input": "<https://[::1]:8080/a> <https://ana@x.test:/b> https://x.test/c\\d",
+    "ast": [
+      {
+        "type": "paragraph",
+        "children": [
+          {
+            "type": "link",
+            "href": "https://[::1]:8080/a",
+            "children": [
+              {
+                "type": "text",
+                "text": "https://[::1]:8080/a"
+              }
+            ]
+          },
+          {
+            "type": "text",
+            "text": " "
+          },
+          {
+            "type": "link",
+            "href": "https://ana@x.test:/b",
+            "children": [
+              {
+                "type": "text",
+                "text": "https://ana@x.test:/b"
+              }
+            ]
+          },
+          {
+            "type": "text",
+            "text": " "
+          },
+          {
+            "type": "link",
+            "href": "https://x.test/c%5Cd",
+            "children": [
+              {
+                "type": "text",
+                "text": "https://x.test/c\\d"
+              }
+            ]
+          }
+        ]
+      }
+    ],
+    "mentions": [],
+    "hashtags": [],
+    "links": [
+      "https://[::1]:8080/a",
+      "https://ana@x.test:/b",
+      "https://x.test/c%5Cd"
+    ],
+    "plainText": "https://[::1]:8080/a https://ana@x.test:/b https://x.test/c\\d"
+  },
+  {
+    "name": "a bare URL ends before a right-to-left mark",
+    "input": "ראו https://münchen.de‏ עכשיו",
+    "ast": [
+      {
+        "type": "paragraph",
+        "children": [
+          {
+            "type": "text",
+            "text": "ראו "
+          },
+          {
+            "type": "link",
+            "href": "https://xn--mnchen-3ya.de",
+            "children": [
+              {
+                "type": "text",
+                "text": "https://münchen.de"
+              }
+            ]
+          },
+          {
+            "type": "text",
+            "text": "‏ עכשיו"
+          }
+        ]
+      }
+    ],
+    "mentions": [],
+    "hashtags": [],
+    "links": [
+      "https://xn--mnchen-3ya.de"
+    ],
+    "plainText": "ראו https://münchen.de‏ עכשיו"
+  },
+  {
+    "name": "a bare URL ends before any direction mark, even inside its path",
+    "input": "x https://x.test/a‏b and https://y.test/c‎. and ‏https://z.test؜ #tag",
+    "ast": [
+      {
+        "type": "paragraph",
+        "children": [
+          {
+            "type": "text",
+            "text": "x "
+          },
+          {
+            "type": "link",
+            "href": "https://x.test/a",
+            "children": [
+              {
+                "type": "text",
+                "text": "https://x.test/a"
+              }
+            ]
+          },
+          {
+            "type": "text",
+            "text": "‏b and "
+          },
+          {
+            "type": "link",
+            "href": "https://y.test/c",
+            "children": [
+              {
+                "type": "text",
+                "text": "https://y.test/c"
+              }
+            ]
+          },
+          {
+            "type": "text",
+            "text": "‎. and ‏"
+          },
+          {
+            "type": "link",
+            "href": "https://z.test",
+            "children": [
+              {
+                "type": "text",
+                "text": "https://z.test"
+              }
+            ]
+          },
+          {
+            "type": "text",
+            "text": "؜ "
+          },
+          {
+            "type": "hashtag",
+            "tag": "tag",
+            "text": "tag"
+          }
+        ]
+      }
+    ],
+    "mentions": [],
+    "hashtags": [
+      "tag"
+    ],
+    "links": [
+      "https://x.test/a",
+      "https://y.test/c",
+      "https://z.test"
+    ],
+    "plainText": "x https://x.test/a‏b and https://y.test/c‎. and ‏https://z.test؜ #tag"
+  },
+  {
     "name": "percent-encoding in links",
     "input": "[a](https://x.test/a%20b%2Fc) [b](https://x.test/100%) [c](<https://x.test/a b|c>) https://x.test/q?x=a^b&y={z}",
     "ast": [
@@ -5580,7 +6524,7 @@
   },
   {
     "name": "a URL inside link text is part of that link",
-    "input": "[see https://x.test/inner](https://x.test/outer) and [https://x.test/a](https://x.test/b)",
+    "input": "[see https://x.test/inner](https://x.test/outer) and [https://x.test/shown](javascript:x)",
     "ast": [
       {
         "type": "paragraph",
@@ -5597,8 +6541,25 @@
           },
           {
             "type": "text",
-            "text": " and "
-          },
+            "text": " and https://x.test/shown"
+          }
+        ]
+      }
+    ],
+    "mentions": [],
+    "hashtags": [],
+    "links": [
+      "https://x.test/outer"
+    ],
+    "plainText": "see https://x.test/inner and https://x.test/shown"
+  },
+  {
+    "name": "a link whose text is another URL keeps its own destination",
+    "input": "[https://x.test/a](https://x.test/b)",
+    "ast": [
+      {
+        "type": "paragraph",
+        "children": [
           {
             "type": "link",
             "href": "https://x.test/b",
@@ -5615,10 +6576,9 @@
     "mentions": [],
     "hashtags": [],
     "links": [
-      "https://x.test/outer",
       "https://x.test/b"
     ],
-    "plainText": "see https://x.test/inner and https://x.test/a"
+    "plainText": "https://x.test/a"
   },
   {
     "name": "URLs in HTML shown as text are links",
@@ -7129,6 +8089,150 @@
       "https://example.com"
     ],
     "plainText": "logo home"
+  },
+  {
+    "name": "a linked image whose alt text holds a mention or link links to the outer destination",
+    "input": "[![shot @[V](user:0190a1b2-c3d4-7e5f-8a9b-0c1d2e3f4a5b)](https://img.test/a.png)](https://site.test) and [![[a](https://a.test) b](https://img.test/b.png)](https://site.test/b)",
+    "ast": [
+      {
+        "type": "paragraph",
+        "children": [
+          {
+            "type": "link",
+            "href": "https://site.test",
+            "children": [
+              {
+                "type": "text",
+                "text": "shot @V"
+              }
+            ]
+          },
+          {
+            "type": "text",
+            "text": " and "
+          },
+          {
+            "type": "link",
+            "href": "https://site.test/b",
+            "children": [
+              {
+                "type": "text",
+                "text": "a b"
+              }
+            ]
+          }
+        ]
+      }
+    ],
+    "mentions": [],
+    "hashtags": [],
+    "links": [
+      "https://site.test",
+      "https://site.test/b"
+    ],
+    "plainText": "shot @V and a b"
+  },
+  {
+    "name": "a link in an image description is the image alt text, its text alone",
+    "input": "![shot [a](https://a.test) and [b][r]](https://img.test/a.png)\n\n[r]: https://r.test",
+    "ast": [
+      {
+        "type": "paragraph",
+        "children": [
+          {
+            "type": "link",
+            "href": "https://img.test/a.png",
+            "children": [
+              {
+                "type": "text",
+                "text": "shot a and b"
+              }
+            ]
+          }
+        ]
+      }
+    ],
+    "mentions": [],
+    "hashtags": [],
+    "links": [
+      "https://img.test/a.png"
+    ],
+    "plainText": "shot a and b"
+  },
+  {
+    "name": "a link whose end spans lines in the description of a linked image",
+    "input": "[![a [b](https://c.test/ \"t\nt\") d](https://img.test/x.png)](https://site.test/)\n\n> [![e [f](\n> https://g.test/) h](https://img.test/y.png)](https://site.test/y)",
+    "ast": [
+      {
+        "type": "paragraph",
+        "children": [
+          {
+            "type": "link",
+            "href": "https://site.test/",
+            "children": [
+              {
+                "type": "text",
+                "text": "a b d"
+              }
+            ]
+          }
+        ]
+      },
+      {
+        "type": "quote",
+        "children": [
+          {
+            "type": "paragraph",
+            "children": [
+              {
+                "type": "link",
+                "href": "https://site.test/y",
+                "children": [
+                  {
+                    "type": "text",
+                    "text": "e f h"
+                  }
+                ]
+              }
+            ]
+          }
+        ]
+      }
+    ],
+    "mentions": [],
+    "hashtags": [],
+    "links": [
+      "https://site.test/",
+      "https://site.test/y"
+    ],
+    "plainText": "a b d\ne f h"
+  },
+  {
+    "name": "a collapsed reference in the description of a linked image",
+    "input": "[![a [b][] d](https://img.test/x.png)](https://site.test/)\n\n[b]: https://c.test/",
+    "ast": [
+      {
+        "type": "paragraph",
+        "children": [
+          {
+            "type": "link",
+            "href": "https://site.test/",
+            "children": [
+              {
+                "type": "text",
+                "text": "a b d"
+              }
+            ]
+          }
+        ]
+      }
+    ],
+    "mentions": [],
+    "hashtags": [],
+    "links": [
+      "https://site.test/"
+    ],
+    "plainText": "a b d"
   },
   {
     "name": "an image with an empty alt text",

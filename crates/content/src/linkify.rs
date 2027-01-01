@@ -90,6 +90,15 @@ pub(crate) struct UrlFinder<'a> {
     /// The last view: it starts after a scheme, ends at `view.end` and holds `units` UTF-16 units.
     view: Range<usize>,
     units: usize,
+    /// Where the direction marks are (see [`is_direction_mark`]), in order.
+    marks: Vec<usize>,
+}
+
+/// The left-to-right, right-to-left and Arabic letter marks. A bare URL ends before one, as if the
+/// text ended there: right-to-left text often puts one right after a URL, and linkify-it would
+/// take it into the host or path. `@beacon/core` ends URLs at the same marks.
+fn is_direction_mark(c: char) -> bool {
+    matches!(c, '\u{200e}' | '\u{200f}' | '\u{61c}')
 }
 
 impl<'a> UrlFinder<'a> {
@@ -98,12 +107,22 @@ impl<'a> UrlFinder<'a> {
             text,
             view: 0..0,
             units: 0,
+            marks: text
+                .char_indices()
+                .filter(|&(_, c)| is_direction_mark(c))
+                .map(|(index, _)| index)
+                .collect(),
         }
     }
 
     /// Where the bare URL starting at `start` ends (exclusive), if one starts there. linkify-it
-    /// sees the text only up to `limit`; the inline rule's URLs also drop trailing asterisks.
+    /// sees the text only up to `limit`, or the first direction mark after `start`; the inline
+    /// rule's URLs also drop trailing asterisks.
     pub(crate) fn url_end(&mut self, start: usize, limit: usize, rule: UrlRule) -> Option<usize> {
+        let mark = self.marks[self.marks.partition_point(|&mark| mark < start)..]
+            .first()
+            .copied();
+        let limit = mark.map_or(limit, |mark| limit.min(mark));
         let rest = self.text.get(start..limit)?;
         let scheme = if starts_with_ignore_case(rest, "https:") {
             6
@@ -410,6 +429,17 @@ mod tests {
         assert_eq!(url("https://x_y.test"), None);
         assert_eq!(url("https:example.com"), None);
         assert_eq!(url("ftp://example.com"), None);
+    }
+
+    #[test]
+    fn ends_before_a_direction_mark() {
+        assert_eq!(
+            url("https://münchen.de\u{200f}"),
+            Some("https://münchen.de")
+        );
+        assert_eq!(url("https://x.test/a\u{200e}b"), Some("https://x.test/a"));
+        assert_eq!(url("https://x.test/a.\u{61c}"), Some("https://x.test/a"));
+        assert_eq!(url("https://\u{200f}x.test"), None);
     }
 
     #[test]

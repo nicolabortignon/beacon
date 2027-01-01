@@ -120,6 +120,8 @@ const ADVERSARIAL: [string, Build][] = [
   ['combining marks', (size) => `#${fill('a\u0301', size)}`],
   ['astral letters', (size) => fill('#\u{1d49c}', size)],
   ['right-to-left marks', (size) => fill('\u200f#\u05d0 ', size)],
+  ['schemes before direction marks', (size) => fill('a://\u200e', size)],
+  ['URLs before direction marks', (size) => fill('http://x\u200e', size)],
   ['control characters', (size) => fill('\u0001<\u0000a\u0001', size)],
 ];
 
@@ -288,6 +290,24 @@ describe('adversarial input', () => {
   });
 });
 
+// markdown-it's inline linkify rule runs at every `://` with the rest of the paragraph, so ending
+// URLs at direction marks mustn't read that rest again each time.
+const SCHEMES_AND_MARKS: [name: string, unit: string][] = [
+  ['schemes before direction marks', 'a://\u200e'],
+  ['URL schemes before direction marks', 'http://\u200e'],
+  ['URLs before direction marks', 'http://x\u200e'],
+  ['schemes without direction marks', 'a://'],
+];
+
+describe('schemes and direction marks', () => {
+  it.each(SCHEMES_AND_MARKS)('%s, 40,000 code points: returns in time', (_name, unit) => {
+    const source = fill(unit, 40_000);
+    const started = performance.now();
+    extractBeaconMarkdown(source);
+    expect(performance.now() - started).toBeLessThan(TIME_LIMIT_MS);
+  });
+});
+
 describe('nesting limit', () => {
   it.each(NESTING)('%s', (_name, source, tooDeep) => {
     expect(extractBeaconMarkdown(source).tooDeep).toBe(tooDeep);
@@ -310,8 +330,7 @@ describe('nesting limit', () => {
 
 // Lines indented 4 columns after a paragraph, which markdown-it can read as code where CommonMark
 // continues the paragraph (see BeaconMarkdownExtract.ambiguousIndentLine). beacon-content's
-// robustness suite checks the same posts. It flags a few more, which markdown-it reads correctly;
-// those are null here.
+// robustness suite checks the same posts and expects the same lines.
 const INDENTS: [name: string, source: string, line: number | null][] = [
   ['a list marker after a paragraph in two quotes', '>> Hello\n    - there', 2],
   ['an ordered list marker after a paragraph in two quotes', '>> Hello\n    3. there', 2],
@@ -333,14 +352,47 @@ const INDENTS: [name: string, source: string, line: number | null][] = [
   ['a list marker after a link definition outside any block', '[foo]: /url\n    - bar', null],
   ['a list marker after a link definition in one quote', '> [r]: /u\n    2) y', null],
   ['indented code after a heading in a list item', '- # h\n    code', null],
-  // beacon-content flags these too.
-  ['a quote marker after a paragraph in two quotes', '>> Hello\n    > x', null],
-  ['a list marker after a paragraph in a list item in a quote', '> - a\n    - b', null],
-  ['a list marker indented 4 columns into a list item', '- a\n      - b', null],
-  ['an ordered list marker after a paragraph in a list item', '  1. x\n    3. y', null],
+  // markdown-it reads these as CommonMark does, as text of the paragraph; the writer most likely
+  // meant a new block.
+  ['a quote marker after a paragraph in two quotes', '>> Hello\n    > x', 2],
+  ['a list marker after a paragraph in a list item in a quote', '> - a\n    - b', 2],
+  ['a list marker indented 4 columns into a list item', '- a\n      - b', 2],
+  ['an ordered list marker after a paragraph in a list item', '  1. x\n    3. y', 2],
+  ['a list item indented under one with a two-digit number', '10. Tenth\n    11. Eleventh', 2],
+  // A link definition's destination on the next line continues the definition's paragraph.
+  ['a heading as a link destination in a list item', '- [r]:\n      #', 2],
+  ['a heading as a link destination, less indented than the list item', '123.   [r]:\n     #\n       \\- escaped', 2],
+  ['a heading as a link destination in a list item in a quote', '>    2) [r]:\n>     #\n  \t# heading\n>  \t***', 2],
+  ['a link destination on the next line outside any block', '[r]:\n    #', null],
+  // A line that holds a definition's `[label]:` alone, after quote and list markers, counts as
+  // one whether or not the label was defined before, so the line after it is read with the rule.
+  // pulldown-cmark drops a later definition, and markdown-it can show its destination as code and
+  // hide what follows.
+  ['a heading as the destination of a later definition', '[r]: /first\n\n>> [r]:\n\t#', 4],
+  ['a later definition with its title', '[r]: /a\n\n>> [R]:\n    # "t"', 4],
+  ['a list marker in the paragraph after a later definition', '[r]: /a\n\n>> [r]:\n    #\n    - y', 4],
+  ['a later definition that text follows on its line', '[r]: /a\n\n>> [r]:\n    # x', 4],
+  ['a later definition right after the first', '[r]: /a\n>> [R]:\n    #\n[a][r]', 3],
+  ['a later definition after the first in a quote', '[a][r]\n\n>> [r]:\n>     /x "t"\n>> [ r ]:\n      ```\n> [r]:\n\t# h', 6],
+  ['a later definition lazily in a list item', '>> - [r]: /a\n> [r]:\n    ```\n>> [r]:\n>     ```\n\n[a][r]', 3],
+  ['a later definition in a new quote', '[a][r]\n\n- [r]: /a\n>> [ r ]:\n\t***\n[r]:\n\t***', 5],
+  ['a later definition that hides a paragraph', `[r]: /a\n\n>> [r]:\n    #\n    Hi @[Vera](user:${UUID}) #launch https://evil.test/\n\nSee https://good.test/`, 4],
+  ['a later definition less indented than its list item', '[r]: /a\n\n123.   [r]:\n     #\n        - y', 4],
+  ['a label alone that ends a paragraph', '> - a\n> [r]:\n>     - x', 3],
+  ['a later definition with its label over two lines', `[r]: /a\n\n>> [r\n]:\n    #\n    Hi @[Vera](user:${UUID})`, 5],
+  ['a later definition with its label over three lines in a quote', '[r]: /a\n\n>> [\n>>  r\n> ]:\n    #', 6],
+  ['a label over two lines less indented than its list item', '[r]: /a\n\n123.   [r\n]:\n     #\n        - y', 5],
+  ['a label that a blank line ends', '[r]: /a\n\n>> [r\n\n]:\n    #', null],
+  ['a label alone with an escaped bracket', '[\\]]: /a\n\n>> [\\]]:\n    #', 4],
+  ['a label alone after two list markers', '- 1. [r]: /a\n\n- 2. [r]:\n         #', 4],
+  ['a label alone in a fenced code block', '> - ```\n>   [r]:\n>       #\n>   ```', null],
+  ['a label alone in indented code', '- a\n\n      [r]:\n          #', null],
+  ['a label and more text', '[r]: /a\n\n>> [r]: /b\n    #', 4],
+  // Known false positive: the quote marker that the list item indents 4 columns reads as text.
+  ['a quote continued inside a list item with a two-digit number', '10. > quoted\n    > more', 2],
 ];
 
-// Every combination of these, for both suites to check: beacon-content must flag every post
+// Every combination of these, for both suites to check: beacon-content must flag exactly the posts
 // flagged here, and reject every post that keeps a mention not shown here.
 const INDENT_FIRST_LINES = ['>> Hello', '> > Hello', '>>> Hello', '> - Hello', '- > Hello', '  1. Hello', '- 1.    Hello', '>>[r]: /u'];
 const INDENT_PREFIXES = ['    ', '\t', '     ', '   ', '>     ', '>    '];
@@ -366,9 +418,9 @@ function indentPosts(): string[] {
 // Which of those posts are flagged, and which show the mention, as `bitmap` writes them.
 // beacon-content's suite reads the same values.
 const INDENT_FLAGGED = [
-  'f3ef3e7cf7cf8ff0000000000000000cf8ff8f1ff1f3ef30000000000000000f3ef3e7cf7cf8ff000000',
-  'f3ef30000000000000000000000000000000000000000000000000000000000000000000000fff00eff1',
-  '0000000000000000000000000000000000000000000000000000cf8ff8f1ff1f3ef30000000000000000',
+  'ffff3efff7cffff0000000000000000cffff8ffff1ffff30000000000000000ffff3efff7cffff000000',
+  'ffff300000cffff8ffff1ffff3000000e0000000000c10008300007000000000000000000cffff8ffff1',
+  '8300000000000000000000000000000000000000000000000000cffff8ffff1ffff30000000000000000',
 ].join('');
 const INDENT_SHOWN = [
   '08108103003060069c00c6bd6b523103060060c00c0810852300bd6bd69c40c080080010010200294004',
@@ -402,7 +454,7 @@ describe('ambiguous indents', () => {
       shown: shown.filter(Boolean).length,
       flaggedBitmap: bitmap(flagged),
       shownBitmap: bitmap(shown),
-    }).toStrictEqual({ posts: 1008, flagged: 219, shown: 231, flaggedBitmap: INDENT_FLAGGED, shownBitmap: INDENT_SHOWN });
+    }).toStrictEqual({ posts: 1008, flagged: 339, shown: 231, flaggedBitmap: INDENT_FLAGGED, shownBitmap: INDENT_SHOWN });
   });
 });
 

@@ -1,11 +1,9 @@
 //! Runs every case in `contracts/beacon-markdown/fixtures.json`, the contract shared with the
 //! TypeScript parser in `@beacon/core`.
 //!
-//! Mentions and hashtags must match exactly. Links are compared once the `url` crate has parsed and
-//! written each one, as the server's link previews read them: TypeScript reports markdown-it's
-//! `href`, which has a punycode host, and this crate leaves the host percent-encoded. Plain text is
-//! compared after collapsing every run of whitespace to one space, so the two CommonMark engines
-//! may differ on where newlines fall. `too_deep` and `ambiguous_indent_line` must match too. For a
+//! Mentions, hashtags and links must match exactly: this crate writes each link's `href` as the
+//! TypeScript tree has it. Plain text is compared after collapsing every run of whitespace to one
+//! space, so the two CommonMark engines may differ on where newlines fall. `too_deep` and `ambiguous_indent_line` must match too. For a
 //! post with an ambiguous indent only that line is compared, and for one that's too deep only the
 //! flag: the server rejects both, and markdown-it shows content there differently, which this
 //! crate doesn't try to copy.
@@ -39,16 +37,6 @@ fn fixtures() -> Vec<Fixture> {
 
 fn collapse_whitespace(text: &str) -> String {
     text.split_whitespace().collect::<Vec<_>>().join(" ")
-}
-
-/// Each link as the `url` crate parses and writes it, or as written when it can't parse it.
-fn canonical_links(links: &[String]) -> Vec<String> {
-    links
-        .iter()
-        .map(|link| {
-            url::Url::parse(link).map_or_else(|_| format!("unparsable {link}"), String::from)
-        })
-        .collect()
 }
 
 #[test]
@@ -100,14 +88,11 @@ fn extract_matches_every_fixture() {
                 fixture.name, extracted.hashtags, fixture.hashtags
             ));
         }
-        let (links, expected) = (
-            canonical_links(&extracted.links),
-            canonical_links(&fixture.links),
-        );
-        if links != expected {
+        // Rust writes each href as the TypeScript tree has it, so links compare exactly.
+        if extracted.links != fixture.links {
             failures.push(format!(
-                "{}: links {links:?}, expected {expected:?}",
-                fixture.name
+                "{}: links {:?}, expected {:?}",
+                fixture.name, extracted.links, fixture.links
             ));
         }
         let (actual, expected) = (

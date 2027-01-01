@@ -7,10 +7,13 @@
 //! columns that starts like a list item, quote, fence, heading or thematic break can end the
 //! paragraph and the blocks around it, and then reads as indented code. CommonMark, and
 //! pulldown-cmark with it, keeps it as text of the paragraph.
+//!
+//! `packages/core/src/markdown/indent.ts` reads lines the same way for the clients.
 
 use crate::prepare::list_marker_length;
 
-/// A line that continues a paragraph or heading, read after its block quote markers.
+/// A line that continues a paragraph, heading or link definition, read after its block quote
+/// markers.
 pub(crate) struct ContinuationLine {
     /// How many block quote markers it starts with.
     pub(crate) quote_markers: usize,
@@ -21,9 +24,19 @@ pub(crate) struct ContinuationLine {
     pub(crate) text_start: usize,
 }
 
+impl ContinuationLine {
+    /// Whether the line is ambiguous in a block inside `quotes` block quotes and `items` list
+    /// items. Without a list item around, it must miss at least two of the quotes: when only the
+    /// innermost misses it, markdown-it reads it as CommonMark does.
+    pub(crate) fn is_ambiguous(&self, quotes: usize, items: usize) -> bool {
+        self.indented_block_start && (items > 0 || self.quote_markers + 2 <= quotes)
+    }
+}
+
 /// Reads `line` (without its newline) as CommonMark matches block quote markers: up to 3 columns
 /// of indentation, a `>`, and one optional space that belongs to the marker. Tab stops are every 4
-/// columns from the start of the line.
+/// columns from the start of the line. List items aren't taken into account, so a marker that a
+/// list item indents by 4 or more columns counts as text.
 pub(crate) fn read_continuation_line(line: &[u8]) -> ContinuationLine {
     let mut quote_markers = 0;
     let mut index = 0;
@@ -65,6 +78,60 @@ pub(crate) fn read_continuation_line(line: &[u8]) -> ContinuationLine {
             text_start: next,
         };
     }
+}
+
+/// If `lines[open]`, after its block prefix (spaces, tabs, `>` and list markers), starts a link
+/// definition's label that ends with `]:` and nothing after it, so that its destination comes on
+/// the next line: the offset of the `[` and the number of the line where the label ends. The label
+/// can go on over later lines, each read after its spaces, tabs and `>`, up to a blank one. It
+/// needs a character other than a space or tab, and no unescaped bracket. The same as
+/// `labelAloneEnd` in `packages/core/src/markdown/indent.ts`.
+pub(crate) fn label_alone_end(lines: &[&str], open: usize) -> Option<(usize, usize)> {
+    let mut line = lines.get(open)?.as_bytes();
+    let mut index = 0;
+    loop {
+        match line.get(index) {
+            Some(b' ' | b'\t' | b'>') => index += 1,
+            Some(_) => match list_marker_length(&line[index..]) {
+                0 => break,
+                marker => index += marker,
+            },
+            None => return None,
+        }
+    }
+    let bracket = index;
+    if line.get(bracket) != Some(&b'[') {
+        return None;
+    }
+    let mut close = open;
+    let mut text = false;
+    index += 1;
+    loop {
+        if index >= line.len() {
+            close += 1;
+            line = lines.get(close)?.as_bytes();
+            index = line
+                .iter()
+                .position(|byte| !matches!(byte, b' ' | b'\t' | b'>'))?;
+        }
+        match line[index] {
+            b']' => break,
+            b'[' => return None,
+            b'\\' if index + 1 < line.len() => index += 1,
+            b' ' | b'\t' => {
+                index += 1;
+                continue;
+            }
+            _ => {}
+        }
+        text = true;
+        index += 1;
+    }
+    let rest = &line[index + 1..];
+    let alone = text
+        && rest.first() == Some(&b':')
+        && rest[1..].iter().all(|&byte| matches!(byte, b' ' | b'\t'));
+    alone.then_some((bracket, close))
 }
 
 /// Whether `text` starts like a list item, block quote, fenced code block, ATX heading or
@@ -111,6 +178,41 @@ mod tests {
                 markers,
                 "{line:?}"
             );
+        }
+    }
+
+    #[test]
+    fn finds_a_label_alone_after_the_block_prefix() {
+        for (post, expected) in [
+            ("[r]:", Some((0, 0))),
+            (">> [r]:  \t", Some((3, 0))),
+            ("> - 12) [ a b ]:", Some((8, 0))),
+            ("-\t>[r]:", Some((3, 0))),
+            ("    [r]:", Some((4, 0))),
+            ("[\\]]:", Some((0, 0))),
+            ("[a\\[b]:", Some((0, 0))),
+            ("[\u{e9}]:", Some((0, 0))),
+            ("[r\n]:\nx", Some((0, 1))),
+            (">> [\n>>  r\n> ]: \n/u", Some((3, 2))),
+            ("[r]: /a", None),
+            ("[r]", None),
+            ("[r] :", None),
+            ("[ \t]:", None),
+            ("[]:", None),
+            ("[\n]:", None),
+            ("[a[b]:", None),
+            ("[a\\]:", None),
+            ("[a\n\nb]:", None),
+            ("[a\n>>\nb]:", None),
+            ("[a\n[b]:", None),
+            ("[a", None),
+            ("x [r]:", None),
+            ("-[r]:", None),
+            ("1234567890. [r]:", None),
+            ("", None),
+        ] {
+            let lines: Vec<&str> = post.split('\n').collect();
+            assert_eq!(label_alone_end(&lines, 0), expected, "{post:?}");
         }
     }
 
