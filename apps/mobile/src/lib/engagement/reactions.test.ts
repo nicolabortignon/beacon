@@ -3,6 +3,7 @@ import { describe, expect, it } from 'vitest';
 import { noReactionsFixture } from '../../test/fixtures';
 import { API_TIMEOUT_MS } from '../api';
 import {
+  CONFIRMED_REACTION_WINDOW_MS,
   initialReactionSync,
   parseReactionCountsParam,
   predatesConfirmation,
@@ -179,8 +180,10 @@ describe('predatesConfirmation', () => {
     expect(predatesConfirmation(summary(), confirmed, NOW + API_TIMEOUT_MS - 1)).toBe(true);
   });
 
-  it('trusts reloads once any request made before the reaction would have timed out', () => {
-    expect(predatesConfirmation(summary({ like: 1 }, 'like'), confirmed, NOW + API_TIMEOUT_MS)).toBe(false);
+  it('trusts reloads once any request made before the reaction would have timed out and its answer reached the screen', () => {
+    expect(CONFIRMED_REACTION_WINDOW_MS).toBe(API_TIMEOUT_MS + 2_000);
+    expect(predatesConfirmation(summary({ like: 1 }, 'like'), confirmed, NOW + API_TIMEOUT_MS + 1_000)).toBe(true);
+    expect(predatesConfirmation(summary({ like: 1 }, 'like'), confirmed, NOW + CONFIRMED_REACTION_WINDOW_MS)).toBe(false);
   });
 
   it('trusts a reload that agrees with the person’s reaction, whatever others did', () => {

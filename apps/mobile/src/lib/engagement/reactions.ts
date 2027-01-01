@@ -130,12 +130,18 @@ export interface ConfirmedReaction {
 }
 
 /**
+ * How long after a confirmed reaction a reload can still be one asked for before it: the API's time
+ * limit, which a request made earlier can't outlast, plus a margin for its answer to reach the screen.
+ */
+export const CONFIRMED_REACTION_WINDOW_MS = API_TIMEOUT_MS + 2_000;
+
+/**
  * Whether a summary from a reload was asked for before the person's last confirmed reaction: it
- * disagrees with that reaction and arrives within the API's time limit of it, which a request made
- * earlier can't outlast. Such a summary would undo the reaction, so it's ignored.
+ * disagrees with that reaction and arrives within the window after it. Such a summary would undo
+ * the reaction, so it's ignored.
  */
 export function predatesConfirmation(summary: ReactionSummary, confirmed: ConfirmedReaction | undefined, now: number): boolean {
-  return confirmed !== undefined && now - confirmed.at < API_TIMEOUT_MS && summary.viewerReaction !== confirmed.summary.viewerReaction;
+  return confirmed !== undefined && now - confirmed.at < CONFIRMED_REACTION_WINDOW_MS && summary.viewerReaction !== confirmed.summary.viewerReaction;
 }
 
 /** What to show: the server's summary with the person's latest choice. */

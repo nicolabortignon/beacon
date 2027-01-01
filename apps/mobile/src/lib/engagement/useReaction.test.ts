@@ -33,12 +33,14 @@ function server() {
 
 const networkError: ApiResult<ReactionSummary> = { ok: false, error: { kind: 'network' } };
 
-function renderReaction(initial: ReactionSummary) {
+/** `client` is the session's API client: a new one for each sign-in, server and signed-out state. */
+function renderReaction(initial: ReactionSummary, client: ApiClient = api) {
   const onConfirmed = vi.fn();
   const onFailed = vi.fn();
-  const hook = renderHook((props: { summary: ReactionSummary }) => useReaction({ api, target: { kind: 'post', id: 'p-1' }, summary: props.summary, onConfirmed, onFailed }), {
-    initialProps: { summary: initial },
-  });
+  const hook = renderHook(
+    (props: { summary: ReactionSummary }) => useReaction({ api: client, target: { kind: 'post', id: 'p-1' }, summary: props.summary, onConfirmed, onFailed }),
+    { initialProps: { summary: initial } },
+  );
   return { hook, onConfirmed, onFailed, shown: () => hook.result.current.shown };
 }
 
@@ -125,6 +127,20 @@ describe('useReaction', () => {
       expect(again.shown()).toEqual(summary({ thanks: 1 }, 'thanks'));
       expect(again.onConfirmed).toHaveBeenCalledWith(summary({ thanks: 1 }, 'thanks'));
     });
+  });
+
+  it('keeps confirmed reactions to the session: after signing out, another person doesn’t get them', async () => {
+    const calls = server();
+    const first = renderReaction(summary({ like: 2 }), { ...api } as ApiClient);
+    act(() => first.hook.result.current.choose('love'));
+    await calls[0]!.answer({ ok: true, data: summary({ like: 2, love: 1 }, 'love') });
+    first.hook.unmount();
+
+    const other = renderReaction(summary({ like: 2 }), { ...api } as ApiClient);
+    expect(other.shown()).toEqual(summary({ like: 2 }));
+    expect(other.onConfirmed).not.toHaveBeenCalled();
+    other.hook.rerender({ summary: summary({ like: 3 }) });
+    expect(other.shown()).toEqual(summary({ like: 3 }));
   });
 
   it('follows a reaction confirmed on another screen showing the same post', async () => {

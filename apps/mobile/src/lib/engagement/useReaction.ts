@@ -2,12 +2,14 @@
 // shows at once, requests go one at a time with the latest choice, and a failure goes back to the
 // server's summary and is reported. A reload asked for before the person's reaction was confirmed
 // can't undo it, on any screen: the confirmed summary stays, and goes back where the reload went.
+// Confirmations belong to the session, so another sign-in, person or server never sees them.
 
 import type { ReactionSummary, ReactionType } from '@beacon/core';
 import { useCallback, useEffect, useRef, useState } from 'react';
 import type { ApiClient, ApiError } from '../api';
 import { removeReaction, setReaction, type ReactionTarget } from '../engagementApi';
 import {
+  CONFIRMED_REACTION_WINDOW_MS,
   initialReactionSync,
   predatesConfirmation,
   reactionRequest,
@@ -18,18 +20,34 @@ import {
   type ReactionSyncAction,
 } from './reactions';
 
-/** The person's latest confirmed reactions, by post or comment, shared by every screen showing them. */
-const confirmations = new Map<string, ConfirmedReaction>();
+/**
+ * The person's latest confirmed reactions, by post or comment, shared by every screen showing them.
+ * Kept per API client: the session makes a new one for each sign-in, server and signed-out state,
+ * so a new session starts with none, and an old session's go with its client.
+ */
+let confirmations = new WeakMap<ApiClient, Map<string, ConfirmedReaction>>();
 const keyOf = (kind: ReactionTarget['kind'], id: string) => `${kind}:${id}`;
 
 /** Forgets confirmed reactions, between tests. */
 export function forgetConfirmedReactions(): void {
-  confirmations.clear();
+  confirmations = new WeakMap();
+}
+
+function confirm(api: ApiClient, kind: ReactionTarget['kind'], id: string, summary: ReactionSummary): void {
+  const now = Date.now();
+  let session = confirmations.get(api);
+  if (session === undefined) {
+    session = new Map();
+    confirmations.set(api, session);
+  }
+  // Older ones can't make a reload stale any more.
+  for (const [key, confirmed] of session) if (now - confirmed.at >= CONFIRMED_REACTION_WINDOW_MS) session.delete(key);
+  session.set(keyOf(kind, id), { summary, at: now });
 }
 
 /** The confirmed summary when `summary` was asked for before it; null when `summary` can be trusted. */
-function newerConfirmed(kind: ReactionTarget['kind'], id: string, summary: ReactionSummary): ReactionSummary | null {
-  const confirmed = confirmations.get(keyOf(kind, id));
+function newerConfirmed(api: ApiClient, kind: ReactionTarget['kind'], id: string, summary: ReactionSummary): ReactionSummary | null {
+  const confirmed = confirmations.get(api)?.get(keyOf(kind, id));
   return confirmed !== undefined && predatesConfirmation(summary, confirmed, Date.now()) ? confirmed.summary : null;
 }
 
@@ -56,7 +74,7 @@ export function useReaction({ api, target, summary, onConfirmed, onFailed }: Use
   const { kind, id } = target;
   // Shown again with a copy from before the person's reaction (a card scrolled back into view after
   // a reload): start from the confirmed summary, and put it back where the copy came from.
-  const [stale] = useState(() => newerConfirmed(kind, id, summary));
+  const [stale] = useState(() => newerConfirmed(api, kind, id, summary));
   const [state, setState] = useState(() => initialReactionSync(stale ?? summary));
   // The state as of the last action, ahead of the next render, for answers that arrive in between.
   const latest = useRef(state);
@@ -87,7 +105,7 @@ export function useReaction({ api, target, summary, onConfirmed, onFailed }: Use
       return;
     }
     dispatch({ type: 'sent', summary: result.data });
-    confirmations.set(keyOf(kind, id), { summary: result.data, at: Date.now() });
+    confirm(api, kind, id, result.data);
     // The person changed their mind meanwhile: send that, and pass on only the final answer.
     if (reactionRequest(latest.current) !== null) send();
     else callbacks.current.onConfirmed?.(result.data);
@@ -98,11 +116,11 @@ export function useReaction({ api, target, summary, onConfirmed, onFailed }: Use
   useEffect(() => {
     if (summary === lastSummary.current) return;
     lastSummary.current = summary;
-    const confirmed = newerConfirmed(kind, id, summary);
+    const confirmed = newerConfirmed(api, kind, id, summary);
     if (confirmed === null) dispatch({ type: 'external', summary });
     // Asked for before the person's reaction: keep theirs, and put it back where the reload went.
     else callbacks.current.onConfirmed?.(confirmed);
-  }, [summary, dispatch, kind, id]);
+  }, [summary, dispatch, api, kind, id]);
 
   const choose = useCallback(
     (reaction: ReactionType | null) => {
