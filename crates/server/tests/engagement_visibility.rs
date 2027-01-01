@@ -1,6 +1,7 @@
 //! Everything attached to a post follows the post, on every engagement endpoint:
 //! - outsiders get exactly the 404 of a post that doesn't exist, for a secret group's posts
 //!   (the organisation's owners and admins included) and for a closed group's;
+//! - so does everyone, its author included, once the post is deleted;
 //! - non-members of an open group read everything but get 403 for writing;
 //! - archived groups answer 409, except for deleting comments.
 //!
@@ -162,6 +163,17 @@ impl Thread {
     }
 }
 
+/// The answer about a post that doesn't exist, as `by` gets it.
+async fn no_such_post(app: &TestApp, by: &Person) -> (StatusCode, Value) {
+    let nothing = answer(
+        app.send(by.get(&format!("/api/v1/posts/{}/comments", Uuid::now_v7())))
+            .await,
+    )
+    .await;
+    assert_eq!(nothing.0, StatusCode::NOT_FOUND);
+    nothing
+}
+
 #[sqlx::test(migrator = "beacon_server::db::MIGRATOR")]
 #[cfg_attr(not(db_tests), ignore = "needs Postgres: set DATABASE_URL")]
 async fn outsiders_get_404_for_everything_attached_to_secret_and_closed_posts(db: PgPool) {
@@ -171,12 +183,7 @@ async fn outsiders_get_404_for_everything_attached_to_secret_and_closed_posts(db
     let ada = app.person("Ada", "member").await;
     let grace = app.person("Grace", "member").await;
     let outsider = app.person("Otto", "member").await;
-    let nothing = answer(
-        app.send(owner.get(&format!("/api/v1/posts/{}/comments", Uuid::now_v7())))
-            .await,
-    )
-    .await;
-    assert_eq!(nothing.0, StatusCode::NOT_FOUND);
+    let nothing = no_such_post(&app, &owner).await;
 
     for privacy in ["secret", "closed"] {
         let group = app.group(&ada, privacy, privacy).await;
@@ -225,6 +232,41 @@ async fn outsiders_get_404_for_everything_attached_to_secret_and_closed_posts(db
             "{privacy}: nothing changed"
         );
     }
+}
+
+#[sqlx::test(migrator = "beacon_server::db::MIGRATOR")]
+#[cfg_attr(not(db_tests), ignore = "needs Postgres: set DATABASE_URL")]
+async fn everything_attached_to_a_deleted_post_is_gone_for_everyone(db: PgPool) {
+    let app = TestApp::new(db);
+    let owner = app.organisation().await;
+    let ada = app.person("Ada", "member").await;
+    let grace = app.person("Grace", "member").await;
+    let group = app.group(&ada, "Engines", "open").await;
+    app.make_member(&group, &grace, "member").await;
+    let thread = Thread::new(&app, &ada, &grace, &group).await;
+    let nothing = no_such_post(&app, &owner).await;
+    let deleted = app.send(ada.delete(&post_uri(&thread.post, ""))).await;
+    assert_eq!(deleted.status(), StatusCode::NO_CONTENT);
+    let before = thread.state(&app).await;
+
+    // Its author, who is also the group's admin; a member; and the organisation's owner.
+    for person in [&ada, &grace, &owner] {
+        let mut calls = thread.reads(person);
+        calls.extend(thread.writes(person));
+        calls.push((
+            "GET seen-by",
+            person.get(&post_uri(&thread.post, "/seen-by")),
+        ));
+        for (label, call) in calls {
+            let (status, problem) = answer(app.send(call).await).await;
+            assert_eq!((status, &problem), (nothing.0, &nothing.1), "{label}");
+        }
+        let report = person
+            .post("/api/v1/post-views")
+            .json(json!({"postIds": [thread.post["id"]]}));
+        assert_eq!(app.send(report).await.status(), StatusCode::NO_CONTENT);
+    }
+    assert_eq!(thread.state(&app).await, before, "nothing changed");
 }
 
 #[sqlx::test(migrator = "beacon_server::db::MIGRATOR")]
