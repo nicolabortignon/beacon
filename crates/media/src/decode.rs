@@ -204,6 +204,10 @@ fn webp(bytes: &[u8], deadline: &Deadline) -> Result<Decoded, MediaError> {
     let failed = |e: image_webp::DecodingError| deadline.too_slow_or(unreadable("WebP", e));
     let mut decoder = image_webp::WebPDecoder::new(deadline.reader(bytes)).map_err(failed)?;
     decoder.set_memory_limit(WEBP_CHUNK_LIMIT);
+    // Lossy data is read before its macroblocks are decoded, so the decoder asks as it goes.
+    if let Some(cancel) = deadline.cancel_check() {
+        decoder.set_cancel(cancel);
+    }
     let (width, height) = decoder.dimensions();
     let channels = if decoder.has_alpha() { 4 } else { 3 };
     let len = decoder
@@ -232,6 +236,67 @@ mod tests {
     use std::time::Instant;
 
     use super::*;
+
+    /// A lossy WebP of a flat `width` × `height` key frame: zeroed partitions, large enough for
+    /// every macroblock.
+    fn flat_lossy(width: u16, height: u16) -> Vec<u8> {
+        let partition = 16 + usize::from(width) * usize::from(height) / 256;
+        let tag = (1_u32 << 4) | ((partition as u32) << 5);
+        let len = 10 + 2 * partition;
+        let mut out = b"RIFF".to_vec();
+        out.extend_from_slice(&((12 + len + len % 2) as u32).to_le_bytes());
+        out.extend_from_slice(b"WEBPVP8 ");
+        out.extend_from_slice(&(len as u32).to_le_bytes());
+        out.extend_from_slice(&tag.to_le_bytes()[..3]);
+        out.extend_from_slice(&[0x9D, 0x01, 0x2A]);
+        out.extend_from_slice(&width.to_le_bytes());
+        out.extend_from_slice(&height.to_le_bytes());
+        out.resize(20 + len + len % 2, 0);
+        out
+    }
+
+    #[test]
+    fn lossy_webp_decoding_asks_whether_to_stop_once_a_macroblock_row() {
+        use std::sync::Arc;
+        use std::sync::atomic::{AtomicU32, Ordering};
+
+        // 64 × 48: three rows of macroblocks, decoded and then filtered.
+        let bytes = flat_lossy(64, 48);
+        let decode = |cancel: fn(u32) -> bool| {
+            let calls = Arc::new(AtomicU32::new(0));
+            let counted = Arc::clone(&calls);
+            let mut decoder = image_webp::WebPDecoder::new(std::io::Cursor::new(&bytes)).unwrap();
+            decoder.set_cancel(move || cancel(counted.fetch_add(1, Ordering::Relaxed) + 1));
+            let mut pixels = vec![0; decoder.output_buffer_size().unwrap()];
+            let result = decoder.read_image(&mut pixels);
+            (result.is_ok(), calls.load(Ordering::Relaxed))
+        };
+        assert_eq!(decode(|_| false), (true, 6));
+        // Told to stop at the second row, it stops there.
+        assert_eq!(decode(|call| call == 2), (false, 2));
+    }
+
+    #[test]
+    fn lossy_webp_decoding_stops_at_the_deadline() {
+        // A lossy image's data is read before its macroblocks are decoded, so the reader can't
+        // stop it; the decoder itself asks at each row. Timed against a whole decode, whatever the
+        // build's speed: a deadline a quarter of the way in stops it well before the end.
+        let bytes = flat_lossy(2048, 2048);
+        let dimensions = probe::probe(&bytes, ImageFormat::WebP).unwrap();
+        let start = Instant::now();
+        decode(&bytes, ImageFormat::WebP, &dimensions, &Deadline::new(None)).unwrap();
+        let whole = start.elapsed();
+        let start = Instant::now();
+        let deadline = Deadline::new(Some(start + whole / 4));
+        let result = decode(&bytes, ImageFormat::WebP, &dimensions, &deadline);
+        let elapsed = start.elapsed();
+        assert!(
+            matches!(result, Err(MediaError::TooSlow)),
+            "{:?}",
+            result.as_ref().err()
+        );
+        assert!(elapsed < whole * 3 / 4, "{elapsed:?} of {whole:?}");
+    }
 
     #[test]
     fn every_still_stops_decoding_at_its_deadline() {

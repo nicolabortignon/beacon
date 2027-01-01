@@ -28,6 +28,14 @@ LICENSE-APACHE). The workspace `Cargo.toml` swaps it in with `[patch.crates-io]`
   refused before anything is allocated for it. Beacon's estimate counts the chunk once, and
   Beacon refuses one larger than 4 bytes a pixel and a megabyte.
 
+- **Lossy decoding that can stop** (`src/lossy/mod.rs`, `src/decoder.rs`).
+  `WebPDecoder::set_cancel` takes a function that decoding a lossy frame asks once a macroblock
+  row, in the decoding pass and in the loop-filtering pass. When it says so, decoding stops with
+  an I/O error of kind `TimedOut`. Beacon's deadline otherwise works by cutting the file short as
+  a decoder reads it, but the lossy decoder reads all of a frame's data before it decodes a
+  macroblock: 8000 × 8000 of noise at quality 95 gave up on a 1 s deadline only after 3.9 s
+  (10 to 12 s on the NAS's N100), and now does at 1.0 s.
+
 - **No dev-dependencies** (`Cargo.toml`). They include bindings to libwebp, which is C, and
   Beacon never builds this crate's own tests. The published `Cargo.lock`, which listed them, is
   gone too; `.cargo-ok`, a marker of Cargo's registry cache, was never part of the package.

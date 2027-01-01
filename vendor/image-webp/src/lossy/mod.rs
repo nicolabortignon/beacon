@@ -1263,16 +1263,34 @@ impl<R: Read> Vp8Decoder<R> {
         (filter_level, interior_limit, hev_threshold)
     }
 
-    /// Decodes the current frame, whose `len` bytes `r` holds (Beacon patch: `len`).
-    pub fn decode_frame(r: R, len: u64) -> Result<Frame, DecodingError> {
+    /// Decodes the current frame, whose `len` bytes `r` holds, stopping if `cancel` says so
+    /// (Beacon patch: `len` and `cancel`).
+    pub fn decode_frame(
+        r: R,
+        len: u64,
+        cancel: Option<&(dyn Fn() -> bool + Send + Sync)>,
+    ) -> Result<Frame, DecodingError> {
         let decoder = Self::new(r, len);
-        decoder.decode_frame_()
+        decoder.decode_frame_(cancel)
     }
 
-    fn decode_frame_(mut self) -> Result<Frame, DecodingError> {
+    fn decode_frame_(
+        mut self,
+        cancel: Option<&(dyn Fn() -> bool + Send + Sync)>,
+    ) -> Result<Frame, DecodingError> {
         self.read_frame_header()?;
 
+        // Beacon patch: the frame's data is all read by now, so no reader can stop what follows;
+        // `cancel` is asked once a macroblock row instead.
+        let stop = || match cancel {
+            Some(cancel) if cancel() => Err(DecodingError::IoError(
+                std::io::ErrorKind::TimedOut.into(),
+            )),
+            _ => Ok(()),
+        };
+
         for mby in 0..self.mbheight as usize {
+            stop()?;
             let p = mby % self.num_partitions as usize;
             self.left = PreviousMacroBlock::default();
 
@@ -1307,6 +1325,7 @@ impl<R: Read> Vp8Decoder<R> {
 
         //do loop filtering
         for mby in 0..self.mbheight as usize {
+            stop()?;
             for mbx in 0..self.mbwidth as usize {
                 let mb = self.macroblocks[mby * self.mbwidth as usize + mbx];
                 self.loop_filter(mbx, mby, &mb);
