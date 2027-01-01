@@ -29,13 +29,17 @@ export default function HomeScreen() {
   const posts = useFeed({ scope: HOME, load, markSeen });
   // Home is mounted while signed in (the first tab), so the pending announcements are kept here.
   usePendingAnnouncementsUpdates(api);
-  // Pulling to refresh checks the announcements above the posts too.
-  const refreshPosts = posts.refresh;
+  // Pulling to refresh, or trying a failed first load again, checks the announcements above the posts too.
+  const { refresh: refreshPosts, retry: retryPosts } = posts;
   const refresh = useCallback(() => {
     announcementsStore.invalidate();
     refreshPosts();
   }, [refreshPosts]);
-  const feed = { ...posts, refresh };
+  const retry = useCallback(() => {
+    announcementsStore.invalidate();
+    retryPosts();
+  }, [retryPosts]);
+  const feed = { ...posts, refresh, retry };
 
   return (
     <Screen

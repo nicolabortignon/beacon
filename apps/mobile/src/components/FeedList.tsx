@@ -14,7 +14,7 @@ import type { IconName } from '@/components/Icon';
 import { PostCard, usePostMenu } from '@/components/PostCard';
 import type { ApiError } from '@/lib/api';
 import { usePostViewability } from '@/lib/engagement/useViewReporting';
-import { newPostsAnnouncement, pendingCount, type FeedRow } from '@/lib/feed';
+import { newPostsAnnouncement, pendingCount, pullToRefresh, type FeedRow } from '@/lib/feed';
 import type { Feed } from '@/lib/useFeed';
 import { useNow } from '@/lib/useNow';
 
@@ -58,6 +58,7 @@ export function FeedList({ feed, showGroup, empty, loadingLabel, bottomInset = f
   const openMenu = usePostMenu();
   const list = useRef<FlatList<FeedRow>>(null);
   const { state, rows } = feed;
+  const pull = pullToRefresh(state);
 
   // FlatList needs the same callback for its whole life; it reads the latest feed through a ref.
   const shown = useRef(feed.postsShown);
@@ -92,7 +93,7 @@ export function FeedList({ feed, showGroup, empty, loadingLabel, bottomInset = f
         onEndReached={feed.loadMore}
         onEndReachedThreshold={0.5}
         refreshing={feedRefreshing(feed)}
-        onRefresh={state.loaded ? feed.refresh : undefined}
+        onRefresh={pull === 'refresh' ? feed.refresh : pull === 'retry' ? feed.retry : undefined}
         viewabilityConfigCallbackPairs={viewability}
         style={{ flex: 1 }}
         contentContainerStyle={{

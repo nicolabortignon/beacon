@@ -6,6 +6,7 @@
 import type { Announcement } from '@beacon/core';
 import { AnnouncementBanner, announcementDoneMessage, useTheme } from '@beacon/ui-native';
 import { useRouter } from 'expo-router';
+import { useEffect, useRef } from 'react';
 import { AccessibilityInfo, Alert, View } from 'react-native';
 import { ACKNOWLEDGE_GONE_MESSAGE, acknowledgeFailureDialog, bannerOf } from '@/lib/announcements';
 import { useApi } from '@/lib/session';
@@ -43,6 +44,14 @@ export function PinnedAnnouncements() {
   const { spacing } = useTheme();
   const now = useNow();
   const { items, acknowledgingIds, acknowledge } = usePendingAnnouncements(api);
+  // An answer that arrives after Home has gone (signing out removes it) says nothing.
+  const mounted = useRef(false);
+  useEffect(() => {
+    mounted.current = true;
+    return () => {
+      mounted.current = false;
+    };
+  }, []);
   if (items.length === 0) return null;
   return (
     <View style={{ gap: spacing[300], marginBottom: spacing[300] }}>
@@ -53,7 +62,9 @@ export function PinnedAnnouncements() {
           onOpen={() => router.push({ pathname: '/posts/[id]', params: { id: announcement.postId } })}
           isAcknowledging={acknowledgingIds.has(announcement.id)}
           onAcknowledge={() => {
-            void acknowledge(announcement).then((outcome) => tellOutcome(announcement, outcome));
+            void acknowledge(announcement).then((outcome) => {
+              if (mounted.current) tellOutcome(announcement, outcome);
+            });
           }}
         />
       ))}
