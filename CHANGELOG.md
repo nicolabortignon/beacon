@@ -7,6 +7,11 @@ Each release opens with a one-line summary: a sentence under its heading, before
 
 ## [Unreleased]
 
+Notifications show each person's initials in their own colour, as everywhere else.
+
+### Fixed
+- Notifications now show the initials of whoever did it in that person's own colour, on the web and in the mobile app, instead of grey for everyone.
+
 ## [0.0.29] - 2027-01-01
 
 Profiles show the whole reporting line, from the top of the organisation down to the person's manager.
