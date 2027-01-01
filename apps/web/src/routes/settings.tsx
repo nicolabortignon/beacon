@@ -1,4 +1,5 @@
 import {SideNav, SideNavItem, SideNavItemContent, SideNavItemLink, Text} from '@react-spectrum/s2';
+import ContrastIcon from '@react-spectrum/s2/icons/Contrast';
 import LockIcon from '@react-spectrum/s2/icons/Lock';
 import UserIcon from '@react-spectrum/s2/icons/User';
 import {style} from '@react-spectrum/s2/style' with {type: 'macro'};
@@ -6,7 +7,8 @@ import {Outlet, useLocation} from '@tanstack/react-router';
 
 const SETTINGS = [
   {href: '/settings/profile', label: 'Profile', Icon: UserIcon},
-  {href: '/settings/security', label: 'Security', Icon: LockIcon}
+  {href: '/settings/security', label: 'Security', Icon: LockIcon},
+  {href: '/settings/options', label: 'Options', Icon: ContrastIcon}
 ] as const;
 
 const layout = style({

@@ -1,4 +1,4 @@
-import {normaliseHashtag} from '@beacon/core';
+import {normaliseHashtag, parseSearchType, type SearchType} from '@beacon/core';
 import {ProgressCircle} from '@react-spectrum/s2';
 import {style} from '@react-spectrum/s2/style' with {type: 'macro'};
 import {type QueryClient, QueryClientProvider} from '@tanstack/react-query';
@@ -33,6 +33,7 @@ const pages = {
   home: lazyRouteComponent(() => import('./routes/home'), 'HomePage'),
   post: lazyRouteComponent(() => import('./routes/post'), 'PostPage'),
   hashtag: lazyRouteComponent(() => import('./routes/hashtag'), 'HashtagPage'),
+  search: lazyRouteComponent(() => import('./routes/search'), 'SearchPage'),
   groups: lazyRouteComponent(() => import('./routes/groups'), 'GroupsPage'),
   group: lazyRouteComponent(() => import('./routes/group'), 'GroupPage'),
   people: lazyRouteComponent(() => import('./routes/people'), 'PeoplePage'),
@@ -46,6 +47,10 @@ const pages = {
   securitySettings: lazyRouteComponent(
     () => import('./routes/settings-security'),
     'SecuritySettingsPage'
+  ),
+  optionsSettings: lazyRouteComponent(
+    () => import('./routes/settings-options'),
+    'OptionsSettingsPage'
   ),
   admin: lazyRouteComponent(() => import('./routes/admin-people'), 'AdminLayout'),
   adminPeople: lazyRouteComponent(() => import('./routes/admin-people'), 'AdminPeoplePage'),
@@ -130,11 +135,26 @@ const hashtagRoute = createRoute({
   notFoundComponent: NotFoundPage
 });
 
+/** A UUID, as Beacon's IDs are. */
+const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+
 /** Search text from the address, trimmed; empty means none. (Numbers arrive parsed as JSON.) */
 function searchText(value: unknown): string | undefined {
   const text = value == null ? '' : String(value).trim();
   return text === '' ? undefined : text;
 }
+
+const searchRoute = createRoute({
+  getParentRoute: () => shellRoute,
+  path: 'search',
+  // Every key is set explicitly: the router merges this over the raw parameters. `all` is the
+  // default type, so it stays out of the address.
+  validateSearch: (search: Record<string, unknown>): {q?: string; type?: SearchType} => {
+    const type = parseSearchType(search.type);
+    return {q: searchText(search.q), type: type === 'all' ? undefined : type};
+  },
+  component: pages.search
+});
 
 const groupsRoute = createRoute({
   getParentRoute: () => shellRoute,
@@ -194,8 +214,15 @@ const peopleRoute = createRoute({
   getParentRoute: () => shellRoute,
   path: 'people',
   // The router merges what this returns over the raw parameters, so every key is set explicitly.
-  // (A search for "123" arrives as a number, since parameters are parsed as JSON.)
-  validateSearch: (search: Record<string, unknown>): {q?: string} => ({q: searchText(search.q)}),
+  // (A search for "123" arrives as a number, since parameters are parsed as JSON.) `focus` is the
+  // person the org chart opens at: a UUID, or nothing.
+  validateSearch: (
+    search: Record<string, unknown>
+  ): {q?: string; tab?: 'org-chart'; focus?: string} => ({
+    q: searchText(search.q),
+    tab: search.tab === 'org-chart' ? 'org-chart' : undefined,
+    focus: typeof search.focus === 'string' && UUID.test(search.focus) ? search.focus : undefined
+  }),
   component: pages.people
 });
 
@@ -232,6 +259,12 @@ const securitySettingsRoute = createRoute({
   getParentRoute: () => settingsRoute,
   path: 'security',
   component: pages.securitySettings
+});
+
+const optionsSettingsRoute = createRoute({
+  getParentRoute: () => settingsRoute,
+  path: 'options',
+  component: pages.optionsSettings
 });
 
 /** Organisation admin, for owners and admins only. */
@@ -320,6 +353,7 @@ const routeTree = rootRoute.addChildren([
     homeRoute,
     postRoute,
     hashtagRoute,
+    searchRoute,
     groupsRoute,
     groupRoute,
     chatRoute,
@@ -327,7 +361,12 @@ const routeTree = rootRoute.addChildren([
     meRoute,
     peopleRoute,
     personRoute,
-    settingsRoute.addChildren([settingsIndexRoute, profileSettingsRoute, securitySettingsRoute]),
+    settingsRoute.addChildren([
+      settingsIndexRoute,
+      profileSettingsRoute,
+      securitySettingsRoute,
+      optionsSettingsRoute
+    ]),
     adminRoute.addChildren([adminIndexRoute, adminPeopleRoute, adminSampleDataRoute]),
     changelogRoute,
     unknownPageRoute

@@ -17,6 +17,40 @@ A realtime event stream for the apps to come: signed-in clients hear within a se
 ### Security
 - Signing out, or signing a device out, closes that session's sockets at once; deactivation closes them within 5 seconds. Sockets opened with the cookie from another site's page are refused. Cursors are sealed by the server, so they never show how much happened in groups a person can't read.
 
+## [0.0.18] - 2027-01-01
+
+Search: find people, groups, posts and comments, with suggestions as you type.
+
+### Added
+- Search, on web and mobile: people, groups, posts and comments, with matches highlighted. It finds only what you may see: active people, groups you can see (secret groups only if you're in them), and posts and comments in groups whose posts you can read now, never deleted ones. Words match in any form ("launches" finds "launch"), with "quoted phrases" and -word to leave a word out; #hashtags find posts that carry them. Suggestions of people and groups appear as you type. On web, search from the field at the top of every page; on mobile, the search button on Home.
+
+## [0.0.17] - 2027-01-01
+
+An org chart under People: everyone arranged by reporting line, on web and mobile.
+
+### Added
+- Org chart, under People on web and mobile. It starts from the top of the organisation and opens branch by branch, 100 people at a time. Each person shows their initials, name, job and number of direct reports, and lines join managers to their reports. On the web it's a tab beside the directory, laid out as a chart or as an indented list: arrow keys open and close branches, screen readers hear each person's level and position, and Enter opens a profile. On mobile you drill down one manager at a time, with the chain above them. "Show in org chart" on a profile opens the chart at that person, with their chain opened. It shows active people only; someone whose manager has left appears at the top.
+
+## [0.0.16] - 2027-01-01
+
+Choose a light or dark theme, or let Beacon follow your device.
+
+### Added
+- Theme: a new Options page in settings, on the web and in the mobile app, lets you pick System, Light or Dark. System, the default, follows your device's setting. Your choice is saved with your account, so it follows you to every device you sign in on, and only you can see or change it. It takes effect at once, with no flash of the other theme when a page loads.
+- `GET /api/v1/me/preferences` answers the caller's own preferences, for now just the `theme` (`system`, where everyone starts, `light` or `dark`), and `PATCH /api/v1/me/preferences` changes them. They aren't part of the profile, so they never show in the directory or on a profile. `@beacon/core` has the `Theme`, `Preferences` and `PreferencesUpdate` types, checked against the API contract.
+- The iOS app can be built on a Mac and uploaded to TestFlight for internal testers with `scripts/ios/testflight.sh`, signed with an App Store Connect API key and without any cloud build service; `scripts/ios/README.md` has the one-time setup. The app declares that it uses only exempt encryption, so TestFlight doesn't ask on every build.
+
+### Fixed
+- The iOS app's Release build compiles: Reanimated and Worklets are pinned to the versions Expo SDK 58 supports, where npm had installed newer ones that Expo's worklets adapter can't compile against.
+
+## [0.0.15] - 2027-01-01
+
+Link previews read no more than 8 MiB from a site, headers and all.
+
+### Security
+- Link previews count everything they read from a site, across redirects and the preview's image: at most 8 MiB in 8,192 reads, TLS, headers, interim responses and chunked framing included. Each response's headers may take 64 KiB and 100 fields, and a site may send 8 interim responses before its answer; past any limit, the fetch stops, keeping what a page had already shown. Responses compressed although Beacon asked for no compression are never unpacked, so compression bombs cost nothing. The server's own HTTP client replaces the library it used before, which couldn't count headers or interim responses.
+- Link previews also count the encrypted records a site sends, at most 16,384, so a flood of tiny records, such as a key update before every byte, can't make Beacon spend CPU time the 8 MiB would still allow.
+
 ## [0.0.14] - 2027-01-01
 
 Notifications arrive on the server: mentions, comments on your posts, replies and closed polls, with unread counts, ready for the apps to show.
