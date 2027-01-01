@@ -822,6 +822,69 @@ assert_eq beacon-staging_pgdata "$(cat "$FAKE/postgres")" "...without moving Pos
 assert_eq "sha256:$R3" "$(running)" "...or stopping Beacon"
 rm -f "$FAKE/compose-checks-volumes"
 
+section "a switch of database volume that fails"
+# Beacon is stopped for the switch. If the switch fails while PostgreSQL still has the volume
+# with the data, Beacon starts again; if PostgreSQL lost that volume, a person is needed.
+new_stack
+image 0.0.1-1111111 "$R1"
+image 0.0.2-2222222 "$R2"
+ctl deploy beacon-staging:0.0.1-1111111 || { fail "set-up deploy"; show_output; }
+echo "BEACON_SWITCH_DB_VOLUME=beacon-staging_db" >> "$STACK/.env"
+before_switch() {  # 0.0.1 runs on beacon-staging_pgdata; beacon-staging_db holds a copy of the data
+  set_env BEACON_IMAGE_TAG 0.0.1-1111111
+  echo "running sha256:$R1" > "$FAKE/beacon"
+  echo "com.docker.compose.project=beacon-staging com.docker.compose.volume=pgdata" > "$FAKE/volumes/beacon-staging_pgdata"
+  echo beacon-staging_pgdata > "$FAKE/postgres"
+  echo "data+$R1" > "$FAKE/db"
+  rm -rf "$FAKE/volume-data" && mkdir -p "$FAKE/volume-data" && echo "data+$R1" > "$FAKE/volume-data/beacon-staging_db"
+  rm -f "$STACK/NEEDS_ATTENTION"
+  : > "$FAKE/events"
+}
+before_switch
+touch "$FAKE/fail-stop"  # Beacon stops, but the command reports an error
+assert_eq 1 "$(rc deploy beacon-staging:0.0.2-2222222)" "a switch whose stop of Beacon fails exits 1"
+rm -f "$FAKE/fail-stop"
+assert_eq "" "$(grep recreated "$FAKE/events")" "...without recreating PostgreSQL"
+assert_eq beacon-staging_pgdata "$(cat "$FAKE/postgres")" "...which keeps the volume with the data"
+assert_eq "sha256:$R1" "$(running)" "...and Beacon runs again"
+assert_ok "...without NEEDS_ATTENTION" test ! -e "$STACK/NEEDS_ATTENTION"
+assert_ok "...and deploy.log says why" logged "0.0.2-2222222: failed (couldn't switch PostgreSQL to beacon-staging_db; 0.0.1-1111111 runs again)"
+before_switch
+touch "$FAKE/fail-postgres"  # the recreate fails before it changes anything
+assert_eq 1 "$(rc deploy beacon-staging:0.0.2-2222222)" "a switch whose recreate of PostgreSQL fails exits 1"
+rm -f "$FAKE/fail-postgres"
+assert_eq beacon-staging_pgdata "$(cat "$FAKE/postgres")" "...PostgreSQL keeps the volume with the data"
+assert_eq "sha256:$R1" "$(running)" "...and Beacon runs again on it"
+assert_eq "data+$R1" "$(db)" "...with the data as it was"
+assert_ok "...without NEEDS_ATTENTION" test ! -e "$STACK/NEEDS_ATTENTION"
+before_switch
+touch "$FAKE/fail-postgres"
+echo down > "$FAKE/behaviour-$R1"  # and Beacon doesn't come back
+assert_eq 2 "$(rc deploy beacon-staging:0.0.2-2222222)" "...but if Beacon doesn't start again then, it exits 2"
+rm -f "$FAKE/fail-postgres" "$FAKE/behaviour-$R1"
+assert_ok "...with NEEDS_ATTENTION saying so" grep -q "didn't start again" "$STACK/NEEDS_ATTENTION"
+assert_ok "...and that the data is where it was" grep -q "still runs on beacon-staging_pgdata, with the data" "$STACK/NEEDS_ATTENTION"
+before_switch
+touch "$FAKE/fail-postgres-after-recreate"  # recreated on the new volume, but not healthy there
+assert_eq 2 "$(rc deploy beacon-staging:0.0.2-2222222)" "a switch that moved PostgreSQL, which then isn't healthy, exits 2"
+rm -f "$FAKE/fail-postgres-after-recreate"
+assert_ok "...with NEEDS_ATTENTION" test -f "$STACK/NEEDS_ATTENTION"
+assert_ok "...saying where the data is" grep -q "the data is still on beacon-staging_pgdata" "$STACK/NEEDS_ATTENTION"
+assert_eq "" "$(running)" "...and Beacon stays stopped, not started on the new volume"
+assert_ok "...and deploy.log records it" logged "0.0.2-2222222: failed (couldn't switch PostgreSQL to beacon-staging_db)"
+before_switch
+touch "$FAKE/fail-query"  # switched, but then PostgreSQL can't be asked whether the database has data
+assert_eq 2 "$(rc deploy beacon-staging:0.0.2-2222222)" "a switch after which PostgreSQL can't be asked about the data exits 2"
+rm -f "$FAKE/fail-query"
+assert_ok "...with NEEDS_ATTENTION" grep -q "couldn't be asked" "$STACK/NEEDS_ATTENTION"
+assert_eq "" "$(running)" "...and Beacon stays stopped"
+before_switch
+touch "$FAKE/fail-pg_dump"  # switched, then the backup fails
+assert_eq 1 "$(rc deploy beacon-staging:0.0.2-2222222)" "a deploy whose backup fails after a switch exits 1"
+rm -f "$FAKE/fail-pg_dump"
+assert_eq "sha256:$R1" "$(running)" "...and starts the version the switch stopped again"
+assert_ok "...saying so" logged "0.0.2-2222222: failed (backup failed; 0.0.1-1111111 runs again)"
+
 section "the database volume and compose down -v"
 new_stack
 image 0.0.1-1111111 "$R1"

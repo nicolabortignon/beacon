@@ -18,7 +18,9 @@
 #   builder             the updater's BuildKit container: "<memory bytes> <cpu shares>"
 #   behaviour-<rev>     how that version runs: ok (default), never-ready, down
 #   fail-<operation>    makes that operation fail (see fail_if calls below); fail-query makes
-#                       psql queries fail as when PostgreSQL can't be reached
+#                       psql queries fail as when PostgreSQL can't be reached; fail-postgres makes
+#                       `up postgres` fail before it changes anything, fail-postgres-after-recreate
+#                       after it recreated the container on another volume
 #   lose-drop-reply     DROP DATABASE goes through, but psql fails anyway (its reply was lost)
 #   fail-inspect-postgres
 #                       `docker inspect` of the postgres container fails (Docker briefly busy)
@@ -139,6 +141,7 @@ compose_up() {
           if [ -f "$F/volume-data/$volume" ]; then cat "$F/volume-data/$volume" > "$F/db"; else echo "" > "$F/db"; fi
           echo "$volume" > "$F/postgres"
           echo "postgres recreated on $volume, beacon $(beacon_state)" >> "$F/events"
+          fail_if postgres-after-recreate  # recreated, but it doesn't become healthy
         fi
       fi
       ;;
