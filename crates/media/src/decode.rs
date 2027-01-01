@@ -21,6 +21,12 @@ pub(crate) struct Decoded {
 /// image buffer is sized from the checked header.
 const PNG_DECODER_LIMIT: usize = 8 << 20;
 
+/// Largest compressed ICC profile read from a PNG. The png crate inflates a profile in one go,
+/// which no deadline can interrupt, and empty deflate blocks that each bring their own Huffman
+/// codes are slow to inflate: this much of them takes about 20 ms in a release build. Display
+/// profiles are a few kilobytes; a PNG with a larger one keeps its pixels and loses the profile.
+const PNG_ICC_LIMIT: usize = 128 << 10;
+
 /// Largest metadata chunk the WebP decoder may read (the ICC profile and EXIF).
 const WEBP_CHUNK_LIMIT: usize = icc::MAX_BYTES;
 
@@ -158,6 +164,12 @@ fn png(bytes: &[u8], deadline: &Deadline) -> Result<Decoded, MediaError> {
     // 8 bits per channel, palettes expanded to RGB, and tRNS chunks turned into alpha.
     decoder.set_transformations(png::Transformations::normalize_to_color8());
     decoder.set_ignore_text_chunk(true);
+    // The decoder inflates the first profile before the image data, but skips one with a bad CRC
+    // and takes the next, so every one is measured.
+    let large_profile = probe::png_chunks(bytes)
+        .take_while(|chunk| chunk.kind != b"IDAT")
+        .any(|chunk| chunk.kind == b"iCCP" && chunk.data.len() > PNG_ICC_LIMIT);
+    decoder.set_ignore_iccp_chunk(large_profile);
     let mut reader = decoder.read_info().map_err(failed)?;
     let (color, depth) = reader.output_color_type();
     if depth != png::BitDepth::Eight {

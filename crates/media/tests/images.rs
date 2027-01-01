@@ -306,6 +306,43 @@ fn profiles_that_dont_fit_the_pixels_are_dropped() {
 }
 
 #[test]
+fn png_profiles_too_large_to_inflate_quickly_are_dropped() {
+    // The png crate inflates a profile in one go, which no deadline can interrupt, and empty
+    // deflate blocks that each bring their own Huffman codes make that slow: 8 MiB of them took
+    // over a second. Past 128 KiB, the profile goes and the image stays.
+    let gray = icc_profile(b"GRAY");
+    let iccp = |blocks: &[u8]| [&b"Beacon\0\0"[..], &zlib(blocks, &gray)].concat();
+    let blocks = empty_deflate_blocks();
+    let small = png_opening_with(64, 48, &[], Some(&iccp(&[])));
+    let padded = iccp(&blocks.repeat((130 << 10) / blocks.len()));
+    assert!(padded.len() > 128 << 10);
+    let large = png_opening_with(64, 48, &[], Some(&padded));
+
+    let kept = process(&small, ImageFormat::Png);
+    let icc = decode(&kept.variant(VariantName::Full).bytes).icc;
+    assert_sanitised(icc.as_deref().expect("a profile"), &gray);
+    // The decoder skips a profile with a bad CRC and inflates the next, so a small one before
+    // the large one changes nothing. (The signature and IHDR take 33 bytes.)
+    let decoy = iccp(&[]);
+    let mut smuggled = large.clone();
+    let chunk = [
+        &(decoy.len() as u32).to_be_bytes()[..],
+        b"iCCP",
+        &decoy,
+        &[0; 4],
+    ]
+    .concat();
+    smuggled.splice(33..33, chunk);
+    for bytes in [large, smuggled] {
+        let dropped = process(&bytes, ImageFormat::Png);
+        assert_eq!((dropped.width, dropped.height), (64, 48));
+        for variant in &dropped.variants {
+            assert_eq!(decode(&variant.bytes).icc, None, "{:?}", variant.name);
+        }
+    }
+}
+
+#[test]
 fn png_text_chunks_are_dropped_and_transparency_is_kept() {
     let pixels = pattern(64, 48, 4);
     let extras = PngExtras {
