@@ -173,6 +173,26 @@ async fn invalid_polls_are_refused_field_by_field(db: PgPool) {
         StatusCode::UNPROCESSABLE_ENTITY,
         "the question is the body"
     );
+    let (status, problem) = answer(
+        app.send(
+            ada.post(&group_uri(&group, "/posts"))
+                .json(json!({"body": " ", "poll": {"options": ["Only"]}})),
+        )
+        .await,
+    )
+    .await;
+    assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY);
+    let fields: Vec<&str> = problem["errors"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|error| error["field"].as_str().unwrap())
+        .collect();
+    assert_eq!(
+        fields,
+        ["body", "poll.options"],
+        "every problem in one answer"
+    );
     // Who may post is answered before what's wrong with the poll.
     let bad = json!({"options": ["Only"]});
     assert_eq!(

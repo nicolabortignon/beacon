@@ -747,8 +747,15 @@ pub(crate) async fn create(
     if matches!(earlier, Earlier::Different) {
         return Err(reused_key());
     }
-    let (body, extracted) = checked?;
-    let poll = polls::validate(request.poll.as_ref())?;
+    // What's wrong with the body and with the poll, in one answer.
+    let ((body, extracted), poll) = match (checked, polls::validate(request.poll.as_ref())) {
+        (Ok(checked), Ok(poll)) => (checked, poll),
+        (Err(ApiError::Validation(mut errors)), Err(ApiError::Validation(more))) => {
+            errors.extend(more);
+            return Err(ApiError::Validation(errors));
+        }
+        (Err(error), _) | (_, Err(error)) => return Err(error),
+    };
     state
         .rate_limiter()
         .check(&[(Limit::Create, rate_limit::user_key(auth.user.id))])?;
