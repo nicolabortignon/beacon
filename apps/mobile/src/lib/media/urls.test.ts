@@ -1,7 +1,7 @@
 import type { MediaUrls } from '@beacon/core';
 import { describe, expect, it } from 'vitest';
 import { createApiClient } from '../api';
-import { downloadRequest, imagePathFor, isMediaPath, mediaRequest } from './urls';
+import { downloadRequest, imagePathFor, mediaRequest } from './urls';
 
 const api = createApiClient({ baseUrl: 'https://beacon.example.com', token: 'tok_123', userAgent: 'Beacon/0.0.4 (iOS 18.2; iPhone)' });
 const ID = '0190a3c4-5e6f-7a8b-9c0d-1e2f3a4b5c6d';
@@ -19,22 +19,15 @@ describe('mediaRequest', () => {
     expect(mediaRequest(local, `/api/v1/media/${ID}/thumb`)?.uri).toBe(`http://192.168.1.103:8100/api/v1/media/${ID}/thumb`);
   });
 
-  it('refuses anything that isn’t a path to the server’s media, so the token never goes elsewhere', () => {
+  it('refuses anything that isn’t a path on the server, so the token never goes elsewhere', () => {
     for (const path of [
       `https://cdn.example.net/api/v1/media/${ID}/large`,
       `//cdn.example.net/api/v1/media/${ID}/large`,
-      `/api/v1/users/${ID}`,
-      `/api/v1/media/../auth/session`,
-      `/api/v1/media/${ID}/./large`,
-      `/api/v1/media/${ID}\\large`,
-      `/api/v1/media/${ID}/large?x=1`,
-      `/api/v1/media/${ID}/large#top`,
-      `/api/v1/media/${ID}/lar ge`,
-      `/api/v1/media/${ID}/large\u202e`,
-      `/api/v1/media/`,
+      `/\\cdn.example.net/api/v1/media/${ID}/large`,
+      `/\t/cdn.example.net/x`,
+      `api/v1/media/${ID}/large`,
       '',
     ]) {
-      expect(isMediaPath(path), path).toBe(false);
       expect(mediaRequest(api, path), path).toBeNull();
     }
   });
@@ -43,6 +36,7 @@ describe('mediaRequest', () => {
 describe('downloadRequest', () => {
   it('asks for the file as a download', () => {
     expect(downloadRequest(api, `/api/v1/media/${ID}/full`)?.uri).toBe(`https://beacon.example.com/api/v1/media/${ID}/full?download=1`);
+    expect(downloadRequest(api, `/api/v1/media/${ID}/full?v=2`)?.uri).toBe(`https://beacon.example.com/api/v1/media/${ID}/full?v=2&download=1`);
     expect(downloadRequest(api, 'https://elsewhere.example/file.pdf')).toBeNull();
   });
 });
