@@ -9,7 +9,7 @@ use zune_jpeg::zune_core::colorspace::ColorSpace;
 use zune_jpeg::zune_core::options::DecoderOptions;
 
 use crate::pixels::{Orientation, Pixels};
-use crate::{Dimensions, ImageFormat, ImageLimits, MediaError, exif, icc};
+use crate::{Dimensions, ImageFormat, ImageLimits, MediaError, exif, icc, probe};
 
 /// What decoding keeps.
 pub(crate) struct Decoded {
@@ -68,9 +68,6 @@ fn jpeg(bytes: &[u8], limits: &ImageLimits) -> Result<Decoded, MediaError> {
         .set_max_height(max_side)
         .jpeg_set_max_metadata_size(icc::MAX_BYTES);
     let mut decoder = JpegDecoder::new_with_options(ZCursor::new(bytes), options);
-    // Incremental mode makes running out of data an error. Otherwise the decoder fills the
-    // missing rows with grey and calls a truncated file a success.
-    decoder.set_incremental_mode(true);
     decoder
         .decode_headers()
         .map_err(|e| unreadable("JPEG", e))?;
@@ -94,25 +91,31 @@ fn jpeg(bytes: &[u8], limits: &ImageLimits) -> Result<Decoded, MediaError> {
         ));
     }
     let mut data = vec![0; len];
-    match decoder.decode_into(&mut data) {
-        Ok(()) => {}
-        // Some encoders leave out the end-of-image marker after a complete baseline scan. Decoded
-        // again with the marker added, strictly, such a file reads, while a scan that was really
-        // cut short still fails. (A progressive JPEG cut between scans would pass that test, so
-        // it gets no second chance.)
-        Err(error) if error.is_recoverable_eof() && decoder.decoded_scans().is_none() => {
-            let mut completed = Vec::with_capacity(bytes.len() + 2);
-            completed.extend_from_slice(bytes);
-            completed.extend_from_slice(&[0xFF, 0xD9]);
-            let strict = options
-                .set_strict_mode(true)
-                .jpeg_set_out_colorspace(colorspace);
-            let mut retry = JpegDecoder::new_with_options(ZCursor::new(&completed[..]), strict);
-            retry
-                .decode_into(&mut data)
-                .map_err(|e| unreadable("JPEG", e))?;
-        }
-        Err(error) => return Err(unreadable("JPEG", error)),
+    // Left to itself, the decoder fills whatever a truncated file lacks with grey and calls it a
+    // success, so the file's structure is checked first. (Its incremental mode would report the
+    // truncation instead, but keeps a second copy of a progressive JPEG's coefficients.)
+    if probe::jpeg_reaches_end(bytes) {
+        decoder
+            .decode_into(&mut data)
+            .map_err(|e| unreadable("JPEG", e))?;
+    } else if decoder.decoded_scans().is_none() {
+        // A baseline JPEG that stops before its end-of-image marker: some encoders leave the
+        // marker out after a complete scan. Decoded strictly with the marker added, such a file
+        // reads, while a scan that was really cut short fails.
+        let mut completed = Vec::with_capacity(bytes.len() + 2);
+        completed.extend_from_slice(bytes);
+        completed.extend_from_slice(&[0xFF, 0xD9]);
+        let strict = options
+            .set_strict_mode(true)
+            .jpeg_set_out_colorspace(colorspace);
+        let mut retry = JpegDecoder::new_with_options(ZCursor::new(&completed[..]), strict);
+        retry
+            .decode_into(&mut data)
+            .map_err(|e| unreadable("JPEG", e))?;
+    } else {
+        // A progressive JPEG cut short, even between two scans, would pass for a whole one with
+        // less detail, so it needs its marker.
+        return Err(MediaError::unreadable("progressive JPEG cut short"));
     }
     let orientation = decoder
         .exif()

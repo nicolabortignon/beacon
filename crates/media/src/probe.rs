@@ -41,8 +41,9 @@ pub fn probe(bytes: &[u8], format: ImageFormat) -> Result<Dimensions, MediaError
     }
 }
 
-/// Memory every image needs beyond its pixel buffers: decoder state, encoders' output, tables.
-const OVERHEAD: u64 = 16 << 20;
+/// Memory every image needs beyond its pixel buffers (decoder state, encoders' output, tables),
+/// with room to spare: the estimate must not fall short.
+const OVERHEAD: u64 = 32 << 20;
 
 /// Peak memory for the common part of the pipeline, given the bytes decoding takes. The decoded
 /// image, the resizer's intermediate buffer and `full` coexist while `full` is made; after that
@@ -214,6 +215,66 @@ fn jpeg_dimensions(frame: &JpegFrame, scan_components: u8, input_len: usize) -> 
         frames: 1,
         memory_estimate: pipeline_estimate(width, height, channels, source + coefficients + retry),
         min_len: blocks / 8,
+    }
+}
+
+/// Whether a JPEG's scans run all the way to its end-of-image marker, rather than stopping at the
+/// end of the file. Entropy-coded data can't contain a marker (a 0xFF byte there is followed by
+/// a stuffed 0x00 or a restart marker), so walking from marker to marker finds where each scan
+/// ends; the segments between progressive scans are skipped by their lengths.
+pub(crate) fn jpeg_reaches_end(bytes: &[u8]) -> bool {
+    // Past the segments before the first scan.
+    let mut at = 2;
+    loop {
+        while bytes.get(at).is_some_and(|&b| b != 0xFF) {
+            at += 1;
+        }
+        while bytes.get(at) == Some(&0xFF) {
+            at += 1;
+        }
+        let Some(&marker) = bytes.get(at) else {
+            return false;
+        };
+        at += 1;
+        match marker {
+            0x00 | 0x01 | 0xD0..=0xD8 => {}
+            0xD9 => return false,
+            _ => {
+                let Some(length) = be16(bytes, at) else {
+                    return false;
+                };
+                at += usize::from(length);
+                if marker == 0xDA {
+                    break;
+                }
+            }
+        }
+    }
+    // From the first scan on: entropy-coded data, segments between scans, and finally EOI.
+    loop {
+        let Some(offset) = bytes
+            .get(at..)
+            .and_then(|rest| rest.iter().position(|&b| b == 0xFF))
+        else {
+            return false;
+        };
+        at += offset + 1;
+        let Some(&marker) = bytes.get(at) else {
+            return false;
+        };
+        match marker {
+            // A stuffed zero, a restart marker, or a fill byte: still inside the scan.
+            0x00 | 0xD0..=0xD7 | 0xFF => {}
+            0xD9 => return true,
+            _ => {
+                let Some(length) = be16(bytes, at + 1) else {
+                    return false;
+                };
+                at += 1 + usize::from(length);
+                continue;
+            }
+        }
+        at += usize::from(marker != 0xFF);
     }
 }
 
@@ -569,6 +630,30 @@ pub(crate) mod tests {
         for end in 0..header.len() - 1 {
             assert!(probe(&header[..end], ImageFormat::Jpeg).is_err(), "{end}");
         }
+    }
+
+    #[test]
+    fn a_jpeg_reaches_its_end_only_with_every_scan_whole() {
+        let header = jpeg_header(0xC2, 16, 16, 1);
+        let with = |tail: &[u8]| [header.as_slice(), tail].concat();
+        // Entropy data with a stuffed 0xFF and a restart marker, then the end.
+        let whole = with(&[0x12, 0xFF, 0x00, 0x34, 0xFF, 0xD0, 0x56, 0xFF, 0xD9]);
+        assert!(jpeg_reaches_end(&whole));
+        // Anything after the end, such as appended HTML, doesn't matter.
+        assert!(jpeg_reaches_end(&[whole.as_slice(), b"<html>"].concat()));
+        // A second scan after a table segment.
+        let mut second = vec![0x12, 0xFF, 0xC4, 0x00, 0x04, 0xFF, 0xD9];
+        second.extend_from_slice(&[0xFF, 0xDA, 0x00, 0x08, 1, 1, 0, 0, 63, 0, 0x78, 0xFF, 0xD9]);
+        assert!(jpeg_reaches_end(&with(&second)));
+        // Cut anywhere, or missing its end marker, it doesn't.
+        for end in header.len()..whole.len() {
+            assert!(!jpeg_reaches_end(&whole[..end]), "cut at {end}");
+        }
+        // An end marker's bytes inside a segment between scans aren't the end.
+        let hidden = with(&[0x12, 0xFF, 0xFE, 0x00, 0x06, b'x', 0xFF, 0xD9, b'y', 0x9A]);
+        assert!(!jpeg_reaches_end(&hidden));
+        // No scan at all.
+        assert!(!jpeg_reaches_end(&[0xFF, 0xD8, 0xFF, 0xD9]));
     }
 
     #[test]
