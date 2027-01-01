@@ -22,6 +22,7 @@ import {errorMessage} from '../lib/errors';
 import {formatDate, formatLastActive, plural} from '../lib/format';
 import {toast} from '../lib/toast';
 import {useSignOut} from '../lib/useSignOut';
+import {metaFont} from '../ui/meta' with {type: 'macro'};
 
 export const sessionsQuery = queryOptions({
   queryKey: ['me', 'sessions'],
@@ -60,9 +61,7 @@ const deviceName = style({font: 'title', color: 'heading', margin: 0});
 
 // Metadata: Geist Mono at a fixed 12px.
 const metadata = style({
-  fontFamily: '--beacon-font-mono',
-  fontSize: '[12px]',
-  lineHeight: '[16px]',
+  ...metaFont(),
   color: 'gray-700',
   margin: 0,
   marginTop: 4

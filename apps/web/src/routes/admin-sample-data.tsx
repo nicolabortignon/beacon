@@ -34,6 +34,7 @@ import {problemOf} from '../lib/http';
 import {sampleDataApi, sampleDataQuery} from '../lib/sampleData';
 import {setupStatusQuery, useCurrentUser} from '../lib/session';
 import {toast} from '../lib/toast';
+import {metaFont} from '../ui/meta' with {type: 'macro'};
 
 /** The section's heading says where sample data stands, and takes focus when that changes. */
 const HEADINGS: Record<SampleDataState, string> = {
@@ -82,9 +83,7 @@ const text = style({font: 'body', color: 'body', margin: 0});
 
 // Metadata and values: Geist Mono at a fixed 12px.
 const mono = style({
-  fontFamily: '--beacon-font-mono',
-  fontSize: '[12px]',
-  lineHeight: '[16px]',
+  ...metaFont(),
   color: 'neutral',
   margin: 0
 });

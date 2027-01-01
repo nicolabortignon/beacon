@@ -19,6 +19,7 @@ import {accountsApi} from '../lib/accounts';
 import {plural} from '../lib/format';
 import {roleLine} from '../lib/people';
 import {postsApi} from '../lib/posts';
+import {metaFont} from '../ui/meta' with {type: 'macro'};
 import {$createMentionNode} from './MentionNode';
 
 /** Suggestions asked for at a time. */
@@ -88,9 +89,7 @@ const option = style<{isSelected: boolean}>({
 const optionText = style({display: 'flex', flexDirection: 'column', minWidth: 0});
 
 const metadata = style({
-  fontFamily: '--beacon-font-mono',
-  fontSize: '[12px]',
-  lineHeight: '[16px]',
+  ...metaFont(),
   color: 'gray-700'
 });
 

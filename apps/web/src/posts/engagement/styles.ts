@@ -1,4 +1,5 @@
 import {focusRing, style} from '@react-spectrum/s2/style' with {type: 'macro'};
+import {metaFont} from '../../ui/meta' with {type: 'macro'};
 
 // Styles the engagement pieces share. Counts, times and other metadata are Geist Mono at a fixed
 // 12px; everything people read or press as words is Switzer at 14px and up.
@@ -11,18 +12,14 @@ export const metadataButton = style({
   borderRadius: 'sm',
   backgroundColor: 'transparent',
   cursor: 'default',
-  fontFamily: '--beacon-font-mono',
-  fontSize: '[12px]',
-  lineHeight: '[16px]',
+  ...metaFont(),
   color: {default: 'gray-700', isHovered: 'gray-900', forcedColors: 'ButtonText'},
   textDecoration: {default: 'none', isHovered: 'underline', isFocusVisible: 'underline'}
 });
 
 /** Metadata text: Geist Mono at 12px. */
 export const metadataText = style({
-  fontFamily: '--beacon-font-mono',
-  fontSize: '[12px]',
-  lineHeight: '[16px]',
+  ...metaFont(),
   color: 'gray-700'
 });
 

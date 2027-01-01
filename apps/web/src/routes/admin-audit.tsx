@@ -48,6 +48,7 @@ import {formatDateTime, formatFullDateTime} from '../lib/format';
 import {groupHref, personHref, postHref} from '../lib/links';
 import {profileQuery, roleLine} from '../lib/people';
 import {useShowMore} from '../lib/useShowMore';
+import {metaFont} from '../ui/meta' with {type: 'macro'};
 
 /** Typing pauses this long before people are searched for the Person filter. */
 export const PERSON_SEARCH_DELAY_MS = 300;
@@ -57,17 +58,13 @@ const SYSTEM_NAME = 'Beacon';
 
 // Metadata: Geist Mono at a fixed 12px.
 const mono = style({
-  fontFamily: '--beacon-font-mono',
-  fontSize: '[12px]',
-  lineHeight: '[16px]'
+  ...metaFont()
 });
 
 // The time opens the entry; it looks like the metadata it is.
 const timeButton = style({
   ...focusRing(),
-  fontFamily: '--beacon-font-mono',
-  fontSize: '[12px]',
-  lineHeight: '[16px]',
+  ...metaFont(),
   color: {default: 'gray-700', isHovered: 'gray-900', forcedColors: 'ButtonText'},
   textDecoration: {default: 'none', isHovered: 'underline', isFocusVisible: 'underline'},
   backgroundColor: 'transparent',

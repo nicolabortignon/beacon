@@ -11,6 +11,7 @@ import {style} from '@react-spectrum/s2/style' with {type: 'macro'};
 import type {LinkProps} from 'react-aria-components';
 import {Initials} from '../app/Initials';
 import {formatRelativeTime} from '../lib/format';
+import {metaFont} from './meta' with {type: 'macro'};
 import {useNow} from './useNow';
 
 /** One notification, as the list shows it. Plain props: the list knows nothing of the API. */
@@ -70,9 +71,7 @@ const excerptText = style({
 
 // Metadata: Geist Mono at a fixed 12px.
 const time = style({
-  fontFamily: '--beacon-font-mono',
-  fontSize: '[12px]',
-  lineHeight: '[16px]',
+  ...metaFont(),
   color: {default: 'gray-700', forcedColors: 'ButtonText'}
 });
 

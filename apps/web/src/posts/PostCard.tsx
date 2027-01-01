@@ -24,6 +24,7 @@ import {errorMessage} from '../lib/errors';
 import {groupHref, personHref, postHref} from '../lib/links';
 import {forgetPost, postsApi, storePost} from '../lib/posts';
 import {toast} from '../lib/toast';
+import {metaFont} from '../ui/meta' with {type: 'macro'};
 import {BeaconMarkdown} from './BeaconMarkdown';
 import type {CommentTarget} from './engagement/comments/Comments';
 import {PostEngagement} from './engagement/PostEngagement';
@@ -72,9 +73,7 @@ const unreadDivider = style({
   gap: 8,
   marginTop: 8,
   color: 'accent',
-  fontFamily: '--beacon-font-mono',
-  fontSize: '[12px]',
-  lineHeight: '[16px]',
+  ...metaFont(),
   '--line': {type: 'backgroundColor', value: 'accent'}
 });
 

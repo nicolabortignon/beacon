@@ -1,12 +1,11 @@
 import {Link, type LinkProps} from '@react-spectrum/s2';
 import {style} from '@react-spectrum/s2/style' with {type: 'macro'};
+import {metaFont} from '../ui/meta' with {type: 'macro'};
 import {appVersion} from './version';
 
 // Metadata: Geist Mono at a fixed 12px, in the link's colour.
 const commitText = style({
-  fontFamily: '--beacon-font-mono',
-  fontSize: '[12px]',
-  lineHeight: '[16px]',
+  ...metaFont(),
   fontWeight: 'normal'
 });
 
