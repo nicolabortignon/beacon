@@ -112,6 +112,8 @@ describe('the poll builder', () => {
     expect(within(poll()).getByText('This is the same as option 1.')).toBeDefined();
     expect(within(poll()).getByText('Write an option, or remove it.')).toBeDefined();
     expect(api.calls(CREATE)).toHaveLength(0);
+    // Focus goes to the first option that's wrong, whose message describes it.
+    await waitFor(() => expect(document.activeElement).toBe(second));
 
     // Fixing an option clears its message at once.
     await user.clear(second);
@@ -126,6 +128,22 @@ describe('the poll builder', () => {
         'Salad'
       ])
     );
+  });
+
+  it('clears what was wrong with the text once the poll is what’s wrong', async () => {
+    const {user, editor} = renderComposer();
+    await editor();
+    await user.click(screen.getByRole('button', {name: 'Add poll'}));
+    await user.click(await editor());
+    await user.keyboard('   {Control>}{Enter}{/Control}');
+    expect(await screen.findByText('Write something first.')).toBeDefined();
+
+    await user.keyboard('Lunch?');
+    await user.click(screen.getByRole('button', {name: 'Post'}));
+
+    await waitFor(() => expect(screen.queryByText('Write something first.')).toBeNull());
+    const first = within(poll()).getByRole('textbox', {name: 'Option 1'});
+    await waitFor(() => expect(document.activeElement).toBe(first));
   });
 
   it('closes after a day, three days or a week, counted from posting', async () => {

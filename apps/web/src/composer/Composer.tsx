@@ -191,8 +191,8 @@ export function NewPostFrame({group, initialText, autoFocus}: NewPostFrameProps)
       setError('Choose a group to post in.');
       return;
     }
-    if (!poll.check()) return;
     setError(null);
+    if (!poll.check()) return;
     editor.update(() => $getRoot().clear().append($createParagraphNode()));
     void sendNewPost(queryClient, {group, author: userSummaryOf(me), body, poll: poll.input()});
     poll.reset();

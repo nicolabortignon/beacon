@@ -72,6 +72,8 @@ export interface PollBuilderProps {
   errors: PollDraftErrors | null;
   onChange: (draft: PollDraft) => void;
   onRemove: () => void;
+  /** Changes when posting found something wrong: focus goes to the first field that's wrong. */
+  focusErrorSignal?: number;
 }
 
 /**
@@ -79,8 +81,15 @@ export interface PollBuilderProps {
  * adds one, each past the second can be removed), "Allow multiple answers", and when it closes:
  * never, in a day, three days or a week, or at a date and time.
  */
-export function PollBuilder({draft, errors, onChange, onRemove}: PollBuilderProps) {
+export function PollBuilder({
+  draft,
+  errors,
+  onChange,
+  onRemove,
+  focusErrorSignal = 0
+}: PollBuilderProps) {
   const titleId = useId();
+  const rootRef = useRef<HTMLDivElement>(null);
   const fields = useRef(new Map<string, {focus(): void}>());
   // The option field that should take focus: the first when the poll appears, a new one when
   // it's added, or the one before when one is removed.
@@ -90,6 +99,10 @@ export function PollBuilder({draft, errors, onChange, onRemove}: PollBuilderProp
     fields.current.get(focusKey)?.focus();
     setFocusKey(null);
   }, [focusKey]);
+  useEffect(() => {
+    if (focusErrorSignal === 0) return;
+    rootRef.current?.querySelector<HTMLElement>('[aria-invalid="true"]')?.focus();
+  }, [focusErrorSignal]);
 
   const setText = (key: string, text: string) =>
     onChange({
@@ -98,7 +111,7 @@ export function PollBuilder({draft, errors, onChange, onRemove}: PollBuilderProp
     });
 
   return (
-    <div role="group" aria-labelledby={titleId} className={builder}>
+    <div ref={rootRef} role="group" aria-labelledby={titleId} className={builder}>
       <div className={titleRow}>
         <p id={titleId} className={title}>
           Poll
@@ -142,7 +155,6 @@ export function PollBuilder({draft, errors, onChange, onRemove}: PollBuilderProp
         <div>
           <ActionButton
             isQuiet
-            size="S"
             onPress={() => {
               const next = addOption(draft);
               onChange(next);
@@ -209,6 +221,7 @@ export interface PollComposer {
 export function usePollComposer({isAddDisabled = false}: {isAddDisabled?: boolean} = {}): PollComposer {
   const [draft, setDraft] = useState<PollDraft | null>(null);
   const [isChecked, setChecked] = useState(false);
+  const [focusError, setFocusError] = useState(0);
   const addButton = useRef<{focus(): void} | null>(null);
   const [focusAdd, setFocusAdd] = useState(false);
   useEffect(() => {
@@ -233,13 +246,13 @@ export function usePollComposer({isAddDisabled = false}: {isAddDisabled?: boolea
           reset();
           setFocusAdd(true);
         }}
+        focusErrorSignal={focusError}
       />
     ) : (
       <div className={addRow}>
         <ActionButton
           ref={addButton as never}
           isQuiet
-          size="S"
           isDisabled={isAddDisabled}
           onPress={() => setDraft(newPollDraft())}>
           <ChartBarVertIcon />
@@ -250,7 +263,9 @@ export function usePollComposer({isAddDisabled = false}: {isAddDisabled?: boolea
     check: () => {
       if (!draft) return true;
       setChecked(true);
-      return pollDraftErrors(draft) === null;
+      if (pollDraftErrors(draft) === null) return true;
+      setFocusError(signal => signal + 1);
+      return false;
     },
     input: () => (draft ? toPollInput(draft) : null),
     reset
