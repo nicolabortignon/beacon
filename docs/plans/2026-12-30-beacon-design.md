@@ -326,7 +326,7 @@ Details are finalised with `docs/research/deployment-release.md`.
 | 23 | **Canopus** | Profile photos; directory filters by department and location; the full manager chain on profiles | server, web, mobile | — | F05, F06 | |
 | 24 | **Markab** | Org chart under People: people arranged by reporting line, from the top or from any person, expanding and collapsing, with keyboard and screen reader support | server, web, mobile | — | F38 | |
 | 25 | **Capella** | Search: people, groups, posts and comments, permission-aware, with typeahead (chats follow) | server, web, mobile | — | F22 | |
-| 26 | **Elnath** | Audit log viewer | web | — | F30 | |
+| 26 | **Elnath** | Audit log viewer | server, web | — | F30 | |
 | 27 | **Eltanin** | Report content; the moderation queue | server, web, mobile | — | F28 | |
 | 28 | **Enif** | Admin console: people (invite, CSV import, deactivate, roles) | server, web | — | F29 | |
 | 29 | **Fomalhaut** | Admin console: groups oversight and org settings (name, logo, SMTP, Entra) | server, web | — | F29 | |
