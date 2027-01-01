@@ -5,6 +5,10 @@ import {PageHeading} from '../app/PageHeading';
 import {postHref} from '../lib/links';
 import {renderComponent} from '../test/renderComponent';
 import {type Announcement, AnnouncementBanner, AnnouncementStrip} from './AnnouncementBanner';
+import {announce} from './announce';
+
+// What it says is the announcer's business (see announce.test.ts); here, only that it asks.
+vi.mock('./announce', () => ({announce: vi.fn()}));
 
 const hoursAgo = (hours: number) => new Date(Date.now() - hours * 3_600_000).toISOString();
 
@@ -130,7 +134,6 @@ function renderStrip(initial: Announcement[], acknowledgingIds?: ReadonlySet<str
 const strip = () => screen.queryByRole('region', {name: 'Announcements'});
 const acknowledgeIn = (title: string) =>
   within(articleNamed(title)).getByRole('button', {name: 'Acknowledge'});
-const liveRegion = () => document.querySelector('[aria-live="polite"]');
 
 describe('AnnouncementStrip', () => {
   const first = announcementFixture(1);
@@ -146,12 +149,11 @@ describe('AnnouncementStrip', () => {
     expect(titles).toEqual(['Announcement 2', 'Announcement 1', 'Announcement 3']);
   });
 
-  it('shows nothing when there are no announcements, but keeps its live region', () => {
+  it('shows nothing when there are no announcements', () => {
     renderStrip([]);
 
     expect(strip()).toBeNull();
     expect(screen.queryByRole('article')).toBeNull();
-    expect(liveRegion()?.textContent).toBe('');
   });
 
   it('calls back with the id of the announcement acknowledged', async () => {
@@ -180,7 +182,7 @@ describe('AnnouncementStrip', () => {
     show([first, third]);
 
     expect(document.activeElement).toBe(articleNamed('Announcement 3'));
-    expect(liveRegion()?.textContent).toBe('Announcement acknowledged');
+    expect(announce).toHaveBeenCalledExactlyOnceWith('Announcement acknowledged');
   });
 
   it('moves focus to the previous announcement when the last one goes', async () => {
@@ -193,7 +195,7 @@ describe('AnnouncementStrip', () => {
     show([first, second]);
 
     expect(document.activeElement).toBe(articleNamed('Announcement 2'));
-    expect(liveRegion()?.textContent).toBe('Announcement acknowledged');
+    expect(announce).toHaveBeenCalledExactlyOnceWith('Announcement acknowledged');
   });
 
   it('moves focus to the page heading when none are left', async () => {
@@ -204,7 +206,7 @@ describe('AnnouncementStrip', () => {
 
     expect(strip()).toBeNull();
     expect(document.activeElement).toBe(screen.getByRole('heading', {name: 'Home', level: 1}));
-    expect(liveRegion()?.textContent).toBe('Announcement acknowledged');
+    expect(announce).toHaveBeenCalledExactlyOnceWith('Announcement acknowledged');
   });
 
   it('leaves focus alone when the reader has moved on before the announcement goes', async () => {
@@ -216,7 +218,7 @@ describe('AnnouncementStrip', () => {
     show([second]);
 
     expect(document.activeElement).toBe(elsewhere);
-    expect(liveRegion()?.textContent).toBe('Announcement acknowledged');
+    expect(announce).toHaveBeenCalledExactlyOnceWith('Announcement acknowledged');
   });
 
   it('neither moves focus nor announces when one leaves unacknowledged', async () => {
@@ -226,21 +228,18 @@ describe('AnnouncementStrip', () => {
     show([second]);
 
     expect(document.activeElement).toBe(acknowledgeIn('Announcement 2'));
-    expect(liveRegion()?.textContent).toBe('');
+    expect(announce).not.toHaveBeenCalled();
   });
 
-  it('announces each acknowledgement, even when the words are the same', async () => {
+  it('announces each acknowledgement', async () => {
     const {user, show} = renderStrip([first, second]);
 
     await user.click(acknowledgeIn('Announcement 1'));
     show([second]);
-    const firstMessage = liveRegion()?.firstElementChild;
-    expect(firstMessage?.textContent).toBe('Announcement acknowledged');
     await user.click(acknowledgeIn('Announcement 2'));
     show([]);
 
-    // A new node, not the same text left in place: screen readers announce additions.
-    expect(liveRegion()?.textContent).toBe('Announcement acknowledged');
-    expect(liveRegion()?.firstElementChild).not.toBe(firstMessage);
+    expect(announce).toHaveBeenCalledTimes(2);
+    expect(announce).toHaveBeenLastCalledWith('Announcement acknowledged');
   });
 });

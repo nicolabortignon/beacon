@@ -1,9 +1,10 @@
 import {Button} from '@react-spectrum/s2';
 import {focusRing, style} from '@react-spectrum/s2/style' with {type: 'macro'};
-import {useId, useLayoutEffect, useRef, useState} from 'react';
+import {useId, useLayoutEffect, useRef} from 'react';
 import {Link, type LinkProps} from 'react-aria-components';
 import {PAGE_HEADING_ID} from '../app/PageHeading';
 import {formatRelativeTime} from '../lib/format';
+import {announce} from './announce';
 import {useNow} from './useNow';
 
 /** An announcement, as its banner shows it. Plain props: the banner knows nothing of the API. */
@@ -150,15 +151,6 @@ export interface AnnouncementStripProps {
 
 const strip = style({display: 'flex', flexDirection: 'column', gap: 12});
 
-const visuallyHidden = style({
-  position: 'absolute',
-  width: 1,
-  height: 1,
-  overflow: 'hidden',
-  clipPath: 'inset(50%)',
-  whiteSpace: 'nowrap'
-});
-
 /** Whether focus left with a removed element, rather than going where the reader chose. */
 function focusWasLost(): boolean {
   const active = document.activeElement;
@@ -184,29 +176,14 @@ function focusTargetAfter(
   return [...banners].find(element => element.dataset.announcementId === neighbour.id) ?? null;
 }
 
-interface Message {
-  /** A new one for each message, so saying the same words again is still announced. */
-  key: number;
-  text: string;
-}
-
-// TODO(Aston): the shared polite announcer. Until then, this one stays mounted (empty, and out of
-// sight) whether or not there are announcements, so screen readers are already watching it.
-function PoliteAnnouncer({message}: {message: Message | null}) {
-  return (
-    <div aria-live="polite" className={visuallyHidden}>
-      {message && <span key={message.key}>{message.text}</span>}
-    </div>
-  );
-}
-
 /**
  * The announcements pinned at the top of the home feed, in the order given, until each is
  * acknowledged. Nothing shows when there are none.
  *
  * When a banner leaves after the reader acknowledged it here, screen readers hear "Announcement
- * acknowledged". If focus was on it (on its Acknowledge, as pressing leaves it), focus moves to
- * the next banner, or the previous one if it was the last, or the page heading if none are left.
+ * acknowledged", through the shared announcer (`./announce`). If focus was on it (on its
+ * Acknowledge, as pressing leaves it), focus moves to the next banner, or the previous one if it
+ * was the last, or the page heading if none are left.
  */
 export function AnnouncementStrip({
   announcements,
@@ -220,7 +197,6 @@ export function AnnouncementStrip({
   const acknowledged = useRef(new Set<string>());
   // The banner whose Acknowledge was pressed last, which has focus unless the reader moved on.
   const focusOwner = useRef<string | null>(null);
-  const [message, setMessage] = useState<Message | null>(null);
 
   // A layout effect: the gone banner is already out of the DOM, and focus moves before paint.
   useLayoutEffect(() => {
@@ -236,28 +212,24 @@ export function AnnouncementStrip({
       focusOwner.current = null;
       if (focusWasLost()) focusTargetAfter(before, owner, remaining, section.current)?.focus();
     }
-    setMessage(previous => ({key: (previous?.key ?? 0) + 1, text: 'Announcement acknowledged'}));
+    announce('Announcement acknowledged');
   }, [announcements]);
 
+  if (announcements.length === 0) return null;
   return (
-    <>
-      {announcements.length > 0 && (
-        <section ref={section} aria-label="Announcements" className={strip}>
-          {announcements.map(announcement => (
-            <AnnouncementBanner
-              key={announcement.id}
-              {...announcement}
-              isAcknowledging={acknowledgingIds?.has(announcement.id) ?? false}
-              onAcknowledge={() => {
-                acknowledged.current.add(announcement.id);
-                focusOwner.current = announcement.id;
-                onAcknowledge(announcement.id);
-              }}
-            />
-          ))}
-        </section>
-      )}
-      <PoliteAnnouncer message={message} />
-    </>
+    <section ref={section} aria-label="Announcements" className={strip}>
+      {announcements.map(announcement => (
+        <AnnouncementBanner
+          key={announcement.id}
+          {...announcement}
+          isAcknowledging={acknowledgingIds?.has(announcement.id) ?? false}
+          onAcknowledge={() => {
+            acknowledged.current.add(announcement.id);
+            focusOwner.current = announcement.id;
+            onAcknowledge(announcement.id);
+          }}
+        />
+      ))}
+    </section>
   );
 }
