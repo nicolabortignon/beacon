@@ -323,7 +323,7 @@ Details are finalised with `docs/research/deployment-release.md`.
 | 20 | **Bellatrix** | Chat: attachments, reactions, replies, edit and delete | server, web, mobile | — | F23 | |
 | 21 | **Betelgeuse** | Chat: typing, read receipts, presence, unread counts across devices | server, web, mobile | — | F24 | |
 | 22 | **Canopus** | Profile photos; directory filters by department and location; the full manager chain on profiles | server, web, mobile | — | F05, F06 | |
-| 23 | **Markab** | Org chart under People: people arranged by reporting line, from the top or from any person, expanding and collapsing, with keyboard and screen reader support | server, web, mobile | — | F38 | |
+| 23 | **Markab** | Org chart under People: people arranged by reporting line, from the top or from any person, expanding and collapsing, with keyboard and screen reader support | server, web, mobile | — | F38 | 0.0.17 |
 | 24 | **Capella** | Search: people, groups, posts and comments, permission-aware, with typeahead (chats follow) | server, web, mobile | — | F22 | |
 | 25 | **Elnath** | Audit log viewer | web | — | F30 | |
 | 26 | **Eltanin** | Report content; the moderation queue | server, web, mobile | — | F28 | |
