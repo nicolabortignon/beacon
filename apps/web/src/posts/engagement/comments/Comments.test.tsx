@@ -465,6 +465,39 @@ describe('Comments', () => {
     expect(within(list).queryByText('Posting…')).toBeNull();
   });
 
+  it('keeps focus when something written meanwhile holds up the last earlier comments', async () => {
+    let earlierCalls = 0;
+    let answerEarlier: () => void = () => {};
+    const {user, queryClient} = renderComments({
+      [LIST]: ({url}) => {
+        if (url.searchParams.get('before') !== 'older') {
+          return json(commentsPageFixture([commentFixture(2), commentFixture(3)], {olderCursor: 'older', total: 3}));
+        }
+        earlierCalls += 1;
+        const page = () => json(commentsPageFixture([commentFixture(1)], {total: 3}));
+        if (earlierCalls > 1) return page();
+        return new Promise<Response>(resolve => {
+          answerEarlier = () => resolve(page());
+        });
+      }
+    });
+    const list = await commentList();
+    await user.click(screen.getByRole('button', {name: 'View earlier comments'}));
+    await waitFor(() => expect(earlierCalls).toBe(1));
+
+    // A change lands while the page is loading: it's loaded again after it.
+    await act(() => writeOverFetches(queryClient, [{queryKey: commentKeys.list(post.id)}], () => {}));
+    answerEarlier();
+
+    await waitFor(() =>
+      expect(bodies(list)).toEqual(['Comment number 1', 'Comment number 2', 'Comment number 3'])
+    );
+    const earliest = within(list).getAllByRole('listitem')[0]!;
+    await waitFor(() =>
+      expect(document.activeElement).toBe(within(earliest).getAllByRole('link')[0])
+    );
+  });
+
   it('sends the same text again with the same key when the last try may have been posted', async () => {
     let fail = true;
     const {api, user, composer} = renderComments({
@@ -749,6 +782,33 @@ describe('Comments', () => {
     } finally {
       vi.useRealTimers();
     }
+  });
+
+  it('shows more of a thread on request, then focuses the first reply it brought', async () => {
+    const top = commentFixture(1, {replyCount: 3});
+    const {user} = renderComments({
+      [LIST]: () => json(commentsPageFixture([top])),
+      [REPLIES]: ({url}) =>
+        url.searchParams.get('cursor') === 'more'
+          ? json({items: [commentFixture(4, {parentId: top.id})], nextCursor: null})
+          : json({
+              items: [commentFixture(2, {parentId: top.id}), commentFixture(3, {parentId: top.id})],
+              nextCursor: 'more'
+            })
+    });
+    await user.click(await screen.findByRole('button', {name: 'View 3 replies'}));
+    const replies = await screen.findByRole('list', {name: 'Replies to Theo Mensah'});
+
+    await user.click(screen.getByRole('button', {name: 'View more replies'}));
+
+    await waitFor(() =>
+      expect(bodies(replies)).toEqual(['Comment number 2', 'Comment number 3', 'Comment number 4'])
+    );
+    expect(screen.queryByRole('button', {name: 'View more replies'})).toBeNull();
+    const brought = within(replies).getAllByRole('listitem')[2]!;
+    await waitFor(() =>
+      expect(document.activeElement).toBe(within(brought).getAllByRole('link')[0])
+    );
   });
 
   it('answers a reply in its thread, mentioning the person answered', async () => {

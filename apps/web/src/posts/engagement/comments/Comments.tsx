@@ -11,7 +11,7 @@ import {
 } from '@react-spectrum/s2';
 import {style} from '@react-spectrum/s2/style' with {type: 'macro'};
 import {useInfiniteQuery, useQuery} from '@tanstack/react-query';
-import {type RefObject, useEffect, useRef, useState} from 'react';
+import {useCallback, useEffect, useLayoutEffect, useRef, useState} from 'react';
 import {errorMessage} from '../../../lib/errors';
 import {groupQuery} from '../../../lib/groups';
 import {groupHref} from '../../../lib/links';
@@ -61,22 +61,25 @@ const note = style({margin: 0, font: 'body', color: 'gray-800'});
 const loading = style({display: 'flex', justifyContent: 'center'});
 
 /**
- * For when the button focus is on goes away as it shows more comments: `focusComment(id)` moves
- * focus to the first link or button of that comment in `list` (items with `data-comment-id`),
- * as soon as it's there.
+ * A ref for the wrapper of a button that goes once it has shown everything ("View earlier
+ * comments"): if focus is on it as it goes, the first link or button of `target()` takes it.
+ * However the last page comes, even loaded again after a change written meanwhile.
  */
-function useFocusComment(list: RefObject<HTMLElement | null>, items: readonly Comment[]) {
-  const [target, setTarget] = useState<string | null>(null);
-  useEffect(() => {
-    if (target === null) return;
-    const item = Array.from(list.current?.children ?? []).find(
-      element => element.getAttribute('data-comment-id') === target
-    );
-    if (!item) return;
-    setTarget(null);
-    item.querySelector<HTMLElement>('a[href], button:not([disabled])')?.focus();
-  }, [list, target, items]);
-  return setTarget;
+function useFocusWhenGone(target: () => Element | null | undefined) {
+  const latest = useRef(target);
+  useLayoutEffect(() => {
+    latest.current = target;
+  });
+  return useCallback((wrapper: HTMLElement | null) => {
+    if (!wrapper) return;
+    // React calls this while the wrapper is still in the page, before taking it out.
+    return () => {
+      if (!wrapper.contains(document.activeElement)) return;
+      requestAnimationFrame(() => {
+        latest.current()?.querySelector<HTMLElement>('a[href], button:not([disabled])')?.focus();
+      });
+    };
+  }, []);
 }
 
 export interface CommentsProps {
@@ -99,14 +102,8 @@ export function Comments({post, focusSignal = 0}: CommentsProps) {
     if (focusSignal > 0) composer.current?.focus();
   }, [focusSignal]);
   const items = commentsInOrder(comments.data);
-  const focusComment = useFocusComment(listRef, items);
-
-  async function showEarlier() {
-    const result = await comments.fetchNextPage();
-    // Once there are none left, the button goes; focus goes to the earliest comment.
-    const earliest = commentsInOrder(result.data)[0];
-    if (!result.hasNextPage && earliest) focusComment(earliest.id);
-  }
+  // Once there are none left, the button goes; focus goes to the earliest comment.
+  const earlierRef = useFocusWhenGone(() => listRef.current?.querySelector('li'));
 
   return (
     <section
@@ -131,11 +128,11 @@ export function Comments({post, focusSignal = 0}: CommentsProps) {
       ) : (
         <>
           {comments.hasNextPage && (
-            <div>
+            <div ref={earlierRef}>
               <ActionButton
                 isQuiet
                 isPending={comments.isFetchingNextPage}
-                onPress={() => void showEarlier()}>
+                onPress={() => void comments.fetchNextPage()}>
                 <Text>View earlier comments</Text>
               </ActionButton>
             </div>
@@ -270,7 +267,12 @@ function Replies({
   const replies = useInfiniteQuery(repliesQuery(parent.id));
   const listRef = useRef<HTMLUListElement>(null);
   const items = repliesInOrder(replies.data);
-  const focusComment = useFocusComment(listRef, items);
+  // How many replies showed when more were asked for: once there are none left, the button goes,
+  // and focus goes to the first reply it brought.
+  const shownBefore = useRef(0);
+  const moreRef = useFocusWhenGone(
+    () => listRef.current?.children[shownBefore.current] ?? listRef.current?.lastElementChild
+  );
   if (replies.isPending) {
     return <ProgressCircle size="S" isIndeterminate aria-label="Loading replies" />;
   }
@@ -287,13 +289,6 @@ function Replies({
       </InlineAlert>
     );
   }
-  async function showMore() {
-    const shown = items.length;
-    const result = await replies.fetchNextPage();
-    // Once there are none left, the button goes; focus goes to the first reply it brought.
-    const first = repliesInOrder(result.data)[shown];
-    if (!result.hasNextPage && first) focusComment(first.id);
-  }
   return (
     <>
       {items.length > 0 && (
@@ -309,12 +304,17 @@ function Replies({
         </ul>
       )}
       {replies.hasNextPage && (
-        <ActionButton
-          isQuiet
-          isPending={replies.isFetchingNextPage}
-          onPress={() => void showMore()}>
-          <Text>View more replies</Text>
-        </ActionButton>
+        <div ref={moreRef}>
+          <ActionButton
+            isQuiet
+            isPending={replies.isFetchingNextPage}
+            onPress={() => {
+              shownBefore.current = items.length;
+              void replies.fetchNextPage();
+            }}>
+            <Text>View more replies</Text>
+          </ActionButton>
+        </div>
       )}
     </>
   );
