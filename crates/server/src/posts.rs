@@ -17,6 +17,7 @@ use utoipa::ToSchema;
 use uuid::Uuid;
 
 use crate::AppState;
+use crate::announcements;
 use crate::audit::{self, Action};
 use crate::auth::rate_limit::{self, Limit};
 use crate::auth::session::AuthSession;
@@ -1139,7 +1140,7 @@ async fn check_new_attachments(
 ///
 /// Deletes a post for everyone. For its author while they can see the group (even after
 /// leaving a closed group), and the group's admins and moderators; deleting someone else's post
-/// is audited.
+/// is audited. A live announcement of the post ends with it (audited as `announcement.ended`).
 #[utoipa::path(
     delete,
     path = "/v1/posts/{id}",
@@ -1169,6 +1170,8 @@ pub(crate) async fn delete(
     })
     .await?;
     let is_author = post.author_id == auth.user.id;
+    // A live announcement of the post ends with it, on the record.
+    announcements::end_with_post(&mut tx, post.id, auth.user.id, auth.meta.ip).await?;
     sqlx::query("update posts set deleted_at = now(), deleted_by = $2 where id = $1")
         .bind(post.id)
         .bind(auth.user.id)
