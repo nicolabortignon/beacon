@@ -1,3 +1,4 @@
+import {normaliseSearchQuery} from '@beacon/core';
 import {
   Header,
   Heading,
@@ -27,9 +28,10 @@ import {
   Outlet,
   type ToOptions,
   useLocation,
+  useNavigate,
   useRouter
 } from '@tanstack/react-router';
-import {useEffect} from 'react';
+import {useEffect, useState} from 'react';
 import {Button as AriaButton, RouterProvider} from 'react-aria-components';
 import {signOutWhenReady} from '../lib/beforeSignOut';
 import {
@@ -255,6 +257,32 @@ const mainPanel = style({
 });
 
 /**
+ * Search from anywhere: submitting opens the search page for the text, whose own field then holds
+ * it, so this one empties. Blank text stays put.
+ */
+function HeaderSearch() {
+  const navigate = useNavigate();
+  const [text, setText] = useState('');
+  function submit(value: string) {
+    const q = normaliseSearchQuery(value);
+    if (!q) return;
+    setText('');
+    void navigate({to: '/search', search: {q}});
+  }
+  return (
+    <search className={style({flexGrow: 1, maxWidth: 480})}>
+      <SearchField
+        aria-label="Search Beacon"
+        value={text}
+        onChange={setText}
+        onSubmit={submit}
+        styles={style({width: 'full'})}
+      />
+    </search>
+  );
+}
+
+/**
  * The app frame: a header with search, the main navigation, the current page in `main`, and the
  * server version underneath. From 768px the navigation is a side column and the header has the
  * account menu; below that, a tab bar along the bottom replaces both.
@@ -273,9 +301,7 @@ export function AppShell() {
         <div className={brand}>
           <span className={wordmark}>Beacon</span>
         </div>
-        <search className={style({flexGrow: 1, maxWidth: 480})}>
-          <SearchField aria-label="Search Beacon" styles={style({width: 'full'})} />
-        </search>
+        <HeaderSearch />
         {isWide && <AccountMenu />}
       </header>
       {isWide && (
