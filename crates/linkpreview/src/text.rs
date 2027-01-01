@@ -1,5 +1,8 @@
 //! Cleaning the text a page gives for its title, description and site name.
 
+// Until the head parser calls `clean`.
+#![cfg_attr(not(test), allow(dead_code))]
+
 /// The longest title, in code points.
 pub const MAX_TITLE_CHARS: usize = 200;
 /// The longest description, in code points.
