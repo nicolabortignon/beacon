@@ -80,7 +80,9 @@ pub struct Limits {
     /// TLS, status lines, headers, interim responses and chunk framing included.
     pub max_bytes: usize,
     /// Reads from the network a whole preview makes, at most, counting those that returned
-    /// bytes. Each costs a system call and a wakeup, however few bytes it brings.
+    /// bytes. Each costs a system call and a wakeup, however few bytes it brings. 8,192 reads
+    /// average 1 KiB over the 8 MiB budget, less than a TCP segment, so a site that sends whole
+    /// segments runs out of bytes before reads.
     pub max_reads: usize,
     /// The largest response head (status line and header fields), for each response, interim
     /// ones included, and for chunked trailers.
@@ -104,7 +106,7 @@ impl Limits {
         headers_timeout: Duration::from_secs(3),
         max_concurrent: 2,
         max_bytes: 8 * MIB,
-        max_reads: 16 * 1024,
+        max_reads: 8 * 1024,
         max_header_bytes: 64 * KIB,
         max_headers: 100,
         max_interim_responses: 8,
@@ -189,9 +191,9 @@ pub enum PreviewError {
     /// A link straight to something whose bytes aren't a JPEG, PNG, GIF or WebP image.
     #[error("the file isn't a JPEG, PNG, GIF or WebP image")]
     NotAnImage,
-    /// The response came in too many pieces: over 16,384 reads from the network for the
-    /// preview, or, for a link straight to an image, over 16,384 pieces of bodies. A page keeps
-    /// the metadata that arrived before.
+    /// The response came in too many pieces: over 8,192 reads from the network for the preview,
+    /// or, for a link straight to an image, over 16,384 pieces of bodies. A page keeps the
+    /// metadata that arrived before.
     #[error("the response came in too many small pieces")]
     Fragmented,
     /// The preview read its 8 MiB from the network, everything included. A page keeps the

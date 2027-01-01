@@ -428,20 +428,27 @@ impl Response {
     }
 
     fn poll_chunk(&mut self, cx: &mut Context<'_>) -> Poll<Result<Option<Bytes>, PreviewError>> {
-        self.connection.poll(cx);
+        // What the connection has already delivered comes first; it reads only when the body
+        // has nothing, so a piece costs one pass through hyper's dispatcher, not two.
+        let mut driven = false;
         loop {
-            match ready!(Pin::new(&mut self.body).poll_frame(cx)) {
-                Some(Ok(frame)) => match frame.into_data() {
+            match Pin::new(&mut self.body).poll_frame(cx) {
+                Poll::Ready(Some(Ok(frame))) => match frame.into_data() {
                     Ok(data) => return Poll::Ready(Ok(Some(data))),
                     // Trailers, which hyper has held to the limits on heads: nothing to read.
                     Err(_) => continue,
                 },
-                Some(Err(error)) => {
+                Poll::Ready(Some(Err(error))) => {
                     // The connection says why it failed; the body only that it was cut short.
                     let error = self.connection.failed.take().unwrap_or(error);
                     return Poll::Ready(Err(self.tap.hyper_failure(error)));
                 }
-                None => return Poll::Ready(Ok(None)),
+                Poll::Ready(None) => return Poll::Ready(Ok(None)),
+                Poll::Pending if driven => return Poll::Pending,
+                Poll::Pending => {
+                    self.connection.poll(cx);
+                    driven = true;
+                }
             }
         }
     }

@@ -22,7 +22,7 @@
 //!     link straight to such an image becomes a preview of it, titled with its file name;
 //!   - a whole preview reads at most 8 MiB from the network, counting everything taken off its
 //!     sockets (TLS, status lines, headers, interim responses, chunk framing and bodies, across
-//!     redirects and images), in at most 16,384 reads, and at most 16,384 pieces of bodies, since
+//!     redirects and images), in at most 8,192 reads, and at most 16,384 pieces of bodies, since
 //!     each read and piece costs CPU time however few its bytes. A page cut off keeps what came
 //!     before; an image fails;
 //!   - each response head (status line and headers) may have 64 KiB and 100 header fields, and

@@ -15,7 +15,7 @@ Per preview unless the table says otherwise. "New" limits are what Adhara adds; 
 | Limit | Value | Counts | When it's reached | |
 |---|---|---|---|---|
 | Bytes read from the network | 8 MiB | Everything read from every socket of the preview: TLS handshakes and records, status lines, headers, interim responses, chunk framing, bodies (redirects' and images' included) | `TooMuchData`; a page keeps the metadata that arrived | New |
-| Reads from the network | 16,384 | Socket reads that returned bytes, on every connection of the preview | `Fragmented`; a page keeps the metadata that arrived | New |
+| Reads from the network | 8,192 | Socket reads that returned bytes, on every connection of the preview | `Fragmented`; a page keeps the metadata that arrived | New |
 | Response head | 64 KiB | Status line and headers, per response; each interim response on its own; chunked trailers too | `HeadersTooLarge` | New (was hyper's ~400 KB buffer) |
 | Header fields | 100 | Per response, and per trailer section | `HeadersTooLarge` | New, stated outright (hyper's default) |
 | Interim `1xx` responses | 8 | Per request, before its final response | `TooManyInterimResponses` | New (was unlimited) |
@@ -34,7 +34,7 @@ Per preview unless the table says otherwise. "New" limits are what Adhara adds; 
 
 Why 8 MiB: a legitimate preview reads at most 1 MiB of HTML and a 5 MiB image, plus heads, redirects and framing, so about 6.2 MiB; 8 MiB leaves room for that and no more. A page whose first image fails after 5 MiB may not have the budget left for a second large one, which is fine: the preview comes without an image.
 
-Why count reads as well as bytes: a byte costs little, a read costs a system call and a wakeup. A drip of single bytes would cost 8 million reads within the byte budget; 16,384 reads bound the CPU whatever arrives, headers and TLS included, where F4's body-piece limit saw only bodies.
+Why count reads as well as bytes: a byte costs little, a read costs a system call and a wakeup (about 5 µs on the owner's Mac). A drip of single bytes would cost 8 million reads within the byte budget; 8,192 reads bound the CPU whatever arrives, headers and TLS included, where F4's body-piece limit saw only bodies. 8,192 reads average 1 KiB over 8 MiB, less than a TCP segment (1,220 bytes at IPv6's minimum MTU), so a site sending whole segments runs out of bytes first; the worst legitimate case, a 1 MiB page and a 5 MiB image over a slow link at one segment a read, takes about 4,400.
 
 ## Client design (`crates/linkpreview/src/client.rs`)
 

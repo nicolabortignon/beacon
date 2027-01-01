@@ -1142,7 +1142,7 @@ async fn the_production_limits_are_the_plans() {
             headers_timeout: Duration::from_secs(3),
             max_concurrent: 2,
             max_bytes: 8 * MIB,
-            max_reads: 16 * 1024,
+            max_reads: 8 * 1024,
             max_header_bytes: 64 * 1024,
             max_headers: 100,
             max_interim_responses: 8,

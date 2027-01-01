@@ -90,7 +90,7 @@ async fn a_head_sent_a_byte_at_a_time_is_cut_short() {
     )
     .await;
 
-    // Whichever comes first: the 16,384 reads, or the 64 KiB a head may have.
+    // Whichever comes first: the 8,192 reads, or the 64 KiB a head may have.
     let error = preview.unwrap_err();
     assert!(
         matches!(
