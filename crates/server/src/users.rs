@@ -233,7 +233,7 @@ pub struct ProfileUpdate {
 }
 
 /// Tells a field sent as `null` (`Some(None)`) from one left out (`None`, via `default`).
-fn present<'de, D, T>(deserializer: D) -> Result<Option<Option<T>>, D::Error>
+pub(crate) fn present<'de, D, T>(deserializer: D) -> Result<Option<Option<T>>, D::Error>
 where
     D: serde::Deserializer<'de>,
     T: Deserialize<'de>,
