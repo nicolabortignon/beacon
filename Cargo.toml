@@ -27,7 +27,7 @@ getrandom = "0.4.4"
 # GIF decoding and encoding, frame by frame (pure Rust; LZW through weezl). Without colour
 # quantisation: frames keep their own palettes.
 gif = { version = "0.14.2", default-features = false, features = ["raii_no_panic", "std"] }
-# WebP decoding (pure Rust).
+# WebP decoding, and lossless encoding for images with transparency (pure Rust).
 image-webp = "0.2.5"
 # File types from magic bytes. Without default features, which would add `cfb` to parse the
 # Office files it only needs to name.
@@ -37,7 +37,7 @@ infer = { version = "0.22.0", default-features = false, features = ["alloc"] }
 # so in their documentation.
 jpeg-encoder = "0.7.1"
 mimalloc = "3.7.3"
-# PNG decoding and encoding (pure Rust; deflate through fdeflate and miniz_oxide).
+# PNG decoding (pure Rust; inflate through fdeflate and miniz_oxide).
 png = "0.18.1"
 # CommonMark parser for crates/content, without its HTML renderer and command-line tool.
 pulldown-cmark = { version = "0.13.6", default-features = false }
