@@ -21,6 +21,7 @@ use crate::auth::rate_limit::{self, Limit};
 use crate::auth::session::AuthSession;
 use crate::engagement::{self, Poll, PollInput, PollOption, PollViewer, PostTarget};
 use crate::http::{ApiError, ApiJson, ApiQuery, FieldError, Problem};
+use crate::notifications;
 use crate::page::{self, Cursor};
 use crate::policy;
 use crate::posts;
@@ -197,6 +198,10 @@ pub(crate) async fn create(
         .bind(poll.closes_at)
         .execute(&mut *conn)
         .await?;
+    if let Some(closes_at) = poll.closes_at {
+        // Its voters are told when it closes by itself.
+        notifications::schedule_poll_closed(&mut *conn, post, closes_at).await?;
+    }
     let ids: Vec<Uuid> = poll.options.iter().map(|_| Uuid::now_v7()).collect();
     let positions: Vec<i16> = (0..poll.options.len())
         .map(|n| i16::try_from(n).expect("a poll has at most 10 options"))
@@ -598,6 +603,7 @@ pub(crate) async fn close(
         .bind(auth.user.id)
         .execute(&mut *tx)
         .await?;
+        notifications::poll_closed(&mut tx, post.id, auth.user.id).await?;
         if !post.by(&auth.user) {
             audit::record(
                 &mut tx,

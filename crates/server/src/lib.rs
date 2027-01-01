@@ -19,6 +19,7 @@ pub mod invites;
 pub mod jobs;
 pub mod link_previews;
 pub mod media;
+pub mod notifications;
 pub mod openapi;
 mod page;
 pub mod policy;
