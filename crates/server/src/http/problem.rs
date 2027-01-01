@@ -87,6 +87,16 @@ pub enum ErrorCode {
     StorageFull,
     /// The server is too busy to do this now; retry after the `Retry-After` header's seconds.
     Busy,
+    /// Sample data is being added or removed: wait for that to finish.
+    SampleDataBusy,
+    /// Sample data is already there: remove it before adding more.
+    SampleDataExists,
+    /// The post is already an announcement (live or ended).
+    AnnouncementExists,
+    /// The organisation has the most live announcements it can have: end one first.
+    AnnouncementLimit,
+    /// The announcement has ended: it's no longer pinned and takes no more acknowledgements.
+    AnnouncementEnded,
 }
 
 /// One rejected field of a request.
@@ -231,6 +241,16 @@ pub enum ApiError {
     UploadTooLarge,
     #[error("storage full")]
     StorageFull,
+    #[error("sample data busy")]
+    SampleDataBusy,
+    #[error("sample data exists")]
+    SampleDataExists,
+    #[error("announcement exists")]
+    AnnouncementExists,
+    #[error("announcement limit")]
+    AnnouncementLimit,
+    #[error("announcement ended")]
+    AnnouncementEnded,
     #[error("unsupported media type")]
     UnsupportedMediaType,
     /// The request couldn't be read, such as a body over the size limit.
@@ -337,6 +357,23 @@ impl ApiError {
                 .with_detail(
                     "The server is running out of space, so it can't take uploads right now. \
                      Try again later, or tell an administrator.",
+                ),
+            Self::SampleDataBusy => problem(StatusCode::CONFLICT, C::SampleDataBusy).with_detail(
+                "Sample data is being added or removed. Wait for that to finish, then try again.",
+            ),
+            Self::SampleDataExists => problem(StatusCode::CONFLICT, C::SampleDataExists)
+                .with_detail("Sample data is already there. Remove it before adding more."),
+            Self::AnnouncementExists => problem(StatusCode::CONFLICT, C::AnnouncementExists)
+                .with_detail(
+                    "This post is already an announcement. Un-publish it first to publish it \
+                     again.",
+                ),
+            Self::AnnouncementLimit => problem(StatusCode::CONFLICT, C::AnnouncementLimit)
+                .with_detail("There can be at most 3 live announcements at once. End one first."),
+            Self::AnnouncementEnded => problem(StatusCode::CONFLICT, C::AnnouncementEnded)
+                .with_detail(
+                    "This announcement has ended, so it's no longer pinned and needs no \
+                     acknowledgement.",
                 ),
             Self::UnsupportedMediaType => Problem::from_status(StatusCode::UNSUPPORTED_MEDIA_TYPE)
                 .with_detail(

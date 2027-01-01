@@ -14,6 +14,7 @@ use crate::http::health::Readiness;
 use crate::jobs::JobSignal;
 use crate::link_previews::LinkPreviews;
 use crate::media::Media;
+use crate::realtime::{Limits, Realtime};
 
 /// Shared application state. Clones are cheap and share the same data.
 #[derive(Clone, Debug)]
@@ -35,6 +36,8 @@ struct Inner {
     link_previews: LinkPreviews,
     jobs: JobSignal,
     readiness: Readiness,
+    sample_data: bool,
+    realtime: Realtime,
 }
 
 impl AppState {
@@ -61,6 +64,8 @@ impl AppState {
                 link_previews: LinkPreviews::off(),
                 jobs: JobSignal::default(),
                 readiness: Readiness::default(),
+                sample_data: false,
+                realtime: Realtime::default(),
             }),
         }
     }
@@ -163,6 +168,34 @@ impl AppState {
     /// Attempt counters for sign-in, setup and invite acceptance.
     pub fn rate_limiter(&self) -> &RateLimiter {
         &self.inner.rate_limiter
+    }
+
+    /// Turns the sample-data endpoints on (`BEACON_SAMPLE_DATA=on`). Call before sharing the
+    /// state.
+    pub fn with_sample_data(mut self, on: bool) -> Self {
+        Arc::get_mut(&mut self.inner)
+            .expect("sample data is set before the state is shared")
+            .sample_data = on;
+        self
+    }
+
+    /// Sets the realtime stream's limits, for tests; servers use [`Limits::default`]. Call before
+    /// sharing the state.
+    pub fn with_realtime_limits(mut self, limits: Limits) -> Self {
+        Arc::get_mut(&mut self.inner)
+            .expect("realtime limits are set before the state is shared")
+            .realtime = Realtime::new(limits);
+        self
+    }
+
+    /// The realtime stream: its sockets, and the dispatcher's wake-up.
+    pub fn realtime(&self) -> &Realtime {
+        &self.inner.realtime
+    }
+
+    /// Whether owners may add and remove sample data.
+    pub fn sample_data(&self) -> bool {
+        self.inner.sample_data
     }
 
     /// Makes a connected, migrated pool available to handlers. A pool can be set only once;

@@ -1,0 +1,108 @@
+/**
+ * Beacon's audit log (Elnath): owners and admins read who changed what the organisation answers
+ * for. Response shapes shared by the clients; the admin console that reads them is web-only.
+ *
+ * auditLog.contract.ts checks that these are exactly the types generated from the server's OpenAPI
+ * contract (@beacon/api). `GET /admin/audit` answers 403 to anyone but owners and admins. All
+ * timestamps are RFC 3339 strings; all IDs are UUIDv7 strings.
+ */
+
+import type { Page, UserSummary } from './accounts';
+
+/** What happened. The part before the dot names the kind of thing acted on. */
+export type AuditAction =
+  | 'setup.completed'
+  | 'invite.created'
+  | 'invite.revoked'
+  | 'invite.accepted'
+  | 'session.revoked'
+  | 'user.updated'
+  | 'group.created'
+  | 'group.updated'
+  | 'group.archived'
+  | 'group.unarchived'
+  | 'group.member_added'
+  | 'group.joined_as_org_admin'
+  | 'group.member_removed'
+  | 'group.role_changed'
+  | 'group.request_approved'
+  | 'group.request_declined'
+  | 'post.removed'
+  | 'post.pinned'
+  | 'post.unpinned'
+  | 'comment.removed'
+  | 'poll.closed'
+  | 'sample_data.added'
+  | 'sample_data.removed'
+  | 'announcement.published'
+  | 'announcement.ended'
+  | 'announcement.unpublished';
+
+/** Every action, in the server's order (auditLog.contract.ts checks none is missing). */
+export const AUDIT_ACTIONS = [
+  'setup.completed',
+  'invite.created',
+  'invite.revoked',
+  'invite.accepted',
+  'session.revoked',
+  'user.updated',
+  'group.created',
+  'group.updated',
+  'group.archived',
+  'group.unarchived',
+  'group.member_added',
+  'group.joined_as_org_admin',
+  'group.member_removed',
+  'group.role_changed',
+  'group.request_approved',
+  'group.request_declined',
+  'post.removed',
+  'post.pinned',
+  'post.unpinned',
+  'comment.removed',
+  'poll.closed',
+  'sample_data.added',
+  'sample_data.removed',
+  'announcement.published',
+  'announcement.ended',
+  'announcement.unpublished'
+] as const satisfies readonly AuditAction[];
+
+/** The kind of thing an entry is about. `instance` is the organisation itself. */
+export type AuditTargetType =
+  | 'instance'
+  | 'invite'
+  | 'session'
+  | 'user'
+  | 'group'
+  | 'post'
+  | 'comment'
+  | 'announcement';
+
+/** Facts about a change, as recorded, which differ by action. Shown as text, never as HTML. */
+export interface AuditDetails {
+  [key: string]: unknown;
+}
+
+/** One entry of `GET /admin/audit`. */
+export interface AuditEntry {
+  id: string;
+  createdAt: string;
+  /** `null` for what Beacon did by itself, such as a migration. */
+  actor: UserSummary | null;
+  action: AuditAction;
+  targetType: AuditTargetType;
+  /** `null` for the organisation itself. */
+  targetId: string | null;
+  /**
+   * A group's name (unless it's a secret group the reader isn't in), a person's name, an invite's
+   * email address or an announcement's title; `null` for everything else, and once the target is
+   * gone.
+   */
+  targetLabel: string | null;
+  ip: string | null;
+  details: AuditDetails;
+}
+
+/** `GET /admin/audit`: newest first. */
+export type AuditPage = Page<AuditEntry>;

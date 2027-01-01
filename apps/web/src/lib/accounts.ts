@@ -5,6 +5,7 @@ type Schemas = components['schemas'];
 type SetupBody = Schemas['SetupRequest'];
 type LoginBody = Schemas['LoginRequest'];
 type ProfileBody = Schemas['ProfileUpdate'];
+type PreferencesBody = Schemas['PreferencesUpdate'];
 type CreateInviteBody = Schemas['CreateInviteRequest'];
 type AcceptInviteBody = Schemas['AcceptInviteRequest'];
 
@@ -30,6 +31,10 @@ export const accountsApi = {
   revokeOtherSessions: () => contractData(api.POST('/api/v1/me/sessions/revoke-others')),
 
   updateProfile: (body: ProfileBody) => contractData(api.PATCH('/api/v1/users/me', {body})),
+  preferences: (signal?: AbortSignal) =>
+    contractData(api.GET('/api/v1/me/preferences', {signal})),
+  updatePreferences: (body: PreferencesBody) =>
+    contractData(api.PATCH('/api/v1/me/preferences', {body})),
   directory: (
     {q, cursor, limit = DIRECTORY_PAGE_SIZE}: {q?: string; cursor?: string | null; limit?: number},
     signal?: AbortSignal

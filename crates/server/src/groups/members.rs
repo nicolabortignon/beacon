@@ -1,7 +1,7 @@
 //! Group membership: joining, leaving, the member list, adding and removing people, and roles.
 
 use axum::Json;
-use axum::extract::Path;
+use axum::extract::{Path, State};
 use axum::http::StatusCode;
 use serde::{Deserialize, Serialize};
 use serde_json::json;
@@ -12,6 +12,7 @@ use uuid::Uuid;
 
 use super::requests::{self, JoinRequest};
 use super::{Group, GroupPrivacy, GroupRole, parse_id};
+use crate::AppState;
 use crate::audit::{self, Action};
 use crate::auth::session::AuthSession;
 use crate::http::{ApiError, ApiJson, ApiQuery, FieldError, Problem};
@@ -82,7 +83,8 @@ async fn role_of(
 }
 
 /// Refuses to take the admin role from `user` (moving them from `from` to `to`, or out of the
-/// group with `None`) when no other active admin would be left.
+/// group with `None`) when no other active admin would be left. In a real group, sample people
+/// don't count, as deactivated people don't: removing sample data takes them away.
 async fn keep_an_admin(
     conn: &mut PgConnection,
     group: Uuid,
@@ -96,7 +98,9 @@ async fn keep_an_admin(
     }
     let other_admins: i64 = sqlx::query_scalar(
         "select count(*) from group_members m join users u on u.id = m.user_id \
-         where m.group_id = $1 and m.user_id <> $2 and m.role = 'admin' and u.status = 'active'",
+             join groups g on g.id = m.group_id \
+         where m.group_id = $1 and m.user_id <> $2 and m.role = 'admin' and u.status = 'active' \
+             and (g.is_sample or not u.is_sample)",
     )
     .bind(group)
     .bind(user)
@@ -105,11 +109,12 @@ async fn keep_an_admin(
     Ok(policy::keep_an_admin(from, to, other_admins)?)
 }
 
-/// Joined: the group, and for closed groups the pending request.
+/// Joined: the group, and the pending request when the caller asked to join instead.
 #[derive(Debug, Serialize, ToSchema)]
 pub struct JoinGroupResponse {
     pub group: Group,
-    /// The pending request when the group is closed; `null` when the caller is a member.
+    /// The pending request when the caller asked to join a closed group; `null` when they're a
+    /// member.
     #[schema(required = true)]
     pub request: Option<JoinRequest>,
 }
@@ -117,8 +122,10 @@ pub struct JoinGroupResponse {
 /// Join a group
 ///
 /// Joins an open group straight away (`request` is `null`). For a closed group, asks to join
-/// and returns the pending request; asking again returns the same request. Calling it as a
-/// member changes nothing. Archived groups can't be joined (`group_archived`).
+/// and returns the pending request; asking again returns the same request. Organisation owners
+/// and admins join closed groups straight away instead, as members, which closes any request
+/// they'd made and is audited. Calling it as a member changes nothing. Archived groups can't be
+/// joined (`group_archived`).
 #[utoipa::path(
     post,
     path = "/v1/groups/{id}/join",
@@ -134,14 +141,16 @@ pub struct JoinGroupResponse {
     ),
 )]
 pub(crate) async fn join(
+    State(state): State<AppState>,
     auth: AuthSession,
     Path(id): Path<String>,
 ) -> Result<Json<JoinGroupResponse>, ApiError> {
     let mut tx = auth.db.begin().await?;
     let (group, facts, actor) = super::lock_visible(&mut tx, &auth, &id).await?;
+    let as_org_admin = policy::joins_as_org_admin(&facts, &actor);
     let request = if actor.group_role.is_some() {
         None
-    } else if facts.privacy == GroupPrivacy::Closed {
+    } else if facts.privacy == GroupPrivacy::Closed && !as_org_admin {
         policy::request_to_join(&facts, &actor)?;
         Some(requests::ask(&mut tx, group.id, auth.user.id).await?)
     } else {
@@ -151,7 +160,30 @@ pub(crate) async fn join(
         } else {
             GroupRole::Member
         };
+        let closed_request = if as_org_admin {
+            requests::lock_pending(&mut tx, group.id, auth.user.id).await?
+        } else {
+            None
+        };
+        // Joining closes any pending request, as cancelled by the person themselves.
         super::add_member(&mut tx, group.id, auth.user.id, role, auth.user.id).await?;
+        if as_org_admin {
+            audit::record(
+                &mut tx,
+                audit::Entry {
+                    actor: Some(auth.user.id),
+                    action: Action::GroupJoinedAsOrgAdmin,
+                    target_id: Some(group.id),
+                    details: json!({
+                        "orgRole": auth.user.org_role.as_str(),
+                        "role": role.as_str(),
+                        "requestId": closed_request,
+                    }),
+                    ip: auth.meta.ip,
+                },
+            )
+            .await?;
+        }
         None
     };
     let group = super::load(&mut tx, group.id, auth.user.id)
@@ -159,6 +191,7 @@ pub(crate) async fn join(
         .ok_or(ApiError::NotFound)?
         .into_group(auth.user.org_role)?;
     tx.commit().await?;
+    state.realtime().wake();
     Ok(Json(JoinGroupResponse { group, request }))
 }
 
@@ -304,6 +337,7 @@ pub struct AddMembersResponse {
     ),
 )]
 pub(crate) async fn add(
+    State(state): State<AppState>,
     auth: AuthSession,
     Path(id): Path<String>,
     ApiJson(request): ApiJson<AddMembersRequest>,
@@ -367,7 +401,6 @@ pub(crate) async fn add(
             audit::Entry {
                 actor: Some(auth.user.id),
                 action: Action::GroupMemberAdded,
-                target_type: "group",
                 target_id: Some(group.id),
                 details: json!({"userId": id, "role": role.as_str()}),
                 ip: auth.meta.ip,
@@ -376,6 +409,7 @@ pub(crate) async fn add(
         .await?;
     }
     tx.commit().await?;
+    state.realtime().wake();
     Ok(Json(AddMembersResponse { added }))
 }
 
@@ -412,6 +446,7 @@ pub struct ChangeRoleRequest {
     ),
 )]
 pub(crate) async fn change_role(
+    State(state): State<AppState>,
     auth: AuthSession,
     Path((id, user_id)): Path<(String, String)>,
     ApiJson(request): ApiJson<ChangeRoleRequest>,
@@ -436,7 +471,6 @@ pub(crate) async fn change_role(
             audit::Entry {
                 actor: Some(auth.user.id),
                 action: Action::GroupRoleChanged,
-                target_type: "group",
                 target_id: Some(group.id),
                 details: json!({
                     "userId": user, "from": from.as_str(), "to": request.role.as_str(),
@@ -445,6 +479,7 @@ pub(crate) async fn change_role(
             },
         )
         .await?;
+        super::membership_changed(&mut tx, group.id, user, Some(request.role)).await?;
     }
     let member = sqlx::query_as::<_, MemberRow>(concat!(
         select_members!(),
@@ -455,6 +490,7 @@ pub(crate) async fn change_role(
     .fetch_one(&mut *tx)
     .await?;
     tx.commit().await?;
+    state.realtime().wake();
     Ok(Json(member.into()))
 }
 
@@ -483,6 +519,7 @@ pub(crate) async fn change_role(
     ),
 )]
 pub(crate) async fn remove(
+    State(state): State<AppState>,
     auth: AuthSession,
     Path((id, user_id)): Path<(String, String)>,
 ) -> Result<StatusCode, ApiError> {
@@ -515,7 +552,6 @@ pub(crate) async fn remove(
             audit::Entry {
                 actor: Some(auth.user.id),
                 action: Action::GroupMemberRemoved,
-                target_type: "group",
                 target_id: Some(group.id),
                 details: json!({"userId": user, "role": role.as_str()}),
                 ip: auth.meta.ip,
@@ -523,6 +559,8 @@ pub(crate) async fn remove(
         )
         .await?;
     }
+    super::membership_changed(&mut tx, group.id, user, None).await?;
     tx.commit().await?;
+    state.realtime().wake();
     Ok(StatusCode::NO_CONTENT)
 }

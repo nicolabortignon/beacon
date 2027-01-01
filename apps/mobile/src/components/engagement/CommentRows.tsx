@@ -6,8 +6,8 @@
 import { parseBeaconMarkdown, type Comment } from '@beacon/core';
 import { Avatar, Button, ProgressCircle, Text, useTheme } from '@beacon/ui-native';
 import { useRouter } from 'expo-router';
-import { memo, useCallback, useEffect, useMemo, useRef, type ReactNode } from 'react';
-import { Alert, Linking, Pressable, Text as NativeText, View } from 'react-native';
+import { memo, useCallback, useEffect, useMemo, useRef, type ComponentRef, type ReactNode, type Ref } from 'react';
+import { AccessibilityInfo, Alert, Linking, Pressable, Text as NativeText, View } from 'react-native';
 import { BeaconMarkdown } from '@/components/BeaconMarkdown';
 import { EngagementIcon } from '@/components/engagement/EngagementIcon';
 import { ReactionSummaryButton } from '@/components/engagement/ReactionSummaryButton';
@@ -32,21 +32,27 @@ function useIndent(reply: boolean): number {
 /** The author's avatar as a link to their profile, a touch target tall, carrying the comment's actions for screen readers. */
 function AuthorLink({
   name,
+  id,
   label,
   size,
   onPress,
   onActions,
+  ref,
 }: {
   name: string;
+  /** The author's account ID, for their avatar's colour; none while it's unknown. */
+  id: string | undefined;
   label: string;
   size: number;
   onPress: () => void;
   onActions?: () => void;
+  ref?: Ref<ComponentRef<typeof View>>;
 }) {
   const theme = useTheme();
   const slop = Math.max(0, (theme.minTouchTarget - size) / 2);
   return (
     <Pressable
+      ref={ref}
       accessibilityRole="link"
       accessibilityLabel={label}
       accessibilityHint="Opens their profile"
@@ -59,7 +65,7 @@ function AuthorLink({
       hitSlop={slop}
       style={{ borderRadius: size / 2 }}
     >
-      <Avatar name={name} size={size} />
+      <Avatar name={name} id={id} size={size} />
     </Pressable>
   );
 }
@@ -158,9 +164,18 @@ export interface CommentRowProps {
   onPickReaction: (comment: Comment, reaction: ReactionControls) => void;
   /** Its reactions changed on the server. */
   onChanged: (comment: Comment) => void;
+  /**
+   * The comment a link pointed to (a notification): screen readers move to it once the list has
+   * scrolled it into view, then `onTookFocus` is called.
+   */
+  takeFocus?: boolean;
+  onTookFocus?: () => void;
 }
 
-export const CommentRow = memo(function CommentRow({ comment, replyTo, now, onReply, onActions, onPickReaction, onChanged }: CommentRowProps) {
+/** How long the list takes to scroll a comment into view before screen readers move to it. */
+const FOCUS_AFTER_SCROLL_MS = 500;
+
+export const CommentRow = memo(function CommentRow({ comment, replyTo, now, onReply, onActions, onPickReaction, onChanged, takeFocus = false, onTookFocus }: CommentRowProps) {
   const api = useApi();
   const router = useRouter();
   const { spacing } = useTheme();
@@ -194,10 +209,23 @@ export const CommentRow = memo(function CommentRow({ comment, replyTo, now, onRe
     onActions(comment, reaction);
   };
 
+  // The author's link comes first and says who wrote it, and when: screen readers start there.
+  const authorLink = useRef<ComponentRef<typeof View>>(null);
+  useEffect(() => {
+    if (!takeFocus) return;
+    const timer = setTimeout(() => {
+      if (authorLink.current !== null) AccessibilityInfo.sendAccessibilityEvent(authorLink.current, 'focus');
+      onTookFocus?.();
+    }, FOCUS_AFTER_SCROLL_MS);
+    return () => clearTimeout(timer);
+  }, [takeFocus, onTookFocus]);
+
   return (
     <View style={{ flexDirection: 'row', gap: spacing[200], paddingLeft: indent, paddingTop: spacing[200] }}>
       <AuthorLink
+        ref={authorLink}
         name={comment.author.displayName}
+        id={comment.author.id}
         label={spoken}
         size={reply ? REPLY_AVATAR : AVATAR}
         onPress={() => router.push({ pathname: '/people/[id]', params: { id: comment.author.id } })}
@@ -272,6 +300,7 @@ export const PendingCommentRow = memo(function PendingCommentRow({ pending, canC
     <View style={{ flexDirection: 'row', gap: spacing[200], paddingLeft: indent, paddingTop: spacing[200] }}>
       <AuthorLink
         name={pending.author.displayName}
+        id={pending.author.id === '' ? undefined : pending.author.id}
         label={label}
         size={reply ? REPLY_AVATAR : AVATAR}
         onPress={() => {

@@ -1,8 +1,13 @@
+import {initialsHueFor} from '@beacon/tokens';
 import {act, screen, waitFor, within} from '@testing-library/react';
+import type {ReactNode} from 'react';
 import {describe, expect, it, vi} from 'vitest';
+import {personHref} from '../lib/links';
 import {member, owner} from '../test/fixtures';
-import {problem} from '../test/mockApi';
+import {json, problem} from '../test/mockApi';
 import {renderApp} from '../test/renderApp';
+import {setScreenWidth} from '../test/screenWidth';
+import {UnreadCountsProvider} from '../ui/unread';
 
 const SECTIONS = ['Home', 'Groups', 'Chat', 'People', 'Admin'];
 
@@ -14,6 +19,15 @@ describe('AppShell', () => {
     for (const name of SECTIONS) {
       expect(within(nav).getByRole('link', {name})).toBeDefined();
     }
+  });
+
+  it('marks Admin as the current section on the admin pages', async () => {
+    renderApp('/admin/people');
+
+    const nav = await screen.findByRole('navigation', {name: 'Main'});
+    expect(within(nav).getByRole('link', {name: 'Admin'}).getAttribute('aria-current')).toBe(
+      'page'
+    );
   });
 
   it('marks only the current section as the current page', async () => {
@@ -30,6 +44,47 @@ describe('AppShell', () => {
     const searchbox = await screen.findByRole('searchbox', {name: 'Search Beacon'});
     // <search> is the search landmark; Testing Library's role table doesn't map it yet.
     expect(searchbox.closest('search')).not.toBeNull();
+  });
+
+  it('opens the search page for what is typed in the header, then clears the header', async () => {
+    const {user, router, api} = renderApp('/', {
+      routes: {
+        'GET /api/v1/search': () =>
+          json({
+            items: [],
+            nextCursor: null,
+            topPeople: [],
+            topGroups: [],
+            morePeople: false,
+            moreGroups: false,
+            hashtags: []
+          })
+      }
+    });
+    const searchbox = await screen.findByRole<HTMLInputElement>('searchbox', {
+      name: 'Search Beacon'
+    });
+
+    await user.type(searchbox, '  staff handbook {Enter}');
+
+    expect(await screen.findByRole('heading', {level: 1, name: 'Search'})).toBeDefined();
+    expect(router.state.location.pathname).toBe('/search');
+    expect(router.state.location.search).toEqual({q: 'staff handbook'});
+    // The page's own field holds the query now.
+    expect(screen.getByRole<HTMLInputElement>('searchbox', {name: 'Search for'}).value).toBe(
+      'staff handbook'
+    );
+    expect(searchbox.value).toBe('');
+    await waitFor(() => expect(api.calls('GET /api/v1/search')).toHaveLength(1));
+  });
+
+  it('stays put when the header search is blank', async () => {
+    const {user, router} = renderApp('/');
+    const searchbox = await screen.findByRole('searchbox', {name: 'Search Beacon'});
+
+    await user.type(searchbox, '   {Enter}');
+
+    expect(router.state.location.pathname).toBe('/');
   });
 
   it('renders the current page inside the main landmark', async () => {
@@ -68,6 +123,16 @@ describe('AppShell', () => {
 
     const footer = await screen.findByRole('contentinfo');
     expect(footer.textContent).toBe('Beacon 0.0.2 · dev');
+  });
+
+  it('shows your initials on your own Spectrum colour as the account button', async () => {
+    renderApp('/');
+
+    const account = await screen.findByRole('button', {name: 'Account'});
+    await waitFor(() => expect(account.textContent).toBe('ML'));
+    expect(account.querySelector('[data-hue]')?.getAttribute('data-hue')).toBe(
+      initialsHueFor(owner.id)
+    );
   });
 
   it("opens the account menu with the person's name, Profile, Settings and Sign out", async () => {
@@ -159,55 +224,159 @@ describe('AppShell', () => {
   });
 });
 
-// Below 768px the navigation opens from a header button instead of the side column. jsdom applies
-// no media queries, so the button is always present here.
-describe('navigation overlay', () => {
-  const overlay = () => screen.queryByRole('dialog', {name: 'Navigation'});
+// Below 768px the main navigation is a tab bar along the bottom, as in the mobile app: Home,
+// Groups, Chat, Notifications and Me, with People, Settings and Admin opening from the Me page.
+// jsdom's window is 1024px wide, so the tests above get the wide layout; these set a narrow width.
+describe('tab bar (below 768px)', () => {
+  const TABS = ['Home', 'Groups', 'Chat', 'Notifications', 'Me'];
+  const mainNav = () => screen.getByRole('navigation', {name: 'Main'});
 
-  it('opens from the header with every section, and Escape closes it and returns focus', async () => {
-    const {user} = renderApp('/');
-    const button = await screen.findByRole('button', {name: 'Open navigation'});
+  it('is the main navigation, with Home, Groups, Chat, Notifications and Me', async () => {
+    setScreenWidth(375);
+    renderApp('/');
 
-    await user.click(button);
-
-    const dialog = await screen.findByRole('dialog', {name: 'Navigation'});
-    for (const name of SECTIONS) {
-      expect(within(dialog).getByRole('link', {name})).toBeDefined();
-    }
-
-    await user.keyboard('{Escape}');
-
-    await waitFor(() => expect(overlay()).toBeNull());
-    await waitFor(() => expect(document.activeElement).toBe(button));
+    const nav = await screen.findByRole('navigation', {name: 'Main'});
+    expect(within(nav).getAllByRole('link').map(link => link.textContent)).toEqual(TABS);
   });
 
-  it('closes when a section is chosen, including the one already open', async () => {
-    const {user, router} = renderApp('/');
-    const button = await screen.findByRole('button', {name: 'Open navigation'});
+  it('leaves only the wordmark and search in the header', async () => {
+    setScreenWidth(375);
+    renderApp('/');
+    await screen.findByRole('navigation', {name: 'Main'});
 
-    await user.click(button);
-    const onHome = await screen.findByRole('dialog', {name: 'Navigation'});
-    await user.click(within(onHome).getByRole('link', {name: 'Home'}));
-    await waitFor(() => expect(overlay()).toBeNull());
-
-    await user.click(button);
-    const toGroups = await screen.findByRole('dialog', {name: 'Navigation'});
-    await user.click(within(toGroups).getByRole('link', {name: 'Groups'}));
-    await waitFor(() => expect(router.state.location.pathname).toBe('/groups'));
-    await waitFor(() => expect(overlay()).toBeNull());
+    expect(screen.getByRole('searchbox', {name: 'Search Beacon'})).toBeDefined();
+    expect(screen.queryByRole('button', {name: 'Open navigation'})).toBeNull();
+    expect(screen.queryByRole('button', {name: 'Account'})).toBeNull();
   });
 
-  it('stays closed after going back to the page it was opened on', async () => {
-    const {user, router} = renderApp('/');
-    await user.click(await screen.findByRole('button', {name: 'Open navigation'}));
-    const dialog = await screen.findByRole('dialog', {name: 'Navigation'});
-    await user.click(within(dialog).getByRole('link', {name: 'Groups'}));
+  it("marks the current section's tab as the current page", async () => {
+    setScreenWidth(375);
+    renderApp('/groups');
     await screen.findByRole('heading', {level: 1, name: 'Groups'});
-    expect(overlay()).toBeNull();
 
-    await act(async () => router.history.back());
+    const tab = (name: string) => within(mainNav()).getByRole('link', {name});
+    expect(tab('Groups').getAttribute('aria-current')).toBe('page');
+    expect(tab('Home').getAttribute('aria-current')).toBeNull();
+  });
 
-    await screen.findByRole('heading', {level: 1, name: 'Home'});
-    expect(overlay()).toBeNull();
+  it.each(['/me', '/people', '/settings/profile', '/admin/people'])(
+    'marks Me as the current page on %s, which opens from the Me page',
+    async path => {
+      setScreenWidth(375);
+      renderApp(path);
+      await screen.findByRole('heading', {level: 1});
+
+      expect(within(mainNav()).getByRole('link', {name: 'Me'}).getAttribute('aria-current')).toBe(
+        'page'
+      );
+    }
+  );
+
+  it('marks Me on your own profile, and no tab on anyone else\'s', async () => {
+    setScreenWidth(375);
+    const {unmount} = renderApp(personHref(owner.id));
+    await screen.findByRole('navigation', {name: 'Main'});
+    await waitFor(() =>
+      expect(within(mainNav()).getByRole('link', {name: 'Me'}).getAttribute('aria-current')).toBe(
+        'page'
+      )
+    );
+    unmount();
+
+    renderApp(personHref(member.id));
+    await screen.findByRole('navigation', {name: 'Main'});
+    // Signed in (the account's own profile would be marked by now), yet nothing is current.
+    await screen.findByRole('link', {name: 'Me'});
+    for (const link of within(mainNav()).getAllByRole('link')) {
+      expect(link.getAttribute('aria-current')).toBeNull();
+    }
+  });
+
+  it.each([
+    ['Notifications', '/notifications', 'Notifications'],
+    ['Me', '/me', 'Me']
+  ])(
+    "opens %s inside the app and moves focus to the page's heading",
+    async (tab, path, heading) => {
+      setScreenWidth(375);
+      const {user, router} = renderApp('/');
+      await screen.findByRole('heading', {level: 1, name: 'Home'});
+
+      await user.click(within(mainNav()).getByRole('link', {name: tab}));
+
+      await waitFor(() => expect(router.state.location.pathname).toBe(path));
+      const pageHeading = await screen.findByRole('heading', {level: 1, name: heading});
+      await waitFor(() => expect(document.activeElement).toBe(pageHeading));
+    }
+  );
+
+  it('gives way to the side navigation from 768px, and comes back below it', async () => {
+    const display = setScreenWidth(767);
+    renderApp('/');
+    await screen.findByRole('navigation', {name: 'Main'});
+    expect(within(mainNav()).getByRole('link', {name: 'Me'})).toBeDefined();
+
+    display.resize(768);
+    expect(within(mainNav()).getByRole('link', {name: 'People'})).toBeDefined();
+    expect(within(mainNav()).queryByRole('link', {name: 'Me'})).toBeNull();
+    expect(screen.getByRole('button', {name: 'Account'})).toBeDefined();
+
+    display.resize(767);
+    expect(within(mainNav()).getByRole('link', {name: 'Me'})).toBeDefined();
+    expect(screen.queryByRole('button', {name: 'Account'})).toBeNull();
+  });
+});
+
+describe('unread counts', () => {
+  const unread = (chat: number, notifications: number) =>
+    function Unread({children}: {children: ReactNode}) {
+      return <UnreadCountsProvider value={{chat, notifications}}>{children}</UnreadCountsProvider>;
+    };
+  const mainNav = () => screen.getByRole('navigation', {name: 'Main'});
+
+  it('has a Notifications link in the header from 768px, beside the account menu', async () => {
+    renderApp('/');
+
+    const header = await screen.findByRole('banner');
+    const link = within(header).getByRole('link', {name: 'Notifications'});
+    expect(link.getAttribute('href')).toBe('/notifications');
+    expect(within(header).getByRole('button', {name: 'Account'})).toBeDefined();
+  });
+
+  it('marks the header link as the current page on the notifications page', async () => {
+    renderApp('/notifications');
+
+    const header = await screen.findByRole('banner');
+    const link = within(header).getByRole('link', {name: 'Notifications'});
+    expect(link.getAttribute('aria-current')).toBe('page');
+  });
+
+  it('shows unread chats in the side navigation and notifications in the header', async () => {
+    renderApp('/', {wrapper: unread(3, 12)});
+
+    await screen.findByRole('navigation', {name: 'Main'});
+    const chat = within(mainNav()).getByRole('link', {name: 'Chat, 3 unread'});
+    expect(within(chat).getByText('3').closest('[aria-hidden="true"]')).not.toBeNull();
+    const header = screen.getByRole('banner');
+    expect(within(header).getByRole('link', {name: 'Notifications, 12 unread'})).toBeDefined();
+  });
+
+  it('shows them on the Chat and Notifications tabs below 768px', async () => {
+    setScreenWidth(375);
+    renderApp('/', {wrapper: unread(3, 12)});
+
+    await screen.findByRole('navigation', {name: 'Main'});
+    expect(within(mainNav()).getByRole('link', {name: 'Chat, 3 unread'})).toBeDefined();
+    expect(within(mainNav()).getByRole('link', {name: 'Notifications, 12 unread'})).toBeDefined();
+    expect(within(screen.getByRole('banner')).queryByRole('link')).toBeNull();
+  });
+
+  it('shows no badges when nothing is unread', async () => {
+    renderApp('/', {wrapper: unread(0, 0)});
+
+    await screen.findByRole('navigation', {name: 'Main'});
+    expect(within(mainNav()).getByRole('link', {name: 'Chat'}).textContent).toBe('Chat');
+    const header = screen.getByRole('banner');
+    expect(within(header).getByRole('link', {name: 'Notifications'}).textContent).toBe('');
   });
 });

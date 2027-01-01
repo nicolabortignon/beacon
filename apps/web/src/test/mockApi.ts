@@ -1,4 +1,11 @@
-import {type ApiErrorCode, type ApiProblem, CLIENT_HEADER, type User} from '@beacon/core';
+import {
+  type ApiErrorCode,
+  type ApiProblem,
+  CLIENT_HEADER,
+  type PreferencesUpdate,
+  type Theme,
+  type User
+} from '@beacon/core';
 import {vi} from 'vitest';
 import {health, ORG_NAME, owner, sessionFor} from './fixtures';
 
@@ -25,6 +32,8 @@ export interface MockApiOptions {
   user?: User | null;
   /** Whether the instance still needs first-run setup. */
   needsSetup?: boolean;
+  /** The theme saved on the signed-in person's account. Defaults to System, as on the server. */
+  theme?: Theme;
   /** Extra or replacement handlers. */
   routes?: MockRoutes;
 }
@@ -55,6 +64,7 @@ const UNSAFE_METHODS: ReadonlySet<string> = new Set(['POST', 'PUT', 'PATCH', 'DE
 /** What the mock server remembers between requests. */
 interface MockState {
   user: User | null;
+  theme: Theme;
 }
 
 function defaultRoutes(state: MockState, {needsSetup = false}: MockApiOptions): MockRoutes {
@@ -63,6 +73,13 @@ function defaultRoutes(state: MockState, {needsSetup = false}: MockApiOptions): 
     'GET /api/v1/setup': () => json({needsSetup, orgName: needsSetup ? null : ORG_NAME}),
     'GET /api/v1/auth/session': () =>
       state.user ? json(sessionFor(state.user)) : problem(401, 'unauthorized'),
+    'GET /api/v1/me/preferences': () =>
+      state.user ? json({theme: state.theme}) : problem(401, 'unauthorized'),
+    'PATCH /api/v1/me/preferences': ({body}) => {
+      if (!state.user) return problem(401, 'unauthorized');
+      state.theme = (body as PreferencesUpdate).theme ?? state.theme;
+      return json({theme: state.theme});
+    },
     'POST /api/v1/auth/logout': () => {
       state.user = null;
       return noContent();
@@ -97,7 +114,10 @@ async function readBody(request: Request): Promise<unknown> {
  * `X-Beacon-Client: web` answer 403, as the server does. Every request is recorded.
  */
 export function mockApi(options: MockApiOptions = {}) {
-  const state: MockState = {user: options.user === undefined ? owner : options.user};
+  const state: MockState = {
+    user: options.user === undefined ? owner : options.user,
+    theme: options.theme ?? 'system'
+  };
   const routes = new Map(Object.entries({...defaultRoutes(state, options), ...options.routes}));
   const requests: MockRequest[] = [];
 

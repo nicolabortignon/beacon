@@ -7,6 +7,157 @@ Each release opens with a one-line summary: a sentence under its heading, before
 
 ## [Unreleased]
 
+## [0.0.22] - 2027-01-01
+
+Notifications arrive in the mobile app, with a badge on the tab.
+
+### Added
+- A Notifications tab in the mobile app: who mentioned you, commented on your post, replied to your comment or closed a poll you voted in, and where, newest first, with an excerpt and the time, in the same words as on the web. Pull to refresh; older ones load as you scroll. Tapping one opens the post, or the comment in place on it, and marks it read at once. "Mark all as read" marks everything up to the newest shown, and screen readers hear when it's done. Each row reads as one sentence, such as "Unread, Ana Silva mentioned you in Marketing, 5 minutes ago". A kind of notification the app doesn't know yet, from a newer server, still shows, as "Ana Silva was active in Marketing", and opens the post, so older versions of the app keep their badge right.
+- An unread badge on the mobile app's Notifications tab, "99+" above 99, which screen readers hear with the tab's name ("Notifications, 3 unread"). It's checked every minute while the app is open, when you come back to it and when you open the tab, and marking read updates it at once.
+- Links to a comment in the mobile app: a post's screen can open at a comment, or at a reply in its thread, loading earlier comments if need be, and moves screen readers to it.
+- `@beacon/core` words each kind of notification (`notificationSummary`, with "was active in" for a kind the app doesn't know) and says where it leads (`notificationDestination`), for the web and mobile apps alike.
+
+## [0.0.21] - 2027-01-01
+
+Owners and admins can read the audit log: who changed what, and when.
+
+### Added
+- Admin › Audit log, for owners and admins: every audited change, newest first, with when it happened (to the second on hover or focus), who made it, what they did in words, and what it was about, linked where it has a page. Open an entry to see everything recorded about it. Filter by action or kind of action, by person (or Beacon itself), and by dates; more entries load with "Show more". Reading the log isn't recorded, and a secret group you aren't in stays nameless. Admins now see the Admin navigation too, with People and Audit log.
+
+### Fixed
+- A time past the year 9999 once in UTC, in a list's page cursor (who reacted, who has seen a post, who voted, announcements and who acknowledged them), is refused as an invalid cursor instead of causing a server error.
+
+## [0.0.20] - 2027-01-01
+
+Notifications arrive on the web: a bell with unread counts, and a list of what's new.
+
+### Added
+- A Notifications page on the web: who mentioned you, commented on your post, replied to your comment or closed a poll you voted in, and where, newest first, with an excerpt and the time. Opening one (a click, or Enter in the list) goes to the post, or to the comment in place, and marks it read at once. "Mark all as read" marks everything up to the newest shown, and "Show more" loads older ones. The list is one stop for the Tab key, and the arrow keys move through it.
+- Unread counts on the web: a bell in the header on wide screens and a badge on the tab bar's Notifications item on phones, with unread chats beside Chat once chat arrives. Screen readers hear the count with the name ("Notifications, 3 unread"). The counts are checked every minute while Beacon is on screen and whenever you come back to it, and marking read updates them at once.
+- Links to a comment: a post's page shows the comment a link points to in place, opening its thread for a reply and loading earlier comments if need be, and moves focus to it.
+- The web app's building blocks for this: the header's notifications bell, unread badges in the side navigation and tab bar, and the notification list.
+
+## [0.0.19] - 2027-01-01
+
+A realtime event stream for the apps to come: signed-in clients hear within a second that something they can read has changed, and catch up after a dropped connection.
+
+### Added
+- For API clients: `GET /api/v1/realtime` upgrades to a WebSocket, signed in with the session cookie (from Beacon's own pages only) or a bearer token. It sends `{id, type, data, at}` messages when posts, comments, reactions, polls or seen-by counts change in groups the person can read (decided again as each is delivered), when company announcements are published or end, and when the person's own group memberships, requests to join or announcement acknowledgements change, or they get a notification (`notification.created`, with its ID and kind only, while it shows to them). Polls closing by themselves at their closing time send `poll.changed` too. Payloads carry IDs and small counts, so clients refetch only what they show. Reconnecting with `?cursor=` and the last message's `id` replays what was missed in the last 10 minutes (up to 1,000 events), or says `resync`. A `heartbeat` comes every 25 seconds, and every message type is in the OpenAPI document.
+- `@beacon/realtime`: a TypeScript client for the stream, for the web and mobile apps. It reconnects with backoff and jitter, resumes after the last message, notices a silent server, stops when the session ends, and delivers typed events; its types are checked against the server's at compile time.
+- For operators: migration `0012` adds the stream's tables, which keep events for 15 minutes. Each person may have 5 sockets open (and open 30 a minute), each IP address 1,000 and the server 10,000 (behind a reverse proxy, set `BEACON_TRUSTED_PROXIES`, or every client counts as the proxy, and let WebSocket upgrades through on `/api/v1/realtime`). Shutting down closes sockets with code `1001` and gives them 5 seconds.
+
+### Security
+- Signing out, or signing a device out, closes that session's sockets at once; deactivation closes them within 5 seconds. Sockets opened with the cookie from another site's page are refused. Cursors are sealed by the server, so they never show how much happened in groups a person can't read.
+
+## [0.0.18] - 2027-01-01
+
+Search: find people, groups, posts and comments, with suggestions as you type.
+
+### Added
+- Search, on web and mobile: people, groups, posts and comments, with matches highlighted. It finds only what you may see: active people, groups you can see (secret groups only if you're in them), and posts and comments in groups whose posts you can read now, never deleted ones. Words match in any form ("launches" finds "launch"), with "quoted phrases" and -word to leave a word out; #hashtags find posts that carry them. Suggestions of people and groups appear as you type. On web, search from the field at the top of every page; on mobile, the search button on Home.
+
+## [0.0.17] - 2027-01-01
+
+An org chart under People: everyone arranged by reporting line, on web and mobile.
+
+### Added
+- Org chart, under People on web and mobile. It starts from the top of the organisation and opens branch by branch, 100 people at a time. Each person shows their initials, name, job and number of direct reports, and lines join managers to their reports. On the web it's a tab beside the directory, laid out as a chart or as an indented list: arrow keys open and close branches, screen readers hear each person's level and position, and Enter opens a profile. On mobile you drill down one manager at a time, with the chain above them. "Show in org chart" on a profile opens the chart at that person, with their chain opened. It shows active people only; someone whose manager has left appears at the top.
+
+## [0.0.16] - 2027-01-01
+
+Choose a light or dark theme, or let Beacon follow your device.
+
+### Added
+- Theme: a new Options page in settings, on the web and in the mobile app, lets you pick System, Light or Dark. System, the default, follows your device's setting. Your choice is saved with your account, so it follows you to every device you sign in on, and only you can see or change it. It takes effect at once, with no flash of the other theme when a page loads.
+- `GET /api/v1/me/preferences` answers the caller's own preferences, for now just the `theme` (`system`, where everyone starts, `light` or `dark`), and `PATCH /api/v1/me/preferences` changes them. They aren't part of the profile, so they never show in the directory or on a profile. `@beacon/core` has the `Theme`, `Preferences` and `PreferencesUpdate` types, checked against the API contract.
+- The iOS app can be built on a Mac and uploaded to TestFlight for internal testers with `scripts/ios/testflight.sh`, signed with an App Store Connect API key and without any cloud build service; `scripts/ios/README.md` has the one-time setup. The app declares that it uses only exempt encryption, so TestFlight doesn't ask on every build.
+
+### Fixed
+- The iOS app's Release build compiles: Reanimated and Worklets are pinned to the versions Expo SDK 58 supports, where npm had installed newer ones that Expo's worklets adapter can't compile against.
+
+## [0.0.15] - 2027-01-01
+
+Link previews read no more than 8 MiB from a site, headers and all.
+
+### Security
+- Link previews count everything they read from a site, across redirects and the preview's image: at most 8 MiB in 8,192 reads, TLS, headers, interim responses and chunked framing included. Each response's headers may take 64 KiB and 100 fields, and a site may send 8 interim responses before its answer; past any limit, the fetch stops, keeping what a page had already shown. Responses compressed although Beacon asked for no compression are never unpacked, so compression bombs cost nothing. The server's own HTTP client replaces the library it used before, which couldn't count headers or interim responses.
+- Link previews also count the encrypted records a site sends, at most 16,384, so a flood of tiny records, such as a key update before every byte, can't make Beacon spend CPU time the 8 MiB would still allow.
+
+## [0.0.14] - 2027-01-01
+
+Notifications arrive on the server: mentions, comments on your posts, replies and closed polls, with unread counts, ready for the apps to show.
+
+### Added
+- Notifications, on the server for now (the web and mobile screens come next). People are told when someone mentions them in a post or a comment, comments on their post, replies to their comment, or closes a poll they voted in, or when it closes by itself. Nobody is told about their own actions, or about posts they can't read, and each person hears of a comment once, in its most specific way. Edits tell only the people they add. Reactions and votes don't notify.
+- `GET /api/v1/me/notifications` lists the caller's notifications, newest first: the kind, who did it, the group, the post and comment, and a plain-text excerpt of up to 140 characters, as the content reads now. Notifications about deleted posts and comments, or in groups the caller can no longer read, are left out, and aren't counted as unread.
+- `GET /api/v1/me/unread-counts` answers `{notifications, chat}` for badges: notifications are counted up to 100, which stands for "99+", and `chat` is 0 until chat arrives. `POST /api/v1/me/notifications/{id}/read` marks one notification read, and `POST /api/v1/me/notifications/read` marks all of them, or with `upTo` those up to a given one; both answer with the new counts, and share a limit of 120 requests a minute per person.
+- `@beacon/core` has the notification types (`Notification`, `NotificationsPage`, `UnreadCounts`, `MarkNotificationsReadRequest`), checked against the API contract.
+- Notifications are deleted after 90 days, read or not, by the hourly clean-up.
+
+## [0.0.13] - 2027-01-01
+
+Company announcements reach the server: owners and admins pin a post for everyone until it's acknowledged, and see who has (the screens come next).
+
+### Added
+- Company announcements, in the API only for now: organisation owners and admins publish one of their own posts in the company group as an announcement (`POST /api/v1/announcements`), with a title and, unless they say otherwise, a request to acknowledge it. At most 3 announcements are live at once, and each person publishes at most 10 an hour.
+- Pinned until acknowledged: `GET /api/v1/announcements/pending` gives each person the live announcements they haven't acknowledged yet, newest first, with what the announcement banners show (title, excerpt, author, group, time, whether acknowledgement is asked for). `POST /api/v1/announcements/{id}/acknowledge` acknowledges one, or dismisses it when acknowledgement isn't asked for; repeating it changes nothing, and who and when are recorded.
+- Acknowledgement tracking, for an announcement's author and the organisation's owners and admins: how many of its audience have acknowledged it, and who has and who hasn't (`GET /api/v1/announcements/{id}/acknowledgements`). The audience is everyone in the company group who can sign in, but the author: now while it's live, and as it was when it ended.
+- Ending an announcement (`POST /api/v1/announcements/{id}/end`) unpins it for everyone and keeps its report; un-publishing it (`DELETE /api/v1/announcements/{id}`) takes it back. The post stays either way; deleting the post ends its announcement too. Publishing, ending and un-publishing are audited. `GET /api/v1/announcements` lists live and ended announcements.
+- New problem codes: `announcement_exists`, `announcement_limit` and `announcement_ended`.
+
+## [0.0.12] - 2027-01-01
+
+Your account button is back in the top-right corner.
+
+### Fixed
+- The account button sits at the far right of the header again; since 0.0.11 it had drifted next to the search field on wide screens.
+
+## [0.0.11] - 2027-01-01
+
+Everyone's initials sit on their own colour from the Spectrum 2 palette, starting with your account button.
+
+### Added
+- People without a profile photo show their initials on a colour of their own, picked from their account so it's the same everywhere, on the web and in the mobile app: your account button at the top right, the Me page, profiles, posts, comments, reaction and seen-by lists, mention suggestions and group members. The 17 colours come from the Spectrum 2 palette, and the initials stay readable on every one, in light and dark themes.
+
+## [0.0.10] - 2027-01-01
+
+On phones the web app has a tab bar along the bottom, and a Me page.
+
+### Added
+- Mobile web tab bar: below 768px wide, Home, Groups, Chat, Notifications and Me sit in a bar along the bottom of the screen instead of a menu behind the header. The Me page has your profile, settings and sign-out. Chat and Notifications say they're on their way until those features arrive, on the web and in the mobile app alike.
+
+### Fixed
+- Keyboard focus is never hidden behind the sticky header or tab bar, error messages no longer cover the tab bar on phones, the Me tab is highlighted only on your own profile, and Admin shows as the current section on admin pages.
+
+## [0.0.9] - 2027-01-01
+
+Screen readers hear comments, reactions, polls and uploads through one shared announcer.
+
+### Changed
+- Screen-reader announcements for comments and replies, reactions, poll votes and uploads now come from one shared live region on the web. A message said twice is heard twice, and each is cleared a few seconds after it's spoken, so it isn't read out again at the end of a later page. Nothing changes on screen.
+
+## [0.0.8] - 2027-01-01
+
+The Groups and People pages grow with their lists and the whole page scrolls, so the version number stays at the bottom instead of being covered.
+
+### Fixed
+- Groups and People grow with their lists, and the whole page scrolls, so the version number stays at the bottom, after them. On Groups, the list spilled out of its box over the version number, and Discover kept loading more groups on its own until it had them all. Discover and the people directory now show 25 more at a time from a "Show more groups" or "Show more people" button under the list. Focus then moves to the first new one, or to "Try again" if they couldn't be loaded.
+
+## [0.0.7] - 2027-01-01
+
+Organisation owners and admins join closed groups straight away, without asking.
+
+### Changed
+- Organisation owners and admins join closed groups straight away instead of asking, on web and mobile: they see Join group, not Ask to join, also beside a request they'd already made, which joining closes. They join as members, and each such join is audited. Secret groups stay hidden from them, and archived groups still can't be joined.
+
+## [0.0.6] - 2027-01-01
+
+Sample data for trying Beacon out: owners fill a staging server with a made-up company, and remove it again.
+
+### Added
+- Sample data: owners can fill a staging server with a made-up company of 50, 300 or 3,000 people (reporting lines, groups, posts, comments, reactions, polls) and remove it again, from Admin › Sample data. Removing it also deletes what real people added inside sample groups or on sample posts. It's on only where `BEACON_SAMPLE_DATA` is `on`, which the NAS staging stack sets; it's off everywhere else.
+- Server setting: `BEACON_SAMPLE_DATA`, `on` or `off` (the default). The NAS Compose file sets it to `on` unless `.env` says `off`, and the self-hosting one leaves it off. The NAS gets it with its next `scripts/deploy-nas.sh`, which the auto-updater doesn't run.
+
 ## [0.0.5] - 2027-01-01
 
 0.0.4's comments, reactions, polls, seen-by, photos, files and link previews reach the server: its image builds again.

@@ -233,7 +233,7 @@ pub struct ProfileUpdate {
 }
 
 /// Tells a field sent as `null` (`Some(None)`) from one left out (`None`, via `default`).
-fn present<'de, D, T>(deserializer: D) -> Result<Option<Option<T>>, D::Error>
+pub(crate) fn present<'de, D, T>(deserializer: D) -> Result<Option<Option<T>>, D::Error>
 where
     D: serde::Deserializer<'de>,
     T: Deserialize<'de>,
@@ -367,7 +367,6 @@ pub(crate) async fn update_me(
         audit::Entry {
             actor: Some(auth.user.id),
             action: Action::UserUpdated,
-            target_type: "user",
             target_id: Some(auth.user.id),
             details: json!({"fields": changed}),
             ip: auth.meta.ip,
@@ -492,12 +491,10 @@ pub(crate) async fn list(
             .filter(|limit| (1..=MAX_PAGE).contains(limit))
             .ok_or_else(|| ApiError::invalid("limit", "Use a number from 1 to 100."))?,
     };
-    let search = query
-        .q
-        .as_deref()
-        .map(str::trim)
+    // Control characters are spaces, as in search (a NUL can't even reach Postgres).
+    let search = Some(crate::search::clean(query.q.as_deref()))
         .filter(|q| !q.is_empty())
-        .map(str::to_lowercase);
+        .map(|q| q.to_lowercase());
     if search
         .as_ref()
         .is_some_and(|q| q.chars().count() > MAX_QUERY)
@@ -508,7 +505,10 @@ pub(crate) async fn list(
         None => None,
         Some(text) => Some(
             Cursor::decode(text)
-                .filter(|cursor| cursor.score.is_some() == search.is_some())
+                .filter(|cursor| {
+                    cursor.score.is_some() == search.is_some()
+                        && crate::page::fits_cursor(&cursor.name)
+                })
                 .ok_or_else(|| {
                     ApiError::invalid("cursor", "This cursor isn't valid for this list.")
                 })?,
@@ -589,43 +589,127 @@ macro_rules! search_sql {
     };
 }
 
-/// Active people matching `q` (lowercase), best first, after `cursor`: substring matches on
-/// name, email, job title and department, plus trigram matches that forgive typos. A query
-/// with `@` is an email address and must match exactly: everyone shares the domain, which
-/// would make every address a close match.
+/// Active people matching `q` (lowercase), best first, after `cursor`.
 async fn search_page(
     db: &PgPool,
     q: &str,
     cursor: Option<&Cursor>,
     limit: i64,
 ) -> Result<Vec<DirectoryRow>, sqlx::Error> {
-    let pattern = format!(
-        "%{}%",
-        q.replace('\\', "\\\\")
-            .replace('%', "\\%")
-            .replace('_', "\\_")
-    );
+    let mut tx = db.begin().await?;
+    prepare_people_search(&mut tx).await?;
+    let after = cursor.map(|cursor| PersonAfter {
+        score: cursor.score.unwrap_or_default(),
+        name: &cursor.name,
+        id: cursor.id,
+    });
+    let rows = search_people(&mut tx, q, after, limit).await?;
+    tx.commit().await?;
+    Ok(rows
+        .into_iter()
+        .map(|found| DirectoryRow {
+            summary: found.summary,
+            sort_name: found.sort_name,
+            score: Some(found.score),
+        })
+        .collect())
+}
+
+/// Prepares the rest of the transaction on `conn` for [`search_people`] (and other trigram
+/// searches by word similarity): how close a fuzzy match must be, and no sequential scans.
+///
+/// Postgres costs pg_trgm's word-similarity operator as if it were free, so on a table the size
+/// of an organisation it reads every row and computes the similarity of each: about 19 ms for
+/// 3,000 people, against about 2 ms through the trigram index. Turning sequential scans off
+/// makes it use the index whenever it can. Queries without a usable index still scan.
+pub(crate) async fn prepare_people_search(conn: &mut PgConnection) -> Result<(), sqlx::Error> {
+    sqlx::query(
+        "select set_config('pg_trgm.word_similarity_threshold', $1, true), \
+                set_config('enable_seqscan', 'off', true)",
+    )
+    .bind(FUZZY_THRESHOLD)
+    .execute(conn)
+    .await?;
+    Ok(())
+}
+
+/// Active people whose names have a word starting with `q` (lowercase), those whose names
+/// start with it first, then by name; at most `limit`. For typeahead, as someone types: cheap
+/// even when a couple of letters match most people, as they do in emails that share a domain.
+pub(crate) async fn suggest_people(
+    conn: &mut PgConnection,
+    q: &str,
+    limit: i64,
+) -> Result<Vec<PersonMatch>, sqlx::Error> {
+    let escaped = like_escape(q);
+    sqlx::query_as(
+        "select u.id, u.display_name, u.job_title, u.department, \
+                lower(u.display_name) as sort_name, \
+                case when lower(u.display_name) like $1 then 1 else 0 end::real as score \
+         from users u \
+         where u.status = 'active' \
+           and (lower(u.display_name) like $1 or lower(u.display_name) like $2) \
+         order by score desc, sort_name, u.id limit $3",
+    )
+    .bind(format!("{escaped}%"))
+    .bind(format!("% {escaped}%"))
+    .bind(limit)
+    .fetch_all(conn)
+    .await
+}
+
+/// Someone a directory search found.
+#[derive(Debug, sqlx::FromRow)]
+pub(crate) struct PersonMatch {
+    #[sqlx(flatten)]
+    pub summary: UserSummary,
+    /// Their name as sorted (Postgres's `lower`).
+    pub sort_name: String,
+    /// How well they match, 0 to 1.
+    pub score: f32,
+}
+
+/// Where a page of [`search_people`] ends: its last person's score, sort name and ID.
+#[derive(Debug, Clone, Copy)]
+pub(crate) struct PersonAfter<'a> {
+    pub score: f32,
+    pub name: &'a str,
+    pub id: Uuid,
+}
+
+/// `q` for a LIKE pattern: with `\`, `%` and `_` escaped, so each matches only itself.
+pub(crate) fn like_escape(q: &str) -> String {
+    q.replace('\\', "\\\\")
+        .replace('%', "\\%")
+        .replace('_', "\\_")
+}
+
+/// Active people matching `q` (lowercase), best first, after `after`, at most `limit`: substring
+/// matches on name, email, job title and department, plus trigram matches that forgive typos
+/// (as close as [`prepare_people_search`] asks, in the transaction on `conn`). A query with `@` is
+/// an email address and must match exactly: everyone shares the domain, which would make every
+/// address a close match. Deactivated people are never found. The directory and search share it.
+pub(crate) async fn search_people(
+    conn: &mut PgConnection,
+    q: &str,
+    after: Option<PersonAfter<'_>>,
+    limit: i64,
+) -> Result<Vec<PersonMatch>, sqlx::Error> {
+    let pattern = format!("%{}%", like_escape(q));
     let sql = if q.contains('@') {
         search_sql!("u.search_text like $2")
     } else {
         search_sql!("u.search_text like $2 or $1 <% u.search_text")
     };
-    let mut tx = db.begin().await?;
-    sqlx::query("select set_config('pg_trgm.word_similarity_threshold', $1, true)")
-        .bind(FUZZY_THRESHOLD)
-        .execute(&mut *tx)
-        .await?;
-    let rows = sqlx::query_as(sql)
+    sqlx::query_as(sql)
         .bind(q)
         .bind(pattern)
         .bind(limit)
-        .bind(cursor.and_then(|cursor| cursor.score))
-        .bind(cursor.map(|cursor| cursor.name.as_str()))
-        .bind(cursor.map(|cursor| cursor.id))
-        .fetch_all(&mut *tx)
-        .await?;
-    tx.commit().await?;
-    Ok(rows)
+        .bind(after.map(|after| after.score))
+        .bind(after.map(|after| after.name))
+        .bind(after.map(|after| after.id))
+        .fetch_all(conn)
+        .await
 }
 
 /// A person's profile

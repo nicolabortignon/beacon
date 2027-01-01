@@ -93,12 +93,13 @@ pub(crate) async fn login(
     // Recorded now, so parallel guesses can't slip past together; forgiven if the sign-in
     // succeeds, so only failures count.
     let attempt = state.rate_limiter().check_login(email, meta.ip)?;
+    // Sample people have no password, and `not u.is_sample` makes sure they never sign in.
     let found = if email.len() <= MAX_EMAIL_LEN {
         sqlx::query_as::<_, LoginLookup>(concat!(
             "select ",
             user_columns!(),
             ", p.password_hash from users u join password_credentials p on p.user_id = u.id \
-             where u.email = $1::citext and u.status = 'active'"
+             where u.email = $1::citext and u.status = 'active' and not u.is_sample"
         ))
         .bind(email)
         .fetch_optional(&db)
@@ -129,7 +130,8 @@ pub(crate) async fn login(
 
 /// Sign out
 ///
-/// Ends the session making the request and removes the session cookie.
+/// Ends the session making the request and removes the session cookie. Its realtime sockets
+/// close with `4001`.
 #[utoipa::path(
     post,
     path = "/v1/auth/logout",
@@ -142,11 +144,15 @@ pub(crate) async fn login(
         (status = 403, description = "`forbidden`: a cookie request without `X-Beacon-Client: web`.", body = Problem, content_type = "application/problem+json"),
     ),
 )]
-pub(crate) async fn logout(auth: AuthSession) -> Result<Response, ApiError> {
+pub(crate) async fn logout(
+    State(state): State<AppState>,
+    auth: AuthSession,
+) -> Result<Response, ApiError> {
     sqlx::query("update sessions set revoked_at = now() where id = $1 and revoked_at is null")
         .bind(auth.session.id)
         .execute(&auth.db)
         .await?;
+    state.realtime().close_sessions(&[auth.session.id]);
     Ok((
         StatusCode::NO_CONTENT,
         [(header::SET_COOKIE, session::clear_cookie_header())],
@@ -206,7 +212,8 @@ pub(crate) async fn list_sessions(auth: AuthSession) -> Result<Json<SessionList>
 
 /// Sign out a device
 ///
-/// Ends one of the caller's sessions. Ending the current one signs the caller out.
+/// Ends one of the caller's sessions. Ending the current one signs the caller out. Its realtime
+/// sockets close with `4001`.
 #[utoipa::path(
     delete,
     path = "/v1/me/sessions/{id}",
@@ -221,6 +228,7 @@ pub(crate) async fn list_sessions(auth: AuthSession) -> Result<Json<SessionList>
     ),
 )]
 pub(crate) async fn revoke_session(
+    State(state): State<AppState>,
     auth: AuthSession,
     Path(id): Path<String>,
 ) -> Result<Response, ApiError> {
@@ -243,7 +251,6 @@ pub(crate) async fn revoke_session(
         audit::Entry {
             actor: Some(auth.user.id),
             action: Action::SessionRevoked,
-            target_type: "session",
             target_id: Some(id),
             details: json!({"client": client, "via": "revoke_one"}),
             ip: auth.meta.ip,
@@ -251,6 +258,7 @@ pub(crate) async fn revoke_session(
     )
     .await?;
     tx.commit().await?;
+    state.realtime().close_sessions(&[id]);
 
     if id == auth.session.id && auth.credential == Credential::Cookie {
         let clear = [(header::SET_COOKIE, session::clear_cookie_header())];
@@ -261,7 +269,8 @@ pub(crate) async fn revoke_session(
 
 /// Sign out other devices
 ///
-/// Ends every session of the caller's except the one making the request.
+/// Ends every session of the caller's except the one making the request. Their realtime sockets
+/// close with `4001`.
 #[utoipa::path(
     post,
     path = "/v1/me/sessions/revoke-others",
@@ -274,6 +283,7 @@ pub(crate) async fn revoke_session(
     ),
 )]
 pub(crate) async fn revoke_other_sessions(
+    State(state): State<AppState>,
     auth: AuthSession,
 ) -> Result<Json<RevokeOthersResponse>, ApiError> {
     let mut tx = auth.db.begin().await?;
@@ -292,7 +302,6 @@ pub(crate) async fn revoke_other_sessions(
             audit::Entry {
                 actor: Some(auth.user.id),
                 action: Action::SessionRevoked,
-                target_type: "session",
                 target_id: Some(*id),
                 details: json!({"client": client, "via": "revoke_others"}),
                 ip: auth.meta.ip,
@@ -301,6 +310,8 @@ pub(crate) async fn revoke_other_sessions(
         .await?;
     }
     tx.commit().await?;
+    let ids: Vec<Uuid> = revoked.iter().map(|(id, _)| *id).collect();
+    state.realtime().close_sessions(&ids);
     Ok(Json(RevokeOthersResponse {
         revoked: revoked.len() as u64,
     }))

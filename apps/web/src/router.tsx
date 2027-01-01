@@ -1,4 +1,4 @@
-import {normaliseHashtag} from '@beacon/core';
+import {normaliseHashtag, parseSearchType, type SearchType} from '@beacon/core';
 import {ProgressCircle} from '@react-spectrum/s2';
 import {style} from '@react-spectrum/s2/style' with {type: 'macro'};
 import {type QueryClient, QueryClientProvider} from '@tanstack/react-query';
@@ -12,6 +12,7 @@ import {
   type RouterHistory
 } from '@tanstack/react-router';
 import {AppRoot, AppShell} from './app/AppShell';
+import {auditFiltersFrom} from './lib/auditLog';
 import {groupQuery} from './lib/groups';
 import {profileQuery} from './lib/people';
 import {
@@ -21,6 +22,7 @@ import {
   watchForSignIn,
   watchForSignOut
 } from './lib/session';
+import {LiveUnreadCounts} from './notifications/LiveUnreadCounts';
 import {ComingSoon} from './routes/coming-soon';
 import {RouteError} from './routes/error';
 import {NotFoundPage} from './routes/not-found';
@@ -33,10 +35,12 @@ const pages = {
   home: lazyRouteComponent(() => import('./routes/home'), 'HomePage'),
   post: lazyRouteComponent(() => import('./routes/post'), 'PostPage'),
   hashtag: lazyRouteComponent(() => import('./routes/hashtag'), 'HashtagPage'),
+  search: lazyRouteComponent(() => import('./routes/search'), 'SearchPage'),
   groups: lazyRouteComponent(() => import('./routes/groups'), 'GroupsPage'),
   group: lazyRouteComponent(() => import('./routes/group'), 'GroupPage'),
   people: lazyRouteComponent(() => import('./routes/people'), 'PeoplePage'),
   person: lazyRouteComponent(() => import('./routes/person'), 'PersonPage'),
+  me: lazyRouteComponent(() => import('./routes/me'), 'MePage'),
   settings: lazyRouteComponent(() => import('./routes/settings'), 'SettingsLayout'),
   profileSettings: lazyRouteComponent(
     () => import('./routes/settings-profile'),
@@ -46,8 +50,18 @@ const pages = {
     () => import('./routes/settings-security'),
     'SecuritySettingsPage'
   ),
+  optionsSettings: lazyRouteComponent(
+    () => import('./routes/settings-options'),
+    'OptionsSettingsPage'
+  ),
   admin: lazyRouteComponent(() => import('./routes/admin-people'), 'AdminLayout'),
   adminPeople: lazyRouteComponent(() => import('./routes/admin-people'), 'AdminPeoplePage'),
+  adminSampleData: lazyRouteComponent(
+    () => import('./routes/admin-sample-data'),
+    'AdminSampleDataPage'
+  ),
+  notifications: lazyRouteComponent(() => import('./routes/notifications'), 'NotificationsPage'),
+  adminAudit: lazyRouteComponent(() => import('./routes/admin-audit'), 'AdminAuditPage'),
   changelog: lazyRouteComponent(() => import('./routes/changelog'), 'ChangelogPage'),
   signIn: lazyRouteComponent(() => import('./routes/sign-in'), 'SignInPage'),
   setup: lazyRouteComponent(() => import('./routes/setup'), 'SetupPage'),
@@ -83,6 +97,15 @@ const rootRoute = createRootRouteWithContext<RouterContext>()({
   notFoundComponent: NotFoundPage
 });
 
+/** The app frame, with the signed-in person's unread counts for its badges. */
+function SignedInShell() {
+  return (
+    <LiveUnreadCounts>
+      <AppShell />
+    </LiveUnreadCounts>
+  );
+}
+
 /**
  * Pages inside the app frame (navigation, search, account menu). They need a signed-in person:
  * anyone else goes to the sign-in page, which brings them back here afterwards.
@@ -96,7 +119,7 @@ const shellRoute = createRoute({
       throw redirect({to: '/sign-in', search: {redirect: location.href}, replace: true});
     }
   },
-  component: AppShell
+  component: SignedInShell
 });
 
 const homeRoute = createRoute({
@@ -108,6 +131,12 @@ const homeRoute = createRoute({
 const postRoute = createRoute({
   getParentRoute: () => shellRoute,
   path: 'posts/$id',
+  // A comment to show in place (a notification links to it): `comment`, and `reply` for a reply
+  // in its thread. Every key is set explicitly: the router merges this over the raw parameters.
+  validateSearch: (search: Record<string, unknown>): {comment?: string; reply?: string} => {
+    const comment = idParam(search.comment);
+    return {comment, reply: comment ? idParam(search.reply) : undefined};
+  },
   component: pages.post
 });
 
@@ -125,11 +154,31 @@ const hashtagRoute = createRoute({
   notFoundComponent: NotFoundPage
 });
 
+/** A UUID, as Beacon's IDs are. */
+const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+
+/** A UUID from the address, or undefined for anything else. */
+function idParam(value: unknown): string | undefined {
+  return typeof value === 'string' && UUID.test(value) ? value.toLowerCase() : undefined;
+}
+
 /** Search text from the address, trimmed; empty means none. (Numbers arrive parsed as JSON.) */
 function searchText(value: unknown): string | undefined {
   const text = value == null ? '' : String(value).trim();
   return text === '' ? undefined : text;
 }
+
+const searchRoute = createRoute({
+  getParentRoute: () => shellRoute,
+  path: 'search',
+  // Every key is set explicitly: the router merges this over the raw parameters. `all` is the
+  // default type, so it stays out of the address.
+  validateSearch: (search: Record<string, unknown>): {q?: string; type?: SearchType} => {
+    const type = parseSearchType(search.type);
+    return {q: searchText(search.q), type: type === 'all' ? undefined : type};
+  },
+  component: pages.search
+});
 
 const groupsRoute = createRoute({
   getParentRoute: () => shellRoute,
@@ -166,12 +215,32 @@ const chatRoute = createRoute({
   )
 });
 
+const notificationsRoute = createRoute({
+  getParentRoute: () => shellRoute,
+  path: 'notifications',
+  component: pages.notifications
+});
+
+// The Me tab on narrow screens: your profile, People, settings, Admin and signing out.
+const meRoute = createRoute({
+  getParentRoute: () => shellRoute,
+  path: 'me',
+  component: pages.me
+});
+
 const peopleRoute = createRoute({
   getParentRoute: () => shellRoute,
   path: 'people',
   // The router merges what this returns over the raw parameters, so every key is set explicitly.
-  // (A search for "123" arrives as a number, since parameters are parsed as JSON.)
-  validateSearch: (search: Record<string, unknown>): {q?: string} => ({q: searchText(search.q)}),
+  // (A search for "123" arrives as a number, since parameters are parsed as JSON.) `focus` is the
+  // person the org chart opens at: a UUID, or nothing.
+  validateSearch: (
+    search: Record<string, unknown>
+  ): {q?: string; tab?: 'org-chart'; focus?: string} => ({
+    q: searchText(search.q),
+    tab: search.tab === 'org-chart' ? 'org-chart' : undefined,
+    focus: typeof search.focus === 'string' && UUID.test(search.focus) ? search.focus : undefined
+  }),
   component: pages.people
 });
 
@@ -210,6 +279,12 @@ const securitySettingsRoute = createRoute({
   component: pages.securitySettings
 });
 
+const optionsSettingsRoute = createRoute({
+  getParentRoute: () => settingsRoute,
+  path: 'options',
+  component: pages.optionsSettings
+});
+
 /** Organisation admin, for owners and admins only. */
 const adminRoute = createRoute({
   getParentRoute: () => shellRoute,
@@ -229,6 +304,20 @@ const adminPeopleRoute = createRoute({
   getParentRoute: () => adminRoute,
   path: 'people',
   component: pages.adminPeople
+});
+
+const adminSampleDataRoute = createRoute({
+  getParentRoute: () => adminRoute,
+  path: 'sample-data',
+  component: pages.adminSampleData
+});
+
+/** The audit log, filtered by what its address says (see auditFiltersFrom). */
+const adminAuditRoute = createRoute({
+  getParentRoute: () => adminRoute,
+  path: 'audit',
+  validateSearch: auditFiltersFrom,
+  component: pages.adminAudit
 });
 
 /** What's new: every release in CHANGELOG.md, with the running version marked. */
@@ -290,13 +379,26 @@ const routeTree = rootRoute.addChildren([
     homeRoute,
     postRoute,
     hashtagRoute,
+    searchRoute,
     groupsRoute,
     groupRoute,
     chatRoute,
+    notificationsRoute,
+    meRoute,
     peopleRoute,
     personRoute,
-    settingsRoute.addChildren([settingsIndexRoute, profileSettingsRoute, securitySettingsRoute]),
-    adminRoute.addChildren([adminIndexRoute, adminPeopleRoute]),
+    settingsRoute.addChildren([
+      settingsIndexRoute,
+      profileSettingsRoute,
+      securitySettingsRoute,
+      optionsSettingsRoute
+    ]),
+    adminRoute.addChildren([
+      adminIndexRoute,
+      adminPeopleRoute,
+      adminAuditRoute,
+      adminSampleDataRoute
+    ]),
     changelogRoute,
     unknownPageRoute
   ]),

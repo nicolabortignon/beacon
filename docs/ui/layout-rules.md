@@ -1,0 +1,33 @@
+# Layout rules (web)
+
+Tests run without a layout engine, so they can't see these. Check them in the code and in screenshots. They come from bugs the owner found on staging.
+
+1. **Pages grow with their content, and the window scrolls.**
+   - Never size a page to the viewport (`100vh`/`100dvh`, `height: 'screen'`) or scroll a list inside the page.
+   - Paginate with a "Show more" button (`lib/useShowMore.ts`). A fixed-height Groups page once let its list spill over the footer.
+2. **The version footer comes after the content** on every page.
+3. **The header:**
+   - the brand and menu at the start;
+   - search in the middle, at most 480px wide;
+   - the account button at the far end, so the first item after the search gets `marginStart: 'auto'`. The account button once drifted next to the search field.
+4. **Sticky bars have matching scroll padding.** The 56px header everywhere, and the tab bar (up to 64px) below 768px, are matched in `styles/global.css`. Anything new and sticky updates it, so keyboard focus is never hidden (WCAG 2.2 SC 2.4.11).
+5. **Nothing widens the page.**
+   - At 320 CSS px there's no sideways page scroll (WCAG 1.4.10).
+   - Wide content (tables, charts, tab bars) scrolls inside its own region, with `minWidth: 0` on its grid or flex parent.
+6. **Sizes:** touch targets at least 24×24 px. Switzer at 14px and up, Geist Mono at 12px and below, never under 11px.
+7. **Themes:** light and dark both hold up. Use tokens, not raw colours.
+
+## Checking layout
+
+Any change to `apps/web/src/app/`, `apps/web/src/styles/`, or a page's outer layout gets screenshots before it's marked ready, and its review lists them:
+- widths of 390, 768 and 1280;
+- `--dark` too when colours change.
+
+Take them with the dev browser (`deploy/compose.dev.yaml`, service `browser`):
+
+```sh
+node scripts/dev/screenshot.mjs http://192.168.1.103:8100/groups            # staging
+npm run dev:web -- --host & node scripts/dev/screenshot.mjs http://localhost:5173/
+```
+
+Look at each PNG (agents: with the Read tool) against the rules above.

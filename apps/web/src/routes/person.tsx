@@ -14,7 +14,7 @@ import {
 import EditIcon from '@react-spectrum/s2/icons/Edit';
 import {style} from '@react-spectrum/s2/style' with {type: 'macro'};
 import {useQuery} from '@tanstack/react-query';
-import {useParams} from '@tanstack/react-router';
+import {useNavigate, useParams} from '@tanstack/react-router';
 import {Initials} from '../app/Initials';
 import {PageHeading} from '../app/PageHeading';
 import {PageLayout, PageSection} from '../app/PageLayout';
@@ -133,7 +133,7 @@ function Profile({person}: {person: UserProfile}) {
     <div className={page}>
       <title>{`${person.displayName} · Beacon`}</title>
       <div className={profileHeader}>
-        <Initials name={person.displayName} size="L" />
+        <Initials name={person.displayName} id={person.id} size="L" />
         <div className={style({flexGrow: 1, minWidth: 0})}>
           <PageHeading styles={heading}>{person.displayName}</PageHeading>
           {roleLine(person) && <p className={subtitle}>{roleLine(person)}</p>}
@@ -209,6 +209,7 @@ function Profile({person}: {person: UserProfile}) {
             <p className={muted}>No direct reports.</p>
           )}
         </div>
+        {person.status === 'active' && <ShowInOrgChart id={person.id} />}
       </PageSection>
     </div>
   );
@@ -217,13 +218,30 @@ function Profile({person}: {person: UserProfile}) {
 function PersonLink({person}: {person: UserSummary}) {
   return (
     <div className={personRow}>
-      <Initials name={person.displayName} />
+      <Initials name={person.displayName} id={person.id} />
       <div className={style({display: 'flex', flexDirection: 'column'})}>
         <Link href={personHref(person.id)} isStandalone isQuiet>
           {person.displayName}
         </Link>
         {roleLine(person) && <span className={mono}>{roleLine(person)}</span>}
       </div>
+    </div>
+  );
+}
+
+/**
+ * Opens the org chart at this person, with their chain opened. A button, because the app's link
+ * type can't carry a query yet (the chart's address is `/people?tab=org-chart&focus=…`).
+ */
+function ShowInOrgChart({id}: {id: string}) {
+  const navigate = useNavigate();
+  return (
+    <div>
+      <Button
+        variant="secondary"
+        onPress={() => void navigate({to: '/people', search: {tab: 'org-chart', focus: id}})}>
+        Show in org chart
+      </Button>
     </div>
   );
 }

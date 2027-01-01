@@ -269,7 +269,6 @@ pub(crate) async fn create(
         audit::Entry {
             actor: Some(auth.user.id),
             action: Action::InviteCreated,
-            target_type: "invite",
             target_id: Some(id),
             details: json!({"email": invite.email, "orgRole": role.as_str()}),
             ip: auth.meta.ip,
@@ -379,7 +378,6 @@ pub(crate) async fn revoke(
         audit::Entry {
             actor: Some(auth.user.id),
             action: Action::InviteRevoked,
-            target_type: "invite",
             target_id: Some(id),
             details: json!({"email": email, "orgRole": role}),
             ip: auth.meta.ip,
@@ -554,7 +552,6 @@ pub(crate) async fn accept(
         audit::Entry {
             actor: Some(user.id),
             action: Action::InviteAccepted,
-            target_type: "invite",
             target_id: Some(invite.id),
             details: json!({"orgRole": invite.org_role.as_str()}),
             ip: meta.ip,

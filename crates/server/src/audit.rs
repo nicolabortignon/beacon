@@ -2,10 +2,14 @@
 //! transaction as the change they describe, so no audited change happens without its entry.
 //! There is deliberately no way to update or delete entries.
 
+use std::borrow::Cow;
 use std::net::IpAddr;
 
 use serde_json::Value;
 use sqlx::PgConnection;
+use utoipa::openapi::RefOr;
+use utoipa::openapi::schema::{ObjectBuilder, Schema, Type};
+use utoipa::{PartialSchema, ToSchema};
 use uuid::Uuid;
 
 /// What happened.
@@ -27,6 +31,10 @@ pub enum Action {
     GroupUnarchived,
     /// An admin or moderator added someone (joining by oneself isn't logged).
     GroupMemberAdded,
+    /// An organisation owner or admin joined a closed group without asking, the one way of
+    /// joining by oneself that is logged (with their organisation role, and the pending request
+    /// it closed, if any).
+    GroupJoinedAsOrgAdmin,
     /// An admin or moderator removed someone (leaving isn't logged).
     GroupMemberRemoved,
     GroupRoleChanged,
@@ -40,9 +48,82 @@ pub enum Action {
     CommentRemoved,
     /// Someone other than the post's author closed its poll.
     PollClosed,
+    /// An owner added sample data (written when it's all there, with what was added).
+    SampleDataAdded,
+    /// An owner removed sample data (with what was removed).
+    SampleDataRemoved,
+    /// An organisation owner or admin published one of their posts as an announcement.
+    AnnouncementPublished,
+    /// An announcement was ended, unpinning it for everyone (with its report as it ended).
+    AnnouncementEnded,
+    /// An announcement was un-published, taken back (with its report at that moment).
+    AnnouncementUnpublished,
 }
 
 impl Action {
+    /// Every action, in the order above. [`record`] checks, in debug builds, that an action it
+    /// writes is listed here, so the audit log's filters and clients know all of them.
+    pub const ALL: [Self; 26] = [
+        Self::SetupCompleted,
+        Self::InviteCreated,
+        Self::InviteRevoked,
+        Self::InviteAccepted,
+        Self::SessionRevoked,
+        Self::UserUpdated,
+        Self::GroupCreated,
+        Self::GroupUpdated,
+        Self::GroupArchived,
+        Self::GroupUnarchived,
+        Self::GroupMemberAdded,
+        Self::GroupJoinedAsOrgAdmin,
+        Self::GroupMemberRemoved,
+        Self::GroupRoleChanged,
+        Self::GroupRequestApproved,
+        Self::GroupRequestDeclined,
+        Self::PostRemoved,
+        Self::PostPinned,
+        Self::PostUnpinned,
+        Self::CommentRemoved,
+        Self::PollClosed,
+        Self::SampleDataAdded,
+        Self::SampleDataRemoved,
+        Self::AnnouncementPublished,
+        Self::AnnouncementEnded,
+        Self::AnnouncementUnpublished,
+    ];
+
+    /// The action named `name` (`group.member_added`), if there is one.
+    pub fn parse(name: &str) -> Option<Self> {
+        Self::ALL.into_iter().find(|action| action.as_str() == name)
+    }
+
+    /// What the action's entries are about, their `target_type`: `instance` (the organisation
+    /// itself, for setup and sample data), `invite`, `session`, `user`, `group`, `post`,
+    /// `comment` or `announcement`.
+    pub fn target_type(self) -> &'static str {
+        match self {
+            Self::SetupCompleted | Self::SampleDataAdded | Self::SampleDataRemoved => "instance",
+            Self::InviteCreated | Self::InviteRevoked | Self::InviteAccepted => "invite",
+            Self::SessionRevoked => "session",
+            Self::UserUpdated => "user",
+            Self::GroupCreated
+            | Self::GroupUpdated
+            | Self::GroupArchived
+            | Self::GroupUnarchived
+            | Self::GroupMemberAdded
+            | Self::GroupJoinedAsOrgAdmin
+            | Self::GroupMemberRemoved
+            | Self::GroupRoleChanged
+            | Self::GroupRequestApproved
+            | Self::GroupRequestDeclined => "group",
+            Self::PostRemoved | Self::PostPinned | Self::PostUnpinned | Self::PollClosed => "post",
+            Self::CommentRemoved => "comment",
+            Self::AnnouncementPublished
+            | Self::AnnouncementEnded
+            | Self::AnnouncementUnpublished => "announcement",
+        }
+    }
+
     pub fn as_str(self) -> &'static str {
         match self {
             Self::SetupCompleted => "setup.completed",
@@ -56,6 +137,7 @@ impl Action {
             Self::GroupArchived => "group.archived",
             Self::GroupUnarchived => "group.unarchived",
             Self::GroupMemberAdded => "group.member_added",
+            Self::GroupJoinedAsOrgAdmin => "group.joined_as_org_admin",
             Self::GroupMemberRemoved => "group.member_removed",
             Self::GroupRoleChanged => "group.role_changed",
             Self::GroupRequestApproved => "group.request_approved",
@@ -65,7 +147,65 @@ impl Action {
             Self::PostUnpinned => "post.unpinned",
             Self::CommentRemoved => "comment.removed",
             Self::PollClosed => "poll.closed",
+            Self::SampleDataAdded => "sample_data.added",
+            Self::SampleDataRemoved => "sample_data.removed",
+            Self::AnnouncementPublished => "announcement.published",
+            Self::AnnouncementEnded => "announcement.ended",
+            Self::AnnouncementUnpublished => "announcement.unpublished",
         }
+    }
+}
+
+/// Every kind of thing entries are about, in the order their actions are listed.
+pub fn target_types() -> Vec<&'static str> {
+    let mut types = Vec::new();
+    for action in Action::ALL {
+        if !types.contains(&action.target_type()) {
+            types.push(action.target_type());
+        }
+    }
+    types
+}
+
+/// `AuditAction` in the API contract: every action's name.
+impl PartialSchema for Action {
+    fn schema() -> RefOr<Schema> {
+        ObjectBuilder::new()
+            .schema_type(Type::String)
+            .enum_values(Some(Action::ALL.map(Action::as_str)))
+            .description(Some(
+                "What happened. The first part names the kind of thing acted on (`group.`, \
+                 `post.` and so on), which filters can ask for as a prefix.",
+            ))
+            .into()
+    }
+}
+
+impl ToSchema for Action {
+    fn name() -> Cow<'static, str> {
+        Cow::Borrowed("AuditAction")
+    }
+}
+
+/// `AuditTargetType` in the API contract: every kind of thing entries are about.
+pub struct TargetType;
+
+impl PartialSchema for TargetType {
+    fn schema() -> RefOr<Schema> {
+        ObjectBuilder::new()
+            .schema_type(Type::String)
+            .enum_values(Some(target_types()))
+            .description(Some(
+                "The kind of thing an entry is about. `instance` is the organisation itself \
+                 (setup and sample data).",
+            ))
+            .into()
+    }
+}
+
+impl ToSchema for TargetType {
+    fn name() -> Cow<'static, str> {
+        Cow::Borrowed("AuditTargetType")
     }
 }
 
@@ -74,9 +214,6 @@ impl Action {
 pub struct Entry {
     pub actor: Option<Uuid>,
     pub action: Action,
-    /// The kind of thing acted on: `instance`, `invite`, `session`, `user`, `group`, `post` or
-    /// `comment`.
-    pub target_type: &'static str,
     pub target_id: Option<Uuid>,
     /// Facts about the change. Never secrets, and for profile edits only field names.
     pub details: Value,
@@ -85,6 +222,11 @@ pub struct Entry {
 
 /// Appends an entry.
 pub async fn record(conn: &mut PgConnection, entry: Entry) -> Result<(), sqlx::Error> {
+    debug_assert!(
+        Action::ALL.contains(&entry.action),
+        "add {:?} to audit::Action::ALL",
+        entry.action
+    );
     sqlx::query(
         "insert into audit_log (id, actor_user_id, action, target_type, target_id, details, ip) \
          values ($1, $2, $3, $4, $5, $6, $7::inet)",
@@ -92,11 +234,55 @@ pub async fn record(conn: &mut PgConnection, entry: Entry) -> Result<(), sqlx::E
     .bind(Uuid::now_v7())
     .bind(entry.actor)
     .bind(entry.action.as_str())
-    .bind(entry.target_type)
+    .bind(entry.action.target_type())
     .bind(entry.target_id)
     .bind(entry.details)
     .bind(entry.ip.map(|ip| ip.to_string()))
     .execute(conn)
     .await?;
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn actions_are_listed_once_and_parse_back() {
+        for action in Action::ALL {
+            assert_eq!(Action::parse(action.as_str()), Some(action));
+        }
+        let mut names = Action::ALL.map(Action::as_str).to_vec();
+        names.sort_unstable();
+        names.dedup();
+        assert_eq!(names.len(), Action::ALL.len());
+        assert_eq!(Action::parse("post.deleted"), None);
+        assert_eq!(Action::parse("post."), None);
+    }
+
+    #[test]
+    fn actions_are_named_after_what_they_are_about() {
+        for action in Action::ALL {
+            let (kind, _) = action.as_str().split_once('.').unwrap();
+            let expected = match kind {
+                "setup" | "sample_data" => "instance",
+                "poll" => "post",
+                other => other,
+            };
+            assert_eq!(action.target_type(), expected, "{action:?}");
+        }
+        assert_eq!(
+            target_types(),
+            [
+                "instance",
+                "invite",
+                "session",
+                "user",
+                "group",
+                "post",
+                "comment",
+                "announcement"
+            ]
+        );
+    }
 }

@@ -27,6 +27,9 @@ export default function HomeScreen() {
       title="Home"
       headerAction={
         <View style={{ flexDirection: 'row', gap: spacing[50] }}>
+          <ActionButton label="Search" accessibilityHint="Searches people, groups, posts and comments" onPress={() => router.push('/search')}>
+            <Icon name="search" color={colors.neutralContent} />
+          </ActionButton>
           <ActionButton label="People" accessibilityHint="Opens your organisation’s directory" onPress={() => router.push('/people')}>
             <Icon name="people" color={colors.neutralContent} />
           </ActionButton>

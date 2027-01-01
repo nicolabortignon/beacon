@@ -64,6 +64,9 @@ pub struct Config {
     /// ranges. List the organisation's own public address, so a preview can't come back into the
     /// LAN through the router. Empty by default.
     pub link_preview_deny: Vec<IpNet>,
+    /// Whether owners may add and remove sample data (`BEACON_SAMPLE_DATA`: `on` or `off`, the
+    /// default). Off, the sample-data endpoints answer 404. Meant for staging and demos only.
+    pub sample_data: bool,
 }
 
 /// Reverse proxies allowed to report the client's address and scheme. See
@@ -268,6 +271,8 @@ pub enum ConfigError {
          as 203.0.113.7 or 198.51.100.0/24 (got {0:?})"
     )]
     InvalidLinkPreviewDeny(String),
+    #[error("BEACON_SAMPLE_DATA must be \"on\" or \"off\" (got {0:?})")]
+    InvalidSampleData(String),
 }
 
 impl Config {
@@ -318,6 +323,12 @@ impl Config {
             .map(|value| networks(&value, ConfigError::InvalidLinkPreviewDeny))
             .transpose()?
             .unwrap_or_default();
+        let sample_data = match var("BEACON_SAMPLE_DATA") {
+            Some(value) if value.eq_ignore_ascii_case("on") => true,
+            Some(value) if value.eq_ignore_ascii_case("off") => false,
+            Some(value) => return Err(ConfigError::InvalidSampleData(value)),
+            None => false,
+        };
 
         Ok(Self {
             bind,
@@ -332,6 +343,7 @@ impl Config {
             upload_max_mb,
             link_previews,
             link_preview_deny,
+            sample_data,
         })
     }
 
@@ -377,6 +389,7 @@ impl fmt::Debug for Config {
             .field("upload_max_mb", &self.upload_max_mb)
             .field("link_previews", &self.link_previews)
             .field("link_preview_deny", &self.link_preview_deny)
+            .field("sample_data", &self.sample_data)
             .finish()
     }
 }
@@ -409,6 +422,7 @@ mod tests {
         assert_eq!(config.upload_max_bytes(), 100 * 1024 * 1024);
         assert!(config.link_previews);
         assert!(config.link_preview_deny.is_empty());
+        assert!(!config.sample_data);
     }
 
     #[test]
@@ -429,6 +443,7 @@ mod tests {
             ("BEACON_UPLOAD_MAX_MB", "250"),
             ("BEACON_LINK_PREVIEWS", "off"),
             ("BEACON_LINK_PREVIEW_DENY", "203.0.113.7"),
+            ("BEACON_SAMPLE_DATA", "on"),
         ])
         .unwrap();
 
@@ -447,8 +462,27 @@ mod tests {
                 upload_max_mb: 250,
                 link_previews: false,
                 link_preview_deny: vec!["203.0.113.7".parse().unwrap()],
+                sample_data: true,
             }
         );
+    }
+
+    #[test]
+    fn sample_data_is_on_or_off_and_off_by_default() {
+        let sample_data = |value: &str| config_from(&[("BEACON_SAMPLE_DATA", value)]);
+
+        assert!(sample_data("on").unwrap().sample_data);
+        assert!(sample_data(" ON ").unwrap().sample_data);
+        assert!(!sample_data("off").unwrap().sample_data);
+        assert!(!sample_data("Off").unwrap().sample_data);
+        assert!(!sample_data("").unwrap().sample_data, "blank is unset");
+        for bad in ["true", "1", "yes", "enabled"] {
+            assert_eq!(
+                sample_data(bad),
+                Err(ConfigError::InvalidSampleData(bad.to_owned())),
+                "{bad}"
+            );
+        }
     }
 
     #[test]

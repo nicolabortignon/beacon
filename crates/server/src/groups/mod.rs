@@ -26,8 +26,9 @@ use crate::auth::rate_limit::{self, Limit};
 use crate::auth::session::AuthSession;
 use crate::http::{ApiError, ApiJson, ApiQuery, FieldError, Problem};
 use crate::page::{self, Cursor};
-use crate::policy::{self, Actor, GroupFacts};
-use crate::users::OrgRole;
+use crate::policy::{self, Actor, GroupFacts, sql_can_see_group};
+use crate::realtime::{self, Change, Scope};
+use crate::users::{OrgRole, User};
 use crate::{AppState, validate};
 
 /// Longest group name, in characters.
@@ -202,7 +203,10 @@ pub struct GroupViewer {
     /// Add members and answer join requests.
     pub can_manage_members: bool,
     pub can_change_roles: bool,
+    /// Join straight away: open groups, and closed ones for organisation owners and admins, even
+    /// with a pending request (joining closes it).
     pub can_join: bool,
+    /// Ask to join: closed groups, for everyone but organisation owners and admins.
     pub can_request: bool,
     /// Leaving can still fail with `last_admin` when they're the group's only admin.
     pub can_leave: bool,
@@ -391,6 +395,30 @@ pub(crate) async fn load(
     Ok(Some(group))
 }
 
+/// The groups `ids` that `viewer` can see, as listed, in no particular order. Search loads its
+/// results with it.
+pub(crate) async fn visible_summaries(
+    conn: &mut PgConnection,
+    viewer: &User,
+    ids: &[Uuid],
+) -> Result<Vec<GroupSummary>, ApiError> {
+    let mut rows: Vec<GroupRow> = sqlx::query_as(concat!(
+        "select ",
+        group_columns!(),
+        " from groups g left join group_members vm on vm.group_id = g.id and vm.user_id = $1 \
+         where g.id = any($2) and ",
+        sql_can_see_group!()
+    ))
+    .bind(viewer.id)
+    .bind(ids)
+    .fetch_all(&mut *conn)
+    .await?;
+    count_members(&mut *conn, &mut rows).await?;
+    rows.into_iter()
+        .map(|row| row.summary(viewer.org_role))
+        .collect()
+}
+
 /// Waits for the group's row lock and holds it until the transaction ends, so changes to one
 /// group's members, settings, pins and posts happen one at a time. `for no key update` leaves
 /// rows that only refer to the group, such as new members, free to be written meanwhile.
@@ -468,7 +496,26 @@ pub(crate) async fn add_member(
     .bind(by)
     .execute(&mut *conn)
     .await?;
+    if added {
+        membership_changed(conn, group, user, Some(role)).await?;
+    }
     Ok(added)
+}
+
+/// Tells `user` that their membership of `group`, or their request to join it, changed: they
+/// now have `role` (`None`: not a member). Call [`crate::realtime::Realtime::wake`] once
+/// committed.
+pub(crate) async fn membership_changed(
+    conn: &mut PgConnection,
+    group: Uuid,
+    user: Uuid,
+    role: Option<GroupRole>,
+) -> Result<(), sqlx::Error> {
+    let changed = Change::MembershipChanged {
+        group_id: group,
+        role,
+    };
+    realtime::emit(conn, [(Scope::Person(user), changed)]).await
 }
 
 /// Creates the company group, "Everyone", with `owner` as its admin. First-run setup calls this.
@@ -494,7 +541,6 @@ pub(crate) async fn create_company_group(
         audit::Entry {
             actor: Some(owner),
             action: Action::GroupCreated,
-            target_type: "group",
             target_id: Some(id),
             details: json!({
                 "name": COMPANY_NAME, "privacy": "open", "posting": "admins", "isCompany": true,
@@ -777,7 +823,6 @@ pub(crate) async fn create(
         audit::Entry {
             actor: Some(auth.user.id),
             action: Action::GroupCreated,
-            target_type: "group",
             target_id: Some(id),
             details: json!({
                 "name": name, "privacy": request.privacy.as_str(), "posting": posting.as_str(),
@@ -791,6 +836,7 @@ pub(crate) async fn create(
         .ok_or_else(|| anyhow::anyhow!("a new group vanished"))?
         .into_group(auth.user.org_role)?;
     tx.commit().await?;
+    state.realtime().wake();
     Ok((StatusCode::CREATED, Json(group)).into_response())
 }
 
@@ -956,7 +1002,6 @@ pub(crate) async fn update(
             audit::Entry {
                 actor: Some(auth.user.id),
                 action: Action::GroupUpdated,
-                target_type: "group",
                 target_id: Some(current.id),
                 details: json!({"fields": changed}),
                 ip: auth.meta.ip,
@@ -1051,7 +1096,6 @@ async fn set_archived(auth: AuthSession, id: &str, archive: bool) -> Result<Json
                 } else {
                     Action::GroupUnarchived
                 },
-                target_type: "group",
                 target_id: Some(current.id),
                 details: json!({}),
                 ip: auth.meta.ip,

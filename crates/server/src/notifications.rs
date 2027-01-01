@@ -1,0 +1,934 @@
+//! Notifications (Alnilam): people are told when someone mentions them in a post or a comment,
+//! comments on their post, replies to their comment, or closes a poll they voted in. See
+//! `docs/plans/2027-01-01-alnilam-notifications.md`.
+//!
+//! - **Writing.** The writers call in here inside their own transactions: posts when they save
+//!   mentions ([`post_mentioned`]), comments when they're written or edited ([`comment_written`],
+//!   [`comment_mentioned`]), polls when they're closed by hand ([`poll_closed`]) or by the
+//!   [`POLL_NOTIFY_CLOSED`] job when they close by themselves. Everything goes through [`write`],
+//!   which tells only the people [`crate::policy::notify`] allows, dedupes, and calls the realtime
+//!   hook, [`announce_created`].
+//! - **Reading.** Only who, what and where are stored. The excerpt and the names are read when
+//!   the list is, and notifications about deleted content, or in groups their recipient can no
+//!   longer read, are hidden then ([`crate::policy::show_notification`]).
+//! - **Retention.** The hourly clean-up deletes notifications older than [`RETENTION_DAYS`]
+//!   ([`delete_old`]).
+
+use std::collections::HashSet;
+
+use axum::Json;
+use axum::extract::{Path, State};
+use serde::{Deserialize, Serialize};
+use serde_json::{Value, json};
+use sqlx::{PgConnection, PgExecutor, PgPool};
+use time::OffsetDateTime;
+use utoipa::{IntoParams, ToSchema};
+use uuid::Uuid;
+
+use crate::AppState;
+use crate::auth::rate_limit::{self, Limit};
+use crate::auth::session::AuthSession;
+use crate::content;
+use crate::groups::{self, GroupPrivacy, GroupRef};
+use crate::http::{ApiError, ApiJson, ApiQuery, Problem};
+use crate::jobs::{self, Ran};
+use crate::page::{self, Cursor};
+use crate::policy::{sql_notification_visible, sql_notify};
+use crate::realtime::{self, Change, Scope};
+use crate::users::UserSummary;
+
+/// Tells the voters of a poll that closed by itself: `{post}`, due at the poll's `closesAt`, one
+/// per poll.
+pub const POLL_NOTIFY_CLOSED: &str = "poll.notify_closed";
+/// Longest excerpt, in characters (code points), "…" included.
+pub const MAX_EXCERPT: usize = 140;
+/// Most characters of a body read for its excerpt, so a page costs the same whatever the bodies.
+const EXCERPT_SOURCE: usize = 2_000;
+/// Unread counts stop here: 100 stands for "99+", so counting costs the same for someone who
+/// never reads their notifications.
+pub const MAX_UNREAD: i64 = 100;
+/// Notifications older than this many days are deleted.
+pub const RETENTION_DAYS: i32 = 90;
+/// Old notifications deleted per statement, so the clean-up never holds many rows at once.
+const DELETE_BATCH: i64 = 10_000;
+
+/// What a notification is about.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, ToSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum NotificationKind {
+    /// Someone mentioned the recipient in a post.
+    PostMention,
+    /// Someone mentioned the recipient in a comment or reply.
+    CommentMention,
+    /// Someone commented on (or replied under) the recipient's post.
+    PostComment,
+    /// Someone replied to the recipient's comment, in its thread.
+    CommentReply,
+    /// A poll the recipient voted in closed: by hand, or by itself at its closing time.
+    PollClosed,
+}
+
+impl NotificationKind {
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::PostMention => "post_mention",
+            Self::CommentMention => "comment_mention",
+            Self::PostComment => "post_comment",
+            Self::CommentReply => "comment_reply",
+            Self::PollClosed => "poll_closed",
+        }
+    }
+}
+
+impl TryFrom<String> for NotificationKind {
+    type Error = String;
+
+    fn try_from(value: String) -> Result<Self, String> {
+        match value.as_str() {
+            "post_mention" => Ok(Self::PostMention),
+            "comment_mention" => Ok(Self::CommentMention),
+            "post_comment" => Ok(Self::PostComment),
+            "comment_reply" => Ok(Self::CommentReply),
+            "poll_closed" => Ok(Self::PollClosed),
+            _ => Err(format!("unknown notification kind {value:?}")),
+        }
+    }
+}
+
+/// Something someone did that the caller is told about.
+#[derive(Debug, Clone, Serialize, ToSchema)]
+#[serde(rename_all = "camelCase")]
+pub struct Notification {
+    pub id: Uuid,
+    pub kind: NotificationKind,
+    /// Who did it: the author of the post or comment, or whoever closed the poll (its author
+    /// when it closed by itself).
+    pub actor: UserSummary,
+    /// The group of the post it's about.
+    pub group: GroupRef,
+    pub post_id: Uuid,
+    /// The comment it's about (`comment_mention`, `post_comment`, `comment_reply`); `null` for
+    /// the others.
+    #[schema(required = true)]
+    pub comment_id: Option<Uuid>,
+    /// For a reply, the top-level comment whose thread it's in, so clients can open it; `null`
+    /// otherwise.
+    #[schema(required = true)]
+    pub comment_parent_id: Option<Uuid>,
+    /// Plain text from the comment (comment kinds) or the post (a poll's is its question), as it
+    /// is now: at most 140 characters, never Markdown or HTML. `null` when there's no text.
+    #[schema(required = true, example = "Thanks @Ada Lovelace for the notes!")]
+    pub excerpt: Option<String>,
+    #[serde(with = "time::serde::rfc3339")]
+    pub created_at: OffsetDateTime,
+    /// When the caller first marked it read; `null` while it's unread.
+    #[serde(with = "time::serde::rfc3339::option")]
+    #[schema(required = true)]
+    pub read_at: Option<OffsetDateTime>,
+}
+
+/// A page of the caller's notifications.
+#[derive(Debug, Serialize, ToSchema)]
+#[serde(rename_all = "camelCase")]
+pub struct NotificationsPage {
+    /// Newest first.
+    pub items: Vec<Notification>,
+    /// Pass as `cursor` for the next page; `null` on the last page.
+    #[schema(required = true)]
+    pub next_cursor: Option<String>,
+}
+
+/// How many notifications and chats the caller hasn't read yet, for badges.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, ToSchema)]
+#[serde(rename_all = "camelCase")]
+pub struct UnreadCounts {
+    /// Unread notifications the caller can see, up to 100: 100 stands for "99+", or more.
+    #[schema(maximum = 100)]
+    pub notifications: i64,
+    /// Unread chats: 0 until chat arrives.
+    pub chat: i64,
+}
+
+/// Mark the caller's notifications read.
+#[derive(Debug, Deserialize, ToSchema)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct MarkNotificationsReadRequest {
+    /// Only notifications up to and including this one (IDs are in time order): pass the newest
+    /// notification shown, so any that arrived since stay unread. Left out: all of them.
+    #[serde(default, deserialize_with = "groups::not_null")]
+    #[schema(nullable = false)]
+    pub up_to: Option<Uuid>,
+}
+
+/// Notification list query parameters.
+#[derive(Debug, Deserialize, IntoParams)]
+#[into_params(parameter_in = Query)]
+pub struct NotificationsQuery {
+    /// The `nextCursor` of the previous page.
+    pub cursor: Option<String>,
+    /// Page size, 1 to 50 (default 20).
+    #[param(value_type = Option<u32>, minimum = 1, maximum = 50)]
+    pub limit: Option<String>,
+}
+
+/// Where a page of notifications ends: its last notification's ID.
+#[derive(Debug, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct NotificationCursor {
+    #[serde(rename = "n")]
+    notification: Uuid,
+}
+
+impl Cursor for NotificationCursor {}
+
+// Writing.
+
+/// A notification just written, as the realtime hook gets it.
+#[derive(Debug, Clone, PartialEq, Eq, sqlx::FromRow)]
+pub(crate) struct Created {
+    pub id: Uuid,
+    pub recipient_id: Uuid,
+    #[sqlx(try_from = "String")]
+    pub kind: NotificationKind,
+}
+
+/// Writes `kind` notifications from `actor` about `post` (and `comment`) for those of
+/// `recipients` that [`crate::policy::notify`] lets be told, skipping anyone who already has one
+/// it dedupes with: one per person per comment, whatever the kind, and one per person per post
+/// for each post kind. So writing the most specific kind first decides which one a person gets.
+/// People are locked (`for key share`) in ID order, as every writer takes them, so anyone
+/// deleted meanwhile (removing sample data deletes people) is left out rather than failing the
+/// write. Returns what it wrote, after handing it to the realtime hook.
+async fn write(
+    conn: &mut PgConnection,
+    kind: NotificationKind,
+    actor: Uuid,
+    post: Uuid,
+    comment: Option<Uuid>,
+    recipients: &[Uuid],
+) -> Result<Vec<Created>, sqlx::Error> {
+    if recipients.is_empty() {
+        return Ok(Vec::new());
+    }
+    let created: Vec<Created> = sqlx::query_as(concat!(
+        "insert into notifications (recipient_id, kind, actor_id, post_id, comment_id) \
+         select u.id, $1, $2, p.id, $4 \
+         from users u cross join posts p join groups g on g.id = p.group_id \
+         left join group_members vm on vm.group_id = g.id and vm.user_id = u.id \
+         where p.id = $3 and u.id = any($5) and ",
+        sql_notify!("$2"),
+        " order by u.id for key share of u \
+         on conflict do nothing \
+         returning id, recipient_id, kind"
+    ))
+    .bind(kind.as_str())
+    .bind(actor)
+    .bind(post)
+    .bind(comment)
+    .bind(recipients)
+    .fetch_all(&mut *conn)
+    .await?;
+    announce_created(conn, &created).await?;
+    Ok(created)
+}
+
+/// The realtime hook (Aldebaran): called once per batch, in the transaction that wrote
+/// `created`. Each notification becomes a `notification.created` event for its recipient (a
+/// person event, one `realtime_outbox` row with `user_id` the recipient), with `data`
+/// `{notificationId, kind}` and nothing of its content: clients refetch the first page and
+/// `GET /me/unread-counts`, which apply the visibility rules at that moment. The stream sends it
+/// only while the notification still shows ([`showing`]). The writers wake the stream once they
+/// commit ([`crate::realtime::Realtime::wake`]).
+async fn announce_created(conn: &mut PgConnection, created: &[Created]) -> Result<(), sqlx::Error> {
+    realtime::emit(
+        conn,
+        created.iter().map(|created| {
+            let change = Change::NotificationCreated {
+                notification_id: created.id,
+                kind: created.kind,
+            };
+            (Scope::Person(created.recipient_id), change)
+        }),
+    )
+    .await
+}
+
+/// Which of `notifications` still show to their recipients, as the list and the unread counts
+/// decide ([`crate::policy::show_notification`]): the realtime stream sends `notification.created`
+/// only for those.
+pub(crate) async fn showing(
+    db: &PgPool,
+    notifications: &[Uuid],
+) -> Result<HashSet<Uuid>, sqlx::Error> {
+    if notifications.is_empty() {
+        return Ok(HashSet::new());
+    }
+    let showing: Vec<Uuid> = sqlx::query_scalar(concat!(
+        "select n.id from notifications n join posts p on p.id = n.post_id \
+         join groups g on g.id = p.group_id \
+         left join group_members vm on vm.group_id = g.id and vm.user_id = n.recipient_id \
+         left join comments c on c.id = n.comment_id \
+         left join comments pc on pc.id = c.parent_id \
+         where n.id = any($1) and ",
+        sql_notification_visible!()
+    ))
+    .bind(notifications)
+    .fetch_all(db)
+    .await?;
+    Ok(showing.into_iter().collect())
+}
+
+/// Tells the people `mentions` names that `author` mentioned them in `post`: everyone mentioned
+/// when it's written, and after an edit only those the edit added (anyone already told about the
+/// post isn't told again). Call it after saving the post's mentions, which takes the people
+/// mentioned in ID order first.
+pub(crate) async fn post_mentioned(
+    conn: &mut PgConnection,
+    post: Uuid,
+    author: Uuid,
+    mentions: &[Uuid],
+) -> Result<(), sqlx::Error> {
+    write(
+        conn,
+        NotificationKind::PostMention,
+        author,
+        post,
+        None,
+        mentions,
+    )
+    .await
+    .map(drop)
+}
+
+/// The authors of `comments` on `post`: for a reply, the comments it answers (the top-level
+/// comment of its thread, and the reply its `parentId` named).
+pub(crate) async fn authors_of(
+    conn: &mut PgConnection,
+    post: Uuid,
+    comments: &[Uuid],
+) -> Result<Vec<Uuid>, sqlx::Error> {
+    if comments.is_empty() {
+        return Ok(Vec::new());
+    }
+    sqlx::query_scalar(
+        "select distinct author_id from comments where id = any($1) and post_id = $2",
+    )
+    .bind(comments)
+    .bind(post)
+    .fetch_all(conn)
+    .await
+}
+
+/// Locks `people` (`for key share`) until the transaction ends, in one run in ID order, as
+/// removing sample data locks the people it deletes, so a writer about to tell them and the
+/// removal never wait for each other. Those deleted meanwhile are skipped.
+pub(crate) async fn lock_people(
+    conn: &mut PgConnection,
+    people: &[Uuid],
+) -> Result<(), sqlx::Error> {
+    sqlx::query("select 1 from users where id = any($1) order by id for key share")
+        .bind(people)
+        .execute(conn)
+        .await
+        .map(drop)
+}
+
+/// A comment just written, as notifying needs it.
+pub(crate) struct NewComment<'a> {
+    pub id: Uuid,
+    pub post: Uuid,
+    pub post_author: Uuid,
+    pub author: Uuid,
+    /// For a reply, the authors of the comments it answers (see [`authors_of`]); empty for a
+    /// top-level comment.
+    pub replied_to: &'a [Uuid],
+    /// The people it mentions.
+    pub mentions: &'a [Uuid],
+}
+
+/// Tells everyone about a new comment, each once, in its most specific way: the authors of the
+/// comments it answers that they were replied to, then the people mentioned, then the post's
+/// author that their post has a comment. Call it after saving the comment's mentions.
+pub(crate) async fn comment_written(
+    conn: &mut PgConnection,
+    comment: &NewComment<'_>,
+) -> Result<(), sqlx::Error> {
+    write(
+        conn,
+        NotificationKind::CommentReply,
+        comment.author,
+        comment.post,
+        Some(comment.id),
+        comment.replied_to,
+    )
+    .await?;
+    write(
+        conn,
+        NotificationKind::CommentMention,
+        comment.author,
+        comment.post,
+        Some(comment.id),
+        comment.mentions,
+    )
+    .await?;
+    write(
+        conn,
+        NotificationKind::PostComment,
+        comment.author,
+        comment.post,
+        Some(comment.id),
+        &[comment.post_author],
+    )
+    .await
+    .map(drop)
+}
+
+/// Tells the people `mentions` names, those an edit added, that `author` mentioned them in the
+/// comment `comment` on `post`, unless they've heard of the comment already, in any way. Call it
+/// after saving the comment's mentions.
+pub(crate) async fn comment_mentioned(
+    conn: &mut PgConnection,
+    comment: Uuid,
+    post: Uuid,
+    author: Uuid,
+    mentions: &[Uuid],
+) -> Result<(), sqlx::Error> {
+    write(
+        conn,
+        NotificationKind::CommentMention,
+        author,
+        post,
+        Some(comment),
+        mentions,
+    )
+    .await
+    .map(drop)
+}
+
+/// Tells everyone who voted in `post`'s poll that `closer` closed it: whoever closed it by hand,
+/// or the post's author when it closed by itself. Call it holding the poll's row.
+pub(crate) async fn poll_closed(
+    conn: &mut PgConnection,
+    post: Uuid,
+    closer: Uuid,
+) -> Result<(), sqlx::Error> {
+    let voters: Vec<Uuid> =
+        sqlx::query_scalar("select distinct user_id from poll_votes where post_id = $1")
+            .bind(post)
+            .fetch_all(&mut *conn)
+            .await?;
+    write(
+        conn,
+        NotificationKind::PollClosed,
+        closer,
+        post,
+        None,
+        &voters,
+    )
+    .await
+    .map(drop)
+}
+
+/// Schedules the [`POLL_NOTIFY_CLOSED`] job for `post`'s poll, which closes by itself at
+/// `closes_at`.
+pub(crate) async fn schedule_poll_closed<'e>(
+    db: impl PgExecutor<'e>,
+    post: Uuid,
+    closes_at: OffsetDateTime,
+) -> Result<(), sqlx::Error> {
+    jobs::enqueue_at(
+        db,
+        POLL_NOTIFY_CLOSED,
+        &json!({"post": post}),
+        Some(&post.to_string()),
+        closes_at,
+    )
+    .await
+    .map(drop)
+}
+
+/// A poll as the [`POLL_NOTIFY_CLOSED`] job finds it.
+#[derive(sqlx::FromRow)]
+struct ClosingPoll {
+    closed_by_hand: bool,
+    /// Seconds until it closes by itself: 0 or less once it has; `None` when it never does.
+    closes_in: Option<f64>,
+    author_id: Uuid,
+    group_id: Uuid,
+    post_deleted: bool,
+}
+
+/// Runs a [`POLL_NOTIFY_CLOSED`] job: tells the voters of a poll that closed by itself, as its
+/// author, and the realtime stream that its results are final (`poll.changed`), unless it was
+/// closed by hand first (that told them) or its post is gone. Early, it's put off until the
+/// closing time.
+pub(crate) async fn run_poll_closed_job(state: &AppState, payload: &Value) -> Result<Ran, String> {
+    let Some(post) = payload["post"]
+        .as_str()
+        .and_then(|id| id.parse::<Uuid>().ok())
+    else {
+        return Err(format!("no poll to tell about: {payload}"));
+    };
+    let db = state.db().ok_or_else(|| "no database".to_owned())?;
+    let ran = notify_poll_closed(db, post)
+        .await
+        .map_err(|error| error.to_string())?;
+    state.realtime().wake();
+    Ok(ran)
+}
+
+async fn notify_poll_closed(db: &PgPool, post: Uuid) -> Result<Ran, sqlx::Error> {
+    let mut tx = db.begin().await?;
+    // The poll's row, shared, so a close by hand in progress finishes first and is seen.
+    let poll: Option<ClosingPoll> = sqlx::query_as(
+        "select p.closed_at is not null as closed_by_hand, \
+                extract(epoch from p.closes_at - statement_timestamp())::float8 as closes_in, \
+                x.author_id, x.group_id, x.deleted_at is not null as post_deleted \
+         from polls p join posts x on x.id = p.post_id where p.post_id = $1 for share of p",
+    )
+    .bind(post)
+    .fetch_optional(&mut *tx)
+    .await?;
+    let Some(poll) = poll else {
+        return Ok(Ran::Done);
+    };
+    if poll.closed_by_hand || poll.post_deleted {
+        return Ok(Ran::Done);
+    }
+    match poll.closes_in {
+        None => Ok(Ran::Done),
+        Some(seconds) if seconds > 0.0 => Ok(Ran::Deferred {
+            reason: "the poll closes later".to_owned(),
+            wait: std::time::Duration::from_secs_f64(seconds.max(1.0)),
+        }),
+        Some(_) => {
+            poll_closed(&mut tx, post, poll.author_id).await?;
+            let changed = Change::PollChanged { post_id: post };
+            realtime::emit(&mut tx, [(Scope::Group(poll.group_id), changed)]).await?;
+            tx.commit().await?;
+            Ok(Ran::Done)
+        }
+    }
+}
+
+// Reading.
+
+/// A notification as stored, with what the list shows of it, read now.
+#[derive(sqlx::FromRow)]
+struct NotificationRow {
+    id: Uuid,
+    #[sqlx(try_from = "String")]
+    kind: NotificationKind,
+    created_at: OffsetDateTime,
+    read_at: Option<OffsetDateTime>,
+    post_id: Uuid,
+    comment_id: Option<Uuid>,
+    comment_parent_id: Option<Uuid>,
+    actor_id: Uuid,
+    actor_display_name: String,
+    actor_job_title: Option<String>,
+    actor_department: Option<String>,
+    group_id: Uuid,
+    group_name: String,
+    #[sqlx(try_from = "String")]
+    group_privacy: GroupPrivacy,
+    /// The start of the comment's body, or the post's: one character more than an excerpt
+    /// reads, so a cut body can be told from a whole one.
+    body_start: String,
+}
+
+impl NotificationRow {
+    fn into_notification(self) -> Notification {
+        Notification {
+            id: self.id,
+            kind: self.kind,
+            actor: UserSummary {
+                id: self.actor_id,
+                display_name: self.actor_display_name,
+                job_title: self.actor_job_title,
+                department: self.actor_department,
+            },
+            group: GroupRef {
+                id: self.group_id,
+                name: self.group_name,
+                privacy: self.group_privacy,
+            },
+            post_id: self.post_id,
+            comment_id: self.comment_id,
+            comment_parent_id: self.comment_parent_id,
+            excerpt: excerpt(&self.body_start),
+            created_at: self.created_at,
+            read_at: self.read_at,
+        }
+    }
+}
+
+/// The notifications of the recipient `$1` that show to them, with `joins` (a literal) joined
+/// too, followed by more conditions, as a literal for `concat!`. `n` is the notification, `p` its
+/// post, `g` the post's group, `vm` the recipient's membership of it, `c` the comment and `pc` the
+/// comment's top-level comment (the last three left-joined).
+macro_rules! visible_notifications {
+    ($joins:literal) => {
+        concat!(
+            "from notifications n join posts p on p.id = n.post_id \
+             join groups g on g.id = p.group_id ",
+            $joins,
+            " \
+             left join group_members vm on vm.group_id = g.id and vm.user_id = n.recipient_id \
+             left join comments c on c.id = n.comment_id \
+             left join comments pc on pc.id = c.parent_id \
+             where n.recipient_id = $1 and ",
+            sql_notification_visible!(),
+            " "
+        )
+    };
+}
+
+/// How many of `recipient`'s notifications are unread, counting only those that show to them,
+/// up to [`MAX_UNREAD`].
+async fn unread_counts<'e>(
+    db: impl PgExecutor<'e>,
+    recipient: Uuid,
+) -> Result<UnreadCounts, sqlx::Error> {
+    let notifications: i64 = sqlx::query_scalar(concat!(
+        "select count(*) from (select 1 ",
+        visible_notifications!(""),
+        "and n.read_at is null limit $2) as unread"
+    ))
+    .bind(recipient)
+    .bind(MAX_UNREAD)
+    .fetch_one(db)
+    .await?;
+    Ok(UnreadCounts {
+        notifications,
+        chat: 0,
+    })
+}
+
+/// Notifications
+///
+/// The caller's notifications, newest first, paginated with `cursor` and `limit`: mentions in
+/// posts and comments, comments on their posts, replies to their comments, and polls they voted
+/// in closing. Only those they can still read show: one about a deleted post or comment, or in a
+/// group they can no longer read, is left out (and not counted as unread).
+#[utoipa::path(
+    get,
+    path = "/v1/me/notifications",
+    tag = "notifications",
+    operation_id = "listNotifications",
+    security(("session" = []), ("bearer" = [])),
+    params(NotificationsQuery),
+    responses(
+        (status = 200, description = "A page of notifications.", body = NotificationsPage),
+        (status = 401, description = "`unauthorized`.", body = Problem, content_type = "application/problem+json"),
+        (status = 422, description = "`validation_failed`: a bad `limit` or `cursor`.", body = Problem, content_type = "application/problem+json"),
+    ),
+)]
+pub(crate) async fn list(
+    auth: AuthSession,
+    ApiQuery(query): ApiQuery<NotificationsQuery>,
+) -> Result<Json<NotificationsPage>, ApiError> {
+    let limit = page::limit(query.limit.as_deref(), page::DEFAULT_LIMIT, page::MAX_LIMIT)?;
+    let cursor = NotificationCursor::decode(query.cursor.as_deref())?;
+    let rows: Vec<NotificationRow> = sqlx::query_as(concat!(
+        "select n.id, n.kind, n.created_at, n.read_at, n.post_id, n.comment_id, \
+                c.parent_id as comment_parent_id, a.id as actor_id, \
+                a.display_name as actor_display_name, a.job_title as actor_job_title, \
+                a.department as actor_department, g.id as group_id, g.name as group_name, \
+                g.privacy as group_privacy, \
+                left(coalesce(c.body, p.body), $4) as body_start ",
+        visible_notifications!("join users a on a.id = n.actor_id"),
+        "and n.id < coalesce($2::uuid, 'ffffffff-ffff-ffff-ffff-ffffffffffff') \
+         order by n.id desc limit $3"
+    ))
+    .bind(auth.user.id)
+    .bind(cursor.map(|cursor| cursor.notification))
+    .bind(limit + 1)
+    .bind(i32::try_from(EXCERPT_SOURCE + 1).expect("a small number"))
+    .fetch_all(&auth.db)
+    .await?;
+    let (rows, next_cursor) =
+        page::split(rows, limit, |last: &NotificationRow| NotificationCursor {
+            notification: last.id,
+        });
+    Ok(Json(NotificationsPage {
+        items: rows
+            .into_iter()
+            .map(NotificationRow::into_notification)
+            .collect(),
+        next_cursor,
+    }))
+}
+
+/// Unread counts
+///
+/// How many notifications (and, once chat arrives, chats) the caller hasn't read, for the badges
+/// in the navigation. Notifications that don't show (see `GET /me/notifications`) aren't
+/// counted, and the count stops at 100, which stands for "99+". `chat` is 0 for now.
+#[utoipa::path(
+    get,
+    path = "/v1/me/unread-counts",
+    tag = "notifications",
+    operation_id = "getUnreadCounts",
+    security(("session" = []), ("bearer" = [])),
+    responses(
+        (status = 200, description = "The caller's unread counts.", body = UnreadCounts),
+        (status = 401, description = "`unauthorized`.", body = Problem, content_type = "application/problem+json"),
+    ),
+)]
+pub(crate) async fn counts(auth: AuthSession) -> Result<Json<UnreadCounts>, ApiError> {
+    Ok(Json(unread_counts(&auth.db, auth.user.id).await?))
+}
+
+/// Mark a notification read
+///
+/// Marks one of the caller's notifications read, keeping the time it was first read, and answers
+/// with the caller's unread counts. Someone else's notification, or one that doesn't exist, is
+/// `not_found`. Marking read, one or all, shares one limit: 120 a minute per person.
+#[utoipa::path(
+    post,
+    path = "/v1/me/notifications/{id}/read",
+    tag = "notifications",
+    operation_id = "markNotificationRead",
+    security(("session" = []), ("bearer" = [])),
+    params(("id" = Uuid, Path, description = "The notification's ID.")),
+    responses(
+        (status = 200, description = "Marked read: the caller's unread counts now.", body = UnreadCounts),
+        (status = 401, description = "`unauthorized`.", body = Problem, content_type = "application/problem+json"),
+        (status = 404, description = "`not_found`: no such notification of the caller's.", body = Problem, content_type = "application/problem+json"),
+        (status = 429, description = "`rate_limited`.", body = Problem, content_type = "application/problem+json"),
+    ),
+)]
+pub(crate) async fn mark_read(
+    State(state): State<AppState>,
+    auth: AuthSession,
+    Path(id): Path<String>,
+) -> Result<Json<UnreadCounts>, ApiError> {
+    let id: Uuid = id.parse().map_err(|_| ApiError::NotFound)?;
+    state
+        .rate_limiter()
+        .check(&[(Limit::MarkRead, rate_limit::user_key(auth.user.id))])?;
+    let marked = sqlx::query(
+        "update notifications set read_at = now() \
+         where id = $1 and recipient_id = $2 and read_at is null",
+    )
+    .bind(id)
+    .bind(auth.user.id)
+    .execute(&auth.db)
+    .await?
+    .rows_affected();
+    if marked == 0 {
+        let exists: bool = sqlx::query_scalar(
+            "select exists (select 1 from notifications where id = $1 and recipient_id = $2)",
+        )
+        .bind(id)
+        .bind(auth.user.id)
+        .fetch_one(&auth.db)
+        .await?;
+        if !exists {
+            return Err(ApiError::NotFound);
+        }
+    }
+    Ok(Json(unread_counts(&auth.db, auth.user.id).await?))
+}
+
+/// Mark notifications read
+///
+/// Marks the caller's unread notifications read: all of them, or with `upTo` only those up to
+/// and including that one, so notifications that arrived after the list was loaded stay unread.
+/// Answers with the caller's unread counts. Marking read, one or all, shares one limit: 120 a
+/// minute per person.
+#[utoipa::path(
+    post,
+    path = "/v1/me/notifications/read",
+    tag = "notifications",
+    operation_id = "markNotificationsRead",
+    security(("session" = []), ("bearer" = [])),
+    request_body = MarkNotificationsReadRequest,
+    responses(
+        (status = 200, description = "Marked read: the caller's unread counts now.", body = UnreadCounts),
+        (status = 401, description = "`unauthorized`.", body = Problem, content_type = "application/problem+json"),
+        (status = 422, description = "`validation_failed`: `upTo` isn't an ID.", body = Problem, content_type = "application/problem+json"),
+        (status = 429, description = "`rate_limited`.", body = Problem, content_type = "application/problem+json"),
+    ),
+)]
+pub(crate) async fn mark_all_read(
+    State(state): State<AppState>,
+    auth: AuthSession,
+    ApiJson(request): ApiJson<MarkNotificationsReadRequest>,
+) -> Result<Json<UnreadCounts>, ApiError> {
+    state
+        .rate_limiter()
+        .check(&[(Limit::MarkRead, rate_limit::user_key(auth.user.id))])?;
+    sqlx::query(
+        "update notifications set read_at = now() \
+         where recipient_id = $1 and read_at is null \
+           and id <= coalesce($2::uuid, 'ffffffff-ffff-ffff-ffff-ffffffffffff')",
+    )
+    .bind(auth.user.id)
+    .bind(request.up_to)
+    .execute(&auth.db)
+    .await?;
+    Ok(Json(unread_counts(&auth.db, auth.user.id).await?))
+}
+
+// Excerpts.
+
+/// The excerpt of a body: its Beacon Markdown plain text (mentions as `@Name`, links as their
+/// text, no markup), from at most its first 2,000 characters (cut at a line break when there's
+/// one), with control characters and bidi embeddings, overrides and isolates removed, each run of
+/// whitespace as one space, and at most [`MAX_EXCERPT`] characters, the last being "…" when cut.
+/// `None` when nothing is left.
+pub fn excerpt(body: &str) -> Option<String> {
+    let source = match body.char_indices().nth(EXCERPT_SOURCE) {
+        None => body,
+        Some((end, _)) => {
+            let head = &body[..end];
+            match head.rfind('\n') {
+                Some(line_end) if line_end > 0 => &head[..line_end],
+                _ => head,
+            }
+        }
+    };
+    shorten(&content::extract(source).plain_text, MAX_EXCERPT)
+}
+
+/// `text` on one line: without control characters or bidi embeddings, overrides and isolates,
+/// each run of whitespace as one space, trimmed, and cut to `max` characters, the last being "…".
+fn shorten(text: &str, max: usize) -> Option<String> {
+    let mut kept: Vec<char> = Vec::new();
+    let mut space = false;
+    for c in text.chars() {
+        if c.is_whitespace() {
+            space = true;
+            continue;
+        }
+        if c.is_control() || matches!(c, '\u{202A}'..='\u{202E}' | '\u{2066}'..='\u{2069}') {
+            continue;
+        }
+        if space && !kept.is_empty() {
+            kept.push(' ');
+        }
+        space = false;
+        kept.push(c);
+        if kept.len() > max {
+            break;
+        }
+    }
+    if kept.is_empty() {
+        return None;
+    }
+    if kept.len() > max {
+        kept.truncate(max - 1);
+        // A space or zero-width joiner would be left dangling before the ellipsis.
+        while kept.last().is_some_and(|&c| c == ' ' || c == '\u{200D}') {
+            kept.pop();
+        }
+        kept.push('…');
+    }
+    Some(kept.into_iter().collect())
+}
+
+// Retention.
+
+/// Deletes notifications created more than [`RETENTION_DAYS`] ago, read or not, in batches.
+/// Returns how many it deleted.
+pub async fn delete_old(db: &PgPool) -> Result<u64, sqlx::Error> {
+    let mut deleted = 0;
+    loop {
+        let batch = sqlx::query(
+            "delete from notifications where id in ( \
+                 select id from notifications \
+                 where created_at < now() - make_interval(days => $1) limit $2)",
+        )
+        .bind(RETENTION_DAYS)
+        .bind(DELETE_BATCH)
+        .execute(db)
+        .await?
+        .rows_affected();
+        deleted += batch;
+        if batch < u64::try_from(DELETE_BATCH).expect("a positive batch") {
+            return Ok(deleted);
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn kinds_round_trip_through_their_names() {
+        for kind in [
+            NotificationKind::PostMention,
+            NotificationKind::CommentMention,
+            NotificationKind::PostComment,
+            NotificationKind::CommentReply,
+            NotificationKind::PollClosed,
+        ] {
+            assert_eq!(
+                NotificationKind::try_from(kind.as_str().to_owned()),
+                Ok(kind)
+            );
+            assert_eq!(
+                serde_json::to_value(kind).unwrap(),
+                serde_json::json!(kind.as_str())
+            );
+        }
+        assert!(NotificationKind::try_from("reaction".to_owned()).is_err());
+    }
+
+    #[test]
+    fn excerpts_are_the_plain_text_on_one_line() {
+        let body = "# Plan\n\nThanks @[Ada Lovelace](user:0190f5a4-1c2d-7e3f-8a9b-0c1d2e3f4a5b) \
+                    for **this** [link](https://example.com) and `code`\n\n> quoted\n\n\
+                    - one\n- two <i>raw</i>";
+        assert_eq!(
+            excerpt(body).as_deref(),
+            Some("Plan Thanks @Ada Lovelace for this link and code quoted one two <i>raw</i>")
+        );
+    }
+
+    #[test]
+    fn excerpts_drop_bidi_overrides_and_isolates() {
+        assert_eq!(
+            excerpt("a \u{202E}b\u{202C} \u{2066}c\u{2069} \u{200F}d").as_deref(),
+            Some("a b c \u{200F}d"),
+            "marks stay: right-to-left text needs them"
+        );
+    }
+
+    #[test]
+    fn long_excerpts_are_cut_with_an_ellipsis() {
+        let exact = "x".repeat(MAX_EXCERPT);
+        assert_eq!(excerpt(&exact), Some(exact.clone()));
+        let longer = format!("{exact}y");
+        let cut = excerpt(&longer).unwrap();
+        assert_eq!(cut.chars().count(), MAX_EXCERPT);
+        assert!(cut.ends_with("x…"), "{cut}");
+        // Characters, not bytes.
+        let wide = "é".repeat(200);
+        assert_eq!(excerpt(&wide).unwrap().chars().count(), MAX_EXCERPT);
+    }
+
+    #[test]
+    fn excerpts_read_only_the_start_of_long_bodies() {
+        let first_line = "start ".repeat(100);
+        let body = format!(
+            "{first_line}\n{}",
+            "[x]: https://example.com\n".repeat(2_000)
+        );
+        let cut = excerpt(&body).unwrap();
+        assert!(cut.starts_with("start start"), "{cut}");
+        // A body that's one long line is cut where the characters run out.
+        let one_line = "word ".repeat(1_000);
+        assert!(excerpt(&one_line).unwrap().starts_with("word word"));
+    }
+
+    #[test]
+    fn nothing_visible_is_no_excerpt() {
+        assert_eq!(excerpt(""), None);
+        assert_eq!(excerpt("  \n\t "), None);
+        assert_eq!(excerpt("\u{202E}"), None);
+    }
+}

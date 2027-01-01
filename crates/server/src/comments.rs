@@ -1,8 +1,9 @@
 //! Comments on posts, in Beacon Markdown, with one level of replies: writing them (safe to retry
 //! with an `Idempotency-Key`), reading them in pages, editing (keeping each earlier version) and
-//! deleting. Mentions are extracted on every write and kept in step with the body, for
-//! notifications in 0.0.5. Hashtags render as links but aren't stored: comments stay out of
-//! hashtag feeds and counts.
+//! deleting. Mentions are extracted on every write and kept in step with the body. Writing a
+//! comment tells the people it replies to or mentions and the post's author, and an edit tells
+//! anyone newly mentioned (see [`crate::notifications`]). Hashtags render as links but aren't
+//! stored: comments stay out of hashtag feeds and counts.
 //!
 //! Comments follow their post: whoever can read the post reads its comments, and who may write
 //! them is decided in [`crate::policy`].
@@ -27,10 +28,13 @@ use crate::auth::session::AuthSession;
 use crate::content::Extracted;
 use crate::engagement::{self, CommentLock, PostTarget, ReactionSummary};
 use crate::http::{ApiError, ApiJson, ApiQuery, Problem};
+use crate::notifications::{self, NewComment};
 use crate::page::{self, Cursor};
 use crate::policy;
 use crate::posts;
 use crate::reactions;
+use crate::realtime::{self, Change, Scope};
+use crate::search;
 use crate::users::{User, UserSummary};
 
 /// Longest comment body, in characters (code points) after trimming.
@@ -284,26 +288,30 @@ async fn check_body_in_background(
         .map_err(|error| ApiError::Internal(anyhow::Error::new(error)))
 }
 
-/// Replaces the mentions of `comment` with `mentions`. Mentions of IDs that aren't people are
-/// dropped.
+/// Replaces the mentions of `comment` with `mentions`, returning the people it newly mentions:
+/// everyone for a new comment, and for an edit only those its earlier version didn't mention.
+/// Mentions of IDs that aren't people are dropped, and so are mentions of people deleted
+/// meanwhile, as for posts.
 async fn save_mentions(
     conn: &mut PgConnection,
     comment: Uuid,
     mentions: &[Uuid],
-) -> Result<(), sqlx::Error> {
-    sqlx::query("delete from comment_mentions where comment_id = $1")
-        .bind(comment)
-        .execute(&mut *conn)
-        .await?;
-    sqlx::query(
+) -> Result<Vec<Uuid>, sqlx::Error> {
+    let before: Vec<Uuid> =
+        sqlx::query_scalar("delete from comment_mentions where comment_id = $1 returning user_id")
+            .bind(comment)
+            .fetch_all(&mut *conn)
+            .await?;
+    let now: Vec<Uuid> = sqlx::query_scalar(
         "insert into comment_mentions (comment_id, user_id) \
-         select $1, id from users where id = any($2)",
+         select $1, id from users where id = any($2) order by id for key share \
+         returning user_id",
     )
     .bind(comment)
     .bind(mentions)
-    .execute(&mut *conn)
+    .fetch_all(&mut *conn)
     .await?;
-    Ok(())
+    Ok(now.into_iter().filter(|id| !before.contains(id)).collect())
 }
 
 /// The top-level comment that a new comment on `post` naming `parent` joins: `parent` itself,
@@ -532,8 +540,9 @@ pub(crate) async fn create(
         .rate_limiter()
         .check(&[(Limit::Create, rate_limit::user_key(auth.user.id))])?;
     let inserted: Option<Uuid> = sqlx::query_scalar(
-        "insert into comments (id, post_id, parent_id, author_id, body, idempotency_key) \
-         values ($1, $2, $3, $4, $5, $6) on conflict (author_id, idempotency_key) do nothing \
+        "insert into comments (id, post_id, parent_id, author_id, body, plain_text, \
+             idempotency_key) \
+         values ($1, $2, $3, $4, $5, $6, $7) on conflict (author_id, idempotency_key) do nothing \
          returning id",
     )
     .bind(Uuid::now_v7())
@@ -541,6 +550,7 @@ pub(crate) async fn create(
     .bind(thread)
     .bind(auth.user.id)
     .bind(&body)
+    .bind(search::stored_text(&extracted.plain_text))
     .bind(key.as_deref())
     .fetch_optional(&mut *tx)
     .await?;
@@ -554,9 +564,37 @@ pub(crate) async fn create(
             Earlier::Nothing => Err(anyhow::anyhow!("the comment with this key vanished").into()),
         };
     };
-    save_mentions(&mut tx, comment_id, &extracted.mentions).await?;
+    // Everyone the comment may tell is locked first, in one run in ID order, as removing sample
+    // data locks people: the two can't wait for each other, and nobody is deleted meanwhile.
+    let answered: Vec<Uuid> = thread.into_iter().chain(request.parent_id).collect();
+    let replied_to = notifications::authors_of(&mut tx, post.id, &answered).await?;
+    let mut told = extracted.mentions.clone();
+    told.extend(&replied_to);
+    told.push(post.author_id);
+    notifications::lock_people(&mut tx, &told).await?;
+    let mentioned = save_mentions(&mut tx, comment_id, &extracted.mentions).await?;
+    notifications::comment_written(
+        &mut tx,
+        &NewComment {
+            id: comment_id,
+            post: post.id,
+            post_author: post.author_id,
+            author: auth.user.id,
+            replied_to: &replied_to,
+            mentions: &mentioned,
+        },
+    )
+    .await?;
+    let created = Change::CommentCreated {
+        comment_id,
+        post_id: post.id,
+        parent_id: thread,
+        author_id: auth.user.id,
+    };
+    realtime::emit(&mut tx, [(Scope::Group(post.group_id), created)]).await?;
     let comment = load(&mut tx, comment_id, &post, &auth.user).await?;
     tx.commit().await?;
+    state.realtime().wake();
     Ok((StatusCode::CREATED, Json(comment)).into_response())
 }
 
@@ -628,6 +666,7 @@ pub(crate) async fn replies(
     ),
 )]
 pub(crate) async fn update(
+    State(state): State<AppState>,
     auth: AuthSession,
     Path(id): Path<String>,
     ApiJson(request): ApiJson<UpdateCommentRequest>,
@@ -656,15 +695,32 @@ pub(crate) async fn update(
         .bind(auth.user.id)
         .execute(&mut *tx)
         .await?;
-        sqlx::query("update comments set body = $2, edited_at = now() where id = $1")
-            .bind(current.id)
-            .bind(&body)
-            .execute(&mut *tx)
-            .await?;
-        save_mentions(&mut tx, current.id, &extracted.mentions).await?;
+        sqlx::query(
+            "update comments set body = $2, plain_text = $3, edited_at = now() where id = $1",
+        )
+        .bind(current.id)
+        .bind(&body)
+        .bind(search::stored_text(&extracted.plain_text))
+        .execute(&mut *tx)
+        .await?;
+        let mentioned = save_mentions(&mut tx, current.id, &extracted.mentions).await?;
+        notifications::comment_mentioned(
+            &mut tx,
+            current.id,
+            current.post.id,
+            auth.user.id,
+            &mentioned,
+        )
+        .await?;
+        let updated = Change::CommentUpdated {
+            comment_id: current.id,
+            post_id: current.post.id,
+        };
+        realtime::emit(&mut tx, [(Scope::Group(current.post.group_id), updated)]).await?;
     }
     let comment = load(&mut tx, current.id, &current.post, &auth.user).await?;
     tx.commit().await?;
+    state.realtime().wake();
     Ok(Json(comment))
 }
 
@@ -688,6 +744,7 @@ pub(crate) async fn update(
     ),
 )]
 pub(crate) async fn delete(
+    State(state): State<AppState>,
     auth: AuthSession,
     Path(id): Path<String>,
 ) -> Result<StatusCode, ApiError> {
@@ -713,7 +770,6 @@ pub(crate) async fn delete(
             audit::Entry {
                 actor: Some(auth.user.id),
                 action: Action::CommentRemoved,
-                target_type: "comment",
                 target_id: Some(comment.id),
                 details: json!({
                     "postId": comment.post.id,
@@ -725,6 +781,12 @@ pub(crate) async fn delete(
         )
         .await?;
     }
+    let deleted = Change::CommentDeleted {
+        comment_id: comment.id,
+        post_id: comment.post.id,
+    };
+    realtime::emit(&mut tx, [(Scope::Group(comment.post.group_id), deleted)]).await?;
     tx.commit().await?;
+    state.realtime().wake();
     Ok(StatusCode::NO_CONTENT)
 }

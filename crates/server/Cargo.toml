@@ -25,6 +25,8 @@ futures-core.workspace = true
 getrandom.workspace = true
 memchr.workspace = true
 mimalloc.workspace = true
+rand.workspace = true
+ring.workspace = true
 rustix.workspace = true
 serde.workspace = true
 serde_json.workspace = true
@@ -41,6 +43,7 @@ tower.workspace = true
 tower-http.workspace = true
 tracing.workspace = true
 tracing-subscriber.workspace = true
+tungstenite.workspace = true
 unicode-normalization.workspace = true
 url.workspace = true
 utoipa.workspace = true
@@ -54,8 +57,11 @@ beacon-linkpreview = { path = "../linkpreview", features = ["test-util"] }
 # Test images made in code: phone photos with EXIF and GPS, animated GIFs and transparent PNGs.
 gif.workspace = true
 jpeg-encoder.workspace = true
+futures-util.workspace = true
 png.workspace = true
 tokio = { workspace = true, features = ["test-util"] }
+# A WebSocket client for the realtime tests.
+tokio-tungstenite.workspace = true
 
 [lints]
 workspace = true

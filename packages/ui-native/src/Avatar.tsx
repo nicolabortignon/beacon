@@ -1,21 +1,24 @@
 import { Text as NativeText, View, type StyleProp, type ViewStyle } from 'react-native';
-import { avatarFontSize, initials } from './componentModel';
+import { avatarColors, avatarFontSize, initials } from './componentModel';
 import { useTheme } from './theme';
 
 export interface AvatarProps {
   /** The person's name; the avatar shows its initials. */
   name: string;
+  /** Their account ID, which picks the circle's colour from the Spectrum 2 palette. Grey without. */
+  id?: string;
   /** Diameter in points. */
   size?: number;
   style?: StyleProp<ViewStyle>;
 }
 
 /**
- * A person's initials in a grey circle (neutral, so it never competes with the accent). Decorative:
+ * A person's initials in a circle of their own Spectrum 2 colour, the same as on the web. Decorative:
  * hidden from screen readers, because the name is always shown next to it.
  */
-export function Avatar({ name, size = 40, style }: AvatarProps) {
+export function Avatar({ name, id, size = 40, style }: AvatarProps) {
   const theme = useTheme();
+  const { background, content } = avatarColors(theme.colors, theme.colorScheme, id);
   return (
     <View
       accessibilityElementsHidden
@@ -25,7 +28,7 @@ export function Avatar({ name, size = 40, style }: AvatarProps) {
           width: size,
           height: size,
           borderRadius: size / 2,
-          backgroundColor: theme.colors.gray[200],
+          backgroundColor: background,
           alignItems: 'center',
           justifyContent: 'center',
         },
@@ -36,7 +39,7 @@ export function Avatar({ name, size = 40, style }: AvatarProps) {
       <NativeText
         allowFontScaling={false}
         numberOfLines={1}
-        style={[theme.textStyle('ui', 700), { fontSize: avatarFontSize(size), lineHeight: undefined, color: theme.colors.gray[800] }]}
+        style={[theme.textStyle('ui', 700), { fontSize: avatarFontSize(size), lineHeight: undefined, color: content }]}
       >
         {initials(name)}
       </NativeText>

@@ -25,10 +25,11 @@ import {
   type TextFieldRef
 } from '@react-spectrum/s2';
 import CopyIcon from '@react-spectrum/s2/icons/Copy';
-import {style} from '@react-spectrum/s2/style' with {type: 'macro'};
+import {focusRing, style} from '@react-spectrum/s2/style' with {type: 'macro'};
 import {queryOptions, useMutation, useQuery, useQueryClient} from '@tanstack/react-query';
-import {Outlet} from '@tanstack/react-router';
+import {Outlet, useLocation} from '@tanstack/react-router';
 import {type FormEvent, useEffect, useRef, useState} from 'react';
+import {Link, type LinkRenderProps} from 'react-aria-components';
 import {focusFirstInvalid} from '../app/focusFirstInvalid';
 import {PageHeading} from '../app/PageHeading';
 import {PageLayout, PageSection} from '../app/PageLayout';
@@ -54,7 +55,72 @@ const mono = style({
   lineHeight: '[16px]'
 });
 
-/** Admin is for owners and admins; anyone else is told so, rather than shown a broken page. */
+/** The Admin pages: owners have them all; admins all but those for owners only. */
+const ADMIN_PAGES = [
+  {href: '/admin/people', label: 'People', isOwnerOnly: false},
+  {href: '/admin/audit', label: 'Audit log', isOwnerOnly: false},
+  {href: '/admin/sample-data', label: 'Sample data', isOwnerOnly: true}
+] as const;
+
+// Lined up with the page below it (see PageLayout).
+const adminNav = style({
+  display: 'flex',
+  gap: 24,
+  width: 'full',
+  maxWidth: 960,
+  boxSizing: 'border-box',
+  paddingX: {default: 16, md: 32},
+  paddingTop: 16
+});
+
+// Like S2's tabs: quieter until hovered, and the current page bold and underlined.
+const adminNavLink = style<LinkRenderProps>({
+  ...focusRing(),
+  font: 'ui',
+  fontWeight: {default: 'medium', isCurrent: 'bold'},
+  color: {
+    default: 'neutral-subdued',
+    isHovered: 'neutral',
+    isCurrent: 'neutral',
+    forcedColors: 'LinkText'
+  },
+  textDecoration: 'none',
+  paddingY: 4,
+  borderStyle: 'solid',
+  borderTopWidth: 0,
+  borderStartWidth: 0,
+  borderEndWidth: 0,
+  borderBottomWidth: 2,
+  borderColor: {
+    default: 'transparent',
+    isCurrent: 'gray-800',
+    forcedColors: {default: 'transparent', isCurrent: 'LinkText'}
+  },
+  disableTapHighlight: true
+});
+
+/** The way between the Admin pages someone may use; the current one is marked for screen readers. */
+function AdminNav({isOwner}: {isOwner: boolean}) {
+  const pathname = useLocation({select: location => location.pathname});
+  return (
+    <nav aria-label="Admin" className={adminNav}>
+      {ADMIN_PAGES.filter(page => isOwner || !page.isOwnerOnly).map(({href, label}) => (
+        <Link
+          key={href}
+          href={href}
+          aria-current={pathname === href ? 'page' : undefined}
+          className={adminNavLink}>
+          {label}
+        </Link>
+      ))}
+    </nav>
+  );
+}
+
+/**
+ * Admin is for owners and admins; anyone else is told so, rather than shown a broken page. Both
+ * get the navigation between the Admin pages they may use.
+ */
 export function AdminLayout() {
   const user = useCurrentUser();
   if (!user) return null;
@@ -77,7 +143,12 @@ export function AdminLayout() {
       </div>
     );
   }
-  return <Outlet />;
+  return (
+    <>
+      <AdminNav isOwner={user.orgRole === 'owner'} />
+      <Outlet />
+    </>
+  );
 }
 
 /** Inviting people by link, and the invites still waiting to be used. */
