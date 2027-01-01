@@ -7,7 +7,7 @@ use std::borrow::Cow;
 use std::io;
 use std::num::NonZeroU64;
 
-use crate::deadline::Deadline;
+use crate::deadline::{self, Deadline};
 use crate::pixels::{Orientation, Pixels};
 use crate::probe::{GifScan, rebuilt_capacity};
 use crate::process::still_variants;
@@ -67,7 +67,7 @@ pub(crate) fn process(
     }
     if scan.frames == 1 {
         deadline.check()?;
-        let still = first_frame(bytes, scan)?;
+        let still = first_frame(bytes, scan, deadline)?;
         let (variants, placeholder) = still_variants(
             still,
             None,
@@ -87,7 +87,7 @@ pub(crate) fn process(
     let capacity = rebuilt_capacity(bytes.len());
     let animation = rebuild(bytes, scan, (width, height), deadline, capacity)?;
     deadline.check()?;
-    let still = first_frame(bytes, scan)?;
+    let still = first_frame(bytes, scan, deadline)?;
     let (stills, placeholder) = still_variants(
         still,
         None,
@@ -112,15 +112,26 @@ pub(crate) fn process(
     })
 }
 
+/// Why the decoder stopped: the deadline, or the file.
+fn decoding_error(error: gif::DecodingError, deadline: &Deadline) -> MediaError {
+    deadline.too_slow_or(unreadable(error))
+}
+
 /// A decoder that yields palette indices, with memory for one canvas-sized frame (or an
-/// oversized XMP or ICC block, up to 16 MiB).
-fn decoder<'a>(bytes: &'a [u8], scan: &GifScan) -> Result<gif::Decoder<&'a [u8]>, MediaError> {
+/// oversized XMP or ICC block, up to 16 MiB), reading the file through the deadline.
+fn decoder<'a>(
+    bytes: &'a [u8],
+    scan: &GifScan,
+    deadline: &'a Deadline,
+) -> Result<gif::Decoder<deadline::Reader<'a>>, MediaError> {
     let canvas = u64::from(scan.width) * u64::from(scan.height);
     let limit = NonZeroU64::new(canvas.max(16 << 20)).unwrap_or(NonZeroU64::MIN);
     let mut options = gif::DecodeOptions::new();
     options.set_color_output(gif::ColorOutput::Indexed);
     options.set_memory_limit(gif::MemoryLimit::Bytes(limit));
-    options.read_info(bytes).map_err(unreadable)
+    options
+        .read_info(deadline.reader(bytes))
+        .map_err(|e| decoding_error(e, deadline))
 }
 
 /// The animation, rebuilt at `target` size: the canvas itself, or smaller when the canvas is
@@ -132,7 +143,7 @@ fn rebuild(
     deadline: &Deadline,
     capacity: usize,
 ) -> Result<Vec<u8>, MediaError> {
-    let mut decoder = decoder(bytes, scan)?;
+    let mut decoder = decoder(bytes, scan, deadline)?;
     let global_palette = decoder.global_palette().map(<[u8]>::to_vec);
     let (width, height) = (
         u16::try_from(target.0).map_err(internal)?,
@@ -160,7 +171,7 @@ fn rebuild(
         deadline.check()?;
         let frame = decoder
             .read_next_frame()
-            .map_err(unreadable)?
+            .map_err(|e| decoding_error(e, deadline))?
             .ok_or_else(|| MediaError::unreadable("GIF with fewer frames than blocks"))?;
         let rebuilt = if target == canvas {
             copy_frame(frame)
@@ -264,12 +275,12 @@ fn scale_frame(
 }
 
 /// The first frame drawn on a transparent canvas, as RGBA.
-fn first_frame(bytes: &[u8], scan: &GifScan) -> Result<Pixels, MediaError> {
-    let mut decoder = decoder(bytes, scan)?;
+fn first_frame(bytes: &[u8], scan: &GifScan, deadline: &Deadline) -> Result<Pixels, MediaError> {
+    let mut decoder = decoder(bytes, scan, deadline)?;
     let global_palette = decoder.global_palette().map(<[u8]>::to_vec);
     let frame = decoder
         .read_next_frame()
-        .map_err(unreadable)?
+        .map_err(|e| decoding_error(e, deadline))?
         .ok_or_else(|| MediaError::unreadable("GIF without frames"))?;
     let palette = frame
         .palette
@@ -307,6 +318,8 @@ fn first_frame(bytes: &[u8], scan: &GifScan) -> Result<Pixels, MediaError> {
 
 #[cfg(test)]
 mod tests {
+    use std::time::Instant;
+
     use super::*;
     use crate::probe::scan_gif;
 
@@ -363,6 +376,19 @@ mod tests {
             checks(12),
             checks(2)
         );
+    }
+
+    #[test]
+    fn frames_decode_through_the_deadline() {
+        let bytes = animation(2);
+        let scan = scan_gif(&bytes, u32::MAX).unwrap();
+        let passed = Deadline::new(Some(Instant::now()));
+        assert!(matches!(
+            first_frame(&bytes, &scan, &passed),
+            Err(MediaError::TooSlow)
+        ));
+        let open = Deadline::new(None);
+        assert!(first_frame(&bytes, &scan, &open).is_ok());
     }
 
     #[test]

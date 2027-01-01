@@ -915,6 +915,34 @@ fn processing_stops_at_its_deadline() {
     }
 }
 
+#[test]
+fn slow_image_data_stops_decoding_at_the_deadline() {
+    // Image data that takes seconds to decode in a debug build and draws next to nothing: empty
+    // deflate blocks that each bring their own Huffman codes (as much as the PNG data size check
+    // lets through), and an LZW stream of clear codes. Read through the deadline, it stops soon
+    // after it.
+    let blocks = empty_deflate_blocks();
+    let png = png_opening_with(1024, 1024, &blocks.repeat((7 << 18) / blocks.len()), None);
+    let gif = gif_of_clear_codes((2 << 20) * 8 / 3 / 8 * 8);
+    for (format, bytes) in [(ImageFormat::Png, png), (ImageFormat::Gif, gif)] {
+        let start = Instant::now();
+        let limits = ImageLimits {
+            deadline: Some(start + Duration::from_millis(50)),
+            ..ImageLimits::default()
+        };
+        assert_eq!(
+            process_image(&bytes, format, &limits),
+            Err(MediaError::TooSlow),
+            "{format:?}"
+        );
+        let elapsed = start.elapsed();
+        assert!(
+            elapsed < Duration::from_secs(1),
+            "{format:?} took {elapsed:?}"
+        );
+    }
+}
+
 /// A PNG whose header claims `width` × `height` RGB pixels, with no pixel data.
 fn png_header_only(width: u32, height: u32) -> Vec<u8> {
     let mut out = b"\x89PNG\r\n\x1a\n\0\0\0\rIHDR".to_vec();

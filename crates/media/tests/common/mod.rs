@@ -428,6 +428,140 @@ pub fn png_palette(
     out
 }
 
+/// Bits as deflate packs them, from the lowest bit of each byte: fields lowest bit first, and
+/// Huffman codes highest bit first.
+#[derive(Default)]
+struct Bits {
+    out: Vec<u8>,
+    byte: u8,
+    len: u32,
+}
+
+impl Bits {
+    fn field(&mut self, value: u32, len: u32) {
+        for i in 0..len {
+            self.bit(value >> i & 1);
+        }
+    }
+
+    fn code(&mut self, code: u32, len: u32) {
+        for i in (0..len).rev() {
+            self.bit(code >> i & 1);
+        }
+    }
+
+    fn bit(&mut self, bit: u32) {
+        self.byte |= (bit as u8) << self.len;
+        self.len += 1;
+        if self.len == 8 {
+            self.out.push(self.byte);
+            (self.byte, self.len) = (0, 0);
+        }
+    }
+}
+
+/// Eight empty deflate blocks with Huffman codes of their own, the slowest data to inflate: each
+/// defines codes for one literal and the end of the block, then ends. Eight fill 94 whole bytes,
+/// so any number of copies can open a zlib stream (see [`zlib`]).
+pub fn empty_deflate_blocks() -> Vec<u8> {
+    let mut bits = Bits::default();
+    for _ in 0..8 {
+        // Not the last block, dynamic codes: 257 literal and length codes, 1 distance code, and
+        // code lengths for 18 of the code length symbols.
+        bits.field(0, 1);
+        bits.field(2, 2);
+        bits.field(0, 5);
+        bits.field(0, 5);
+        bits.field(14, 4);
+        // In the order deflate lists them: 1 bit for 18 (a run of zeros), 2 for 0 and 1.
+        for symbol in [16, 17, 18, 0, 8, 7, 9, 6, 10, 5, 11, 4, 12, 3, 13, 2, 14, 1] {
+            let len = match symbol {
+                18 => 1,
+                0 | 1 => 2,
+                _ => 0,
+            };
+            bits.field(len, 3);
+        }
+        // With codes 0 for 18, 10 for 0 and 11 for 1: literal 0 gets a 1-bit code, the 255
+        // literals after it none, the end of the block 1 bit, and there are no distances.
+        bits.code(0b11, 2);
+        bits.code(0, 1);
+        bits.field(138 - 11, 7);
+        bits.code(0, 1);
+        bits.field(117 - 11, 7);
+        bits.code(0b11, 2);
+        bits.code(0b10, 2);
+        // The block itself: the end of the block, coded 1.
+        bits.code(1, 1);
+    }
+    assert_eq!(bits.len, 0, "whole bytes");
+    bits.out
+}
+
+/// A zlib stream that opens with `blocks` (whole bytes of deflate blocks, none the last), then
+/// holds `data` in stored blocks.
+pub fn zlib(blocks: &[u8], data: &[u8]) -> Vec<u8> {
+    let mut out = vec![0x78, 0x01];
+    out.extend_from_slice(blocks);
+    let pieces: Vec<&[u8]> = data.chunks(0xFFFF).collect();
+    for (i, piece) in pieces.iter().enumerate() {
+        out.push(u8::from(i + 1 == pieces.len()));
+        let len = piece.len() as u16;
+        out.extend_from_slice(&len.to_le_bytes());
+        out.extend_from_slice(&(!len).to_le_bytes());
+        out.extend_from_slice(piece);
+    }
+    let (mut a, mut b) = (1_u32, 0_u32);
+    for &byte in data {
+        a = (a + u32::from(byte)) % 65_521;
+        b = (b + a) % 65_521;
+    }
+    out.extend_from_slice(&(b << 16 | a).to_be_bytes());
+    out
+}
+
+/// A greyscale PNG of [`pattern`] whose image data opens with `blocks` (see [`zlib`]), with an
+/// iCCP chunk holding `iccp` when given.
+pub fn png_opening_with(width: u32, height: u32, blocks: &[u8], iccp: Option<&[u8]>) -> Vec<u8> {
+    let rows: Vec<u8> = pattern(width, height, 1)
+        .chunks(width as usize)
+        .flat_map(|row| [&[0][..], row].concat())
+        .collect();
+    let mut info = png::Info::with_size(width, height);
+    info.color_type = png::ColorType::Grayscale;
+    info.bit_depth = png::BitDepth::Eight;
+    let mut out = Vec::new();
+    let mut writer = png::Encoder::with_info(&mut out, info)
+        .unwrap()
+        .write_header()
+        .unwrap();
+    if let Some(iccp) = iccp {
+        writer.write_chunk(png::chunk::iCCP, iccp).unwrap();
+    }
+    writer
+        .write_chunk(png::chunk::IDAT, &zlib(blocks, &rows))
+        .unwrap();
+    writer.finish().unwrap();
+    out
+}
+
+/// A GIF of one pixel whose image data opens with `clears` clear codes (a multiple of 8), which
+/// the decoder reads one by one and which draw nothing.
+pub fn gif_of_clear_codes(clears: usize) -> Vec<u8> {
+    // With a minimum code size of 2, codes take 3 bits and the clear code is 4, so eight fill
+    // three bytes; then colour 0 and the end code, 5.
+    let mut data = [0x24, 0x49, 0x92].repeat(clears / 8);
+    data.push(0x28);
+    let mut out = b"GIF89a\x01\0\x01\0\x80\0\0\0\0\0\xFF\xFF\xFF".to_vec();
+    out.extend_from_slice(&[0x2C, 0, 0, 0, 0, 1, 0, 1, 0, 0, 2]);
+    for block in data.chunks(255) {
+        out.push(block.len() as u8);
+        out.extend_from_slice(block);
+    }
+    out.extend_from_slice(&[0, 0x3B]);
+    out
+}
+
 /// A lossless WebP of `pixels` (RGB or RGBA), with EXIF, XMP and an ICC profile when asked.
 pub fn webp(
     width: u32,

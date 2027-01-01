@@ -71,7 +71,7 @@ pub struct ImageLimits {
     /// whole animation: frames × width × height.
     pub max_animation_pixels: u64,
     /// When to give up with [`MediaError::TooSlow`], checked between a GIF's frames, around each
-    /// resize and encode, and while a JPEG decodes. `None` waits however long it takes.
+    /// resize and encode, and while an image decodes. `None` waits however long it takes.
     pub deadline: Option<Instant>,
 }
 

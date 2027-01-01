@@ -20,7 +20,7 @@ use crate::{
 ///   lossless. Images with transparency become lossless WebPs.
 /// - Animated GIFs are rebuilt frame by frame; `large` and `thumb` are stills of the first frame.
 /// - Past `limits.deadline`, it stops with [`MediaError::TooSlow`]: the clock is checked between
-///   a GIF's frames, around each resize and encode, and while a JPEG decodes.
+///   a GIF's frames, around each resize and encode, and while an image decodes.
 /// - Errors say why the image was refused. [`MediaError::Internal`] is a bug here instead.
 ///
 /// The work is CPU-bound and single-threaded: run it on a blocking thread, weighted by
