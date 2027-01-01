@@ -7,7 +7,9 @@
 
 import type { components } from '@beacon/api';
 import type * as Accounts from './accounts';
+import type * as Engagement from './engagement';
 import type * as Groups from './groups';
+import type * as Media from './media';
 
 type Schemas = components['schemas'];
 
@@ -44,11 +46,32 @@ export type GroupsMatchTheContract = [
   Expect<Same<Groups.AddMembersRequest, Schemas['AddMembersRequest']>>,
   Expect<Same<Groups.AddMembersResponse, Schemas['AddMembersResponse']>>,
   Expect<Same<Groups.ChangeRoleRequest, Schemas['ChangeRoleRequest']>>,
-  Expect<Same<Groups.PostBodyRequest, Schemas['PostBodyRequest']>>,
+  Expect<Same<Groups.CreatePostRequest, Schemas['CreatePostRequest']>>,
+  Expect<Same<Groups.UpdatePostRequest, Schemas['UpdatePostRequest']>>,
   Expect<Same<Groups.GroupPostsPage, Schemas['GroupPostsPage']>>,
   Expect<Same<Groups.FeedPage, Schemas['FeedPage']>>,
   Expect<Same<Groups.FeedSeenRequest, Schemas['FeedSeenRequest']>>,
   Expect<Same<Groups.HashtagCount, Schemas['HashtagCount']>>,
   Expect<Same<Groups.HashtagList, Schemas['HashtagList']>>,
   Expect<Same<Groups.HashtagPostsPage, Schemas['HashtagPostsPage']>>,
+];
+
+/**
+ * The v0.0.4 types a post carries, from ./engagement.ts and ./media.ts. Their endpoints arrive with
+ * the engagement and media tracks, which add the rest of those files here.
+ */
+export type PostPartsMatchTheContract = [
+  Expect<Same<Engagement.ReactionType, Schemas['ReactionType']>>,
+  Expect<Same<Engagement.ReactionSummary, Schemas['ReactionSummary']>>,
+  Expect<Same<Engagement.ReactionSummary['counts'], Schemas['ReactionCounts']>>,
+  Expect<Same<Engagement.Poll, Schemas['Poll']>>,
+  Expect<Same<Engagement.PollOption, Schemas['PollOption']>>,
+  Expect<Same<Engagement.PollViewer, Schemas['PollViewer']>>,
+  Expect<Same<Engagement.PollInput, Schemas['PollInput']>>,
+  Expect<Same<Media.AttachmentKind, Schemas['AttachmentKind']>>,
+  Expect<Same<Media.MediaUrls, Schemas['MediaUrls']>>,
+  Expect<Same<Media.Attachment, Schemas['Attachment']>>,
+  Expect<Same<Media.AttachmentInput, Schemas['AttachmentInput']>>,
+  Expect<Same<Media.LinkPreview, Schemas['LinkPreview']>>,
+  Expect<Same<Media.LinkPreviewImage, Schemas['LinkPreviewImage']>>,
 ];

@@ -1,0 +1,31 @@
+Beacon: third-party attributions
+================================
+
+This file lists attributions that third-party software used by Beacon asks
+to be included with it. Each dependency's own licence comes with its source.
+
+Independent JPEG Group
+----------------------
+
+This software is based in part on the work of the Independent JPEG Group.
+
+The jpeg-encoder crate, which Beacon uses to encode JPEG images
+(crates/media), ports its forward DCT, src/fdct.rs, from mozjpeg. That file is
+the Independent JPEG Group's accurate integer forward DCT (jfdctint.c) with
+libjpeg-turbo's changes, under the IJG licence.
+Copyright (C) 1991-1996, Thomas G. Lane.
+libjpeg-turbo modifications: Copyright (C) 2015, 2020, D. R. Commander.
+The IJG's software as a whole is copyright (C) 1991-2020, Thomas G. Lane,
+Guido Vollbeding.
+
+libjpeg-turbo SIMD extensions
+-----------------------------
+
+jpeg-encoder's AVX2 forward DCT, src/avx2/fdct.rs, is ported from
+libjpeg-turbo's SIMD extensions (jfdctint-avx2.asm, by way of mozjpeg), which
+are under the zlib licence; that code is in turn based on the IJG's
+jfdctint.c. jpeg-encoder builds it only with its simd feature.
+Copyright 2009 Pierre Ossman <ossman@cendio.se> for Cendio AB.
+Copyright (C) 2009, 2016, 2018, 2020, D. R. Commander.
+Based on the x86 SIMD extension for IJG JPEG library,
+Copyright (C) 1999-2006, MIYASAKA Masaru.

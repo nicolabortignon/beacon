@@ -12,7 +12,8 @@ use uuid::Uuid;
 
 use crate::chars::trim_white_space;
 use crate::hashtag::scan_hashtags;
-use crate::indent::read_continuation_line;
+use crate::href::{is_misleading, web_href};
+use crate::indent::{column_of, label_alone_end, nests_under_label, read_continuation_line};
 use crate::prepare::{MARKER, Prepared, normalise, options, prepare};
 
 /// Formatting nested deeper than this adds no structure: its content joins the level above. It
@@ -25,28 +26,38 @@ const MAX_GROUP_DEPTH: usize = 64;
 /// post around the list.
 const MAX_BLOCK_DEPTH: usize = 20;
 
-/// Mentions, hashtags and plain text of a post body, as `extract` returns them.
+/// Mentions, hashtags, links and plain text of a post body, as `extract` returns them.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct Extracted {
     /// Unique mentioned users, in order of first appearance.
     pub mentions: Vec<Uuid>,
     /// Unique normalised tags (NFC, then lowercase), in order of first appearance.
     pub hashtags: Vec<String>,
+    /// Unique `http(s)` link destinations outside code, in order of first appearance: explicit
+    /// links, autolinks, bare URLs and images, which render as links. Mentions and `mailto:`
+    /// links are left out. A post's link preview is for the first one.
+    ///
+    /// Each is exactly the `href` that `extractBeaconMarkdown` reports: percent-encoded, with a
+    /// lowercase scheme and a host mapped as URL parsers map it (NFKC, lowercase) and converted to
+    /// punycode (see `href.rs`).
+    pub links: Vec<String>,
     /// What a reader sees: blocks, list items and line breaks separated by `\n`, trimmed.
     pub plain_text: String,
     /// Whether block quotes, lists and list items nest 20 levels deep, counting each of them.
     /// The clients' markdown-it hides content in such a post, so the server rejects it. The other
     /// fields then describe the post as written, including what markdown-it would hide.
     pub too_deep: bool,
-    /// The 1-based number of the first line that continues a paragraph or heading inside a block
-    /// quote or list item, or starts one there right after a link definition, with 4 or more
-    /// columns of whitespace after its quote markers before what starts a list item, block quote,
-    /// fence, ATX heading or thematic break. In a paragraph inside quotes only, the line must miss
-    /// at least two of them. CommonMark, and this crate, read it as text of the paragraph;
-    /// markdown-it, in the clients, can end the paragraph there and show the line as code, then
-    /// hide what follows or nest it differently. The server rejects such a post. This finds every
-    /// line `extractBeaconMarkdown` reports as `ambiguousIndentLine`, and some in list items, or
-    /// starting with `>`, that markdown-it reads correctly.
+    /// The 1-based number of the first line, inside a block quote or list item, of a paragraph or
+    /// heading (or a later line of a link definition, or a line after a label alone, `[label]:`
+    /// with nothing after it, up to the one after the label) whose text, after its quote markers
+    /// and 4 or more columns of whitespace, starts like a list item, block quote, fence, ATX
+    /// heading or thematic break. A paragraph's first line counts only when nothing but quote markers and
+    /// whitespace comes before its text, as after a link definition. Without a list item around,
+    /// the line must miss at least two of the quotes. CommonMark, and this crate, read the line as
+    /// text of the paragraph; markdown-it, in the clients, can end the paragraph there and show
+    /// the line as code, then hide what follows or nest it differently. Either way the writer most
+    /// likely meant a new block, so the server rejects such a post. `extractBeaconMarkdown` reports
+    /// the same line as `ambiguousIndentLine`.
     pub ambiguous_indent_line: Option<u32>,
 }
 
@@ -72,11 +83,68 @@ pub fn extract(source: &str) -> Extracted {
         normalised.matches('\n').count(),
         "preparing keeps every line"
     );
-    let mut extractor = Extractor::new(&prepared, &normalised);
-    for (event, range) in Parser::new_ext(&prepared.source, options()).into_offset_iter() {
+    let parser = Parser::new_ext(&prepared.source, options());
+    // pulldown-cmark keeps the first definition of each label. It drops later ones, so every
+    // label alone, `[label]:` with nothing after it, counts as a definition up to the next line.
+    let mut definitions: Vec<Definition> = parser
+        .reference_definitions()
+        .iter()
+        .map(|(_, definition)| Definition {
+            span: definition.span.clone(),
+            label: None,
+        })
+        .collect();
+    definitions.extend(label_alone_spans(&prepared.source, &normalised));
+    definitions.sort_unstable_by_key(|definition| definition.span.start);
+    let mut extractor = Extractor::new(&prepared, &normalised, definitions);
+    for (event, range) in parser.into_offset_iter() {
         extractor.event(event, range);
     }
     extractor.finish()
+}
+
+/// The bytes of the prepared source that a link definition spans, as the ambiguous-indent check
+/// reads them.
+struct Definition {
+    span: Range<usize>,
+    /// For a label alone (see [`label_alone_spans`]) that starts a list item or a paragraph after
+    /// a blank line, the column of its `[` and the quote markers of its line: a block nested under
+    /// it doesn't count (see [`nests_under_label`]). One that continues a paragraph, as a later
+    /// definition can, may be lazy, less indented than its list item, where markdown-it measures
+    /// the next line wrongly.
+    label: Option<(usize, usize)>,
+}
+
+/// For each line of `normalised` that starts a label alone (see [`label_alone_end`]), the bytes of
+/// `prepared` from its `[` to the end of the line after the label. Preparing keeps every line and
+/// the block prefix before the `[`.
+fn label_alone_spans(prepared: &str, normalised: &str) -> Vec<Definition> {
+    let lines: Vec<&str> = normalised.split('\n').collect();
+    let mut starts = vec![0];
+    starts.extend(prepared.match_indices('\n').map(|(newline, _)| newline + 1));
+    let line_end = |line: usize| starts.get(line + 1).map_or(prepared.len(), |next| next - 1);
+    let mut spans = Vec::new();
+    for open in 0..lines.len().min(starts.len()) {
+        if let Some(label) = label_alone_end(&lines, open) {
+            let last = (label.close + 1).min(starts.len() - 1);
+            let first = lines[open].as_bytes();
+            let starts_a_block = label.item
+                || open == 0
+                || lines[open - 1]
+                    .bytes()
+                    .all(|byte| matches!(byte, b' ' | b'\t' | b'>'));
+            spans.push(Definition {
+                span: (starts[open] + label.bracket).min(line_end(open))..line_end(last),
+                label: starts_a_block.then(|| {
+                    (
+                        column_of(first, label.bracket),
+                        read_continuation_line(first).quote_markers,
+                    )
+                }),
+            });
+        }
+    }
+    spans
 }
 
 struct Text {
@@ -89,8 +157,9 @@ enum Node {
     Text(Text),
     /// Strong, emphasis or strikethrough: only the structure matters here.
     Group(Vec<Node>),
-    /// A link with an allowed destination, or a bare URL: no hashtags inside.
-    Link(Vec<Node>),
+    /// A link with an allowed destination, or a bare URL: no hashtags inside. It holds its
+    /// destination as `links` reports it when it's a web link, and `None` for `mailto:`.
+    Link(Option<String>, Vec<Node>),
     Mention {
         user: Uuid,
         name: String,
@@ -101,7 +170,7 @@ enum Node {
 
 enum Frame {
     Group(Vec<Node>),
-    Link(Vec<Node>),
+    Link(Option<String>, Vec<Node>),
     Mention(Uuid, Vec<Node>),
     /// A link with a disallowed destination: its content takes its place.
     Unwrap(Vec<Node>),
@@ -122,7 +191,7 @@ impl Inline {
         match self.frames.last_mut() {
             Some(
                 Frame::Group(children)
-                | Frame::Link(children)
+                | Frame::Link(_, children)
                 | Frame::Mention(_, children)
                 | Frame::Unwrap(children),
             ) => children,
@@ -133,7 +202,7 @@ impl Inline {
     fn inside_link(&self) -> bool {
         self.frames
             .iter()
-            .any(|frame| matches!(frame, Frame::Link(_) | Frame::Mention(..)))
+            .any(|frame| matches!(frame, Frame::Link(..) | Frame::Mention(..)))
     }
 
     fn push(&mut self, node: Node) {
@@ -166,7 +235,7 @@ impl Inline {
                 self.groups = self.groups.saturating_sub(1);
                 self.children().push(Node::Group(children));
             }
-            Frame::Link(children) => self.children().push(Node::Link(children)),
+            Frame::Link(href, children) => self.children().push(Node::Link(href, children)),
             Frame::Mention(user, children) => {
                 let mut name = String::new();
                 plain_name(&children, &mut name);
@@ -233,7 +302,7 @@ fn plain_name(nodes: &[Node], name: &mut String) {
                 name.push('@');
                 name.push_str(inner);
             }
-            Node::Group(children) | Node::Link(children) => plain_name(children, name),
+            Node::Group(children) | Node::Link(_, children) => plain_name(children, name),
         }
     }
 }
@@ -282,7 +351,8 @@ enum Destination {
 }
 
 /// Checks a link destination after CommonMark has decoded its escapes and character references.
-/// ASCII-only case folding, as in the TypeScript parser's regular expressions.
+/// ASCII-only case folding, as in the TypeScript parser's regular expressions. A web link whose
+/// host URL parsers read differently renders as its text (see [`is_misleading`]).
 fn classify(destination: &str) -> Destination {
     let bytes = destination.as_bytes();
     if bytes.len() == 41 && bytes[..5].eq_ignore_ascii_case(b"user:") {
@@ -301,7 +371,7 @@ fn classify(destination: &str) -> Destination {
     let allowed = ["http:", "https:", "mailto:"].iter().any(|scheme| {
         bytes.len() >= scheme.len() && bytes[..scheme.len()].eq_ignore_ascii_case(scheme.as_bytes())
     });
-    if allowed {
+    if allowed && !is_misleading(destination) {
         Destination::Link
     } else {
         Destination::Unwrap
@@ -338,16 +408,21 @@ struct Extractor<'a> {
     newlines_before: (usize, usize),
     /// The bytes of the prepared source spanned by inline events since the last block event.
     inline_span: Option<Range<usize>>,
+    /// The link definitions, sorted by where they start, and the first not checked yet.
+    definitions: Vec<Definition>,
+    next_definition: usize,
     ambiguous_indent_line: Option<u32>,
     parts: Vec<String>,
     mentions: Vec<Uuid>,
     seen_mentions: HashSet<Uuid>,
     hashtags: Vec<String>,
     seen_hashtags: HashSet<String>,
+    links: Vec<String>,
+    seen_links: HashSet<String>,
 }
 
 impl<'a> Extractor<'a> {
-    fn new(prepared: &'a Prepared, normalised: &'a str) -> Self {
+    fn new(prepared: &'a Prepared, normalised: &'a str, definitions: Vec<Definition>) -> Self {
         Extractor {
             source: &prepared.source,
             urls: &prepared.urls,
@@ -364,12 +439,16 @@ impl<'a> Extractor<'a> {
             lines: normalised.split('\n').collect(),
             newlines_before: (0, 0),
             inline_span: None,
+            definitions,
+            next_definition: 0,
             ambiguous_indent_line: None,
             parts: Vec::new(),
             mentions: Vec::new(),
             seen_mentions: HashSet::new(),
             hashtags: Vec::new(),
             seen_hashtags: HashSet::new(),
+            links: Vec::new(),
+            seen_links: HashSet::new(),
         }
     }
 
@@ -386,6 +465,13 @@ impl<'a> Extractor<'a> {
         } else {
             self.check_inline_span();
         }
+        // Link definitions come before the event, or inside the block it ends, so the blocks
+        // around them are the ones open now.
+        self.check_definitions(if matches!(event, Event::End(_)) {
+            range.end
+        } else {
+            range.start
+        });
         match event {
             Event::Start(Tag::BlockQuote(_) | Tag::List(_) | Tag::Item) => {
                 self.depth += 1;
@@ -460,15 +546,12 @@ impl<'a> Extractor<'a> {
     /// Checks the lines of the paragraph or heading whose inline content just ended: every line
     /// that starts inside its span (see [`Extracted::ambiguous_indent_line`]), and its first line
     /// when its text, not a marker, is what starts like a block. That happens after a link
-    /// definition, which CommonMark reads as part of the paragraph. Without a list item around,
-    /// markdown-it reads a line correctly when it matches every quote around the paragraph or
-    /// misses only the innermost: only a quote inside the one that takes the line as lazy goes
-    /// wrong.
+    /// definition, which CommonMark reads as part of the paragraph.
     fn check_inline_span(&mut self) {
         let Some(span) = self.inline_span.take() else {
             return;
         };
-        if self.ambiguous_indent_line.is_some() || self.quotes + self.items == 0 {
+        if self.quotes + self.items == 0 {
             return;
         }
         let bytes = self.source.as_bytes();
@@ -478,35 +561,81 @@ impl<'a> Extractor<'a> {
             .rposition(|&byte| byte == b'\n')
             .map_or(0, |newline| newline + 1);
         let mut line_start = first_start;
-        let mut line = if first_start == 0 {
-            0
-        } else {
-            self.line_after(first_start - 1)
-        };
+        let mut line = self.line_of(first_start);
         loop {
-            let Some(text) = self.lines.get(line) else {
+            let Some(text) = self.lines.get(line).filter(|_| self.comes_first(line)) else {
                 return;
             };
             let read = read_continuation_line(text.as_bytes());
             let counts = line_start > first_start || line_start + read.text_start == span.start;
-            if counts
-                && read.indented_block_start
-                && (self.items > 0 || read.quote_markers + 2 <= self.quotes)
-            {
-                self.ambiguous_indent_line = Some(u32::try_from(line + 1).unwrap_or(u32::MAX));
+            if counts && read.is_ambiguous(self.quotes, self.items) {
+                self.flag(line);
                 return;
             }
             let Some(newline) = (line_start..end.saturating_sub(1)).find(|&at| bytes[at] == b'\n')
             else {
                 return;
             };
-            line = self.line_after(newline);
+            line += 1;
             line_start = newline + 1;
         }
     }
 
-    /// The 0-based number of the line after the newline at `offset` of the prepared source.
-    fn line_after(&mut self, offset: usize) -> usize {
+    /// Checks the lines after the first of each link definition that starts before `before`, in
+    /// the blocks open now (see [`Extracted::ambiguous_indent_line`]). CommonMark reads a
+    /// definition as part of a paragraph while it parses blocks, so a destination or title on a
+    /// later line continues that paragraph, and markdown-it can refuse it and show it as code.
+    /// A label alone, `[label]:` with nothing after it, counts as a definition outside code
+    /// blocks, whether it defines a label or not.
+    fn check_definitions(&mut self, before: usize) {
+        while let Some(definition) = self.definitions.get(self.next_definition)
+            && definition.span.start < before
+        {
+            let (span, label) = (definition.span.clone(), definition.label);
+            self.next_definition += 1;
+            if self.quotes + self.items == 0 || self.code.is_some() {
+                continue;
+            }
+            let mut line = self.line_of(span.start);
+            let end = span.end.min(self.source.len());
+            for offset in span.start..end {
+                if self.source.as_bytes()[offset] != b'\n' || offset + 1 >= end {
+                    continue;
+                }
+                line += 1;
+                let Some(text) = self.lines.get(line).filter(|_| self.comes_first(line)) else {
+                    break;
+                };
+                let text = text.as_bytes();
+                let read = read_continuation_line(text);
+                let nested = label.is_some_and(|(column, quote_markers)| {
+                    nests_under_label(text, &read, column, quote_markers)
+                });
+                if read.is_ambiguous(self.quotes, self.items) && !nested {
+                    self.flag(line);
+                    break;
+                }
+            }
+        }
+    }
+
+    /// Whether the 0-based `line` comes before every ambiguous line found so far. The checks run
+    /// as the events come, not in the order of lines, and the first line is the one reported.
+    fn comes_first(&self, line: usize) -> bool {
+        self.ambiguous_indent_line
+            .is_none_or(|found| u32::try_from(line + 1).is_ok_and(|line| line < found))
+    }
+
+    /// Records the 0-based `line` as ambiguous (see [`Self::comes_first`]).
+    fn flag(&mut self, line: usize) {
+        if self.comes_first(line) {
+            self.ambiguous_indent_line = Some(u32::try_from(line + 1).unwrap_or(u32::MAX));
+        }
+    }
+
+    /// The 0-based number of the line that holds `offset` of the prepared source. Offsets mostly
+    /// grow from one call to the next, so the count goes on from the last one.
+    fn line_of(&mut self, offset: usize) -> usize {
         let (mut from, mut newlines) = self.newlines_before;
         if offset < from {
             (from, newlines) = (0, 0);
@@ -515,8 +644,8 @@ impl<'a> Extractor<'a> {
             .iter()
             .filter(|&&byte| byte == b'\n')
             .count();
-        self.newlines_before = (offset + 1, newlines + 1);
-        newlines + 1
+        self.newlines_before = (offset, newlines);
+        newlines
     }
 
     fn start(&mut self, tag: Tag<'_>) {
@@ -535,11 +664,11 @@ impl<'a> Extractor<'a> {
                 let frame = if inline.inside_link() {
                     Frame::Unwrap(Vec::new())
                 } else if link_type == LinkType::Email {
-                    Frame::Link(Vec::new())
+                    Frame::Link(None, Vec::new())
                 } else {
                     match classify(&dest_url) {
                         Destination::Mention(user) => Frame::Mention(user, Vec::new()),
-                        Destination::Link => Frame::Link(Vec::new()),
+                        Destination::Link => Frame::Link(web_href(&dest_url), Vec::new()),
                         Destination::Unwrap => Frame::Unwrap(Vec::new()),
                     }
                 };
@@ -579,7 +708,7 @@ impl<'a> Extractor<'a> {
                 if let Some(inline) = self.inline.as_mut()
                     && matches!(
                         inline.frames.last(),
-                        Some(Frame::Link(_) | Frame::Mention(..) | Frame::Unwrap(_))
+                        Some(Frame::Link(..) | Frame::Mention(..) | Frame::Unwrap(_))
                     )
                 {
                     inline.close();
@@ -638,11 +767,16 @@ impl<'a> Extractor<'a> {
                 Some((url, url_text)) if url.start <= position => {
                     if self.added_url != Some(self.next_url) {
                         self.added_url = Some(self.next_url);
-                        let link = vec![Node::Text(Text {
-                            text: url_text.clone(),
-                            literal: Vec::new(),
-                        })];
-                        self.inline().children().push(Node::Link(link));
+                        if is_misleading(url_text) {
+                            self.push_text(url_text, Vec::new());
+                        } else {
+                            let link = vec![Node::Text(Text {
+                                text: url_text.clone(),
+                                literal: Vec::new(),
+                            })];
+                            let href = web_href(url_text);
+                            self.inline().children().push(Node::Link(href, link));
+                        }
                     }
                     offset = url.end.min(range.end) - range.start;
                 }
@@ -806,7 +940,8 @@ impl<'a> Extractor<'a> {
         if !image.inside_link && matches!(classify(&image.destination), Destination::Link) {
             let mut children = Vec::new();
             append(&mut children, alt);
-            self.inline().children().push(Node::Link(children));
+            let href = web_href(&image.destination);
+            self.inline().children().push(Node::Link(href, children));
         } else {
             self.inline().push(alt);
         }
@@ -839,7 +974,16 @@ impl<'a> Extractor<'a> {
                     }
                 }
                 Node::Group(children) => self.walk(children, in_link, plain),
-                Node::Link(children) => self.walk(children, true, plain),
+                Node::Link(href, children) => {
+                    // A link inside another shows as its text, as in `@beacon/core`.
+                    if !in_link
+                        && let Some(href) = href
+                        && self.seen_links.insert(href.clone())
+                    {
+                        self.links.push(href.clone());
+                    }
+                    self.walk(children, true, plain);
+                }
                 Node::Mention { user, name } => {
                     plain.push('@');
                     plain.push_str(name);
@@ -855,6 +999,7 @@ impl<'a> Extractor<'a> {
 
     fn finish(mut self) -> Extracted {
         self.check_inline_span();
+        self.check_definitions(usize::MAX);
         self.flush();
         if let Some(code) = self.code.take() {
             self.parts.push(code);
@@ -869,6 +1014,7 @@ impl<'a> Extractor<'a> {
         Extracted {
             mentions: self.mentions,
             hashtags: self.hashtags,
+            links: self.links,
             plain_text: trim_white_space(&joined).to_owned(),
             too_deep: self.too_deep,
             ambiguous_indent_line: self.ambiguous_indent_line,

@@ -1,5 +1,6 @@
 import type { Group, GroupMember, GroupRole, GroupViewer, Post } from '@beacon/core';
 import { describe, expect, it } from 'vitest';
+import { postViewer } from '../test/fixtures';
 import {
   audienceLine,
   canRemoveMember,
@@ -104,7 +105,7 @@ describe('posting', () => {
 });
 
 describe('post actions', () => {
-  const post = (viewer: Post['viewer'], pinned = false) => ({ viewer, pinned });
+  const post = (flags: Partial<Post['viewer']>, pinned = false) => ({ viewer: postViewer(flags), pinned });
 
   it('follow the post’s viewer flags', () => {
     expect(postMenuActions(post({ canEdit: false, canDelete: false, canPin: false }))).toEqual([]);

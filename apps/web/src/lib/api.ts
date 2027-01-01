@@ -32,7 +32,9 @@ export async function contractData<T>(
     throw new ApiProblemError(
       response.status,
       typeof error === 'object' && error !== null ? (error as ApiProblem) : undefined,
-      response.status === 429 ? parseRetryAfter(response.headers.get('Retry-After')) : undefined
+      response.status === 429 || response.status === 503
+        ? parseRetryAfter(response.headers.get('Retry-After'))
+        : undefined
     );
   }
   return data as T;

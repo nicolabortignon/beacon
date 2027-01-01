@@ -1,0 +1,284 @@
+import {type Comment, parseBeaconMarkdown, type ReactionSummary} from '@beacon/core';
+import {
+  ActionButton,
+  ActionMenu,
+  AlertDialog,
+  DialogContainer,
+  Link,
+  MenuItem,
+  Text
+} from '@react-spectrum/s2';
+import DeleteIcon from '@react-spectrum/s2/icons/Delete';
+import EditIcon from '@react-spectrum/s2/icons/Edit';
+import {style} from '@react-spectrum/s2/style' with {type: 'macro'};
+import {useMutation, useQueryClient} from '@tanstack/react-query';
+import {useCallback, useMemo, useRef, useState} from 'react';
+import {Initials} from '../../../app/Initials';
+import {engagementApi} from '../../../lib/engagementApi';
+import {errorMessage} from '../../../lib/errors';
+import {formatDateTime, formatRelativeTime, formatWait} from '../../../lib/format';
+import {problemOf} from '../../../lib/http';
+import {personHref} from '../../../lib/links';
+import {toast} from '../../../lib/toast';
+import {BeaconMarkdown} from '../../BeaconMarkdown';
+import {ReactionControls} from '../ReactionControls';
+import {ReactionSummaryButton} from '../ReactionSummary';
+import {metadataText} from '../styles';
+import {writeOverFetches} from '../cacheWrites';
+import {
+  commentFilters,
+  commentRemoved,
+  isPendingComment,
+  listFilter,
+  patchComment,
+  removeComment
+} from './commentsCache';
+import {LazyCommentEditor} from './LazyCommentEditor';
+
+const row = style({display: 'flex', alignItems: 'start', gap: 8});
+
+const main = style({display: 'flex', flexDirection: 'column', gap: 4, flexGrow: 1, minWidth: 0});
+
+const bubble = style<{isPending: boolean}>({
+  display: 'flex',
+  flexDirection: 'column',
+  gap: 4,
+  paddingX: 12,
+  paddingY: 8,
+  borderRadius: 'lg',
+  backgroundColor: 'gray-100',
+  opacity: {default: 1, isPending: 0.7}
+});
+
+const header = style({display: 'flex', alignItems: 'center', gap: 8});
+
+const name = style({font: 'ui', fontWeight: 'bold', margin: 0, flexGrow: 1, minWidth: 0});
+
+const actions = style({display: 'flex', flexWrap: 'wrap', alignItems: 'center', gap: 4});
+
+/** How long ago, in Geist Mono, with the full date and time for pointer users. */
+function CommentTime({iso, now}: {iso: string; now: number}) {
+  return (
+    <time dateTime={iso} title={formatDateTime(iso)} className={metadataText}>
+      {formatRelativeTime(iso, now)}
+    </time>
+  );
+}
+
+/**
+ * Where focus goes once a comment has gone: the next comment, or the one before, or the comment
+ * its thread belongs to, or else the comments themselves.
+ */
+function focusAfterRemoving(element: HTMLElement | null): HTMLElement | null {
+  const item = element?.closest('li');
+  const candidates = [
+    item?.nextElementSibling,
+    item?.previousElementSibling,
+    item?.parentElement?.closest('li')
+  ];
+  for (const candidate of candidates) {
+    const target = candidate?.querySelector<HTMLElement>('a[href], button:not([disabled])');
+    if (target) return target;
+  }
+  return element?.closest<HTMLElement>('section') ?? null;
+}
+
+function editRefusal(error: unknown): string {
+  const problem = problemOf(error);
+  if (problem?.code === 'rate_limited') {
+    return `You’re editing quickly. Try again ${formatWait(problem.retryAfterSeconds)}.`;
+  }
+  const body = problem?.fieldErrors.body;
+  if (problem?.code === 'validation_failed' && body) return body;
+  return errorMessage(error, {
+    group_archived: 'The group has been archived, so its comments can’t change.',
+    forbidden: 'You can’t edit this comment.',
+    not_found: 'This comment has been deleted.'
+  });
+}
+
+export interface CommentItemProps {
+  comment: Comment;
+  /** Called by Reply, offered when the server allows it. */
+  onReply?: (comment: Comment) => void;
+  now: number;
+}
+
+/**
+ * A comment or reply: who wrote it and when, its text, and what the server lets the reader do
+ * with it (`comment.viewer`): react, reply, and edit or delete from its menu.
+ */
+export function CommentItem({comment, onReply, now}: CommentItemProps) {
+  const queryClient = useQueryClient();
+  const {author, viewer} = comment;
+  const pending = isPendingComment(comment);
+  const blocks = useMemo(() => parseBeaconMarkdown(comment.body), [comment.body]);
+  const [isEditing, setEditing] = useState(false);
+  const [confirmingDelete, setConfirmingDelete] = useState(false);
+  const [editError, setEditError] = useState<string | null>(null);
+  const menuButton = useRef<{focus(): void} | null>(null);
+  const rootRef = useRef<HTMLDivElement>(null);
+  const isReply = comment.parentId !== null;
+  const noun = isReply ? 'reply' : 'comment';
+
+  const {id, postId, parentId} = comment;
+  const writeReactions = useCallback(
+    (reactions: ReactionSummary) =>
+      void writeOverFetches(queryClient, [listFilter({postId, parentId})], () =>
+        patchComment(queryClient, {id, postId, parentId}, current => ({...current, reactions}))
+      ),
+    [queryClient, id, postId, parentId]
+  );
+
+  const stopEditing = () => {
+    setEditing(false);
+    setEditError(null);
+    requestAnimationFrame(() => menuButton.current?.focus());
+  };
+
+  const save = useMutation({
+    mutationFn: (body: string) => engagementApi.editComment(comment.id, {body}),
+    onSuccess: async updated => {
+      await writeOverFetches(queryClient, [listFilter(comment)], () =>
+        patchComment(queryClient, comment, () => updated)
+      );
+      toast('positive', isReply ? 'Reply updated.' : 'Comment updated.');
+      stopEditing();
+    },
+    onError: error => setEditError(`Your changes weren’t saved. ${editRefusal(error)}`)
+  });
+
+  const remove = useMutation({
+    mutationFn: () => engagementApi.deleteComment(comment.id),
+    onSuccess: () => takeAway('positive', isReply ? 'Reply deleted.' : 'Comment deleted.'),
+    onError: error => {
+      // Deleted already, by someone else or with its thread: it goes here too.
+      if (problemOf(error)?.code === 'not_found') {
+        return takeAway('info', `The ${noun} had been deleted already.`);
+      }
+      toast('negative', `The ${noun} wasn’t deleted. ${errorMessage(error)}`);
+    }
+  });
+
+  /** Takes the comment away here, moving focus to the one that takes its place, and says so. */
+  async function takeAway(variant: 'positive' | 'info', message: string) {
+    const next = focusAfterRemoving(rootRef.current);
+    await writeOverFetches(queryClient, commentFilters(comment), () => {
+      removeComment(queryClient, comment);
+      commentRemoved(queryClient, comment);
+    });
+    toast(variant, message);
+    requestAnimationFrame(() => next?.focus());
+  }
+
+  const hasMenu = !pending && !isEditing && (viewer.canEdit || viewer.canDelete);
+  return (
+    <div ref={rootRef} className={row}>
+      <Initials name={author.displayName} />
+      <div className={main}>
+        <div className={bubble({isPending: pending})}>
+          <div className={header}>
+            <p className={name}>
+              <Link href={personHref(author.id)} isStandalone isQuiet>
+                {author.displayName}
+              </Link>
+            </p>
+            {hasMenu && (
+              <ActionMenu
+                ref={menuButton as never}
+                isQuiet
+                aria-label={`Actions for the ${noun} by ${author.displayName}`}
+                onAction={key => {
+                  if (key === 'edit') setEditing(true);
+                  else if (key === 'delete') setConfirmingDelete(true);
+                }}>
+                {[
+                  viewer.canEdit && (
+                    <MenuItem key="edit" id="edit" textValue="Edit">
+                      <EditIcon />
+                      <Text slot="label">Edit</Text>
+                    </MenuItem>
+                  ),
+                  viewer.canDelete && (
+                    <MenuItem key="delete" id="delete" textValue="Delete">
+                      <DeleteIcon />
+                      <Text slot="label">Delete…</Text>
+                    </MenuItem>
+                  )
+                ].filter(Boolean)}
+              </ActionMenu>
+            )}
+          </div>
+          {isEditing ? (
+            <LazyCommentEditor
+              label={isReply ? 'Edit reply' : 'Edit comment'}
+              placeholder={isReply ? 'Write a reply…' : 'Write a comment…'}
+              submitLabel="Save"
+              initialBody={comment.body}
+              autoFocus
+              isPending={save.isPending}
+              error={editError}
+              onCancel={stopEditing}
+              onSubmit={body => {
+                if (body === comment.body) stopEditing();
+                else save.mutate(body);
+              }}
+            />
+          ) : (
+            <BeaconMarkdown blocks={blocks} />
+          )}
+        </div>
+        <div className={actions}>
+          {pending ? (
+            <span className={metadataText}>Posting…</span>
+          ) : (
+            <CommentTime iso={comment.createdAt} now={now} />
+          )}
+          {comment.editedAt && (
+            <>
+              <span aria-hidden="true" className={metadataText}>
+                ·
+              </span>
+              <span className={metadataText}>Edited</span>
+            </>
+          )}
+          {!pending && viewer.canReact && (
+            <ReactionControls
+              target={{kind: 'comment', id: comment.id}}
+              summary={comment.reactions}
+              write={writeReactions}
+              subject={`the ${noun} by ${author.displayName}`}
+            />
+          )}
+          {!pending && viewer.canReply && onReply && (
+            <ActionButton
+              isQuiet
+              aria-label={`Reply to ${author.displayName}`}
+              onPress={() => onReply(comment)}>
+              <Text>Reply</Text>
+            </ActionButton>
+          )}
+          <ReactionSummaryButton
+            size="S"
+            target={{kind: 'comment', id: comment.id}}
+            summary={comment.reactions}
+          />
+        </div>
+      </div>
+      <DialogContainer onDismiss={() => setConfirmingDelete(false)}>
+        {confirmingDelete && (
+          <AlertDialog
+            title={`Delete this ${noun}?`}
+            variant="destructive"
+            primaryActionLabel="Delete"
+            cancelLabel="Cancel"
+            onPrimaryAction={() => remove.mutate()}>
+            {!isReply && comment.replyCount > 0
+              ? 'Its replies will be deleted too. You can’t undo this.'
+              : 'You can’t undo this.'}
+          </AlertDialog>
+        )}
+      </DialogContainer>
+    </div>
+  );
+}

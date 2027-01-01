@@ -34,7 +34,7 @@
           "system"
         ],
         "summary": "Readiness",
-        "description": "Ready once the database is connected, migrated and answering queries.",
+        "description": "Ready once the database is connected, migrated and answering queries, and the media directory\ncan be written. An answer stands for 5 seconds.",
         "operationId": "getReadiness",
         "responses": {
           "200": {
@@ -196,6 +196,578 @@
           },
           "401": {
             "description": "`unauthorized`.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiProblem"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "session": []
+          },
+          {
+            "bearer": []
+          }
+        ]
+      }
+    },
+    "/api/v1/comments/{id}": {
+      "delete": {
+        "tags": [
+          "comments"
+        ],
+        "summary": "Delete a comment",
+        "description": "Deletes a comment for everyone; deleting a top-level comment hides its replies too. For its\nauthor, and the group's admins and moderators, even in an archived group. Deleting someone\nelse's comment is audited.",
+        "operationId": "deleteComment",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "description": "The comment's ID.",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": "Deleted."
+          },
+          "401": {
+            "description": "`unauthorized`.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiProblem"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "`forbidden`.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiProblem"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "`not_found`.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiProblem"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "session": []
+          },
+          {
+            "bearer": []
+          }
+        ]
+      },
+      "patch": {
+        "tags": [
+          "comments"
+        ],
+        "summary": "Edit a comment",
+        "description": "Replaces a comment's body; the earlier version is kept. For its author while they can read\nthe post, unless the group is archived (`group_archived`).",
+        "operationId": "updateComment",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "description": "The comment's ID.",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/UpdateCommentRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "The edited comment.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Comment"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "`unauthorized`.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiProblem"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "`forbidden`: not the author.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiProblem"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "`not_found`.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiProblem"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "`group_archived`.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiProblem"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "`validation_failed`.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiProblem"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "session": []
+          },
+          {
+            "bearer": []
+          }
+        ]
+      }
+    },
+    "/api/v1/comments/{id}/reaction": {
+      "put": {
+        "tags": [
+          "reactions"
+        ],
+        "summary": "React to a comment",
+        "description": "Sets the caller's reaction, replacing any other they had on the comment. For members of the\npost's group who can read it, unless the group is archived (`group_archived`). Reactions and\nvotes share one limit: 120 a minute per person.",
+        "operationId": "setCommentReaction",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "description": "The comment's ID.",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/SetReactionRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "The comment's reactions now.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ReactionSummary"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "`unauthorized`.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiProblem"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "`forbidden`: not a member of the post's group.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiProblem"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "`not_found`: no such comment the caller can read.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiProblem"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "`group_archived`.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiProblem"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "`validation_failed`.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiProblem"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "`rate_limited`.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiProblem"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "session": []
+          },
+          {
+            "bearer": []
+          }
+        ]
+      },
+      "delete": {
+        "tags": [
+          "reactions"
+        ],
+        "summary": "Take back a reaction to a comment",
+        "description": "Removes the caller's reaction, if they have one. For whoever may react to the comment.",
+        "operationId": "deleteCommentReaction",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "description": "The comment's ID.",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "The comment's reactions now.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ReactionSummary"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "`unauthorized`.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiProblem"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "`forbidden`: not a member of the post's group.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiProblem"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "`not_found`: no such comment the caller can read.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiProblem"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "`group_archived`.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiProblem"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "`rate_limited`.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiProblem"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "session": []
+          },
+          {
+            "bearer": []
+          }
+        ]
+      }
+    },
+    "/api/v1/comments/{id}/reactions": {
+      "get": {
+        "tags": [
+          "reactions"
+        ],
+        "summary": "Who reacted to a comment",
+        "description": "Everyone who reacted to a comment the caller can read, newest first, optionally only those\nwho reacted with `type`. People deactivated since are still listed.",
+        "operationId": "listCommentReactions",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "description": "The comment's ID.",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          },
+          {
+            "name": "type",
+            "in": "query",
+            "description": "Only people who reacted with this.",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "description": "Beacon's reaction set, in display order. Each person has at most one reaction on a post or\ncomment.",
+              "enum": [
+                "like",
+                "love",
+                "celebrate",
+                "thanks",
+                "insightful",
+                "funny",
+                "sad"
+              ]
+            }
+          },
+          {
+            "name": "cursor",
+            "in": "query",
+            "description": "The `nextCursor` of the previous page.",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "limit",
+            "in": "query",
+            "description": "Page size, 1 to 50 (default 20).",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "format": "int32",
+              "maximum": 50,
+              "minimum": 1
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "A page of who reacted.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ReactorsPage"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "`unauthorized`.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiProblem"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "`not_found`: no such comment the caller can read.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiProblem"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "`validation_failed`: a bad `type`, `limit` or `cursor`.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiProblem"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "session": []
+          },
+          {
+            "bearer": []
+          }
+        ]
+      }
+    },
+    "/api/v1/comments/{id}/replies": {
+      "get": {
+        "tags": [
+          "comments"
+        ],
+        "summary": "A comment's replies",
+        "description": "The replies to a comment the caller can read, oldest first. Replies have no replies of\ntheir own, so for a reply the list is empty.",
+        "operationId": "listReplies",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "description": "The comment's ID.",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          },
+          {
+            "name": "cursor",
+            "in": "query",
+            "description": "The `nextCursor` of the previous page.",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "limit",
+            "in": "query",
+            "description": "Page size, 1 to 50 (default 20).",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "format": "int32",
+              "maximum": 50,
+              "minimum": 1
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "A page of replies.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RepliesPage"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "`unauthorized`.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiProblem"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "`not_found`: no such comment the caller can read.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiProblem"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "`validation_failed`: a bad `limit` or `cursor`.",
             "content": {
               "application/problem+json": {
                 "schema": {
@@ -462,7 +1034,7 @@
           "groups"
         ],
         "summary": "Create a group",
-        "description": "Creates a group with the caller as its admin. Creating groups and posts shares one limit:\n20 a minute per person.",
+        "description": "Creates a group with the caller as its admin. Creating groups, posts and comments shares one\nlimit: 20 a minute per person.",
         "operationId": "createGroup",
         "requestBody": {
           "content": {
@@ -1624,7 +2196,7 @@
           "posts"
         ],
         "summary": "Write a post",
-        "description": "Posts to a group, for members (or only admins and moderators, when posting is limited to\nthem). Never in an archived group (`group_archived`). With an `Idempotency-Key`, repeating\nthe request (same group, and the body the post was first written with, even after edits)\nreturns that post with `200` instead of posting again; reusing the key for a different post\nis `validation_failed` on `Idempotency-Key`.\nCreating posts and groups shares one limit: 20 a minute per person.",
+        "description": "Posts to a group, for members (or only admins and moderators, when posting is limited to\nthem). Never in an archived group (`group_archived`). With an `Idempotency-Key`, repeating\nthe request (same group, and the body the post was first written with, even after edits)\nreturns that post with `200` instead of posting again; until the post is edited, its\nattachments and poll must match too. Reusing the key for a different post is\n`validation_failed` on `Idempotency-Key`.\nCreating posts, comments and groups shares one limit: 20 a minute per person.\nAttachments are up to 10 of the caller's unattached uploads, in display order; with them the\nbody may be empty. A `poll` is created with the post, which then can't have attachments. The\nbody's first link gets a preview, fetched in the background when the cache has none, unless\nthe post has attachments or a poll, or `linkPreview` is `false`.",
         "operationId": "createPost",
         "parameters": [
           {
@@ -1654,7 +2226,7 @@
           "content": {
             "application/json": {
               "schema": {
-                "$ref": "#/components/schemas/PostBodyRequest"
+                "$ref": "#/components/schemas/CreatePostRequest"
               }
             }
           },
@@ -1722,7 +2294,7 @@
             }
           },
           "422": {
-            "description": "`validation_failed`: the body, or an `Idempotency-Key` that's malformed or was used for a different post.",
+            "description": "`validation_failed`: the body, attachments, the poll, or an `Idempotency-Key` that's malformed or was used for a different post.",
             "content": {
               "application/problem+json": {
                 "schema": {
@@ -2329,6 +2901,76 @@
         }
       }
     },
+    "/api/v1/link-previews": {
+      "post": {
+        "tags": [
+          "media"
+        ],
+        "summary": "Preview a link",
+        "description": "What a link's page says: its title, description, site name and image, from the cache or\nfetched there and then (waiting at most 6 seconds). Composers call it, debounced, to show the\npreview before posting, which also warms the cache for the post. `preview` is `null` when\npreviews are off, the address isn't allowed (private networks, other ports), the site gave\nnothing usable, or it couldn't be fetched just now: it took longer than 6 seconds (the fetch\ngoes on, for the next request), the server was busy fetching others, or the person has had\ntheir share of fetching (one fetch at a time, and 30 seconds of fetching in any 10 minutes).\nWhen a preview has expired, that one is the answer until a new one is fetched. 30 a minute\nper person.",
+        "operationId": "previewLink",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/LinkPreviewRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "The preview, or `null`.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/LinkPreviewResponse"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "`unauthorized`.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiProblem"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "`validation_failed`: no `url`.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiProblem"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "`rate_limited`.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiProblem"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "session": []
+          },
+          {
+            "bearer": []
+          }
+        ]
+      }
+    },
     "/api/v1/me/sessions": {
       "get": {
         "tags": [
@@ -2445,6 +3087,200 @@
           },
           "404": {
             "description": "`not_found`: no such active session of the caller's.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiProblem"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "session": []
+          },
+          {
+            "bearer": []
+          }
+        ]
+      }
+    },
+    "/api/v1/media/{id}/{variant}": {
+      "get": {
+        "tags": [
+          "media"
+        ],
+        "summary": "An image or file",
+        "description": "The bytes of one variant of an upload, attachment or link-preview image. Images have `full`,\n`large` and `thumb` (link-preview images only `large`); files have `full` only. Attachments\nare for anyone who can read their post, unattached uploads for their uploader, and link-preview\nimages for anyone signed in; everything else is `not_found`. Files are always downloads, and\n`?download=1` downloads an image too. Supports `Range`, `If-Range` and `If-None-Match`.",
+        "operationId": "getMedia",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "description": "The upload's or attachment's ID.",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          },
+          {
+            "name": "variant",
+            "in": "path",
+            "description": "Which size: files have `full` only, link-preview images `large` only.",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "description": "A size an item is stored in: `full` (long side up to 4,096 px), `large` (up to 1,600 px) or\n`thumb` (up to 400 px).",
+              "enum": [
+                "full",
+                "large",
+                "thumb"
+              ]
+            }
+          },
+          {
+            "name": "download",
+            "in": "query",
+            "description": "`1` to download the item instead of showing it.",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "Range",
+            "in": "header",
+            "description": "One range of bytes, such as `bytes=0-1023`.",
+            "required": false,
+            "schema": {
+              "type": [
+                "string",
+                "null"
+              ]
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "The bytes, with the sniffed `Content-Type`.",
+            "content": {
+              "application/octet-stream": {
+                "schema": {
+                  "type": "array",
+                  "items": {
+                    "type": "integer",
+                    "format": "int32",
+                    "minimum": 0
+                  }
+                }
+              }
+            }
+          },
+          "206": {
+            "description": "The range asked for.",
+            "content": {
+              "application/octet-stream": {
+                "schema": {
+                  "type": "array",
+                  "items": {
+                    "type": "integer",
+                    "format": "int32",
+                    "minimum": 0
+                  }
+                }
+              }
+            }
+          },
+          "304": {
+            "description": "Not modified: the `If-None-Match` ETag still holds."
+          },
+          "401": {
+            "description": "`unauthorized`.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiProblem"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "`not_found`: no such item or variant, or the caller can't read it.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiProblem"
+                }
+              }
+            }
+          },
+          "416": {
+            "description": "The range is past the end.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiProblem"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "session": []
+          },
+          {
+            "bearer": []
+          }
+        ]
+      }
+    },
+    "/api/v1/post-views": {
+      "post": {
+        "tags": [
+          "views"
+        ],
+        "summary": "Report posts as seen",
+        "description": "Records that the caller has seen each post they can read and didn't write, once; everything\nelse is ignored without a word. Clients report a post when at least half of it has been on\nscreen for a second, or when its page opens, in batches. Limited to 60 reports a minute per\nperson.",
+        "operationId": "reportPostViews",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/SeenPostsRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "204": {
+            "description": "Recorded, or ignored."
+          },
+          "401": {
+            "description": "`unauthorized`.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiProblem"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "`validation_failed`: not 1 to 50 post IDs.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiProblem"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "`rate_limited`.",
             "content": {
               "application/problem+json": {
                 "schema": {
@@ -2603,7 +3439,7 @@
           "posts"
         ],
         "summary": "Edit a post",
-        "description": "Replaces a post's body; the earlier version is kept. For its author, unless the group is\narchived (`group_archived`).",
+        "description": "Changes a post's body, attachments or link preview setting; the earlier body is kept. For its\nauthor, unless the group is archived (`group_archived`). Send at least one field.\n`attachments` replaces the whole list: the post's own attachments and the author's\nunattached uploads, in display order; those left out are detached. The body may be empty\nwhile the post has attachments. `linkPreview: false` turns the link preview off until it's\nturned on again with `true`. 30 edits a minute per person.",
         "operationId": "updatePost",
         "parameters": [
           {
@@ -2621,7 +3457,7 @@
           "content": {
             "application/json": {
               "schema": {
-                "$ref": "#/components/schemas/PostBodyRequest"
+                "$ref": "#/components/schemas/UpdatePostRequest"
               }
             }
           },
@@ -2679,7 +3515,242 @@
             }
           },
           "422": {
-            "description": "`validation_failed`.",
+            "description": "`validation_failed`: the body, attachments, a `poll`, or no field at all.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiProblem"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "`rate_limited`.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiProblem"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "session": []
+          },
+          {
+            "bearer": []
+          }
+        ]
+      }
+    },
+    "/api/v1/posts/{id}/comments": {
+      "get": {
+        "tags": [
+          "comments"
+        ],
+        "summary": "A post's comments",
+        "description": "The top-level comments of a post the caller can read: the newest page first, oldest first\nwithin each page. `olderCursor` loads the page before. Replies are loaded per comment with\n`GET /comments/{id}/replies`.",
+        "operationId": "listComments",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "description": "The post's ID.",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          },
+          {
+            "name": "before",
+            "in": "query",
+            "description": "The `olderCursor` of the page after this one: loads the comments before it.",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "limit",
+            "in": "query",
+            "description": "Page size, 1 to 50 (default 20).",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "format": "int32",
+              "maximum": 50,
+              "minimum": 1
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "A page of comments.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CommentsPage"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "`unauthorized`.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiProblem"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "`not_found`: no such post the caller can read.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiProblem"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "`validation_failed`: a bad `limit` or `before`.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiProblem"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "session": []
+          },
+          {
+            "bearer": []
+          }
+        ]
+      },
+      "post": {
+        "tags": [
+          "comments"
+        ],
+        "summary": "Write a comment",
+        "description": "Comments on a post, or replies to a comment with `parentId`. For members of the post's\ngroup who can read it, never in an archived group (`group_archived`). Replies are one level\ndeep: replying to a reply adds to its thread. With an `Idempotency-Key`, repeating the\nrequest (same post, same thread, and the body the comment was first written with, even after\nedits) returns that comment with `200` instead of commenting again, or `not_found` once it's\ndeleted; reusing the key for a different comment is `validation_failed` on\n`Idempotency-Key`. Creating posts, comments and groups shares one limit: 20 a minute per\nperson.",
+        "operationId": "createComment",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "description": "The post's ID.",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          },
+          {
+            "name": "Idempotency-Key",
+            "in": "header",
+            "description": "1 to 64 visible ASCII characters, unique per comment: repeating it returns the comment it created.",
+            "required": false,
+            "schema": {
+              "type": [
+                "string",
+                "null"
+              ]
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/CreateCommentRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "Already commented with this `Idempotency-Key` (same post and thread, same first body): that comment as it is now.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Comment"
+                }
+              }
+            }
+          },
+          "201": {
+            "description": "Commented.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Comment"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "`unauthorized`.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiProblem"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "`forbidden`: not a member of the post's group.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiProblem"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "`not_found`: no such post the caller can read, or the comment this `Idempotency-Key` created has since been deleted.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiProblem"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "`group_archived`.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiProblem"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "`validation_failed`: the body, `parentId`, or an `Idempotency-Key` that's malformed or was used for a different comment.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiProblem"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "`rate_limited`.",
             "content": {
               "application/problem+json": {
                 "schema": {
@@ -2851,6 +3922,810 @@
         ]
       }
     },
+    "/api/v1/posts/{id}/poll/close": {
+      "post": {
+        "tags": [
+          "polls"
+        ],
+        "summary": "Close a poll",
+        "description": "Closes a poll early: it takes no more votes, and its results stay. For the post's author and\nthe group's admins and moderators, unless the group is archived (`group_archived`). Closing\na closed poll returns it unchanged. Closing someone else's poll is audited.",
+        "operationId": "closePoll",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "description": "The post's ID.",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "The closed poll.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Poll"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "`unauthorized`.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiProblem"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "`forbidden`: not the post's author, or an admin or moderator of the group.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiProblem"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "`not_found`: no such post the caller can read, or it has no poll.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiProblem"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "`group_archived`.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiProblem"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "session": []
+          },
+          {
+            "bearer": []
+          }
+        ]
+      }
+    },
+    "/api/v1/posts/{id}/poll/options/{optionId}/voters": {
+      "get": {
+        "tags": [
+          "polls"
+        ],
+        "summary": "Who voted for an option",
+        "description": "Everyone who voted for an option of a post's poll, newest first. Votes aren't anonymous:\nanyone who can read the post sees them. People deactivated since are still listed.",
+        "operationId": "listPollVoters",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "description": "The post's ID.",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          },
+          {
+            "name": "optionId",
+            "in": "path",
+            "description": "The option's ID.",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          },
+          {
+            "name": "cursor",
+            "in": "query",
+            "description": "The `nextCursor` of the previous page.",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "limit",
+            "in": "query",
+            "description": "Page size, 1 to 50 (default 20).",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "format": "int32",
+              "maximum": 50,
+              "minimum": 1
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "A page of voters.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/VotersPage"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "`unauthorized`.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiProblem"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "`not_found`: no such post the caller can read, or no such option in its poll.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiProblem"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "`validation_failed`: a bad `limit` or `cursor`.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiProblem"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "session": []
+          },
+          {
+            "bearer": []
+          }
+        ]
+      }
+    },
+    "/api/v1/posts/{id}/poll/votes": {
+      "put": {
+        "tags": [
+          "polls"
+        ],
+        "summary": "Vote in a poll",
+        "description": "Replaces the caller's votes with `optionIds`: exactly one option in a single-choice poll,\none or more distinct options in a multiple-choice poll. For members of the post's group who\ncan read it, while the poll is open (`poll_closed`) and the group isn't archived\n(`group_archived`). Reactions and votes share one limit: 120 a minute per person.",
+        "operationId": "votePoll",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "description": "The post's ID.",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/VoteRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "The poll with the caller's votes.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Poll"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "`unauthorized`.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiProblem"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "`forbidden`: not a member of the post's group.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiProblem"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "`not_found`: no such post the caller can read, or it has no poll.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiProblem"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "`group_archived` or `poll_closed`.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiProblem"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "`validation_failed`: `optionIds` don't fit the poll.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiProblem"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "`rate_limited`.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiProblem"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "session": []
+          },
+          {
+            "bearer": []
+          }
+        ]
+      },
+      "delete": {
+        "tags": [
+          "polls"
+        ],
+        "summary": "Withdraw votes",
+        "description": "Removes the caller's votes from a poll. For whoever may vote in it: members of the post's\ngroup, while the poll is open (`poll_closed`) and the group isn't archived\n(`group_archived`).",
+        "operationId": "withdrawPollVotes",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "description": "The post's ID.",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "The poll without the caller's votes.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Poll"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "`unauthorized`.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiProblem"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "`forbidden`: not a member of the post's group.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiProblem"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "`not_found`: no such post the caller can read, or it has no poll.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiProblem"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "`group_archived` or `poll_closed`.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiProblem"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "`rate_limited`.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiProblem"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "session": []
+          },
+          {
+            "bearer": []
+          }
+        ]
+      }
+    },
+    "/api/v1/posts/{id}/reaction": {
+      "put": {
+        "tags": [
+          "reactions"
+        ],
+        "summary": "React to a post",
+        "description": "Sets the caller's reaction, replacing any other they had on the post. For members of the\npost's group who can read it, unless the group is archived (`group_archived`). Reactions and\nvotes share one limit: 120 a minute per person.",
+        "operationId": "setPostReaction",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "description": "The post's ID.",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/SetReactionRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "The post's reactions now.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ReactionSummary"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "`unauthorized`.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiProblem"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "`forbidden`: not a member of the post's group.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiProblem"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "`not_found`: no such post the caller can read.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiProblem"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "`group_archived`.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiProblem"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "`validation_failed`.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiProblem"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "`rate_limited`.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiProblem"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "session": []
+          },
+          {
+            "bearer": []
+          }
+        ]
+      },
+      "delete": {
+        "tags": [
+          "reactions"
+        ],
+        "summary": "Take back a reaction to a post",
+        "description": "Removes the caller's reaction, if they have one. For whoever may react to the post.",
+        "operationId": "deletePostReaction",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "description": "The post's ID.",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "The post's reactions now.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ReactionSummary"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "`unauthorized`.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiProblem"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "`forbidden`: not a member of the post's group.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiProblem"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "`not_found`: no such post the caller can read.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiProblem"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "`group_archived`.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiProblem"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "`rate_limited`.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiProblem"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "session": []
+          },
+          {
+            "bearer": []
+          }
+        ]
+      }
+    },
+    "/api/v1/posts/{id}/reactions": {
+      "get": {
+        "tags": [
+          "reactions"
+        ],
+        "summary": "Who reacted to a post",
+        "description": "Everyone who reacted to a post the caller can read, newest first, optionally only those who\nreacted with `type`. People deactivated since are still listed.",
+        "operationId": "listPostReactions",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "description": "The post's ID.",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          },
+          {
+            "name": "type",
+            "in": "query",
+            "description": "Only people who reacted with this.",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "description": "Beacon's reaction set, in display order. Each person has at most one reaction on a post or\ncomment.",
+              "enum": [
+                "like",
+                "love",
+                "celebrate",
+                "thanks",
+                "insightful",
+                "funny",
+                "sad"
+              ]
+            }
+          },
+          {
+            "name": "cursor",
+            "in": "query",
+            "description": "The `nextCursor` of the previous page.",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "limit",
+            "in": "query",
+            "description": "Page size, 1 to 50 (default 20).",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "format": "int32",
+              "maximum": 50,
+              "minimum": 1
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "A page of who reacted.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ReactorsPage"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "`unauthorized`.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiProblem"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "`not_found`: no such post the caller can read.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiProblem"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "`validation_failed`: a bad `type`, `limit` or `cursor`.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiProblem"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "session": []
+          },
+          {
+            "bearer": []
+          }
+        ]
+      }
+    },
+    "/api/v1/posts/{id}/seen-by": {
+      "get": {
+        "tags": [
+          "views"
+        ],
+        "summary": "Who has seen a post",
+        "description": "Everyone who has seen a post, newest first, with when they first saw it. For the post's\nauthor and the group's admins and moderators; everyone else who can read the post sees only\n`seenCount`. People deactivated since are still listed.",
+        "operationId": "listPostViewers",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "description": "The post's ID.",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          },
+          {
+            "name": "cursor",
+            "in": "query",
+            "description": "The `nextCursor` of the previous page.",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "limit",
+            "in": "query",
+            "description": "Page size, 1 to 50 (default 20).",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "format": "int32",
+              "maximum": 50,
+              "minimum": 1
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "A page of who has seen the post.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SeenByPage"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "`unauthorized`.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiProblem"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "`forbidden`: not the author, or an admin or moderator of the group.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiProblem"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "`not_found`: no such post the caller can read.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiProblem"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "`validation_failed`: a bad `limit` or `cursor`.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiProblem"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "session": []
+          },
+          {
+            "bearer": []
+          }
+        ]
+      }
+    },
     "/api/v1/setup": {
       "get": {
         "tags": [
@@ -2951,6 +4826,211 @@
             }
           }
         }
+      }
+    },
+    "/api/v1/uploads": {
+      "post": {
+        "tags": [
+          "media"
+        ],
+        "summary": "Upload a file",
+        "description": "Stores one image or file as an unattached upload, for the caller's next post or edit. Send\n`multipart/form-data` with one part, named `file`, with a file name. Images are cleaned (no\nmetadata but the colour profile, orientation applied) and stored in three sizes; other files\nare kept as they are. Unattached uploads are deleted after 24 hours. Up to\n`BEACON_UPLOAD_MAX_MB` (100 MB unless configured); 30 a minute per person, and 10 of theirs\nin progress at once. Each person's images are processed 2 at a time; the rest wait their turn,\nfor up to 2 minutes in all.",
+        "operationId": "createUpload",
+        "requestBody": {
+          "content": {
+            "multipart/form-data": {
+              "schema": {
+                "$ref": "#/components/schemas/UploadRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "201": {
+            "description": "Uploaded: an attachment that no post has yet, with an empty `altText`.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Attachment"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "The body didn't arrive in full (the connection broke off), or arrived in too many small pieces: more than 16,384 and one for every 256 bytes.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiProblem"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "`unauthorized`.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiProblem"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "`forbidden`: a cookie without `X-Beacon-Client: web`.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiProblem"
+                }
+              }
+            }
+          },
+          "408": {
+            "description": "The upload stalled: nothing arrived for 60 seconds.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiProblem"
+                }
+              }
+            }
+          },
+          "413": {
+            "description": "`upload_too_large`: over `BEACON_UPLOAD_MAX_MB`.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiProblem"
+                }
+              }
+            }
+          },
+          "415": {
+            "description": "Not `multipart/form-data`.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiProblem"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "`validation_failed` on `file`: not one part named `file` with a file name, more than 64 KiB of form data around the file (the preamble, the part's headers, the boundaries and the epilogue together), an empty file, or an image that's too large, needs more memory to process than the server allows, can't be read, takes over 15 seconds to process, or whose file is over 128 MiB.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiProblem"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "`rate_limited`: over 30 uploads a minute; 10 of the caller's uploads already in progress, checked before the body is read; or 10 of the caller's images already waiting or processing. Try again after the `Retry-After` header's seconds: 10 for uploads in progress, 15 for images.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiProblem"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "`busy`: the server is busy with other images, and this one waited 2 minutes for its turn to be processed. Try again after the `Retry-After` header's seconds (30).",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiProblem"
+                }
+              }
+            }
+          },
+          "507": {
+            "description": "`storage_full`: the server would have less than 2 GiB free, counting the uploads in progress. Checked before the body is read, and again as the file arrives.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiProblem"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "session": []
+          },
+          {
+            "bearer": []
+          }
+        ]
+      }
+    },
+    "/api/v1/uploads/{id}": {
+      "delete": {
+        "tags": [
+          "media"
+        ],
+        "summary": "Delete an upload",
+        "description": "Deletes one of the caller's uploads that no post has, files included. Anything else (someone\nelse's upload, an attachment, an unknown ID) is `not_found`.",
+        "operationId": "deleteUpload",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "description": "The upload's ID.",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": "Deleted."
+          },
+          "401": {
+            "description": "`unauthorized`.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiProblem"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "`forbidden`: a cookie without `X-Beacon-Client: web`.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiProblem"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "`not_found`.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiProblem"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "session": []
+          },
+          {
+            "bearer": []
+          }
+        ]
       }
     },
     "/api/v1/users": {
@@ -3241,7 +5321,11 @@
           "last_admin",
           "company_group",
           "privacy_widening",
-          "pin_limit"
+          "pin_limit",
+          "poll_closed",
+          "upload_too_large",
+          "storage_full",
+          "busy"
         ]
       },
       "ApiProblem": {
@@ -3287,6 +5371,104 @@
           }
         }
       },
+      "Attachment": {
+        "type": "object",
+        "description": "A photo or file on a post, or an upload not attached yet.",
+        "required": [
+          "id",
+          "kind",
+          "name",
+          "contentType",
+          "size",
+          "width",
+          "height",
+          "animated",
+          "placeholder",
+          "altText",
+          "urls"
+        ],
+        "properties": {
+          "altText": {
+            "type": "string",
+            "description": "The image's description; empty when there is none. Always empty for files."
+          },
+          "animated": {
+            "type": "boolean",
+            "description": "Animated GIF: `full` animates, `large` and `thumb` are stills."
+          },
+          "contentType": {
+            "type": "string",
+            "description": "The type the server sniffed; never the one the client sent."
+          },
+          "height": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int32"
+          },
+          "id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "kind": {
+            "$ref": "#/components/schemas/AttachmentKind"
+          },
+          "name": {
+            "type": "string",
+            "description": "The cleaned file name."
+          },
+          "placeholder": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "ThumbHash, base64, for a blurred placeholder while the image loads."
+          },
+          "size": {
+            "type": "integer",
+            "format": "int64",
+            "description": "Bytes of the `full` variant."
+          },
+          "urls": {
+            "$ref": "#/components/schemas/MediaUrls"
+          },
+          "width": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int32"
+          }
+        }
+      },
+      "AttachmentInput": {
+        "type": "object",
+        "description": "One entry of a post's attachments: display order is array order.",
+        "required": [
+          "id"
+        ],
+        "properties": {
+          "altText": {
+            "type": "string",
+            "description": "Images only: 0 to 1,000 characters after trimming, on one line. Files leave it empty."
+          },
+          "id": {
+            "type": "string",
+            "format": "uuid",
+            "description": "An upload of the caller's that isn't attached yet, or one of the post's attachments."
+          }
+        },
+        "additionalProperties": false
+      },
+      "AttachmentKind": {
+        "type": "string",
+        "description": "JPEG, PNG, GIF and WebP uploads become images; everything else is a file, served only as a\ndownload.",
+        "enum": [
+          "image",
+          "file"
+        ]
+      },
       "AuthResponse": {
         "type": "object",
         "description": "Signed in: the account and, for mobile clients, the session token. Web clients get an\nHttpOnly `beacon_session` cookie instead.",
@@ -3323,6 +5505,149 @@
           "web",
           "mobile"
         ]
+      },
+      "Comment": {
+        "type": "object",
+        "description": "A comment on a post.",
+        "required": [
+          "id",
+          "postId",
+          "parentId",
+          "author",
+          "body",
+          "createdAt",
+          "editedAt",
+          "replyCount",
+          "reactions",
+          "viewer"
+        ],
+        "properties": {
+          "author": {
+            "$ref": "#/components/schemas/UserSummary"
+          },
+          "body": {
+            "type": "string",
+            "description": "Beacon Markdown source. Parse it with `parseBeaconMarkdown`; never render it as HTML.",
+            "example": "Thanks, @[Ada Lovelace](user:0190f5a4-1c2d-7e3f-8a9b-0c1d2e3f4a5b)!"
+          },
+          "createdAt": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "editedAt": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "date-time",
+            "description": "When it was last edited."
+          },
+          "id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "parentId": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "uuid",
+            "description": "The top-level comment this replies to; `null` for top-level comments. Replies are one\nlevel deep."
+          },
+          "postId": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "reactions": {
+            "$ref": "#/components/schemas/ReactionSummary"
+          },
+          "replyCount": {
+            "type": "integer",
+            "format": "int64",
+            "description": "Visible replies; 0 for replies."
+          },
+          "viewer": {
+            "$ref": "#/components/schemas/CommentViewer"
+          }
+        }
+      },
+      "CommentViewer": {
+        "type": "object",
+        "description": "What the caller may do with a comment.",
+        "required": [
+          "canEdit",
+          "canDelete",
+          "canReply",
+          "canReact"
+        ],
+        "properties": {
+          "canDelete": {
+            "type": "boolean"
+          },
+          "canEdit": {
+            "type": "boolean"
+          },
+          "canReact": {
+            "type": "boolean"
+          },
+          "canReply": {
+            "type": "boolean",
+            "description": "Reply to it. Replying to a reply adds to the same thread, under the top-level comment."
+          }
+        }
+      },
+      "CommentsPage": {
+        "type": "object",
+        "description": "A page of a post's top-level comments.",
+        "required": [
+          "items",
+          "olderCursor",
+          "total"
+        ],
+        "properties": {
+          "items": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/Comment"
+            },
+            "description": "Oldest first within the page; the first page holds the newest comments."
+          },
+          "olderCursor": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Pass as `before` for the page of older comments; `null` on the oldest page."
+          },
+          "total": {
+            "type": "integer",
+            "format": "int64",
+            "description": "Visible top-level comments on the post."
+          }
+        }
+      },
+      "CreateCommentRequest": {
+        "type": "object",
+        "description": "Write a comment.",
+        "required": [
+          "body"
+        ],
+        "properties": {
+          "body": {
+            "type": "string",
+            "description": "Beacon Markdown: 1 to 8,000 characters after trimming, at least one of them visible,\nmentioning at most 50 people and using at most 30 hashtags, under the same rules as post\nbodies.",
+            "example": "Thanks, @[Ada Lovelace](user:0190f5a4-1c2d-7e3f-8a9b-0c1d2e3f4a5b)!"
+          },
+          "parentId": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "uuid",
+            "description": "The comment this replies to, on the same post. Naming a reply adds to that reply's\nthread, under its top-level comment."
+          }
+        },
+        "additionalProperties": false
       },
       "CreateGroupRequest": {
         "type": "object",
@@ -3386,6 +5711,43 @@
             "example": "https://beacon.example.com/invite/q3kX…"
           }
         }
+      },
+      "CreatePostRequest": {
+        "type": "object",
+        "description": "A new post.",
+        "required": [
+          "body"
+        ],
+        "properties": {
+          "attachments": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/AttachmentInput"
+            },
+            "description": "Up to 10 of the caller's unattached uploads, in display order; not with a poll. With\nattachments the body may be empty."
+          },
+          "body": {
+            "type": "string",
+            "description": "Beacon Markdown: up to 20,000 characters after trimming, at least one of them visible\nunless the body is empty, which only a post with attachments may be. Mentioning at most\n50 people and using at most 30 hashtags. No control characters but tab and newline.\nLists and quotes nest at most 19 levels deep, and no line may be indented so that the\napps could show it as code where CommonMark continues a paragraph.",
+            "example": "Welcome, @[Ada Lovelace](user:0190f5a4-1c2d-7e3f-8a9b-0c1d2e3f4a5b)! #hello"
+          },
+          "linkPreview": {
+            "type": "boolean",
+            "description": "`false` turns off the preview of the body's first link. A post with attachments or a poll\nhas no preview anyway."
+          },
+          "poll": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/PollInput",
+                "description": "A poll whose question is the body; `null` is none. It can't be added, changed or removed\nlater."
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        },
+        "additionalProperties": false
       },
       "FeedPage": {
         "type": "object",
@@ -4025,6 +6387,116 @@
           }
         }
       },
+      "LinkPreview": {
+        "type": "object",
+        "description": "A preview of a post's first link, fetched and stored by the server: clients never contact\nthe linked site. Render every field as plain text.",
+        "required": [
+          "url",
+          "title",
+          "description",
+          "siteName",
+          "image"
+        ],
+        "properties": {
+          "description": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "image": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/LinkPreviewImage"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "siteName": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "title": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "url": {
+            "type": "string",
+            "description": "The canonical URL of the link; the whole card links here."
+          }
+        }
+      },
+      "LinkPreviewImage": {
+        "type": "object",
+        "description": "A link preview's image, stored and served by Beacon: its `large` variant.",
+        "required": [
+          "url",
+          "width",
+          "height",
+          "placeholder"
+        ],
+        "properties": {
+          "height": {
+            "type": "integer",
+            "format": "int32"
+          },
+          "placeholder": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "ThumbHash, base64."
+          },
+          "url": {
+            "type": "string",
+            "description": "A path under the server's origin."
+          },
+          "width": {
+            "type": "integer",
+            "format": "int32"
+          }
+        }
+      },
+      "LinkPreviewRequest": {
+        "type": "object",
+        "description": "`POST /link-previews`",
+        "required": [
+          "url"
+        ],
+        "properties": {
+          "url": {
+            "type": "string",
+            "description": "An `http` or `https` link, such as the first of a draft's `links`.",
+            "example": "https://example.com/news/launch"
+          }
+        },
+        "additionalProperties": false
+      },
+      "LinkPreviewResponse": {
+        "type": "object",
+        "description": "A link's preview, or `null`: previews are off, the address isn't allowed, the site gave\nnothing usable, or it couldn't be fetched just now.",
+        "required": [
+          "preview"
+        ],
+        "properties": {
+          "preview": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/LinkPreview"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        }
+      },
       "LoginRequest": {
         "type": "object",
         "description": "Sign in with an email address and password.",
@@ -4048,6 +6520,32 @@
         },
         "additionalProperties": false
       },
+      "MediaUrls": {
+        "type": "object",
+        "description": "Paths under the server's origin, such as `/api/v1/media/{id}/large`. Add `?download=1` to\ndownload. `full`: long side up to 4,096 px; `large`: up to 1,600 px; `thumb`: up to 400 px.\nFiles have `full` only.",
+        "required": [
+          "full",
+          "large",
+          "thumb"
+        ],
+        "properties": {
+          "full": {
+            "type": "string"
+          },
+          "large": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "thumb": {
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        }
+      },
       "NotReady": {
         "type": "object",
         "description": "The server is running but can't serve requests yet.",
@@ -4058,9 +6556,10 @@
         "properties": {
           "reason": {
             "type": "string",
-            "description": "What isn't ready: `database` while it's unreachable or being migrated.",
+            "description": "What isn't ready: `database` while it's unreachable or being migrated, `media` while the media\ndirectory can't be written.",
             "enum": [
-              "database"
+              "database",
+              "media"
             ]
           },
           "status": {
@@ -4080,6 +6579,133 @@
           "member"
         ]
       },
+      "Poll": {
+        "type": "object",
+        "description": "A post's poll; the post's body is the question. Results and voters are visible to everyone\nwho can read the post.",
+        "required": [
+          "options",
+          "multipleChoice",
+          "closesAt",
+          "closedAt",
+          "voterCount",
+          "viewerVotes",
+          "viewer"
+        ],
+        "properties": {
+          "closedAt": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "date-time",
+            "description": "When it closed (by hand, or `closesAt` once passed); `null` while open."
+          },
+          "closesAt": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "date-time",
+            "description": "When the poll closes by itself, or `null` if it stays open until someone closes it."
+          },
+          "multipleChoice": {
+            "type": "boolean"
+          },
+          "options": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/PollOption"
+            }
+          },
+          "viewer": {
+            "$ref": "#/components/schemas/PollViewer"
+          },
+          "viewerVotes": {
+            "type": "array",
+            "items": {
+              "type": "string",
+              "format": "uuid"
+            },
+            "description": "Option IDs the caller voted for."
+          },
+          "voterCount": {
+            "type": "integer",
+            "format": "int64",
+            "description": "People who voted."
+          }
+        }
+      },
+      "PollInput": {
+        "type": "object",
+        "description": "A poll to create with its post. It can't be added, changed or removed later.",
+        "required": [
+          "options"
+        ],
+        "properties": {
+          "closesAt": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "date-time",
+            "description": "`null`, the default, keeps the poll open until someone closes it; otherwise a time 5\nminutes to 90 days ahead."
+          },
+          "multipleChoice": {
+            "type": "boolean",
+            "description": "Defaults to false."
+          },
+          "options": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "2 to 10 options, each 1 to 100 characters after trimming, on one line, and distinct\n(compared after NFC and lowercasing).",
+            "example": [
+              "Yes",
+              "No"
+            ]
+          }
+        },
+        "additionalProperties": false
+      },
+      "PollOption": {
+        "type": "object",
+        "description": "One of a poll's options.",
+        "required": [
+          "id",
+          "text",
+          "voteCount"
+        ],
+        "properties": {
+          "id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "text": {
+            "type": "string"
+          },
+          "voteCount": {
+            "type": "integer",
+            "format": "int64"
+          }
+        }
+      },
+      "PollViewer": {
+        "type": "object",
+        "description": "What the caller may do with a poll.",
+        "required": [
+          "canVote",
+          "canClose"
+        ],
+        "properties": {
+          "canClose": {
+            "type": "boolean"
+          },
+          "canVote": {
+            "type": "boolean"
+          }
+        }
+      },
       "Post": {
         "type": "object",
         "description": "A post.",
@@ -4091,9 +6717,23 @@
           "createdAt",
           "editedAt",
           "pinned",
+          "attachments",
+          "linkPreview",
+          "linkPreviewOff",
+          "poll",
+          "reactions",
+          "commentCount",
+          "seenCount",
           "viewer"
         ],
         "properties": {
+          "attachments": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/Attachment"
+            },
+            "description": "Photos and files, in display order."
+          },
           "author": {
             "$ref": "#/components/schemas/UserSummary"
           },
@@ -4101,6 +6741,11 @@
             "type": "string",
             "description": "Beacon Markdown source. Parse it with `parseBeaconMarkdown`; never render it as HTML.",
             "example": "Welcome, @[Ada Lovelace](user:0190f5a4-1c2d-7e3f-8a9b-0c1d2e3f4a5b)! #hello"
+          },
+          "commentCount": {
+            "type": "integer",
+            "format": "int64",
+            "description": "Visible comments, replies included."
           },
           "createdAt": {
             "type": "string",
@@ -4121,28 +6766,47 @@
             "type": "string",
             "format": "uuid"
           },
+          "linkPreview": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/LinkPreview",
+                "description": "A preview of the body's first link, or `null`: there's none, it's turned off or not\nfetched yet, or the post has attachments or a poll."
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "linkPreviewOff": {
+            "type": "boolean",
+            "description": "The author turned the link preview off (`linkPreview: false`). It stays off through edits\nuntil an edit sends `linkPreview: true`."
+          },
           "pinned": {
             "type": "boolean"
+          },
+          "poll": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/Poll",
+                "description": "The post's poll, whose question is the body, or `null`."
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "reactions": {
+            "$ref": "#/components/schemas/ReactionSummary"
+          },
+          "seenCount": {
+            "type": "integer",
+            "format": "int64",
+            "description": "People other than the author who have seen the post, each counted once."
           },
           "viewer": {
             "$ref": "#/components/schemas/PostViewer"
           }
         }
-      },
-      "PostBodyRequest": {
-        "type": "object",
-        "description": "A post's body, from the request.",
-        "required": [
-          "body"
-        ],
-        "properties": {
-          "body": {
-            "type": "string",
-            "description": "Beacon Markdown: 1 to 20,000 characters after trimming, at least one of them visible,\nmentioning at most 50 people and using at most 30 hashtags. No control characters but tab\nand newline. Lists and quotes nest at most 19 levels deep, and no line may be indented so\nthat the apps could show it as code where CommonMark continues a paragraph.",
-            "example": "Welcome, @[Ada Lovelace](user:0190f5a4-1c2d-7e3f-8a9b-0c1d2e3f4a5b)! #hello"
-          }
-        },
-        "additionalProperties": false
       },
       "PostViewer": {
         "type": "object",
@@ -4150,9 +6814,16 @@
         "required": [
           "canEdit",
           "canDelete",
-          "canPin"
+          "canPin",
+          "canComment",
+          "canReact",
+          "canSeeSeenBy"
         ],
         "properties": {
+          "canComment": {
+            "type": "boolean",
+            "description": "Comment and reply: members of the group who can read the post, not in archived groups."
+          },
           "canDelete": {
             "type": "boolean"
           },
@@ -4161,6 +6832,14 @@
           },
           "canPin": {
             "type": "boolean"
+          },
+          "canReact": {
+            "type": "boolean",
+            "description": "React: members of the group who can read the post, not in archived groups."
+          },
+          "canSeeSeenBy": {
+            "type": "boolean",
+            "description": "See who has seen the post: its author and the group's admins and moderators."
           }
         }
       },
@@ -4217,6 +6896,138 @@
         },
         "additionalProperties": false
       },
+      "ReactionCounts": {
+        "type": "object",
+        "description": "How many people reacted with each type: all seven, zeros included.",
+        "required": [
+          "like",
+          "love",
+          "celebrate",
+          "thanks",
+          "insightful",
+          "funny",
+          "sad"
+        ],
+        "properties": {
+          "celebrate": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "funny": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "insightful": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "like": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "love": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "sad": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "thanks": {
+            "type": "integer",
+            "format": "int64"
+          }
+        }
+      },
+      "ReactionSummary": {
+        "type": "object",
+        "description": "Reactions on a post or comment.",
+        "required": [
+          "counts",
+          "total",
+          "viewerReaction"
+        ],
+        "properties": {
+          "counts": {
+            "$ref": "#/components/schemas/ReactionCounts"
+          },
+          "total": {
+            "type": "integer",
+            "format": "int64",
+            "description": "Everyone who reacted, whatever the type."
+          },
+          "viewerReaction": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/ReactionType",
+                "description": "The caller's reaction, or `null`."
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        }
+      },
+      "ReactionType": {
+        "type": "string",
+        "description": "Beacon's reaction set, in display order. Each person has at most one reaction on a post or\ncomment.",
+        "enum": [
+          "like",
+          "love",
+          "celebrate",
+          "thanks",
+          "insightful",
+          "funny",
+          "sad"
+        ]
+      },
+      "Reactor": {
+        "type": "object",
+        "description": "Someone who reacted.",
+        "required": [
+          "user",
+          "type",
+          "reactedAt"
+        ],
+        "properties": {
+          "reactedAt": {
+            "type": "string",
+            "format": "date-time",
+            "description": "When they reacted as they do now: changing the reaction counts as reacting again."
+          },
+          "type": {
+            "$ref": "#/components/schemas/ReactionType"
+          },
+          "user": {
+            "$ref": "#/components/schemas/UserSummary"
+          }
+        }
+      },
+      "ReactorsPage": {
+        "type": "object",
+        "description": "A page of who reacted.",
+        "required": [
+          "items",
+          "nextCursor"
+        ],
+        "properties": {
+          "items": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/Reactor"
+            },
+            "description": "Newest first."
+          },
+          "nextCursor": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Pass as `cursor` for the next page; `null` on the last page."
+          }
+        }
+      },
       "Ready": {
         "type": "object",
         "description": "The server can serve requests.",
@@ -4229,6 +7040,30 @@
             "enum": [
               "ready"
             ]
+          }
+        }
+      },
+      "RepliesPage": {
+        "type": "object",
+        "description": "A page of a comment's replies.",
+        "required": [
+          "items",
+          "nextCursor"
+        ],
+        "properties": {
+          "items": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/Comment"
+            },
+            "description": "Oldest first."
+          },
+          "nextCursor": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Pass as `cursor` for the next page; `null` on the last page."
           }
         }
       },
@@ -4245,6 +7080,72 @@
             "minimum": 0
           }
         }
+      },
+      "SeenByEntry": {
+        "type": "object",
+        "description": "Someone who has seen a post.",
+        "required": [
+          "user",
+          "seenAt"
+        ],
+        "properties": {
+          "seenAt": {
+            "type": "string",
+            "format": "date-time",
+            "description": "When they first saw it."
+          },
+          "user": {
+            "$ref": "#/components/schemas/UserSummary"
+          }
+        }
+      },
+      "SeenByPage": {
+        "type": "object",
+        "description": "A page of who has seen a post.",
+        "required": [
+          "items",
+          "nextCursor",
+          "total"
+        ],
+        "properties": {
+          "items": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/SeenByEntry"
+            },
+            "description": "Newest first."
+          },
+          "nextCursor": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Pass as `cursor` for the next page; `null` on the last page."
+          },
+          "total": {
+            "type": "integer",
+            "format": "int64",
+            "description": "Everyone who has seen the post."
+          }
+        }
+      },
+      "SeenPostsRequest": {
+        "type": "object",
+        "description": "Posts the caller has seen.",
+        "required": [
+          "postIds"
+        ],
+        "properties": {
+          "postIds": {
+            "type": "array",
+            "items": {
+              "type": "string",
+              "format": "uuid"
+            },
+            "description": "1 to 50 post IDs. Posts the caller can't read, and their own, are ignored."
+          }
+        },
+        "additionalProperties": false
       },
       "Session": {
         "type": "object",
@@ -4333,6 +7234,19 @@
           }
         }
       },
+      "SetReactionRequest": {
+        "type": "object",
+        "description": "React to a post or comment. A different reaction replaces the caller's earlier one.",
+        "required": [
+          "type"
+        ],
+        "properties": {
+          "type": {
+            "$ref": "#/components/schemas/ReactionType"
+          }
+        },
+        "additionalProperties": false
+      },
       "SetupOwner": {
         "type": "object",
         "description": "The organisation's first owner.",
@@ -4404,6 +7318,57 @@
             ],
             "description": "The organisation's name, once set up.",
             "example": "Example Ltd"
+          }
+        }
+      },
+      "UpdateCommentRequest": {
+        "type": "object",
+        "description": "Change a comment's body.",
+        "required": [
+          "body"
+        ],
+        "properties": {
+          "body": {
+            "type": "string",
+            "description": "Beacon Markdown, under the same rules as when it was written."
+          }
+        },
+        "additionalProperties": false
+      },
+      "UpdatePostRequest": {
+        "type": "object",
+        "description": "Changes to a post: at least one field. Fields left out stay as they are; a poll can't be\nadded, changed or removed.",
+        "properties": {
+          "attachments": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/AttachmentInput"
+            },
+            "description": "The whole new list, in display order: keep, reorder, add, remove or describe. Each is one\nof the post's attachments or an unattached upload of the author's; those left out are\ndetached. A post with a poll takes none."
+          },
+          "body": {
+            "type": "string",
+            "description": "The new body, with the same rules as a new post's. The earlier version is kept.",
+            "example": "Welcome, @[Ada Lovelace](user:0190f5a4-1c2d-7e3f-8a9b-0c1d2e3f4a5b)! #hello"
+          },
+          "linkPreview": {
+            "type": "boolean",
+            "description": "`false` turns the link preview off and `true` back on; the setting sticks through edits\nuntil it's sent again."
+          }
+        },
+        "additionalProperties": false
+      },
+      "UploadRequest": {
+        "type": "object",
+        "description": "`POST /uploads`: one part named `file`, with a file name.",
+        "required": [
+          "file"
+        ],
+        "properties": {
+          "file": {
+            "type": "string",
+            "format": "binary",
+            "description": "The file. Its bytes decide what it is, never the type the client sends: JPEG, PNG, GIF\nand WebP become images; everything else is a file, served only as a download."
           }
         }
       },
@@ -4590,6 +7555,65 @@
             "example": "Analyst"
           }
         }
+      },
+      "VoteRequest": {
+        "type": "object",
+        "description": "Vote in a poll, replacing the caller's votes.",
+        "required": [
+          "optionIds"
+        ],
+        "properties": {
+          "optionIds": {
+            "type": "array",
+            "items": {
+              "type": "string",
+              "format": "uuid"
+            },
+            "description": "The options to vote for: exactly one in a single-choice poll, one or more distinct\noptions in a multiple-choice poll."
+          }
+        },
+        "additionalProperties": false
+      },
+      "Voter": {
+        "type": "object",
+        "description": "Someone who voted for an option.",
+        "required": [
+          "user",
+          "votedAt"
+        ],
+        "properties": {
+          "user": {
+            "$ref": "#/components/schemas/UserSummary"
+          },
+          "votedAt": {
+            "type": "string",
+            "format": "date-time"
+          }
+        }
+      },
+      "VotersPage": {
+        "type": "object",
+        "description": "A page of an option's voters.",
+        "required": [
+          "items",
+          "nextCursor"
+        ],
+        "properties": {
+          "items": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/Voter"
+            },
+            "description": "Newest first."
+          },
+          "nextCursor": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Pass as `cursor` for the next page; `null` on the last page."
+          }
+        }
       }
     },
     "securitySchemes": {
@@ -4646,6 +7670,26 @@
     {
       "name": "hashtags",
       "description": "Hashtags in use."
+    },
+    {
+      "name": "comments",
+      "description": "Comments on posts, with one level of replies."
+    },
+    {
+      "name": "reactions",
+      "description": "Reactions to posts and comments, and who reacted."
+    },
+    {
+      "name": "views",
+      "description": "Who has seen posts."
+    },
+    {
+      "name": "polls",
+      "description": "Voting in polls, closing them, and who voted."
+    },
+    {
+      "name": "media",
+      "description": "Uploads, the images and files attached to posts, and link previews."
     }
   ]
 }

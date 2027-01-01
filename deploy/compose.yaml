@@ -60,6 +60,9 @@ services:
       BEACON_LOG: ${BEACON_LOG:-info}
       BEACON_PUBLIC_URL: ${BEACON_PUBLIC_URL:-}
       BEACON_TRUSTED_PROXIES: ${BEACON_TRUSTED_PROXIES:-}
+      BEACON_UPLOAD_MAX_MB: ${BEACON_UPLOAD_MAX_MB:-}
+      BEACON_LINK_PREVIEWS: ${BEACON_LINK_PREVIEWS:-}
+      BEACON_LINK_PREVIEW_DENY: ${BEACON_LINK_PREVIEW_DENY:-}
     ports:
       - "${BEACON_HOST_PORT:-8080}:8080"
     volumes:
@@ -67,7 +70,7 @@ services:
     read_only: true
     tmpfs:
       - /tmp
-    # No memory limit. If you set one, leave room for image processing: up to 512 MiB on top of
+    # No memory limit. If you set one, leave room for image processing: up to 768 MiB on top of
     # what the server uses otherwise.
     cap_drop:
       - ALL
