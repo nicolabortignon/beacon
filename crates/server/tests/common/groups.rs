@@ -217,6 +217,61 @@ impl TestApp {
     }
 }
 
+/// `fields` of `object`, with a field that's missing answered as `"missing"`, so a field left out
+/// can't pass for `null`.
+fn fields_of(object: &Value, fields: &[&str]) -> Value {
+    fields
+        .iter()
+        .map(|&field| {
+            let value = object.get(field).cloned().unwrap_or(json!("missing"));
+            (field.to_owned(), value)
+        })
+        .collect()
+}
+
+/// A post's media as 0.0.4's contract skeleton answers it, until track A4b loads it: no
+/// attachments and no link preview.
+pub fn assert_no_media(post: &Value) {
+    assert_eq!(
+        fields_of(post, &["attachments", "linkPreview"]),
+        json!({"attachments": [], "linkPreview": null}),
+        "{post}"
+    );
+}
+
+/// A post's engagement as 0.0.4's contract skeleton answers it, until track A4a loads it: no
+/// poll, no reactions, comments or views, and none of the new permissions.
+pub fn assert_no_engagement(post: &Value) {
+    assert_eq!(
+        fields_of(post, &["poll", "reactions", "commentCount", "seenCount"]),
+        json!({
+            "poll": null,
+            "reactions": {
+                "counts": {
+                    "like": 0, "love": 0, "celebrate": 0, "thanks": 0,
+                    "insightful": 0, "funny": 0, "sad": 0,
+                },
+                "total": 0,
+                "viewerReaction": null,
+            },
+            "commentCount": 0,
+            "seenCount": 0,
+        }),
+        "{post}"
+    );
+    assert_eq!(
+        fields_of(&post["viewer"], &["canComment", "canReact", "canSeeSeenBy"]),
+        json!({"canComment": false, "canReact": false, "canSeeSeenBy": false}),
+        "{post}"
+    );
+}
+
+/// Both of the above: what every post answers until tracks A4a and A4b fill them in.
+pub fn assert_placeholders(post: &Value) {
+    assert_no_media(post);
+    assert_no_engagement(post);
+}
+
 /// `/api/v1/groups/{id}` and below.
 pub fn group_uri(group: &Value, rest: &str) -> String {
     format!("/api/v1/groups/{}{rest}", id_of(group))
