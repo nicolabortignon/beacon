@@ -14,11 +14,13 @@ use beacon_server::AppState;
 use beacon_server::sample_data::{LOCK_CLASS, LOCK_KEY};
 use common::accounts::{Call, PASSWORD, TestApp};
 use common::engagement::comment_uri;
-use common::groups::{Person, answer, code, group_uri, id_of, post_uri};
+use common::groups::{Person, answer, code, group_uri, id_of, post_uri, send_in_background};
 use serde_json::{Value, json};
+use sqlx::postgres::{PgConnectOptions, PgPoolOptions};
 use sqlx::{AssertSqlSafe, Connection, PgConnection, PgPool};
 use time::OffsetDateTime;
 use time::format_description::well_known::Rfc3339;
+use tokio::task::JoinHandle;
 use uuid::Uuid;
 
 const URI: &str = "/api/v1/admin/sample-data";
@@ -1620,5 +1622,161 @@ async fn removal_knows_every_foreign_key_into_what_it_removes(db: PgPool) {
     assert!(
         stale.is_empty(),
         "KNOWN_KEYS lists keys that are gone: {stale:?}"
+    );
+}
+
+/// A server with sample data turned on, on a pool of 5 connections that waits up to 5 s for
+/// one, as the server's own pool (of 20) does.
+async fn app_on_a_small_pool(pool_opts: PgPoolOptions, connect_opts: &PgConnectOptions) -> TestApp {
+    let db = pool_opts
+        .max_connections(5)
+        .acquire_timeout(Duration::from_secs(5))
+        .connect_with(connect_opts.clone())
+        .await
+        .unwrap();
+    app(db)
+}
+
+/// Waits until `count` sessions of the test's database wait for a lock, asking on `monitor`, a
+/// connection of the test's own: the pool may be all used up.
+async fn until_waiting(monitor: &mut PgConnection, count: usize) {
+    for _ in 0..1000 {
+        let waiting: i64 = sqlx::query_scalar(
+            "select count(*) from pg_stat_activity \
+             where datname = current_database() and wait_event_type = 'Lock'",
+        )
+        .fetch_one(&mut *monitor)
+        .await
+        .unwrap();
+        if waiting >= i64::try_from(count).unwrap() {
+            return;
+        }
+        tokio::time::sleep(Duration::from_millis(10)).await;
+    }
+    panic!("{count} sessions never waited for a lock");
+}
+
+/// A removal that every connection of the pool is waiting for: it starts while the test holds a
+/// sample post, so the run stops once it has locked the sample groups; then each of `joiners`
+/// asks to join a sample group and waits for the run, on a connection of the pool. Returns the
+/// join requests and when the test let go of the post.
+async fn removal_the_whole_pool_waits_for(
+    app: &TestApp,
+    owner: &Person,
+    joiners: &[Person],
+    connect_opts: &PgConnectOptions,
+) -> (Vec<JoinHandle<(StatusCode, Value)>>, Instant) {
+    let club: Uuid = sqlx::query_scalar(
+        "select id from groups where is_sample and privacy = 'open' order by name limit 1",
+    )
+    .fetch_one(&app.db)
+    .await
+    .unwrap();
+    let post: Uuid = sqlx::query_scalar(
+        "select p.id from posts p join users u on u.id = p.author_id \
+         where u.is_sample order by p.id limit 1",
+    )
+    .fetch_one(&app.db)
+    .await
+    .unwrap();
+    let mut monitor = PgConnection::connect_with(connect_opts).await.unwrap();
+    let mut holder = PgConnection::connect_with(connect_opts).await.unwrap();
+    sqlx::query("begin").execute(&mut holder).await.unwrap();
+    sqlx::query("select 1 from posts where id = $1 for update")
+        .bind(post)
+        .execute(&mut holder)
+        .await
+        .unwrap();
+
+    let (status, body) = answer(app.send(owner.delete(URI)).await).await;
+    assert_eq!(status, StatusCode::ACCEPTED, "{body}");
+    until_waiting(&mut monitor, 1).await;
+    let joins: Vec<_> = joiners
+        .iter()
+        .map(|person| {
+            send_in_background(app, person.post(&group_uri(&json!({"id": club}), "/join")))
+        })
+        .collect();
+    until_waiting(&mut monitor, 1 + joiners.len()).await;
+
+    sqlx::query("rollback").execute(&mut holder).await.unwrap();
+    (joins, Instant::now())
+}
+
+async fn five_people(app: &TestApp) -> Vec<Person> {
+    let mut people = Vec::new();
+    for name in ["Ann One", "Ben Two", "Cat Three", "Dan Four", "Eve Five"] {
+        people.push(app.person(name, "member").await);
+    }
+    people
+}
+
+#[sqlx::test(migrator = "beacon_server::db::MIGRATOR")]
+#[cfg_attr(not(db_tests), ignore = "needs Postgres: set DATABASE_URL")]
+async fn a_removal_the_whole_pool_waits_for_still_finishes_at_once(
+    pool_opts: PgPoolOptions,
+    connect_opts: PgConnectOptions,
+) {
+    let app = app_on_a_small_pool(pool_opts, &connect_opts).await;
+    let owner = app.organisation().await;
+    let joiners = five_people(&app).await;
+    add(&app, &owner, 50).await;
+
+    let (joins, let_go) =
+        removal_the_whole_pool_waits_for(&app, &owner, &joiners, &connect_opts).await;
+    // Progress is only for show: with no connection to spare, the run skips it rather than wait
+    // for one, which would only come once the run itself had finished.
+    for join in joins {
+        let (status, body) = join.await.unwrap();
+        assert_eq!(status, StatusCode::NOT_FOUND, "the group went: {body}");
+    }
+    let elapsed = let_go.elapsed();
+    assert!(
+        elapsed < Duration::from_secs(3),
+        "the removal took {elapsed:?}"
+    );
+    let status = settled(&app, &owner).await;
+    assert_eq!(status["state"], "none", "{status}");
+}
+
+#[sqlx::test(migrator = "beacon_server::db::MIGRATOR")]
+#[cfg_attr(not(db_tests), ignore = "needs Postgres: set DATABASE_URL")]
+async fn a_refused_removal_lets_go_of_its_rows_before_it_waits_for_anything(
+    pool_opts: PgPoolOptions,
+    connect_opts: PgConnectOptions,
+) {
+    let app = app_on_a_small_pool(pool_opts, &connect_opts).await;
+    let owner = app.organisation().await;
+    let joiners = five_people(&app).await;
+    add(&app, &owner, 50).await;
+    sqlx::query(
+        "update users set manager_id = (select id from users where is_sample order by id limit 1) \
+         where id = $1",
+    )
+    .bind(joiners[0].id)
+    .execute(&app.db)
+    .await
+    .unwrap();
+
+    let (joins, let_go) =
+        removal_the_whole_pool_waits_for(&app, &owner, &joiners, &connect_opts).await;
+    // The refusal rolls back, so the requests waiting for its rows go ahead, and it says why on
+    // its own connection, not one it would have to wait for.
+    for join in joins {
+        let (status, body) = join.await.unwrap();
+        assert_eq!(status, StatusCode::OK, "joined: {body}");
+    }
+    let elapsed = let_go.elapsed();
+    assert!(
+        elapsed < Duration::from_secs(3),
+        "the refusal took {elapsed:?}"
+    );
+    let status = settled(&app, &owner).await;
+    assert_eq!(status["state"], "failed", "{status}");
+    assert!(
+        status["message"]
+            .as_str()
+            .is_some_and(|message| message.starts_with("Nothing was removed: 1 real person")),
+        "{status}"
     );
 }

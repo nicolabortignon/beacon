@@ -18,6 +18,7 @@ mod write;
 
 use std::borrow::Cow;
 use std::net::IpAddr;
+use std::time::Duration;
 
 use axum::Json;
 use axum::extract::State;
@@ -346,6 +347,23 @@ impl RunLock {
     async fn release(self) {
         let _ = sqlx::Connection::close(self.conn).await;
     }
+
+    /// Records that the run failed, with `message`, then lets go of the lock. It's written on the
+    /// run's own connection: that rolls back the transaction the run left first (sqlx sends the
+    /// rollback before anything else on the connection), freeing the rows it locked before
+    /// anything waits for the pool, whose connections may all be waiting for those rows; and the
+    /// lock is still held, so no other run starts in between. If that connection is broken, it
+    /// tries through the pool once the lock has gone.
+    async fn fail(mut self, db: &PgPool, message: &str) {
+        let recorded = record_failure(&mut self.conn, message).await;
+        self.release().await;
+        if let Err(error) = recorded {
+            tracing::warn!(error = %error, "recording the failure on the run's connection");
+            if let Err(error) = record_failure(db, message).await {
+                tracing::error!(error = %error, "recording that sample data failed");
+            }
+        }
+    }
 }
 
 /// Who asked for a run, for the audit log.
@@ -354,6 +372,9 @@ pub(crate) struct Requester {
     pub user: Uuid,
     pub ip: Option<IpAddr>,
 }
+
+/// How long a progress write waits for a connection of the pool before it's skipped.
+const PROGRESS_WAIT: Duration = Duration::from_millis(100);
 
 /// Writes progress to the status table through the pool, so it can be read while the run's
 /// transaction is open. Only writes when something changed.
@@ -368,20 +389,26 @@ impl Progress {
     }
 
     /// Records `step` (adding only) and `percent` done. Progress is only for show: if it can't
-    /// be written, the run carries on.
+    /// be written, the run carries on. Nor does it wait long for a connection: requests waiting
+    /// for the rows the run has locked can hold every connection of the pool, and none would come
+    /// back before the run finished.
     pub async fn set(&mut self, step: Option<SampleDataStep>, percent: u8) {
         let percent = i16::from(percent.min(100));
         if self.last == Some((step, percent)) {
             return;
         }
         self.last = Some((step, percent));
+        let Ok(Ok(mut conn)) = tokio::time::timeout(PROGRESS_WAIT, self.db.acquire()).await else {
+            tracing::debug!("no connection to spare for sample data progress, so it's skipped");
+            return;
+        };
         let result = sqlx::query(
             "update sample_data set progress = $1, step = coalesce($2, step), updated_at = now() \
              where state in ('adding', 'removing')",
         )
         .bind(percent)
         .bind(step.map(SampleDataStep::as_str))
-        .execute(&self.db)
+        .execute(&mut *conn)
         .await;
         if let Err(error) = result {
             tracing::warn!(error = %error, "recording sample data progress");
@@ -484,11 +511,13 @@ pub(crate) async fn add(
     tokio::spawn(async move {
         let mut progress = Progress::new(db.clone());
         let result = write::add(&mut lock.conn, &mut progress, size, requester).await;
-        if let Err(error) = result {
-            tracing::error!(error = format!("{error:#}"), "adding sample data failed");
-            fail(&db, ADD_FAILED).await;
+        match result {
+            Ok(()) => lock.release().await,
+            Err(error) => {
+                tracing::error!(error = format!("{error:#}"), "adding sample data failed");
+                lock.fail(&db, ADD_FAILED).await;
+            }
         }
-        lock.release().await;
     });
     Ok((StatusCode::ACCEPTED, Json(status)))
 }
@@ -554,35 +583,36 @@ pub(crate) async fn remove(
     tokio::spawn(async move {
         let mut progress = Progress::new(db.clone());
         let result = remove::remove(&mut lock.conn, &mut progress, requester).await;
-        if let Err(error) = result {
-            match error.downcast_ref::<remove::Refusal>() {
+        match result {
+            Ok(()) => lock.release().await,
+            Err(error) => match error.downcast_ref::<remove::Refusal>() {
                 Some(refusal) => {
                     tracing::warn!(reason = %refusal, "sample data wasn't removed");
-                    fail(&db, &refusal.to_string()).await;
+                    lock.fail(&db, &refusal.to_string()).await;
                 }
                 None => {
                     tracing::error!(error = format!("{error:#}"), "removing sample data failed");
-                    fail(&db, REMOVE_FAILED).await;
+                    lock.fail(&db, REMOVE_FAILED).await;
                 }
-            }
+            },
         }
-        lock.release().await;
     });
     Ok((StatusCode::ACCEPTED, Json(status)))
 }
 
 /// Records that the run failed, with `message` for the owner. If even that fails, the status
 /// still reads as failed once the run lets go of its lock.
-async fn fail(db: &PgPool, message: &str) {
-    let result = sqlx::query(
+async fn record_failure<'e>(
+    db: impl sqlx::PgExecutor<'e>,
+    message: &str,
+) -> Result<(), sqlx::Error> {
+    sqlx::query(
         "update sample_data set state = 'failed', message = $1, finished_at = now(), \
              updated_at = now() \
          where state in ('adding', 'removing')",
     )
     .bind(message)
     .execute(db)
-    .await;
-    if let Err(error) = result {
-        tracing::error!(error = %error, "recording that sample data failed");
-    }
+    .await?;
+    Ok(())
 }
