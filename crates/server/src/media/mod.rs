@@ -5,6 +5,7 @@
 //! `packages/core/src/media.ts`.
 
 pub(crate) mod attach;
+pub(crate) mod multipart;
 pub mod pipeline;
 pub(crate) mod processing;
 pub(crate) mod serve;

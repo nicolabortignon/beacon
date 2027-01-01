@@ -13,7 +13,7 @@ use axum::http::{StatusCode, header};
 use beacon_server::AppState;
 use common::accounts::{Call, TestApp, UPLOAD_MAX_BYTES, test_media};
 use common::groups::{answer, code};
-use common::media::{HTML, PDF, Part, SVG, multipart_body, multipart_content_type};
+use common::media::{BOUNDARY, HTML, PDF, Part, SVG, multipart_body, multipart_content_type};
 use serde_json::{Value, json};
 use sqlx::PgPool;
 use uuid::Uuid;
@@ -177,6 +177,68 @@ async fn an_upload_is_one_non_empty_part_named_file_with_a_file_name(db: PgPool)
     .await;
     assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY, "{problem}");
     assert_eq!(problem["errors"][0]["field"], "file");
+    let stored: i64 = sqlx::query_scalar("select count(*) from media")
+        .fetch_one(&app.db)
+        .await
+        .unwrap();
+    assert_eq!(stored, 0);
+}
+
+#[sqlx::test(migrator = "beacon_server::db::MIGRATOR")]
+#[cfg_attr(not(db_tests), ignore = "needs Postgres: set DATABASE_URL")]
+async fn everything_around_the_file_takes_at_most_64_kib(db: PgPool) {
+    let app = TestApp::new(db);
+    let _owner = app.organisation().await;
+    let ada = app.person("Ada", "member").await;
+    let part = |file_name: &str| {
+        format!(
+            "--{BOUNDARY}\r\nContent-Disposition: form-data; name=\"file\"; \
+             filename=\"{file_name}\"\r\n\r\n%PDF-1.7\r\n"
+        )
+    };
+    let too_much =
+        "The form data around the file is too large. Send the file alone, with a shorter name.";
+    let cases = [
+        (
+            "a part header over 64 KiB",
+            format!("{}--{BOUNDARY}--\r\n", part(&"n".repeat(66_000))),
+            too_much,
+        ),
+        (
+            "a second part with a huge header",
+            format!(
+                "{}--{BOUNDARY}\r\nContent-Disposition: form-data; name=\"more\"; \
+                 filename=\"{}\"\r\n\r\nx\r\n--{BOUNDARY}--\r\n",
+                part("a.pdf"),
+                "m".repeat(900_000)
+            ),
+            "Send one file, in a part named file, with its file name.",
+        ),
+        (
+            "a huge epilogue",
+            format!("{}--{BOUNDARY}--\r\n{}", part("a.pdf"), "e".repeat(900_000)),
+            too_much,
+        ),
+    ];
+
+    for (what, body, message) in cases {
+        let call = ada
+            .post("/api/v1/uploads")
+            .bytes(&multipart_content_type(), body.into_bytes());
+
+        let (status, problem) = answer(app.send(call).await).await;
+
+        assert_eq!(
+            status,
+            StatusCode::UNPROCESSABLE_ENTITY,
+            "{what}: {problem}"
+        );
+        assert_eq!(
+            problem["errors"],
+            json!([{"field": "file", "message": message}]),
+            "{what}"
+        );
+    }
     let stored: i64 = sqlx::query_scalar("select count(*) from media")
         .fetch_one(&app.db)
         .await

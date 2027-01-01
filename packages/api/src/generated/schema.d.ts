@@ -3953,6 +3953,15 @@ export interface operations {
                     "application/json": components["schemas"]["Attachment"];
                 };
             };
+            /** @description The body didn't arrive in full: the connection broke off. */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ApiProblem"];
+                };
+            };
             /** @description `unauthorized`. */
             401: {
                 headers: {
@@ -3964,6 +3973,15 @@ export interface operations {
             };
             /** @description `forbidden`: a cookie without `X-Beacon-Client: web`. */
             403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ApiProblem"];
+                };
+            };
+            /** @description The upload stalled: nothing arrived for 60 seconds. */
+            408: {
                 headers: {
                     [name: string]: unknown;
                 };
@@ -3989,7 +4007,7 @@ export interface operations {
                     "application/problem+json": components["schemas"]["ApiProblem"];
                 };
             };
-            /** @description `validation_failed` on `file`: not one part named `file` with a file name, an empty file, or an image that's too large, can't be read, takes over 15 seconds to process, or whose file is over 128 MiB. */
+            /** @description `validation_failed` on `file`: not one part named `file` with a file name, more than 64 KiB of form data around the file (the preamble, the part's headers, the boundaries and the epilogue together), an empty file, or an image that's too large, can't be read, takes over 15 seconds to process, or whose file is over 128 MiB. */
             422: {
                 headers: {
                     [name: string]: unknown;
@@ -4039,6 +4057,15 @@ export interface operations {
             };
             /** @description `unauthorized`. */
             401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ApiProblem"];
+                };
+            };
+            /** @description `forbidden`: a cookie without `X-Beacon-Client: web`. */
+            403: {
                 headers: {
                     [name: string]: unknown;
                 };

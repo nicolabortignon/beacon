@@ -14,6 +14,8 @@ anyhow = "1.0.105"
 argon2 = "0.6.0"
 axum = "0.8.9"
 base64 = "0.22.1"
+# Uploads: the pieces of a request body, and a buffer for the multipart reader.
+bytes = "1.12.2"
 # Tests only: an allocator that counts and caps memory, to prove image bombs are refused without
 # large allocations and to measure peak memory.
 cap = { version = "0.1.2", features = ["stats"] }
@@ -26,6 +28,8 @@ encoding_rs = "0.8.44"
 fast_image_resize = "6.2.0"
 # Query strings: the same parser serde_urlencoded uses, so failing fields can be named.
 form_urlencoded = "1.2.3"
+# Uploads: reads a request body's pieces (the Stream trait, already used by axum and tokio-util).
+futures-core = "0.3.34"
 # Random bytes for session, invite and setup tokens, straight from the operating system.
 getrandom = "0.4.4"
 # GIF decoding and encoding, frame by frame (pure Rust; LZW through weezl). Without colour
@@ -41,9 +45,9 @@ infer = { version = "0.22.0", default-features = false, features = ["alloc"] }
 # JPEG encoding (pure Rust): 4:4:4 sampling, optimised Huffman tables and ICC profiles. Its DCT is
 # derived from the Independent JPEG Group's libjpeg, credited in NOTICE as its licence asks.
 jpeg-encoder = "0.7.1"
+# Uploads: finds multipart boundaries in linear time, whatever the file holds.
+memchr = "2.8.4"
 mimalloc = "3.7.3"
-# Uploads: streams multipart/form-data bodies, so files go to disk without being held in memory.
-multer = "3.1.0"
 # Link previews: decodes file names in image URLs (the url crate already depends on it).
 percent-encoding = "2.3.2"
 # PNG decoding (pure Rust; inflate through fdeflate and miniz_oxide).

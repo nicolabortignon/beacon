@@ -15,14 +15,16 @@ anyhow.workspace = true
 argon2.workspace = true
 axum.workspace = true
 base64.workspace = true
+bytes.workspace = true
 beacon-content = { path = "../content" }
 beacon-linkpreview = { path = "../linkpreview" }
 beacon-media = { path = "../media" }
 clap.workspace = true
 form_urlencoded.workspace = true
+futures-core.workspace = true
 getrandom.workspace = true
+memchr.workspace = true
 mimalloc.workspace = true
-multer.workspace = true
 rustix.workspace = true
 serde.workspace = true
 serde_json.workspace = true

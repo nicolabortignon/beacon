@@ -2,19 +2,18 @@
 //! stores the result as an unattached upload; `DELETE /uploads/{id}` lets the uploader take an
 //! unattached one back.
 
-use std::future::Future;
 use std::time::Duration;
 
 use axum::Json;
 use axum::extract::{Path, Request, State};
 use axum::http::{HeaderMap, StatusCode, header};
-use multer::{Constraints, Multipart, SizeLimit};
 use serde::Deserialize;
 use tempfile::NamedTempFile;
 use tokio::io::AsyncWriteExt;
 use utoipa::ToSchema;
 use uuid::Uuid;
 
+use super::multipart::{self, FRAMING_LIMIT, FileUpload, Refusal};
 use super::pipeline::{self, ProcessedImage, Sniffed, VariantName};
 use super::processing;
 use super::store::storage_key;
@@ -25,7 +24,7 @@ use crate::auth::session::AuthSession;
 use crate::http::{ApiError, Problem};
 
 /// Room for the multipart framing around the file: boundaries, part headers and the file name.
-const MULTIPART_OVERHEAD: u64 = 64 * 1024;
+const MULTIPART_OVERHEAD: u64 = FRAMING_LIMIT as u64;
 /// How long a client may pause in the middle of an upload.
 const IDLE_TIMEOUT: Duration = Duration::from_secs(60);
 /// The longest an upload may take, processing included. The clean-up job removes spooled files
@@ -61,10 +60,12 @@ pub struct UploadRequest {
     responses(
         (status = 201, description = "Uploaded: an attachment that no post has yet, with an empty `altText`.", body = Attachment),
         (status = 401, description = "`unauthorized`.", body = Problem, content_type = "application/problem+json"),
+        (status = 400, description = "The body didn't arrive in full: the connection broke off.", body = Problem, content_type = "application/problem+json"),
         (status = 403, description = "`forbidden`: a cookie without `X-Beacon-Client: web`.", body = Problem, content_type = "application/problem+json"),
+        (status = 408, description = "The upload stalled: nothing arrived for 60 seconds.", body = Problem, content_type = "application/problem+json"),
         (status = 413, description = "`upload_too_large`: over `BEACON_UPLOAD_MAX_MB`.", body = Problem, content_type = "application/problem+json"),
         (status = 415, description = "Not `multipart/form-data`.", body = Problem, content_type = "application/problem+json"),
-        (status = 422, description = "`validation_failed` on `file`: not one part named `file` with a file name, an empty file, or an image that's too large, can't be read, takes over 15 seconds to process, or whose file is over 128 MiB.", body = Problem, content_type = "application/problem+json"),
+        (status = 422, description = "`validation_failed` on `file`: not one part named `file` with a file name, more than 64 KiB of form data around the file (the preamble, the part's headers, the boundaries and the epilogue together), an empty file, or an image that's too large, can't be read, takes over 15 seconds to process, or whose file is over 128 MiB.", body = Problem, content_type = "application/problem+json"),
         (status = 429, description = "`rate_limited`.", body = Problem, content_type = "application/problem+json"),
         (status = 507, description = "`storage_full`: the server has less than 2 GiB free.", body = Problem, content_type = "application/problem+json"),
     ),
@@ -110,7 +111,7 @@ fn boundary(headers: &HeaderMap) -> Result<String, ApiError> {
     headers
         .get(header::CONTENT_TYPE)
         .and_then(|value| value.to_str().ok())
-        .and_then(|value| multer::parse_boundary(value).ok())
+        .and_then(multipart::boundary)
         .ok_or_else(|| ApiError::Rejected {
             status: StatusCode::UNSUPPORTED_MEDIA_TYPE,
             detail: "Send the file as multipart/form-data, in one part named file.".to_owned(),
@@ -142,27 +143,15 @@ async fn receive(
     boundary: String,
     max: u64,
 ) -> Result<Received, ApiError> {
-    let constraints = Constraints::new().size_limit(
-        SizeLimit::new()
-            .whole_stream(max + MULTIPART_OVERHEAD)
-            .per_field(max),
-    );
-    let stream = request.into_body().into_data_stream();
-    let mut multipart = Multipart::with_constraints(stream, boundary, constraints);
-    let mut field = stalling(multipart.next_field())
-        .await?
-        .map_err(multipart_error)?
-        .ok_or_else(|| invalid_file("Choose a file to upload."))?;
-    let name = match (field.name(), field.file_name()) {
-        (Some("file"), Some(name)) => name.to_owned(),
-        _ => return Err(one_file()),
-    };
+    let body = request.into_body().into_data_stream();
+    let mut upload = FileUpload::new(body, &boundary, IDLE_TIMEOUT);
+    let name = upload.open().await.map_err(upload_error)?;
     let file = media.store().spool().map_err(anyhow::Error::new)?;
     let mut out =
         tokio::fs::File::from_std(file.as_file().try_clone().map_err(anyhow::Error::new)?);
     let mut size = 0_u64;
     let mut head = Vec::with_capacity(SNIFF_BYTES);
-    while let Some(chunk) = stalling(field.chunk()).await?.map_err(multipart_error)? {
+    while let Some(chunk) = upload.chunk().await.map_err(upload_error)? {
         size += chunk.len() as u64;
         if size > max {
             return Err(ApiError::UploadTooLarge);
@@ -173,14 +162,7 @@ async fn receive(
     }
     out.flush().await.map_err(anyhow::Error::new)?;
     drop(out);
-    drop(field);
-    if stalling(multipart.next_field())
-        .await?
-        .map_err(multipart_error)?
-        .is_some()
-    {
-        return Err(one_file());
-    }
+    upload.close().await.map_err(upload_error)?;
     if size == 0 {
         return Err(invalid_file("This file is empty."));
     }
@@ -192,27 +174,25 @@ async fn receive(
     })
 }
 
-/// Waits for the next piece of an upload, for at most [`IDLE_TIMEOUT`].
-async fn stalling<T>(next: impl Future<Output = T>) -> Result<T, ApiError> {
-    tokio::time::timeout(IDLE_TIMEOUT, next)
-        .await
-        .map_err(|_| ApiError::Rejected {
+/// What a body that isn't one readable `file` part answers.
+fn upload_error(error: multipart::Error<axum::Error>) -> ApiError {
+    match error {
+        multipart::Error::Refused(Refusal::NoFile) => invalid_file("Choose a file to upload."),
+        multipart::Error::Refused(Refusal::NotOneFile) => one_file(),
+        multipart::Error::Refused(Refusal::TooMuchFraming) => invalid_file(
+            "The form data around the file is too large. Send the file alone, with a shorter name.",
+        ),
+        multipart::Error::Refused(Refusal::Malformed) => {
+            invalid_file("The upload was cut off or malformed. Try again.")
+        }
+        multipart::Error::Stalled => ApiError::Rejected {
             status: StatusCode::REQUEST_TIMEOUT,
             detail: "The upload stalled. Try again.".to_owned(),
-        })
-}
-
-/// What a broken multipart body answers.
-fn multipart_error(error: multer::Error) -> ApiError {
-    match error {
-        multer::Error::FieldSizeExceeded { .. } | multer::Error::StreamSizeExceeded { .. } => {
-            ApiError::UploadTooLarge
-        }
-        multer::Error::StreamReadFailed(_) => ApiError::Rejected {
+        },
+        multipart::Error::Read(_) => ApiError::Rejected {
             status: StatusCode::BAD_REQUEST,
             detail: "The upload didn't arrive in full. Try again.".to_owned(),
         },
-        _ => invalid_file("The upload was cut off or malformed. Try again."),
     }
 }
 
@@ -294,6 +274,7 @@ pub(crate) async fn store_variants(
     responses(
         (status = 204, description = "Deleted."),
         (status = 401, description = "`unauthorized`.", body = Problem, content_type = "application/problem+json"),
+        (status = 403, description = "`forbidden`: a cookie without `X-Beacon-Client: web`.", body = Problem, content_type = "application/problem+json"),
         (status = 404, description = "`not_found`.", body = Problem, content_type = "application/problem+json"),
     ),
 )]
