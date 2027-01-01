@@ -90,6 +90,30 @@ describe('AnnouncementBanner', () => {
     expect(ids.map(id => document.getElementById(id)?.textContent)).toContain(office.title);
   });
 
+  it('says Dismiss for an announcement that doesn\'t ask to be acknowledged', async () => {
+    const onAcknowledge = vi.fn();
+    const {user} = renderComponent(
+      <AnnouncementBanner
+        {...office}
+        requiresAcknowledgement={false}
+        onAcknowledge={onAcknowledge}
+      />
+    );
+
+    expect(screen.queryByRole('button', {name: 'Acknowledge'})).toBeNull();
+    await user.click(screen.getByRole('button', {name: 'Dismiss'}));
+    expect(onAcknowledge).toHaveBeenCalledTimes(1);
+  });
+
+  it('has no button when the reader can\'t acknowledge it, such as their own', () => {
+    renderComponent(
+      <AnnouncementBanner {...office} canAcknowledge={false} onAcknowledge={() => {}} />
+    );
+
+    expect(screen.getByRole('article', {name: office.title})).toBeDefined();
+    expect(screen.queryByRole('button')).toBeNull();
+  });
+
   it('is pending while acknowledging: still focusable, but pressing does nothing', async () => {
     const onAcknowledge = vi.fn();
     const {user} = renderComponent(
@@ -229,6 +253,17 @@ describe('AnnouncementStrip', () => {
 
     expect(document.activeElement).toBe(acknowledgeIn('Announcement 2'));
     expect(announce).not.toHaveBeenCalled();
+  });
+
+  it('says "Announcement dismissed" when the one that went was dismissed', async () => {
+    const notice = announcementFixture(4, {requiresAcknowledgement: false});
+    const {user, show} = renderStrip([first, notice]);
+
+    await user.click(within(articleNamed('Announcement 4')).getByRole('button', {name: 'Dismiss'}));
+    show([first]);
+
+    expect(announce).toHaveBeenCalledExactlyOnceWith('Announcement dismissed');
+    expect(document.activeElement).toBe(articleNamed('Announcement 1'));
   });
 
   it('announces each acknowledgement', async () => {

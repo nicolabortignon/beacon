@@ -20,6 +20,10 @@ export interface Announcement {
   excerpt: string;
   /** The full announcement post. */
   href: NonNullable<LinkProps['href']>;
+  /** Whether it asks to be acknowledged (the default). When false, the reader dismisses it. */
+  requiresAcknowledgement?: boolean;
+  /** Whether the reader can acknowledge or dismiss it (the default); not their own announcement. */
+  canAcknowledge?: boolean;
 }
 
 export type AnnouncementBannerProps = Announcement & {
@@ -83,7 +87,8 @@ const excerptText = style({font: 'body', margin: 0, lineClamp: 3, overflowWrap: 
 /**
  * An announcement pinned above the feed until the reader acknowledges it: an "Announcement"
  * label, the title (the one link, to the full post), who posted it, where and when, the start of
- * what it says, and Acknowledge. Acknowledge is S2's primary (neutral) button, never the accent:
+ * what it says, and Acknowledge (Dismiss when it doesn't ask to be acknowledged; no button on the
+ * reader's own). It's S2's primary (neutral) button, never the accent:
  * the page has its own accent action.
  */
 export function AnnouncementBanner({
@@ -94,6 +99,8 @@ export function AnnouncementBanner({
   publishedAt,
   excerpt,
   href,
+  requiresAcknowledgement = true,
+  canAcknowledge = true,
   onAcknowledge,
   isAcknowledging = false
 }: AnnouncementBannerProps) {
@@ -129,14 +136,16 @@ export function AnnouncementBanner({
       <p id={excerptId} className={excerptText}>
         {excerpt}
       </p>
-      <Button
-        variant="primary"
-        isPending={isAcknowledging}
-        onPress={onAcknowledge}
-        aria-describedby={titleId}
-        styles={style({alignSelf: 'start'})}>
-        Acknowledge
-      </Button>
+      {canAcknowledge && (
+        <Button
+          variant="primary"
+          isPending={isAcknowledging}
+          onPress={onAcknowledge}
+          aria-describedby={titleId}
+          styles={style({alignSelf: 'start'})}>
+          {requiresAcknowledgement ? 'Acknowledge' : 'Dismiss'}
+        </Button>
+      )}
     </article>
   );
 }
@@ -197,6 +206,8 @@ export function AnnouncementStrip({
   const acknowledged = useRef(new Set<string>());
   // The banner whose Acknowledge was pressed last, which has focus unless the reader moved on.
   const focusOwner = useRef<string | null>(null);
+  // Of those, the ones that were dismissed rather than acknowledged, for what screen readers hear.
+  const dismissed = useRef(new Set<string>());
 
   // A layout effect: the gone banner is already out of the DOM, and focus moves before paint.
   useLayoutEffect(() => {
@@ -212,7 +223,11 @@ export function AnnouncementStrip({
       focusOwner.current = null;
       if (focusWasLost()) focusTargetAfter(before, owner, remaining, section.current)?.focus();
     }
-    announce('Announcement acknowledged');
+    // What the reader did last: the banner they pressed, if it's one that went.
+    const last = owner !== null && gone.includes(owner) ? owner : gone[gone.length - 1];
+    const wasDismissed = last !== undefined && dismissed.current.has(last);
+    for (const id of gone) dismissed.current.delete(id);
+    announce(wasDismissed ? 'Announcement dismissed' : 'Announcement acknowledged');
   }, [announcements]);
 
   if (announcements.length === 0) return null;
@@ -225,6 +240,9 @@ export function AnnouncementStrip({
           isAcknowledging={acknowledgingIds?.has(announcement.id) ?? false}
           onAcknowledge={() => {
             acknowledged.current.add(announcement.id);
+            if (announcement.requiresAcknowledgement === false) {
+              dismissed.current.add(announcement.id);
+            }
             focusOwner.current = announcement.id;
             onAcknowledge(announcement.id);
           }}
