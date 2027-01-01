@@ -27,7 +27,7 @@
 | **Order** | Per socket, events arrive in stream order, each once. Replayed events come before `ready`, live ones after it. Several changes to the same counts in one delivery batch may be merged into the last one (`reactions.changed`, `poll.changed`, `seen.changed`). |
 | **Opening** | After the handshake the server sends, in order: `resync` if a `cursor` was sent but can't be used; the missed events if it can; then `ready`. Without a `cursor`, just `ready`. |
 | **Client messages** | None are needed; the server ignores text and binary messages up to 1 KiB and closes with `1009` on larger ones. It answers pings, and browsers answer its pings. |
-| **Migration** | `0015_realtime.sql` (numbered by the coordinator; Altair took 0008): `realtime_outbox`, `realtime_events`, `realtime_state` (below). |
+| **Migration** | `0012_realtime.sql` (numbered by the coordinator, after develop's `0011_search`): `realtime_outbox`, `realtime_events`, `realtime_state` (below). |
 
 ### Event types
 
@@ -92,7 +92,7 @@ Counts are read when the event is delivered, not when it was written, so the las
 | Client backoff (`packages/realtime`) | 1 s doubling to 30 s, full jitter; reset on `ready` | 1,500 clients don't return at once after a restart. |
 | Client watchdog | no message for 2 × `heartbeatSeconds` + 10 s (60 s) | Then it closes and reconnects. |
 
-### Migration `0015_realtime.sql`
+### Migration `0012_realtime.sql`
 
 ```sql
 -- Written by each change, in its transaction; emptied by the sequencer.
