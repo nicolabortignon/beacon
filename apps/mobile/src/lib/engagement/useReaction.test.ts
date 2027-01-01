@@ -1,0 +1,103 @@
+// @vitest-environment jsdom
+// useReaction against stand-in API calls that each test answers when it chooses: the choice shows
+// at once, requests go one at a time, and a failure goes back to the server's summary.
+
+import type { ReactionSummary, ReactionType } from '@beacon/core';
+import { act, cleanup, renderHook } from '@testing-library/react';
+import { afterEach, describe, expect, it, vi } from 'vitest';
+import type { ApiClient, ApiResult } from '../api';
+import { removeReaction, setReaction } from '../engagementApi';
+import { useReaction } from './useReaction';
+
+vi.mock('../engagementApi', () => ({ setReaction: vi.fn(), removeReaction: vi.fn() }));
+
+const api = {} as ApiClient;
+
+const summary = (counts: Partial<Record<ReactionType, number>> = {}, viewerReaction: ReactionType | null = null): ReactionSummary => {
+  const all = { like: 0, love: 0, celebrate: 0, thanks: 0, insightful: 0, funny: 0, sad: 0, ...counts };
+  return { counts: all, total: Object.values(all).reduce((sum, value) => sum + value, 0), viewerReaction };
+};
+
+/** Each call waits until the test answers it. */
+function server() {
+  const calls: { reaction: ReactionType | null; answer: (result: ApiResult<ReactionSummary>) => Promise<void> }[] = [];
+  const pending = (reaction: ReactionType | null) =>
+    new Promise<ApiResult<ReactionSummary>>((resolve) => {
+      calls.push({ reaction, answer: (result) => act(async () => resolve(result)) });
+    });
+  vi.mocked(setReaction).mockImplementation((_api, _target, type) => pending(type));
+  vi.mocked(removeReaction).mockImplementation(() => pending(null));
+  return calls;
+}
+
+const networkError: ApiResult<ReactionSummary> = { ok: false, error: { kind: 'network' } };
+
+function renderReaction(initial: ReactionSummary) {
+  const onConfirmed = vi.fn();
+  const onFailed = vi.fn();
+  const hook = renderHook((props: { summary: ReactionSummary }) => useReaction({ api, target: { kind: 'post', id: 'p-1' }, summary: props.summary, onConfirmed, onFailed }), {
+    initialProps: { summary: initial },
+  });
+  return { hook, onConfirmed, onFailed, shown: () => hook.result.current.shown };
+}
+
+afterEach(() => {
+  cleanup();
+  vi.clearAllMocks();
+});
+
+describe('useReaction', () => {
+  it('shows a tap as Like at once, then the server’s summary', async () => {
+    const calls = server();
+    const { hook, shown, onConfirmed } = renderReaction(summary({ love: 1 }));
+    act(() => hook.result.current.tap());
+    expect(shown()).toEqual(summary({ like: 1, love: 1 }, 'like'));
+    expect(calls.map((call) => call.reaction)).toEqual(['like']);
+    await calls[0]!.answer({ ok: true, data: summary({ like: 4, love: 1 }, 'like') });
+    expect(shown()).toEqual(summary({ like: 4, love: 1 }, 'like'));
+    expect(onConfirmed).toHaveBeenCalledWith(summary({ like: 4, love: 1 }, 'like'));
+  });
+
+  it('removes the person’s reaction on a second tap', async () => {
+    const calls = server();
+    const { hook, shown } = renderReaction(summary({ celebrate: 2 }, 'celebrate'));
+    act(() => hook.result.current.tap());
+    expect(shown()).toEqual(summary({ celebrate: 1 }));
+    expect(calls.map((call) => call.reaction)).toEqual([null]);
+  });
+
+  it('waits for each answer, then sends only the latest choice', async () => {
+    const calls = server();
+    const { hook, shown, onConfirmed } = renderReaction(summary());
+    act(() => hook.result.current.tap());
+    act(() => hook.result.current.tap());
+    act(() => hook.result.current.choose('thanks'));
+    expect(calls).toHaveLength(1);
+    expect(shown()).toEqual(summary({ thanks: 1 }, 'thanks'));
+
+    await calls[0]!.answer({ ok: true, data: summary({ like: 1 }, 'like') });
+    // The first answer isn't the person's latest choice, so it isn't passed on yet.
+    expect(onConfirmed).not.toHaveBeenCalled();
+    expect(calls.map((call) => call.reaction)).toEqual(['like', 'thanks']);
+    await calls[1]!.answer({ ok: true, data: summary({ thanks: 1 }, 'thanks') });
+    expect(shown()).toEqual(summary({ thanks: 1 }, 'thanks'));
+    expect(onConfirmed).toHaveBeenCalledTimes(1);
+  });
+
+  it('goes back to the server’s summary and reports the error when sending fails', async () => {
+    const calls = server();
+    const { hook, shown, onFailed } = renderReaction(summary({ like: 3 }, 'like'));
+    act(() => hook.result.current.choose('love'));
+    expect(shown()).toEqual(summary({ like: 2, love: 1 }, 'love'));
+    await calls[0]!.answer(networkError);
+    expect(shown()).toEqual(summary({ like: 3 }, 'like'));
+    expect(onFailed).toHaveBeenCalledWith({ kind: 'network' });
+  });
+
+  it('takes a reloaded summary when nothing is being sent', () => {
+    server();
+    const { hook, shown } = renderReaction(summary());
+    hook.rerender({ summary: summary({ sad: 2 }, 'sad') });
+    expect(shown()).toEqual(summary({ sad: 2 }, 'sad'));
+  });
+});
