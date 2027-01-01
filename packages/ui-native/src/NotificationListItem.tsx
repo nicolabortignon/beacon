@@ -9,6 +9,8 @@ import { useTheme } from './theme';
 export interface NotificationListItemProps {
   /** Who did it; bold, and the avatar's initials. */
   actorName: string;
+  /** Their account ID, which gives the avatar their own Spectrum 2 colour, as everywhere else. Grey without. */
+  actorId?: string;
   /** What they did, in sentence case without a full stop: "mentioned you in", "replied to your post in". */
   action: string;
   /** Where or what it happened to, in bold, e.g. a group's name. */
@@ -26,12 +28,13 @@ export interface NotificationListItemProps {
 }
 
 /**
- * A notification in a list: the actor's initials, "**Ada Lovelace** mentioned you in **Design**", an
- * excerpt and the time, with a dot while unread. One button for screen readers, at least the
- * platform's touch target tall; pressed rows turn grey.
+ * A notification in a list: the actor's initials in their own colour, "**Ada Lovelace** mentioned
+ * you in **Design**", an excerpt and the time, with a dot while unread. One button for screen
+ * readers, at least the platform's touch target tall; pressed rows turn grey.
  */
 export function NotificationListItem({
   actorName,
+  actorId,
   action,
   target,
   excerpt,
@@ -66,7 +69,7 @@ export function NotificationListItem({
         style,
       ]}
     >
-      <Avatar name={actorName} size={40} />
+      <Avatar name={actorName} id={actorId} size={40} />
       <View style={{ flex: 1, gap: spacing[50] }}>
         <Text>
           {segments.map((segment, index) => (
