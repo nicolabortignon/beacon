@@ -744,7 +744,7 @@ async fn every_post_answer_carries_engagement_and_media_placeholders(db: PgPool)
 
 #[sqlx::test(migrator = "beacon_server::db::MIGRATOR")]
 #[cfg_attr(not(db_tests), ignore = "needs Postgres: set DATABASE_URL")]
-async fn new_posts_take_attachments_a_poll_and_link_preview_but_refuse_them_for_now(db: PgPool) {
+async fn new_posts_take_attachments_a_poll_and_link_preview_but_refuse_polls_for_now(db: PgPool) {
     let app = TestApp::new(db);
     let _owner = app.organisation().await;
     let ada = app.person("Ada", "member").await;
@@ -763,15 +763,18 @@ async fn new_posts_take_attachments_a_poll_and_link_preview_but_refuse_them_for_
         assert_placeholders(&post);
     }
 
-    let not_yet = [
-        (
-            json!({"body": "Photos", "attachments": [{"id": upload, "altText": "A photo"}]}),
-            "attachments",
-        ),
-        (
+    // Attachments work (see attachments.rs); an upload that isn't there is refused.
+    let (status, problem) = answer(
+        app.send(create(
             json!({"body": "Files", "attachments": [{"id": upload}]}),
-            "attachments",
-        ),
+        ))
+        .await,
+    )
+    .await;
+    assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY);
+    assert_eq!(problem["errors"][0]["field"], "attachments[0].id");
+
+    let not_yet = [
         (
             json!({"body": "Lunch?", "poll": {"options": ["Yes", "No"]}}),
             "poll",
@@ -872,7 +875,7 @@ async fn a_replay_ignores_the_link_preview_setting(db: PgPool) {
 
 #[sqlx::test(migrator = "beacon_server::db::MIGRATOR")]
 #[cfg_attr(not(db_tests), ignore = "needs Postgres: set DATABASE_URL")]
-async fn edits_change_at_least_one_field_and_refuse_attachments_and_polls_for_now(db: PgPool) {
+async fn edits_change_at_least_one_field_and_refuse_polls(db: PgPool) {
     let app = TestApp::new(db);
     let _owner = app.organisation().await;
     let ada = app.person("Ada", "member").await;
@@ -901,8 +904,9 @@ async fn edits_change_at_least_one_field_and_refuse_attachments_and_polls_for_no
         ),
         (
             json!({"attachments": [{"id": Uuid::now_v7(), "altText": "A photo"}]}),
-            "attachments",
-            "Not available yet.",
+            "attachments[0].id",
+            "This upload isn't available: it may be on another post or deleted. Upload the file \
+             again.",
         ),
         (
             json!({"body": "With a poll", "poll": {"options": ["Yes", "No"]}}),

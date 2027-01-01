@@ -411,8 +411,9 @@ export interface paths {
          *     returns that post with `200` instead of posting again; reusing the key for a different post
          *     is `validation_failed` on `Idempotency-Key`.
          *     Creating posts and groups shares one limit: 20 a minute per person.
-         *     Attachments and polls aren't available yet: asking for either is `validation_failed` on that
-         *     field. `linkPreview` is accepted and ignored.
+         *     Attachments are up to 10 of the caller's unattached uploads, in display order; with them the
+         *     body may be empty. Polls aren't available yet: asking for one is `validation_failed` on
+         *     `poll`. `linkPreview` is accepted and ignored.
          */
         post: operations["createPost"];
         delete?: never;
@@ -684,10 +685,11 @@ export interface paths {
         head?: never;
         /**
          * Edit a post
-         * @description Replaces a post's body; the earlier version is kept. For its author, unless the group is
-         *     archived (`group_archived`). Send at least one field. Attachments aren't available yet:
-         *     anything but an empty list is `validation_failed` on `attachments`. `linkPreview` is accepted
-         *     and ignored.
+         * @description Changes a post's body, attachments or link preview setting; the earlier body is kept. For its
+         *     author, unless the group is archived (`group_archived`). Send at least one field.
+         *     `attachments` replaces the whole list: the post's own attachments and the author's
+         *     unattached uploads, in display order; those left out are detached. The body may be empty
+         *     while the post has attachments. `linkPreview` is accepted and ignored.
          */
         patch: operations["updatePost"];
         trace?: never;
@@ -1000,15 +1002,16 @@ export interface components {
         /** @description A new post. */
         CreatePostRequest: {
             /**
-             * @description Up to 10 uploads of the caller's, in display order; not with a poll. Not available yet:
-             *     anything but an empty list is `validation_failed`.
+             * @description Up to 10 of the caller's unattached uploads, in display order; not with a poll. With
+             *     attachments the body may be empty.
              */
             attachments?: components["schemas"]["AttachmentInput"][];
             /**
-             * @description Beacon Markdown: 1 to 20,000 characters after trimming, at least one of them visible,
-             *     mentioning at most 50 people and using at most 30 hashtags. No control characters but tab
-             *     and newline. Lists and quotes nest at most 19 levels deep, and no line may be indented so
-             *     that the apps could show it as code where CommonMark continues a paragraph.
+             * @description Beacon Markdown: up to 20,000 characters after trimming, at least one of them visible
+             *     unless the body is empty, which only a post with attachments may be. Mentioning at most
+             *     50 people and using at most 30 hashtags. No control characters but tab and newline.
+             *     Lists and quotes nest at most 19 levels deep, and no line may be indented so that the
+             *     apps could show it as code where CommonMark continues a paragraph.
              * @example Welcome, @[Ada Lovelace](user:0190f5a4-1c2d-7e3f-8a9b-0c1d2e3f4a5b)! #hello
              */
             body: string;
@@ -1581,8 +1584,9 @@ export interface components {
          */
         UpdatePostRequest: {
             /**
-             * @description The whole new list, in display order: keep, reorder, add, remove or describe. Not
-             *     available yet: anything but an empty list is `validation_failed`.
+             * @description The whole new list, in display order: keep, reorder, add, remove or describe. Each is one
+             *     of the post's attachments or an unattached upload of the author's; those left out are
+             *     detached. A post with a poll takes none.
              */
             attachments?: components["schemas"]["AttachmentInput"][];
             /**
@@ -2858,7 +2862,7 @@ export interface operations {
                     "application/problem+json": components["schemas"]["ApiProblem"];
                 };
             };
-            /** @description `validation_failed`: the body, attachments or a poll (not available yet), or an `Idempotency-Key` that's malformed or was used for a different post. */
+            /** @description `validation_failed`: the body, attachments, a poll (not available yet), or an `Idempotency-Key` that's malformed or was used for a different post. */
             422: {
                 headers: {
                     [name: string]: unknown;
@@ -3618,7 +3622,7 @@ export interface operations {
                     "application/problem+json": components["schemas"]["ApiProblem"];
                 };
             };
-            /** @description `validation_failed`: the body, attachments (not available yet), a `poll`, or no field at all. */
+            /** @description `validation_failed`: the body, attachments, a `poll`, or no field at all. */
             422: {
                 headers: {
                     [name: string]: unknown;

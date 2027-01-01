@@ -1624,7 +1624,7 @@
           "posts"
         ],
         "summary": "Write a post",
-        "description": "Posts to a group, for members (or only admins and moderators, when posting is limited to\nthem). Never in an archived group (`group_archived`). With an `Idempotency-Key`, repeating\nthe request (same group, and the body the post was first written with, even after edits)\nreturns that post with `200` instead of posting again; reusing the key for a different post\nis `validation_failed` on `Idempotency-Key`.\nCreating posts and groups shares one limit: 20 a minute per person.\nAttachments and polls aren't available yet: asking for either is `validation_failed` on that\nfield. `linkPreview` is accepted and ignored.",
+        "description": "Posts to a group, for members (or only admins and moderators, when posting is limited to\nthem). Never in an archived group (`group_archived`). With an `Idempotency-Key`, repeating\nthe request (same group, and the body the post was first written with, even after edits)\nreturns that post with `200` instead of posting again; reusing the key for a different post\nis `validation_failed` on `Idempotency-Key`.\nCreating posts and groups shares one limit: 20 a minute per person.\nAttachments are up to 10 of the caller's unattached uploads, in display order; with them the\nbody may be empty. Polls aren't available yet: asking for one is `validation_failed` on\n`poll`. `linkPreview` is accepted and ignored.",
         "operationId": "createPost",
         "parameters": [
           {
@@ -1722,7 +1722,7 @@
             }
           },
           "422": {
-            "description": "`validation_failed`: the body, attachments or a poll (not available yet), or an `Idempotency-Key` that's malformed or was used for a different post.",
+            "description": "`validation_failed`: the body, attachments, a poll (not available yet), or an `Idempotency-Key` that's malformed or was used for a different post.",
             "content": {
               "application/problem+json": {
                 "schema": {
@@ -2728,7 +2728,7 @@
           "posts"
         ],
         "summary": "Edit a post",
-        "description": "Replaces a post's body; the earlier version is kept. For its author, unless the group is\narchived (`group_archived`). Send at least one field. Attachments aren't available yet:\nanything but an empty list is `validation_failed` on `attachments`. `linkPreview` is accepted\nand ignored.",
+        "description": "Changes a post's body, attachments or link preview setting; the earlier body is kept. For its\nauthor, unless the group is archived (`group_archived`). Send at least one field.\n`attachments` replaces the whole list: the post's own attachments and the author's\nunattached uploads, in display order; those left out are detached. The body may be empty\nwhile the post has attachments. `linkPreview` is accepted and ignored.",
         "operationId": "updatePost",
         "parameters": [
           {
@@ -2804,7 +2804,7 @@
             }
           },
           "422": {
-            "description": "`validation_failed`: the body, attachments (not available yet), a `poll`, or no field at all.",
+            "description": "`validation_failed`: the body, attachments, a `poll`, or no field at all.",
             "content": {
               "application/problem+json": {
                 "schema": {
@@ -3790,11 +3790,11 @@
             "items": {
               "$ref": "#/components/schemas/AttachmentInput"
             },
-            "description": "Up to 10 uploads of the caller's, in display order; not with a poll. Not available yet:\nanything but an empty list is `validation_failed`."
+            "description": "Up to 10 of the caller's unattached uploads, in display order; not with a poll. With\nattachments the body may be empty."
           },
           "body": {
             "type": "string",
-            "description": "Beacon Markdown: 1 to 20,000 characters after trimming, at least one of them visible,\nmentioning at most 50 people and using at most 30 hashtags. No control characters but tab\nand newline. Lists and quotes nest at most 19 levels deep, and no line may be indented so\nthat the apps could show it as code where CommonMark continues a paragraph.",
+            "description": "Beacon Markdown: up to 20,000 characters after trimming, at least one of them visible\nunless the body is empty, which only a post with attachments may be. Mentioning at most\n50 people and using at most 30 hashtags. No control characters but tab and newline.\nLists and quotes nest at most 19 levels deep, and no line may be indented so that the\napps could show it as code where CommonMark continues a paragraph.",
             "example": "Welcome, @[Ada Lovelace](user:0190f5a4-1c2d-7e3f-8a9b-0c1d2e3f4a5b)! #hello"
           },
           "linkPreview": {
@@ -5208,7 +5208,7 @@
             "items": {
               "$ref": "#/components/schemas/AttachmentInput"
             },
-            "description": "The whole new list, in display order: keep, reorder, add, remove or describe. Not\navailable yet: anything but an empty list is `validation_failed`."
+            "description": "The whole new list, in display order: keep, reorder, add, remove or describe. Each is one\nof the post's attachments or an unattached upload of the author's; those left out are\ndetached. A post with a poll takes none."
           },
           "body": {
             "type": "string",

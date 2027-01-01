@@ -105,8 +105,9 @@ pub(crate) async fn home(
     .fetch_all(&auth.db)
     .await?;
     let (rows, next_cursor) = page::split(rows, limit, post_cursor);
+    let mut conn = auth.db.acquire().await?;
     Ok(Json(FeedPage {
-        items: posts::into_posts(rows, &auth.user)?,
+        items: posts::into_posts(&mut conn, rows, &auth.user).await?,
         next_cursor,
         seen_post_id,
     }))
@@ -227,9 +228,10 @@ pub(crate) async fn group(
     .fetch_all(&auth.db)
     .await?;
     let (rows, next_cursor) = page::split(rows, limit, post_cursor);
+    let mut conn = auth.db.acquire().await?;
     Ok(Json(GroupPostsPage {
-        pinned: posts::into_posts(pinned, &auth.user)?,
-        items: posts::into_posts(rows, &auth.user)?,
+        pinned: posts::into_posts(&mut conn, pinned, &auth.user).await?,
+        items: posts::into_posts(&mut conn, rows, &auth.user).await?,
         next_cursor,
     }))
 }
@@ -291,9 +293,10 @@ pub(crate) async fn hashtag(
     .fetch_all(&auth.db)
     .await?;
     let (rows, next_cursor) = page::split(rows, limit, post_cursor);
+    let mut conn = auth.db.acquire().await?;
     Ok(Json(HashtagPostsPage {
         tag,
-        items: posts::into_posts(rows, &auth.user)?,
+        items: posts::into_posts(&mut conn, rows, &auth.user).await?,
         next_cursor,
     }))
 }

@@ -4,6 +4,7 @@
 //! `media` table describes each item and who may read it. The API types mirror
 //! `packages/core/src/media.ts`.
 
+pub(crate) mod attach;
 pub mod pipeline;
 pub(crate) mod serve;
 pub mod store;
