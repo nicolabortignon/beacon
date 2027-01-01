@@ -36,12 +36,12 @@ describe('AppShell', () => {
     renderApp('/');
 
     const main = await screen.findByRole('main');
-    expect(within(main).getByRole('heading', {name: 'Your feed is on its way'})).toBeDefined();
+    expect(within(main).getByRole('heading', {level: 1, name: 'Home'})).toBeDefined();
   });
 
   it("starts the tab order with a link that skips to the page's heading", async () => {
     const {user} = renderApp('/');
-    const heading = await screen.findByRole('heading', {level: 1, name: 'Your feed is on its way'});
+    const heading = await screen.findByRole('heading', {level: 1, name: 'Home'});
 
     await user.tab();
 
@@ -53,13 +53,13 @@ describe('AppShell', () => {
 
   it("moves focus to the new page's heading after navigating, but not on the first load", async () => {
     const {user} = renderApp('/');
-    const home = await screen.findByRole('heading', {level: 1, name: 'Your feed is on its way'});
+    const home = await screen.findByRole('heading', {level: 1, name: 'Home'});
     expect(document.activeElement).not.toBe(home);
 
     const nav = screen.getByRole('navigation', {name: 'Main'});
     await user.click(within(nav).getByRole('link', {name: 'Groups'}));
 
-    const groups = await screen.findByRole('heading', {level: 1, name: 'Groups are on their way'});
+    const groups = await screen.findByRole('heading', {level: 1, name: 'Groups'});
     await waitFor(() => expect(document.activeElement).toBe(groups));
   });
 
@@ -110,7 +110,7 @@ describe('AppShell', () => {
 
   it('goes to the sign-in page, and back afterwards, when the session ends while in use', async () => {
     const {user, api, router} = renderApp('/groups');
-    await screen.findByRole('heading', {name: 'Groups are on their way'});
+    await screen.findByRole('heading', {level: 1, name: 'Groups'});
     // Revoked from another device: every request is now refused.
     api.setUser(null);
     api.on('GET /api/v1/users', () => problem(401, 'unauthorized'));
@@ -155,7 +155,7 @@ describe('AppShell', () => {
     await user.click(await screen.findByRole('link', {name: 'Groups'}));
 
     await waitFor(() => expect(router.state.location.pathname).toBe('/groups'));
-    expect(await screen.findByRole('heading', {name: 'Groups are on their way'})).toBeDefined();
+    expect(await screen.findByRole('heading', {level: 1, name: 'Groups'})).toBeDefined();
   });
 });
 
@@ -202,12 +202,12 @@ describe('navigation overlay', () => {
     await user.click(await screen.findByRole('button', {name: 'Open navigation'}));
     const dialog = await screen.findByRole('dialog', {name: 'Navigation'});
     await user.click(within(dialog).getByRole('link', {name: 'Groups'}));
-    await screen.findByRole('heading', {name: 'Groups are on their way'});
+    await screen.findByRole('heading', {level: 1, name: 'Groups'});
     expect(overlay()).toBeNull();
 
     await act(async () => router.history.back());
 
-    await screen.findByRole('heading', {name: 'Your feed is on its way'});
+    await screen.findByRole('heading', {level: 1, name: 'Home'});
     expect(overlay()).toBeNull();
   });
 });

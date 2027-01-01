@@ -41,6 +41,20 @@ export function formatLastActive(iso: string, now = Date.now()): string {
   return `Active on ${formatDate(iso)}`;
 }
 
+/**
+ * When something was posted, briefly: "just now" within a minute, then "5 minutes ago",
+ * "3 hours ago", "yesterday" and so on up to a week, then the date ("5 Jan 2027"). A time in the
+ * future (a clock running fast) counts as just now.
+ */
+export function formatRelativeTime(iso: string, now = Date.now()): string {
+  const ago = Math.max(0, Math.round((now - new Date(iso).getTime()) / 1000));
+  if (ago < MINUTE) return 'just now';
+  if (ago < HOUR) return relative.format(-Math.floor(ago / MINUTE), 'minute');
+  if (ago < DAY) return relative.format(-Math.floor(ago / HOUR), 'hour');
+  if (ago < 7 * DAY) return relative.format(-Math.floor(ago / DAY), 'day');
+  return formatDate(iso);
+}
+
 /** The time of day in `timeZone` ("14:05"), or null when the zone isn't one the browser knows. */
 export function formatLocalTime(timeZone: string, now = Date.now()): string | null {
   try {

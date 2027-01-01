@@ -38,6 +38,18 @@ export default defineConfig({
             {
               name: 's2-styles',
               test: /macro-(.*)\.css$|@react-spectrum[\\/]s2[\\/].*\.css$/
+            },
+            // A group also takes the modules its own depend on. React is one of Lexical's, so it
+            // gets a group of its own first: otherwise every page would load Lexical with it.
+            {
+              name: 'react',
+              test: /node_modules[\\/](?:react|react-dom|scheduler)[\\/]/,
+              priority: 1
+            },
+            // The composer's editor, loaded only where someone writes a post.
+            {
+              name: 'lexical',
+              test: /node_modules[\\/](?:lexical|@lexical)[\\/]/
             }
           ]
         }

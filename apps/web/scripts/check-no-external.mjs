@@ -4,7 +4,9 @@
 //   fallback font stacks but loads nothing;
 // - any absolute http(s) URL in a text file (HTML, JS, CSS...) that isn't one of the few
 //   identifiers below, which appear in the bundle but are never requested. Binary files are
-//   skipped: font metadata, for instance, can hold licence URLs.
+//   skipped: font metadata, for instance, can hold licence URLs;
+// - any HTML page that doesn't turn off DNS prefetching: posts link anywhere, and browsers would
+//   otherwise look up the hosts of the links on screen before anyone follows them.
 //
 // Usage: node scripts/check-no-external.mjs [dir]   (default: dist next to this script)
 import {existsSync, readdirSync, readFileSync} from 'node:fs';
@@ -14,6 +16,7 @@ import {fileURLToPath} from 'node:url';
 const TYPEKIT = /typekit/i;
 const ABSOLUTE_URL = /https?:\/\/[^\s"'`()<>\\]+/g;
 const TEXT_FILE = /\.(html|js|mjs|css|json|svg|txt|webmanifest)$/i;
+const DNS_PREFETCH_OFF = /<meta\s+http-equiv=["']x-dns-prefetch-control["']\s+content=["']off["']/i;
 
 const ALLOWED_URLS = [
   // XML namespace identifiers (SVG, XLink, MathML, XML), used by React DOM and S2's icons.
@@ -21,7 +24,14 @@ const ALLOWED_URLS = [
   // The page React's production error messages point to; shown as text, not fetched.
   /^https:\/\/react\.dev\/errors\//,
   // TanStack Router's fallback origin for parsing URLs when the page has none.
-  /^http:\/\/localhost$/
+  /^http:\/\/localhost$/,
+  // The page Lexical's production error messages point to; shown as text, not fetched.
+  /^https:\/\/lexical\.dev\/docs\/error$/,
+  // A scheme followed by nothing but one template placeholder names no host: code that adds a
+  // scheme to an address it was given (Lexical's link helpers; markdown-it's and linkify-it's
+  // normalisers, in @beacon/core's parser). A placeholder with a host or path around it is still
+  // reported.
+  /^https?:\/\/\$\{[\w$.]+\}$/
 ];
 
 /**
@@ -62,6 +72,18 @@ export function findExternalUrls(dir) {
     );
 }
 
+/**
+ * Lists the HTML pages under `dir` (relative paths) that don't turn off DNS prefetching.
+ *
+ * @param {string} dir
+ * @returns {string[]}
+ */
+export function findDnsPrefetchingPages(dir) {
+  return listFiles(dir)
+    .filter(file => /\.html$/i.test(file) && !DNS_PREFETCH_OFF.test(readFileSync(file, 'utf8')))
+    .map(file => path.relative(dir, file));
+}
+
 function main() {
   const dir = path.resolve(
     process.argv[2] ?? fileURLToPath(new URL('../dist', import.meta.url))
@@ -72,6 +94,7 @@ function main() {
   }
   const typekit = findTypekitReferences(dir);
   const urls = findExternalUrls(dir);
+  const prefetching = findDnsPrefetchingPages(dir);
   if (typekit.length > 0) {
     console.error(
       'check-no-external: the build references Typekit, a third-party font CDN, in:\n' +
@@ -88,7 +111,14 @@ function main() {
         'in scripts/check-no-external.mjs.'
     );
   }
-  if (typekit.length > 0 || urls.length > 0) process.exit(1);
+  if (prefetching.length > 0) {
+    console.error(
+      'check-no-external: these pages let the browser look up linked hosts ahead of time:\n' +
+        prefetching.map(file => `  - ${file}\n`).join('') +
+        'Add <meta http-equiv="x-dns-prefetch-control" content="off"> to their <head>.'
+    );
+  }
+  if (typekit.length > 0 || urls.length > 0 || prefetching.length > 0) process.exit(1);
   console.log(
     `check-no-external: no Typekit references or external URLs in ${path.relative(process.cwd(), dir) || '.'}`
   );

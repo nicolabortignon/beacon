@@ -1,5 +1,6 @@
 import {ApiError} from '@beacon/api';
 import {QueryClient} from '@tanstack/react-query';
+import {unsentPostsKey} from './unsent';
 
 function isClientError(error: Error): boolean {
   return error instanceof ApiError && error.status >= 400 && error.status < 500;
@@ -11,11 +12,14 @@ function isClientError(error: Error): boolean {
  * won't change its answer.
  */
 export function createQueryClient({maxRetries = 3}: {maxRetries?: number} = {}): QueryClient {
-  return new QueryClient({
+  const queryClient = new QueryClient({
     defaultOptions: {
       queries: {
         retry: (failureCount, error) => !isClientError(error) && failureCount < maxRetries
       }
     }
   });
+  // Posts that weren't published stay until they're sent or discarded, or the reader signs out.
+  queryClient.setQueryDefaults(unsentPostsKey, {gcTime: Infinity, staleTime: Infinity});
+  return queryClient;
 }
