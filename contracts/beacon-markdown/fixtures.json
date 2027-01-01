@@ -3297,6 +3297,138 @@
     "ambiguousIndentLine": 2
   },
   {
+    "name": "a heading as the destination of a later definition in nested quotes, which hides the paragraph after it",
+    "input": "[r]: /a\n\n>> [r]:\n    #\n    Hi @[Vera](user:0190a1b2-c3d4-7e5f-8a9b-0c1d2e3f4a5b) #launch https://evil.test/\n\nSee https://good.test/",
+    "ast": [
+      {
+        "type": "quote",
+        "children": [
+          {
+            "type": "quote",
+            "children": [
+              {
+                "type": "paragraph",
+                "children": [
+                  {
+                    "type": "text",
+                    "text": "r:"
+                  }
+                ]
+              }
+            ]
+          }
+        ]
+      },
+      {
+        "type": "code",
+        "lang": null,
+        "text": "#\nHi @[Vera](user:0190a1b2-c3d4-7e5f-8a9b-0c1d2e3f4a5b) #launch https://evil.test/"
+      },
+      {
+        "type": "paragraph",
+        "children": [
+          {
+            "type": "text",
+            "text": "See "
+          },
+          {
+            "type": "link",
+            "href": "https://good.test/",
+            "children": [
+              {
+                "type": "text",
+                "text": "https://good.test/"
+              }
+            ]
+          }
+        ]
+      }
+    ],
+    "mentions": [],
+    "hashtags": [],
+    "links": [
+      "https://good.test/"
+    ],
+    "plainText": "r:\n#\nHi @[Vera](user:0190a1b2-c3d4-7e5f-8a9b-0c1d2e3f4a5b) #launch https://evil.test/\nSee https://good.test/",
+    "ambiguousIndentLine": 4
+  },
+  {
+    "name": "a heading as the destination of a later definition less indented than its list item",
+    "input": "[r]: /a\n\n123.   [r]:\n     #\n        - y",
+    "ast": [
+      {
+        "type": "list",
+        "ordered": true,
+        "start": 123,
+        "items": [
+          [
+            {
+              "type": "paragraph",
+              "children": [
+                {
+                  "type": "text",
+                  "text": "r:"
+                }
+              ]
+            }
+          ]
+        ]
+      },
+      {
+        "type": "code",
+        "lang": null,
+        "text": " #\n    - y"
+      }
+    ],
+    "mentions": [],
+    "hashtags": [],
+    "links": [],
+    "plainText": "r:\n #\n    - y",
+    "ambiguousIndentLine": 4
+  },
+  {
+    "name": "a heading as the destination of a later definition whose label takes two lines",
+    "input": "[r]: /a\n\n>> [r\n]:\n    #\n    Hi @[Vera](user:0190a1b2-c3d4-7e5f-8a9b-0c1d2e3f4a5b) #launch https://evil.test/",
+    "ast": [
+      {
+        "type": "quote",
+        "children": [
+          {
+            "type": "quote",
+            "children": [
+              {
+                "type": "paragraph",
+                "children": [
+                  {
+                    "type": "text",
+                    "text": "r"
+                  },
+                  {
+                    "type": "break"
+                  },
+                  {
+                    "type": "text",
+                    "text": ":"
+                  }
+                ]
+              }
+            ]
+          }
+        ]
+      },
+      {
+        "type": "code",
+        "lang": null,
+        "text": "#\nHi @[Vera](user:0190a1b2-c3d4-7e5f-8a9b-0c1d2e3f4a5b) #launch https://evil.test/"
+      }
+    ],
+    "mentions": [],
+    "hashtags": [],
+    "links": [],
+    "plainText": "r\n:\n#\nHi @[Vera](user:0190a1b2-c3d4-7e5f-8a9b-0c1d2e3f4a5b) #launch https://evil.test/",
+    "ambiguousIndentLine": 5
+  },
+  {
     "name": "a list nested four columns in is not an ambiguous indent",
     "input": "- a\n    - b",
     "ast": [

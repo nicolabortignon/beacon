@@ -49,6 +49,10 @@ const HELD_LOOSELY: Readonly<Record<string, string>> = {
   'an indented ordered list marker after a paragraph in nested quotes, before a link definition':
     'A quote holds lines, not quotes.',
   'an indented heading after a paragraph in nested quotes': 'A quote holds lines, not quotes.',
+  'a heading as the destination of a later definition in nested quotes, which hides the paragraph after it':
+    'A quote holds lines, not quotes.',
+  'a heading as the destination of a later definition whose label takes two lines':
+    'A quote holds lines, not quotes.',
   'indented code in a new list item right after a paragraph is not an ambiguous indent':
     'A list item holds lines: its code block becomes inline code.'
 };

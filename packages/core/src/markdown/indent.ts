@@ -4,7 +4,7 @@
 // post: crates/content/src/indent.rs applies the same line rule to pulldown-cmark's paragraphs
 // and link definitions, so both report the same line.
 
-import type { MarkdownIt, Token } from 'markdown-it';
+import type { Token } from 'markdown-it';
 import { listMarkerLength } from './text';
 
 /** A line that continues a paragraph, heading or link definition, read after its quote markers. */
@@ -18,8 +18,6 @@ export interface ContinuationLine {
   indentedBlockStart: boolean;
   /** The index of the first character after the markers and that whitespace. */
   textStart: number;
-  /** How many columns that whitespace takes. */
-  indent: number;
 }
 
 /**
@@ -61,7 +59,7 @@ export function readContinuationLine(line: string): ContinuationLine {
       }
       continue;
     }
-    return { quoteMarkers, indentedBlockStart: indent >= 4 && startsABlock(line, next), textStart: next, indent };
+    return { quoteMarkers, indentedBlockStart: indent >= 4 && startsABlock(line, next), textStart: next };
   }
 }
 
@@ -150,87 +148,71 @@ function ambiguousDefinitionLine(token: Token, quotes: number, items: number, li
   return null;
 }
 
-/** `[label]:` alone: a paragraph that markdown-it ended before a definition's destination. */
-const DEFINITION_START = /^\[((?:[^\\[\]]|\\[\s\S])+)\]:/;
-
-/** Whether `line` from `at` holds a definition's destination and maybe its title, and nothing else. */
-function completesDefinition(line: string, at: number, md: MarkdownIt): boolean {
-  const skipSpaces = (from: number) => {
-    while (line[from] === ' ' || line[from] === '\t') from++;
-    return from;
-  };
-  const destination = md.helpers.parseLinkDestination(line, skipSpaces(at), line.length);
-  if (!destination.ok) return false;
-  const titleStart = skipSpaces(destination.pos);
-  if (titleStart === line.length) return true;
-  const title = md.helpers.parseLinkTitle(line, titleStart, line.length);
-  return title.ok && skipSpaces(title.pos) === line.length;
-}
-
-/** The label of `[label]:` alone on `text`, normalised as markdown-it does, or null. */
-function labelAlone(text: string, md: MarkdownIt): string | null {
-  const start = DEFINITION_START.exec(text);
-  if (start?.[1] === undefined || text.slice(start[0].length).trim() !== '') return null;
-  return md.utils.normalizeReference(start[1]);
-}
-
 /**
- * Whether a paragraph markdown-it read as `content`, ended by indented code whose first line is
- * `line`, is a later definition of a label already defined (one of `labels`) for CommonMark:
- * `[label]:` alone, then a destination and maybe a title on that next line. CommonMark, and so the
- * server, ignores every later definition of a label.
+ * If `lines[open]`, after its block prefix (spaces, tabs, `>` and list markers), starts a link
+ * definition's label that ends with `]:` and nothing after it, so that its destination comes on
+ * the next line, the number of the line where the label ends; otherwise -1. The label can go on
+ * over later lines, each read after its spaces, tabs and `>`, up to a blank one. It needs a
+ * character other than a space or tab, and no unescaped bracket. The same as `label_alone_end` in
+ * crates/content/src/indent.rs.
  */
-function isLaterDefinition(content: string, line: string, labels: Set<string>, md: MarkdownIt): boolean {
-  const label = labelAlone(content, md);
-  return label !== null && labels.has(label) && completesDefinition(line, 0, md);
-}
-
-/**
- * The 0-based number of the first ambiguous line of what CommonMark goes on with from line `from`,
- * inside `quotes` block quotes and `items` list items, after a later definition, or null. Its lines
- * are lazy, whatever blocks markdown-it makes of them, up to a blank line, a line with more quote
- * markers or one that starts a block less than 4 columns in. More definitions can come first: a
- * later one is skipped, and the line after a first one's `[label]:` is read with the line rule, as
- * the server reads it. What follows them is the paragraph.
- */
-function ambiguousLazyLine(
-  from: number,
-  quotes: number,
-  items: number,
-  lines: string[],
-  labels: Set<string>,
-  md: MarkdownIt,
-): number | null {
-  const lazy = (line: number) => {
-    const source = lines[line];
-    if (source === undefined || source.trim() === '') return null;
-    const read = readContinuationLine(source);
-    if (read.quoteMarkers > quotes || (read.indent < 4 && startsABlock(source, read.textStart))) return null;
-    return { source, read };
-  };
-  let definitions = true;
-  for (let line = from; ; line++) {
-    const current = lazy(line);
-    if (current === null) return null;
-    const text = current.source.slice(current.read.textStart);
-    if (definitions) {
-      const label = labelAlone(text, md);
-      const next = label === null ? null : lazy(line + 1);
-      if (label !== null && next !== null && completesDefinition(next.source, next.read.textStart, md)) {
-        if (!labels.has(label) && isAmbiguous(next.read, quotes, items)) return line + 1;
-        labels.add(label);
-        line++;
-        continue;
-      }
-      const start = DEFINITION_START.exec(text);
-      if (start?.[1] !== undefined && completesDefinition(text, start[0].length, md)) {
-        labels.add(md.utils.normalizeReference(start[1]));
-        continue;
-      }
-      definitions = false;
+function labelAloneEnd(lines: string[], open: number): number {
+  let line = lines[open] ?? '';
+  let index = 0;
+  for (;;) {
+    const unit = line.charCodeAt(index);
+    if (unit === 0x20 || unit === 0x09 || unit === 0x3e) index++;
+    else {
+      const marker = listMarkerLength(line, index, line.length);
+      if (marker === 0) break;
+      index += marker;
     }
-    if (isAmbiguous(current.read, quotes, items)) return line;
   }
+  if (line.charAt(index) !== '[') return -1;
+  let close = open;
+  let text = false;
+  for (index++; ; index++) {
+    if (index >= line.length) {
+      close++;
+      if (close >= lines.length) return -1;
+      line = lines[close] ?? '';
+      index = 0;
+      while (index < line.length && ' \t>'.includes(line.charAt(index))) index++;
+      if (index >= line.length) return -1;
+    }
+    const char = line.charAt(index);
+    if (char === ']') break;
+    if (char === '[') return -1;
+    if (char === '\\' && index + 1 < line.length) index++;
+    else if (char === ' ' || char === '\t') continue;
+    text = true;
+  }
+  if (!text || line.charAt(index + 1) !== ':') return -1;
+  for (index += 2; index < line.length; index++) {
+    const char = line.charAt(index);
+    if (char !== ' ' && char !== '\t') return -1;
+  }
+  return close;
+}
+
+/**
+ * The 0-based number of the first ambiguous line inside `quotes` block quotes and `items` list
+ * items after a line from `start` to `end` that starts a label alone (see labelAloneEnd), up to
+ * the line after the label, or null.
+ */
+function ambiguousLineAfterLabel(start: number, end: number, quotes: number, items: number, lines: string[]): number | null {
+  for (let open = start; open < end; open++) {
+    const close = labelAloneEnd(lines, open);
+    for (let line = open + 1; close >= 0 && line <= close + 1; line++) {
+      if (isAmbiguous(readContinuationLine(lines[line] ?? ''), quotes, items)) return line;
+    }
+  }
+  return null;
+}
+
+/** The smaller of two line numbers, either of which may be missing. */
+function firstLine(one: number | null, other: number | null): number | null {
+  return one === null ? other : other === null ? one : Math.min(one, other);
 }
 
 /**
@@ -240,21 +222,22 @@ function ambiguousLazyLine(
  *   more columns of whitespace after its quote markers before what starts a list item, quote,
  *   fence, ATX heading or break (see ambiguousParagraphLine). It's the server's rule, applied to
  *   the paragraphs markdown-it finds.
- * - A later line of a link definition there, read the same way (see ambiguousDefinitionLine).
- *   pulldown-cmark, on the server, keeps only the first definition of a label, so later ones are
- *   skipped, as there.
+ * - A later line of the first link definition of a label there, read the same way (see
+ *   ambiguousDefinitionLine). pulldown-cmark, on the server, keeps only that one.
+ * - A line after one that starts a link label alone there, `[label]:` with nothing after it, in a
+ *   paragraph, heading or any link definition, up to the line after the label, read the same way
+ *   (see ambiguousLineAfterLabel). The server reads every such line, whether it defines a label
+ *   or not, so it needs no definitions pulldown-cmark drops. A later definition's destination
+ *   that markdown-it shows as code would hide what follows.
  * - The first line of an indented code block that starts on the line right after a paragraph or a
  *   link definition, with no blank line and no new quote or list item between them. CommonMark
  *   never allows that: a definition belongs to a paragraph there, and indented code can't
  *   interrupt a paragraph. So markdown-it ended a paragraph that CommonMark continues, and the
- *   server reads that line as the paragraph's. Except when that paragraph is `[label]:` alone
- *   and the line completes a later definition of a label (see isLaterDefinition): CommonMark and
- *   the server ignore it, so only the paragraph that follows it is read, with the line rule, as
- *   far as CommonMark continues it (see ambiguousLazyLine).
+ *   server reads that line as the paragraph's.
  *
  * The parser keeps markdown-it's `reference_definition` tokens for this.
  */
-export function ambiguousIndentLine(tokens: Token[], source: string, md: MarkdownIt): number | null {
+export function ambiguousIndentLine(tokens: Token[], source: string): number | null {
   let lines: string[] | undefined;
   const sourceLines = () => {
     // As markdown-it normalises the source before reading it.
@@ -269,8 +252,6 @@ export function ambiguousIndentLine(tokens: Token[], source: string, md: Markdow
   let leafEnd = -1;
   let afterParagraph = false;
   let containerStart = -1;
-  // The last paragraph, while it's the last leaf: its text and the blocks around it.
-  let paragraph: { content: string; quotes: number; items: number } | null = null;
   for (let index = 0; index < tokens.length; index++) {
     const token = tokens[index];
     if (token === undefined) continue;
@@ -295,36 +276,35 @@ export function ambiguousIndentLine(tokens: Token[], source: string, md: Markdow
     let found: number | null = null;
     switch (token.type) {
       case 'code_block':
-        if (start === leafEnd && afterParagraph && start !== containerStart) {
-          const firstLine = token.content.split('\n')[0] ?? '';
-          if (paragraph === null || !isLaterDefinition(paragraph.content, firstLine, labels, md)) return start + 1;
-          found = ambiguousLazyLine(start + 1, paragraph.quotes, paragraph.items, sourceLines(), labels, md);
-        }
+        if (start === leafEnd && afterParagraph && start !== containerStart) return start + 1;
         leafEnd = end;
         afterParagraph = false;
-        paragraph = null;
         break;
       case 'reference_definition': {
         const label = String((token.meta as { label?: unknown } | null)?.label ?? '');
-        if (quotes + items > 0 && !labels.has(label)) found = ambiguousDefinitionLine(token, quotes, items, sourceLines());
+        if (quotes + items > 0) {
+          const lines = sourceLines();
+          const first = labels.has(label) ? null : ambiguousDefinitionLine(token, quotes, items, lines);
+          found = firstLine(first, ambiguousLineAfterLabel(start, end, quotes, items, lines));
+        }
         labels.add(label);
         leafEnd = end;
         afterParagraph = true;
-        paragraph = null;
         break;
       }
       case 'paragraph_open':
       case 'heading_open':
-        if (quotes + items > 0) found = ambiguousParagraphLine(token, tokens[index + 1], quotes, items, sourceLines());
+        if (quotes + items > 0) {
+          const lines = sourceLines();
+          found = firstLine(ambiguousParagraphLine(token, tokens[index + 1], quotes, items, lines), ambiguousLineAfterLabel(start, end, quotes, items, lines));
+        }
         leafEnd = end;
         afterParagraph = token.type === 'paragraph_open';
-        paragraph = afterParagraph ? { content: tokens[index + 1]?.content ?? '', quotes, items } : null;
         break;
       case 'fence':
       case 'hr':
         leafEnd = end;
         afterParagraph = false;
-        paragraph = null;
         break;
       default:
         if (token.nesting === 1) containerStart = start;

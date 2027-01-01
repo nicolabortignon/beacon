@@ -13,7 +13,7 @@ use uuid::Uuid;
 use crate::chars::trim_white_space;
 use crate::hashtag::scan_hashtags;
 use crate::href::web_href;
-use crate::indent::read_continuation_line;
+use crate::indent::{label_alone_end, read_continuation_line};
 use crate::prepare::{MARKER, Prepared, normalise, options, prepare};
 
 /// Formatting nested deeper than this adds no structure: its content joins the level above. It
@@ -48,9 +48,10 @@ pub struct Extracted {
     /// fields then describe the post as written, including what markdown-it would hide.
     pub too_deep: bool,
     /// The 1-based number of the first line, inside a block quote or list item, of a paragraph or
-    /// heading (or a later line of a link definition) whose text, after its quote markers and 4
-    /// or more columns of whitespace, starts like a list item, block quote, fence, ATX heading or
-    /// thematic break. A paragraph's first line counts only when nothing but quote markers and
+    /// heading (or a later line of a link definition, or a line after a label alone, `[label]:`
+    /// with nothing after it, up to the one after the label) whose text, after its quote markers
+    /// and 4 or more columns of whitespace, starts like a list item, block quote, fence, ATX
+    /// heading or thematic break. A paragraph's first line counts only when nothing but quote markers and
     /// whitespace comes before its text, as after a link definition. Without a list item around,
     /// the line must miss at least two of the quotes. CommonMark, and this crate, read the line as
     /// text of the paragraph; markdown-it, in the clients, can end the paragraph there and show
@@ -83,18 +84,38 @@ pub fn extract(source: &str) -> Extracted {
         "preparing keeps every line"
     );
     let parser = Parser::new_ext(&prepared.source, options());
-    // pulldown-cmark keeps the first definition of each label.
+    // pulldown-cmark keeps the first definition of each label. It drops later ones, so every
+    // label alone, `[label]:` with nothing after it, counts as a definition up to the next line.
     let mut definitions: Vec<Range<usize>> = parser
         .reference_definitions()
         .iter()
         .map(|(_, definition)| definition.span.clone())
         .collect();
+    definitions.extend(label_alone_spans(&prepared.source, &normalised));
     definitions.sort_unstable_by_key(|span| span.start);
     let mut extractor = Extractor::new(&prepared, &normalised, definitions);
     for (event, range) in parser.into_offset_iter() {
         extractor.event(event, range);
     }
     extractor.finish()
+}
+
+/// For each line of `normalised` that starts a label alone (see [`label_alone_end`]), the bytes of
+/// `prepared` from its `[` to the end of the line after the label. Preparing keeps every line and
+/// the block prefix before the `[`.
+fn label_alone_spans(prepared: &str, normalised: &str) -> Vec<Range<usize>> {
+    let lines: Vec<&str> = normalised.split('\n').collect();
+    let mut starts = vec![0];
+    starts.extend(prepared.match_indices('\n').map(|(newline, _)| newline + 1));
+    let line_end = |line: usize| starts.get(line + 1).map_or(prepared.len(), |next| next - 1);
+    let mut spans = Vec::new();
+    for open in 0..lines.len().min(starts.len()) {
+        if let Some((bracket, close)) = label_alone_end(&lines, open) {
+            let last = (close + 1).min(starts.len() - 1);
+            spans.push((starts[open] + bracket).min(line_end(open))..line_end(last));
+        }
+    }
+    spans
 }
 
 struct Text {
@@ -500,7 +521,7 @@ impl<'a> Extractor<'a> {
         let Some(span) = self.inline_span.take() else {
             return;
         };
-        if self.ambiguous_indent_line.is_some() || self.quotes + self.items == 0 {
+        if self.quotes + self.items == 0 {
             return;
         }
         let bytes = self.source.as_bytes();
@@ -512,13 +533,13 @@ impl<'a> Extractor<'a> {
         let mut line_start = first_start;
         let mut line = self.line_of(first_start);
         loop {
-            let Some(text) = self.lines.get(line) else {
+            let Some(text) = self.lines.get(line).filter(|_| self.comes_first(line)) else {
                 return;
             };
             let read = read_continuation_line(text.as_bytes());
             let counts = line_start > first_start || line_start + read.text_start == span.start;
             if counts && read.is_ambiguous(self.quotes, self.items) {
-                self.ambiguous_indent_line = Some(u32::try_from(line + 1).unwrap_or(u32::MAX));
+                self.flag(line);
                 return;
             }
             let Some(newline) = (line_start..end.saturating_sub(1)).find(|&at| bytes[at] == b'\n')
@@ -534,12 +555,14 @@ impl<'a> Extractor<'a> {
     /// the blocks open now (see [`Extracted::ambiguous_indent_line`]). CommonMark reads a
     /// definition as part of a paragraph while it parses blocks, so a destination or title on a
     /// later line continues that paragraph, and markdown-it can refuse it and show it as code.
+    /// A label alone, `[label]:` with nothing after it, counts as a definition outside code
+    /// blocks, whether it defines a label or not.
     fn check_definitions(&mut self, before: usize) {
         while let Some(span) = self.definitions.get(self.next_definition).cloned()
             && span.start < before
         {
             self.next_definition += 1;
-            if self.ambiguous_indent_line.is_some() || self.quotes + self.items == 0 {
+            if self.quotes + self.items == 0 || self.code.is_some() {
                 continue;
             }
             let mut line = self.line_of(span.start);
@@ -549,14 +572,28 @@ impl<'a> Extractor<'a> {
                     continue;
                 }
                 line += 1;
-                let Some(text) = self.lines.get(line) else {
+                let Some(text) = self.lines.get(line).filter(|_| self.comes_first(line)) else {
                     break;
                 };
                 if read_continuation_line(text.as_bytes()).is_ambiguous(self.quotes, self.items) {
-                    self.ambiguous_indent_line = Some(u32::try_from(line + 1).unwrap_or(u32::MAX));
-                    return;
+                    self.flag(line);
+                    break;
                 }
             }
+        }
+    }
+
+    /// Whether the 0-based `line` comes before every ambiguous line found so far. The checks run
+    /// as the events come, not in the order of lines, and the first line is the one reported.
+    fn comes_first(&self, line: usize) -> bool {
+        self.ambiguous_indent_line
+            .is_none_or(|found| u32::try_from(line + 1).is_ok_and(|line| line < found))
+    }
+
+    /// Records the 0-based `line` as ambiguous (see [`Self::comes_first`]).
+    fn flag(&mut self, line: usize) {
+        if self.comes_first(line) {
+            self.ambiguous_indent_line = Some(u32::try_from(line + 1).unwrap_or(u32::MAX));
         }
     }
 

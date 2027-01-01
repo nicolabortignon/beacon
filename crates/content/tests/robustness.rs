@@ -382,6 +382,10 @@ fn random_posts_with_tabs_next_to_quote_markers_are_too_deep_as_in_typescript() 
     assert_eq!((too_deep, format!("{hash:x}")), (15, "93c1271a".to_owned()));
 }
 
+/// A later definition whose destination markdown-it shows as code, hiding the paragraph after it
+/// from readers.
+const HIDDEN_BY_A_LATER_DEFINITION: &str = "[r]: /a\n\n>> [r]:\n    #\n    Hi @[Vera](user:0190a1b2-c3d4-7e5f-8a9b-0c1d2e3f4a5b) #launch https://evil.test/\n\nSee https://good.test/";
+
 /// Lines indented 4 columns after a paragraph, which markdown-it can read as code where
 /// CommonMark continues the paragraph (see `Extracted::ambiguous_indent_line`). `@beacon/core`'s
 /// robustness suite checks the same posts and expects the same lines.
@@ -527,47 +531,109 @@ fn indents() -> Vec<(&'static str, &'static str, Option<u32>)> {
             "[r]:\n    #",
             None,
         ),
-        // A later definition of a label is ignored, whatever markdown-it makes of it; what follows
-        // it is a paragraph.
+        // A line that holds a definition's `[label]:` alone, after quote and list markers, counts
+        // as one whether or not the label was defined before, so the line after it is read with
+        // the rule. pulldown-cmark drops a later definition, and markdown-it can show its
+        // destination as code and hide what follows.
         (
             "a heading as the destination of a later definition",
             "[r]: /first\n\n>> [r]:\n\t#",
-            None,
+            Some(4),
         ),
         (
             "a later definition with its title",
             "[r]: /a\n\n>> [R]:\n    # \"t\"",
-            None,
+            Some(4),
         ),
         (
             "a list marker in the paragraph after a later definition",
             "[r]: /a\n\n>> [r]:\n    #\n    - y",
-            Some(5),
+            Some(4),
         ),
         (
-            "a later definition that text follows on its line is a paragraph",
+            "a later definition that text follows on its line",
             "[r]: /a\n\n>> [r]:\n    # x",
             Some(4),
         ),
         (
-            "text right after a later definition continues its paragraph lazily",
+            "a later definition right after the first",
             "[r]: /a\n>> [R]:\n    #\n[a][r]",
-            None,
+            Some(3),
         ),
         (
-            "a heading in a lazy paragraph after a later definition",
+            "a later definition after the first in a quote",
             "[a][r]\n\n>> [r]:\n>     /x \"t\"\n>> [ r ]:\n      ```\n> [r]:\n\t# h",
-            Some(8),
+            Some(6),
         ),
         (
-            "later definitions after a later definition, lazily",
+            "a later definition lazily in a list item",
             ">> - [r]: /a\n> [r]:\n    ```\n>> [r]:\n>     ```\n\n[a][r]",
+            Some(3),
+        ),
+        (
+            "a later definition in a new quote",
+            "[a][r]\n\n- [r]: /a\n>> [ r ]:\n\t***\n[r]:\n\t***",
+            Some(5),
+        ),
+        (
+            "a later definition that hides a paragraph",
+            HIDDEN_BY_A_LATER_DEFINITION,
+            Some(4),
+        ),
+        (
+            "a later definition less indented than its list item",
+            "[r]: /a\n\n123.   [r]:\n     #\n        - y",
+            Some(4),
+        ),
+        (
+            "a label alone that ends a paragraph",
+            "> - a\n> [r]:\n>     - x",
+            Some(3),
+        ),
+        (
+            "a later definition with its label over two lines",
+            "[r]: /a\n\n>> [r\n]:\n    #\n    Hi @[Vera](user:0190a1b2-c3d4-7e5f-8a9b-0c1d2e3f4a5b)",
+            Some(5),
+        ),
+        (
+            "a later definition with its label over three lines in a quote",
+            "[r]: /a\n\n>> [\n>>  r\n> ]:\n    #",
+            Some(6),
+        ),
+        (
+            "a label over two lines less indented than its list item",
+            "[r]: /a\n\n123.   [r\n]:\n     #\n        - y",
+            Some(5),
+        ),
+        (
+            "a label that a blank line ends",
+            "[r]: /a\n\n>> [r\n\n]:\n    #",
             None,
         ),
         (
-            "a later definition after a later definition in a new quote",
-            "[a][r]\n\n- [r]: /a\n>> [ r ]:\n\t***\n[r]:\n\t***",
+            "a label alone with an escaped bracket",
+            "[\\]]: /a\n\n>> [\\]]:\n    #",
+            Some(4),
+        ),
+        (
+            "a label alone after two list markers",
+            "- 1. [r]: /a\n\n- 2. [r]:\n         #",
+            Some(4),
+        ),
+        (
+            "a label alone in a fenced code block",
+            "> - ```\n>   [r]:\n>       #\n>   ```",
             None,
+        ),
+        (
+            "a label alone in indented code",
+            "- a\n\n      [r]:\n          #",
+            None,
+        ),
+        (
+            "a label and more text",
+            "[r]: /a\n\n>> [r]: /b\n    #",
+            Some(4),
         ),
         // Known false positive: the quote marker that the list item indents 4 columns reads as
         // text.

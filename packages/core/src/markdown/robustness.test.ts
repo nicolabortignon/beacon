@@ -344,16 +344,30 @@ const INDENTS: [name: string, source: string, line: number | null][] = [
   ['a heading as a link destination, less indented than the list item', '123.   [r]:\n     #\n       \\- escaped', 2],
   ['a heading as a link destination in a list item in a quote', '>    2) [r]:\n>     #\n  \t# heading\n>  \t***', 2],
   ['a link destination on the next line outside any block', '[r]:\n    #', null],
-  // A later definition of a label is ignored, whatever markdown-it makes of it; what follows it
-  // is a paragraph.
-  ['a heading as the destination of a later definition', '[r]: /first\n\n>> [r]:\n\t#', null],
-  ['a later definition with its title', '[r]: /a\n\n>> [R]:\n    # "t"', null],
-  ['a list marker in the paragraph after a later definition', '[r]: /a\n\n>> [r]:\n    #\n    - y', 5],
-  ['a later definition that text follows on its line is a paragraph', '[r]: /a\n\n>> [r]:\n    # x', 4],
-  ['text right after a later definition continues its paragraph lazily', '[r]: /a\n>> [R]:\n    #\n[a][r]', null],
-  ['a heading in a lazy paragraph after a later definition', '[a][r]\n\n>> [r]:\n>     /x "t"\n>> [ r ]:\n      ```\n> [r]:\n\t# h', 8],
-  ['later definitions after a later definition, lazily', '>> - [r]: /a\n> [r]:\n    ```\n>> [r]:\n>     ```\n\n[a][r]', null],
-  ['a later definition after a later definition in a new quote', '[a][r]\n\n- [r]: /a\n>> [ r ]:\n\t***\n[r]:\n\t***', null],
+  // A line that holds a definition's `[label]:` alone, after quote and list markers, counts as
+  // one whether or not the label was defined before, so the line after it is read with the rule.
+  // pulldown-cmark drops a later definition, and markdown-it can show its destination as code and
+  // hide what follows.
+  ['a heading as the destination of a later definition', '[r]: /first\n\n>> [r]:\n\t#', 4],
+  ['a later definition with its title', '[r]: /a\n\n>> [R]:\n    # "t"', 4],
+  ['a list marker in the paragraph after a later definition', '[r]: /a\n\n>> [r]:\n    #\n    - y', 4],
+  ['a later definition that text follows on its line', '[r]: /a\n\n>> [r]:\n    # x', 4],
+  ['a later definition right after the first', '[r]: /a\n>> [R]:\n    #\n[a][r]', 3],
+  ['a later definition after the first in a quote', '[a][r]\n\n>> [r]:\n>     /x "t"\n>> [ r ]:\n      ```\n> [r]:\n\t# h', 6],
+  ['a later definition lazily in a list item', '>> - [r]: /a\n> [r]:\n    ```\n>> [r]:\n>     ```\n\n[a][r]', 3],
+  ['a later definition in a new quote', '[a][r]\n\n- [r]: /a\n>> [ r ]:\n\t***\n[r]:\n\t***', 5],
+  ['a later definition that hides a paragraph', `[r]: /a\n\n>> [r]:\n    #\n    Hi @[Vera](user:${UUID}) #launch https://evil.test/\n\nSee https://good.test/`, 4],
+  ['a later definition less indented than its list item', '[r]: /a\n\n123.   [r]:\n     #\n        - y', 4],
+  ['a label alone that ends a paragraph', '> - a\n> [r]:\n>     - x', 3],
+  ['a later definition with its label over two lines', `[r]: /a\n\n>> [r\n]:\n    #\n    Hi @[Vera](user:${UUID})`, 5],
+  ['a later definition with its label over three lines in a quote', '[r]: /a\n\n>> [\n>>  r\n> ]:\n    #', 6],
+  ['a label over two lines less indented than its list item', '[r]: /a\n\n123.   [r\n]:\n     #\n        - y', 5],
+  ['a label that a blank line ends', '[r]: /a\n\n>> [r\n\n]:\n    #', null],
+  ['a label alone with an escaped bracket', '[\\]]: /a\n\n>> [\\]]:\n    #', 4],
+  ['a label alone after two list markers', '- 1. [r]: /a\n\n- 2. [r]:\n         #', 4],
+  ['a label alone in a fenced code block', '> - ```\n>   [r]:\n>       #\n>   ```', null],
+  ['a label alone in indented code', '- a\n\n      [r]:\n          #', null],
+  ['a label and more text', '[r]: /a\n\n>> [r]: /b\n    #', 4],
   // Known false positive: the quote marker that the list item indents 4 columns reads as text.
   ['a quote continued inside a list item with a two-digit number', '10. > quoted\n    > more', 2],
 ];
