@@ -128,17 +128,27 @@ macro_rules! report_count {
 
 /// The top of the chart: active people without an active manager, those with reports first,
 /// then by name, after the cursor `($1, $2, $3)` (all null for the first page), at most `$4`.
-/// Public so the query-plan test can `EXPLAIN` it.
+/// Sorting needs only whether each person has a report, so reports are counted just for the
+/// page returned, after the `limit`. Public so the query-plan test can `EXPLAIN` it.
 pub const TOP_SQL: &str = concat!(
-    "select * from ( \
-         select u.id, u.display_name, u.job_title, u.department, ",
-    report_count!("u"),
-    " as report_count, lower(u.display_name) as sort_name \
-         from users u left join users m on m.id = u.manager_id and m.status = 'active' \
-         where u.status = 'active' and m.id is null \
+    "select top.id, top.display_name, top.job_title, top.department, counts.report_count, \
+            top.sort_name \
+     from ( \
+         select * from ( \
+             select u.id, u.display_name, u.job_title, u.department, \
+                    lower(u.display_name) as sort_name, \
+                    not exists (select 1 from users r \
+                                where r.manager_id = u.id and r.status = 'active') as no_reports \
+             from users u left join users m on m.id = u.manager_id and m.status = 'active' \
+             where u.status = 'active' and m.id is null \
+         ) candidates \
+         where $1::boolean is null or (no_reports, sort_name, id) > ($1, $2::text, $3::uuid) \
+         order by no_reports, sort_name, id limit $4 \
      ) top \
-     where $1::boolean is null or (report_count = 0, sort_name, id) > ($1, $2::text, $3::uuid) \
-     order by report_count = 0, sort_name, id limit $4"
+     cross join lateral (select ",
+    report_count!("top"),
+    " as report_count) counts \
+     order by top.no_reports, top.sort_name, top.id"
 );
 
 /// The active people reporting to `$1`, by name, after the cursor `($2, $3)` (null for the first

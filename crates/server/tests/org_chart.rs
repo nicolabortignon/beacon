@@ -249,6 +249,44 @@ async fn levels_page_without_repeats_or_gaps(db: PgPool) {
 
 #[sqlx::test(migrator = "beacon_server::db::MIGRATOR")]
 #[cfg_attr(not(db_tests), ignore = "needs Postgres: set DATABASE_URL")]
+async fn the_top_keeps_managers_first_across_pages(db: PgPool) {
+    let app = TestApp::new(db);
+    let owner = owner(&app).await;
+    // Managers and people without reports, their names interleaved.
+    someone(&app, "Amy Solo", None).await;
+    let bob = someone(&app, "Bob Boss", None).await;
+    someone(&app, "Cal Solo", None).await;
+    let dee = someone(&app, "dee Boss", None).await;
+    let eve = someone(&app, "Eve Boss", None).await;
+    let fay = someone(&app, "Fay Solo", None).await;
+    for (manager, reports) in [(bob, 2), (dee, 1), (eve, 3)] {
+        for index in 0..reports {
+            someone(&app, &format!("Report {manager} {index}"), Some(manager)).await;
+        }
+    }
+    // Eve has one report fewer once one leaves; Fay's only report has left, so she has none.
+    let leaver = someone(&app, "Lee Leaver", Some(eve)).await;
+    deactivate(&app, leaver).await;
+    let gone = someone(&app, "Gil Gone", Some(fay)).await;
+    deactivate(&app, gone).await;
+
+    let expected = [
+        row("Bob Boss", 2),
+        row("dee Boss", 1),
+        row("Eve Boss", 3),
+        row("Amy Solo", 0),
+        row("Cal Solo", 0),
+        row("Fay Solo", 0),
+        row("Olive Owner", 0),
+    ];
+    for limit in [1, 2, 3, 200] {
+        let top = every_page(&app, &owner, TOP, limit).await;
+        assert_eq!(rows(&Value::Array(top)), expected, "{limit} at a time");
+    }
+}
+
+#[sqlx::test(migrator = "beacon_server::db::MIGRATOR")]
+#[cfg_attr(not(db_tests), ignore = "needs Postgres: set DATABASE_URL")]
 async fn paging_parameters_are_validated(db: PgPool) {
     let app = TestApp::new(db);
     let owner = owner(&app).await;
