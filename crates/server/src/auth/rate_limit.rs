@@ -1,5 +1,6 @@
 //! In-memory rate limits for the public endpoints that check secrets (sign-in, setup and invite
-//! acceptance) and for creating posts and groups. An attempt counts against every (limit, key)
+//! acceptance), for creating posts, comments and groups, for reactions and votes, and for view
+//! reports. An attempt counts against every (limit, key)
 //! it carries, each over its own sliding window. Limits are per server process, which is fine
 //! for one replica.
 //!
@@ -34,8 +35,12 @@ pub enum Limit {
     Setup,
     /// `POST /invites/{token}/accept`, per IP address and per invite: 10 a minute.
     InviteAccept,
-    /// Posts and groups created by one person, together: 20 a minute.
+    /// Posts, comments and groups created by one person, together: 20 a minute.
     Create,
+    /// Reactions and poll votes by one person, set or taken back: 120 a minute.
+    React,
+    /// Requests reporting which posts one person has seen: 60 a minute.
+    ViewReport,
 }
 
 impl Limit {
@@ -46,6 +51,8 @@ impl Limit {
             Self::LoginFailedHere => usize::MAX,
             Self::Setup => 5,
             Self::Create => 20,
+            Self::React => 120,
+            Self::ViewReport => 60,
         }
     }
 
@@ -69,7 +76,7 @@ pub fn ip_key(ip: IpAddr) -> String {
     }
 }
 
-/// The key that limits what one person creates.
+/// The key that limits what one person does.
 pub fn user_key(user: uuid::Uuid) -> String {
     format!("user:{user}")
 }

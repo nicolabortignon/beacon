@@ -34,6 +34,10 @@ impl Person {
         Call::patch(uri).bearer(&self.token).json(body)
     }
 
+    pub fn put(&self, uri: &str, body: Value) -> Call {
+        Call::put(uri).bearer(&self.token).json(body)
+    }
+
     pub fn delete(&self, uri: &str) -> Call {
         Call::delete(uri).bearer(&self.token)
     }

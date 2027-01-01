@@ -234,6 +234,17 @@ pub struct PostBodyRequest {
 /// Checks a post body, returning it as stored (trimmed, with Windows line endings normalised)
 /// and what it contains.
 pub(crate) fn check_body(raw: &str) -> Result<(String, Extracted), ApiError> {
+    check_markdown(raw, MAX_BODY, "post")
+}
+
+/// Checks a Beacon Markdown body of at most `max` characters, the body of one `noun` (a post or
+/// a comment), returning it as stored (trimmed, with Windows line endings normalised) and what
+/// it contains. Posts and comments follow the same rules but for their length.
+pub(crate) fn check_markdown(
+    raw: &str,
+    max: usize,
+    noun: &str,
+) -> Result<(String, Extracted), ApiError> {
     let invalid = |message: &str| ApiError::invalid("body", message);
     let body = normalise_body(raw);
     let body = body.as_str();
@@ -246,8 +257,11 @@ pub(crate) fn check_body(raw: &str) -> Result<(String, Extracted), ApiError> {
     if !body.chars().any(is_visible_base) {
         return Err(invalid("Write something first."));
     }
-    if body.chars().count() > MAX_BODY {
-        return Err(invalid("Use at most 20,000 characters."));
+    if body.chars().count() > max {
+        return Err(invalid(&format!(
+            "Use at most {} characters.",
+            thousands(max)
+        )));
     }
     let extracted = content::extract(body);
     if extracted.too_deep {
@@ -260,12 +274,29 @@ pub(crate) fn check_body(raw: &str) -> Result<(String, Extracted), ApiError> {
         )));
     }
     if extracted.mentions.len() > MAX_MENTIONS {
-        return Err(invalid("Mention at most 50 people in one post."));
+        return Err(invalid(&format!(
+            "Mention at most {MAX_MENTIONS} people in one {noun}."
+        )));
     }
     if extracted.hashtags.len() > MAX_HASHTAGS {
-        return Err(invalid("Use at most 30 hashtags in one post."));
+        return Err(invalid(&format!(
+            "Use at most {MAX_HASHTAGS} hashtags in one {noun}."
+        )));
     }
     Ok((body.to_owned(), extracted))
+}
+
+/// `n` with commas between thousands: 20,000.
+fn thousands(n: usize) -> String {
+    let digits = n.to_string();
+    let mut text = String::with_capacity(digits.len() + digits.len() / 3);
+    for (i, digit) in digits.chars().enumerate() {
+        if i > 0 && (digits.len() - i).is_multiple_of(3) {
+            text.push(',');
+        }
+        text.push(digit);
+    }
+    text
 }
 
 /// Unicode's Default_Ignorable_Code_Point set (16.0): characters that show nothing by
@@ -294,7 +325,7 @@ const DEFAULT_IGNORABLE: [(char, char); 17] = [
 /// Whether `c` is drawn as a character of its own: not whitespace, a default ignorable code
 /// point or the blank Braille pattern, which show nothing, nor a combining mark, which only
 /// changes the character before it. A body without one is empty.
-fn is_visible_base(c: char) -> bool {
+pub(crate) fn is_visible_base(c: char) -> bool {
     !(c.is_whitespace()
         || c == '\u{2800}'
         || DEFAULT_IGNORABLE
@@ -304,7 +335,7 @@ fn is_visible_base(c: char) -> bool {
 }
 
 /// A body as stored: Windows line endings normalised, surrounding whitespace trimmed.
-fn normalise_body(raw: &str) -> String {
+pub(crate) fn normalise_body(raw: &str) -> String {
     raw.replace("\r\n", "\n").trim().to_owned()
 }
 
@@ -320,7 +351,7 @@ async fn check_body_in_background(
 }
 
 /// The `Idempotency-Key` header, if sent: 1 to 64 visible ASCII characters.
-fn idempotency_key(headers: &HeaderMap) -> Result<Option<String>, ApiError> {
+pub(crate) fn idempotency_key(headers: &HeaderMap) -> Result<Option<String>, ApiError> {
     let mut values = headers.get_all(IDEMPOTENCY_KEY).iter();
     let Some(value) = values.next() else {
         return Ok(None);

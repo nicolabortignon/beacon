@@ -3,9 +3,11 @@
 
 pub mod audit;
 pub mod auth;
+pub mod comments;
 pub mod config;
 pub mod content;
 pub mod db;
+mod engagement;
 pub mod feed;
 pub mod groups;
 pub mod hashtags;
@@ -16,6 +18,7 @@ pub mod openapi;
 mod page;
 pub mod policy;
 pub mod posts;
+pub mod reactions;
 mod server;
 pub mod setup;
 mod state;
