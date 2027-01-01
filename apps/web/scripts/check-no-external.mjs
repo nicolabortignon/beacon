@@ -61,6 +61,18 @@ export function findTypekitReferences(dir) {
 }
 
 /**
+ * The absolute http(s) URLs in `text` that aren't on the allowlist, each listed once.
+ *
+ * @param {string} text
+ * @returns {string[]}
+ */
+export function externalUrlsIn(text) {
+  return [...new Set(text.match(ABSOLUTE_URL) ?? [])].filter(
+    url => !ALLOWED_URLS.some(allowed => allowed.test(url))
+  );
+}
+
+/**
  * Lists the absolute http(s) URLs in text files under `dir` that aren't on the allowlist.
  *
  * @param {string} dir
@@ -70,9 +82,7 @@ export function findExternalUrls(dir) {
   return listFiles(dir)
     .filter(file => TEXT_FILE.test(file))
     .flatMap(file =>
-      [...new Set(readFileSync(file, 'utf8').match(ABSOLUTE_URL) ?? [])]
-        .filter(url => !ALLOWED_URLS.some(allowed => allowed.test(url)))
-        .map(url => ({file: path.relative(dir, file), url}))
+      externalUrlsIn(readFileSync(file, 'utf8')).map(url => ({file: path.relative(dir, file), url}))
     );
 }
 

@@ -3,7 +3,7 @@
 All notable changes to Beacon are documented here.
 The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and the project uses [Semantic Versioning](https://semver.org/).
 
-Each release opens with a one-line summary: a sentence under its heading, before its first section, which the web app's "What's new" page shows as the release's highlight. Write it under "Unreleased" with the entries; `scripts/release.sh` moves it to the new version with them.
+Each release opens with a one-line summary: a sentence under its heading, before its first section, which the web app's "What's new" page shows as the release's highlight. Write it under "Unreleased" with the entries; `scripts/release.sh` moves it to the new version with them. Leave web addresses out: the web app builds this whole file in, and its build refuses addresses of other sites.
 
 ## [Unreleased]
 
