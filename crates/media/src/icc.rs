@@ -12,6 +12,9 @@ const MAX_TAGS: usize = 100;
 /// The description every kept profile gets instead of its own.
 const DESCRIPTION: &str = "Beacon colour profile";
 
+/// The copyright every kept profile gets instead of its own. Validators require one.
+const COPYRIGHT: &str = "No copyright, use freely";
+
 /// The tags that define colour, with the types each may have: primaries and tone curves, white
 /// and black points, chromatic adaptation, lookup tables, the gamut tag and coding-independent
 /// code points. Everything else goes, such as the description and copyright, the device's maker
@@ -59,10 +62,10 @@ fn be32(bytes: &[u8], at: usize) -> Option<usize> {
 /// the profile; and hold what turns its colours into the connection space, primaries and curves
 /// or a lookup table.
 ///
-/// The rebuilt profile keeps the colour tags byte for byte and gets a generic description. The
-/// header keeps its colour fields and zeroes those that identify where the profile came from: the
-/// preferred CMM, creation date, platform, vendor flags, device maker, model and attributes,
-/// creator and profile ID (zero meaning not computed).
+/// The rebuilt profile keeps the colour tags byte for byte and gets a generic description and
+/// copyright. The header keeps its colour fields and zeroes those that identify where the profile
+/// came from: the preferred CMM, creation date, platform, vendor flags, device maker, model and
+/// attributes, creator and profile ID (zero meaning not computed).
 pub(crate) fn sanitise(profile: &[u8], channels: usize) -> Option<Vec<u8>> {
     if profile.len() < 132 || profile.len() > MAX_BYTES {
         return None;
@@ -117,7 +120,7 @@ pub(crate) fn sanitise(profile: &[u8], channels: usize) -> Option<Vec<u8>> {
     // Only the ICC's own flags: embedded, and not to be used independently of the image.
     let flags = u32::from_be_bytes(out[44..48].try_into().ok()?) & 0b11;
     out[44..48].copy_from_slice(&flags.to_be_bytes());
-    let count = kept.len() + 1;
+    let count = kept.len() + 2;
     out.extend_from_slice(&(count as u32).to_be_bytes());
     let table_at = out.len();
     out.resize(table_at + 12 * count, 0);
@@ -129,12 +132,15 @@ pub(crate) fn sanitise(profile: &[u8], channels: usize) -> Option<Vec<u8>> {
         out.resize(out.len().next_multiple_of(4), 0);
         at
     };
-    let description = if major_version >= 4 {
-        multi_localised(DESCRIPTION)
+    let (description, copyright) = if major_version >= 4 {
+        (multi_localised(DESCRIPTION), multi_localised(COPYRIGHT))
     } else {
-        text_description(DESCRIPTION)
+        (text_description(DESCRIPTION), text(COPYRIGHT))
     };
-    let mut entries = vec![(b"desc", append(&mut out, &description), description.len())];
+    let mut entries = vec![
+        (b"desc", append(&mut out, &description), description.len()),
+        (b"cprt", append(&mut out, &copyright), copyright.len()),
+    ];
     let mut copied: Vec<((usize, usize), usize)> = Vec::new();
     for &(signature, offset, size) in &kept {
         let at = match copied.iter().find(|(range, _)| *range == (offset, size)) {
@@ -170,7 +176,15 @@ fn text_description(text: &str) -> Vec<u8> {
     out
 }
 
-/// A version 4 description (`multiLocalizedUnicodeType`): one record, in US English.
+/// A version 2 copyright (`textType`): ASCII, ending in NUL.
+fn text(text: &str) -> Vec<u8> {
+    let mut out = b"text\0\0\0\0".to_vec();
+    out.extend_from_slice(text.as_bytes());
+    out.push(0);
+    out
+}
+
+/// A version 4 description or copyright (`multiLocalizedUnicodeType`): one record, in US English.
 fn multi_localised(text: &str) -> Vec<u8> {
     let utf16: Vec<u8> = text.encode_utf16().flat_map(u16::to_be_bytes).collect();
     let mut out = b"mluc\0\0\0\0".to_vec();
@@ -316,15 +330,17 @@ mod tests {
         let kept_tags = tags(&kept);
         assert_eq!(&kept_tags[0].0, b"desc");
         assert_eq!(kept_tags[0].2, text_description(DESCRIPTION));
-        let kept_colour: Vec<_> = kept_tags[1..]
+        assert_eq!(&kept_tags[1].0, b"cprt");
+        assert_eq!(kept_tags[1].2, b"text\0\0\0\0No copyright, use freely\0");
+        let kept_colour: Vec<_> = kept_tags[2..]
             .iter()
             .map(|(signature, _, data)| (signature, data.clone()))
             .collect();
         let expected: Vec<_> = colour.iter().map(|(s, d)| (*s, d.clone())).collect();
         assert_eq!(kept_colour, expected);
         // The three channels' curves are still stored once.
-        assert_eq!(kept_tags[4].1, kept_tags[5].1);
         assert_eq!(kept_tags[5].1, kept_tags[6].1);
+        assert_eq!(kept_tags[6].1, kept_tags[7].1);
         assert!(!contains(&kept, b"BEACON"));
 
         // The header: its colour fields as they were, the rest zero, the size the new one's.
@@ -346,10 +362,13 @@ mod tests {
 
     #[test]
     fn version_4_grey_and_lookup_table_profiles_are_rebuilt_too() {
-        // A version 4 profile's description is multilingual Unicode.
+        // A version 4 profile's description and copyright are multilingual Unicode.
         let original = profile(4, b"mntr", b"RGB ", &[identifying(), rgb_colour()].concat());
         let kept = sanitise(&original, 3).unwrap();
-        assert_eq!(tags(&kept)[0].2, multi_localised(DESCRIPTION));
+        let kept_tags = tags(&kept);
+        assert_eq!(kept_tags[0].2, multi_localised(DESCRIPTION));
+        assert_eq!(&kept_tags[1].0, b"cprt");
+        assert_eq!(kept_tags[1].2, multi_localised("No copyright, use freely"));
         assert!(!contains(&kept, b"BEACON"));
 
         let grey = profile(
@@ -360,8 +379,8 @@ mod tests {
         );
         let kept = sanitise(&grey, 1).unwrap();
         let kept_tags = tags(&kept);
-        assert_eq!(kept_tags.len(), 2);
-        assert_eq!((&kept_tags[1].0, &kept_tags[1].2), (b"kTRC", &curve()));
+        assert_eq!(kept_tags.len(), 3);
+        assert_eq!((&kept_tags[2].0, &kept_tags[2].2), (b"kTRC", &curve()));
 
         let lut = profile(
             4,
@@ -378,7 +397,7 @@ mod tests {
         let signatures: Vec<_> = tags(&kept).into_iter().map(|(s, ..)| s).collect();
         assert_eq!(
             signatures,
-            [*b"desc", *b"A2B0", *b"B2A0", *b"gamt", *b"wtpt"]
+            [*b"desc", *b"cprt", *b"A2B0", *b"B2A0", *b"gamt", *b"wtpt"]
         );
     }
 

@@ -263,7 +263,8 @@ pub fn icc_tags(profile: &[u8]) -> Vec<([u8; 4], Vec<u8>)> {
 }
 
 /// Panics unless `kept` is `original` rebuilt: the same colour tags, byte for byte, a generic
-/// description, no other tag, and nothing left in the header about where it came from.
+/// description and copyright, no other tag, and nothing left in the header about where it came
+/// from.
 pub fn assert_sanitised(kept: &[u8], original: &[u8]) {
     let colour = |profile: &[u8]| {
         icc_tags(profile)
@@ -275,10 +276,12 @@ pub fn assert_sanitised(kept: &[u8], original: &[u8]) {
     let tags = icc_tags(kept);
     assert_eq!(&tags[0].0, b"desc");
     assert!(contains(&tags[0].1, b"Beacon colour profile"));
+    assert_eq!(&tags[1].0, b"cprt");
+    assert!(contains(&tags[1].1, b"No copyright, use freely"));
     assert_eq!(
         tags.len(),
-        colour(kept).len() + 1,
-        "only colour tags and the description"
+        colour(kept).len() + 2,
+        "only colour tags, the description and the copyright"
     );
     for range in [4..8, 24..36, 40..44, 48..64, 80..128] {
         assert!(
