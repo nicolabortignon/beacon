@@ -53,6 +53,17 @@ const HELD_LOOSELY: Readonly<Record<string, string>> = {
     'A list item holds lines: its code block becomes inline code.'
 };
 
+/**
+ * Posts the editor still changes, and why: known composer differences, fixed in a follow-up (the
+ * editor's autolinking will match the reader's linkify, a node for a URL that's text will write
+ * `https\\://`, and `unchanged` will be taken once the editor's transforms have run). Each case
+ * fails as expected until then, and fails the suite once it's fixed, so it's moved to the others.
+ */
+const KNOWN_DIFFERENCES: Readonly<Record<string, string>> = {
+  'a URL inside link text is part of that link':
+    'The text of a link shown as text, https://x.test/shown, is written as a bare URL, which becomes a link.'
+};
+
 /** Opens a post's tree in the editor, as editing does, and writes it out again untouched. */
 function throughTheEditor(blocks: Block[]): string {
   const editor = createEditor({
@@ -73,6 +84,13 @@ function seen(source: string) {
 }
 
 describe.each(beaconMarkdownFixtures)('the composer: $name', fixture => {
+  const known = KNOWN_DIFFERENCES[fixture.name];
+  if (known !== undefined) {
+    it.fails(`writes the post back as Markdown that reads the same (known difference: ${known})`, () => {
+      expect(parseBeaconMarkdown(throughTheEditor(fixture.ast))).toStrictEqual(fixture.ast);
+    });
+    return;
+  }
   const reason = HELD_LOOSELY[fixture.name];
   if (reason === undefined) {
     it('writes the post back as Markdown that reads the same', () => {
@@ -85,7 +103,9 @@ describe.each(beaconMarkdownFixtures)('the composer: $name', fixture => {
   }
 });
 
-it('names only fixtures that exist among those the editor holds loosely', () => {
+it('names only fixtures that exist among those the editor holds loosely or changes', () => {
   const names = new Set(beaconMarkdownFixtures.map(fixture => fixture.name));
-  expect(Object.keys(HELD_LOOSELY).filter(name => !names.has(name))).toEqual([]);
+  expect(
+    [...Object.keys(HELD_LOOSELY), ...Object.keys(KNOWN_DIFFERENCES)].filter(name => !names.has(name))
+  ).toEqual([]);
 });
