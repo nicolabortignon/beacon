@@ -335,6 +335,29 @@ describe('the notifications page', () => {
     }
   });
 
+  it('asks for the unread counts once a minute, as other pages do', async () => {
+    vi.useFakeTimers({shouldAdvanceTime: true});
+    try {
+      const {api, router} = renderApp('/', {
+        routes: {
+          [LIST]: () => json(notificationsPageFixture(notificationsFixture(1, 1))),
+          [COUNTS]: () => json({notifications: 1, chat: 0})
+        }
+      });
+      await waitFor(() => expect(bellLabel()).toBe('Notifications, 1 unread'));
+      await act(() => vi.advanceTimersByTimeAsync(UNREAD_COUNTS_REFRESH_MS / 2));
+
+      await act(() => router.navigate({to: '/notifications'}));
+      await list();
+      await act(() => vi.advanceTimersByTimeAsync(UNREAD_COUNTS_REFRESH_MS));
+
+      // On arrival, and half a minute later: the app frame's check only.
+      expect(api.calls(COUNTS)).toHaveLength(2);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
   it('shows more when asked, under those already shown', async () => {
     const {user, api} = renderNotifications([], {
       routes: {
