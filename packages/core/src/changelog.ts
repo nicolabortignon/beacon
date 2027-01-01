@@ -12,7 +12,8 @@
  *
  * The parser is forgiving: sections may be missing, blank lines may be anywhere, and whatever it
  * can't place (a heading without a date, text between items) is left out rather than shown under
- * the wrong release.
+ * the wrong release. Items are flat, one bullet per change: a nested bullet becomes an item of its
+ * own, and code blocks aren't supported.
  */
 
 /** A part of a release's notes, such as "Added" or "Fixed". */
@@ -39,9 +40,11 @@ const HEADING = /^ {0,3}(#{1,6})(?:[ \t]+(.*?))?(?:[ \t]+#+)?[ \t]*$/;
 const DATED_RELEASE = /^\[?(\d+\.\d+\.\d+)\]?[ \t]+[-–—][ \t]+(\d{4}-\d{2}-\d{2})(?:\s.*)?$/;
 const ITEM = /^ {0,3}[-*+][ \t]+(.*)$/;
 const LINK_DEFINITION = /^ {0,3}\[[^\]]+\]:/;
-// A code span, skipped whole, or a colon or full stop that ends a clause (it's followed by a space
-// or the end, unlike those in "v0.0.1", "CHANGELOG.md" or "https://").
-const CLAUSE_END = /(`+)[\s\S]*?\1(?!`)|[.:](?=\s|$)/g;
+// Spans a clause doesn't end inside, skipped whole: code, a link, bold or italic text. Outside them,
+// a colon or full stop ends a clause when a space or the end follows it, unlike those in "v0.0.1",
+// "CHANGELOG.md" or "https://".
+const CLAUSE_END =
+  /(`+)[\s\S]*?\1(?!`)|!?\[[^\]]*\]\([^)]*\)|(\*\*|__)(?=\S)[\s\S]*?\S\2|\*(?=\S)[^*]*?\S\*|(?<end>[.:])(?=\s|$)/g;
 
 /**
  * The released versions in a Keep a Changelog file, newest first. "Unreleased" is left out, and so
@@ -137,7 +140,7 @@ export function highlights(release: Release): string[] {
 
 function firstClause(text: string): string {
   for (const match of text.matchAll(CLAUSE_END)) {
-    if (match[1] === undefined) return text.slice(0, match.index).trim();
+    if (match.groups?.end) return text.slice(0, match.index).trim();
   }
   return text.trim();
 }

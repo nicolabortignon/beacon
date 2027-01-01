@@ -215,6 +215,21 @@ describe('highlights', () => {
     ]);
   });
 
+  it("doesn't cut inside a link or bold or italic text", () => {
+    const items = [
+      '**Groups**: open, closed and secret.',
+      '**Groups: open** and closed.',
+      '[Groups: open](https://example.com/a.b) and closed. More.',
+      '*Feeds. For all*, at last: more.',
+    ];
+    expect(highlights(release({ sections: [{ title: 'Added', items }] }))).toEqual([
+      '**Groups**',
+      '**Groups: open** and closed',
+      '[Groups: open](https://example.com/a.b) and closed',
+      '*Feeds. For all*, at last',
+    ]);
+  });
+
   it('is empty without a summary or anything added', () => {
     expect(highlights(release({ sections: [{ title: 'Fixed', items: ['A fix.'] }] }))).toEqual([]);
     expect(highlights(release({}))).toEqual([]);
