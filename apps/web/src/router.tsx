@@ -126,13 +126,6 @@ const homeRoute = createRoute({
   component: pages.home
 });
 
-const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
-
-/** A UUID from the address, or undefined for anything else. */
-function idParam(value: unknown): string | undefined {
-  return typeof value === 'string' && UUID.test(value) ? value.toLowerCase() : undefined;
-}
-
 const postRoute = createRoute({
   getParentRoute: () => shellRoute,
   path: 'posts/$id',
@@ -161,6 +154,11 @@ const hashtagRoute = createRoute({
 
 /** A UUID, as Beacon's IDs are. */
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+
+/** A UUID from the address, or undefined for anything else. */
+function idParam(value: unknown): string | undefined {
+  return typeof value === 'string' && UUID.test(value) ? value.toLowerCase() : undefined;
+}
 
 /** Search text from the address, trimmed; empty means none. (Numbers arrive parsed as JSON.) */
 function searchText(value: unknown): string | undefined {
