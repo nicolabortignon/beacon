@@ -599,6 +599,19 @@ for p in $patch_paths; do
   assert_ok "the Docker builder copies $p before cargo chef cook" \
     grep -Eq "^COPY (--[^ ]+ )*(${p%%/*}|$p)/? " <<< "$before_cook"
 done
+# Every binary of beacon-server ships in the image, next to the server: it runs the media worker
+# (Gienah) from its own directory, so a worker left out of the image would stop it starting.
+server_bins="$(awk '/^\[\[bin\]\]/ { in_bin = 1; next } in_bin && /^name *=/ { sub(/^name *= *"/, ""); sub(/".*/, ""); print; in_bin = 0 }' "$ROOT/crates/server/Cargo.toml")"
+assert_ok "crates/server/Cargo.toml's binaries can be read" test -n "$server_bins"
+assert_ok "...the media worker among them" grep -qx beacon-media-worker <<< "$server_bins"
+for bin in $server_bins; do
+  assert_ok "the Docker builder installs $bin with mode 0755" \
+    grep -qF "install -D -m 0755 \"target/\$target/release/$bin\" /out/$bin" <<< "$builder_stage"
+  assert_ok "...and the image has it in /app, next to beacon-server" \
+    grep -qx "COPY --from=builder /out/$bin /app/$bin" <<< "$runtime_stage"
+done
+assert_fails "the image doesn't set BEACON_MEDIA_WORKER: the server finds the worker next to itself" \
+  grep -q 'BEACON_MEDIA_WORKER' "$ROOT/deploy/Dockerfile"
 # Recovery hints start Beacon without its dependencies: `compose up -d beacon` also brings up
 # postgres, and Compose 2.32 and later would recreate it on the volume compose.yaml names, empty if
 # a switch is pending, where Beacon would then start afresh.
