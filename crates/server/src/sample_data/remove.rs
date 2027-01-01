@@ -410,14 +410,16 @@ async fn delete_chats(
     real: &mut SampleDataCounts,
 ) -> Result<(), sqlx::Error> {
     // One-to-ones started with a sample person after the conversations were locked, and before
-    // the people were, are found here too: the people are locked now, so no more can start.
+    // the people were, are found here too: the people are locked now, so no more can start. All
+    // that go are locked (again, or for the first time) in ID order before anything is deleted,
+    // so a send into one of them finishes first.
     let whole: Vec<Uuid> = sqlx::query_scalar(
         "select c.id from conversations c \
          where (c.id = any($1) and (c.is_sample or c.kind = 'direct' or not exists ( \
                    select 1 from conversation_members m join users u on u.id = m.user_id \
                    where m.conversation_id = c.id and not u.is_sample))) \
             or c.direct_low = any($2) or c.direct_high = any($2) \
-         order by c.id",
+         order by c.id for update",
     )
     .bind(&doomed.conversations)
     .bind(&doomed.people)
