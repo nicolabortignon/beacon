@@ -1,0 +1,112 @@
+import {screen, within} from '@testing-library/react';
+import {RouterProvider} from 'react-aria-components';
+import {describe, expect, it, vi} from 'vitest';
+import {personHref} from '../../lib/links';
+import {renderComponent} from '../../test/renderComponent';
+import {type ConversationItem, ConversationList} from './ConversationList';
+
+const minutesAgo = (minutes: number) => new Date(Date.now() - minutes * 60_000).toISOString();
+
+const direct: ConversationItem = {
+  id: 'c1',
+  name: 'Ada Lovelace',
+  avatarId: 'ada',
+  excerpt: 'See you at 3',
+  lastActivityAt: minutesAgo(5),
+  unreadCount: 3,
+  href: personHref('c1')
+};
+
+const team: ConversationItem = {
+  id: 'c2',
+  name: 'Design team',
+  excerpt: 'Ben: the new icons are in',
+  lastActivityAt: minutesAgo(3 * 60),
+  unreadCount: 0,
+  href: personHref('c2')
+};
+
+const busy: ConversationItem = {
+  id: 'c3',
+  name: 'Launch',
+  lastActivityAt: minutesAgo(2 * 24 * 60),
+  unreadCount: 100,
+  href: personHref('c3')
+};
+
+function renderList(items: ConversationItem[], onAction = vi.fn(), navigate = vi.fn()) {
+  const result = renderComponent(
+    <RouterProvider navigate={navigate}>
+      <ConversationList items={items} onAction={onAction} />
+    </RouterProvider>
+  );
+  return {...result, onAction, navigate};
+}
+
+const list = () => screen.getByRole('grid', {name: 'Conversations'});
+const rows = () => within(list()).getAllByRole('row');
+
+describe('ConversationList', () => {
+  it('names each row with the conversation, its unread count, when, then the last message', () => {
+    renderList([direct, team, busy]);
+
+    expect(rows().map(row => row.getAttribute('aria-label'))).toEqual([
+      'Ada Lovelace, 3 unread, 5 minutes ago. See you at 3',
+      'Design team, 3 hours ago. Ben: the new icons are in',
+      'Launch, 99+ unread, 2 days ago'
+    ]);
+  });
+
+  it('shows the name in bold while unread, the last message and the time', () => {
+    renderList([direct, team]);
+    const [unread, read] = rows();
+
+    expect(unread!.querySelector('strong')?.textContent).toBe('Ada Lovelace');
+    expect(read!.querySelector('strong')).toBeNull();
+    expect(within(read!).getByText('Design team')).toBeDefined();
+    expect(within(unread!).getByText('See you at 3')).toBeDefined();
+    const time = unread!.querySelector('time');
+    expect(time?.getAttribute('dateTime')).toBe(direct.lastActivityAt);
+    expect(time?.textContent).toBe('5 minutes ago');
+  });
+
+  it('shows the unread count in a badge screen readers skip, 99+ from 100', () => {
+    renderList([direct, team, busy]);
+    const [unread, read, many] = rows();
+
+    const badge = within(unread!).getByText('3');
+    expect(badge.closest('[aria-hidden="true"]')).not.toBeNull();
+    expect(within(many!).getByText('99+')).toBeDefined();
+    expect(within(read!).queryByText('0')).toBeNull();
+  });
+
+  it('shows initials, coloured for a person, hidden from screen readers', () => {
+    renderList([direct, team]);
+    const [person, group] = rows();
+
+    const initials = within(person!).getByText('AL');
+    expect(initials.closest('[aria-hidden="true"]')).not.toBeNull();
+    expect(initials.dataset.hue).toBeDefined();
+    expect(within(group!).getByText('DT').dataset.hue).toBeUndefined();
+  });
+
+  it('opens a conversation by click or keyboard, and tells the page which', async () => {
+    const {user, onAction, navigate} = renderList([direct, team]);
+
+    await user.click(within(rows()[1]!).getByText('Design team'));
+    expect(navigate.mock.calls[0]?.[0]).toBe(team.href);
+    expect(onAction).toHaveBeenLastCalledWith('c2');
+
+    await user.keyboard('{ArrowUp}{Enter}');
+    expect(navigate.mock.calls[1]?.[0]).toBe(direct.href);
+    expect(onAction).toHaveBeenLastCalledWith('c1');
+  });
+
+  it('says so when there are no conversations, or shows a spinner while they load', () => {
+    const {rerender} = renderComponent(<ConversationList items={[]} />);
+    expect(within(list()).getByText('No conversations yet')).toBeDefined();
+
+    rerender(<ConversationList items={[]} loadingState="loading" />);
+    expect(screen.getByRole('progressbar', {name: 'Loading…'})).toBeDefined();
+  });
+});
