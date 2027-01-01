@@ -50,26 +50,33 @@ function ChoiceRow({ role, label, checked, onPress, disabled = false, accessibil
 
 /** Spectrum 2's checkbox, for choosing any number of options. */
 export function Checkbox(props: ChoiceProps) {
-  const theme = useTheme();
-  const size = theme.controlSize.medium;
-  const c = checkboxColors(theme.colors, { checked: props.checked, disabled: props.disabled ?? false });
   return (
     <ChoiceRow {...props} role="checkbox">
-      <View
-        style={{
-          width: size,
-          height: size,
-          borderRadius: theme.cornerRadius.small,
-          borderWidth: theme.borderWidth[200],
-          borderColor: c.border,
-          backgroundColor: c.fill,
-          alignItems: 'center',
-          justifyContent: 'center',
-        }}
-      >
-        {props.checked ? <Glyph name="check" color={c.tick} size={size - 4} /> : null}
-      </View>
+      <CheckboxBox checked={props.checked} disabled={props.disabled ?? false} />
     </ChoiceRow>
+  );
+}
+
+/** The checkbox's box alone, for rows that are checkboxes themselves (a selectable `ListItem`). */
+export function CheckboxBox({ checked, disabled }: { checked: boolean; disabled: boolean }) {
+  const theme = useTheme();
+  const size = theme.controlSize.medium;
+  const c = checkboxColors(theme.colors, { checked, disabled });
+  return (
+    <View
+      style={{
+        width: size,
+        height: size,
+        borderRadius: theme.cornerRadius.small,
+        borderWidth: theme.borderWidth[200],
+        borderColor: c.border,
+        backgroundColor: c.fill,
+        alignItems: 'center',
+        justifyContent: 'center',
+      }}
+    >
+      {checked ? <Glyph name="check" color={c.tick} size={size - 4} /> : null}
+    </View>
   );
 }
 
