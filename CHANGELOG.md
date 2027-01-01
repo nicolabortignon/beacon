@@ -10,7 +10,7 @@ Each release opens with a one-line summary: a sentence under its heading, before
 Search: find people, groups, posts and comments, with suggestions as you type.
 
 ### Added
-- Search, on web and mobile: people, groups, posts and comments, with matches highlighted. It finds only what you may see: active people, groups you can see (secret groups only if you're in them), and posts and comments in groups whose posts you can read now, never deleted ones. Words match in any form ("launches" finds "launch"), with "quoted phrases" and -word to leave a word out; #hashtags find posts that carry them. Suggestions of people and groups appear as you type. On web it's the Search page; on mobile, the search button on Home.
+- Search, on web and mobile: people, groups, posts and comments, with matches highlighted. It finds only what you may see: active people, groups you can see (secret groups only if you're in them), and posts and comments in groups whose posts you can read now, never deleted ones. Words match in any form ("launches" finds "launch"), with "quoted phrases" and -word to leave a word out; #hashtags find posts that carry them. Suggestions of people and groups appear as you type. On web, search from the field at the top of every page; on mobile, the search button on Home.
 
 ## [0.0.17] - 2027-01-01
 
