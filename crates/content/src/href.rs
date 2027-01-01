@@ -100,17 +100,15 @@ fn normalize_link(url: &str) -> Option<String> {
 /// that isn't up to 63 letters, digits, `+`, `_` and `-` and moves the rest to the path, and drops
 /// a host longer than 255 UTF-16 units; markdown-it then writes `https:///evil.test/`, which a
 /// browser reads as `https://evil.test/`. URL parsers also end the authority at `\`. So the host
-/// must be all the authority holds after its last `@`, with its port, and brackets must hold an
-/// IPv6 address, which mdurl writes back. The same as `readsTheSameHost` in
-/// `packages/core/src/markdown/href.ts`.
+/// must be all the authority holds, with its port, and brackets must hold an IPv6 address, which
+/// mdurl writes back. A user name doesn't count either: the host is what follows its `@`
+/// (`https://good.test@evil.test/`), which readers easily miss. The same as `readsTheSameHost`
+/// in `packages/core/src/markdown/href.ts`.
 fn reads_the_same_host(after: &str, parsed: &Authority<'_>) -> bool {
-    let authority = &after[..after.find(['/', '?', '#']).unwrap_or(after.len())];
-    if parsed.hostname.is_empty() || authority.contains('\\') {
+    let host = &after[..after.find(['/', '?', '#']).unwrap_or(after.len())];
+    if parsed.hostname.is_empty() || host.contains(['\\', '@']) {
         return false;
     }
-    let host = authority
-        .rfind('@')
-        .map_or(authority, |at| &authority[at + 1..]);
     let bracketed = host.starts_with('[');
     let ipv6 = parsed.hostname.contains(':')
         && parsed
@@ -467,18 +465,18 @@ mod tests {
     }
 
     #[test]
-    fn follows_mdurl_around_users_and_ports() {
+    fn follows_mdurl_around_ipv6_hosts_and_ports() {
         assert_hrefs(&[
             ("https://[::1]/a", "https://[::1]/a"),
             (
                 "http://[2001:DB8::1]:8080/p[q]",
                 "http://[2001:db8::1]:8080/p%5Bq%5D",
             ),
-            ("https://u:p@[::1]:1/", "https://u:p@[::1]:1/"),
-            ("https://a@b@[::1]/", "https://a@b@[::1]/"),
             ("https://[::1]:/a", "https://[::1]:/a"),
-            ("https://[::1]@x.test/", "https://%5B::1%5D@x.test/"),
-            ("https://@x.test/", "https://x.test/"),
+            (
+                "https://x.test/@ana?to=a@b#c@d",
+                "https://x.test/@ana?to=a@b#c@d",
+            ),
             ("https://x.test:/a", "https://x.test:/a"),
             ("https://x.test:80", "https://x.test:80"),
             ("https://x.test/a\\b", "https://x.test/a%5Cb"),
@@ -522,6 +520,15 @@ mod tests {
             // Brackets that hold no IPv6 address, which mdurl writes without them.
             "https://[abc]/",
             "https://[::1]]/",
+            // A user name: the host is what follows the `@`, which readers easily miss.
+            "https://good.test@evil.test/",
+            "https://good.test%2F@evil.test/",
+            "https://good.test;@evil.test/",
+            "https://good.test\t@evil.test/",
+            "https://u:p@[::1]:1/",
+            "https://a@b@[::1]/",
+            "https://[::1]@x.test/",
+            "https://@x.test/",
         ] {
             assert_eq!(web_href(destination), None, "{destination:?}");
             assert!(is_misleading(destination), "{destination:?}");

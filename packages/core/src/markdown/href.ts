@@ -142,9 +142,10 @@ const IPV6 = /^[0-9a-f.]*:[0-9a-f.:]*$/i;
  * letters, digits, `+`, `_` and `-` and moves the rest to the path, drops a host longer than 255
  * UTF-16 units, and reads no host without `//`. markdown-it then writes `https:///evil.test/`,
  * which a browser reads as `https://evil.test/`. URL parsers also end the authority at `\`. So the
- * host must be all the authority holds after its last `@`, with its port, and brackets must hold
- * an IPv6 address, which mdurl writes back. The same as `reads_the_same_host` in
- * crates/content/src/href.rs.
+ * host must be all the authority holds, with its port, and brackets must hold an IPv6 address,
+ * which mdurl writes back. A user name doesn't count either: the host is what follows its `@`
+ * (`https://good.test@evil.test/`), which readers easily miss. The same as
+ * `reads_the_same_host` in crates/content/src/href.rs.
  */
 function readsTheSameHost(url: string, parsed: ReturnType<Mdurl['parse']>): boolean {
   const hostname = parsed.hostname ?? '';
@@ -153,8 +154,8 @@ function readsTheSameHost(url: string, parsed: ReturnType<Mdurl['parse']>): bool
   const after = rest.slice(2);
   const end = after.search(/[/?#]/);
   const authority = end < 0 ? after : after.slice(0, end);
-  if (authority.includes('\\')) return false;
-  const host = authority.slice(authority.lastIndexOf('@') + 1);
+  if (authority.includes('\\') || authority.includes('@')) return false;
+  const host = authority;
   const bracketed = host.startsWith('[');
   if (bracketed && !IPV6.test(hostname)) return false;
   const name = bracketed ? `[${hostname}]` : hostname;

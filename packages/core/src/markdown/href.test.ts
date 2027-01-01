@@ -71,15 +71,12 @@ describe('mapHost', () => {
 describe('createHrefEncoder', () => {
   const encode = createHrefEncoder(new MarkdownIt().utils.lib.mdurl);
 
-  it('follows mdurl around users and ports', () => {
+  it('follows mdurl around IPv6 hosts and ports', () => {
     const cases: [destination: string, href: string][] = [
       ['https://[::1]/a', 'https://[::1]/a'],
       ['http://[2001:DB8::1]:8080/p[q]', 'http://[2001:db8::1]:8080/p%5Bq%5D'],
-      ['https://u:p@[::1]:1/', 'https://u:p@[::1]:1/'],
-      ['https://a@b@[::1]/', 'https://a@b@[::1]/'],
       ['https://[::1]:/a', 'https://[::1]:/a'],
-      ['https://[::1]@x.test/', 'https://%5B::1%5D@x.test/'],
-      ['https://@x.test/', 'https://x.test/'],
+      ['https://x.test/@ana?to=a@b#c@d', 'https://x.test/@ana?to=a@b#c@d'],
       ['https://x.test:/a', 'https://x.test:/a'],
       ['https://x.test:80', 'https://x.test:80'],
       ['https://x.test/a\\b', 'https://x.test/a%5Cb'],
@@ -117,6 +114,15 @@ describe('createHrefEncoder', () => {
       // Brackets that hold no IPv6 address, which mdurl writes without them.
       'https://[abc]/',
       'https://[::1]]/',
+      // A user name: the host is what follows the `@`, which readers easily miss.
+      'https://good.test@evil.test/',
+      'https://good.test%2F@evil.test/',
+      'https://good.test;@evil.test/',
+      'https://good.test\t@evil.test/',
+      'https://u:p@[::1]:1/',
+      'https://a@b@[::1]/',
+      'https://[::1]@x.test/',
+      'https://@x.test/',
     ]) {
       expect(encode(destination), destination).toBeNull();
     }

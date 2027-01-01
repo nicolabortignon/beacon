@@ -13,7 +13,7 @@ use uuid::Uuid;
 use crate::chars::trim_white_space;
 use crate::hashtag::scan_hashtags;
 use crate::href::{is_misleading, web_href};
-use crate::indent::{label_alone_end, read_continuation_line};
+use crate::indent::{column_of, label_alone_end, nests_under_label, read_continuation_line};
 use crate::prepare::{MARKER, Prepared, normalise, options, prepare};
 
 /// Formatting nested deeper than this adds no structure: its content joins the level above. It
@@ -86,13 +86,16 @@ pub fn extract(source: &str) -> Extracted {
     let parser = Parser::new_ext(&prepared.source, options());
     // pulldown-cmark keeps the first definition of each label. It drops later ones, so every
     // label alone, `[label]:` with nothing after it, counts as a definition up to the next line.
-    let mut definitions: Vec<Range<usize>> = parser
+    let mut definitions: Vec<Definition> = parser
         .reference_definitions()
         .iter()
-        .map(|(_, definition)| definition.span.clone())
+        .map(|(_, definition)| Definition {
+            span: definition.span.clone(),
+            label: None,
+        })
         .collect();
     definitions.extend(label_alone_spans(&prepared.source, &normalised));
-    definitions.sort_unstable_by_key(|span| span.start);
+    definitions.sort_unstable_by_key(|definition| definition.span.start);
     let mut extractor = Extractor::new(&prepared, &normalised, definitions);
     for (event, range) in parser.into_offset_iter() {
         extractor.event(event, range);
@@ -100,19 +103,45 @@ pub fn extract(source: &str) -> Extracted {
     extractor.finish()
 }
 
+/// The bytes of the prepared source that a link definition spans, as the ambiguous-indent check
+/// reads them.
+struct Definition {
+    span: Range<usize>,
+    /// For a label alone (see [`label_alone_spans`]) that starts a list item or a paragraph after
+    /// a blank line, the column of its `[` and the quote markers of its line: a block nested under
+    /// it doesn't count (see [`nests_under_label`]). One that continues a paragraph, as a later
+    /// definition can, may be lazy, less indented than its list item, where markdown-it measures
+    /// the next line wrongly.
+    label: Option<(usize, usize)>,
+}
+
 /// For each line of `normalised` that starts a label alone (see [`label_alone_end`]), the bytes of
 /// `prepared` from its `[` to the end of the line after the label. Preparing keeps every line and
 /// the block prefix before the `[`.
-fn label_alone_spans(prepared: &str, normalised: &str) -> Vec<Range<usize>> {
+fn label_alone_spans(prepared: &str, normalised: &str) -> Vec<Definition> {
     let lines: Vec<&str> = normalised.split('\n').collect();
     let mut starts = vec![0];
     starts.extend(prepared.match_indices('\n').map(|(newline, _)| newline + 1));
     let line_end = |line: usize| starts.get(line + 1).map_or(prepared.len(), |next| next - 1);
     let mut spans = Vec::new();
     for open in 0..lines.len().min(starts.len()) {
-        if let Some((bracket, close)) = label_alone_end(&lines, open) {
-            let last = (close + 1).min(starts.len() - 1);
-            spans.push((starts[open] + bracket).min(line_end(open))..line_end(last));
+        if let Some(label) = label_alone_end(&lines, open) {
+            let last = (label.close + 1).min(starts.len() - 1);
+            let first = lines[open].as_bytes();
+            let starts_a_block = label.item
+                || open == 0
+                || lines[open - 1]
+                    .bytes()
+                    .all(|byte| matches!(byte, b' ' | b'\t' | b'>'));
+            spans.push(Definition {
+                span: (starts[open] + label.bracket).min(line_end(open))..line_end(last),
+                label: starts_a_block.then(|| {
+                    (
+                        column_of(first, label.bracket),
+                        read_continuation_line(first).quote_markers,
+                    )
+                }),
+            });
         }
     }
     spans
@@ -379,8 +408,8 @@ struct Extractor<'a> {
     newlines_before: (usize, usize),
     /// The bytes of the prepared source spanned by inline events since the last block event.
     inline_span: Option<Range<usize>>,
-    /// The spans of link definitions, sorted, and the first not checked yet.
-    definitions: Vec<Range<usize>>,
+    /// The link definitions, sorted by where they start, and the first not checked yet.
+    definitions: Vec<Definition>,
     next_definition: usize,
     ambiguous_indent_line: Option<u32>,
     parts: Vec<String>,
@@ -393,7 +422,7 @@ struct Extractor<'a> {
 }
 
 impl<'a> Extractor<'a> {
-    fn new(prepared: &'a Prepared, normalised: &'a str, definitions: Vec<Range<usize>>) -> Self {
+    fn new(prepared: &'a Prepared, normalised: &'a str, definitions: Vec<Definition>) -> Self {
         Extractor {
             source: &prepared.source,
             urls: &prepared.urls,
@@ -559,9 +588,10 @@ impl<'a> Extractor<'a> {
     /// A label alone, `[label]:` with nothing after it, counts as a definition outside code
     /// blocks, whether it defines a label or not.
     fn check_definitions(&mut self, before: usize) {
-        while let Some(span) = self.definitions.get(self.next_definition).cloned()
-            && span.start < before
+        while let Some(definition) = self.definitions.get(self.next_definition)
+            && definition.span.start < before
         {
+            let (span, label) = (definition.span.clone(), definition.label);
             self.next_definition += 1;
             if self.quotes + self.items == 0 || self.code.is_some() {
                 continue;
@@ -576,7 +606,12 @@ impl<'a> Extractor<'a> {
                 let Some(text) = self.lines.get(line).filter(|_| self.comes_first(line)) else {
                     break;
                 };
-                if read_continuation_line(text.as_bytes()).is_ambiguous(self.quotes, self.items) {
+                let text = text.as_bytes();
+                let read = read_continuation_line(text);
+                let nested = label.is_some_and(|(column, quote_markers)| {
+                    nests_under_label(text, &read, column, quote_markers)
+                });
+                if read.is_ambiguous(self.quotes, self.items) && !nested {
                     self.flag(line);
                     break;
                 }

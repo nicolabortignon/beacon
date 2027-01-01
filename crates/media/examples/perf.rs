@@ -73,7 +73,11 @@ fn main() {
                 std::fs::write(&path, gif).expect("the GIF is written");
             }
             (path, 1)
-        } else if let Some((name, generate)) = at_64_megapixels(&case) {
+        } else if let Some((name, generate)) = at_64_megapixels(case.trim_end_matches("-deadline"))
+        {
+            if case.ends_with("-deadline") {
+                limits = "deadline-1s";
+            }
             let path = std::env::temp_dir().join(name);
             if !path.exists() {
                 eprintln!("generating {name}…");
@@ -201,7 +205,9 @@ type Generator = fn() -> Vec<u8>;
 
 /// The file name and a generator for each 8000 × 8000 case: a PNG fading to transparent, a
 /// lossless WebP of the same, a flat lossy WebP, the same with an alpha plane uncompressed or
-/// compressed losslessly, and a GIF of one frame with transparent pixels.
+/// compressed losslessly, noise as a lossy WebP at quality 95, a lossy WebP as dense as noise at
+/// the highest quality, and a GIF of one frame with transparent pixels. With `-deadline` after
+/// its name, a case is processed with a deadline of one second.
 fn at_64_megapixels(case: &str) -> Option<(&'static str, Generator)> {
     let generate: (&'static str, Generator) = match case {
         "png64" => ("beacon-perf-8000x8000-alpha.png", || {
@@ -217,6 +223,34 @@ fn at_64_megapixels(case: &str) -> Option<(&'static str, Generator)> {
         }),
         "webp64lossy" => ("beacon-perf-8000x8000-lossy.webp", || {
             riff(&[vp8_flat(8000, 8000)])
+        }),
+        "webp64noise" => ("beacon-perf-8000x8000-noise-q95.webp", || {
+            let mut state = 0x9E37_79B9_7F4A_7C15_u64;
+            let noise: Vec<u8> = (0..8000 * 8000 * 3).map(|_| next(&mut state)).collect();
+            let mut out = Vec::new();
+            let mut encoder = image_webp::WebPEncoder::new(&mut out);
+            let mut params = image_webp::EncoderParams::default();
+            params.use_lossy = true;
+            params.lossy_quality = 95;
+            encoder.set_params(params);
+            encoder
+                .encode(&noise, 8000, 8000, image_webp::ColorType::Rgb8)
+                .expect("a lossy WebP");
+            out
+        }),
+        "webp64dense" => ("beacon-perf-8000x8000-dense.webp", || {
+            // 2.85 bytes a pixel, as noise at the highest quality: a flat first partition, then
+            // random bytes, which the decoder reads as coefficients.
+            let mut frame = vp8_flat(8000, 8000);
+            let mut state = 0x2545_F491_4F6C_DD1D_u64;
+            let extra = 8000 * 8000 * 285 / 100 - (frame.len() - 8);
+            frame.extend((0..extra).map(|_| next(&mut state)));
+            let len = (frame.len() - 8) as u32;
+            frame[4..8].copy_from_slice(&len.to_le_bytes());
+            if len % 2 == 1 {
+                frame.push(0);
+            }
+            riff(&[frame])
         }),
         "webp64alpha" => ("beacon-perf-8000x8000-lossy-alpha.webp", || {
             let mut alpha = vec![0_u8];
@@ -287,6 +321,14 @@ fn fading(width: u32, height: u32) -> Vec<u8> {
         }
     }
     pixels
+}
+
+/// A byte of xorshift noise.
+fn next(state: &mut u64) -> u8 {
+    *state ^= *state << 13;
+    *state ^= *state >> 7;
+    *state ^= *state << 17;
+    (*state >> 24) as u8
 }
 
 fn riff_chunk(name: &[u8; 4], data: &[u8]) -> Vec<u8> {

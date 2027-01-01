@@ -328,6 +328,9 @@ pub struct WebPDecoder<R> {
     chunks: HashMap<WebPRiffChunk, Range<u64>>,
 
     webp_decode_options: WebPDecodeOptions,
+
+    /// Beacon patch: asked once a macroblock row of a lossy frame whether to stop.
+    cancel: Option<Box<dyn Fn() -> bool + Send + Sync>>,
 }
 
 impl<R: BufRead + Seek> WebPDecoder<R> {
@@ -357,6 +360,7 @@ impl<R: BufRead + Seek> WebPDecoder<R> {
             loop_count: LoopCount::Times(NonZeroU16::new(1).unwrap()),
             loop_duration: 0,
             webp_decode_options,
+            cancel: None,
         };
         decoder.read_data()?;
         Ok(decoder)
@@ -555,6 +559,13 @@ impl<R: BufRead + Seek> WebPDecoder<R> {
         self.memory_limit = limit;
     }
 
+    /// Beacon patch: has decoding a lossy frame ask `cancel` once a macroblock row, and stop with
+    /// an I/O error of kind `TimedOut` when it says so. The rest of decoding reads as it goes, so
+    /// a reader can stop it.
+    pub fn set_cancel(&mut self, cancel: impl Fn() -> bool + Send + Sync + 'static) {
+        self.cancel = Some(Box::new(cancel));
+    }
+
     /// Get the background color specified in the image file if the image is extended and animated webp.
     pub fn background_color_hint(&self) -> Option<[u8; 4]> {
         if let ImageKind::Extended(info) = &self.kind {
@@ -695,8 +706,11 @@ impl<R: BufRead + Seek> WebPDecoder<R> {
                 .chunks
                 .get(&WebPRiffChunk::VP8)
                 .ok_or(DecodingError::ChunkMissing)?;
+            // Beacon patch: the frame's length, for reading its last partition in one go.
+            self.r.seek(io::SeekFrom::Start(range.start))?;
+            let len = available(&mut self.r, range.end - range.start)?;
             let reader = range_reader(&mut self.r, range.start..range.end)?;
-            let frame = Vp8Decoder::decode_frame(reader)?;
+            let frame = Vp8Decoder::decode_frame(reader, len, self.cancel.as_deref())?;
             if u32::from(frame.width) != self.width || u32::from(frame.height) != self.height {
                 return Err(DecodingError::InconsistentImageSizes);
             }
@@ -793,8 +807,9 @@ impl<R: BufRead + Seek> WebPDecoder<R> {
 
         let (frame, frame_has_alpha): (Vec<u8>, bool) = match chunk {
             WebPRiffChunk::VP8 => {
+                let len = available(&mut self.r, chunk_size)?;
                 let reader = (&mut self.r).take(chunk_size);
-                let raw_frame = Vp8Decoder::decode_frame(reader)?;
+                let raw_frame = Vp8Decoder::decode_frame(reader, len, self.cancel.as_deref())?;
                 if u32::from(raw_frame.width) != frame_width
                     || u32::from(raw_frame.height) != frame_height
                 {
@@ -829,7 +844,12 @@ impl<R: BufRead + Seek> WebPDecoder<R> {
                     return Err(DecodingError::ChunkHeaderInvalid(next_chunk.to_fourcc()));
                 }
 
-                let frame = Vp8Decoder::decode_frame((&mut self.r).take(next_chunk_size))?;
+                let len = available(&mut self.r, next_chunk_size)?;
+                let frame = Vp8Decoder::decode_frame(
+                    (&mut self.r).take(next_chunk_size),
+                    len,
+                    self.cancel.as_deref(),
+                )?;
 
                 let mut rgba_frame = vec![0; frame_width as usize * frame_height as usize * 4];
                 frame.fill_rgba(&mut rgba_frame, self.webp_decode_options.lossy_upsampling);
@@ -939,6 +959,15 @@ impl<R: BufRead + Seek> WebPDecoder<R> {
     pub fn set_lossy_upsampling(&mut self, upsampling_method: UpsamplingMethod) {
         self.webp_decode_options.lossy_upsampling = upsampling_method;
     }
+}
+
+/// Beacon patch: how many of the next `len` bytes the reader holds, fewer when the file is cut
+/// short, leaving it where it was.
+fn available<R: Seek>(r: &mut R, len: u64) -> Result<u64, DecodingError> {
+    let start = r.stream_position()?;
+    let end = r.seek(io::SeekFrom::End(0))?;
+    r.seek(io::SeekFrom::Start(start))?;
+    Ok(len.min(end.saturating_sub(start)))
 }
 
 pub(crate) fn range_reader<R: BufRead + Seek>(

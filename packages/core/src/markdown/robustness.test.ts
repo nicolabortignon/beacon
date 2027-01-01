@@ -122,6 +122,9 @@ const ADVERSARIAL: [string, Build][] = [
   ['right-to-left marks', (size) => fill('\u200f#\u05d0 ', size)],
   ['schemes before direction marks', (size) => fill('a://\u200e', size)],
   ['URLs before direction marks', (size) => fill('http://x\u200e', size)],
+  ['URL paths before direction marks', (size) => fill('https://x.test/\u200e', size)],
+  ['short URL paths before direction marks', (size) => fill('http://x/\u200e', size)],
+  ['URL paths before right-to-left text', (size) => fill('https://x.test/a\u200f\u05e9\u05dc\u05d5\u05dd', size)],
   ['control characters', (size) => fill('\u0001<\u0000a\u0001', size)],
 ];
 
@@ -296,6 +299,9 @@ const SCHEMES_AND_MARKS: [name: string, unit: string][] = [
   ['schemes before direction marks', 'a://\u200e'],
   ['URL schemes before direction marks', 'http://\u200e'],
   ['URLs before direction marks', 'http://x\u200e'],
+  ['URL paths before direction marks', 'https://x.test/\u200e'],
+  ['short URL paths before direction marks', 'http://x/\u200e'],
+  ['URL paths before right-to-left text', 'https://x.test/a\u200f\u05e9\u05dc\u05d5\u05dd'],
   ['schemes without direction marks', 'a://'],
 ];
 
@@ -383,6 +389,20 @@ const INDENTS: [name: string, source: string, line: number | null][] = [
   ['a later definition with its label over three lines in a quote', '[r]: /a\n\n>> [\n>>  r\n> ]:\n    #', 6],
   ['a label over two lines less indented than its list item', '[r]: /a\n\n123.   [r\n]:\n     #\n        - y', 5],
   ['a label that a blank line ends', '[r]: /a\n\n>> [r\n\n]:\n    #', null],
+  // A label alone that a nested block follows, with the same quote markers and indented from the
+  // label's `[` up to 3 columns past it, is text before that block in both engines.
+  ['a label alone before a nested list', '1. [Shopping list]:\n    - eggs\n    - milk', null],
+  ['a label alone before a nested ordered list', '* [Agenda]:\n    1. Intro\n    2. Demo', null],
+  ['a label alone in a nested list item before a nested list', '- Plan\n  - [Week 1]:\n    - kickoff', null],
+  ['a label alone before a nested list of links', '1. [Links]:\n    * [Docs](https://docs.test/)', null],
+  ['a label alone before a nested list in a quote', '> 10. [List]:\n>     - eggs', null],
+  ['a label alone before a list indented 4 columns past its bracket', '1. [r]:\n       - x', 2],
+  ['a label alone before a list with fewer quote markers', '>> 1. [r]:\n       - x', 2],
+  ['a label alone after a blank line before a nested list', '- intro\n\n  [Shopping list]:\n     - eggs', null],
+  // A label alone that continues a paragraph, as a later definition after another, can be lazy:
+  // less indented than its list item, where markdown-it measures the next line wrongly.
+  ['a lazy label alone after a later definition', '[r]: /a\n\n123.   [r]:\n123.===\n   [r]:\n     #\n        - y', 6],
+  ['a lazy label alone after a definition, before a mention', `[r]: /a\n\n123.   [r]:\n/u\n   [r]:\n     #\n        - @[V](user:${UUID})`, 6],
   ['a label alone with an escaped bracket', '[\\]]: /a\n\n>> [\\]]:\n    #', 4],
   ['a label alone after two list markers', '- 1. [r]: /a\n\n- 2. [r]:\n         #', 4],
   ['a label alone in a fenced code block', '> - ```\n>   [r]:\n>       #\n>   ```', null],
