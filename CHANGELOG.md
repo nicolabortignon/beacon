@@ -7,6 +7,13 @@ Each release opens with a one-line summary: a sentence under its heading, before
 
 ## [Unreleased]
 
+## [0.0.5] - 2027-01-01
+
+0.0.4's comments, reactions, polls, seen-by, photos, files and link previews reach the server: its image builds again.
+
+### Fixed
+- The server's Docker image builds again. Its dependency step now copies the patched copy of `image-webp` kept in `vendor/` before `cargo chef cook`, which can't resolve the patch without it, so 0.0.4 never reached a server. `scripts/test/nas_test.sh` checks that the build copies every `[patch]` path before that step.
+
 ## [0.0.4] - 2027-01-01
 
 Comments, reactions, polls and seen-by; photos, files and link previews; and a What's new page.
