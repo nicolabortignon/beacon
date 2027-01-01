@@ -1,14 +1,12 @@
 import {
   ActionButton,
   Avatar,
-  DialogTrigger,
   Header,
   Heading,
   Menu,
   MenuItem,
   MenuSection,
   MenuTrigger,
-  Popover,
   Provider,
   SearchField,
   SideNav,
@@ -18,11 +16,12 @@ import {
   Text,
   ToastContainer
 } from '@react-spectrum/s2';
+import BellIcon from '@react-spectrum/s2/icons/Bell';
 import ChatIcon from '@react-spectrum/s2/icons/Chat';
 import HomeIcon from '@react-spectrum/s2/icons/Home';
-import MenuHamburgerIcon from '@react-spectrum/s2/icons/MenuHamburger';
 import PeopleIcon from '@react-spectrum/s2/icons/People';
 import SettingsIcon from '@react-spectrum/s2/icons/Settings';
+import UserIcon from '@react-spectrum/s2/icons/User';
 import UserGroupIcon from '@react-spectrum/s2/icons/UserGroup';
 import {style} from '@react-spectrum/s2/style' with {type: 'macro'};
 import {
@@ -32,7 +31,7 @@ import {
   useLocation,
   useRouter
 } from '@tanstack/react-router';
-import {useEffect, useState} from 'react';
+import {useEffect} from 'react';
 import {RouterProvider} from 'react-aria-components';
 import {
   type ExternalHref,
@@ -44,6 +43,8 @@ import {
 } from '../lib/links';
 import {isAdminRole, useCurrentUser} from '../lib/session';
 import {useSignOut} from '../lib/useSignOut';
+import {TabBar, type TabBarItem} from '../ui/TabBar';
+import {useMediaQuery} from '../ui/useMediaQuery';
 import {PAGE_HEADING_ID} from './PageHeading';
 import {VersionFooter} from './VersionFooter';
 
@@ -79,6 +80,29 @@ function sectionOf(pathname: string): string {
 }
 
 /**
+ * The tab bar on narrow screens, as in the mobile app. People, Settings and Admin open from the Me
+ * page, which stands in for the side navigation's extra sections and the account menu.
+ */
+const TABS: readonly TabBarItem[] = [
+  {id: '/', href: '/', label: 'Home', icon: <HomeIcon />},
+  {id: '/groups', href: '/groups', label: 'Groups', icon: <UserGroupIcon />},
+  {id: '/chat', href: '/chat', label: 'Chat', icon: <ChatIcon />},
+  {id: '/notifications', href: '/notifications', label: 'Notifications', icon: <BellIcon />},
+  {id: '/me', href: '/me', label: 'Me', icon: <UserIcon />}
+];
+
+const SECTIONS_UNDER_ME = new Set(['/me', '/people', '/settings', '/admin']);
+
+/** The tab a section belongs to, or null for pages outside every tab (a post, a hashtag). */
+function tabOf(section: string): string | null {
+  if (SECTIONS_UNDER_ME.has(section)) return '/me';
+  return TABS.some(tab => tab.id === section) ? section : null;
+}
+
+/** S2's `md` breakpoint (768px), where the grid below switches layout too. */
+const WIDE_SCREEN = '(min-width: 48rem)';
+
+/**
  * Root route. S2's Provider follows the system colour scheme (no `colorScheme` prop). Its locale
  * is fixed to British English, the language of Beacon's copy; otherwise S2 would take the
  * browser's language, mislabel the page for screen readers and translate its own labels. The
@@ -111,14 +135,17 @@ export function AppRoot() {
 const shell = style({
   display: 'grid',
   gridTemplateAreas: {
-    default: ['header', 'main', 'footer'],
+    default: ['header', 'main', 'footer', 'tabs'],
     md: ['header header', 'nav main', 'nav footer']
   },
   gridTemplateColumns: {
     default: ['1fr'],
     md: ['auto', '1fr']
   },
-  gridTemplateRows: ['auto', '1fr', 'auto'],
+  gridTemplateRows: {
+    default: ['auto', '1fr', 'auto', 'auto'],
+    md: ['auto', '1fr', 'auto']
+  },
   minHeight: 'screen'
 });
 
@@ -168,7 +195,6 @@ const wordmark = style({font: 'title-lg', color: 'heading'});
 
 const navColumn = style({
   gridArea: 'nav',
-  display: {default: 'none', md: 'block'},
   position: 'sticky',
   top: 56,
   alignSelf: 'start',
@@ -176,6 +202,14 @@ const navColumn = style({
   boxSizing: 'border-box',
   paddingX: 12,
   paddingBottom: 16
+});
+
+// Sticky on the grid item itself, so it stays on screen along the bottom while the page scrolls.
+const tabsArea = style({
+  gridArea: 'tabs',
+  position: 'sticky',
+  bottom: 0,
+  zIndex: 1
 });
 
 const mainPanel = style({
@@ -188,13 +222,14 @@ const mainPanel = style({
 });
 
 /**
- * The app frame: a header with search and the account menu, the main navigation (a side column
- * from 768px, an overlay opened from the header below that), the current page in `main`, and the
- * server version underneath.
+ * The app frame: a header with search, the main navigation, the current page in `main`, and the
+ * server version underneath. From 768px the navigation is a side column and the header has the
+ * account menu; below that, a tab bar along the bottom replaces both.
  */
 export function AppShell() {
   const pathname = useLocation({select: location => location.pathname});
   const section = sectionOf(pathname);
+  const isWide = useMediaQuery(WIDE_SCREEN, true);
   return (
     <div className={shell}>
       <a href={`#${PAGE_HEADING_ID}`} className={skipLink}>
@@ -202,23 +237,29 @@ export function AppShell() {
       </a>
       <header className={header}>
         <div className={brand}>
-          <NavigationOverlay pathname={pathname} selectedRoute={section} />
           <span className={wordmark}>Beacon</span>
         </div>
         <search className={style({flexGrow: 1, maxWidth: 480})}>
           <SearchField aria-label="Search Beacon" styles={style({width: 'full'})} />
         </search>
-        <AccountMenu />
+        {isWide && <AccountMenu />}
       </header>
-      <nav aria-label="Main" className={navColumn}>
-        <MainNav selectedRoute={section} />
-      </nav>
+      {isWide && (
+        <nav aria-label="Main" className={navColumn}>
+          <MainNav selectedRoute={section} />
+        </nav>
+      )}
       <Provider background="layer-2" elementType="main" styles={mainPanel}>
         <Outlet />
       </Provider>
       <div className={style({gridArea: 'footer'})}>
         <VersionFooter />
       </div>
+      {!isWide && (
+        <div className={tabsArea}>
+          <TabBar aria-label="Main" items={TABS} selectedId={tabOf(section)} />
+        </div>
+      )}
     </div>
   );
 }
@@ -239,41 +280,6 @@ function MainNav({selectedRoute}: {selectedRoute: string}) {
         </SideNavItem>
       ))}
     </SideNav>
-  );
-}
-
-/** Below 768px the side column is hidden and the navigation opens from the header instead. */
-function NavigationOverlay({pathname, selectedRoute}: {pathname: string; selectedRoute: string}) {
-  const router = useRouter();
-  const [isOpen, setIsOpen] = useState(false);
-
-  // The overlay belongs to the page it was opened on, so any change of page closes it, Back and
-  // Forward included. Resetting while rendering (not in an effect) means it never shows, even for
-  // a frame, on the new page.
-  const [page, setPage] = useState(pathname);
-  if (page !== pathname) {
-    setPage(pathname);
-    setIsOpen(false);
-  }
-
-  return (
-    <div className={style({display: {default: 'contents', md: 'none'}})}>
-      <DialogTrigger isOpen={isOpen} onOpenChange={setIsOpen}>
-        <ActionButton isQuiet aria-label="Open navigation">
-          <MenuHamburgerIcon />
-        </ActionButton>
-        <Popover aria-label="Navigation" placement="bottom start" hideArrow>
-          {/* Choosing a section closes the overlay, even when it's the page already open. */}
-          <RouterProvider
-            navigate={(href, options) => {
-              setIsOpen(false);
-              void router.navigate({...options, href});
-            }}>
-            <MainNav selectedRoute={selectedRoute} />
-          </RouterProvider>
-        </Popover>
-      </DialogTrigger>
-    </div>
   );
 }
 

@@ -3,6 +3,7 @@ import {describe, expect, it, vi} from 'vitest';
 import {member, owner} from '../test/fixtures';
 import {problem} from '../test/mockApi';
 import {renderApp} from '../test/renderApp';
+import {setScreenWidth} from '../test/screenWidth';
 
 const SECTIONS = ['Home', 'Groups', 'Chat', 'People', 'Admin'];
 
@@ -159,55 +160,85 @@ describe('AppShell', () => {
   });
 });
 
-// Below 768px the navigation opens from a header button instead of the side column. jsdom applies
-// no media queries, so the button is always present here.
-describe('navigation overlay', () => {
-  const overlay = () => screen.queryByRole('dialog', {name: 'Navigation'});
+// Below 768px the main navigation is a tab bar along the bottom, as in the mobile app: Home,
+// Groups, Chat, Notifications and Me, with People, Settings and Admin opening from the Me page.
+// jsdom's window is 1024px wide, so the tests above get the wide layout; these set a narrow width.
+describe('tab bar (below 768px)', () => {
+  const TABS = ['Home', 'Groups', 'Chat', 'Notifications', 'Me'];
+  const mainNav = () => screen.getByRole('navigation', {name: 'Main'});
 
-  it('opens from the header with every section, and Escape closes it and returns focus', async () => {
-    const {user} = renderApp('/');
-    const button = await screen.findByRole('button', {name: 'Open navigation'});
+  it('is the main navigation, with Home, Groups, Chat, Notifications and Me', async () => {
+    setScreenWidth(375);
+    renderApp('/');
 
-    await user.click(button);
-
-    const dialog = await screen.findByRole('dialog', {name: 'Navigation'});
-    for (const name of SECTIONS) {
-      expect(within(dialog).getByRole('link', {name})).toBeDefined();
-    }
-
-    await user.keyboard('{Escape}');
-
-    await waitFor(() => expect(overlay()).toBeNull());
-    await waitFor(() => expect(document.activeElement).toBe(button));
+    const nav = await screen.findByRole('navigation', {name: 'Main'});
+    expect(within(nav).getAllByRole('link').map(link => link.textContent)).toEqual(TABS);
   });
 
-  it('closes when a section is chosen, including the one already open', async () => {
-    const {user, router} = renderApp('/');
-    const button = await screen.findByRole('button', {name: 'Open navigation'});
+  it('leaves only the wordmark and search in the header', async () => {
+    setScreenWidth(375);
+    renderApp('/');
+    await screen.findByRole('navigation', {name: 'Main'});
 
-    await user.click(button);
-    const onHome = await screen.findByRole('dialog', {name: 'Navigation'});
-    await user.click(within(onHome).getByRole('link', {name: 'Home'}));
-    await waitFor(() => expect(overlay()).toBeNull());
-
-    await user.click(button);
-    const toGroups = await screen.findByRole('dialog', {name: 'Navigation'});
-    await user.click(within(toGroups).getByRole('link', {name: 'Groups'}));
-    await waitFor(() => expect(router.state.location.pathname).toBe('/groups'));
-    await waitFor(() => expect(overlay()).toBeNull());
+    expect(screen.getByRole('searchbox', {name: 'Search Beacon'})).toBeDefined();
+    expect(screen.queryByRole('button', {name: 'Open navigation'})).toBeNull();
+    expect(screen.queryByRole('button', {name: 'Account'})).toBeNull();
   });
 
-  it('stays closed after going back to the page it was opened on', async () => {
-    const {user, router} = renderApp('/');
-    await user.click(await screen.findByRole('button', {name: 'Open navigation'}));
-    const dialog = await screen.findByRole('dialog', {name: 'Navigation'});
-    await user.click(within(dialog).getByRole('link', {name: 'Groups'}));
+  it("marks the current section's tab as the current page", async () => {
+    setScreenWidth(375);
+    renderApp('/groups');
     await screen.findByRole('heading', {level: 1, name: 'Groups'});
-    expect(overlay()).toBeNull();
 
-    await act(async () => router.history.back());
+    const tab = (name: string) => within(mainNav()).getByRole('link', {name});
+    expect(tab('Groups').getAttribute('aria-current')).toBe('page');
+    expect(tab('Home').getAttribute('aria-current')).toBeNull();
+  });
 
-    await screen.findByRole('heading', {level: 1, name: 'Home'});
-    expect(overlay()).toBeNull();
+  it.each(['/me', '/people', '/settings/profile', '/admin/people'])(
+    'marks Me as the current page on %s, which opens from the Me page',
+    async path => {
+      setScreenWidth(375);
+      renderApp(path);
+      await screen.findByRole('heading', {level: 1});
+
+      expect(within(mainNav()).getByRole('link', {name: 'Me'}).getAttribute('aria-current')).toBe(
+        'page'
+      );
+    }
+  );
+
+  it.each([
+    ['Notifications', '/notifications', 'Notifications are on their way'],
+    ['Me', '/me', 'Me']
+  ])(
+    "opens %s inside the app and moves focus to the page's heading",
+    async (tab, path, heading) => {
+      setScreenWidth(375);
+      const {user, router} = renderApp('/');
+      await screen.findByRole('heading', {level: 1, name: 'Home'});
+
+      await user.click(within(mainNav()).getByRole('link', {name: tab}));
+
+      await waitFor(() => expect(router.state.location.pathname).toBe(path));
+      const pageHeading = await screen.findByRole('heading', {level: 1, name: heading});
+      await waitFor(() => expect(document.activeElement).toBe(pageHeading));
+    }
+  );
+
+  it('gives way to the side navigation from 768px, and comes back below it', async () => {
+    const display = setScreenWidth(767);
+    renderApp('/');
+    await screen.findByRole('navigation', {name: 'Main'});
+    expect(within(mainNav()).getByRole('link', {name: 'Me'})).toBeDefined();
+
+    display.resize(768);
+    expect(within(mainNav()).getByRole('link', {name: 'People'})).toBeDefined();
+    expect(within(mainNav()).queryByRole('link', {name: 'Me'})).toBeNull();
+    expect(screen.getByRole('button', {name: 'Account'})).toBeDefined();
+
+    display.resize(767);
+    expect(within(mainNav()).getByRole('link', {name: 'Me'})).toBeDefined();
+    expect(screen.queryByRole('button', {name: 'Account'})).toBeNull();
   });
 });
