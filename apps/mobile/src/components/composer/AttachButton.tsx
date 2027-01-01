@@ -68,7 +68,13 @@ export function AttachButton({ media, disabled = false }: AttachButtonProps) {
       ],
     });
 
-  const hint = media.attachments.remaining === 0 ? `A post can have up to ${MEDIA_LIMITS.maxAttachments} photos and files` : 'Opens a list of places to add from';
+  // Off with room left means the post has a poll.
+  const hint =
+    media.attachments.remaining === 0
+      ? `A post can have up to ${MEDIA_LIMITS.maxAttachments} photos and files`
+      : !canAttach
+        ? 'A post with a poll can’t have photos or files.'
+        : 'Opens a list of places to add from';
   return (
     <ActionButton label="Add photos or files" accessibilityHint={hint} accessibilityState={{ disabled: off }} disabled={off} onPress={open}>
       <MediaIcon name="attach" color={off ? theme.colors.disabledContent : theme.colors.neutralContent} size={22} />
