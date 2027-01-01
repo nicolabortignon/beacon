@@ -14,6 +14,27 @@ Times, counts and other small print on the web now share one style, and the coun
 - Counts and times you can press, such as "4 comments", "Seen by 3", a poll answer's votes and an audit entry's time, are now one shared kind of button, and easier to hit: the area you can press is at least 24 pixels square, and 44 on touch screens (in the audit log, where the whole row opens the entry too, it stays 24), though the text stays just as small and where it was. Their names, keyboard use and focus ring are as before, and they no longer flash grey when tapped on a touch screen, like Beacon's other buttons.
 - Text that only screen readers hear, such as "your vote" in a poll or why a muted post stays quiet, is hidden in React Aria's standard way. The words are the same.
 
+## [0.0.30] - 2027-01-01
+
+Easier to see and to use in the mobile app: a focus ring for keyboard users, switches that stand out when off, Spectrum 2 text fields, and everyone's own colour in notifications.
+
+### Added
+- A radio group among the mobile app's building blocks, as in Spectrum 2: a question, its options (each with an optional line of explanation), help underneath, and an error message that turns the options red and is read out when it appears. The mobile "Report" sheet will use it for its reasons.
+
+### Fixed
+- Keyboard users on phones and tablets (an iPad or Android keyboard, an Android D-pad) now see where focus is: buttons, fields, search, segmented controls, checkboxes, radio buttons, switches, list rows, notifications and action sheet rows draw Spectrum 2's blue focus ring when they have keyboard focus, and not after a tap. iOS already draws its own highlight on controls with Full Keyboard Access, so there the ring appears on text fields.
+- Switches are easier to see when off: the off track is now a mid grey, at least 3:1 against the page in light and dark, where it was a pale grey that almost disappeared on white.
+- Notice alerts have their own icon, a diamond, as in Spectrum 2, so they no longer look like error alerts in everything but colour.
+- Text fields in the mobile app follow Spectrum 2 more closely: its spacing inside the field, a darker border with focus, help text that's easier to read and greys out with the field, and an alert icon before every error message, so errors don't rely on colour alone. Search fields get the same darker border with focus.
+- Notifications now show the initials of whoever did it in that person's own colour, on the web and in the mobile app, instead of grey for everyone.
+
+## [0.0.29] - 2027-01-01
+
+Profiles show the whole reporting line, from the top of the organisation down to the person's manager.
+
+### Added
+- A profile's reporting line now shows everyone the person reports to, from the top of the organisation down to them. On the web it's a trail of links at the top of the profile's Reporting line, which folds the people in between into a menu when there's no room for them all. In the mobile app it's a "Reports to" list, where a line of more than four managers shows the top, a "Show 3 more managers" row and the two nearest. The direct manager shows at once and the rest fills in; if the rest can't be loaded, the direct manager stays, with "Try again".
+
 ## [0.0.28] - 2027-01-01
 
 Save posts to come back to, follow the ones you care about, and mute the ones that won't stop.

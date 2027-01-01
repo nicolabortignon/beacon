@@ -1,4 +1,4 @@
-import type {UserProfile, UserSummary} from '@beacon/core';
+import type {UserProfile} from '@beacon/core';
 import {
   Badge,
   Button,
@@ -22,9 +22,10 @@ import {PageLayout, PageSection} from '../app/PageLayout';
 import {errorMessage} from '../lib/errors';
 import {formatDate, formatLocalTime} from '../lib/format';
 import {problemOf} from '../lib/http';
-import {personHref} from '../lib/links';
 import {profileQuery, roleLine} from '../lib/people';
 import {useCurrentUser} from '../lib/session';
+import {PersonLink} from '../people/PersonLink';
+import {ReportingLine} from '../people/ReportingLine';
 import {metaFont} from '../ui/meta' with {type: 'macro'};
 
 const ROLE_LABELS = {owner: 'Owner', admin: 'Admin'} as const;
@@ -76,8 +77,6 @@ const peopleList = style({
   flexDirection: 'column',
   gap: 12
 });
-
-const personRow = style({display: 'flex', alignItems: 'center', gap: 12});
 
 const muted = style({font: 'body', color: 'gray-700', margin: 0});
 
@@ -190,6 +189,7 @@ function Profile({person}: {person: UserProfile}) {
       </PageSection>
 
       <PageSection heading="Reporting line">
+        <ReportingLine person={person} />
         <div className={style({display: 'flex', flexDirection: 'column', gap: 8})}>
           <h3 className={subheading}>Manager</h3>
           {person.manager ? (
@@ -218,20 +218,6 @@ function Profile({person}: {person: UserProfile}) {
         </div>
         {person.status === 'active' && <ShowInOrgChart id={person.id} />}
       </PageSection>
-    </div>
-  );
-}
-
-function PersonLink({person}: {person: UserSummary}) {
-  return (
-    <div className={personRow}>
-      <Initials name={person.displayName} id={person.id} />
-      <div className={style({display: 'flex', flexDirection: 'column'})}>
-        <Link href={personHref(person.id)} isStandalone isQuiet>
-          {person.displayName}
-        </Link>
-        {roleLine(person) && <span className={mono}>{roleLine(person)}</span>}
-      </div>
     </div>
   );
 }
