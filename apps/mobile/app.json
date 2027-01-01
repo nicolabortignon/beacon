@@ -50,7 +50,17 @@
             "backgroundColor": "#111111"
           }
         }
-      ]
+      ],
+      [
+        "expo-image-picker",
+        {
+          "photosPermission": "Beacon opens your photo library when you choose photos to attach to a post.",
+          "cameraPermission": "Beacon uses the camera when you take a photo to attach to a post.",
+          "microphonePermission": false
+        }
+      ],
+      "expo-image",
+      "expo-sharing"
     ],
     "experiments": {
       "typedRoutes": true,
