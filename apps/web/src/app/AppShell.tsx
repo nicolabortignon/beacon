@@ -395,7 +395,7 @@ function MainNav({selectedRoute, unread}: {selectedRoute: string; unread: Unread
   );
 }
 
-/** The signed-in person's menu: their profile, their settings and signing out. */
+/** The signed-in person's menu: their profile, saved posts and settings, and signing out. */
 function AccountMenu() {
   const user = useCurrentUser();
   const signOut = useSignOut();
@@ -422,6 +422,9 @@ function AccountMenu() {
               Profile
             </MenuItem>
           )}
+          <MenuItem id="saved" href="/saved">
+            Saved
+          </MenuItem>
           <MenuItem id="settings" href="/settings/profile">
             Settings
           </MenuItem>
