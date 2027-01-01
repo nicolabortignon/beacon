@@ -91,6 +91,12 @@ pub enum ErrorCode {
     SampleDataBusy,
     /// Sample data is already there: remove it before adding more.
     SampleDataExists,
+    /// The post is already an announcement (live or ended).
+    AnnouncementExists,
+    /// The organisation has the most live announcements it can have: end one first.
+    AnnouncementLimit,
+    /// The announcement has ended: it's no longer pinned and takes no more acknowledgements.
+    AnnouncementEnded,
 }
 
 /// One rejected field of a request.
@@ -239,6 +245,12 @@ pub enum ApiError {
     SampleDataBusy,
     #[error("sample data exists")]
     SampleDataExists,
+    #[error("announcement exists")]
+    AnnouncementExists,
+    #[error("announcement limit")]
+    AnnouncementLimit,
+    #[error("announcement ended")]
+    AnnouncementEnded,
     #[error("unsupported media type")]
     UnsupportedMediaType,
     /// The request couldn't be read, such as a body over the size limit.
@@ -351,6 +363,18 @@ impl ApiError {
             ),
             Self::SampleDataExists => problem(StatusCode::CONFLICT, C::SampleDataExists)
                 .with_detail("Sample data is already there. Remove it before adding more."),
+            Self::AnnouncementExists => problem(StatusCode::CONFLICT, C::AnnouncementExists)
+                .with_detail(
+                    "This post is already an announcement. Un-publish it first to publish it \
+                     again.",
+                ),
+            Self::AnnouncementLimit => problem(StatusCode::CONFLICT, C::AnnouncementLimit)
+                .with_detail("There can be at most 3 live announcements at once. End one first."),
+            Self::AnnouncementEnded => problem(StatusCode::CONFLICT, C::AnnouncementEnded)
+                .with_detail(
+                    "This announcement has ended, so it's no longer pinned and needs no \
+                     acknowledgement.",
+                ),
             Self::UnsupportedMediaType => Problem::from_status(StatusCode::UNSUPPORTED_MEDIA_TYPE)
                 .with_detail(
                     "Send the request body as JSON, with `Content-Type: application/json`.",

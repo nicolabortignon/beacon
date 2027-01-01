@@ -186,7 +186,11 @@ export type ApiErrorCode =
   | 'busy'
   // v0.0.6: sample data
   | 'sample_data_busy'
-  | 'sample_data_exists';
+  | 'sample_data_exists'
+  // Altair: company announcements
+  | 'announcement_exists'
+  | 'announcement_limit'
+  | 'announcement_ended';
 
 /** RFC 9457 problem details with Beacon's `code` extension. */
 export interface ApiProblem {
