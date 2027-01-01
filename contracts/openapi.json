@@ -3949,7 +3949,7 @@
           "notifications"
         ],
         "summary": "Notifications",
-        "description": "The caller's notifications, newest first, paginated with `cursor` and `limit`: mentions in\nposts and comments, comments on their posts, replies to their comments, and polls they voted\nin closing. Only those they can still read show: one about a deleted post or comment, or in a\ngroup they can no longer read, is left out (and not counted as unread).",
+        "description": "The caller's notifications, newest first, paginated with `cursor` and `limit`: mentions in\nposts and comments, comments on their posts and on posts they follow, replies to their\ncomments, and polls they voted in closing. Only those they can still read show: one about a\ndeleted post or comment, in a group they can no longer read, or about a post they've muted, is\nleft out (and not counted as unread).",
         "operationId": "listNotifications",
         "parameters": [
           {
@@ -4237,6 +4237,79 @@
           },
           "422": {
             "description": "`validation_failed`.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiProblem"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "session": []
+          },
+          {
+            "bearer": []
+          }
+        ]
+      }
+    },
+    "/api/v1/me/saved-posts": {
+      "get": {
+        "tags": [
+          "feeds"
+        ],
+        "summary": "Saved posts",
+        "description": "The caller's saved posts, most recently saved first, paginated with `cursor` and `limit`.\nOnly those they can still read show: a post in a group they've left, or that became more\nprivate, is left out until they can read it again.",
+        "operationId": "listSavedPosts",
+        "parameters": [
+          {
+            "name": "cursor",
+            "in": "query",
+            "description": "The `nextCursor` of the previous page.",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "limit",
+            "in": "query",
+            "description": "Page size, 1 to 50 (default 20).",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "format": "int32",
+              "maximum": 50,
+              "minimum": 1
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "A page of saved posts.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SavedPostsPage"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "`unauthorized`.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiProblem"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "`validation_failed`: a bad `limit` or `cursor`.",
             "content": {
               "application/problem+json": {
                 "schema": {
@@ -4929,7 +5002,7 @@
           "posts"
         ],
         "summary": "Delete a post",
-        "description": "Deletes a post for everyone. For its author while they can see the group (even after\nleaving a closed group), and the group's admins and moderators; deleting someone else's post\nis audited. A live announcement of the post ends with it (audited as `announcement.ended`).",
+        "description": "Deletes a post for everyone. For its author while they can see the group (even after\nleaving a closed group), and the group's admins and moderators; deleting someone else's post\nis audited. A live announcement of the post ends with it (audited as `announcement.ended`),\nand it leaves everyone's Saved list.",
         "operationId": "deletePost",
         "parameters": [
           {
@@ -5294,6 +5367,290 @@
           },
           "422": {
             "description": "`validation_failed`: the body, `parentId`, or an `Idempotency-Key` that's malformed or was used for a different comment.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiProblem"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "`rate_limited`.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiProblem"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "session": []
+          },
+          {
+            "bearer": []
+          }
+        ]
+      }
+    },
+    "/api/v1/posts/{id}/follow": {
+      "put": {
+        "tags": [
+          "posts"
+        ],
+        "summary": "Follow a post",
+        "description": "The caller is told about the post's new comments and replies. Following a muted post unmutes\nit. Writing a post or commenting on it follows it automatically.",
+        "operationId": "followPost",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "description": "The post's ID.",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Following: the caller's settings for the post now.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PostSettings"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "`unauthorized`.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiProblem"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "`not_found`: no such post the caller can read.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiProblem"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "`rate_limited`.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiProblem"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "session": []
+          },
+          {
+            "bearer": []
+          }
+        ]
+      },
+      "delete": {
+        "tags": [
+          "posts"
+        ],
+        "summary": "Unfollow a post",
+        "description": "The caller is no longer told about the post's new comments, but still about replies to their\ncomments, mentions of them and polls they voted in closing. Commenting again doesn't follow it\nagain. A muted post stays muted.",
+        "operationId": "unfollowPost",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "description": "The post's ID.",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Not following: the caller's settings for the post now.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PostSettings"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "`unauthorized`.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiProblem"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "`not_found`: no such post the caller can read.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiProblem"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "`rate_limited`.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiProblem"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "session": []
+          },
+          {
+            "bearer": []
+          }
+        ]
+      }
+    },
+    "/api/v1/posts/{id}/mute": {
+      "put": {
+        "tags": [
+          "posts"
+        ],
+        "summary": "Mute a post",
+        "description": "The post tells the caller nothing at all, not even mentions, and the notifications it already\ngave them are hidden until it's unmuted. It stays in their feeds.",
+        "operationId": "mutePost",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "description": "The post's ID.",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Muted: the caller's settings for the post now.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PostSettings"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "`unauthorized`.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiProblem"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "`not_found`: no such post the caller can read.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiProblem"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "`rate_limited`.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiProblem"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "session": []
+          },
+          {
+            "bearer": []
+          }
+        ]
+      },
+      "delete": {
+        "tags": [
+          "posts"
+        ],
+        "summary": "Unmute a post",
+        "description": "The post may tell the caller about itself again, and the notifications it gave them show\nagain. They follow it again if they wrote it or have a comment on it; otherwise they don't.",
+        "operationId": "unmutePost",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "description": "The post's ID.",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Not muted: the caller's settings for the post now.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PostSettings"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "`unauthorized`.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiProblem"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "`not_found`: no such post the caller can read.",
             "content": {
               "application/problem+json": {
                 "schema": {
@@ -6157,6 +6514,158 @@
           },
           "422": {
             "description": "`validation_failed`: a bad `type`, `limit` or `cursor`.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiProblem"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "session": []
+          },
+          {
+            "bearer": []
+          }
+        ]
+      }
+    },
+    "/api/v1/posts/{id}/save": {
+      "put": {
+        "tags": [
+          "posts"
+        ],
+        "summary": "Save a post",
+        "description": "Adds a post the caller can read to the top of their Saved list. Saving a saved post changes\nnothing (it keeps its place). At most 5,000 saved posts (`saved_limit`). Private to the\ncaller. Saving, following and muting share the limit of reactions and votes: 120 a minute per\nperson.",
+        "operationId": "savePost",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "description": "The post's ID.",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Saved: the caller's settings for the post now.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PostSettings"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "`unauthorized`.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiProblem"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "`not_found`: no such post the caller can read.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiProblem"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "`saved_limit`: 5,000 posts saved already.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiProblem"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "`rate_limited`.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiProblem"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "session": []
+          },
+          {
+            "bearer": []
+          }
+        ]
+      },
+      "delete": {
+        "tags": [
+          "posts"
+        ],
+        "summary": "Remove a post from Saved",
+        "description": "Takes a post out of the caller's Saved list; one that isn't saved changes nothing.",
+        "operationId": "unsavePost",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "description": "The post's ID.",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Not saved: the caller's settings for the post now.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PostSettings"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "`unauthorized`.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiProblem"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "`not_found`: no such post the caller can read.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiProblem"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "`rate_limited`.",
             "content": {
               "application/problem+json": {
                 "schema": {
@@ -7487,7 +7996,8 @@
           "sample_data_exists",
           "announcement_exists",
           "announcement_limit",
-          "announcement_ended"
+          "announcement_ended",
+          "saved_limit"
         ]
       },
       "ApiProblem": {
@@ -9121,7 +9631,7 @@
               "null"
             ],
             "format": "uuid",
-            "description": "The comment it's about (`comment_mention`, `post_comment`, `comment_reply`); `null` for\nthe others."
+            "description": "The comment it's about (`comment_mention`, `post_comment`, `comment_reply`,\n`followed_post_comment`); `null` for the others."
           },
           "commentParentId": {
             "type": [
@@ -9193,7 +9703,8 @@
           "comment_mention",
           "post_comment",
           "comment_reply",
-          "poll_closed"
+          "poll_closed",
+          "followed_post_comment"
         ]
       },
       "NotificationsPage": {
@@ -9707,6 +10218,29 @@
           }
         }
       },
+      "PostSettings": {
+        "type": "object",
+        "description": "The caller's own settings for a post. Private to them.",
+        "required": [
+          "saved",
+          "following",
+          "muted"
+        ],
+        "properties": {
+          "following": {
+            "type": "boolean",
+            "description": "The caller is told about new comments. Never true while muted."
+          },
+          "muted": {
+            "type": "boolean",
+            "description": "The post tells the caller nothing, even mentions."
+          },
+          "saved": {
+            "type": "boolean",
+            "description": "In the caller's Saved list."
+          }
+        }
+      },
       "PostViewer": {
         "type": "object",
         "description": "What the caller may do with a post.",
@@ -9716,7 +10250,10 @@
           "canPin",
           "canComment",
           "canReact",
-          "canSeeSeenBy"
+          "canSeeSeenBy",
+          "saved",
+          "following",
+          "muted"
         ],
         "properties": {
           "canComment": {
@@ -9739,6 +10276,18 @@
           "canSeeSeenBy": {
             "type": "boolean",
             "description": "See who has seen the post: its author and the group's admins and moderators."
+          },
+          "following": {
+            "type": "boolean",
+            "description": "The caller is told about new comments: they wrote the post, commented on it or followed\nit, and haven't unfollowed or muted it since."
+          },
+          "muted": {
+            "type": "boolean",
+            "description": "The post tells the caller nothing, even mentions."
+          },
+          "saved": {
+            "type": "boolean",
+            "description": "In the caller's Saved list. Private to them, like `following` and `muted`."
           }
         }
       },
@@ -10628,6 +11177,30 @@
           "finishing"
         ]
       },
+      "SavedPostsPage": {
+        "type": "object",
+        "description": "A page of the caller's saved posts.",
+        "required": [
+          "items",
+          "nextCursor"
+        ],
+        "properties": {
+          "items": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/Post"
+            },
+            "description": "Most recently saved first."
+          },
+          "nextCursor": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Pass as `cursor` for the next page; `null` on the last page."
+          }
+        }
+      },
       "SearchComment": {
         "type": "object",
         "description": "A comment or reply, as search results show it.",
@@ -11483,11 +12056,11 @@
     },
     {
       "name": "posts",
-      "description": "Writing, editing, deleting and pinning posts."
+      "description": "Writing, editing, deleting and pinning posts, and the caller's own settings for them: saved, following, muted."
     },
     {
       "name": "feeds",
-      "description": "The home feed, group feeds and hashtag feeds."
+      "description": "The home feed, group feeds, hashtag feeds and the caller's saved posts."
     },
     {
       "name": "hashtags",

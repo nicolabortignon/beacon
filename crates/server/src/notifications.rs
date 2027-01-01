@@ -1,13 +1,15 @@
 //! Notifications (Alnilam): people are told when someone mentions them in a post or a comment,
-//! comments on their post, replies to their comment, or closes a poll they voted in. See
-//! `docs/plans/2027-01-01-alnilam-notifications.md`.
+//! comments on their post or on a post they follow, replies to their comment, or closes a poll they
+//! voted in. See `docs/plans/2027-01-01-alnilam-notifications.md`, and for following and muting,
+//! `docs/plans/2027-01-01-alpheratz-save-follow.md`.
 //!
 //! - **Writing.** The writers call in here inside their own transactions: posts when they save
 //!   mentions ([`post_mentioned`]), comments when they're written or edited ([`comment_written`],
 //!   [`comment_mentioned`]), polls when they're closed by hand ([`poll_closed`]) or by the
 //!   [`POLL_NOTIFY_CLOSED`] job when they close by themselves. Everything goes through [`write`],
-//!   which tells only the people [`crate::policy::notify`] allows, dedupes, and calls the realtime
-//!   hook, [`announce_created`].
+//!   which tells only the people [`crate::policy::notify`] allows (never about a post they've
+//!   muted), and for comments only those following the post, dedupes, and calls the realtime hook,
+//!   [`announce_created`].
 //! - **Reading.** Only who, what and where are stored. The excerpt and the names are read when
 //!   the list is, and notifications about deleted content, or in groups their recipient can no
 //!   longer read, are hidden then ([`crate::policy::show_notification`]).
@@ -66,6 +68,9 @@ pub enum NotificationKind {
     CommentReply,
     /// A poll the recipient voted in closed: by hand, or by itself at its closing time.
     PollClosed,
+    /// Someone commented on (or replied under) a post the recipient follows. At most one unread
+    /// per post: it leads to the comments since.
+    FollowedPostComment,
 }
 
 impl NotificationKind {
@@ -76,6 +81,7 @@ impl NotificationKind {
             Self::PostComment => "post_comment",
             Self::CommentReply => "comment_reply",
             Self::PollClosed => "poll_closed",
+            Self::FollowedPostComment => "followed_post_comment",
         }
     }
 }
@@ -90,6 +96,7 @@ impl TryFrom<String> for NotificationKind {
             "post_comment" => Ok(Self::PostComment),
             "comment_reply" => Ok(Self::CommentReply),
             "poll_closed" => Ok(Self::PollClosed),
+            "followed_post_comment" => Ok(Self::FollowedPostComment),
             _ => Err(format!("unknown notification kind {value:?}")),
         }
     }
@@ -107,8 +114,8 @@ pub struct Notification {
     /// The group of the post it's about.
     pub group: GroupRef,
     pub post_id: Uuid,
-    /// The comment it's about (`comment_mention`, `post_comment`, `comment_reply`); `null` for
-    /// the others.
+    /// The comment it's about (`comment_mention`, `post_comment`, `comment_reply`,
+    /// `followed_post_comment`); `null` for the others.
     #[schema(required = true)]
     pub comment_id: Option<Uuid>,
     /// For a reply, the top-level comment whose thread it's in, so clients can open it; `null`
@@ -192,13 +199,24 @@ pub(crate) struct Created {
     pub kind: NotificationKind,
 }
 
+/// Who among the recipients a [`write`] may tell.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Reach {
+    /// Each of them: it's addressed to them (a mention, a reply, a poll they voted in).
+    Addressed,
+    /// Only those following the post: it's about the post (a comment on it).
+    Following,
+}
+
 /// Writes `kind` notifications from `actor` about `post` (and `comment`) for those of
-/// `recipients` that [`crate::policy::notify`] lets be told, skipping anyone who already has one
-/// it dedupes with: one per person per comment, whatever the kind, and one per person per post
-/// for each post kind. So writing the most specific kind first decides which one a person gets.
-/// People are locked (`for key share`) in ID order, as every writer takes them, so anyone
-/// deleted meanwhile (removing sample data deletes people) is left out rather than failing the
-/// write. Returns what it wrote, after handing it to the realtime hook.
+/// `recipients` that [`crate::policy::notify`] lets be told (never about a post they've muted)
+/// and `reach` reaches, skipping anyone who already has one it dedupes with: one per person per
+/// comment, whatever the kind, one per person per post for each post kind, and for
+/// `followed_post_comment` none while they have an unread one about the post that still shows. So
+/// writing the most specific kind first decides which one a person gets. People are locked
+/// (`for key share`) in ID order, as every writer takes them, so anyone deleted meanwhile
+/// (removing sample data deletes people) is left out rather than failing the write. Returns what
+/// it wrote, after handing it to the realtime hook.
 async fn write(
     conn: &mut PgConnection,
     kind: NotificationKind,
@@ -206,6 +224,7 @@ async fn write(
     post: Uuid,
     comment: Option<Uuid>,
     recipients: &[Uuid],
+    reach: Reach,
 ) -> Result<Vec<Created>, sqlx::Error> {
     if recipients.is_empty() {
         return Ok(Vec::new());
@@ -215,9 +234,17 @@ async fn write(
          select u.id, $1, $2, p.id, $4 \
          from users u cross join posts p join groups g on g.id = p.group_id \
          left join group_members vm on vm.group_id = g.id and vm.user_id = u.id \
+         left join post_subscriptions s on s.post_id = p.id and s.user_id = u.id \
          where p.id = $3 and u.id = any($5) and ",
         sql_notify!("$2"),
-        " order by u.id for key share of u \
+        " and (not $6 or s.state = 'following') \
+         and ($1 <> 'followed_post_comment' or not exists ( \
+             select 1 from notifications o join comments oc on oc.id = o.comment_id \
+             left join comments opc on opc.id = oc.parent_id \
+             where o.recipient_id = u.id and o.post_id = p.id \
+               and o.kind = 'followed_post_comment' and o.read_at is null \
+               and oc.deleted_at is null and opc.deleted_at is null)) \
+         order by u.id for key share of u \
          on conflict do nothing \
          returning id, recipient_id, kind"
     ))
@@ -226,6 +253,7 @@ async fn write(
     .bind(post)
     .bind(comment)
     .bind(recipients)
+    .bind(reach == Reach::Following)
     .fetch_all(&mut *conn)
     .await?;
     announce_created(conn, &created).await?;
@@ -267,6 +295,7 @@ pub(crate) async fn showing(
         "select n.id from notifications n join posts p on p.id = n.post_id \
          join groups g on g.id = p.group_id \
          left join group_members vm on vm.group_id = g.id and vm.user_id = n.recipient_id \
+         left join post_subscriptions s on s.post_id = p.id and s.user_id = n.recipient_id \
          left join comments c on c.id = n.comment_id \
          left join comments pc on pc.id = c.parent_id \
          where n.id = any($1) and ",
@@ -295,6 +324,7 @@ pub(crate) async fn post_mentioned(
         post,
         None,
         mentions,
+        Reach::Addressed,
     )
     .await
     .map(drop)
@@ -344,11 +374,14 @@ pub(crate) struct NewComment<'a> {
     pub replied_to: &'a [Uuid],
     /// The people it mentions.
     pub mentions: &'a [Uuid],
+    /// Everyone following the post (see [`crate::post_settings::followers`]).
+    pub followers: &'a [Uuid],
 }
 
 /// Tells everyone about a new comment, each once, in its most specific way: the authors of the
 /// comments it answers that they were replied to, then the people mentioned, then the post's
-/// author that their post has a comment. Call it after saving the comment's mentions.
+/// author that their post has a comment (while they follow it), then everyone else following the
+/// post. Call it after saving the comment's mentions.
 pub(crate) async fn comment_written(
     conn: &mut PgConnection,
     comment: &NewComment<'_>,
@@ -360,6 +393,7 @@ pub(crate) async fn comment_written(
         comment.post,
         Some(comment.id),
         comment.replied_to,
+        Reach::Addressed,
     )
     .await?;
     write(
@@ -369,6 +403,7 @@ pub(crate) async fn comment_written(
         comment.post,
         Some(comment.id),
         comment.mentions,
+        Reach::Addressed,
     )
     .await?;
     write(
@@ -378,6 +413,17 @@ pub(crate) async fn comment_written(
         comment.post,
         Some(comment.id),
         &[comment.post_author],
+        Reach::Following,
+    )
+    .await?;
+    write(
+        conn,
+        NotificationKind::FollowedPostComment,
+        comment.author,
+        comment.post,
+        Some(comment.id),
+        comment.followers,
+        Reach::Following,
     )
     .await
     .map(drop)
@@ -400,6 +446,7 @@ pub(crate) async fn comment_mentioned(
         post,
         Some(comment),
         mentions,
+        Reach::Addressed,
     )
     .await
     .map(drop)
@@ -424,6 +471,7 @@ pub(crate) async fn poll_closed(
         post,
         None,
         &voters,
+        Reach::Addressed,
     )
     .await
     .map(drop)
@@ -565,8 +613,9 @@ impl NotificationRow {
 
 /// The notifications of the recipient `$1` that show to them, with `joins` (a literal) joined
 /// too, followed by more conditions, as a literal for `concat!`. `n` is the notification, `p` its
-/// post, `g` the post's group, `vm` the recipient's membership of it, `c` the comment and `pc` the
-/// comment's top-level comment (the last three left-joined).
+/// post, `g` the post's group, `vm` the recipient's membership of it, `s` their subscription to
+/// the post, `c` the comment and `pc` the comment's top-level comment (the last four
+/// left-joined).
 macro_rules! visible_notifications {
     ($joins:literal) => {
         concat!(
@@ -575,6 +624,7 @@ macro_rules! visible_notifications {
             $joins,
             " \
              left join group_members vm on vm.group_id = g.id and vm.user_id = n.recipient_id \
+             left join post_subscriptions s on s.post_id = p.id and s.user_id = n.recipient_id \
              left join comments c on c.id = n.comment_id \
              left join comments pc on pc.id = c.parent_id \
              where n.recipient_id = $1 and ",
@@ -608,9 +658,10 @@ async fn unread_counts<'e>(
 /// Notifications
 ///
 /// The caller's notifications, newest first, paginated with `cursor` and `limit`: mentions in
-/// posts and comments, comments on their posts, replies to their comments, and polls they voted
-/// in closing. Only those they can still read show: one about a deleted post or comment, or in a
-/// group they can no longer read, is left out (and not counted as unread).
+/// posts and comments, comments on their posts and on posts they follow, replies to their
+/// comments, and polls they voted in closing. Only those they can still read show: one about a
+/// deleted post or comment, in a group they can no longer read, or about a post they've muted, is
+/// left out (and not counted as unread).
 #[utoipa::path(
     get,
     path = "/v1/me/notifications",
@@ -865,6 +916,7 @@ mod tests {
             NotificationKind::PostComment,
             NotificationKind::CommentReply,
             NotificationKind::PollClosed,
+            NotificationKind::FollowedPostComment,
         ] {
             assert_eq!(
                 NotificationKind::try_from(kind.as_str().to_owned()),

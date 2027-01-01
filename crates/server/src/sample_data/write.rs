@@ -258,6 +258,8 @@ async fn write(
         .bind(&created)
         .execute(&mut **tx)
         .await?;
+        // Authors follow their posts, as they do in the app.
+        follow(tx, &ids, &authors).await?;
         stage.wrote(batch.len()).await;
     }
     for batch in mentions.chunks(BATCH) {
@@ -359,6 +361,8 @@ async fn write(
         .bind(&created)
         .execute(&mut **tx)
         .await?;
+        // Commenters follow the posts they comment on.
+        follow(tx, &posts, &authors).await?;
         stage.wrote(batch.len()).await;
     }
     for batch in comment_mentions.chunks(BATCH) {
@@ -431,6 +435,26 @@ async fn write(
     // group, so their rows are held for as short a time as possible.
     progress.set(Some(SampleDataStep::Finishing), 96).await;
     count_hashtags(tx, org, company).await?;
+    Ok(())
+}
+
+/// Each of `people` follows the post beside it in `posts`, as authors and commenters do in the
+/// app (see `crate::post_settings`).
+async fn follow(
+    tx: &mut Transaction<'_, Postgres>,
+    posts: &[Uuid],
+    people: &[Uuid],
+) -> anyhow::Result<()> {
+    sqlx::query(
+        "insert into post_subscriptions (post_id, user_id, state) \
+         select f.post_id, f.user_id, 'following' from unnest($1::uuid[], $2::uuid[]) \
+             as f (post_id, user_id) \
+         on conflict do nothing",
+    )
+    .bind(posts)
+    .bind(people)
+    .execute(&mut **tx)
+    .await?;
     Ok(())
 }
 

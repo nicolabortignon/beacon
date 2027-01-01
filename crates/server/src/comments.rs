@@ -1,8 +1,9 @@
 //! Comments on posts, in Beacon Markdown, with one level of replies: writing them (safe to retry
 //! with an `Idempotency-Key`), reading them in pages, editing (keeping each earlier version) and
 //! deleting. Mentions are extracted on every write and kept in step with the body. Writing a
-//! comment tells the people it replies to or mentions and the post's author, and an edit tells
-//! anyone newly mentioned (see [`crate::notifications`]). Hashtags render as links but aren't
+//! comment tells the people it replies to or mentions, the post's author and everyone following
+//! the post, and follows the post for its author; an edit tells anyone newly mentioned (see
+//! [`crate::notifications`] and [`crate::post_settings`]). Hashtags render as links but aren't
 //! stored: comments stay out of hashtag feeds and counts.
 //!
 //! Comments follow their post: whoever can read the post reads its comments, and who may write
@@ -31,6 +32,7 @@ use crate::http::{ApiError, ApiJson, ApiQuery, Problem};
 use crate::notifications::{self, NewComment};
 use crate::page::{self, Cursor};
 use crate::policy;
+use crate::post_settings;
 use crate::posts;
 use crate::reactions;
 use crate::realtime::{self, Change, Scope};
@@ -568,8 +570,10 @@ pub(crate) async fn create(
     // data locks people: the two can't wait for each other, and nobody is deleted meanwhile.
     let answered: Vec<Uuid> = thread.into_iter().chain(request.parent_id).collect();
     let replied_to = notifications::authors_of(&mut tx, post.id, &answered).await?;
+    let followers = post_settings::followers(&mut tx, post.id).await?;
     let mut told = extracted.mentions.clone();
     told.extend(&replied_to);
+    told.extend(&followers);
     told.push(post.author_id);
     notifications::lock_people(&mut tx, &told).await?;
     let mentioned = save_mentions(&mut tx, comment_id, &extracted.mentions).await?;
@@ -582,9 +586,12 @@ pub(crate) async fn create(
             author: auth.user.id,
             replied_to: &replied_to,
             mentions: &mentioned,
+            followers: &followers,
         },
     )
     .await?;
+    // Its author follows the post now, unless they've unfollowed or muted it.
+    post_settings::follow_automatically(&mut tx, post.id, auth.user.id).await?;
     let created = Change::CommentCreated {
         comment_id,
         post_id: post.id,

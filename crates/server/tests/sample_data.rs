@@ -1584,10 +1584,18 @@ const KNOWN_KEYS: &[(&str, &str)] = &[
         "sample people never edit",
     ),
     (
+        "post_subscriptions (user_id) -> users, on delete cascade",
+        "deleted with the people",
+    ),
+    (
         "post_views (user_id) -> users, on delete no action",
         "deleted",
     ),
     ("posts (author_id) -> users, on delete no action", "deleted"),
+    (
+        "saved_posts (user_id) -> users, on delete cascade",
+        "sample people never save; deleted with the people",
+    ),
     (
         "posts (deleted_by) -> users, on delete no action",
         "sample people never delete",
@@ -1652,6 +1660,14 @@ const KNOWN_KEYS: &[(&str, &str)] = &[
     (
         "post_revisions (post_id) -> posts, on delete no action",
         "deleted",
+    ),
+    (
+        "post_subscriptions (post_id) -> posts, on delete cascade",
+        "deleted with the posts, real people's too",
+    ),
+    (
+        "saved_posts (post_id) -> posts, on delete cascade",
+        "deleted with the posts: real people's saves of sample posts go",
     ),
     (
         "post_views (post_id) -> posts, on delete no action",

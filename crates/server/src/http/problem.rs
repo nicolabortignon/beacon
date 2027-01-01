@@ -97,6 +97,8 @@ pub enum ErrorCode {
     AnnouncementLimit,
     /// The announcement has ended: it's no longer pinned and takes no more acknowledgements.
     AnnouncementEnded,
+    /// The person has saved the most posts Beacon keeps: remove some from Saved first.
+    SavedLimit,
 }
 
 /// One rejected field of a request.
@@ -251,6 +253,8 @@ pub enum ApiError {
     AnnouncementLimit,
     #[error("announcement ended")]
     AnnouncementEnded,
+    #[error("saved limit")]
+    SavedLimit,
     #[error("unsupported media type")]
     UnsupportedMediaType,
     /// The request couldn't be read, such as a body over the size limit.
@@ -375,6 +379,9 @@ impl ApiError {
                     "This announcement has ended, so it's no longer pinned and needs no \
                      acknowledgement.",
                 ),
+            Self::SavedLimit => problem(StatusCode::CONFLICT, C::SavedLimit).with_detail(
+                "You've saved 5,000 posts, the most Beacon keeps. Remove some from Saved first.",
+            ),
             Self::UnsupportedMediaType => Problem::from_status(StatusCode::UNSUPPORTED_MEDIA_TYPE)
                 .with_detail(
                     "Send the request body as JSON, with `Content-Type: application/json`.",
