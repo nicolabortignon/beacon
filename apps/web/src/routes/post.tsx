@@ -8,7 +8,8 @@ import {
 } from '@react-spectrum/s2';
 import {style} from '@react-spectrum/s2/style' with {type: 'macro'};
 import {useQuery} from '@tanstack/react-query';
-import {useNavigate, useParams} from '@tanstack/react-router';
+import {useNavigate, useParams, useSearch} from '@tanstack/react-router';
+import {useMemo} from 'react';
 import {PageHeading} from '../app/PageHeading';
 import {PageLayout} from '../app/PageLayout';
 import {errorMessage} from '../lib/errors';
@@ -18,9 +19,17 @@ import {postQuery} from '../lib/posts';
 import {useReportViewOnOpen} from '../posts/engagement/useViewReport';
 import {PostCard} from '../posts/PostCard';
 
-/** A single post, as reached from its time link or a shared address. */
+/**
+ * A single post, as reached from its time link or a shared address. With `?comment=` (and
+ * `&reply=`), that comment is shown in place and focused once it has loaded.
+ */
 export function PostPage() {
   const {id} = useParams({from: '/shell/posts/$id'});
+  const {comment, reply} = useSearch({from: '/shell/posts/$id'});
+  const commentTarget = useMemo(
+    () => (comment ? {commentId: comment, replyId: reply} : undefined),
+    [comment, reply]
+  );
   const navigate = useNavigate();
   const post = useQuery(postQuery(id));
   useReportViewOnOpen(post.data);
@@ -69,6 +78,7 @@ export function PostPage() {
       <PostCard
         post={post.data}
         showComments
+        commentTarget={commentTarget}
         onDeleted={() => void navigate({href: groupHref(group.id), replace: true})}
       />
       <div>

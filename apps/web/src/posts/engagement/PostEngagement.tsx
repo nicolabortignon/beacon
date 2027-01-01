@@ -6,7 +6,7 @@ import {useQueryClient} from '@tanstack/react-query';
 import {useCallback, useId, useState} from 'react';
 import {Button} from 'react-aria-components';
 import {plural} from '../../lib/format';
-import {Comments} from './comments/Comments';
+import {type CommentTarget, Comments} from './comments/Comments';
 import {PollView} from './poll/PollView';
 import {writeOverFetches} from './cacheWrites';
 import {patchCachedPost, postFilters} from './postCache';
@@ -51,6 +51,8 @@ export interface PostEngagementProps {
   post: Post;
   /** Show the comments from the start: the post's own page. */
   showComments?: boolean;
+  /** A comment a link points to, shown in place and focused. */
+  commentTarget?: CommentTarget;
   /** The element holding the post's body, which is a poll's question. */
   questionId?: string;
 }
@@ -59,7 +61,12 @@ export interface PostEngagementProps {
  * Everything under a post's body: its poll; the reactions, "N comments" and "Seen by N"; the
  * reader's reaction and Comment, as `post.viewer` allows; and the comments, once opened.
  */
-export function PostEngagement({post, showComments = false, questionId}: PostEngagementProps) {
+export function PostEngagement({
+  post,
+  showComments = false,
+  commentTarget,
+  questionId
+}: PostEngagementProps) {
   const queryClient = useQueryClient();
   const [commentsOpen, setCommentsOpen] = useState(showComments);
   // Each press of Comment asks the composer to take focus.
@@ -135,7 +142,7 @@ export function PostEngagement({post, showComments = false, questionId}: PostEng
         </div>
       )}
       <div id={commentsId}>
-        {commentsOpen && <Comments post={post} focusSignal={focusSignal} />}
+        {commentsOpen && <Comments post={post} focusSignal={focusSignal} target={commentTarget} />}
       </div>
     </>
   );

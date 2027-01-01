@@ -46,7 +46,14 @@ import {
 import {isAdminRole, useCurrentUser} from '../lib/session';
 import {useColorSchemePreference, useThemeFromAccount} from '../lib/themePreference';
 import {useSignOut} from '../lib/useSignOut';
+import {NotificationsLink} from '../ui/NotificationsLink';
 import {TabBar, type TabBarItem} from '../ui/TabBar';
+import {
+  LabelWithUnread,
+  type UnreadCounts,
+  UnreadBadge,
+  useUnreadCounts
+} from '../ui/unread';
 import {useMediaQuery} from '../ui/useMediaQuery';
 import {Initials} from './Initials';
 import {PAGE_HEADING_ID} from './PageHeading';
@@ -98,6 +105,17 @@ const TABS: readonly TabBarItem[] = [
 ];
 
 const SECTIONS_UNDER_ME = new Set(['/me', '/settings', '/admin']);
+
+/** The unread count each section's tab and side navigation item shows, by section. */
+const UNREAD_IN: Readonly<Record<string, keyof UnreadCounts>> = {
+  '/chat': 'chat',
+  '/notifications': 'notifications'
+};
+
+function unreadIn(section: string, counts: UnreadCounts): number {
+  const key = UNREAD_IN[section];
+  return key ? counts[key] : 0;
+}
 
 /**
  * The tab a page belongs to, or null for pages outside every tab (a post, a hashtag, someone
@@ -213,6 +231,13 @@ const brand = style({
 
 const wordmark = style({font: 'title-lg', color: 'heading'});
 
+const headerEnd = style({
+  display: 'flex',
+  alignItems: 'center',
+  gap: 8,
+  marginStart: 'auto'
+});
+
 const navColumn = style({
   gridArea: 'nav',
   position: 'sticky',
@@ -234,6 +259,8 @@ const tabsArea = style({
   bottom: 0,
   zIndex: 1
 });
+
+const navBadge = style({gridArea: 'badge', display: 'flex', marginStart: 8});
 
 // The account menu's trigger is the person's initials: a 32px circle keeps them at 14px, where an
 // S2 ActionButton would shrink an avatar to one line (about 18px) and its initials below 11px.
@@ -288,13 +315,16 @@ function HeaderSearch() {
 /**
  * The app frame: a header with search, the main navigation, the current page in `main`, and the
  * server version underneath. From 768px the navigation is a side column and the header has the
- * account menu; below that, a tab bar along the bottom replaces both.
+ * notifications link and the account menu; below that, a tab bar along the bottom replaces them.
+ * Unread chats and notifications show as badges, from `useUnreadCounts`.
  */
 export function AppShell() {
   const pathname = useLocation({select: location => location.pathname});
   const section = sectionOf(pathname);
   const isWide = useMediaQuery(WIDE_SCREEN, true);
   const ownId = useCurrentUser()?.id;
+  const unread = useUnreadCounts();
+  const tabs = TABS.map(tab => ({...tab, badge: unreadIn(tab.id, unread)}));
   useThemeFromAccount();
   return (
     <div className={shell}>
@@ -306,11 +336,19 @@ export function AppShell() {
           <span className={wordmark}>Beacon</span>
         </div>
         <HeaderSearch />
-        {isWide && <AccountMenu />}
+        {isWide && (
+          <div className={headerEnd}>
+            <NotificationsLink
+              count={unread.notifications}
+              isCurrent={section === '/notifications'}
+            />
+            <AccountMenu />
+          </div>
+        )}
       </header>
       {isWide && (
         <nav aria-label="Main" className={navColumn}>
-          <MainNav selectedRoute={section} />
+          <MainNav selectedRoute={section} unread={unread} />
         </nav>
       )}
       <Provider background="layer-2" elementType="main" styles={mainPanel}>
@@ -321,14 +359,14 @@ export function AppShell() {
       </div>
       {!isWide && (
         <div className={tabsArea}>
-          <TabBar aria-label="Main" items={TABS} selectedId={tabOf(pathname, ownId)} />
+          <TabBar aria-label="Main" items={tabs} selectedId={tabOf(pathname, ownId)} />
         </div>
       )}
     </div>
   );
 }
 
-function MainNav({selectedRoute}: {selectedRoute: string}) {
+function MainNav({selectedRoute, unread}: {selectedRoute: string; unread: UnreadCounts}) {
   const isAdmin = isAdminRole(useCurrentUser()?.orgRole);
   const sections = SECTIONS.filter(section => !('isAdminOnly' in section) || isAdmin);
   // S2 marks the item whose href matches, and Admin's href is its first page, not its section.
@@ -340,7 +378,11 @@ function MainNav({selectedRoute}: {selectedRoute: string}) {
           <SideNavItemContent>
             <SideNavItemLink>
               <Icon />
-              <Text>{label}</Text>
+              {/* S2 names the link by this text alone, so the unread count goes inside it. */}
+              <Text>
+                <LabelWithUnread label={label} count={unreadIn(id, unread)} />
+              </Text>
+              <UnreadBadge count={unreadIn(id, unread)} className={navBadge} />
             </SideNavItemLink>
           </SideNavItemContent>
         </SideNavItem>

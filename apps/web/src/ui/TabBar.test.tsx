@@ -4,18 +4,18 @@ import {screen, within} from '@testing-library/react';
 import {RouterProvider} from 'react-aria-components';
 import {describe, expect, it, vi} from 'vitest';
 import {renderComponent} from '../test/renderComponent';
-import {TabBar} from './TabBar';
+import {TabBar, type TabBarItem} from './TabBar';
 
 const ITEMS = [
   {id: 'home', href: '/', label: 'Home', icon: <HomeIcon />},
   {id: 'chat', href: '/chat', label: 'Chat', icon: <ChatIcon />}
 ] as const;
 
-function renderTabBar(selectedId: string | null) {
+function renderTabBar(selectedId: string | null, items: readonly TabBarItem[] = ITEMS) {
   const navigate = vi.fn();
   const result = renderComponent(
     <RouterProvider navigate={navigate}>
-      <TabBar aria-label="Main" items={ITEMS} selectedId={selectedId} />
+      <TabBar aria-label="Main" items={items} selectedId={selectedId} />
     </RouterProvider>
   );
   return {...result, navigate};
@@ -64,5 +64,31 @@ describe('TabBar', () => {
     await user.keyboard('{Enter}');
 
     expect(navigate).toHaveBeenCalledWith('/chat', undefined);
+  });
+
+  describe('unread badge', () => {
+    const withBadge = (badge: number) => [ITEMS[0], {...ITEMS[1], badge}];
+
+    it('shows the count on the item and adds it to the link name', () => {
+      renderTabBar('home', withBadge(3));
+
+      const chat = screen.getByRole('link', {name: 'Chat, 3 unread'});
+      expect(within(chat).getByText('3').closest('[aria-hidden="true"]')).not.toBeNull();
+      expect(screen.getByRole('link', {name: 'Home'})).toBeDefined();
+    });
+
+    it('shows 99+ at the server’s cap, in the badge and the name alike', () => {
+      renderTabBar('home', withBadge(100));
+
+      const chat = screen.getByRole('link', {name: 'Chat, 99+ unread'});
+      expect(within(chat).getByText('99+')).toBeDefined();
+    });
+
+    it('shows no badge when nothing is unread', () => {
+      renderTabBar('home', withBadge(0));
+
+      const chat = screen.getByRole('link', {name: 'Chat'});
+      expect(chat.textContent).toBe('Chat');
+    });
   });
 });
