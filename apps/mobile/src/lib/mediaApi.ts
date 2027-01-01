@@ -162,10 +162,18 @@ export async function uploadAttachment(api: ApiClient, transport: UploadTranspor
   } catch {
     return { ok: false, error: signal.aborted ? { kind: 'aborted' } : { kind: 'network' } };
   }
-  // A caller that has moved on never receives data.
-  if (signal.aborted) return { ok: false, error: { kind: 'aborted' } };
   const headers = new Map(Object.entries(answer.headers).map(([name, value]) => [name.toLowerCase(), value]));
-  return api.readResponse({ status: answer.status, headers: { get: (name) => headers.get(name.toLowerCase()) ?? null }, text: answer.body }, parseAttachment);
+  const read = () => api.readResponse({ status: answer.status, headers: { get: (name) => headers.get(name.toLowerCase()) ?? null }, text: answer.body }, parseAttachment);
+  // A caller that has moved on never receives data. If the server kept the file all the same, it's
+  // deleted now rather than at its daily clean-up.
+  if (signal.aborted) {
+    if (answer.status >= 200 && answer.status < 300) {
+      const late = read();
+      if (late.ok) void deleteUpload(api, late.data.id);
+    }
+    return { ok: false, error: { kind: 'aborted' } };
+  }
+  return read();
 }
 
 /** `DELETE /uploads/{id}`: removes one of the person's own unattached uploads straight away. */

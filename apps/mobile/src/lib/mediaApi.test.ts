@@ -215,19 +215,39 @@ describe('uploadAttachment', () => {
     expect(await uploadAttachment(api, offline, source, { signal: new AbortController().signal })).toEqual({ ok: false, error: { kind: 'network' } });
   });
 
-  it('doesn’t start when already cancelled, and drops an answer that arrives after cancelling', async () => {
+  it('doesn’t start when already cancelled', async () => {
     const transport = vi.fn<UploadTransport>(async () => ({ status: 201, headers: {}, body: JSON.stringify(upload) }));
     const cancelled = new AbortController();
     cancelled.abort();
     expect(await uploadAttachment(api, transport, source, { signal: cancelled.signal })).toEqual({ ok: false, error: { kind: 'aborted' } });
     expect(transport).not.toHaveBeenCalled();
+  });
 
+  it('deletes an upload the server finished after it was cancelled, instead of handing it over', async () => {
+    const fetch = fakeFetch(204);
+    const client = createApiClient({ baseUrl: BASE, token: 't', fetch });
     const late = new AbortController();
     const lateTransport: UploadTransport = async () => {
       late.abort();
       return { status: 201, headers: {}, body: JSON.stringify(upload) };
     };
-    expect(await uploadAttachment(api, lateTransport, source, { signal: late.signal })).toEqual({ ok: false, error: { kind: 'aborted' } });
+    expect(await uploadAttachment(client, lateTransport, source, { signal: late.signal })).toEqual({ ok: false, error: { kind: 'aborted' } });
+    await vi.waitFor(() => expect(fetch).toHaveBeenCalledOnce());
+    expect(fetch.mock.calls[0]![0]).toBe(`${BASE}/api/v1/uploads/m-1`);
+    expect(fetch.mock.calls[0]![1].method).toBe('DELETE');
+  });
+
+  it('asks nothing more of the server when a cancelled upload was refused anyway', async () => {
+    const fetch = fakeFetch(204);
+    const client = createApiClient({ baseUrl: BASE, token: 't', fetch });
+    const late = new AbortController();
+    const refused: UploadTransport = async () => {
+      late.abort();
+      return { status: 413, headers: {}, body: '{"code":"upload_too_large"}' };
+    };
+    expect(await uploadAttachment(client, refused, source, { signal: late.signal })).toEqual({ ok: false, error: { kind: 'aborted' } });
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    expect(fetch).not.toHaveBeenCalled();
   });
 
   it('ends the session when the server rejects the token', async () => {
