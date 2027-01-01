@@ -406,6 +406,24 @@ async fn mentions_are_stored_and_follow_edits_which_keep_revisions(db: PgPool) {
 
 #[sqlx::test(migrator = "beacon_server::db::MIGRATOR")]
 #[cfg_attr(not(db_tests), ignore = "needs Postgres: set DATABASE_URL")]
+async fn comments_stay_out_of_hashtag_feeds_and_counts(db: PgPool) {
+    let app = TestApp::new(db);
+    let _owner = app.organisation().await;
+    let ada = app.person("Ada", "member").await;
+    let group = app.group(&ada, "Engines", "open").await;
+    let post = app.write(&ada, &group, "No tags here").await;
+
+    let comment = app.comment(&ada, &post, "Off to #launch").await;
+
+    assert_eq!(comment["body"], "Off to #launch", "written as it was");
+    let feed = app.read(&ada, "/api/v1/hashtags/launch/posts").await;
+    assert_eq!(feed["items"], json!([]));
+    let counts = app.read(&ada, "/api/v1/hashtags?q=launch").await;
+    assert_eq!(counts["items"], json!([]));
+}
+
+#[sqlx::test(migrator = "beacon_server::db::MIGRATOR")]
+#[cfg_attr(not(db_tests), ignore = "needs Postgres: set DATABASE_URL")]
 async fn deleting_a_parent_hides_its_replies_and_they_stop_counting(db: PgPool) {
     let app = TestApp::new(db);
     let _owner = app.organisation().await;
@@ -441,6 +459,8 @@ async fn deleting_a_parent_hides_its_replies_and_they_stop_counting(db: PgPool) 
     let page = app.read(&ada, &post_uri(&post, "/comments")).await;
     assert_eq!(bodies(&page["items"]), ["Kept"]);
     assert_eq!(page["total"], 1);
+    let counted = app.read(&ada, &post_uri(&post, "")).await;
+    assert_eq!(counted["commentCount"], 2, "Kept and its one visible reply");
     for gone in [&parent, &reply, &gone_reply] {
         for call in [
             ada.get(&comment_uri(gone, "/replies")),
