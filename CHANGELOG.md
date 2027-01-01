@@ -7,6 +7,11 @@ Each release opens with a one-line summary: a sentence under its heading, before
 
 ## [Unreleased]
 
+Screen readers hear comments, reactions, polls and uploads through one shared announcer.
+
+### Changed
+- Screen-reader announcements for comments and replies, reactions, poll votes and uploads now come from one shared live region on the web. A message said twice is heard twice, and each is cleared a few seconds after it's spoken, so it isn't read out again at the end of a later page. Nothing changes on screen.
+
 ## [0.0.8] - 2027-01-01
 
 The Groups and People pages grow with their lists and the whole page scrolls, so the version number stays at the bottom instead of being covered.
