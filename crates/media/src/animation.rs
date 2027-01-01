@@ -6,6 +6,7 @@
 use std::borrow::Cow;
 use std::num::NonZeroU64;
 
+use crate::deadline::Deadline;
 use crate::pixels::{Orientation, Pixels};
 use crate::probe::GifScan;
 use crate::process::still_variants;
@@ -22,15 +23,26 @@ fn internal(error: impl std::fmt::Display) -> MediaError {
     }
 }
 
-/// Cleans a GIF whose blocks `scan` walked, already checked against the limits.
-pub(crate) fn process(bytes: &[u8], scan: &GifScan) -> Result<ProcessedImage, MediaError> {
+/// Cleans a GIF whose blocks `scan` walked, already checked against the limits, checking the
+/// deadline between frames.
+pub(crate) fn process(
+    bytes: &[u8],
+    scan: &GifScan,
+    deadline: &Deadline,
+) -> Result<ProcessedImage, MediaError> {
     if scan.truncated {
         return Err(MediaError::unreadable("GIF cut short inside a block"));
     }
     if scan.frames == 1 {
+        deadline.check()?;
         let still = first_frame(bytes, scan)?;
-        let (variants, placeholder) =
-            still_variants(still, None, Orientation::Normal, &VariantName::ALL)?;
+        let (variants, placeholder) = still_variants(
+            still,
+            None,
+            Orientation::Normal,
+            &VariantName::ALL,
+            deadline,
+        )?;
         return Ok(ProcessedImage {
             width: variants[0].width,
             height: variants[0].height,
@@ -40,13 +52,15 @@ pub(crate) fn process(bytes: &[u8], scan: &GifScan) -> Result<ProcessedImage, Me
         });
     }
     let (width, height) = fit(scan.width, scan.height, VariantName::Full.max_side());
-    let animation = rebuild(bytes, scan, (width, height))?;
+    let animation = rebuild(bytes, scan, (width, height), deadline)?;
+    deadline.check()?;
     let still = first_frame(bytes, scan)?;
     let (stills, placeholder) = still_variants(
         still,
         None,
         Orientation::Normal,
         &[VariantName::Large, VariantName::Thumb],
+        deadline,
     )?;
     let mut variants = vec![Variant {
         name: VariantName::Full,
@@ -78,7 +92,12 @@ fn decoder<'a>(bytes: &'a [u8], scan: &GifScan) -> Result<gif::Decoder<&'a [u8]>
 
 /// The animation, rebuilt at `target` size: the canvas itself, or smaller when the canvas is
 /// longer than `full` allows.
-fn rebuild(bytes: &[u8], scan: &GifScan, target: (u32, u32)) -> Result<Vec<u8>, MediaError> {
+fn rebuild(
+    bytes: &[u8],
+    scan: &GifScan,
+    target: (u32, u32),
+    deadline: &Deadline,
+) -> Result<Vec<u8>, MediaError> {
     let mut decoder = decoder(bytes, scan)?;
     let global_palette = decoder.global_palette().map(<[u8]>::to_vec);
     let (width, height) = (
@@ -105,6 +124,7 @@ fn rebuild(bytes: &[u8], scan: &GifScan, target: (u32, u32)) -> Result<Vec<u8>, 
     // Exactly the frames the scan counted: anything after them, including a missing trailer, is
     // of no interest.
     for _ in 0..scan.frames {
+        deadline.check()?;
         let frame = decoder
             .read_next_frame()
             .map_err(unreadable)?
@@ -256,6 +276,43 @@ fn first_frame(bytes: &[u8], scan: &GifScan) -> Result<Pixels, MediaError> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::probe::scan_gif;
+
+    /// An animated GIF of `frames` frames of 64 × 48 stripes.
+    fn animation(frames: usize) -> Vec<u8> {
+        let mut out = Vec::new();
+        let palette = [255, 0, 0, 0, 255, 0, 0, 0, 255, 255, 255, 255];
+        let mut encoder = gif::Encoder::new(&mut out, 64, 48, &palette).unwrap();
+        for i in 0..frames {
+            let indices: Vec<u8> = (0..64 * 48).map(|p| ((p / 64 + i) % 4) as u8).collect();
+            let frame = gif::Frame {
+                width: 64,
+                height: 48,
+                delay: 10,
+                buffer: indices.into(),
+                ..gif::Frame::default()
+            };
+            encoder.write_frame(&frame).unwrap();
+        }
+        drop(encoder);
+        out
+    }
+
+    #[test]
+    fn the_deadline_is_checked_between_frames() {
+        let checks = |frames: usize| {
+            let bytes = animation(frames);
+            let deadline = Deadline::new(None);
+            process(&bytes, &scan_gif(&bytes, u32::MAX).unwrap(), &deadline).unwrap();
+            deadline.checks()
+        };
+        assert!(
+            checks(12) >= checks(2) + 10,
+            "{} and {}",
+            checks(12),
+            checks(2)
+        );
+    }
 
     #[test]
     fn scaled_frames_tile_the_target_as_they_tiled_the_source() {

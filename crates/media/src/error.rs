@@ -25,6 +25,9 @@ pub enum MediaError {
         megapixels: u64,
         max_megapixels: u64,
     },
+    /// Processing went past the caller's deadline.
+    #[error("This image takes too long to process. Try a smaller one.")]
+    TooSlow,
     /// The bytes say JPEG, PNG, GIF or WebP, but the image can't be decoded.
     #[error("This image couldn't be read. Try another file.")]
     Unreadable { reason: String },
@@ -87,6 +90,11 @@ mod tests {
             MediaError::unreadable("truncated").to_string(),
             "This image couldn't be read. Try another file."
         );
+        assert_eq!(
+            MediaError::TooSlow.to_string(),
+            "This image takes too long to process. Try a smaller one."
+        );
+        assert!(MediaError::TooSlow.is_user_error());
         assert!(too_large.is_user_error());
         assert!(
             !MediaError::Internal {

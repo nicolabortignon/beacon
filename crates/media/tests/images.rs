@@ -2,6 +2,8 @@
 
 mod common;
 
+use std::time::{Duration, Instant};
+
 use base64::Engine as _;
 use beacon_media::{
     ImageFormat, ImageLimits, MediaError, ProcessedImage, VariantName, probe, process_image,
@@ -878,6 +880,39 @@ fn errors_say_why() {
     )
     .unwrap_err();
     assert!(matches!(error, MediaError::AnimationTooLarge { .. }));
+}
+
+#[test]
+fn processing_stops_at_its_deadline() {
+    let passed = ImageLimits {
+        deadline: Some(Instant::now()),
+        ..ImageLimits::default()
+    };
+    let later = ImageLimits {
+        deadline: Some(Instant::now() + Duration::from_secs(600)),
+        ..ImageLimits::default()
+    };
+    let pixels = pattern(64, 48, 3);
+    for (format, bytes) in [
+        (ImageFormat::Jpeg, jpeg(64, 48, &JpegExtras::default())),
+        (
+            ImageFormat::Png,
+            png(64, 48, 3, &pixels, &PngExtras::default()),
+        ),
+        (ImageFormat::WebP, webp(64, 48, 3, &pixels, None, None)),
+        (ImageFormat::Gif, gif(40, 30, &animation(), None, false)),
+        (
+            ImageFormat::Gif,
+            gif(40, 30, &animation()[..1], None, false),
+        ),
+    ] {
+        assert_eq!(
+            process_image(&bytes, format, &passed),
+            Err(MediaError::TooSlow),
+            "{format:?}"
+        );
+        assert!(process_image(&bytes, format, &later).is_ok(), "{format:?}");
+    }
 }
 
 /// A PNG whose header claims `width` × `height` RGB pixels, with no pixel data.
