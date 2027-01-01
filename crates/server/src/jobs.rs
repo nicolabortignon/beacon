@@ -8,8 +8,11 @@
 //! - Success deletes the job. Failure records the error and retries it 30 s × 2^attempts later
 //!   (at most an hour); after `max_attempts` the job is marked failed, and the clean-up job
 //!   deletes it a week later.
+//! - Each job runs in a task of its own: one that panics or runs past [`RUN_LIMIT`] is stopped and
+//!   counted as a failed attempt, and the worker goes on.
 //! - A job whose worker stopped mid-run is claimed again once its lock expires.
 
+use std::any::Any;
 use std::future::Future;
 use std::sync::Arc;
 use std::time::Duration;
@@ -27,7 +30,7 @@ pub const LINK_PREVIEW_FETCH: &str = "link_preview.fetch";
 pub const POLL_INTERVAL: Duration = Duration::from_secs(1);
 /// The longest a job may run: less than its 5-minute lock, so no other worker claims it while
 /// it's still running.
-const RUN_LIMIT: Duration = Duration::from_secs(4 * 60);
+pub const RUN_LIMIT: Duration = Duration::from_secs(4 * 60);
 
 /// Wakes the worker of this process when it adds a job. Clones share the signal.
 #[derive(Debug, Clone, Default)]
@@ -120,11 +123,30 @@ async fn fail(db: &PgPool, job: &Job, error: &str) -> Result<(), sqlx::Error> {
     .map(drop)
 }
 
-/// Runs the next due job, if there is one, with `run`. Returns whether a job was claimed.
+/// A job running in its own task, stopped when whoever waits for it goes away or gives up.
+struct Running(tokio::task::JoinHandle<Result<(), String>>);
+
+impl Drop for Running {
+    fn drop(&mut self) {
+        self.0.abort();
+    }
+}
+
+/// What a panic said.
+fn panic_message(payload: &(dyn Any + Send)) -> &str {
+    payload
+        .downcast_ref::<&str>()
+        .copied()
+        .or_else(|| payload.downcast_ref::<String>().map(String::as_str))
+        .unwrap_or("no message")
+}
+
+/// Runs the next due job, if there is one, with `run`, in a task of its own. Returns whether a
+/// job was claimed.
 pub async fn run_next<F, Fut>(db: &PgPool, run: F) -> Result<bool, sqlx::Error>
 where
     F: FnOnce(Job) -> Fut,
-    Fut: Future<Output = Result<(), String>>,
+    Fut: Future<Output = Result<(), String>> + Send + 'static,
 {
     let Some(job) = claim(db).await? else {
         return Ok(false);
@@ -134,10 +156,17 @@ where
         fail(db, &job, "the worker stopped during the last attempt").await?;
         return Ok(true);
     }
-    let outcome = match tokio::time::timeout(RUN_LIMIT, run(job.clone())).await {
-        Ok(outcome) => outcome,
+    let mut running = Running(tokio::spawn(run(job.clone())));
+    let outcome = match tokio::time::timeout(RUN_LIMIT, &mut running.0).await {
+        Ok(Ok(outcome)) => outcome,
+        Ok(Err(stopped)) if stopped.is_panic() => Err(format!(
+            "panicked: {}",
+            panic_message(stopped.into_panic().as_ref())
+        )),
+        Ok(Err(stopped)) => Err(format!("stopped: {stopped}")),
         Err(_) => Err(format!("took longer than {} s", RUN_LIMIT.as_secs())),
     };
+    drop(running);
     match outcome {
         Ok(()) => succeed(db, &job).await?,
         Err(error) => {
@@ -153,7 +182,7 @@ where
 pub async fn work_with<F, Fut>(db: PgPool, signal: JobSignal, interval: Duration, run: F)
 where
     F: Fn(Job) -> Fut,
-    Fut: Future<Output = Result<(), String>>,
+    Fut: Future<Output = Result<(), String>> + Send + 'static,
 {
     loop {
         match run_next(&db, &run).await {
@@ -170,19 +199,19 @@ where
 
 /// Runs the next due job of any kind, as the worker does. Returns whether one was claimed.
 pub async fn run_next_job(state: &AppState, db: &PgPool) -> Result<bool, sqlx::Error> {
-    run_next(db, |job| run(state, job)).await
+    run_next(db, |job| run(state.clone(), job)).await
 }
 
 /// The server's worker: runs each kind of job until dropped.
 pub async fn work(state: AppState, db: PgPool) {
     let signal = state.jobs().clone();
-    work_with(db, signal, POLL_INTERVAL, |job| run(&state, job)).await;
+    work_with(db, signal, POLL_INTERVAL, |job| run(state.clone(), job)).await;
 }
 
 /// Runs one job of any kind.
-async fn run(state: &AppState, job: Job) -> Result<(), String> {
+async fn run(state: AppState, job: Job) -> Result<(), String> {
     match job.kind.as_str() {
-        LINK_PREVIEW_FETCH => link_previews::run_fetch_job(state, &job.payload).await,
+        LINK_PREVIEW_FETCH => link_previews::run_fetch_job(&state, &job.payload).await,
         other => Err(format!("no worker knows the job kind {other:?}")),
     }
 }

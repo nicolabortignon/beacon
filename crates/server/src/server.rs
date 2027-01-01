@@ -47,16 +47,17 @@ pub async fn run(config: Config) -> anyhow::Result<()> {
             let state = state.clone();
             Some(tokio::spawn(async move {
                 db::connect_loop(state.clone(), options).await;
-                if let Some(pool) = state.db().cloned() {
-                    setup::announce_setup_token(&pool).await;
-                    // These run until shutdown aborts this task. A job cut off mid-run is
-                    // claimed again once its lock expires.
-                    tokio::join!(
-                        session::prune_periodically(pool.clone()),
-                        jobs::work(state.clone(), pool.clone()),
-                        cleanup::run_hourly(pool, media),
-                    );
-                }
+                let Some(pool) = state.db().cloned() else {
+                    return Vec::new();
+                };
+                setup::announce_setup_token(&pool).await;
+                // Each in a task of its own, so one that fails can't stop the others. They run
+                // until shutdown; a job cut off mid-run is claimed again once its lock expires.
+                vec![
+                    tokio::spawn(session::prune_periodically(pool.clone())),
+                    tokio::spawn(jobs::work(state.clone(), pool.clone())),
+                    tokio::spawn(cleanup::run_hourly(pool, media)),
+                ]
             }))
         }
         None => {
@@ -88,6 +89,11 @@ pub async fn run(config: Config) -> anyhow::Result<()> {
 
     if let Some(connect) = connect {
         connect.abort();
+        if let Ok(background) = connect.await {
+            for task in background {
+                task.abort();
+            }
+        }
     }
     if let Some(pool) = state.db() {
         pool.close().await;

@@ -64,12 +64,15 @@ pub async fn run_hourly(db: PgPool, media: Media) {
     ticks.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
     loop {
         ticks.tick().await;
-        match run(&db, &media).await {
-            Ok(Some(report)) if report != Report::default() => {
+        // A task of its own, so a run that panics doesn't stop the next ones.
+        let (db, media) = (db.clone(), media.clone());
+        match tokio::spawn(async move { run(&db, &media).await }).await {
+            Ok(Ok(Some(report))) if report != Report::default() => {
                 tracing::info!(?report, "cleaned up");
             }
-            Ok(_) => {}
-            Err(error) => tracing::warn!(error = format!("{error:#}"), "the clean-up failed"),
+            Ok(Ok(_)) => {}
+            Ok(Err(error)) => tracing::warn!(error = format!("{error:#}"), "the clean-up failed"),
+            Err(error) => tracing::error!(%error, "the clean-up stopped"),
         }
     }
 }

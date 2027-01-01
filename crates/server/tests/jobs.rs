@@ -256,3 +256,62 @@ async fn the_worker_wakes_as_soon_as_its_process_adds_a_job(db: PgPool) {
     worker.abort();
     assert!(ran.is_ok(), "the job ran once the worker was woken");
 }
+
+#[sqlx::test(migrator = "beacon_server::db::MIGRATOR")]
+#[cfg_attr(not(db_tests), ignore = "needs Postgres: set DATABASE_URL")]
+async fn a_job_that_panics_counts_as_a_failed_attempt(db: PgPool) {
+    jobs::enqueue(&db, "test.kind", &Value::Null, None)
+        .await
+        .unwrap();
+
+    let ran = jobs::run_next(&db, |_| async { panic!("the parser blew up") })
+        .await
+        .unwrap();
+
+    assert!(ran);
+    let stored = stored(&db, "test.kind").await;
+    let [job] = &stored[..] else {
+        panic!("one job: {stored:?}")
+    };
+    assert_eq!(job.attempts, 1);
+    assert!(
+        job.last_error
+            .as_deref()
+            .is_some_and(|error| error.contains("the parser blew up")),
+        "{job:?}"
+    );
+    assert!(
+        job.failed_at.is_none() && job.run_in > 0.0,
+        "retried later: {job:?}"
+    );
+}
+
+#[sqlx::test(migrator = "beacon_server::db::MIGRATOR")]
+#[cfg_attr(not(db_tests), ignore = "needs Postgres: set DATABASE_URL")]
+async fn the_worker_goes_on_after_a_job_panics(db: PgPool) {
+    let signal = JobSignal::default();
+    let (done, mut finished) = tokio::sync::mpsc::unbounded_channel::<String>();
+    let worker = tokio::spawn(jobs::work_with(
+        db.clone(),
+        signal.clone(),
+        Duration::from_millis(50),
+        move |job| {
+            let done = done.clone();
+            async move {
+                assert_ne!(job.kind, "test.boom", "this job panics");
+                done.send(job.kind).unwrap();
+                Ok(())
+            }
+        },
+    ));
+
+    for kind in ["test.boom", "test.ok"] {
+        jobs::enqueue(&db, kind, &Value::Null, None).await.unwrap();
+    }
+    signal.wake();
+
+    let ran = tokio::time::timeout(Duration::from_secs(10), finished.recv()).await;
+    worker.abort();
+    assert_eq!(ran.ok().flatten().as_deref(), Some("test.ok"));
+    assert_eq!(stored(&db, "test.boom").await[0].attempts, 1);
+}
