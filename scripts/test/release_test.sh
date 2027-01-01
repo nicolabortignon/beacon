@@ -267,6 +267,8 @@ git -C "$REPO" push --quiet -u origin develop
 
 run_release() { (cd "$REPO" && scripts/release.sh "$@" > "$TMP/release.out" 2>&1); }
 state() { printf '%s %s %s' "$(git -C "$REPO" rev-parse HEAD)" "$(git -C "$REPO" tag | tr '\n' ,)" "$(git -C "$REPO" status --porcelain | tr '\n' ,)"; }
+# tag_notes <tag>: the release notes under the tag's subject line, one line per "|".
+tag_notes() { printf '%s\n' "$(git -C "$REPO" tag -l --format='%(contents:body)' "$1")" | paste -sd'|' -; }
 
 before="$(state)"
 git -C "$REPO" switch --quiet main
@@ -296,6 +298,8 @@ assert_eq "$(git -C "$REPO" rev-parse origin/main)" "$(git -C "$REPO" rev-parse 
 assert_ok "the tag is on origin" test -n "$(git -C "$REPO" ls-remote --tags origin refs/tags/v0.0.1)"
 assert_eq "Beacon 0.0.1" "$(git -C "$REPO" tag -l --format='%(contents:subject)' v0.0.1)" "the tag message names the release"
 assert_ok "the tag message carries the changelog" sh -c "git -C '$REPO' tag -l --format='%(contents)' v0.0.1 | grep -q '^- '"
+assert_eq "$SAMPLE_SUMMARY||### Added|- Something new, waiting for the next release." \
+  "$(tag_notes v0.0.1)" "the tag's release notes: the summary, then the sections with their headings"
 assert_eq "$(git -C "$REPO" rev-parse origin/main)" "$(git -C "$REPO" rev-parse origin/develop)" "develop is fast-forwarded to main"
 assert_ok "the changelog has the dated section" grep -q "^## \[0.0.1\] - $(date +%Y-%m-%d)$" "$REPO/CHANGELOG.md"
 assert_eq 0.0.1 "$(git -C "$REPO" show origin/main:package-lock.json | node -e 'let s="";process.stdin.on("data",d=>s+=d).on("end",()=>console.log(JSON.parse(s).packages["apps/web"].version))')" \
@@ -312,6 +316,8 @@ git -C "$REPO" commit --quiet -am "docs: changelog entry"
 git -C "$REPO" push --quiet origin develop
 if run_release 0.0.2; then pass; else fail "a second release succeeds (main is still part of develop)"; sed 's/^/      | /' "$TMP/release.out"; fi
 assert_eq 0.0.2 "$(git -C "$REPO" show origin/main:VERSION)" "main on origin has VERSION 0.0.2"
+assert_eq "### Fixed|- A fix for the second release." "$(tag_notes v0.0.2)" \
+  "a release without a summary starts its notes with its first section"
 
 git clone --quiet -b develop "$ORIGIN" "$TMP/other"
 printf '%s\n' '/^## \[Unreleased\]$/a' '' '### Added' '- Pushed from another clone.' '.' 'w' 'q' | ed -s "$TMP/other/CHANGELOG.md"
