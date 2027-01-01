@@ -233,7 +233,7 @@ export default function GroupScreen() {
 
   // Stable between renders, so the header and the list's rows aren't redone for unrelated changes.
   const screenOptions = useMemo(() => ({ title: group?.name ?? '' }), [group?.name]);
-  const listExtraData = useMemo(() => ({ now, group, me }), [now, group, me]);
+  const listExtraData = useMemo(() => ({ now, group, me, focusPostId: feed.focusPostId }), [now, group, me, feed.focusPostId]);
 
   if (group === null) {
     if (state.status === 'error') {
@@ -595,7 +595,14 @@ export default function GroupScreen() {
         keyExtractor={(row) => row.key}
         renderItem={({ item }) =>
           item.kind === 'feed' ? (
-            <FeedRowView row={item.row} showGroup={false} now={now} onPressMore={openPostMenu} />
+            <FeedRowView
+              row={item.row}
+              showGroup={false}
+              now={now}
+              onPressMore={openPostMenu}
+              takeFocus={item.row.kind === 'post' && item.row.post.id === feed.focusPostId}
+              onTookFocus={feed.tookFocus}
+            />
           ) : item.kind === 'about' ? (
             <AboutGroup group={group} />
           ) : (

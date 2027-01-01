@@ -5,7 +5,7 @@
 import { parseBeaconMarkdown, type Post } from '@beacon/core';
 import { ActionButton, Avatar, Text, useTheme } from '@beacon/ui-native';
 import { useRouter } from 'expo-router';
-import { memo, useCallback, useMemo } from 'react';
+import { memo, useCallback, useEffect, useMemo, useRef, type ComponentRef } from 'react';
 import { AccessibilityInfo, Alert, Linking, Pressable, View } from 'react-native';
 import { useActionSheet } from '@/components/ActionSheetHost';
 import { BeaconMarkdown } from '@/components/BeaconMarkdown';
@@ -115,9 +115,16 @@ export interface PostCardProps {
   /** For relative times; the list updates it every minute. */
   now: number;
   onPressMore: (post: Post) => void;
+  /** Screen readers move to the post (its author, who and when), once it has scrolled into place. */
+  takeFocus?: boolean;
+  /** Called once focus has been moved, so it isn't moved again. */
+  onTookFocus?: () => void;
 }
 
-export const PostCard = memo(function PostCard({ post, showGroup, now, onPressMore }: PostCardProps) {
+/** Long enough for a list scrolled to the top to settle before screen readers move. */
+const FOCUS_AFTER_SCROLL_MS = 500;
+
+export const PostCard = memo(function PostCard({ post, showGroup, now, onPressMore, takeFocus = false, onTookFocus }: PostCardProps) {
   const theme = useTheme();
   const { colors, spacing, cornerRadius } = theme;
   const router = useRouter();
@@ -133,6 +140,17 @@ export const PostCard = memo(function PostCard({ post, showGroup, now, onPressMo
   }, []);
   const openPerson = useCallback((userId: string) => router.push({ pathname: '/people/[id]', params: { id: userId } }), [router]);
   const openHashtag = useCallback((tag: string) => router.push({ pathname: '/hashtags/[tag]', params: { tag } }), [router]);
+
+  // The author's link says who wrote it, and when: screen readers start there.
+  const authorLink = useRef<ComponentRef<typeof Pressable>>(null);
+  useEffect(() => {
+    if (!takeFocus) return;
+    const timer = setTimeout(() => {
+      if (authorLink.current !== null) AccessibilityInfo.sendAccessibilityEvent(authorLink.current, 'focus');
+      onTookFocus?.();
+    }, FOCUS_AFTER_SCROLL_MS);
+    return () => clearTimeout(timer);
+  }, [takeFocus, onTookFocus]);
 
   return (
     <View style={{ backgroundColor: colors.backgroundLayer1, borderRadius: cornerRadius.large, borderCurve: 'continuous', padding: spacing[300], gap: spacing[200] }}>
@@ -176,6 +194,7 @@ export const PostCard = memo(function PostCard({ post, showGroup, now, onPressMo
       ) : null}
       <View style={{ flexDirection: 'row', alignItems: 'flex-start', gap: spacing[200] }}>
         <Pressable
+          ref={authorLink}
           accessibilityRole="link"
           accessibilityLabel={[post.author.displayName, spokenTime, edited ? 'edited' : null].filter((part) => part !== null).join(', ')}
           accessibilityHint="Opens their profile"

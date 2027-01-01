@@ -4,11 +4,14 @@
 
 import type { Post } from '@beacon/core';
 import { act, cleanup, renderHook } from '@testing-library/react';
+import { createElement, type ReactNode } from 'react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import type { ApiResult } from './api';
 import { appEvents, type FeedScope } from './events';
-import type { FeedPageData } from './feed';
-import { useFeed, type UseFeedOptions } from './useFeed';
+import { FEED_CHECK_INTERVAL_MS, type FeedPageData } from './feed';
+import { LIVE_FALLBACK_POLL_MS, LiveContext } from './live/context';
+import { liveSignals, postHolders } from './live/signals';
+import { RESYNC_FRESH_MS, useFeed, type UseFeedOptions } from './useFeed';
 import { postPlaceholders, postViewer } from '../test/fixtures';
 
 /** Screens the hook is focused on; `refocus()` blurs and focuses them again, as navigating back does. */
@@ -99,11 +102,14 @@ function createServer() {
   };
 }
 
-function renderFeed(options: Partial<UseFeedOptions> & { scope?: FeedScope } = {}) {
+function renderFeed(options: Partial<UseFeedOptions> & { scope?: FeedScope; live?: boolean } = {}) {
   const server = createServer();
   const markSeen = vi.fn();
-  const hook = renderHook((props: Partial<UseFeedOptions>) => useFeed({ scope: { kind: 'home' }, load: server.load, markSeen, ...options, ...props }), {
+  const { live = false, ...feedOptions } = options;
+  const wrapper = ({ children }: { children: ReactNode }) => createElement(LiveContext.Provider, { value: { client: null, status: live ? 'open' : 'idle' } }, children);
+  const hook = renderHook((props: Partial<UseFeedOptions>) => useFeed({ scope: { kind: 'home' }, load: server.load, markSeen, ...feedOptions, ...props }), {
     initialProps: {},
+    wrapper,
   });
   return { server, markSeen, hook, feed: () => hook.result.current };
 }
@@ -118,6 +124,7 @@ const refocus = () =>
 afterEach(() => {
   cleanup();
   focus.screens.clear();
+  vi.useRealTimers();
 });
 
 describe('useFeed', () => {
@@ -293,6 +300,94 @@ describe('useFeed', () => {
     await server.last.answer(page([post(5), post(4)]));
     act(() => appEvents.emit({ type: 'post-removed', postId: pid(4) }));
     expect(ids(feed().state.items)).toEqual([5]);
+  });
+});
+
+describe('useFeed, live', () => {
+  it('sets counts as the realtime stream says, even over a check that was on its way', async () => {
+    const { server, feed } = renderFeed();
+    await server.last.answer(page([post(5), post(4)]));
+    act(() => liveSignals.emit({ type: 'post-counts', postId: pid(4), counts: { commentCount: 3 } }));
+    expect(feed().state.items[1]?.commentCount).toBe(3);
+
+    await refocus();
+    const check = server.last;
+    act(() => liveSignals.emit({ type: 'post-counts', postId: pid(5), counts: { seenCount: 8 } }));
+    // The check's copy was asked for before the count changed.
+    await check.answer(page([post(5), post(4)]));
+    expect(feed().state.items[0]?.seenCount).toBe(8);
+  });
+
+  it('takes an edited post where it is, and lets go of a deleted one', async () => {
+    const { server, feed } = renderFeed();
+    await server.last.answer(page([post(5), post(4)]));
+    act(() => liveSignals.emit({ type: 'post-refreshed', post: post(4, { body: 'Edited' }) }));
+    expect(feed().state.items[1]?.body).toBe('Edited');
+    act(() => liveSignals.emit({ type: 'post-deleted', postId: pid(5) }));
+    expect(ids(feed().state.items)).toEqual([4]);
+  });
+
+  it('tells the routing which posts it holds, while it’s mounted', async () => {
+    const { server, hook } = renderFeed();
+    await server.last.answer(page([post(5), post(4)]));
+    expect(postHolders.isHeld(pid(4))).toBe(true);
+    expect(postHolders.isHeld(pid(9))).toBe(false);
+    hook.unmount();
+    expect(postHolders.isHeld(pid(4))).toBe(false);
+  });
+
+  it('looks for new posts when someone writes one it may list, and holds them behind the notice', async () => {
+    const { server, feed } = renderFeed();
+    await server.last.answer(page([post(5), post(4)]));
+    act(() => liveSignals.emit({ type: 'new-posts', feed: { kind: 'group', groupId: 'g-9' } }));
+    expect(server.requests).toHaveLength(1);
+    act(() => liveSignals.emit({ type: 'new-posts', feed: { kind: 'home' } }));
+    expect(server.requests).toHaveLength(2);
+    await server.last.answer(page([post(7), post(6), post(5), post(4)]));
+    expect(ids(feed().state.items)).toEqual([5, 4]);
+    expect(feed().state.pending).not.toBeNull();
+  });
+
+  it('moves screen readers to the first new post once they’re shown', async () => {
+    const { server, feed } = renderFeed();
+    await server.last.answer(page([post(5), post(4)]));
+    act(() => liveSignals.emit({ type: 'new-posts', feed: { kind: 'home' } }));
+    await server.last.answer(page([post(7), post(6), post(5), post(4)]));
+    expect(feed().focusPostId).toBeNull();
+    act(() => feed().showPending());
+    expect(ids(feed().state.items)).toEqual([7, 6, 5, 4]);
+    expect(feed().focusPostId).toBe(pid(7));
+    act(() => feed().tookFocus());
+    expect(feed().focusPostId).toBeNull();
+  });
+
+  it('looks at the feed again after resync, unless it just has', async () => {
+    vi.useFakeTimers({ toFake: ['Date'] });
+    vi.setSystemTime(new Date('2027-01-01T12:00:00Z'));
+    const { server } = renderFeed();
+    await server.last.answer(page([post(5), post(4)]));
+    // Back in the foreground: the app's own check has just gone out, and the stream resyncs.
+    act(() => liveSignals.emit({ type: 'resync' }));
+    expect(server.requests).toHaveLength(1);
+    vi.setSystemTime(new Date(Date.now() + RESYNC_FRESH_MS));
+    act(() => liveSignals.emit({ type: 'resync' }));
+    expect(server.requests).toHaveLength(2);
+  });
+
+  it('checks every minute while the stream isn’t live, and every five minutes while it is', async () => {
+    vi.useFakeTimers({ toFake: ['setInterval', 'clearInterval'] });
+    const offline = renderFeed();
+    await offline.server.last.answer(page([post(5)]));
+    act(() => vi.advanceTimersByTime(FEED_CHECK_INTERVAL_MS));
+    expect(offline.server.requests).toHaveLength(2);
+    cleanup();
+
+    const live = renderFeed({ live: true });
+    await live.server.last.answer(page([post(5)]));
+    act(() => vi.advanceTimersByTime(FEED_CHECK_INTERVAL_MS));
+    expect(live.server.requests).toHaveLength(1);
+    act(() => vi.advanceTimersByTime(LIVE_FALLBACK_POLL_MS - FEED_CHECK_INTERVAL_MS));
+    expect(live.server.requests).toHaveLength(2);
   });
 });
 

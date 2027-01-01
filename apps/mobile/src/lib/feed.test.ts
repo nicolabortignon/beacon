@@ -8,8 +8,9 @@ import {
   feedRows,
   hasUnseenPosts,
   initialFeedState,
+  firstNewPostId,
   isNewer,
-  newPostsAnnouncement,
+  newPostsNotice,
   pendingCount,
   refreshInPlace,
   seenMarkerToSend,
@@ -358,11 +359,33 @@ describe('background checks', () => {
   });
 });
 
-describe('newPostsAnnouncement', () => {
-  it('says how many posts are waiting and where the button is', () => {
-    expect(newPostsAnnouncement(1)).toBe('1 new post. The New posts button at the top of the feed shows it.');
-    expect(newPostsAnnouncement(3)).toBe('3 new posts. The New posts button at the top of the feed shows them.');
-    expect(newPostsAnnouncement(0)).toBe('New posts are available. The New posts button at the top of the feed shows them.');
+describe('newPostsNotice', () => {
+  const waiting = (items: Post[], nextCursor: string | null = 'c2') => feedReducer(homeLoaded(), { type: 'checked', page: { items, nextCursor } });
+
+  it('says how many posts are waiting, and tells screen readers where the button is', () => {
+    expect(newPostsNotice(waiting([post(11), post(10), post(9)]))).toEqual({
+      count: 1,
+      label: '1 new post',
+      announcement: '1 new post is available. The button at the top of the feed shows it.',
+      hint: 'Shows it at the top of the feed',
+    });
+    expect(newPostsNotice(waiting([post(13), post(12), post(11), post(10)]))).toMatchObject({
+      count: 3,
+      label: '3 new posts',
+      announcement: '3 new posts are available. The button at the top of the feed shows them.',
+      hint: 'Shows them at the top of the feed',
+    });
+  });
+
+  it('says "20+" when a whole page of new posts came with more beyond', () => {
+    const page = Array.from({ length: 20 }, (_, index) => post(40 - index));
+    expect(newPostsNotice(waiting(page))).toMatchObject({ count: 20, label: '20+ new posts', announcement: '20 or more new posts are available. The button at the top of the feed shows them.' });
+    // The whole feed, with nothing beyond: exactly that many.
+    expect(newPostsNotice(waiting(page, null))?.label).toBe('20 new posts');
+  });
+
+  it('is there only while posts are waiting', () => {
+    expect(newPostsNotice(homeLoaded())).toBeNull();
   });
 });
 
@@ -511,5 +534,56 @@ describe("the person's own changes", () => {
       homeLoaded(),
     );
     expect(ids(left.items)).toEqual([4]);
+  });
+});
+
+describe('live updates', () => {
+  it('sets an event’s counts wherever the feed lists the post, the posts waiting included', () => {
+    const waiting = feedReducer(homeLoaded(), { type: 'checked', page: { items: [post(11), post(10), post(9)], nextCursor: 'c2' } });
+    const counted = feedReducer(waiting, { type: 'post-live', postId: pid(10), counts: { commentCount: 4, seenCount: 2 } });
+    expect(counted.items.find((p) => p.id === pid(10))).toMatchObject({ commentCount: 4, seenCount: 2 });
+    expect(counted.pending?.items.find((p) => p.id === pid(10))).toMatchObject({ commentCount: 4 });
+    // A feed without the post, or counts it has already, stay as they were.
+    expect(feedReducer(counted, { type: 'post-live', postId: pid(99), counts: { commentCount: 1 } })).toBe(counted);
+    expect(feedReducer(counted, { type: 'post-live', postId: pid(10), counts: { commentCount: 4 } })).toBe(counted);
+  });
+
+  it('puts an edited post back where it is, pinned or not, without dropping the posts waiting', () => {
+    const waiting = feedReducer(groupLoaded(), { type: 'checked', page: { pinned: [post(3, { pinned: true })], items: [post(10), post(9)], nextCursor: 'c2' } });
+    const edited = feedReducer(waiting, { type: 'post-refreshed', post: post(8, { body: 'Edited', pinned: true }) });
+    // Pinned elsewhere: its label changes, not its place, until the feed is next refreshed.
+    expect(ids(edited.items)).toEqual([9, 8, 7, 6, 5]);
+    expect(edited.items[1]).toMatchObject({ body: 'Edited', pinned: true });
+    expect(edited.pending).not.toBeNull();
+    const unpinned = feedReducer(edited, { type: 'post-refreshed', post: post(3, { pinned: false }) });
+    expect(unpinned.pinned.map((p) => p.pinned)).toEqual([false]);
+    expect(feedReducer(unpinned, { type: 'post-refreshed', post: post(99) })).toBe(unpinned);
+  });
+
+  it('takes a post someone deleted away, from the posts waiting too', () => {
+    const waiting = feedReducer(homeLoaded(), { type: 'checked', page: { items: [post(12), post(11), post(10)], nextCursor: 'c2' } });
+    const gone = feedReducer(waiting, { type: 'post-deleted', postId: pid(12) });
+    expect(ids(gone.pending?.items ?? [])).toEqual([11, 10]);
+    expect(pendingCount(gone)).toBe(1);
+    const listedGone = feedReducer(gone, { type: 'post-deleted', postId: pid(9) });
+    expect(ids(listedGone.items)).toEqual([10, 8, 7, 6]);
+    // Nothing new left waiting: no notice.
+    expect(feedReducer(listedGone, { type: 'post-deleted', postId: pid(11) }).pending).toBeNull();
+  });
+});
+
+describe('firstNewPostId', () => {
+  it('is the first post, past any pinned ones, that wasn’t shown before', () => {
+    const before = groupLoaded();
+    const shown = new Set([...before.pinned, ...before.items].map((p) => p.id));
+    const after = run(
+      [
+        { type: 'checked', page: { pinned: [post(3, { pinned: true })], items: [post(11), post(10), post(9)], nextCursor: 'c2' } },
+        { type: 'show-pending', requestId: 2 },
+      ],
+      before,
+    );
+    expect(firstNewPostId(shown, after)).toBe(pid(11));
+    expect(firstNewPostId(new Set(after.items.map((p) => p.id)), after)).toBeNull();
   });
 });

@@ -6,8 +6,12 @@
 import type { Post } from '@beacon/core';
 import { isProblem, type ApiError } from './api';
 import { patchPost, type PostPatch } from './events';
+import { withLiveCounts, type LiveCounts } from './live/signals';
 
-/** How often a feed on screen checks for new posts until realtime arrives (0.0.5). */
+/**
+ * How often a feed on screen checks for new posts while the realtime stream isn't live; while it is,
+ * every five minutes, as a fallback (see useLivePollInterval).
+ */
 export const FEED_CHECK_INTERVAL_MS = 60_000;
 
 export type FeedRequest = 'initial' | 'refresh' | 'load-more';
@@ -62,7 +66,13 @@ export type FeedAction =
   | { readonly type: 'post-patched'; readonly postId: string; readonly patch: PostPatch }
   | { readonly type: 'post-removed'; readonly postId: string }
   /** The person left a group: its posts leave the home and hashtag feeds. */
-  | { readonly type: 'group-left'; readonly groupId: string };
+  | { readonly type: 'group-left'; readonly groupId: string }
+  /** The realtime stream says a post's counts changed: wherever the feed lists it, they're set. */
+  | { readonly type: 'post-live'; readonly postId: string; readonly counts: LiveCounts }
+  /** Someone edited, pinned or unpinned a post: replaced where it is, so nothing moves. */
+  | { readonly type: 'post-refreshed'; readonly post: Post }
+  /** Someone deleted a post: it goes, from the posts waiting behind "New posts" too. */
+  | { readonly type: 'post-deleted'; readonly postId: string };
 
 export function initialFeedState(options: { readonly pinnedSection?: boolean } = {}): FeedState {
   return {
@@ -148,6 +158,20 @@ export function feedReducer(state: FeedState, action: FeedAction): FeedState {
       return { ...withoutPosts(state, (post) => post.id === action.postId), pending: null };
     case 'group-left':
       return { ...withoutPosts(state, (post) => post.group.id === action.groupId), pending: null };
+    // Others' changes, as the realtime stream tells them: nothing moves, and posts waiting stay waiting.
+    case 'post-live':
+      return changePost(state, action.postId, (post) => withLiveCounts(post, action.counts));
+    case 'post-refreshed':
+      return changePost(state, action.post.id, () => action.post);
+    case 'post-deleted': {
+      const leaves = (post: Post) => post.id === action.postId;
+      const current = withoutPosts(state, leaves);
+      const { pending } = current;
+      if (pending === null || ![...pending.items, ...(pending.pinned ?? [])].some(leaves)) return current;
+      const held: FeedPageData = { ...pending, items: pending.items.filter((post) => !leaves(post)), ...(pending.pinned === undefined ? {} : { pinned: pending.pinned.filter((post) => !leaves(post)) }) };
+      const next = { ...current, pending: held };
+      return pendingCount(next) > 0 ? next : { ...current, pending: null };
+    }
   }
   return state;
 }
@@ -187,16 +211,31 @@ function withoutPosts(state: FeedState, leaves: (post: Post) => boolean, leavesP
 
 /** Patches the post wherever the feed has it, the page held behind "New posts" included; a feed without it stays as it was. */
 function applyPatch(state: FeedState, postId: string, patch: PostPatch): FeedState {
-  const lists = (held: FeedPageData | null) => (held === null ? [] : [held.items, held.pinned ?? []]);
-  if (![state.items, state.pinned, ...lists(state.pending)].some((list) => list.some((post) => post.id === postId))) return state;
-  const patched = (list: readonly Post[]) => list.map((post) => (post.id === postId ? patchPost(post, patch) : post));
-  const { pending } = state;
-  return {
-    ...state,
-    items: patched(state.items),
-    pinned: patched(state.pinned),
-    pending: pending === null ? null : { ...pending, items: patched(pending.items), ...(pending.pinned === undefined ? {} : { pinned: patched(pending.pinned) }) },
+  return changePost(state, postId, (post) => patchPost(post, patch));
+}
+
+/**
+ * Changes the post in place wherever the feed has it, the page held behind "New posts" included. A
+ * feed without it, or a change that returns the same post, leaves the feed as it was.
+ */
+function changePost(state: FeedState, postId: string, change: (post: Post) => Post): FeedState {
+  let changed = false;
+  const changeIn = (list: readonly Post[]) => {
+    if (!list.some((post) => post.id === postId)) return list;
+    const next = list.map((post) => {
+      if (post.id !== postId) return post;
+      const updated = change(post);
+      if (updated !== post) changed = true;
+      return updated;
+    });
+    return changed ? next : list;
   };
+  const items = changeIn(state.items);
+  const pinned = changeIn(state.pinned);
+  const { pending } = state;
+  const held =
+    pending === null ? null : { ...pending, items: changeIn(pending.items), ...(pending.pinned === undefined ? {} : { pinned: changeIn(pending.pinned) }) };
+  return changed ? { ...state, items, pinned, pending: held } : state;
 }
 
 function applyUpdate(state: FeedState, post: Post): FeedState {
@@ -264,13 +303,43 @@ export function pendingCount(state: FeedState): number {
   return [...(state.pending.pinned ?? []), ...state.pending.items].filter((post) => !listed.has(post.id)).length;
 }
 
+/** The "N new posts" notice over a feed while a check has found posts it doesn't show. */
+export interface NewPostsNotice {
+  readonly count: number;
+  /** "3 new posts"; "20+ new posts" when a whole page of them came with more beyond. */
+  readonly label: string;
+  /**
+   * Read out once when it appears. The button is drawn over the list, so screen readers reach it
+   * after the list's rows; this says it's there, how many posts it adds, and where to find it.
+   */
+  readonly announcement: string;
+  readonly hint: string;
+}
+
+export function newPostsNotice(state: FeedState): NewPostsNotice | null {
+  const count = pendingCount(state);
+  const { pending } = state;
+  if (pending === null || count === 0) return null;
+  const listed = new Set([...state.pinned, ...state.items].map((post) => post.id));
+  const newItems = pending.items.filter((post) => !listed.has(post.id)).length;
+  // A whole page of them, with more beyond: there may be more than the page holds.
+  const isPageFull = pending.nextCursor !== null && pending.items.length > 0 && newItems === pending.items.length;
+  const posts = count === 1 ? '1 new post' : `${count.toLocaleString('en-GB')} new posts`;
+  const them = count === 1 ? 'it' : 'them';
+  return {
+    count,
+    label: isPageFull ? `${count.toLocaleString('en-GB')}+ new posts` : posts,
+    announcement: `${isPageFull ? `${count.toLocaleString('en-GB')} or more new posts are` : count === 1 ? '1 new post is' : `${posts} are`} available. The button at the top of the feed shows ${them}.`,
+    hint: `Shows ${them} at the top of the feed`,
+  };
+}
+
 /**
- * Read out when "New posts" appears. The button is drawn over the list, so screen readers reach it
- * after the list's rows; this says it's there, how many posts it adds, and where to find it.
+ * After "N new posts" was pressed: the first post, past any pinned ones, that wasn't shown before
+ * (`shownBefore`), for screen readers to move to. Null when there's none.
  */
-export function newPostsAnnouncement(count: number): string {
-  if (count === 1) return '1 new post. The New posts button at the top of the feed shows it.';
-  return `${count > 0 ? `${count} new posts` : 'New posts are available'}. The New posts button at the top of the feed shows them.`;
+export function firstNewPostId(shownBefore: ReadonlySet<string>, state: FeedState): string | null {
+  return state.items.find((post) => !shownBefore.has(post.id))?.id ?? null;
 }
 
 /** True when the list can ask for its next page. */
