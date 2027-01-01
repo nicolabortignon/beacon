@@ -22,5 +22,9 @@ tokio.workspace = true
 url.workspace = true
 webpki-roots.workspace = true
 
+[dev-dependencies]
+# The integration tests in tests/ use the test seam the way the server's tests will.
+beacon-linkpreview = { path = ".", features = ["test-util"] }
+
 [lints]
 workspace = true
