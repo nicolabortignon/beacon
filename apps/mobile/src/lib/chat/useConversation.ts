@@ -170,6 +170,8 @@ export function useConversation(api: ApiClient, id: string, reader: Reader | nul
       for (const controller of inFlight) controller.abort();
       inFlight.clear();
       marker.current?.stop();
+      // Mounted again (as React's strict mode does), it loads afresh and makes a new one.
+      marker.current = null;
     };
   }, [firstLoad]);
 
