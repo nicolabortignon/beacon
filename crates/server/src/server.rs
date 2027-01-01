@@ -18,10 +18,15 @@ use crate::{AppState, VERSION, app, cleanup, db, jobs, setup};
 /// HTTP, then lets in-flight requests finish before returning.
 pub async fn run(config: Config) -> anyhow::Result<()> {
     let media = open_media(&config)?;
-    let link_previews =
-        LinkPreviews::from_config(config.link_previews).context("can't set up link previews")?;
+    let link_previews = LinkPreviews::from_config(config.link_previews, &config.link_preview_deny)
+        .context("can't set up link previews")?;
     if !link_previews.enabled() {
         tracing::info!("link previews are off (BEACON_LINK_PREVIEWS=off)");
+    } else if !config.link_preview_deny.is_empty() {
+        tracing::info!(
+            networks = ?config.link_preview_deny,
+            "link previews also refuse BEACON_LINK_PREVIEW_DENY"
+        );
     }
     let state = AppState::new(config.git_sha.clone(), config.web_dir.clone())
         .with_public_url(config.public_url.clone())

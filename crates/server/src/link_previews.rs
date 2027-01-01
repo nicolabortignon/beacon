@@ -27,6 +27,7 @@ pub use beacon_linkpreview::canonicalise;
 
 use crate::auth::rate_limit::{self, Limit};
 use crate::auth::session::AuthSession;
+use crate::config::IpNet;
 use crate::http::{ApiError, ApiJson, Problem};
 use crate::jobs::{self, LINK_PREVIEW_FETCH};
 use crate::media::pipeline::{self, Sniffed, VariantName};
@@ -58,19 +59,29 @@ impl LinkPreviews {
         }
     }
 
-    /// Previews as configured: on with production's fetcher, or off.
-    pub fn from_config(enabled: bool) -> anyhow::Result<Self> {
+    /// Previews as configured: on with production's fetcher, which also refuses the networks in
+    /// `deny` (`BEACON_LINK_PREVIEW_DENY`), or off.
+    pub fn from_config(enabled: bool, deny: &[IpNet]) -> anyhow::Result<Self> {
         if !enabled {
             return Ok(Self::off());
         }
-        let fetcher = Fetcher::new(FetchConfig {
-            version: VERSION.to_owned(),
-        })?;
-        Ok(Self::on(fetcher))
+        Ok(Self::on(Fetcher::new(fetch_config(deny))?))
     }
 
     pub fn enabled(&self) -> bool {
         self.fetcher.is_some()
+    }
+}
+
+/// Production's fetch settings: Beacon's version for the User-Agent, and the networks to refuse
+/// on top of the built-in rules.
+pub fn fetch_config(deny: &[IpNet]) -> FetchConfig {
+    FetchConfig {
+        version: VERSION.to_owned(),
+        deny: deny
+            .iter()
+            .map(|net| (net.network(), net.prefix()))
+            .collect(),
     }
 }
 

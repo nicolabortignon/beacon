@@ -15,11 +15,12 @@ use axum::Router;
 use axum::http::{StatusCode, header};
 use axum::response::Html;
 use axum::routing::get;
+use beacon_linkpreview::Fetcher;
 use beacon_linkpreview::test_util::TestSeam;
-use beacon_linkpreview::{FetchConfig, Fetcher};
 use beacon_server::AppState;
+use beacon_server::config::{Config, IpNet};
 use beacon_server::jobs;
-use beacon_server::link_previews::LinkPreviews;
+use beacon_server::link_previews::{LinkPreviews, fetch_config};
 use common::accounts::TestApp;
 use common::body_bytes;
 use common::groups::{Person, answer, group_uri, post_uri};
@@ -103,11 +104,23 @@ impl Site {
 
     /// Link previews that may fetch from this site, and from nowhere else private.
     fn previews(&self) -> LinkPreviews {
-        let config = FetchConfig {
-            version: "test".to_owned(),
-        };
-        LinkPreviews::on(Fetcher::with_test_seam(config, TestSeam::allowing(self.addr)).unwrap())
+        self.previews_denying(&[])
     }
+
+    /// Link previews as production sets them up with `deny`, except that they may also fetch
+    /// from this site.
+    fn previews_denying(&self, deny: &[IpNet]) -> LinkPreviews {
+        let seam = TestSeam::allowing(self.addr);
+        LinkPreviews::on(Fetcher::with_test_seam(fetch_config(deny), seam).unwrap())
+    }
+}
+
+/// The networks `BEACON_LINK_PREVIEW_DENY=value` lists, read as the server reads it.
+fn denied(value: &str) -> Vec<IpNet> {
+    let value = value.to_owned();
+    Config::from_lookup(|name| (name == "BEACON_LINK_PREVIEW_DENY").then(|| value.clone()))
+        .unwrap()
+        .link_preview_deny
 }
 
 fn app_with(db: PgPool, previews: LinkPreviews) -> TestApp {
@@ -243,7 +256,7 @@ async fn a_pages_image_is_cleaned_and_served_by_beacon_in_one_size(db: PgPool) {
 #[cfg_attr(not(db_tests), ignore = "needs Postgres: set DATABASE_URL")]
 async fn private_addresses_get_no_preview(db: PgPool) {
     let site = Site::start().await;
-    let app = app_with(db, LinkPreviews::from_config(true).unwrap());
+    let app = app_with(db, LinkPreviews::from_config(true, &[]).unwrap());
     let _owner = app.organisation().await;
     let ada = app.person("Ada", "member").await;
 
@@ -272,6 +285,29 @@ async fn private_addresses_get_no_preview(db: PgPool) {
         (0.9..=1.0).contains(&refused.expires_in),
         "an hour: {refused:?}"
     );
+}
+
+#[sqlx::test(migrator = "beacon_server::db::MIGRATOR")]
+#[cfg_attr(not(db_tests), ignore = "needs Postgres: set DATABASE_URL")]
+async fn networks_in_beacon_link_preview_deny_are_never_fetched(db: PgPool) {
+    let site = Site::start().await;
+    let refusing = app_with(
+        db.clone(),
+        site.previews_denying(&denied("203.0.113.7, 127.0.0.0/8")),
+    );
+    let elsewhere = app_with(db, site.previews_denying(&denied("10.0.0.0/8")));
+    let _owner = refusing.organisation().await;
+    let ada = refusing.person("Ada", "member").await;
+
+    let (_, refused) = ask(&refusing, &ada, &site.url("/article")).await;
+    let (_, allowed) = ask(&elsewhere, &ada, &site.url("/plain")).await;
+
+    assert_eq!(refused, json!({"preview": null}));
+    assert_eq!(
+        allowed["preview"]["title"], "Just a title",
+        "other networks are fetched"
+    );
+    assert_eq!(site.hits(), 1, "the denied network was never contacted");
 }
 
 #[sqlx::test(migrator = "beacon_server::db::MIGRATOR")]
