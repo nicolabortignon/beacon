@@ -90,6 +90,8 @@ function RootNavigator({ fontsSettled }: { fontsSettled: boolean }) {
           <Stack.Screen name="settings/options" options={{ ...pushed, title: 'Options' }} />
           <Stack.Screen name="people/index" options={{ ...pushed, title: 'People' }} />
           <Stack.Screen name="people/[id]" options={{ ...pushed, title: 'Profile' }} />
+          <Stack.Screen name="people/org-chart/index" options={{ ...pushed, title: 'Org chart' }} />
+          <Stack.Screen name="people/org-chart/[id]" options={{ ...pushed, title: 'Org chart' }} />
           <Stack.Screen name="groups/new" options={{ ...pushed, title: 'New group' }} />
           <Stack.Screen name="groups/[id]/index" options={{ ...pushed, title: 'Group' }} />
           <Stack.Screen name="groups/[id]/edit" options={{ ...pushed, title: 'Edit group' }} />

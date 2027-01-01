@@ -14,7 +14,7 @@ import {
 import EditIcon from '@react-spectrum/s2/icons/Edit';
 import {style} from '@react-spectrum/s2/style' with {type: 'macro'};
 import {useQuery} from '@tanstack/react-query';
-import {useParams} from '@tanstack/react-router';
+import {useNavigate, useParams} from '@tanstack/react-router';
 import {Initials} from '../app/Initials';
 import {PageHeading} from '../app/PageHeading';
 import {PageLayout, PageSection} from '../app/PageLayout';
@@ -209,6 +209,7 @@ function Profile({person}: {person: UserProfile}) {
             <p className={muted}>No direct reports.</p>
           )}
         </div>
+        {person.status === 'active' && <ShowInOrgChart id={person.id} />}
       </PageSection>
     </div>
   );
@@ -224,6 +225,23 @@ function PersonLink({person}: {person: UserSummary}) {
         </Link>
         {roleLine(person) && <span className={mono}>{roleLine(person)}</span>}
       </div>
+    </div>
+  );
+}
+
+/**
+ * Opens the org chart at this person, with their chain opened. A button, because the app's link
+ * type can't carry a query yet (the chart's address is `/people?tab=org-chart&focus=…`).
+ */
+function ShowInOrgChart({id}: {id: string}) {
+  const navigate = useNavigate();
+  return (
+    <div>
+      <Button
+        variant="secondary"
+        onPress={() => void navigate({to: '/people', search: {tab: 'org-chart', focus: id}})}>
+        Show in org chart
+      </Button>
     </div>
   );
 }
