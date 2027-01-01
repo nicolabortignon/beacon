@@ -5,6 +5,8 @@ import { borderWidth, radioSelectionIndicator, type ColorPalette } from '@beacon
 export interface SelectionState {
   readonly checked: boolean;
   readonly disabled: boolean;
+  /** In a group with an error (S2's `isInvalid`); only radios show it so far. */
+  readonly invalid?: boolean;
 }
 
 export interface CheckboxColors {
@@ -30,11 +32,15 @@ export interface RadioAppearance {
 
 /**
  * Spectrum 2's radio, `size` across: a thin ring; checked, the ring thickens in the neutral colour
- * until only the selection dot is left inside it.
+ * until only the selection dot is left inside it. In an invalid group the ring is negative, checked
+ * or not, as in S2; disabled wins over both.
  */
-export function radioAppearance(c: ColorPalette, size: number, { checked, disabled }: SelectionState): RadioAppearance {
+export function radioAppearance(c: ColorPalette, size: number, { checked, disabled, invalid = false }: SelectionState): RadioAppearance {
+  let borderColor = checked ? c.neutralContent : c.borderStrong;
+  if (invalid) borderColor = c.negativeBorder;
+  if (disabled) borderColor = c.disabledContent;
   return {
-    borderColor: disabled ? c.disabledContent : checked ? c.neutralContent : c.borderStrong,
+    borderColor,
     borderWidth: checked ? (size - radioSelectionIndicator) / 2 : borderWidth[200],
   };
 }
