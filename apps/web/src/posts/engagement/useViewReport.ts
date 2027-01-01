@@ -1,6 +1,6 @@
 import {type Post, SEEN_LIMITS} from '@beacon/core';
 import {type QueryClient, useQueryClient} from '@tanstack/react-query';
-import {type Ref, useCallback, useEffect} from 'react';
+import {type Ref, useCallback, useEffect, useState} from 'react';
 import {engagementApi} from '../../lib/engagementApi';
 import {sessionQueryKey, useCurrentUser} from '../../lib/session';
 import {useInView} from '../useInView';
@@ -43,6 +43,12 @@ function reporterFor(queryClient: QueryClient, userId: string): ViewReporter {
   return entry.reporter;
 }
 
+/** Whether `userId` has reported `postId` already this session (without starting a reporter). */
+function isReported(queryClient: QueryClient, userId: string, postId: string): boolean {
+  const entry = reporters.get(queryClient);
+  return entry?.userId === userId && entry.reporter.hasReported(postId);
+}
+
 type Author = Pick<Post, 'id' | 'author'>;
 
 /**
@@ -56,12 +62,18 @@ export function useViewReport(
   const queryClient = useQueryClient();
   const readerId = useCurrentUser()?.id;
   const postId = post.id;
+  // Reported once a session: after that it isn't watched any more.
+  const [isDone, setDone] = useState(
+    () => readerId !== undefined && isReported(queryClient, readerId, postId)
+  );
   const watch = useInView(
     () => {
-      if (readerId) reporterFor(queryClient, readerId).report(postId);
+      if (!readerId) return;
+      reporterFor(queryClient, readerId).report(postId);
+      setDone(true);
     },
     {
-      enabled: readerId !== undefined && readerId !== post.author.id,
+      enabled: readerId !== undefined && readerId !== post.author.id && !isDone,
       visibleFraction: SEEN_LIMITS.visibleFraction,
       visibleMs: SEEN_LIMITS.visibleMs
     }

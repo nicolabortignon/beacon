@@ -247,6 +247,8 @@ describe('view reporting', () => {
       act(() => visibility.show(article, 0.6));
       act(() => void vi.advanceTimersByTime(1000));
       expect(api.calls('POST /api/v1/post-views')).toHaveLength(0);
+      // Reported once a session, so it isn't watched any more.
+      await waitFor(() => expect(visibility.isWatched(article)).toBe(false));
       await act(() => vi.advanceTimersByTimeAsync(5000));
 
       expect(api.calls('POST /api/v1/post-views').map(request => request.body)).toEqual([
