@@ -20,6 +20,8 @@ pub const SECRETS: &[&[u8]] = &[
     b"BEACON-ICC-MODEL",
     b"BEACON-ICC-SERIAL",
     b"BEACON-ICC-PRIVATE",
+    // Text hidden in an ICC colour tag, after its value.
+    b"BEACON-ICC-PADDING",
     // Signatures of the metadata blocks themselves.
     b"Exif\0\0",
     b"http://ns.adobe.com/xap/1.0/",
@@ -31,6 +33,9 @@ pub const SECRETS: &[&[u8]] = &[
 
 /// The marker in every test ICC profile's description.
 pub const ICC_MARKER: &[u8] = b"BEACON-TEST-ICC-PROFILE";
+
+/// The text after the white point's value in every test ICC profile, within the tag's size.
+pub const ICC_PADDING: &[u8] = b"BEACON-ICC-PADDING";
 
 /// Panics if any secret appears in `bytes`.
 pub fn assert_no_secrets(bytes: &[u8], what: &str) {
@@ -161,7 +166,8 @@ pub const ICC_COLOUR_TAGS: &[&[u8; 4]] = &[
 /// channels, the white point and chromatic adaptation; for grey, one curve and the white point)
 /// sit among tags that identify the display: a description and copyright, its maker's and
 /// model's names, Apple's model tag with a serial number, video card calibration and a private
-/// tag. The header names the maker, model and creator, with a creation date and a profile ID.
+/// tag. The white point's tag also takes in text after its value, as a crafted profile's might.
+/// The header names the maker, model and creator, with a creation date and a profile ID.
 /// `colour_space` is `RGB ` or `GRAY`.
 pub fn icc_profile(colour_space: &[u8; 4]) -> Vec<u8> {
     let typed = |kind: &[u8; 4], body: &[u8]| [&kind[..], &[0; 4], body].concat();
@@ -177,7 +183,7 @@ pub fn icc_profile(colour_space: &[u8; 4]) -> Vec<u8> {
         typed(b"XYZ ", &body)
     };
     let curve = typed(b"curv", &[0, 0, 0, 1, 0x02, 0x33]);
-    let white = xyz([0xF6D6, 0x1_0000, 0xD32D]);
+    let white = [xyz([0xF6D6, 0x1_0000, 0xD32D]), ICC_PADDING.to_vec()].concat();
     let colour: Vec<(&[u8; 4], Vec<u8>)> = if colour_space == b"GRAY" {
         vec![(b"kTRC", curve), (b"wtpt", white)]
     } else {
@@ -262,8 +268,9 @@ pub fn icc_tags(profile: &[u8]) -> Vec<([u8; 4], Vec<u8>)> {
         .collect()
 }
 
-/// Panics unless `kept` is `original` rebuilt: the same colour tags, byte for byte, a generic
-/// description, no other tag, and nothing left in the header about where it came from.
+/// Panics unless `kept` is `original` rebuilt: the same colour tags, byte for byte but for the
+/// text after the white point's value, a generic description and copyright, no other tag, and
+/// nothing left in the header about where it came from.
 pub fn assert_sanitised(kept: &[u8], original: &[u8]) {
     let colour = |profile: &[u8]| {
         icc_tags(profile)
@@ -271,14 +278,22 @@ pub fn assert_sanitised(kept: &[u8], original: &[u8]) {
             .filter(|(signature, _)| ICC_COLOUR_TAGS.contains(&signature))
             .collect::<Vec<_>>()
     };
-    assert_eq!(colour(kept), colour(original));
+    let mut expected = colour(original);
+    for (_, data) in &mut expected {
+        if let Some(value) = data.strip_suffix(ICC_PADDING) {
+            *data = value.to_vec();
+        }
+    }
+    assert_eq!(colour(kept), expected);
     let tags = icc_tags(kept);
     assert_eq!(&tags[0].0, b"desc");
     assert!(contains(&tags[0].1, b"Beacon colour profile"));
+    assert_eq!(&tags[1].0, b"cprt");
+    assert!(contains(&tags[1].1, b"No copyright, use freely"));
     assert_eq!(
         tags.len(),
-        colour(kept).len() + 1,
-        "only colour tags and the description"
+        colour(kept).len() + 2,
+        "only colour tags, the description and the copyright"
     );
     for range in [4..8, 24..36, 40..44, 48..64, 80..128] {
         assert!(
@@ -602,6 +617,212 @@ pub fn gif_extensions(bytes: &[u8]) -> Vec<(u8, Vec<u8>)> {
             (bytes[at + 1], bytes[at + 3..at + 3 + len].to_vec())
         })
         .collect()
+}
+
+/// Bits for WebP's lossless format, which packs them least significant first.
+#[derive(Default)]
+pub struct Bits {
+    bytes: Vec<u8>,
+    pending: u64,
+    count: u32,
+}
+
+impl Bits {
+    pub fn put(&mut self, value: u32, count: u32) {
+        self.pending |= u64::from(value) << self.count;
+        self.count += count;
+        while self.count >= 8 {
+            self.bytes.push(self.pending as u8);
+            self.pending >>= 8;
+            self.count -= 8;
+        }
+    }
+
+    /// Writes `symbol`'s codeword from `codes`, most significant bit first.
+    pub fn code(&mut self, codes: &[(u32, u32)], symbol: usize) {
+        let (codeword, length) = codes[symbol];
+        assert!(length > 0, "symbol {symbol} has no code");
+        for bit in (0..length).rev() {
+            self.put((codeword >> bit) & 1, 1);
+        }
+    }
+
+    /// Appends everything written to `other`.
+    pub fn append(&mut self, other: &Bits) {
+        for &byte in &other.bytes {
+            self.put(u32::from(byte), 8);
+        }
+        if other.count > 0 {
+            self.put(other.pending as u32, other.count);
+        }
+    }
+
+    pub fn finish(mut self) -> Vec<u8> {
+        if self.count > 0 {
+            self.bytes.push(self.pending as u8);
+        }
+        self.bytes
+    }
+}
+
+/// Canonical prefix codes for `lengths`: each symbol's codeword and length.
+pub fn canonical_codes(lengths: &[u8]) -> Vec<(u32, u32)> {
+    let mut count = [0_u32; 16];
+    for &length in lengths.iter().filter(|&&l| l > 0) {
+        count[usize::from(length)] += 1;
+    }
+    let mut next = [0_u32; 16];
+    let mut code = 0;
+    for length in 1..16 {
+        code = (code + count[length - 1]) << 1;
+        next[length] = code;
+    }
+    lengths
+        .iter()
+        .map(|&length| {
+            if length == 0 {
+                return (0, 0);
+            }
+            let codeword = next[usize::from(length)];
+            next[usize::from(length)] += 1;
+            (codeword, u32::from(length))
+        })
+        .collect()
+}
+
+/// Writes a prefix code of one symbol, which takes no bits to read.
+pub fn simple_code(bits: &mut Bits, symbol: u16) {
+    bits.put(1, 1);
+    bits.put(0, 1);
+    if symbol < 2 {
+        bits.put(0, 1);
+        bits.put(u32::from(symbol), 1);
+    } else {
+        bits.put(1, 1);
+        bits.put(u32::from(symbol), 8);
+    }
+}
+
+/// Writes a prefix code of `lengths`, runs written as repeats, and returns its codewords.
+pub fn normal_code(bits: &mut Bits, lengths: &[u8]) -> Vec<(u32, u32)> {
+    // The code for the lengths: all 19 symbols (lengths 0 to 15, and the repeats 16 to 18), 13
+    // with codes of 4 bits and 6 with codes of 5.
+    let length_code_lengths: [u8; 19] = std::array::from_fn(|s| if s < 13 { 4 } else { 5 });
+    let length_codes = canonical_codes(&length_code_lengths);
+    bits.put(0, 1);
+    bits.put(19 - 4, 4);
+    for symbol in [
+        17, 18, 0, 1, 2, 3, 4, 5, 16, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15,
+    ] {
+        bits.put(u32::from(length_code_lengths[symbol]), 3);
+    }
+    // Every symbol's length follows.
+    bits.put(0, 1);
+    let mut previous = 8;
+    let mut i = 0;
+    while i < lengths.len() {
+        let value = lengths[i];
+        let run = lengths[i..]
+            .iter()
+            .take(138)
+            .take_while(|&&l| l == value)
+            .count();
+        if value == 0 && run >= 11 {
+            let n = run.min(138);
+            bits.code(&length_codes, 18);
+            bits.put((n - 11) as u32, 7);
+            i += n;
+        } else if value == 0 && run >= 3 {
+            let n = run.min(10);
+            bits.code(&length_codes, 17);
+            bits.put((n - 3) as u32, 3);
+            i += n;
+        } else if value != 0 && value == previous && run >= 3 {
+            let n = run.min(6);
+            bits.code(&length_codes, 16);
+            bits.put((n - 3) as u32, 2);
+            i += n;
+        } else {
+            bits.code(&length_codes, usize::from(value));
+            if value != 0 {
+                previous = value;
+            }
+            i += 1;
+        }
+    }
+    canonical_codes(lengths)
+}
+
+/// Code lengths for an alphabet of `size` that make image-webp build its largest decoding
+/// tables: codes up to 15 bits, so the primary table has 2^10 entries, and as many 15-bit codes
+/// as fit, which fill secondary tables. Each of `j` 10-bit prefixes holds 32 codes of 15 bits;
+/// the rest of the code space takes one shorter code per set bit of 1024 − `j`.
+pub fn largest_tables(size: usize) -> Vec<u8> {
+    let j = (0..1024)
+        .rev()
+        .find(|&j: &usize| 32 * j + (1024 - j).count_ones() as usize <= size)
+        .unwrap();
+    let mut lengths: Vec<u8> = if j == 0 {
+        // No room for long codes: still a 10-bit code, for the full primary table.
+        (1..=10).chain([10]).collect()
+    } else {
+        (0..10)
+            .rev()
+            .filter(|bit| (1024 - j) & (1 << bit) != 0)
+            .map(|bit| 10 - bit as u8)
+            .collect()
+    };
+    lengths.extend(std::iter::repeat_n(15, 32 * j));
+    lengths.resize(size, 0);
+    lengths
+}
+
+/// A lossless bitstream without its 5-byte header (as an ALPH chunk holds it) for a `width` ×
+/// `height` image whose one block of prefix codes uses group `group`, so a decoder reads
+/// `group + 1` groups: with the largest tables (and a colour cache of 2^11 entries, whose symbols
+/// lengthen the green alphabet), or of one-symbol codes.
+pub fn lossless_groups(width: u16, height: u16, group: u16, largest: bool) -> Vec<u8> {
+    let mut bits = Bits::default();
+    // No transforms; the colour cache.
+    bits.put(0, 1);
+    if largest {
+        bits.put(1, 1);
+        bits.put(11, 4);
+    } else {
+        bits.put(0, 1);
+    }
+    // Prefix codes by blocks of 4 × 4, in an entropy image of one pixel per block: no colour
+    // cache and one-symbol codes, giving every pixel `group` in its red and green.
+    assert!(width <= 4 && height <= 4, "one block");
+    bits.put(1, 1);
+    bits.put(0, 3);
+    bits.put(0, 1);
+    for symbol in [group & 0xFF, group >> 8, 0, 0, 0] {
+        simple_code(&mut bits, symbol);
+    }
+    // The groups, all alike: green with lengths and cache symbols, red, blue, alpha and distance.
+    let green = if largest { 256 + 24 + 2048 } else { 280 };
+    let mut one_group = Bits::default();
+    let mut codes = Vec::new();
+    for size in [green, 256, 256, 256, 40] {
+        if largest {
+            codes.push(normal_code(&mut one_group, &largest_tables(size)));
+        } else {
+            simple_code(&mut one_group, 0);
+        }
+    }
+    for _ in 0..=group {
+        bits.append(&one_group);
+    }
+    // The pixels: symbol 0 of green, red, blue and alpha.
+    if largest {
+        for _ in 0..usize::from(width) * usize::from(height) {
+            for codes in &codes[..4] {
+                bits.code(codes, 0);
+            }
+        }
+    }
+    bits.finish()
 }
 
 /// A decoded frame of a GIF the pipeline produced.

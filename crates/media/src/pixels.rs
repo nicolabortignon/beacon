@@ -50,6 +50,20 @@ impl Pixels {
         self.channels = kept;
     }
 
+    /// Zeroes the colour of fully transparent pixels. Nobody sees it, but a lossless encoding
+    /// would keep it, and an erased background or a redacted area could be recovered from it.
+    pub fn clear_transparent(&mut self) {
+        if !self.has_alpha() || self.premultiplied {
+            return;
+        }
+        let channels = self.channels;
+        for pixel in self.data.chunks_exact_mut(channels) {
+            if pixel[channels - 1] == 0 {
+                pixel[..channels - 1].fill(0);
+            }
+        }
+    }
+
     /// The image turned upright according to its EXIF orientation.
     pub fn orient(self, orientation: Orientation) -> Self {
         if orientation == Orientation::Normal {

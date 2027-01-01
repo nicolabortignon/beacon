@@ -347,6 +347,44 @@ fn transparency_survives_scaling() {
 }
 
 #[test]
+fn colour_under_fully_transparent_pixels_is_cleared() {
+    // An erased background or a redacted area keeps its colour under alpha 0, and lossless WebP
+    // would keep it too. Every other column is transparent over planted magenta (or grey 200).
+    let rgba: Vec<u8> = (0..64 * 64)
+        .flat_map(|i| {
+            if i % 2 == 0 {
+                [255, 0, 255, 0]
+            } else {
+                [10, 120, 30, 255]
+            }
+        })
+        .collect();
+    let grey_alpha: Vec<u8> = (0..64 * 64)
+        .flat_map(|i| if i % 2 == 0 { [200, 0] } else { [90, 255] })
+        .collect();
+    for (channels, pixels) in [(4, rgba), (2, grey_alpha)] {
+        let image = process(
+            &png(64, 64, channels, &pixels, &PngExtras::default()),
+            ImageFormat::Png,
+        );
+        for variant in &image.variants {
+            let decoded = decode(&variant.bytes);
+            let mut transparent = 0;
+            for y in 0..decoded.height {
+                for x in 0..decoded.width {
+                    let [r, g, b, a] = decoded.rgba(x, y);
+                    if a == 0 {
+                        transparent += 1;
+                        assert_eq!([r, g, b], [0, 0, 0], "{:?} at ({x}, {y})", variant.name);
+                    }
+                }
+            }
+            assert!(transparent > 0, "{:?} keeps its transparency", variant.name);
+        }
+    }
+}
+
+#[test]
 fn opaque_images_are_stored_as_jpeg() {
     // RGBA with every pixel opaque, grey, grey with alpha, and palette PNGs.
     let rgba: Vec<u8> = pattern(48, 32, 3)
