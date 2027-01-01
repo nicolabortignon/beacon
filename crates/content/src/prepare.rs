@@ -574,7 +574,12 @@ fn scan(source: &str, inserted: &[(usize, char)]) -> Scan {
                         | LinkType::Shortcut
                 );
                 let collapsed = link_type == LinkType::Collapsed;
-                links.push((range.start, range.start + 1, in_image && bracketed, collapsed));
+                links.push((
+                    range.start,
+                    range.start + 1,
+                    in_image && bracketed,
+                    collapsed,
+                ));
                 containers.push(false);
             }
             Event::Start(Tag::Image { .. }) => {
