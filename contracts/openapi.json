@@ -1034,7 +1034,7 @@
           "groups"
         ],
         "summary": "Create a group",
-        "description": "Creates a group with the caller as its admin. Creating groups and posts shares one limit:\n20 a minute per person.",
+        "description": "Creates a group with the caller as its admin. Creating groups, posts and comments shares one\nlimit: 20 a minute per person.",
         "operationId": "createGroup",
         "requestBody": {
           "content": {
@@ -2196,7 +2196,7 @@
           "posts"
         ],
         "summary": "Write a post",
-        "description": "Posts to a group, for members (or only admins and moderators, when posting is limited to\nthem). Never in an archived group (`group_archived`). With an `Idempotency-Key`, repeating\nthe request (same group, and the body the post was first written with, even after edits)\nreturns that post with `200` instead of posting again; reusing the key for a different post\nis `validation_failed` on `Idempotency-Key`.\nCreating posts and groups shares one limit: 20 a minute per person.\nAttachments and polls aren't available yet: asking for either is `validation_failed` on that\nfield. `linkPreview` is accepted and ignored.",
+        "description": "Posts to a group, for members (or only admins and moderators, when posting is limited to\nthem). Never in an archived group (`group_archived`). With an `Idempotency-Key`, repeating\nthe request (same group, and the body the post was first written with, even after edits)\nreturns that post with `200` instead of posting again; until the post is edited, its poll\nmust match too. Reusing the key for a different post is `validation_failed` on\n`Idempotency-Key`.\nCreating posts, comments and groups shares one limit: 20 a minute per person.\nA `poll` is created with the post. Attachments aren't available yet: anything but an empty\nlist is `validation_failed` on `attachments`. `linkPreview` is accepted and ignored.",
         "operationId": "createPost",
         "parameters": [
           {
@@ -2294,7 +2294,7 @@
             }
           },
           "422": {
-            "description": "`validation_failed`: the body, attachments or a poll (not available yet), or an `Idempotency-Key` that's malformed or was used for a different post.",
+            "description": "`validation_failed`: the body, the poll, attachments (not available yet), or an `Idempotency-Key` that's malformed or was used for a different post.",
             "content": {
               "application/problem+json": {
                 "schema": {
@@ -5322,7 +5322,7 @@
             "oneOf": [
               {
                 "$ref": "#/components/schemas/PollInput",
-                "description": "A poll whose question is the body. Not available yet: a poll is `validation_failed`."
+                "description": "A poll whose question is the body; `null` is none. It can't be added, changed or removed\nlater."
               },
               {
                 "type": "null"

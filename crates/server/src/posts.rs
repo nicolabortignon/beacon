@@ -351,7 +351,8 @@ pub struct CreatePostRequest {
     #[serde(default, deserialize_with = "groups::not_null")]
     #[schema(nullable = false)]
     pub attachments: Option<Vec<AttachmentInput>>,
-    /// A poll whose question is the body. Not available yet: a poll is `validation_failed`.
+    /// A poll whose question is the body; `null` is none. It can't be added, changed or removed
+    /// later.
     #[serde(default)]
     pub poll: Option<PollInput>,
     /// `false` turns off the preview of the body's first link. Accepted and ignored for now.
@@ -689,11 +690,12 @@ fn reused_key() -> ApiError {
 /// Posts to a group, for members (or only admins and moderators, when posting is limited to
 /// them). Never in an archived group (`group_archived`). With an `Idempotency-Key`, repeating
 /// the request (same group, and the body the post was first written with, even after edits)
-/// returns that post with `200` instead of posting again; reusing the key for a different post
-/// is `validation_failed` on `Idempotency-Key`.
-/// Creating posts and groups shares one limit: 20 a minute per person.
-/// Attachments and polls aren't available yet: asking for either is `validation_failed` on that
-/// field. `linkPreview` is accepted and ignored.
+/// returns that post with `200` instead of posting again; until the post is edited, its poll
+/// must match too. Reusing the key for a different post is `validation_failed` on
+/// `Idempotency-Key`.
+/// Creating posts, comments and groups shares one limit: 20 a minute per person.
+/// A `poll` is created with the post. Attachments aren't available yet: anything but an empty
+/// list is `validation_failed` on `attachments`. `linkPreview` is accepted and ignored.
 #[utoipa::path(
     post,
     path = "/v1/groups/{id}/posts",
@@ -712,7 +714,7 @@ fn reused_key() -> ApiError {
         (status = 403, description = "`forbidden`: may not post in this group.", body = Problem, content_type = "application/problem+json"),
         (status = 404, description = "`not_found`.", body = Problem, content_type = "application/problem+json"),
         (status = 409, description = "`group_archived`.", body = Problem, content_type = "application/problem+json"),
-        (status = 422, description = "`validation_failed`: the body, attachments or a poll (not available yet), or an `Idempotency-Key` that's malformed or was used for a different post.", body = Problem, content_type = "application/problem+json"),
+        (status = 422, description = "`validation_failed`: the body, the poll, attachments (not available yet), or an `Idempotency-Key` that's malformed or was used for a different post.", body = Problem, content_type = "application/problem+json"),
         (status = 429, description = "`rate_limited`.", body = Problem, content_type = "application/problem+json"),
     ),
 )]

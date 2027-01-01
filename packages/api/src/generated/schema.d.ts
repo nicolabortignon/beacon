@@ -263,8 +263,8 @@ export interface paths {
         put?: never;
         /**
          * Create a group
-         * @description Creates a group with the caller as its admin. Creating groups and posts shares one limit:
-         *     20 a minute per person.
+         * @description Creates a group with the caller as its admin. Creating groups, posts and comments shares one
+         *     limit: 20 a minute per person.
          */
         post: operations["createGroup"];
         delete?: never;
@@ -502,11 +502,12 @@ export interface paths {
          * @description Posts to a group, for members (or only admins and moderators, when posting is limited to
          *     them). Never in an archived group (`group_archived`). With an `Idempotency-Key`, repeating
          *     the request (same group, and the body the post was first written with, even after edits)
-         *     returns that post with `200` instead of posting again; reusing the key for a different post
-         *     is `validation_failed` on `Idempotency-Key`.
-         *     Creating posts and groups shares one limit: 20 a minute per person.
-         *     Attachments and polls aren't available yet: asking for either is `validation_failed` on that
-         *     field. `linkPreview` is accepted and ignored.
+         *     returns that post with `200` instead of posting again; until the post is edited, its poll
+         *     must match too. Reusing the key for a different post is `validation_failed` on
+         *     `Idempotency-Key`.
+         *     Creating posts, comments and groups shares one limit: 20 a minute per person.
+         *     A `poll` is created with the post. Attachments aren't available yet: anything but an empty
+         *     list is `validation_failed` on `attachments`. `linkPreview` is accepted and ignored.
          */
         post: operations["createPost"];
         delete?: never;
@@ -3599,7 +3600,7 @@ export interface operations {
                     "application/problem+json": components["schemas"]["ApiProblem"];
                 };
             };
-            /** @description `validation_failed`: the body, attachments or a poll (not available yet), or an `Idempotency-Key` that's malformed or was used for a different post. */
+            /** @description `validation_failed`: the body, the poll, attachments (not available yet), or an `Idempotency-Key` that's malformed or was used for a different post. */
             422: {
                 headers: {
                     [name: string]: unknown;
