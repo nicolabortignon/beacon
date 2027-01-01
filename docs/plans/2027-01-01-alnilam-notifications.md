@@ -96,7 +96,7 @@ export interface Notification {
 export type NotificationsPage = Page<Notification>;
 export interface UnreadCounts { notifications: number; chat: number } // chat is 0 until chat ships
 export interface MarkNotificationsReadRequest { upTo?: string }
-export const NOTIFICATION_LIMITS = { excerptMaxLength: 140, retentionDays: 90 } as const;
+export const NOTIFICATION_LIMITS = { excerptMaxLength: 140, retentionDays: 90, markReadPerMinute: 120 } as const;
 ```
 
 **How the blocks use it** (Alphard, Alphecca):
@@ -147,4 +147,4 @@ export const NOTIFICATION_LIMITS = { excerptMaxLength: 140, retentionDays: 90 } 
 - **Sample data:** removal's foreign-key test lists the new keys; its exact-removal test still passes with notifications in play.
 - **Policy:** unit tests for `notify` and `show_notification`; the SQL twins agree with them.
 
-**TypeScript:** the contract check (`notifications.contract.ts`) under `npm run typecheck`; a Vitest for `NOTIFICATION_KINDS` and the limits.
+**TypeScript:** the contract check (`notifications.contract.ts`) under `npm run typecheck`; a Vitest that `NOTIFICATION_KINDS` lists every kind of the contract once.
