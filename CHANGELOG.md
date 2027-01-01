@@ -7,7 +7,14 @@ Each release opens with a one-line summary: a sentence under its heading, before
 
 ## [Unreleased]
 
+Notifications arrive on the server: mentions, comments on your posts, replies and closed polls, with unread counts, ready for the apps to show.
+
 ### Added
+- Notifications, on the server for now (the web and mobile screens come next). People are told when someone mentions them in a post or a comment, comments on their post, replies to their comment, or closes a poll they voted in, or when it closes by itself. Nobody is told about their own actions, or about posts they can't read, and each person hears of a comment once, in its most specific way. Edits tell only the people they add. Reactions and votes don't notify.
+- `GET /api/v1/me/notifications` lists the caller's notifications, newest first: the kind, who did it, the group, the post and comment, and a plain-text excerpt of up to 140 characters, as the content reads now. Notifications about deleted posts and comments, or in groups the caller can no longer read, are left out, and aren't counted as unread.
+- `GET /api/v1/me/unread-counts` answers `{notifications, chat}` for badges: notifications are counted up to 100, which stands for "99+", and `chat` is 0 until chat arrives. `POST /api/v1/me/notifications/{id}/read` marks one notification read, and `POST /api/v1/me/notifications/read` marks all of them, or with `upTo` those up to a given one; both answer with the new counts, and share a limit of 120 requests a minute per person.
+- `@beacon/core` has the notification types (`Notification`, `NotificationsPage`, `UnreadCounts`, `MarkNotificationsReadRequest`), checked against the API contract.
+- Notifications are deleted after 90 days, read or not, by the hourly clean-up.
 - Beacon remembers each person's theme, System (the default, which follows the device), Light or Dark, with their account, so the same choice follows them to every device they sign in on. Only they can see or change it.
 
 ## [0.0.13] - 2027-01-01

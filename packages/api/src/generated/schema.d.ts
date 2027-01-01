@@ -887,6 +887,74 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/me/notifications": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Notifications
+         * @description The caller's notifications, newest first, paginated with `cursor` and `limit`: mentions in
+         *     posts and comments, comments on their posts, replies to their comments, and polls they voted
+         *     in closing. Only those they can still read show: one about a deleted post or comment, or in a
+         *     group they can no longer read, is left out (and not counted as unread).
+         */
+        get: operations["listNotifications"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/me/notifications/read": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Mark notifications read
+         * @description Marks the caller's unread notifications read: all of them, or with `upTo` only those up to
+         *     and including that one, so notifications that arrived after the list was loaded stay unread.
+         *     Answers with the caller's unread counts. Marking read, one or all, shares one limit: 120 a
+         *     minute per person.
+         */
+        post: operations["markNotificationsRead"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/me/notifications/{id}/read": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Mark a notification read
+         * @description Marks one of the caller's notifications read, keeping the time it was first read, and answers
+         *     with the caller's unread counts. Someone else's notification, or one that doesn't exist, is
+         *     `not_found`. Marking read, one or all, shares one limit: 120 a minute per person.
+         */
+        post: operations["markNotificationRead"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/me/preferences": {
         parameters: {
             query?: never;
@@ -968,6 +1036,28 @@ export interface paths {
          * @description Ends one of the caller's sessions. Ending the current one signs the caller out.
          */
         delete: operations["revokeMySession"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/me/unread-counts": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Unread counts
+         * @description How many notifications (and, once chat arrives, chats) the caller hasn't read, for the badges
+         *     in the navigation. Notifications that don't show (see `GET /me/notifications`) aren't
+         *     counted, and the count stops at 100, which stands for "99+". `chat` is 0 for now.
+         */
+        get: operations["getUnreadCounts"];
+        put?: never;
+        post?: never;
+        delete?: never;
         options?: never;
         head?: never;
         patch?: never;
@@ -2051,6 +2141,15 @@ export interface components {
             /** Format: password */
             password: string;
         };
+        /** @description Mark the caller's notifications read. */
+        MarkNotificationsReadRequest: {
+            /**
+             * Format: uuid
+             * @description Only notifications up to and including this one (IDs are in time order): pass the newest
+             *     notification shown, so any that arrived since stay unread. Left out: all of them.
+             */
+            upTo?: string;
+        };
         /**
          * @description Paths under the server's origin, such as `/api/v1/media/{id}/large`. Add `?download=1` to
          *     download. `full`: long side up to 4,096 px; `large`: up to 1,600 px; `thumb`: up to 400 px.
@@ -2071,6 +2170,58 @@ export interface components {
             reason: "database" | "media";
             /** @enum {string} */
             status: "unavailable";
+        };
+        /** @description Something someone did that the caller is told about. */
+        Notification: {
+            /**
+             * @description Who did it: the author of the post or comment, or whoever closed the poll (its author
+             *     when it closed by itself).
+             */
+            actor: components["schemas"]["UserSummary"];
+            /**
+             * Format: uuid
+             * @description The comment it's about (`comment_mention`, `post_comment`, `comment_reply`); `null` for
+             *     the others.
+             */
+            commentId: string | null;
+            /**
+             * Format: uuid
+             * @description For a reply, the top-level comment whose thread it's in, so clients can open it; `null`
+             *     otherwise.
+             */
+            commentParentId: string | null;
+            /** Format: date-time */
+            createdAt: string;
+            /**
+             * @description Plain text from the comment (comment kinds) or the post (a poll's is its question), as it
+             *     is now: at most 140 characters, never Markdown or HTML. `null` when there's no text.
+             * @example Thanks @Ada Lovelace for the notes!
+             */
+            excerpt: string | null;
+            /** @description The group of the post it's about. */
+            group: components["schemas"]["GroupRef"];
+            /** Format: uuid */
+            id: string;
+            kind: components["schemas"]["NotificationKind"];
+            /** Format: uuid */
+            postId: string;
+            /**
+             * Format: date-time
+             * @description When the caller first marked it read; `null` while it's unread.
+             */
+            readAt: string | null;
+        };
+        /**
+         * @description What a notification is about.
+         * @enum {string}
+         */
+        NotificationKind: "post_mention" | "comment_mention" | "post_comment" | "comment_reply" | "poll_closed";
+        /** @description A page of the caller's notifications. */
+        NotificationsPage: {
+            /** @description Newest first. */
+            items: components["schemas"]["Notification"][];
+            /** @description Pass as `cursor` for the next page; `null` on the last page. */
+            nextCursor: string | null;
         };
         /**
          * @description An organisation-wide role.
@@ -2487,6 +2638,19 @@ export interface components {
          * @enum {string}
          */
         Theme: "system" | "light" | "dark";
+        /** @description How many notifications and chats the caller hasn't read yet, for badges. */
+        UnreadCounts: {
+            /**
+             * Format: int64
+             * @description Unread chats: 0 until chat arrives.
+             */
+            chat: number;
+            /**
+             * Format: int64
+             * @description Unread notifications the caller can see, up to 100: 100 stands for "99+", or more.
+             */
+            notifications: number;
+        };
         /** @description Change a comment's body. */
         UpdateCommentRequest: {
             /** @description Beacon Markdown, under the same rules as when it was written. */
@@ -5257,6 +5421,150 @@ export interface operations {
             };
         };
     };
+    listNotifications: {
+        parameters: {
+            query?: {
+                /** @description The `nextCursor` of the previous page. */
+                cursor?: string;
+                /** @description Page size, 1 to 50 (default 20). */
+                limit?: number;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description A page of notifications. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["NotificationsPage"];
+                };
+            };
+            /** @description `unauthorized`. */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ApiProblem"];
+                };
+            };
+            /** @description `validation_failed`: a bad `limit` or `cursor`. */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ApiProblem"];
+                };
+            };
+        };
+    };
+    markNotificationsRead: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["MarkNotificationsReadRequest"];
+            };
+        };
+        responses: {
+            /** @description Marked read: the caller's unread counts now. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["UnreadCounts"];
+                };
+            };
+            /** @description `unauthorized`. */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ApiProblem"];
+                };
+            };
+            /** @description `validation_failed`: `upTo` isn't an ID. */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ApiProblem"];
+                };
+            };
+            /** @description `rate_limited`. */
+            429: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ApiProblem"];
+                };
+            };
+        };
+    };
+    markNotificationRead: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The notification's ID. */
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Marked read: the caller's unread counts now. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["UnreadCounts"];
+                };
+            };
+            /** @description `unauthorized`. */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ApiProblem"];
+                };
+            };
+            /** @description `not_found`: no such notification of the caller's. */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ApiProblem"];
+                };
+            };
+            /** @description `rate_limited`. */
+            429: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ApiProblem"];
+                };
+            };
+        };
+    };
     getMyPreferences: {
         parameters: {
             query?: never;
@@ -5416,6 +5724,35 @@ export interface operations {
             };
             /** @description `not_found`: no such active session of the caller's. */
             404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ApiProblem"];
+                };
+            };
+        };
+    };
+    getUnreadCounts: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The caller's unread counts. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["UnreadCounts"];
+                };
+            };
+            /** @description `unauthorized`. */
+            401: {
                 headers: {
                     [name: string]: unknown;
                 };
