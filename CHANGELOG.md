@@ -7,6 +7,8 @@ Each release opens with a one-line summary: a sentence under its heading, before
 
 ## [Unreleased]
 
+## [0.0.13] - 2027-01-01
+
 Company announcements reach the server: owners and admins pin a post for everyone until it's acknowledged, and see who has (the screens come next).
 
 ### Added
