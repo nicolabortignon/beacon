@@ -38,12 +38,19 @@ export function unreadCount(count: number): number {
 }
 
 /**
- * The accessible name of something with an unread badge: "Chat, 3 unread". The exact count, even
- * where the badge shortens it to 99+; just the label when nothing is unread.
+ * The server stops counting at this many, which means "more than 99": badges show 99+, and so do
+ * the names that go with them.
+ */
+export const UNREAD_COUNT_CAP = 100;
+
+/**
+ * The accessible name of something with an unread badge: "Chat, 3 unread", or "Notifications,
+ * 99+ unread" at the server's cap, as the badge shows it; just the label when nothing is unread.
  */
 export function unreadLabel(label: string, count: number): string {
   const unread = unreadCount(count);
-  return unread > 0 ? `${label}, ${unread} unread` : label;
+  if (unread === 0) return label;
+  return `${label}, ${unread >= UNREAD_COUNT_CAP ? '99+' : unread} unread`;
 }
 
 // A count is a value, so it's Geist Mono at 12px, as Beacon's type rules have it; S2's badge would

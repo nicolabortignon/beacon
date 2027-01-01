@@ -32,8 +32,10 @@ describe('unreadLabel', () => {
     expect(unreadLabel('Chat', 3)).toBe('Chat, 3 unread');
   });
 
-  it('gives the exact count above 99, where the badge shows 99+', () => {
-    expect(unreadLabel('Notifications', 120)).toBe('Notifications, 120 unread');
+  it('says 99+ from 100, where the server stops counting, as the badge does', () => {
+    expect(unreadLabel('Notifications', 99)).toBe('Notifications, 99 unread');
+    expect(unreadLabel('Notifications', 100)).toBe('Notifications, 99+ unread');
+    expect(unreadLabel('Notifications', 120)).toBe('Notifications, 99+ unread');
   });
 
   it('is just the label when nothing is unread', () => {

@@ -156,25 +156,26 @@ export interface NotificationListProps {
   items: readonly NotificationItem[];
   /** Defaults to "Notifications". */
   'aria-label'?: string;
-  /**
-   * Called as the reader nears the end, to load the next page. The list scrolls itself, so give
-   * it a bounded height (`styles`); without one, everything it's given is in view and it keeps
-   * asking for more.
-   */
-  onLoadMore?: () => void;
-  loadingState?: ListViewProps<NotificationItem>['loadingState'];
-  /** S2 style macro styles for the list, such as its height. */
+  /** Called with a notification's id when it's opened, by click or keyboard, as it navigates. */
+  onAction?: (id: string) => void;
+  /** 'loading' shows a spinner in place of the list while the first page loads. */
+  loadingState?: 'loading' | 'idle';
+  /** S2 style macro styles for the list, such as its margins; never a bounded height. */
   styles?: ListViewProps<NotificationItem>['styles'];
 }
 
 /**
  * The reader's notifications, newest first as given: an S2 ListView, so the list is a single tab
  * stop, the arrow keys move between rows, and Enter (or a click) opens one. Nothing is selectable.
+ *
+ * It grows with its items and the page scrolls, as every page does (docs/ui/layout-rules.md): the
+ * page adds the next page of notifications with a "Show more" button after the list, so the list
+ * never scrolls itself or loads more on its own.
  */
 export function NotificationList({
   items,
   'aria-label': ariaLabel = 'Notifications',
-  onLoadMore,
+  onAction,
   loadingState,
   styles
 }: NotificationListProps) {
@@ -186,7 +187,7 @@ export function NotificationList({
       dependencies={[now]}
       overflowMode="wrap"
       selectionMode="none"
-      onLoadMore={onLoadMore}
+      onAction={onAction && (key => onAction(String(key)))}
       loadingState={loadingState}
       styles={styles}
       renderEmptyState={() => (

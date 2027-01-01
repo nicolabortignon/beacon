@@ -293,7 +293,7 @@ describe('tab bar (below 768px)', () => {
   });
 
   it.each([
-    ['Notifications', '/notifications', 'Notifications are on their way'],
+    ['Notifications', '/notifications', 'Notifications'],
     ['Me', '/me', 'Me']
   ])(
     "opens %s inside the app and moves focus to the page's heading",
