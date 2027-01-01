@@ -21,7 +21,10 @@ use utoipa_axum::routes;
 
 use crate::auth::{csrf, handlers as auth, session};
 use crate::groups::{self, members, requests};
-use crate::{AppState, feed, hashtags, invites, openapi, posts, setup, users};
+use crate::{
+    AppState, comments, feed, hashtags, invites, openapi, polls, posts, reactions, setup, users,
+    views,
+};
 
 /// Where the JSON API is mounted.
 pub(crate) const API_PREFIX: &str = "/api";
@@ -83,6 +86,21 @@ pub(crate) fn documented_api_routes() -> OpenApiRouter<AppState> {
         .routes(routes!(feed::seen))
         .routes(routes!(hashtags::list))
         .routes(routes!(feed::hashtag))
+        .routes(routes!(comments::list, comments::create))
+        .routes(routes!(comments::replies))
+        .routes(routes!(comments::update, comments::delete))
+        .routes(routes!(reactions::set_on_post, reactions::remove_from_post))
+        .routes(routes!(reactions::list_for_post))
+        .routes(routes!(
+            reactions::set_on_comment,
+            reactions::remove_from_comment
+        ))
+        .routes(routes!(reactions::list_for_comment))
+        .routes(routes!(views::report))
+        .routes(routes!(views::seen_by))
+        .routes(routes!(polls::vote, polls::withdraw))
+        .routes(routes!(polls::close))
+        .routes(routes!(polls::voters))
 }
 
 async fn openapi_json() -> impl IntoResponse {

@@ -344,16 +344,22 @@ async fn using_a_session_slides_its_expiry_at_most_once_a_minute(db: PgPool) {
         "used just now"
     );
 
-    sqlx::query(
+    // Times by the database's clock, which also dates the renewal.
+    let stale: OffsetDateTime = sqlx::query_scalar(
         "update sessions set last_seen_at = now() - interval '2 minutes', \
-         expires_at = now() + interval '1 day', ip = null where client = 'web'",
+         expires_at = now() + interval '1 day', ip = null where client = 'web' \
+         returning last_seen_at",
     )
-    .execute(&app.db)
+    .fetch_one(&app.db)
     .await
     .unwrap();
     let response = app
         .send(Call::get("/api/v1/auth/session").cookie(&cookie))
         .await;
+    let answered: OffsetDateTime = sqlx::query_scalar("select now()")
+        .fetch_one(&app.db)
+        .await
+        .unwrap();
 
     let refreshed = session_cookie(&response).expect("the cookie is renewed");
     assert_eq!(refreshed, cookie, "same token, longer life");
@@ -361,8 +367,13 @@ async fn using_a_session_slides_its_expiry_at_most_once_a_minute(db: PgPool) {
     let session = &body["session"];
     let expires = timestamp(&session["expiresAt"]) - OffsetDateTime::now_utc();
     assert!((29..=30).contains(&expires.whole_days()), "{expires}");
-    let seen = OffsetDateTime::now_utc() - timestamp(&session["lastSeenAt"]);
-    assert!(seen.whole_seconds() < 5, "{seen}");
+    // Seen during the request, however long a loaded machine takes over it.
+    let seen = timestamp(&session["lastSeenAt"]);
+    let requested = stale + time::Duration::minutes(2);
+    assert!(
+        (requested..=answered).contains(&seen),
+        "{seen} is not between {requested} and {answered}"
+    );
     assert_eq!(session["ip"], common::accounts::CLIENT_IP);
 }
 

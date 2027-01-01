@@ -195,6 +195,10 @@ impl Call {
         Self::new(Method::PATCH, uri)
     }
 
+    pub fn put(uri: &str) -> Self {
+        Self::new(Method::PUT, uri)
+    }
+
     pub fn delete(uri: &str) -> Self {
         Self::new(Method::DELETE, uri)
     }
