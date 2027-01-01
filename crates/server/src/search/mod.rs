@@ -378,21 +378,20 @@ fn cursor_for(
     }
 }
 
-/// Starts the read-only transaction a search runs in, with its time limit, the directory's
-/// fuzzy-match threshold, and notices (such as "only stop words") kept out of the logs.
-async fn begin(db: &PgPool) -> Result<Transaction<'static, Postgres>, ApiError> {
+/// Starts the read-only transaction a search runs in, with its time limit, notices (such as
+/// "only stop words") kept out of the logs, and the directory's search settings
+/// ([`users::prepare_people_search`]).
+async fn begin(db: &PgPool) -> Result<Transaction<'static, Postgres>, sqlx::Error> {
     let mut tx = db.begin().await?;
-    sqlx::query("set transaction read only")
-        .execute(&mut *tx)
-        .await?;
     sqlx::query(
-        "select set_config('statement_timeout', $1, true), \
+        "select set_config('transaction_read_only', 'on', true), \
+                set_config('statement_timeout', $1, true), \
                 set_config('client_min_messages', 'warning', true)",
     )
     .bind(STATEMENT_TIMEOUT_MS)
     .execute(&mut *tx)
     .await?;
-    users::set_fuzzy_threshold(&mut tx).await?;
+    users::prepare_people_search(&mut tx).await?;
     Ok(tx)
 }
 
@@ -688,7 +687,7 @@ pub(crate) async fn typeahead(
     };
     let mut tx = begin(&auth.db).await?;
     let found: Result<(), Failure> = async {
-        results.people = users::search_people(&mut tx, &query.lower, None, limit)
+        results.people = users::suggest_people(&mut tx, &query.lower, limit)
             .await?
             .into_iter()
             .map(|found| person_result(found.summary, &query))
@@ -1131,6 +1130,7 @@ pub async fn explain(
             ranked_page!(post_hits!(), " union all ", comment_hits!())
         ),
     };
+    let mut tx = begin(db).await?;
     let lines: Vec<String> = sqlx::query_scalar(sql)
         .bind(viewer)
         .bind(q)
@@ -1138,7 +1138,7 @@ pub async fn explain(
         .bind(None::<f64>)
         .bind(None::<Uuid>)
         .bind(page::DEFAULT_LIMIT + 1)
-        .fetch_all(db)
+        .fetch_all(&mut *tx)
         .await?;
     Ok(lines.join("\n"))
 }

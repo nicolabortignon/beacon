@@ -435,6 +435,11 @@ async fn people_are_found_like_the_directory_with_their_names_highlighted(db: Pg
         .collect();
     assert_eq!(names[..2], ["Ada Lovelace", "Adam Smith"]);
     assert_eq!(highlighted(&suggested["people"][0]["name"]), ["Ada"]);
+    // Typeahead matches the start of any word of a name, not the middle of one, nor emails.
+    let suggested = app.suggest(&owner, "love").await;
+    assert_eq!(result_ids(&suggested["people"]), [ada.id.to_string()]);
+    assert_eq!(app.suggest(&owner, "ovelace").await["people"], json!([]));
+    assert_eq!(app.suggest(&owner, "example").await["people"], json!([]));
 }
 
 #[sqlx::test(migrator = "beacon_server::db::MIGRATOR")]
@@ -993,6 +998,7 @@ async fn search_timings(db: PgPool) {
         format!("type=comments&q={top}"),
         format!("type=all&q={}", rare.0),
         format!("type=posts&q={}", encode(&format!("#{tag}"))),
+        "type=people&q=nova".to_owned(),
         "type=people&q=sam".to_owned(),
         "type=groups&q=club".to_owned(),
     ];
@@ -1019,6 +1025,49 @@ async fn search_timings(db: PgPool) {
         times.sort();
         println!("GET /search/typeahead?q={q}: median {:?}", times[2]);
     }
+    // One more run of a few, with every statement's time (sqlx logs them at debug).
+    {
+        use tracing_subscriber::layer::SubscriberExt;
+        let subscriber = tracing_subscriber::registry()
+            .with(tracing_subscriber::EnvFilter::new("sqlx::query=debug"))
+            .with(tracing_subscriber::fmt::layer().with_test_writer());
+        let _guard = tracing::subscriber::set_default(subscriber);
+        for params in [&searches[0], &searches[6]] {
+            println!("\nstatements of GET /search?{params}:");
+            app.search(&owner, params).await;
+        }
+        println!("\nstatements of GET /search/typeahead?q=nova:");
+        app.suggest(&owner, "nova").await;
+    }
+    // The directory's people search, as users.rs runs it in search's transaction (sequential
+    // scans off, so the trigram index is used), for a selective query and one that matches
+    // everyone (every sample address ends `@sample.invalid`).
+    let mut tx = app.db.begin().await.unwrap();
+    sqlx::query(
+        "select set_config('pg_trgm.word_similarity_threshold', '0.4', true), \
+                set_config('enable_seqscan', 'off', true)",
+    )
+    .execute(&mut *tx)
+    .await
+    .unwrap();
+    for q in ["nova", "sam"] {
+        let plan: Vec<String> = sqlx::query_scalar(
+            "explain (analyze, buffers) select * from ( \
+                 select u.id, u.display_name, u.job_title, u.department, \
+                        lower(u.display_name) as sort_name, \
+                        word_similarity($1, u.search_text) as score \
+                 from users u where u.status = 'active' \
+                   and (u.search_text like $2 or $1 <% u.search_text)) matches \
+             order by score desc, sort_name, id limit 21",
+        )
+        .bind(q)
+        .bind(format!("%{q}%"))
+        .fetch_all(&mut *tx)
+        .await
+        .unwrap();
+        println!("\nEXPLAIN ANALYZE, people {q:?}:\n{}", plan.join("\n"));
+    }
+    drop(tx);
     for (q, kind) in [
         (top.as_str(), beacon_server::search::SearchType::All),
         (two.as_str(), beacon_server::search::SearchType::Posts),
