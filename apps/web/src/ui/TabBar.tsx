@@ -30,8 +30,11 @@ const bar = style({
   borderEndWidth: 0
 });
 
+// Five tabs need about 260px. On anything narrower (a small phone at a large zoom), the bar
+// scrolls sideways inside itself rather than making the whole page wider.
 const list = style({
   display: 'flex',
+  overflowX: 'auto',
   margin: 0,
   padding: 0
 });
@@ -56,7 +59,7 @@ const link = style({
   gap: 4,
   flexGrow: 1,
   minHeight: 48,
-  paddingX: 8,
+  paddingX: 4,
   paddingBottom: 8,
   boxSizing: 'border-box',
   borderRadius: 'default',
@@ -73,8 +76,10 @@ const link = style({
   transition: 'default'
 });
 
+// Up to 32px wide, but never what sets a tab's width: its label does.
 const indicator = style<{isCurrent: boolean; isHovered: boolean}>({
-  width: 32,
+  width: 'full',
+  maxWidth: 32,
   height: '[2px]',
   marginBottom: 4,
   borderBottomRadius: 'full',
