@@ -27,6 +27,7 @@ pub mod org_chart;
 mod page;
 pub mod policy;
 pub mod polls;
+pub mod post_settings;
 pub mod posts;
 pub mod preferences;
 pub mod reactions;

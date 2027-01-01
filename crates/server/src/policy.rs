@@ -81,6 +81,8 @@ pub enum Denied {
     AnnouncementEnded,
     /// [`MAX_LIVE_ANNOUNCEMENTS`] announcements are live already: `409 announcement_limit`.
     AnnouncementLimit,
+    /// The person has [`MAX_SAVED`] saved posts already: `409 saved_limit`.
+    SavedLimit,
 }
 
 /// A rule's answer.
@@ -99,6 +101,7 @@ impl From<Denied> for ApiError {
             Denied::PollClosed => Self::PollClosed,
             Denied::AnnouncementEnded => Self::AnnouncementEnded,
             Denied::AnnouncementLimit => Self::AnnouncementLimit,
+            Denied::SavedLimit => Self::SavedLimit,
         }
     }
 }
@@ -514,18 +517,55 @@ pub fn view_counts(group: &GroupFacts, actor: &Actor, is_author: bool) -> bool {
 
 /// Whether `recipient` is told about something done in a post of `group` (a mention, a comment,
 /// a reply, a poll closing): never about their own actions (`is_actor`), only while they're
-/// active, and only if they may read the group's posts. Someone who can't read the post when it
-/// happens is never told, even if they join the group later.
-pub fn notify(group: &GroupFacts, recipient: &Actor, is_actor: bool, active: bool) -> bool {
-    !is_actor && active && read_posts(group, recipient).is_ok()
+/// active, never about a post they've `muted`, and only if they may read the group's posts.
+/// Someone who can't read the post when it happens is never told, even if they join the group
+/// later. (Comments on a post also need them to follow it; see `crate::notifications`.)
+pub fn notify(
+    group: &GroupFacts,
+    recipient: &Actor,
+    is_actor: bool,
+    active: bool,
+    muted: bool,
+) -> bool {
+    !is_actor && active && !muted && read_posts(group, recipient).is_ok()
 }
 
 /// Whether a notification is listed and counted for its recipient: while what it's about is
 /// still there (`content_visible`: the post undeleted, and for a comment, the comment and its
-/// thread undeleted) and they may read the group's posts. Otherwise it's hidden, never shown as
-/// removed, so nothing of it (who did what, where) reaches someone who can't read the group.
-pub fn show_notification(group: &GroupFacts, recipient: &Actor, content_visible: bool) -> bool {
-    content_visible && read_posts(group, recipient).is_ok()
+/// thread undeleted), they haven't `muted` its post, and they may read the group's posts.
+/// Otherwise it's hidden, never shown as removed, so nothing of it (who did what, where) reaches
+/// someone who can't read the group. Unmuting the post, or rejoining the group, shows it again.
+pub fn show_notification(
+    group: &GroupFacts,
+    recipient: &Actor,
+    content_visible: bool,
+    muted: bool,
+) -> bool {
+    content_visible && !muted && read_posts(group, recipient).is_ok()
+}
+
+// Saving, following and muting posts.
+
+/// Saving a post, following it, unfollowing and muting it, and undoing each: anyone who can read
+/// the post, in any group, archived or not, members or not. Each is private to the person, so
+/// it changes nothing anyone else sees. Someone who can't read the post gets `NotFound`, as for
+/// comments and reactions.
+pub fn track_post(group: &GroupFacts, actor: &Actor) -> Decision {
+    read_engagement(group, actor)
+}
+
+/// Most posts one person can have saved: far more than anyone saves by hand, so it only stops
+/// scripts, and bounds what a page of the Saved list may have to skip (saves of posts the person
+/// can no longer read count too, until they can again).
+pub const MAX_SAVED: i64 = 5_000;
+
+/// Saving one more post when the person has `saved` already.
+pub fn saved_limit(saved: i64) -> Decision {
+    if saved < MAX_SAVED {
+        Ok(())
+    } else {
+        Err(Denied::SavedLimit)
+    }
 }
 
 // Company announcements.
@@ -729,13 +769,14 @@ pub(crate) use sql_can_read_posts;
 
 /// SQL for [`notify`], so notifications are written exactly as the rule says: whether person `u`
 /// is told about what the person `$actor` (a parameter, such as `"$2"`) did in a post of group
-/// `g`, where `vm` is `u`'s membership row, left-joined. A literal for `concat!`.
+/// `g`, where `vm` is `u`'s membership row and `s` their subscription to the post, each
+/// left-joined. A literal for `concat!`.
 macro_rules! sql_notify {
     ($actor:literal) => {
         concat!(
             "(u.id <> ",
             $actor,
-            " and u.status = 'active' and ",
+            " and u.status = 'active' and s.state is distinct from 'muted' and ",
             $crate::policy::sql_can_read_posts!(),
             ")"
         )
@@ -745,12 +786,14 @@ pub(crate) use sql_notify;
 
 /// SQL for [`show_notification`], so the list and the unread count hide exactly what the rule
 /// hides: whether a notification about post `p` in group `g` shows to its recipient, where `vm`
-/// is the recipient's membership row and `c` the comment it's about with `pc` that comment's
-/// top-level comment, each left-joined (null when there's none). A literal for `concat!`.
+/// is the recipient's membership row, `s` their subscription to the post, and `c` the comment
+/// it's about with `pc` that comment's top-level comment, each left-joined (null when there's
+/// none). A literal for `concat!`.
 macro_rules! sql_notification_visible {
     () => {
         concat!(
-            "(p.deleted_at is null and c.deleted_at is null and pc.deleted_at is null and ",
+            "(p.deleted_at is null and c.deleted_at is null and pc.deleted_at is null \
+             and s.state is distinct from 'muted' and ",
             $crate::policy::sql_can_read_posts!(),
             ")"
         )
@@ -920,6 +963,7 @@ mod group_tests {
             Err(Denied::PollClosed) => 'X',
             Err(Denied::AnnouncementEnded) => 'E',
             Err(Denied::AnnouncementLimit) => 'M',
+            Err(Denied::SavedLimit) => 'S',
         }
     }
 
@@ -1661,6 +1705,16 @@ mod group_tests {
     }
 
     #[test]
+    fn people_save_at_most_5000_posts() {
+        let answers: Vec<char> = [0, 4_999, 5_000, 5_001]
+            .into_iter()
+            .map(|saved| letter(saved_limit(saved)))
+            .collect();
+
+        assert_eq!(answers, ['Y', 'Y', 'S', 'S']);
+    }
+
+    #[test]
     fn groups_pin_at_most_three_posts() {
         let answers: Vec<char> = (0..=4).map(|pinned| letter(pin_limit(pinned))).collect();
 
@@ -1925,22 +1979,64 @@ mod group_tests {
 
     #[test]
     fn people_are_notified_only_of_what_others_do_where_they_can_read_while_active() {
-        let rule = |is_actor, active| {
-            move |g: &GroupFacts, a: &Actor| yes_or_no(notify(g, a, is_actor, active))
+        let rule = |is_actor, active, muted| {
+            move |g: &GroupFacts, a: &Actor| yes_or_no(notify(g, a, is_actor, active, muted))
         };
-        check(rule(false, true), &ANY_POSTING, &EVERYONE, POST_READERS);
-        check(rule(true, true), &ANY_POSTING, &EVERYONE, NOBODY);
-        check(rule(false, false), &ANY_POSTING, &EVERYONE, NOBODY);
-        check(rule(true, false), &ANY_POSTING, &EVERYONE, NOBODY);
+        check(
+            rule(false, true, false),
+            &ANY_POSTING,
+            &EVERYONE,
+            POST_READERS,
+        );
+        for (is_actor, active, muted) in [
+            (true, true, false),
+            (false, false, false),
+            (true, false, false),
+            (false, true, true),
+            (true, true, true),
+            (false, false, true),
+        ] {
+            check(
+                rule(is_actor, active, muted),
+                &ANY_POSTING,
+                &EVERYONE,
+                NOBODY,
+            );
+        }
     }
 
     #[test]
-    fn notifications_show_while_their_content_is_there_and_readable() {
-        let rule = |content_visible| {
-            move |g: &GroupFacts, a: &Actor| yes_or_no(show_notification(g, a, content_visible))
+    fn notifications_show_while_their_content_is_there_readable_and_not_muted() {
+        let rule = |content_visible, muted| {
+            move |g: &GroupFacts, a: &Actor| {
+                yes_or_no(show_notification(g, a, content_visible, muted))
+            }
         };
-        check(rule(true), &ANY_POSTING, &EVERYONE, POST_READERS);
-        check(rule(false), &ANY_POSTING, &EVERYONE, NOBODY);
+        check(rule(true, false), &ANY_POSTING, &EVERYONE, POST_READERS);
+        check(rule(false, false), &ANY_POSTING, &EVERYONE, NOBODY);
+        check(rule(true, true), &ANY_POSTING, &EVERYONE, NOBODY);
+        check(rule(false, true), &ANY_POSTING, &EVERYONE, NOBODY);
+    }
+
+    // Saving, following and muting posts.
+
+    #[test]
+    fn anyone_who_can_read_a_post_saves_follows_and_mutes_it() {
+        check(
+            track_post,
+            &ANY_POSTING,
+            &EVERYONE,
+            [
+                ("open", "Y Y Y Y"),
+                ("open archived", "Y Y Y Y"),
+                ("closed", "Y Y Y N"),
+                ("closed archived", "Y Y Y N"),
+                ("secret", "Y Y Y N"),
+                ("secret archived", "Y Y Y N"),
+                ("company", "Y Y Y Y"),
+                ("company archived", "Y Y Y Y"),
+            ],
+        );
     }
 
     // Company announcements.
@@ -2204,6 +2300,7 @@ mod group_tests {
             ),
             (Denied::PinLimit, StatusCode::CONFLICT, "pin_limit"),
             (Denied::PollClosed, StatusCode::CONFLICT, "poll_closed"),
+            (Denied::SavedLimit, StatusCode::CONFLICT, "saved_limit"),
         ];
         for (denied, status, code) in answers {
             let problem = ApiError::from(denied).problem();
@@ -2395,9 +2492,35 @@ mod group_tests {
         group
     }
 
+    /// Gives `person` the subscription `state` to `post` (`None`: no row).
+    async fn set_subscription(
+        tx: &mut sqlx::PgConnection,
+        post: uuid::Uuid,
+        person: uuid::Uuid,
+        state: Option<&str>,
+    ) {
+        sqlx::query("delete from post_subscriptions where post_id = $1 and user_id = $2")
+            .bind(post)
+            .bind(person)
+            .execute(&mut *tx)
+            .await
+            .unwrap();
+        if let Some(state) = state {
+            sqlx::query(
+                "insert into post_subscriptions (post_id, user_id, state) values ($1, $2, $3)",
+            )
+            .bind(post)
+            .bind(person)
+            .bind(state)
+            .execute(&mut *tx)
+            .await
+            .unwrap();
+        }
+    }
+
     /// `sql_notify!`, which decides who notifications are written for, agrees with [`notify`] for
-    /// every kind of group that can be stored, group role, organisation role and status, for
-    /// the actor and for everyone else.
+    /// every kind of group that can be stored, group role, organisation role, status and
+    /// subscription, for the actor and for everyone else.
     #[sqlx::test(migrator = "crate::db::MIGRATOR")]
     #[cfg_attr(not(db_tests), ignore = "needs Postgres: set DATABASE_URL")]
     async fn the_sql_for_notifying_agrees_with_the_rule(db: sqlx::PgPool) {
@@ -2406,29 +2529,43 @@ mod group_tests {
             let facts = group(kind, GroupPosting::Members);
             let mut tx = db.begin().await.unwrap();
             let group = stored_group(&mut tx, kind, &facts, &people).await;
+            let post: uuid::Uuid = sqlx::query_scalar(
+                "insert into posts (group_id, author_id, body) values ($1, $2, 'Post') \
+                 returning id",
+            )
+            .bind(group)
+            .bind(people[0].0)
+            .fetch_one(&mut *tx)
+            .await
+            .unwrap();
             for (person, actor, active) in &people {
-                for is_actor in [true, false] {
-                    let acting = if is_actor { *person } else { people[0].0 };
-                    let told: bool = sqlx::query_scalar(concat!(
-                        "select ",
-                        sql_notify!("$3"),
-                        " from users u cross join groups g left join group_members vm \
-                         on vm.group_id = g.id and vm.user_id = u.id \
-                         where g.id = $1 and u.id = $2"
-                    ))
-                    .bind(group)
-                    .bind(person)
-                    .bind(acting)
-                    .fetch_one(&mut *tx)
-                    .await
-                    .unwrap();
-                    // The first person is the actor whenever someone else is asked about.
-                    let is_actor = is_actor || *person == people[0].0;
-                    assert_eq!(
-                        told,
-                        notify(&facts, actor, is_actor, *active),
-                        "{kind} group, {actor:?}, active {active}, actor {is_actor}"
-                    );
+                for state in [None, Some("following"), Some("unfollowed"), Some("muted")] {
+                    set_subscription(&mut tx, post, *person, state).await;
+                    for is_actor in [true, false] {
+                        let acting = if is_actor { *person } else { people[0].0 };
+                        let told: bool = sqlx::query_scalar(concat!(
+                            "select ",
+                            sql_notify!("$3"),
+                            " from users u cross join posts p join groups g on g.id = p.group_id \
+                             left join group_members vm on vm.group_id = g.id and vm.user_id = u.id \
+                             left join post_subscriptions s on s.post_id = p.id and s.user_id = u.id \
+                             where p.id = $1 and u.id = $2"
+                        ))
+                        .bind(post)
+                        .bind(person)
+                        .bind(acting)
+                        .fetch_one(&mut *tx)
+                        .await
+                        .unwrap();
+                        // The first person is the actor whenever someone else is asked about.
+                        let is_actor = is_actor || *person == people[0].0;
+                        let muted = state == Some("muted");
+                        assert_eq!(
+                            told,
+                            notify(&facts, actor, is_actor, *active, muted),
+                            "{kind} group, {actor:?}, active {active}, actor {is_actor}, {state:?}"
+                        );
+                    }
                 }
             }
             tx.rollback().await.unwrap();
@@ -2436,8 +2573,8 @@ mod group_tests {
     }
 
     /// `sql_notification_visible!`, which the notification list and unread counts filter by,
-    /// agrees with [`show_notification`] for every kind of group that can be stored, group role
-    /// and organisation role, and for posts, comments and replies deleted or not.
+    /// agrees with [`show_notification`] for every kind of group that can be stored, group role,
+    /// organisation role and subscription, and for posts, comments and replies deleted or not.
     #[sqlx::test(migrator = "crate::db::MIGRATOR")]
     #[cfg_attr(not(db_tests), ignore = "needs Postgres: set DATABASE_URL")]
     async fn the_sql_for_showing_notifications_agrees_with_the_rule(db: sqlx::PgPool) {
@@ -2505,27 +2642,32 @@ mod group_tests {
                 let content_visible =
                     !post_deleted && comment != Some(true) && parent != Some(true);
                 for (person, actor, _) in &people {
-                    let shown: bool = sqlx::query_scalar(concat!(
-                        "select ",
-                        sql_notification_visible!(),
-                        " from posts p join groups g on g.id = p.group_id \
-                         left join group_members vm on vm.group_id = g.id and vm.user_id = $2 \
-                         left join comments c on c.id = $3 \
-                         left join comments pc on pc.id = c.parent_id \
-                         where p.id = $1"
-                    ))
-                    .bind(post)
-                    .bind(person)
-                    .bind(comment_id)
-                    .fetch_one(&mut *tx)
-                    .await
-                    .unwrap();
-                    assert_eq!(
-                        shown,
-                        show_notification(&facts, actor, content_visible),
-                        "{kind} group, {actor:?}, post deleted {post_deleted}, comment \
-                         {comment:?}, parent {parent:?}"
-                    );
+                    for state in [None, Some("following"), Some("muted")] {
+                        set_subscription(&mut tx, post, *person, state).await;
+                        let shown: bool = sqlx::query_scalar(concat!(
+                            "select ",
+                            sql_notification_visible!(),
+                            " from posts p join groups g on g.id = p.group_id \
+                             left join group_members vm on vm.group_id = g.id and vm.user_id = $2 \
+                             left join post_subscriptions s on s.post_id = p.id and s.user_id = $2 \
+                             left join comments c on c.id = $3 \
+                             left join comments pc on pc.id = c.parent_id \
+                             where p.id = $1"
+                        ))
+                        .bind(post)
+                        .bind(person)
+                        .bind(comment_id)
+                        .fetch_one(&mut *tx)
+                        .await
+                        .unwrap();
+                        let muted = state == Some("muted");
+                        assert_eq!(
+                            shown,
+                            show_notification(&facts, actor, content_visible, muted),
+                            "{kind} group, {actor:?}, post deleted {post_deleted}, comment \
+                             {comment:?}, parent {parent:?}, {state:?}"
+                        );
+                    }
                 }
             }
             tx.rollback().await.unwrap();

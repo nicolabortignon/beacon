@@ -56,11 +56,22 @@ describe('feedActionFor', () => {
     }
   });
 
-  it("removes a left group's posts from the home and hashtag feeds", () => {
+  it("removes a left group's posts from the home and hashtag feeds, and Saved", () => {
     const left: AppEvent = { type: 'group-left', groupId: 'g-1' };
     expect(feedActionFor({ kind: 'home' }, left)).toEqual({ type: 'group-left', groupId: 'g-1' });
     expect(feedActionFor({ kind: 'hashtag', tag: 'x' }, left)).toEqual({ type: 'group-left', groupId: 'g-1' });
+    expect(feedActionFor({ kind: 'saved' }, left)).toEqual({ type: 'group-left', groupId: 'g-1' });
     expect(feedActionFor({ kind: 'group', groupId: 'g-1' }, left)).toBeNull();
+  });
+
+  it('keeps new posts out of Saved, and shows changes to the posts it lists', () => {
+    expect(feedActionFor({ kind: 'saved' }, { type: 'post-created', post: post('g-1') })).toBeNull();
+    const settings = { saved: false };
+    expect(feedActionFor({ kind: 'saved' }, { type: 'post-patched', postId: 'p-1', patch: { settings } })).toEqual({
+      type: 'post-patched',
+      postId: 'p-1',
+      patch: { settings },
+    });
   });
 });
 
@@ -108,5 +119,14 @@ describe('a change to part of a post’s engagement', () => {
   it('changes only what it names, keeping the rest of each screen’s own copy', () => {
     const fresher = { ...post('g-1'), body: 'Edited', commentCount: 4 };
     expect(patchPost(fresher, { reactions: liked })).toEqual({ ...fresher, reactions: liked });
+  });
+
+  it('sets the reader’s own settings in each copy’s own viewer flags, leaving the others', () => {
+    // This screen's copy is newer: the reader may no longer edit it.
+    const copy = { ...post('g-1'), viewer: postViewer({ canPin: true, following: true }) };
+    expect(patchPost(copy, { settings: { saved: true, muted: true, following: false } }).viewer).toEqual(
+      postViewer({ canPin: true, saved: true, muted: true }),
+    );
+    expect(patchPost(copy, { settings: { saved: true } }).viewer).toEqual(postViewer({ canPin: true, following: true, saved: true }));
   });
 });

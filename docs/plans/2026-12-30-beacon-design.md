@@ -314,7 +314,7 @@ Details are finalised with `docs/research/deployment-release.md`.
 | 11 | **Alnilam** | Notifications: mentions, comments on your posts, replies, closed polls; unread counts; mark as read | server, dark | — | F21 | 0.0.14 |
 | 12 | **Alphard** | Notifications on web: the header bell, the notification list, unread badges | web | `NotificationsLink`, `NotificationList`, unread badges | F21 | 0.0.20 |
 | 13 | **Alphecca** | Notifications on mobile | mobile | `NotificationBadge`, `NotificationListItem` | F21 | 0.0.22 |
-| 14 | **Alpheratz** | Save posts; follow, unfollow and mute a post | server, web, mobile | — | F20 | |
+| 14 | **Alpheratz** | Save posts; follow, unfollow and mute a post | server, web, mobile | — | F20 | 0.0.28 |
 | 15 | **Altair** | Company announcements: comms admins mark a post; it's pinned on Home until acknowledged; acknowledgements are tracked | server, dark | — | F18 | 0.0.13 |
 | 16 | **Ankaa** | Announcements on web, with the acknowledgement report | web | `AnnouncementBanner`, `AnnouncementStrip` | F18 | 0.0.23 |
 | 17 | **Antares** | Announcements on mobile | mobile | native `AnnouncementBanner` | F18 | 0.0.25 |
@@ -323,7 +323,7 @@ Details are finalised with `docs/research/deployment-release.md`.
 | 20 | **Avior** | Chat on mobile | mobile | native chat thread and composer | F23 | |
 | 21 | **Bellatrix** | Chat: attachments, reactions, replies, edit and delete | server, web, mobile | — | F23 | |
 | 22 | **Betelgeuse** | Chat: typing, read receipts, presence, unread counts across devices | server, web, mobile | — | F24 | |
-| 23 | **Canopus** | Profile photos; directory filters by department and location; the full manager chain on profiles | server, web, mobile | — | F05, F06 | |
+| 23 | **Canopus** | Profile photos; directory filters by department and location; the full manager chain on profiles | server, web, mobile | — | F05, F06 | 0.0.29 (part 1 of 5: the reporting line) |
 | 24 | **Markab** | Org chart under People: people arranged by reporting line, from the top or from any person, expanding and collapsing, with keyboard and screen reader support | server, web, mobile | — | F38 | 0.0.17 |
 | 25 | **Capella** | Search: people, groups, posts and comments, permission-aware, with typeahead (chats follow) | server, web, mobile | — | F22 | 0.0.18 |
 | 26 | **Elnath** | Audit log viewer | server, web | — | F30 | 0.0.21 |

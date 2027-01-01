@@ -301,6 +301,17 @@ describe('useFeed', () => {
     act(() => appEvents.emit({ type: 'post-removed', postId: pid(4) }));
     expect(ids(feed().state.items)).toEqual([5]);
   });
+
+  it('checks nothing in the background for Saved, whose order isn’t the posts’ order, and still takes changes', async () => {
+    const { server, feed } = renderFeed({ scope: { kind: 'saved' }, backgroundChecks: false, markSeen: undefined });
+    // Most recently saved first: an older post saved last comes first.
+    await server.last.answer(page([post(2), post(9)]));
+    await refocus();
+    expect(server.requests).toHaveLength(1);
+    act(() => appEvents.emit({ type: 'post-patched', postId: pid(2), patch: { settings: { muted: true } } }));
+    expect(feed().state.items[0]?.viewer.muted).toBe(true);
+    expect(ids(feed().state.items)).toEqual([2, 9]);
+  });
 });
 
 describe('useFeed, live', () => {

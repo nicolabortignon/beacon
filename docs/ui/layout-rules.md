@@ -2,6 +2,8 @@
 
 Tests run without a layout engine, so they can't see these. Check them in the code and in screenshots. They come from bugs the owner found on staging.
 
+These rules sit on top of Spectrum 2's layout guidance and components: read `docs/ui/spectrum-playbook.md` (foundations §2.3, patterns §4, and its check of these rules in §6).
+
 1. **Pages grow with their content, and the window scrolls.**
    - Never size a page to the viewport (`100vh`/`100dvh`, `height: 'screen'`) or scroll a list inside the page.
    - Paginate with a "Show more" button (`lib/useShowMore.ts`). A fixed-height Groups page once let its list spill over the footer.
