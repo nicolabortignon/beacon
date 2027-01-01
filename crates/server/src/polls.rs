@@ -233,6 +233,16 @@ pub(crate) async fn same_as_created<'e>(
     })
 }
 
+/// When the poll `p` closed, by hand or by itself at `closes_at`, whichever came first; null
+/// while it's open. By the clock of the statement, not of the transaction (`now()`), so a
+/// statement run after waiting for the poll's lock sees the time after the wait. A literal for
+/// `concat!`.
+macro_rules! closed_at {
+    () => {
+        "least(p.closed_at, case when p.closes_at <= statement_timestamp() then p.closes_at end)"
+    };
+}
+
 #[derive(sqlx::FromRow)]
 struct PollRow {
     post_id: Uuid,
@@ -264,15 +274,14 @@ pub(crate) async fn for_posts(
         return Ok(HashMap::new());
     }
     let ids: Vec<Uuid> = posts.iter().map(|post| post.id).collect();
-    // A poll closes by hand, or by itself at `closes_at`, whichever comes first.
-    let polls: Vec<PollRow> = sqlx::query_as(
-        "select p.post_id, p.multiple_choice, p.closes_at, \
-                least(p.closed_at, case when p.closes_at <= now() then p.closes_at end) \
-                    as closed_at, \
-                (select count(distinct v.user_id) from poll_votes v where v.post_id = p.post_id) \
-                    as voter_count \
-         from polls p where p.post_id = any($1)",
-    )
+    let polls: Vec<PollRow> = sqlx::query_as(concat!(
+        "select p.post_id, p.multiple_choice, p.closes_at, ",
+        closed_at!(),
+        " as closed_at, \
+         (select count(distinct v.user_id) from poll_votes v where v.post_id = p.post_id) \
+             as voter_count \
+         from polls p where p.post_id = any($1)"
+    ))
     .bind(&ids)
     .fetch_all(&mut *conn)
     .await?;
@@ -353,15 +362,21 @@ struct PollState {
 /// happen one at a time and each is decided on the poll as it is. `not_found` when the post has
 /// no poll.
 async fn lock(conn: &mut PgConnection, post: Uuid) -> Result<PollState, ApiError> {
-    sqlx::query_as(
-        "select multiple_choice, \
-                closed_at is not null or coalesce(closes_at <= now(), false) as closed \
-         from polls where post_id = $1 for no key update",
-    )
+    sqlx::query("select 1 from polls where post_id = $1 for no key update")
+        .bind(post)
+        .fetch_optional(&mut *conn)
+        .await?
+        .ok_or(ApiError::NotFound)?;
+    // A statement of its own, once the lock is held, so whether the poll is open is decided on
+    // the poll as it is now, at a time after any wait for the lock.
+    Ok(sqlx::query_as(concat!(
+        "select p.multiple_choice, ",
+        closed_at!(),
+        " is not null as closed from polls p where p.post_id = $1"
+    ))
     .bind(post)
-    .fetch_optional(conn)
-    .await?
-    .ok_or(ApiError::NotFound)
+    .fetch_one(conn)
+    .await?)
 }
 
 /// The post at path `id` and its poll, both held until the transaction ends, if the caller may
@@ -553,11 +568,15 @@ pub(crate) async fn close(
     .await?;
     let poll = lock(&mut tx, post.id).await?;
     if !poll.closed {
-        sqlx::query("update polls set closed_at = now(), closed_by = $2 where post_id = $1")
-            .bind(post.id)
-            .bind(auth.user.id)
-            .execute(&mut *tx)
-            .await?;
+        // Closed when it actually closes, after any votes that held the poll first.
+        sqlx::query(
+            "update polls set closed_at = statement_timestamp(), closed_by = $2 \
+             where post_id = $1",
+        )
+        .bind(post.id)
+        .bind(auth.user.id)
+        .execute(&mut *tx)
+        .await?;
         if !post.by(&auth.user) {
             audit::record(
                 &mut tx,

@@ -288,12 +288,13 @@ pub fn send_in_background(app: &TestApp, call: Call) -> JoinHandle<(StatusCode, 
     tokio::spawn(async move { answer(app.send(call).await).await })
 }
 
-/// Begins a transaction of the test's own that holds the row of `table` with `id` locked until
-/// it commits or is dropped.
+/// Begins a transaction of the test's own that holds the row of `table` with `id` (for polls,
+/// the post's ID) locked until it commits or is dropped.
 pub async fn hold_row(app: &TestApp, table: &str, id: Uuid) -> Transaction<'static, Postgres> {
     let sql = match table {
         "groups" => "select 1 from groups where id = $1 for update",
         "posts" => "select 1 from posts where id = $1 for update",
+        "polls" => "select 1 from polls where post_id = $1 for update",
         _ => panic!("no lock for {table}"),
     };
     let mut held = app.db.begin().await.unwrap();
