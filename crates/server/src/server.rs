@@ -9,14 +9,18 @@ use tokio::net::TcpListener;
 
 use crate::auth::{password, session};
 use crate::config::Config;
+use crate::media::Media;
+use crate::media::store::LocalStore;
 use crate::{AppState, VERSION, app, db, setup};
 
 /// Runs the server until SIGINT or SIGTERM: connects to the database in the background, serves
 /// HTTP, then lets in-flight requests finish before returning.
 pub async fn run(config: Config) -> anyhow::Result<()> {
+    let media = open_media(&config)?;
     let state = AppState::new(config.git_sha.clone(), config.web_dir.clone())
         .with_public_url(config.public_url.clone())
-        .with_trusted_proxies(config.trusted_proxies.clone());
+        .with_trusted_proxies(config.trusted_proxies.clone())
+        .with_media(media);
     let index = state.web_dir().join("index.html");
     if !index.is_file() {
         tracing::warn!(
@@ -73,6 +77,23 @@ pub async fn run(config: Config) -> anyhow::Result<()> {
     }
     tracing::info!("Beacon stopped");
     Ok(())
+}
+
+/// The media store in `BEACON_MEDIA_DIR`, which must be set and writable: without it, uploads
+/// would quietly stay inside the container and vanish with it.
+fn open_media(config: &Config) -> anyhow::Result<Media> {
+    let dir = config.media_dir.as_deref().context(
+        "BEACON_MEDIA_DIR isn't set: set it to the directory where uploads are kept (a volume, so \
+         they outlive the container)",
+    )?;
+    let store = LocalStore::open(dir).with_context(|| {
+        format!(
+            "can't write to BEACON_MEDIA_DIR ({}); it must be a directory the server can write to",
+            dir.display()
+        )
+    })?;
+    tracing::info!(path = %dir.display(), "media directory ready");
+    Ok(Media::new(store, config.upload_max_bytes()))
 }
 
 /// Serves the application on `listener` until `shutdown` completes, then waits for in-flight

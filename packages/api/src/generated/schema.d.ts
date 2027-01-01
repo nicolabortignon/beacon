@@ -34,7 +34,8 @@ export interface paths {
         };
         /**
          * Readiness
-         * @description Ready once the database is connected, migrated and answering queries.
+         * @description Ready once the database is connected, migrated and answering queries, and the media directory
+         *     can be written.
          */
         get: operations["getReadiness"];
         put?: never;
@@ -1155,10 +1156,11 @@ export interface components {
         /** @description The server is running but can't serve requests yet. */
         NotReady: {
             /**
-             * @description What isn't ready: `database` while it's unreachable or being migrated.
+             * @description What isn't ready: `database` while it's unreachable or being migrated, `media` while the media
+             *     directory can't be written.
              * @enum {string}
              */
-            reason: "database";
+            reason: "database" | "media";
             /** @enum {string} */
             status: "unavailable";
         };

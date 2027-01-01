@@ -6,11 +6,14 @@
 
 mod common;
 
+use std::path::Path;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::time::{Duration, Instant};
 
 use axum::http::{StatusCode, header};
+use beacon_server::media::Media;
+use beacon_server::media::store::LocalStore;
 use beacon_server::{AppState, app, db};
 use common::{body_json, get};
 use serde_json::json;
@@ -22,14 +25,23 @@ use tokio::net::TcpListener;
 const UNREACHABLE_DATABASE_URL: &str = "postgres://beacon:beacon@127.0.0.1:1/beacon";
 
 async fn assert_not_ready(state: AppState) {
+    assert_not_ready_because(state, "database").await;
+}
+
+async fn assert_not_ready_because(state: AppState, reason: &str) {
     let response = get(app(state), "/api/ready").await;
 
     assert_eq!(response.status(), StatusCode::SERVICE_UNAVAILABLE);
     assert_eq!(response.headers()[header::CONTENT_TYPE], "application/json");
     assert_eq!(
         body_json(response).await,
-        json!({"status": "unavailable", "reason": "database"})
+        json!({"status": "unavailable", "reason": reason})
     );
+}
+
+/// Media stored in `root`.
+fn media_in(root: &Path) -> Media {
+    Media::new(LocalStore::open(root).unwrap(), 1024 * 1024)
 }
 
 #[tokio::test]
@@ -103,7 +115,8 @@ async fn connect_loop_retries_promptly_after_immediate_failures() {
 #[sqlx::test(migrator = "beacon_server::db::MIGRATOR")]
 #[cfg_attr(not(db_tests), ignore = "needs Postgres: set DATABASE_URL")]
 async fn ready_once_connected_and_migrated(pool: PgPool) {
-    let state = AppState::for_tests();
+    let media = tempfile::tempdir().unwrap();
+    let state = AppState::for_tests().with_media(media_in(media.path()));
     state.set_db(pool).unwrap();
 
     let response = get(app(state), "/api/ready").await;
@@ -112,13 +125,52 @@ async fn ready_once_connected_and_migrated(pool: PgPool) {
     assert_eq!(body_json(response).await, json!({"status": "ready"}));
 }
 
+#[sqlx::test(migrator = "beacon_server::db::MIGRATOR")]
+#[cfg_attr(not(db_tests), ignore = "needs Postgres: set DATABASE_URL")]
+async fn not_ready_without_media_storage(pool: PgPool) {
+    let state = AppState::for_tests();
+    state.set_db(pool).unwrap();
+
+    assert_not_ready_because(state, "media").await;
+}
+
+#[cfg(unix)]
+#[sqlx::test(migrator = "beacon_server::db::MIGRATOR")]
+#[cfg_attr(not(db_tests), ignore = "needs Postgres: set DATABASE_URL")]
+async fn not_ready_while_the_media_directory_cannot_be_written(pool: PgPool) {
+    use std::os::unix::fs::PermissionsExt;
+
+    let media = tempfile::tempdir().unwrap();
+    let state = AppState::for_tests().with_media(media_in(media.path()));
+    state.set_db(pool).unwrap();
+    let dirs = [media.path().join("objects"), media.path().join("tmp")];
+    let set_mode = |mode| {
+        for dir in &dirs {
+            std::fs::set_permissions(dir, std::fs::Permissions::from_mode(mode)).unwrap();
+        }
+    };
+
+    set_mode(0o555);
+    let response = get(app(state.clone()), "/api/ready").await;
+    set_mode(0o755);
+
+    assert_eq!(response.status(), StatusCode::SERVICE_UNAVAILABLE);
+    assert_eq!(
+        body_json(response).await,
+        json!({"status": "unavailable", "reason": "media"})
+    );
+    let response = get(app(state), "/api/ready").await;
+    assert_eq!(response.status(), StatusCode::OK, "writable again");
+}
+
 #[sqlx::test(migrations = false)]
 #[cfg_attr(not(db_tests), ignore = "needs Postgres: set DATABASE_URL")]
 async fn connect_loop_migrates_and_makes_the_server_ready(
     _: PgPoolOptions,
     options: PgConnectOptions,
 ) {
-    let state = AppState::for_tests();
+    let media = tempfile::tempdir().unwrap();
+    let state = AppState::for_tests().with_media(media_in(media.path()));
 
     let task = db::spawn_connect_loop(state.clone(), options);
 

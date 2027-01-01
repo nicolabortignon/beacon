@@ -2,10 +2,14 @@
 //! and shortcuts for setting up the organisation and signing people in.
 
 use std::net::SocketAddr;
+use std::path::Path;
+use std::sync::Arc;
 
 use axum::body::Body;
 use axum::extract::ConnectInfo;
 use axum::http::{Method, Request, Response, StatusCode, header};
+use beacon_server::media::Media;
+use beacon_server::media::store::LocalStore;
 use beacon_server::{AppState, app, setup};
 use serde_json::{Value, json};
 use sqlx::PgPool;
@@ -20,11 +24,15 @@ pub const CLIENT_IP: &str = "203.0.113.10";
 /// The `Host` test requests are sent to.
 pub const HOST: &str = "beacon.test";
 
-/// A Beacon server on a test database.
+/// The upload limit of test servers: 1 MiB, so tests can go past it cheaply.
+pub const UPLOAD_MAX_BYTES: u64 = 1024 * 1024;
+
+/// A Beacon server on a test database, with media in a temporary directory of its own.
 #[derive(Clone)]
 pub struct TestApp {
     pub state: AppState,
     pub db: PgPool,
+    media_root: Arc<tempfile::TempDir>,
 }
 
 impl TestApp {
@@ -32,9 +40,24 @@ impl TestApp {
         Self::with_state(AppState::for_tests(), db)
     }
 
+    /// A server with `state`, which gets media in a temporary directory unless it has some.
     pub fn with_state(state: AppState, db: PgPool) -> Self {
+        let media_root = Arc::new(tempfile::tempdir().expect("a temporary media directory"));
+        let state = match state.media() {
+            Some(_) => state,
+            None => state.with_media(test_media(media_root.path())),
+        };
         state.set_db(db.clone()).expect("a fresh state has no pool");
-        Self { state, db }
+        Self {
+            state,
+            db,
+            media_root,
+        }
+    }
+
+    /// The directory this server keeps media in.
+    pub fn media_root(&self) -> &Path {
+        self.media_root.path()
     }
 
     pub async fn send(&self, call: Call) -> Response<Body> {
@@ -121,6 +144,14 @@ impl TestApp {
         .await
         .unwrap()
     }
+}
+
+/// Media stored in `root`, with test servers' upload limit.
+pub fn test_media(root: &Path) -> Media {
+    Media::new(
+        LocalStore::open(root).expect("the media directory can be written"),
+        UPLOAD_MAX_BYTES,
+    )
 }
 
 #[derive(Debug, sqlx::FromRow)]

@@ -34,7 +34,7 @@
           "system"
         ],
         "summary": "Readiness",
-        "description": "Ready once the database is connected, migrated and answering queries.",
+        "description": "Ready once the database is connected, migrated and answering queries, and the media directory\ncan be written.",
         "operationId": "getReadiness",
         "responses": {
           "200": {
@@ -4058,9 +4058,10 @@
         "properties": {
           "reason": {
             "type": "string",
-            "description": "What isn't ready: `database` while it's unreachable or being migrated.",
+            "description": "What isn't ready: `database` while it's unreachable or being migrated, `media` while the media\ndirectory can't be written.",
             "enum": [
-              "database"
+              "database",
+              "media"
             ]
           },
           "status": {

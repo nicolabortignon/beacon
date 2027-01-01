@@ -7,7 +7,12 @@ use axum::response::{IntoResponse, Response};
 use serde::Serialize;
 use utoipa::ToSchema;
 
+use std::time::Duration;
+
 use crate::{AppState, VERSION, db};
+
+/// How long the media directory has to take a test file.
+const MEDIA_TIMEOUT: Duration = Duration::from_secs(2);
 
 /// Liveness and build identity
 ///
@@ -32,7 +37,8 @@ pub(crate) async fn health(State(state): State<AppState>) -> Json<Health> {
 
 /// Readiness
 ///
-/// Ready once the database is connected, migrated and answering queries.
+/// Ready once the database is connected, migrated and answering queries, and the media directory
+/// can be written.
 #[utoipa::path(
     get,
     path = "/ready",
@@ -44,17 +50,38 @@ pub(crate) async fn health(State(state): State<AppState>) -> Json<Health> {
     ),
 )]
 pub(crate) async fn ready(State(state): State<AppState>) -> Response {
-    if db::is_ready(&state).await {
-        Json(Ready {
+    let reason = if !db::is_ready(&state).await {
+        NotReadyReason::Database
+    } else if !media_is_writable(&state).await {
+        NotReadyReason::Media
+    } else {
+        return Json(Ready {
             status: ReadyStatus::Ready,
         })
-        .into_response()
-    } else {
-        let body = NotReady {
-            status: NotReadyStatus::Unavailable,
-            reason: NotReadyReason::Database,
-        };
-        (StatusCode::SERVICE_UNAVAILABLE, Json(body)).into_response()
+        .into_response();
+    };
+    let body = NotReady {
+        status: NotReadyStatus::Unavailable,
+        reason,
+    };
+    (StatusCode::SERVICE_UNAVAILABLE, Json(body)).into_response()
+}
+
+/// Whether the media directory takes a new file within 2 seconds.
+async fn media_is_writable(state: &AppState) -> bool {
+    let Some(media) = state.media() else {
+        return false;
+    };
+    match tokio::time::timeout(MEDIA_TIMEOUT, media.store().check_writable()).await {
+        Ok(Ok(())) => true,
+        Ok(Err(error)) => {
+            tracing::debug!(%error, "the media directory can't be written");
+            false
+        }
+        Err(_) => {
+            tracing::debug!("the media directory didn't answer in time");
+            false
+        }
     }
 }
 
@@ -112,10 +139,12 @@ enum NotReadyStatus {
     Unavailable,
 }
 
-/// What isn't ready: `database` while it's unreachable or being migrated.
+/// What isn't ready: `database` while it's unreachable or being migrated, `media` while the media
+/// directory can't be written.
 // The description sits on the type: on an inlined field, utoipa would wrap it in an `allOf`.
 #[derive(Debug, Serialize, ToSchema)]
 #[serde(rename_all = "lowercase")]
 enum NotReadyReason {
     Database,
+    Media,
 }

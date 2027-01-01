@@ -10,6 +10,7 @@ use time::format_description::well_known::Rfc3339;
 use crate::auth::password::Passwords;
 use crate::auth::rate_limit::RateLimiter;
 use crate::config::{PublicUrl, TrustedProxies};
+use crate::media::Media;
 
 /// Shared application state. Clones are cheap and share the same data.
 #[derive(Clone, Debug)]
@@ -27,6 +28,7 @@ struct Inner {
     trusted_proxies: TrustedProxies,
     passwords: Passwords,
     rate_limiter: RateLimiter,
+    media: Option<Media>,
 }
 
 impl AppState {
@@ -49,6 +51,7 @@ impl AppState {
                 trusted_proxies: TrustedProxies::default(),
                 passwords: Passwords::default(),
                 rate_limiter: RateLimiter::default(),
+                media: None,
             }),
         }
     }
@@ -61,7 +64,15 @@ impl AppState {
         self
     }
 
-    /// State for tests: commit `test`, no database and no web app.
+    /// Sets where media is stored and how uploads are limited. Call before sharing the state.
+    pub fn with_media(mut self, media: Media) -> Self {
+        Arc::get_mut(&mut self.inner)
+            .expect("media is set before the state is shared")
+            .media = Some(media);
+        self
+    }
+
+    /// State for tests: commit `test`, no database, no media store and no web app.
     pub fn for_tests() -> Self {
         Self::new("test", "/nonexistent/beacon/web")
     }
@@ -108,6 +119,11 @@ impl AppState {
     /// Password hashing, a few at a time.
     pub fn passwords(&self) -> &Passwords {
         &self.inner.passwords
+    }
+
+    /// Where media is stored. Always set when serving; tests may leave it out.
+    pub fn media(&self) -> Option<&Media> {
+        self.inner.media.as_ref()
     }
 
     /// Attempt counters for sign-in, setup and invite acceptance.
