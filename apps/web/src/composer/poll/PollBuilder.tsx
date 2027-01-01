@@ -1,16 +1,9 @@
 import {POLL_LIMITS, type PollInput} from '@beacon/core';
 import {
-  getLocalTimeZone,
-  now,
-  parseAbsoluteToLocal,
-  toZoned,
-  type DateValue
-} from '@internationalized/date';
-import {
   ActionButton,
-  DatePicker,
   Picker,
   PickerItem,
+  ProgressCircle,
   Switch,
   Text,
   TextField
@@ -19,7 +12,7 @@ import AddIcon from '@react-spectrum/s2/icons/Add';
 import ChartBarVertIcon from '@react-spectrum/s2/icons/ChartBarVert';
 import CloseIcon from '@react-spectrum/s2/icons/Close';
 import {style} from '@react-spectrum/s2/style' with {type: 'macro'};
-import {type ReactNode, useEffect, useId, useRef, useState} from 'react';
+import {lazy, type ReactNode, Suspense, useEffect, useId, useRef, useState} from 'react';
 import {
   addOption,
   newPollDraft,
@@ -55,6 +48,9 @@ const closingRow = style({display: 'flex', flexWrap: 'wrap', alignItems: 'start'
 
 const addRow = style({display: 'flex', paddingX: 8, paddingBottom: 4});
 
+/** The date and time picker, with the date library, loads only when it's chosen. */
+const ClosingDatePicker = lazy(() => import('./ClosingDatePicker'));
+
 const CLOSING_CHOICES: {id: PollClosing; label: string}[] = [
   {id: 'never', label: 'Never'},
   {id: '1d', label: 'In 1 day'},
@@ -65,11 +61,9 @@ const CLOSING_CHOICES: {id: PollClosing; label: string}[] = [
 
 /** A sensible first choice of date and time: this time tomorrow, on the next hour. */
 function tomorrowOnTheHour(): string {
-  return now(getLocalTimeZone())
-    .add({days: 1, hours: 1})
-    .set({minute: 0, second: 0, millisecond: 0})
-    .toDate()
-    .toISOString();
+  const at = new Date(Date.now() + 24 * 60 * 60_000);
+  at.setHours(at.getHours() + 1, 0, 0, 0);
+  return at.toISOString();
 }
 
 export interface PollBuilderProps {
@@ -87,7 +81,6 @@ export interface PollBuilderProps {
  */
 export function PollBuilder({draft, errors, onChange, onRemove}: PollBuilderProps) {
   const titleId = useId();
-  const zone = getLocalTimeZone();
   const fields = useRef(new Map<string, {focus(): void}>());
   // The option field that should take focus: the first when the poll appears, a new one when
   // it's added, or the one before when one is removed.
@@ -182,23 +175,14 @@ export function PollBuilder({draft, errors, onChange, onRemove}: PollBuilderProp
           {choice => <PickerItem id={choice.id}>{choice.label}</PickerItem>}
         </Picker>
         {draft.closing === 'custom' && (
-          <DatePicker
-            label="Closes on"
-            granularity="minute"
-            hideTimeZone
-            value={draft.closesAt ? parseAbsoluteToLocal(draft.closesAt) : null}
-            minValue={now(zone).add({minutes: POLL_LIMITS.minDurationMinutes})}
-            maxValue={now(zone).add({days: POLL_LIMITS.maxDurationDays})}
-            onChange={(value: DateValue | null) =>
-              onChange({
-                ...draft,
-                closesAt: value ? toZoned(value, zone).toDate().toISOString() : null
-              })
-            }
-            validationBehavior="aria"
-            isInvalid={Boolean(errors?.closesAt)}
-            errorMessage={errors?.closesAt ?? undefined}
-          />
+          <Suspense
+            fallback={<ProgressCircle size="S" isIndeterminate aria-label="Loading the date picker" />}>
+            <ClosingDatePicker
+              value={draft.closesAt}
+              onChange={closesAt => onChange({...draft, closesAt})}
+              error={errors?.closesAt ?? null}
+            />
+          </Suspense>
         )}
       </div>
     </div>

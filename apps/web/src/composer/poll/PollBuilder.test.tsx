@@ -167,7 +167,9 @@ describe('the poll builder', () => {
 
     await user.click(within(poll()).getByRole('button', {name: /Poll closes/}));
     await user.click(await screen.findByRole('option', {name: 'On a date and time'}));
-    expect(within(poll()).getByRole('spinbutton', {name: /^hour, Closes on$/})).toBeDefined();
+    expect(
+      await within(poll()).findByRole('spinbutton', {name: /^hour, Closes on$/})
+    ).toBeDefined();
     await user.click(screen.getByRole('button', {name: 'Post'}));
 
     await waitFor(() => expect(api.calls(CREATE)).toHaveLength(1));
