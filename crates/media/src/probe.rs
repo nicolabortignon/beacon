@@ -435,6 +435,18 @@ pub(crate) struct GifScan {
 impl GifScan {
     pub(crate) fn dimensions(self, input_len: usize) -> Dimensions {
         let canvas = u64::from(self.width) * u64::from(self.height);
+        if self.frames == 1 {
+            // A still: an RGBA canvas, decoded from a byte of indices a pixel, made into every
+            // variant.
+            return Dimensions {
+                width: self.width,
+                height: self.height,
+                frames: 1,
+                memory_estimate: pipeline_estimate(self.width, self.height, 4, 5 * canvas),
+                min_len: 0,
+                data_len: input_len as u64,
+            };
+        }
         // Rebuilding holds one frame's indices and the new file; the first-frame still is an RGBA
         // canvas, made into `large` and `thumb`.
         let (large_width, large_height) =
@@ -954,6 +966,29 @@ pub(crate) mod tests {
         let many = gif_blocks((1, 1), &[(0, 0, 1, 1); 50]);
         assert_eq!(scan_gif(&many, u32::MAX).unwrap().frames, 50);
         assert_eq!(scan_gif(&many, 10).unwrap().frames, 11);
+    }
+
+    #[test]
+    fn a_single_frame_gif_is_budgeted_like_a_still_with_transparency() {
+        // One frame becomes a still: an RGBA canvas, through the same pipeline as an RGBA PNG.
+        for (width, height) in [(5000, 5000), (8000, 8000), (16_000, 1000)] {
+            let single = probe(
+                &gif_blocks((width, height), &[(0, 0, width, height)]),
+                ImageFormat::Gif,
+            )
+            .unwrap();
+            let still = probe(
+                &png_header(width.into(), height.into(), 6),
+                ImageFormat::Png,
+            )
+            .unwrap();
+            assert!(
+                single.memory_estimate >= still.memory_estimate,
+                "{width}×{height}: {} < {}",
+                single.memory_estimate,
+                still.memory_estimate
+            );
+        }
     }
 
     #[test]
