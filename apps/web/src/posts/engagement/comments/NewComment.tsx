@@ -5,7 +5,7 @@ import {userSummaryOf} from '../../../lib/people';
 import {newIdempotencyKey} from '../../../lib/posts';
 import {useCurrentUser} from '../../../lib/session';
 import {toast} from '../../../lib/toast';
-import {announce} from '../announcer';
+import {announce} from '../../../ui/announce';
 import type {CommentEditorHandle} from './CommentEditor';
 import {LazyCommentEditor} from './LazyCommentEditor';
 import {commentRefusal, sendComment} from './sendComment';

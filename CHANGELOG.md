@@ -7,6 +7,23 @@ Each release opens with a one-line summary: a sentence under its heading, before
 
 ## [Unreleased]
 
+## [0.0.10] - 2027-01-01
+
+On phones the web app has a tab bar along the bottom, and a Me page.
+
+### Added
+- Mobile web tab bar: below 768px wide, Home, Groups, Chat, Notifications and Me sit in a bar along the bottom of the screen instead of a menu behind the header. The Me page has your profile, settings and sign-out. Chat and Notifications say they're on their way until those features arrive, on the web and in the mobile app alike.
+
+### Fixed
+- Keyboard focus is never hidden behind the sticky header or tab bar, error messages no longer cover the tab bar on phones, the Me tab is highlighted only on your own profile, and Admin shows as the current section on admin pages.
+
+## [0.0.9] - 2027-01-01
+
+Screen readers hear comments, reactions, polls and uploads through one shared announcer.
+
+### Changed
+- Screen-reader announcements for comments and replies, reactions, poll votes and uploads now come from one shared live region on the web. A message said twice is heard twice, and each is cleared a few seconds after it's spoken, so it isn't read out again at the end of a later page. Nothing changes on screen.
+
 ## [0.0.8] - 2027-01-01
 
 The Groups and People pages grow with their lists and the whole page scrolls, so the version number stays at the bottom instead of being covered.
