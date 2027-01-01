@@ -19,6 +19,8 @@ use crate::{AppState, VERSION, app, cleanup, db, jobs, realtime, setup};
 /// HTTP, then lets in-flight requests finish before returning.
 pub async fn run(config: Config) -> anyhow::Result<()> {
     let media = open_media(&config)?;
+    beacon_media::worker::shield_server()
+        .context("can't keep the server's process out of its media workers' reach")?;
     check_media_worker(&media).await?;
     let link_previews = LinkPreviews::from_config(config.link_previews, &config.link_preview_deny)
         .context("can't set up link previews")?;
@@ -149,10 +151,16 @@ async fn check_media_worker(media: &Media) -> anyhow::Result<()> {
         took_ms = check.took.as_millis(),
         memory_mb = worker.memory() / (1024 * 1024),
         address_space_enforced = check.report.address_space_enforced,
+        parent_environment_readable = check.report.parent_environment_readable,
         "media worker ready"
     );
     if cfg!(target_os = "linux") && !check.report.address_space_enforced {
         tracing::warn!("the media worker's address-space limit isn't enforced");
+    }
+    if check.report.parent_environment_readable {
+        tracing::warn!(
+            "the media worker can read the server's environment; is Beacon running as root?"
+        );
     }
     Ok(())
 }

@@ -23,7 +23,7 @@ use std::process::ExitCode;
 use std::time::Instant;
 
 pub use job::{Job, Limits, Operation};
-pub use limits::OPEN_FILES;
+pub use limits::{OPEN_FILES, shield_server};
 pub use protocol::{
     CheckReport, Expected, ExpectedVariant, IMAGE_VARIANTS, MAGIC, MAX_PLACEHOLDER, MAX_TEXT,
     ProtocolError, Response, decode, write,

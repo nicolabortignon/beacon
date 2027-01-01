@@ -68,7 +68,29 @@ pub(crate) fn report(limits: &Limits) -> CheckReport {
             .map(|dir| dir.display().to_string())
             .unwrap_or_default(),
         address_space_enforced: address_space_enforced(limits.address_space),
+        parent_environment_readable: parent_environment_readable(),
     }
+}
+
+/// Whether the parent's environment can be read through `/proc` (Linux only; macOS has no
+/// `/proc`). What's read is dropped at once.
+fn parent_environment_readable() -> bool {
+    cfg!(target_os = "linux")
+        && std::fs::read(format!(
+            "/proc/{}/environ",
+            std::os::unix::process::parent_id()
+        ))
+        .is_ok()
+}
+
+/// Keeps the calling process (the server) out of its workers' reach, before it runs the first:
+/// on Linux, it's made not dumpable, so a process of the same user (a worker a decoder bug has
+/// taken over) can't read its `/proc` files, the environment with its secrets among them, or
+/// trace it. It doesn't stop the server reading its own. Elsewhere it does nothing.
+pub fn shield_server() -> io::Result<()> {
+    #[cfg(target_os = "linux")]
+    rustix::process::set_dumpable_behavior(rustix::process::DumpableBehavior::NotDumpable)?;
+    Ok(())
 }
 
 /// Descriptors open, not counting the one used to list them.

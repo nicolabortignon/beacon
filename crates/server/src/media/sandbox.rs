@@ -737,6 +737,7 @@ printf 'BMW1\003\005\004\000%04d' "$n""#,
             descriptors: 3,
             working_directory: "/".to_owned(),
             address_space_enforced: true,
+            parent_environment_readable: false,
         }
     }
 

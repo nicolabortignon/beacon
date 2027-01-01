@@ -52,6 +52,9 @@ pub struct CheckReport {
     pub working_directory: String,
     /// Whether reserving more address space than its limit failed: the limit is enforced.
     pub address_space_enforced: bool,
+    /// Whether it could read its parent's environment (`/proc/<parent>/environ`, on Linux): the
+    /// server's secrets, were it to ask. See [`shield_server`](super::shield_server).
+    pub parent_environment_readable: bool,
 }
 
 /// A variant the server asks for.
@@ -150,7 +153,10 @@ pub fn write(response: &Response, out: &mut impl Write) -> io::Result<()> {
             out.write_all(&report.environment.to_le_bytes())?;
             out.write_all(&report.descriptors.to_le_bytes())?;
             write_text(out, &report.working_directory)?;
-            out.write_all(&[u8::from(report.address_space_enforced)])?;
+            out.write_all(&[
+                u8::from(report.address_space_enforced),
+                u8::from(report.parent_environment_readable),
+            ])?;
         }
     }
     Ok(())
@@ -373,6 +379,7 @@ fn checked(reader: &mut Reader<'_>) -> Result<CheckReport, ProtocolError> {
         descriptors: reader.u32()?,
         working_directory: reader.text(MAX_TEXT)?,
         address_space_enforced: reader.flag()?,
+        parent_environment_readable: reader.flag()?,
     })
 }
 
@@ -540,6 +547,7 @@ mod tests {
             descriptors: 3,
             working_directory: "/".to_owned(),
             address_space_enforced: true,
+            parent_environment_readable: false,
         }
     }
 

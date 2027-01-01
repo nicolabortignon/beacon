@@ -30,6 +30,8 @@ async fn the_worker_sees_no_environment_no_other_descriptors_and_its_limits() {
     // This process has an environment (cargo's variables at least, and the database URL when
     // it's set); the worker must see none of it.
     assert!(std::env::vars_os().count() > 0);
+    // As the server does before it runs any: this test's process is then out of reach too.
+    beacon_media::worker::shield_server().unwrap();
     let worker = test_worker();
 
     let check = worker.check().await.expect("the worker is contained");
@@ -42,6 +44,10 @@ async fn the_worker_sees_no_environment_no_other_descriptors_and_its_limits() {
     assert_eq!(report.file_bytes, 0);
     assert_eq!(report.open_files, OPEN_FILES);
     assert_eq!(report.cpu_seconds, 6, "the 5 s of a check, plus one");
+    assert!(
+        !report.parent_environment_readable,
+        "nor can it read this process's environment through /proc"
+    );
     if cfg!(target_os = "linux") {
         assert_eq!(report.address_space, 128 * MIB);
         assert_eq!(report.processes, 0);
@@ -72,7 +78,7 @@ async fn a_worker_that_isnt_contained_fails_its_check() {
     report.extend_from_slice(&4u32.to_le_bytes());
     report.extend_from_slice(&4u16.to_le_bytes());
     report.extend_from_slice(b"/tmp");
-    report.push(1);
+    report.extend_from_slice(&[1, 0]);
     let worker = script(dir.path(), &printf(&report));
 
     let error = worker.check().await.unwrap_err();
