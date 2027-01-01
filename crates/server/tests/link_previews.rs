@@ -12,7 +12,7 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicUsize, Ordering};
 
 use axum::Router;
-use axum::http::StatusCode;
+use axum::http::{StatusCode, header};
 use axum::response::Html;
 use axum::routing::get;
 use beacon_linkpreview::test_util::TestSeam;
@@ -21,8 +21,9 @@ use beacon_server::AppState;
 use beacon_server::jobs;
 use beacon_server::link_previews::LinkPreviews;
 use common::accounts::TestApp;
+use common::body_bytes;
 use common::groups::{Person, answer, group_uri, post_uri};
-use common::media::PDF;
+use common::media::{GPS_SECRET, PDF, contains, phone_photo};
 use serde_json::{Value, json};
 use sqlx::PgPool;
 use tokio::net::TcpListener;
@@ -33,6 +34,12 @@ const ARTICLE: &str = r#"<!doctype html><html><head>
 <meta property="og:description" content="Everything we shipped.">
 <meta property="og:site_name" content="Example News">
 </head><body><p>Hello</p></body></html>"#;
+
+/// A page whose image is a phone photo, with its location, on the same site.
+const WITH_PHOTO: &str = r#"<!doctype html><html><head>
+<meta property="og:title" content="Team day">
+<meta property="og:image" content="/IMG_0001.jpg">
+</head></html>"#;
 
 /// A web server on 127.0.0.1 that counts the requests it gets.
 struct Site {
@@ -57,8 +64,20 @@ impl Site {
                 async { StatusCode::INTERNAL_SERVER_ERROR }
             })
         };
+        let photo = {
+            let hits = hits.clone();
+            // Orientation 6: shown 48 × 64.
+            let bytes = phone_photo(64, 48, 6);
+            get(move || {
+                hits.fetch_add(1, Ordering::SeqCst);
+                let bytes = bytes.clone();
+                async move { ([(header::CONTENT_TYPE, "image/jpeg")], bytes) }
+            })
+        };
         let router = Router::new()
             .route("/article", counted(ARTICLE))
+            .route("/team-day", counted(WITH_PHOTO))
+            .route("/IMG_0001.jpg", photo)
             .route(
                 "/plain",
                 counted("<html><head><title>Just a title</title></head></html>"),
@@ -179,6 +198,45 @@ async fn a_page_is_previewed_once_and_then_served_from_the_cache(db: PgPool) {
     let (_, again) = ask(&app, &ada, &url).await;
     assert_eq!(again, body);
     assert_eq!(site.hits(), 1, "the second answer came from the cache");
+}
+
+#[sqlx::test(migrator = "beacon_server::db::MIGRATOR")]
+#[cfg_attr(not(db_tests), ignore = "needs Postgres: set DATABASE_URL")]
+async fn a_pages_image_is_cleaned_and_served_by_beacon_in_one_size(db: PgPool) {
+    let site = Site::start().await;
+    let app = app_with(db, site.previews());
+    let _owner = app.organisation().await;
+    let ada = app.person("Ada", "member").await;
+    let grace = app.person("Grace", "member").await;
+
+    let (_, body) = ask(&app, &ada, &site.url("/team-day")).await;
+
+    let image = &body["preview"]["image"];
+    assert_eq!(
+        (&image["width"], &image["height"]),
+        (&json!(48), &json!(64))
+    );
+    assert!(image["placeholder"].is_string(), "{body}");
+    let large = image["url"].as_str().expect("an image URL");
+    assert!(
+        large.starts_with("/api/v1/media/") && large.ends_with("/large"),
+        "{large}"
+    );
+    // Anyone signed in may see it, as they may see the preview.
+    let response = app.send(grace.get(large)).await;
+    assert_eq!(response.status(), StatusCode::OK);
+    assert_eq!(response.headers()[header::CONTENT_TYPE], "image/jpeg");
+    assert!(!contains(&body_bytes(response).await, GPS_SECRET));
+    for other in ["full", "thumb"] {
+        let uri = large.replace("/large", &format!("/{other}"));
+        let response = app.send(grace.get(&uri)).await;
+        assert_eq!(
+            response.status(),
+            StatusCode::NOT_FOUND,
+            "{other} isn't kept"
+        );
+    }
+    assert_eq!(site.hits(), 2, "the page and its image");
 }
 
 #[sqlx::test(migrator = "beacon_server::db::MIGRATOR")]

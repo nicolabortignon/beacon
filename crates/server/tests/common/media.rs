@@ -19,6 +19,113 @@ pub const SVG: &[u8] =
 pub const HTML: &[u8] =
     b"<!doctype html><html><body><script>alert(document.cookie)</script></body></html>";
 
+/// Planted in a photo's location, in its EXIF and its XMP: nothing served may contain it.
+pub const GPS_SECRET: &[u8] = b"BEACON-GPS-SECRET";
+
+/// A phone photo in miniature: a `width` × `height` JPEG whose EXIF has `orientation` and a GPS
+/// block, and whose XMP has a position. Both locations hold [`GPS_SECRET`].
+pub fn phone_photo(width: u16, height: u16, orientation: u16) -> Vec<u8> {
+    let (w, h) = (u32::from(width), u32::from(height));
+    let pixels: Vec<u8> = (0..w * h)
+        .flat_map(|i| {
+            let (x, y) = (i % w, i / w);
+            let shade = |n: u32, of: u32| u8::try_from(n * 255 / of).unwrap();
+            [shade(x, w), shade(y, h), 128]
+        })
+        .collect();
+    let mut out = Vec::new();
+    let mut encoder = jpeg_encoder::Encoder::new(&mut out, 90);
+    encoder.add_exif_metadata(&exif(orientation)).unwrap();
+    let mut xmp = b"http://ns.adobe.com/xap/1.0/\0<x:xmpmeta xmlns:x=\"adobe:ns:meta/\">\
+        <rdf:Description exif:GPSLatitude=\"51,30.44N\" exif:GPSProcessingMethod=\""
+        .to_vec();
+    xmp.extend_from_slice(GPS_SECRET);
+    xmp.extend_from_slice(b"\"/></x:xmpmeta>");
+    encoder.add_app_segment(1, xmp).unwrap();
+    encoder
+        .encode(&pixels, width, height, jpeg_encoder::ColorType::Rgb)
+        .unwrap();
+    out
+}
+
+/// EXIF as TIFF (little endian, without the `Exif\0\0` prefix): IFD0 with the orientation and a
+/// pointer to a GPS IFD, whose processing method holds [`GPS_SECRET`].
+fn exif(orientation: u16) -> Vec<u8> {
+    let entry = |out: &mut Vec<u8>, tag: u16, kind: u16, count: u32, value: u32| {
+        out.extend_from_slice(&tag.to_le_bytes());
+        out.extend_from_slice(&kind.to_le_bytes());
+        out.extend_from_slice(&count.to_le_bytes());
+        out.extend_from_slice(&value.to_le_bytes());
+    };
+    let method = [b"ASCII\0\0\0".as_slice(), GPS_SECRET].concat();
+    // The header (8 bytes), IFD0 with two entries (2 + 24 + 4), the GPS IFD with one (2 + 12 + 4).
+    let gps_ifd: u32 = 8 + 30;
+    let method_at = gps_ifd + 18;
+    let mut tiff = b"II*\0".to_vec();
+    tiff.extend_from_slice(&8_u32.to_le_bytes());
+    tiff.extend_from_slice(&2_u16.to_le_bytes());
+    entry(&mut tiff, 0x0112, 3, 1, u32::from(orientation));
+    entry(&mut tiff, 0x8825, 4, 1, gps_ifd);
+    tiff.extend_from_slice(&0_u32.to_le_bytes());
+    tiff.extend_from_slice(&1_u16.to_le_bytes());
+    entry(
+        &mut tiff,
+        0x001B,
+        7,
+        u32::try_from(method.len()).unwrap(),
+        method_at,
+    );
+    tiff.extend_from_slice(&0_u32.to_le_bytes());
+    assert_eq!(tiff.len(), method_at as usize);
+    tiff.extend_from_slice(&method);
+    tiff
+}
+
+/// A JPEG whose header says it's `width` × `height`: tiny to send, refused from its header.
+pub fn claims_to_be(width: u16, height: u16) -> Vec<u8> {
+    let mut jpeg = phone_photo(16, 16, 1);
+    // Walk the segments to the frame header, whose height and width follow its length and
+    // precision.
+    let mut at = 2;
+    loop {
+        assert_eq!(jpeg[at], 0xFF, "a JPEG marker at {at}");
+        if matches!(jpeg[at + 1], 0xC0 | 0xC2) {
+            break;
+        }
+        at += 2 + usize::from(u16::from_be_bytes([jpeg[at + 2], jpeg[at + 3]]));
+    }
+    jpeg[at + 5..at + 7].copy_from_slice(&height.to_be_bytes());
+    jpeg[at + 7..at + 9].copy_from_slice(&width.to_be_bytes());
+    jpeg
+}
+
+/// A GIF of two 8 × 8 frames, red then blue, that loops forever.
+pub fn animation() -> Vec<u8> {
+    let mut out = Vec::new();
+    {
+        let mut encoder = gif::Encoder::new(&mut out, 8, 8, &[0xFF, 0, 0, 0, 0, 0xFF]).unwrap();
+        encoder.set_repeat(gif::Repeat::Infinite).unwrap();
+        for colour in [0, 1] {
+            let frame = gif::Frame {
+                width: 8,
+                height: 8,
+                delay: 10,
+                buffer: vec![colour; 64].into(),
+                ..gif::Frame::default()
+            };
+            encoder.write_frame(&frame).unwrap();
+        }
+    }
+    out
+}
+
+/// Whether `needle` appears anywhere in `haystack`.
+pub fn contains(haystack: &[u8], needle: &[u8]) -> bool {
+    haystack
+        .windows(needle.len())
+        .any(|window| window == needle)
+}
+
 /// One part of a multipart body.
 #[derive(Debug, Clone, Copy)]
 pub struct Part<'a> {

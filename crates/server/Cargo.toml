@@ -49,6 +49,9 @@ uuid.workspace = true
 # The test seam, so tests can preview pages from a server on 127.0.0.1. Never in [dependencies]:
 # production must have no way to reach private addresses.
 beacon-linkpreview = { path = "../linkpreview", features = ["test-util"] }
+# Test images made in code: phone photos with EXIF and GPS, and animated GIFs.
+gif.workspace = true
+jpeg-encoder.workspace = true
 tokio = { workspace = true, features = ["test-util"] }
 
 [lints]

@@ -293,6 +293,8 @@ dependencies = [
  "clap",
  "form_urlencoded",
  "getrandom 0.4.4",
+ "gif",
+ "jpeg-encoder",
  "mimalloc",
  "multer",
  "rustix",
