@@ -1468,6 +1468,11 @@ export interface components {
             /** Format: uuid */
             id: string;
             linkPreview: components["schemas"]["LinkPreview"] | null;
+            /**
+             * @description The author turned the link preview off (`linkPreview: false`). It stays off through edits
+             *     until an edit sends `linkPreview: true`.
+             */
+            linkPreviewOff: boolean;
             pinned: boolean;
             poll: components["schemas"]["Poll"] | null;
             reactions: components["schemas"]["ReactionSummary"];

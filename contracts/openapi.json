@@ -4861,6 +4861,7 @@
           "pinned",
           "attachments",
           "linkPreview",
+          "linkPreviewOff",
           "poll",
           "reactions",
           "commentCount",
@@ -4917,6 +4918,10 @@
                 "type": "null"
               }
             ]
+          },
+          "linkPreviewOff": {
+            "type": "boolean",
+            "description": "The author turned the link preview off (`linkPreview: false`). It stays off through edits\nuntil an edit sends `linkPreview: true`."
           },
           "pinned": {
             "type": "boolean"

@@ -262,8 +262,22 @@ describe('parsing', () => {
   });
 
   it('reads a post from a server older than 0.0.4 as having none of its parts', () => {
-    const { attachments: _a, linkPreview: _l, poll: _p, reactions: _r, commentCount: _c, seenCount: _s, ...older } = post('p-1');
+    const {
+      attachments: _a,
+      linkPreview: _l,
+      linkPreviewOff: _o,
+      poll: _p,
+      reactions: _r,
+      commentCount: _c,
+      seenCount: _s,
+      ...older
+    } = post('p-1');
     expect(parsePost(older)).toEqual(post('p-1'));
+  });
+
+  it('reads whether the author turned the link preview off, where anything but true is on', () => {
+    expect(parsePost({ ...post('p-1'), linkPreviewOff: true })?.linkPreviewOff).toBe(true);
+    expect(parsePost({ ...post('p-1'), linkPreviewOff: 'yes' })?.linkPreviewOff).toBe(false);
   });
 
   it("rejects posts whose attachments, poll or reactions are malformed, but only drops a preview it can't read", () => {

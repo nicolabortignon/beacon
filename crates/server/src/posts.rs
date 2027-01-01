@@ -79,6 +79,9 @@ pub struct Post {
     /// fetched yet, or the post has attachments or a poll.
     #[schema(required = true)]
     pub link_preview: Option<LinkPreview>,
+    /// The author turned the link preview off (`linkPreview: false`). It stays off through edits
+    /// until an edit sends `linkPreview: true`.
+    pub link_preview_off: bool,
     /// The post's poll, whose question is the body, or `null`.
     #[schema(required = true)]
     pub poll: Option<Poll>,
@@ -232,6 +235,7 @@ impl PostRow {
             pinned: self.pinned_at.is_some(),
             attachments: extras.attachments,
             link_preview: extras.link_preview,
+            link_preview_off: self.link_preview_off,
             poll: extras.poll,
             reactions: extras.reactions,
             comment_count: extras.comment_count,

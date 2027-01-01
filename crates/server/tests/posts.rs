@@ -754,7 +754,7 @@ async fn new_posts_take_attachments_a_poll_and_link_preview_but_refuse_polls_for
 
     for request in [
         json!({"body": "Empty lists and null are nothing", "attachments": [], "poll": null}),
-        json!({"body": "Previews are accepted and ignored", "linkPreview": false}),
+        json!({"body": "The preview can be turned off", "linkPreview": false}),
         json!({"body": "Both ways", "linkPreview": true}),
     ] {
         let (status, post) = answer(app.send(create(request.clone())).await).await;
@@ -835,6 +835,57 @@ async fn new_posts_take_attachments_a_poll_and_link_preview_but_refuse_polls_for
         .await
         .unwrap();
     assert_eq!(count, 3);
+}
+
+#[sqlx::test(migrator = "beacon_server::db::MIGRATOR")]
+#[cfg_attr(not(db_tests), ignore = "needs Postgres: set DATABASE_URL")]
+async fn a_link_preview_turned_off_stays_off_through_edits_until_turned_on(db: PgPool) {
+    // Test servers have previews off: `linkPreviewOff` is the author's choice either way.
+    let app = TestApp::new(db);
+    let _owner = app.organisation().await;
+    let ada = app.person("Ada", "member").await;
+    let group = app.group(&ada, "Engines", "open").await;
+    let create = |request: Value| ada.post(&group_uri(&group, "/posts")).json(request);
+    let body = "See https://example.com/news";
+
+    let (_, default) = answer(app.send(create(json!({"body": body}))).await).await;
+    let (status, off) = answer(
+        app.send(create(json!({"body": body, "linkPreview": false})))
+            .await,
+    )
+    .await;
+
+    assert_eq!(default["linkPreviewOff"], false);
+    assert_eq!(
+        (status, &off["linkPreviewOff"]),
+        (StatusCode::CREATED, &json!(true))
+    );
+    let uri = post_uri(&off, "");
+    let (_, edited) = answer(
+        app.send(ada.patch(&uri, json!({"body": "See https://example.org/"})))
+            .await,
+    )
+    .await;
+    assert_eq!(
+        edited["linkPreviewOff"], true,
+        "an edit without linkPreview"
+    );
+    let (_, read) = answer(app.send(ada.get(&uri)).await).await;
+    assert_eq!(read["linkPreviewOff"], true);
+    let (_, on) = answer(
+        app.send(ada.patch(&uri, json!({"linkPreview": true})))
+            .await,
+    )
+    .await;
+    assert_eq!(on["linkPreviewOff"], false);
+    let (_, feed) = answer(app.send(ada.get(&group_uri(&group, "/posts"))).await).await;
+    let in_feed: Vec<&Value> = feed["items"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|post| &post["linkPreviewOff"])
+        .collect();
+    assert_eq!(in_feed, [&json!(false), &json!(false)]);
 }
 
 #[sqlx::test(migrator = "beacon_server::db::MIGRATOR")]
