@@ -1,0 +1,257 @@
+/**
+ * The messages of Beacon's realtime stream (`GET /api/v1/realtime`), as the server sends them:
+ * JSON text frames of `{id, type, data, at}`. See docs/plans/2027-01-01-aldebaran-realtime.md.
+ *
+ * Hand-written for readability; `events.contract.ts` checks at compile time that they are exactly
+ * the server's OpenAPI schemas (generated into @beacon/api). IDs are UUIDv7 strings, times RFC 3339.
+ */
+
+/** `post.created`: a post was written. */
+export interface PostCreatedData {
+  postId: string;
+  groupId: string;
+  authorId: string;
+}
+
+/** `post.updated` (edited, pinned or unpinned) and `post.deleted`. */
+export interface PostChangedData {
+  postId: string;
+  groupId: string;
+}
+
+/** `comment.created`: a comment or reply was written. */
+export interface CommentCreatedData {
+  commentId: string;
+  postId: string;
+  groupId: string;
+  /** The thread's top-level comment for a reply, or `null`. */
+  parentId: string | null;
+  authorId: string;
+  /** The post's `commentCount` now. */
+  commentCount: number;
+}
+
+/** `comment.updated`: a comment's body changed. */
+export interface CommentChangedData {
+  commentId: string;
+  postId: string;
+  groupId: string;
+}
+
+/** `comment.deleted`; deleting a top-level comment hides its replies too. */
+export interface CommentDeletedData {
+  commentId: string;
+  postId: string;
+  groupId: string;
+  /** The post's `commentCount` now. */
+  commentCount: number;
+}
+
+/** How many people reacted with each type: all seven, zeros included. */
+export interface ReactionCounts {
+  like: number;
+  love: number;
+  celebrate: number;
+  thanks: number;
+  insightful: number;
+  funny: number;
+  sad: number;
+}
+
+/** `reactions.changed`: the reactions now, without anyone's own (keep your own locally). */
+export interface ReactionsChangedData {
+  postId: string;
+  /** The comment whose reactions changed, or `null` for the post's. */
+  commentId: string | null;
+  groupId: string;
+  counts: ReactionCounts;
+  total: number;
+}
+
+export interface PollOptionCount {
+  id: string;
+  voteCount: number;
+}
+
+/** `poll.changed`: votes changed, or the poll closed (by hand, or by itself at `closesAt`). */
+export interface PollChangedData {
+  postId: string;
+  groupId: string;
+  /** Every option, in display order. */
+  options: PollOptionCount[];
+  voterCount: number;
+  /** When it closed, or `null` while open. */
+  closedAt: string | null;
+}
+
+/** `seen.changed`: someone saw a post for the first time. */
+export interface SeenChangedData {
+  postId: string;
+  groupId: string;
+  seenCount: number;
+}
+
+export type GroupRole = 'admin' | 'moderator' | 'member';
+
+/** `membership.changed`: your membership of a group, or your request to join it, changed. */
+export interface MembershipChangedData {
+  groupId: string;
+  /** Your role now, or `null` when you aren't a member. Refetch the group. */
+  role: GroupRole | null;
+}
+
+/** `announcement.published`: a post was published as a company announcement; refetch the pending list. */
+export interface AnnouncementPublishedData {
+  announcementId: string;
+  postId: string;
+  groupId: string;
+}
+
+export type AnnouncementEndReason = 'ended' | 'unpublished' | 'post_deleted';
+
+/** `announcement.ended`: an announcement stopped being pinned; drop it. */
+export interface AnnouncementEndedData {
+  announcementId: string;
+  postId: string;
+  groupId: string;
+  reason: AnnouncementEndReason;
+}
+
+/** `announcement.acknowledged`: you acknowledged (or dismissed) it on another device; drop it here. */
+export interface AnnouncementAcknowledgedData {
+  announcementId: string;
+}
+
+export type NotificationKind =
+  | 'post_mention'
+  | 'comment_mention'
+  | 'post_comment'
+  | 'comment_reply'
+  | 'poll_closed';
+
+/**
+ * `notification.created`: you have a new notification. It carries nothing of its content:
+ * refetch the first page of `GET /me/notifications` and `GET /me/unread-counts`.
+ */
+export interface NotificationCreatedData {
+  notificationId: string;
+  kind: NotificationKind;
+}
+
+/** `ready`: replay is done; live from here. */
+export interface ReadyData {
+  /** How often `heartbeat` comes; hearing nothing for twice as long means the socket is dead. */
+  heartbeatSeconds: number;
+}
+
+/** `resync` and `heartbeat` carry nothing. */
+export type EmptyData = Record<string, never>;
+
+/** The events apps subscribe to, by `type`. */
+export interface RealtimeEventMap {
+  'post.created': PostCreatedData;
+  'post.updated': PostChangedData;
+  'post.deleted': PostChangedData;
+  'comment.created': CommentCreatedData;
+  'comment.updated': CommentChangedData;
+  'comment.deleted': CommentDeletedData;
+  'reactions.changed': ReactionsChangedData;
+  'poll.changed': PollChangedData;
+  'seen.changed': SeenChangedData;
+  'membership.changed': MembershipChangedData;
+  'announcement.published': AnnouncementPublishedData;
+  'announcement.ended': AnnouncementEndedData;
+  'announcement.acknowledged': AnnouncementAcknowledgedData;
+  'notification.created': NotificationCreatedData;
+}
+
+/** Every message type, the socket's own included (`resync`, `ready`, `heartbeat`). */
+export interface RealtimeMessageMap extends RealtimeEventMap {
+  resync: EmptyData;
+  ready: ReadyData;
+  heartbeat: EmptyData;
+}
+
+export type RealtimeEventType = keyof RealtimeEventMap;
+export type RealtimeMessageType = keyof RealtimeMessageMap;
+
+/** A message of one of the types `K` (all by default). */
+export type RealtimeMessage<K extends RealtimeMessageType = RealtimeMessageType> = {
+  [T in K]: {
+    /** The cursor after this message: opaque, never parse or compare it. */
+    id: string;
+    type: T;
+    data: RealtimeMessageMap[T];
+    at: string;
+  };
+}[K];
+
+/** The event types, in the order the server documents them. */
+export const REALTIME_EVENT_TYPES = [
+  'post.created',
+  'post.updated',
+  'post.deleted',
+  'comment.created',
+  'comment.updated',
+  'comment.deleted',
+  'reactions.changed',
+  'poll.changed',
+  'seen.changed',
+  'membership.changed',
+  'announcement.published',
+  'announcement.ended',
+  'announcement.acknowledged',
+  'notification.created',
+] as const satisfies readonly RealtimeEventType[];
+
+/** The close codes the server uses. */
+export const CLOSE_CODES = {
+  /** The server is shutting down: reconnect with backoff and resume. */
+  goingAway: 1001,
+  /** A client message was over 1 KiB. */
+  tooBig: 1009,
+  /** The server failed: reconnect with backoff and resume. */
+  serverError: 1011,
+  /** The session ended (signed out, revoked, expired, deactivated): sign in again. */
+  sessionEnded: 4001,
+  /** Too slow to keep up: reconnect and resume. */
+  tooSlow: 4008,
+  /** Nothing was heard from the client: reconnect and resume. */
+  idle: 4010,
+} as const;
+
+/** The envelope of any message, a type this client doesn't know included. */
+export interface Envelope {
+  id: string;
+  type: string;
+  data: Record<string, unknown>;
+  at: string;
+}
+
+const KNOWN = new Set<string>([...REALTIME_EVENT_TYPES, 'resync', 'ready', 'heartbeat']);
+
+/** Whether `type` is one this client knows. */
+export function isKnownType(type: string): type is RealtimeMessageType {
+  return KNOWN.has(type);
+}
+
+/**
+ * Reads a text frame: the envelope if it's well formed (whatever its type, so a newer server's
+ * events still move the cursor on), otherwise `null`.
+ */
+export function parseEnvelope(text: unknown): Envelope | null {
+  if (typeof text !== 'string') return null;
+  let value: unknown;
+  try {
+    value = JSON.parse(text);
+  } catch {
+    return null;
+  }
+  if (typeof value !== 'object' || value === null || Array.isArray(value)) return null;
+  const { id, type, data, at } = value as Record<string, unknown>;
+  const isObject = typeof data === 'object' && data !== null && !Array.isArray(data);
+  if (typeof id !== 'string' || id === '' || typeof type !== 'string' || typeof at !== 'string' || !isObject) {
+    return null;
+  }
+  return { id, type, data: data as Record<string, unknown>, at };
+}

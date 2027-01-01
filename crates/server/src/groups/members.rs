@@ -1,7 +1,7 @@
 //! Group membership: joining, leaving, the member list, adding and removing people, and roles.
 
 use axum::Json;
-use axum::extract::Path;
+use axum::extract::{Path, State};
 use axum::http::StatusCode;
 use serde::{Deserialize, Serialize};
 use serde_json::json;
@@ -12,6 +12,7 @@ use uuid::Uuid;
 
 use super::requests::{self, JoinRequest};
 use super::{Group, GroupPrivacy, GroupRole, parse_id};
+use crate::AppState;
 use crate::audit::{self, Action};
 use crate::auth::session::AuthSession;
 use crate::http::{ApiError, ApiJson, ApiQuery, FieldError, Problem};
@@ -140,6 +141,7 @@ pub struct JoinGroupResponse {
     ),
 )]
 pub(crate) async fn join(
+    State(state): State<AppState>,
     auth: AuthSession,
     Path(id): Path<String>,
 ) -> Result<Json<JoinGroupResponse>, ApiError> {
@@ -190,6 +192,7 @@ pub(crate) async fn join(
         .ok_or(ApiError::NotFound)?
         .into_group(auth.user.org_role)?;
     tx.commit().await?;
+    state.realtime().wake();
     Ok(Json(JoinGroupResponse { group, request }))
 }
 
@@ -335,6 +338,7 @@ pub struct AddMembersResponse {
     ),
 )]
 pub(crate) async fn add(
+    State(state): State<AppState>,
     auth: AuthSession,
     Path(id): Path<String>,
     ApiJson(request): ApiJson<AddMembersRequest>,
@@ -407,6 +411,7 @@ pub(crate) async fn add(
         .await?;
     }
     tx.commit().await?;
+    state.realtime().wake();
     Ok(Json(AddMembersResponse { added }))
 }
 
@@ -443,6 +448,7 @@ pub struct ChangeRoleRequest {
     ),
 )]
 pub(crate) async fn change_role(
+    State(state): State<AppState>,
     auth: AuthSession,
     Path((id, user_id)): Path<(String, String)>,
     ApiJson(request): ApiJson<ChangeRoleRequest>,
@@ -476,6 +482,7 @@ pub(crate) async fn change_role(
             },
         )
         .await?;
+        super::membership_changed(&mut tx, group.id, user, Some(request.role)).await?;
     }
     let member = sqlx::query_as::<_, MemberRow>(concat!(
         select_members!(),
@@ -486,6 +493,7 @@ pub(crate) async fn change_role(
     .fetch_one(&mut *tx)
     .await?;
     tx.commit().await?;
+    state.realtime().wake();
     Ok(Json(member.into()))
 }
 
@@ -514,6 +522,7 @@ pub(crate) async fn change_role(
     ),
 )]
 pub(crate) async fn remove(
+    State(state): State<AppState>,
     auth: AuthSession,
     Path((id, user_id)): Path<(String, String)>,
 ) -> Result<StatusCode, ApiError> {
@@ -554,6 +563,8 @@ pub(crate) async fn remove(
         )
         .await?;
     }
+    super::membership_changed(&mut tx, group.id, user, None).await?;
     tx.commit().await?;
+    state.realtime().wake();
     Ok(StatusCode::NO_CONTENT)
 }

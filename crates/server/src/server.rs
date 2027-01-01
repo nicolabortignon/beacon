@@ -12,7 +12,7 @@ use crate::config::Config;
 use crate::link_previews::LinkPreviews;
 use crate::media::Media;
 use crate::media::store::LocalStore;
-use crate::{AppState, VERSION, app, cleanup, db, jobs, setup};
+use crate::{AppState, VERSION, app, cleanup, db, jobs, realtime, setup};
 
 /// Runs the server until SIGINT or SIGTERM: connects to the database in the background, serves
 /// HTTP, then lets in-flight requests finish before returning.
@@ -61,6 +61,7 @@ pub async fn run(config: Config) -> anyhow::Result<()> {
                 vec![
                     tokio::spawn(session::prune_periodically(pool.clone())),
                     tokio::spawn(jobs::work(state.clone(), pool.clone())),
+                    tokio::spawn(realtime::run(state.clone(), pool.clone())),
                     tokio::spawn(cleanup::run_hourly(pool, media)),
                 ]
             }))
@@ -126,17 +127,28 @@ fn open_media(config: &Config) -> anyhow::Result<Media> {
 
 /// Serves the application on `listener` until `shutdown` completes, then waits for in-flight
 /// requests to finish. Handlers see each client's address (for rate limits and sessions).
+/// Realtime sockets are asked to close (`1001`) as shutdown begins, and given a few seconds to.
 pub async fn serve(
     listener: TcpListener,
     state: AppState,
     shutdown: impl Future<Output = ()> + Send + 'static,
 ) -> io::Result<()> {
-    axum::serve(
+    let realtime = state.realtime().clone();
+    let shutdown = {
+        let realtime = realtime.clone();
+        async move {
+            shutdown.await;
+            realtime.shut_down();
+        }
+    };
+    let served = axum::serve(
         listener,
         app(state).into_make_service_with_connect_info::<SocketAddr>(),
     )
     .with_graceful_shutdown(shutdown)
-    .await
+    .await;
+    realtime.closed(realtime.limits().shutdown_grace).await;
+    served
 }
 
 /// Completes on Ctrl-C (SIGINT) or SIGTERM, which `docker stop` sends.

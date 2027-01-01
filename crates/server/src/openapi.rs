@@ -6,6 +6,7 @@ use utoipa_axum::router::OpenApiRouter;
 
 use crate::AppState;
 use crate::http::{API_PREFIX, documented_api_routes};
+use crate::realtime::RealtimeMessage;
 
 #[derive(OpenApi)]
 #[openapi(
@@ -39,12 +40,15 @@ use crate::http::{API_PREFIX, documented_api_routes};
         (name = "media", description = "Uploads, the images and files attached to posts, and link previews."),
         (name = "notifications", description = "The caller's notifications, and their unread counts."),
         (name = "announcements", description = "Company announcements, pinned until acknowledged, and who has acknowledged them."),
+        (name = "realtime", description = "The realtime event stream: a WebSocket telling clients what changed, with resume."),
         (name = "admin", description = "Running the organisation: sample data, for owners."),
     ),
-    // Schemas only query parameters refer to, which utoipa doesn't collect by itself.
+    // Schemas only query parameters refer to, which utoipa doesn't collect by itself, and the
+    // messages of the realtime stream, which a WebSocket carries outside any response.
     components(schemas(
         crate::announcements::AcknowledgementStatus,
-        crate::search::SearchType
+        crate::search::SearchType,
+        RealtimeMessage
     )),
     modifiers(&SecuritySchemes),
 )]
