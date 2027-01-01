@@ -19,3 +19,4 @@ export * from './orgChart';
 export * from './sampleData';
 export * from './notifications';
 export * from './announcements';
+export * from './search';

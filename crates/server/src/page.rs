@@ -8,6 +8,9 @@ use serde::de::DeserializeOwned;
 
 use crate::http::ApiError;
 
+/// Longest name a cursor may carry, in characters: well over the longest name (100).
+const MAX_CURSOR_NAME: usize = 200;
+
 /// Default page size of feeds and group lists.
 pub const DEFAULT_LIMIT: i64 = 20;
 /// Largest page of feeds and group lists.
@@ -45,6 +48,13 @@ pub trait Cursor: Serialize + DeserializeOwned {
             .map(Some)
             .ok_or_else(|| ApiError::invalid("cursor", "This cursor isn't valid for this list."))
     }
+}
+
+/// Whether `name`, from a cursor, could be the sort name of something listed: at most 200
+/// characters, without control characters, which names can't hold (and a NUL Postgres can't
+/// even take). Lists that carry names in their cursors refuse others as `validation_failed`.
+pub fn fits_cursor(name: &str) -> bool {
+    name.chars().count() <= MAX_CURSOR_NAME && !name.chars().any(char::is_control)
 }
 
 /// Splits a page fetched with `limit + 1` rows into the page and the cursor for the next one,
@@ -119,5 +129,15 @@ mod tests {
         let (page, next) = split(ids.clone(), 3, to_cursor);
         assert_eq!(page, ids);
         assert_eq!(next, None);
+    }
+
+    #[test]
+    fn cursors_carry_only_names_something_could_have() {
+        assert!(fits_cursor("ada lovelace"));
+        assert!(fits_cursor(&"\u{e9}".repeat(200)), "characters, not bytes");
+        assert!(!fits_cursor(&"a".repeat(201)));
+        for control in ["nul\u{0}byte", "tab\there", "line\nbreak", "del\u{7f}"] {
+            assert!(!fits_cursor(control), "{control:?}");
+        }
     }
 }

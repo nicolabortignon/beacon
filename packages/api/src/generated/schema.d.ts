@@ -1409,6 +1409,51 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/search": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Search
+         * @description Searches people, groups, posts and comments for `q`, finding only what the caller may see:
+         *     active people; open and closed groups, and secret groups they're in; posts and comments they
+         *     may read now, never deleted ones. Results carry plain-text snippets with highlight ranges in
+         *     UTF-16 code units, never HTML. `#hashtags` in `q` find posts with every one of them, newest
+         *     first. 60 searches a minute per person.
+         */
+        get: operations["search"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/search/typeahead": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Typeahead
+         * @description The people and groups whose names best match what's typed so far: active people, and groups
+         *     the caller can see. For search fields, as the person types; 300 requests a minute per person.
+         */
+        get: operations["searchTypeahead"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/setup": {
         parameters: {
             query?: never;
@@ -1803,6 +1848,14 @@ export interface components {
             replyCount: number;
             viewer: components["schemas"]["CommentViewer"];
         };
+        /** @description A comment search found. */
+        CommentResult: {
+            comment: components["schemas"]["SearchComment"];
+            /** @description A snippet of what it says, as plain text, with matches highlighted. */
+            snippet: components["schemas"]["HighlightedText"];
+            /** @enum {string} */
+            type: "comment";
+        };
         /** @description What the caller may do with a comment. */
         CommentViewer: {
             canDelete: boolean;
@@ -1979,6 +2032,15 @@ export interface components {
             name: string;
             privacy: components["schemas"]["GroupPrivacy"];
         };
+        /** @description A group search found. */
+        GroupResult: {
+            description: components["schemas"]["HighlightedText"] | null;
+            group: components["schemas"]["GroupSummary"];
+            /** @description Its name, with the query's words highlighted. */
+            name: components["schemas"]["HighlightedText"];
+            /** @enum {string} */
+            type: "group";
+        };
         /**
          * @description A member's role in a group.
          * @enum {string}
@@ -2106,6 +2168,13 @@ export interface components {
              * @example 0.0.1
              */
             version: string;
+        };
+        /** @description Plain text and the parts of it to highlight. Never HTML: render the ranges as text spans. */
+        HighlightedText: {
+            /** @description Sorted, not overlapping, never inside a surrogate pair. */
+            highlights: components["schemas"]["TextRange"][];
+            /** @example Thanks for the launch plan, @Ada Lovelace! */
+            text: string;
         };
         /** @description A pending invite. */
         Invite: {
@@ -2337,6 +2406,14 @@ export interface components {
              */
             viewerCanPublish: boolean;
         };
+        /** @description A person search found. */
+        PersonResult: {
+            /** @description Their name, with the query's words highlighted. */
+            name: components["schemas"]["HighlightedText"];
+            person: components["schemas"]["UserSummary"];
+            /** @enum {string} */
+            type: "person";
+        };
         /**
          * @description A post's poll; the post's body is the question. Results and voters are visible to everyone
          *     who can read the post.
@@ -2436,6 +2513,14 @@ export interface components {
              */
             seenCount: number;
             viewer: components["schemas"]["PostViewer"];
+        };
+        /** @description A post search found. */
+        PostResult: {
+            post: components["schemas"]["SearchPost"];
+            /** @description A snippet of what it says, as plain text, with matches highlighted. */
+            snippet: components["schemas"]["HighlightedText"];
+            /** @enum {string} */
+            type: "post";
         };
         /** @description What the caller may do with a post. */
         PostViewer: {
@@ -2630,6 +2715,71 @@ export interface components {
          * @enum {string}
          */
         SampleDataStep: "people" | "groups" | "posts" | "engagement" | "views" | "finishing";
+        /** @description A comment or reply, as search results show it. */
+        SearchComment: {
+            author: components["schemas"]["UserSummary"];
+            /** Format: date-time */
+            createdAt: string;
+            /** Format: date-time */
+            editedAt: string | null;
+            /** @description The group of its post. */
+            group: components["schemas"]["GroupRef"];
+            /** Format: uuid */
+            id: string;
+            /**
+             * Format: uuid
+             * @description The comment it replies to, or `null` for a top-level comment.
+             */
+            parentId: string | null;
+            /**
+             * Format: uuid
+             * @description The post it's on: results link there.
+             */
+            postId: string;
+        };
+        /** @description A post, as search results show it. */
+        SearchPost: {
+            author: components["schemas"]["UserSummary"];
+            /** Format: date-time */
+            createdAt: string;
+            /** Format: date-time */
+            editedAt: string | null;
+            group: components["schemas"]["GroupRef"];
+            /** Format: uuid */
+            id: string;
+        };
+        /** @description Something search found: tell them apart by `type`. */
+        SearchResult: components["schemas"]["PersonResult"] | components["schemas"]["GroupResult"] | components["schemas"]["PostResult"] | components["schemas"]["CommentResult"];
+        /** @description A page of search results. */
+        SearchResults: {
+            /**
+             * @description The hashtags the query filtered posts by, normalised (NFC, lowercase, without `#`).
+             * @example [
+             *       "launch"
+             *     ]
+             */
+            hashtags: string[];
+            /**
+             * @description This page of results of the chosen `type`, best first. For `all`: posts and comments,
+             *     together.
+             */
+            items: components["schemas"]["SearchResult"][];
+            /** @description `all`, first page only: whether `type=groups` finds more groups than `topGroups`. */
+            moreGroups: boolean;
+            /** @description `all`, first page only: whether `type=people` finds more people than `topPeople`. */
+            morePeople: boolean;
+            /** @description Pass as `cursor`, with the same `q` and `type`, for the next page; `null` on the last. */
+            nextCursor: string | null;
+            /** @description `all`, first page only: the best 3 groups. Otherwise empty. */
+            topGroups: components["schemas"]["GroupResult"][];
+            /** @description `all`, first page only: the best 3 people. Otherwise empty. */
+            topPeople: components["schemas"]["PersonResult"][];
+        };
+        /**
+         * @description What to search.
+         * @enum {string}
+         */
+        SearchType: "all" | "people" | "groups" | "posts" | "comments";
         /** @description Someone who has seen a post. */
         SeenByEntry: {
             /**
@@ -2727,12 +2877,26 @@ export interface components {
              */
             orgName: string | null;
         };
+        /** @description A range of a text, in UTF-16 code units (JavaScript string indices), end exclusive. */
+        TextRange: {
+            /** Format: int32 */
+            end: number;
+            /** Format: int32 */
+            start: number;
+        };
         /**
          * @description The colour theme the apps use for this person: `system` (the default) follows the device's
          *     light or dark setting; `light` and `dark` override it.
          * @enum {string}
          */
         Theme: "system" | "light" | "dark";
+        /** @description Suggestions for what's typed so far. */
+        TypeaheadResults: {
+            /** @description The best matching groups the caller can see, by name. */
+            groups: components["schemas"]["GroupResult"][];
+            /** @description The best matching people, by name. */
+            people: components["schemas"]["PersonResult"][];
+        };
         /** @description How many notifications and chats the caller hasn't read yet, for badges. */
         UnreadCounts: {
             /**
@@ -7081,6 +7245,140 @@ export interface operations {
             };
             /** @description `validation_failed`: a bad `limit` or `cursor`. */
             422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ApiProblem"];
+                };
+            };
+        };
+    };
+    search: {
+        parameters: {
+            query?: {
+                /**
+                 * @description What to look for, 1 to 200 characters: words (matched in any form, so `launches` finds
+                 *     `launch`), `"quoted phrases"`, `or`, `-word` to leave a word out, and `#hashtags`, which
+                 *     find posts with every one of them (at most 5).
+                 * @example launch plan
+                 */
+                q?: string;
+                /** @description `all` (the default), `people`, `groups`, `posts` or `comments`. */
+                type?: components["schemas"]["SearchType"];
+                /** @description The `nextCursor` of the previous page, with the same `q` and `type`. */
+                cursor?: string;
+                /** @description Page size, 1 to 50 (default 20). */
+                limit?: number;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description A page of results. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SearchResults"];
+                };
+            };
+            /** @description `unauthorized`. */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ApiProblem"];
+                };
+            };
+            /** @description `validation_failed`: a bad `q`, `type`, `limit` or `cursor`. */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ApiProblem"];
+                };
+            };
+            /** @description `rate_limited`. */
+            429: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ApiProblem"];
+                };
+            };
+            /** @description `busy`: the search took too long. */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ApiProblem"];
+                };
+            };
+        };
+    };
+    searchTypeahead: {
+        parameters: {
+            query?: {
+                /**
+                 * @description What's typed so far, up to 200 characters. Empty, or starting with `#`, suggests nothing.
+                 * @example ad
+                 */
+                q?: string;
+                /** @description Most suggestions of each kind, 1 to 10 (default 5). */
+                limit?: number;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Suggestions. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["TypeaheadResults"];
+                };
+            };
+            /** @description `unauthorized`. */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ApiProblem"];
+                };
+            };
+            /** @description `validation_failed`: a bad `q` or `limit`. */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ApiProblem"];
+                };
+            };
+            /** @description `rate_limited`. */
+            429: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ApiProblem"];
+                };
+            };
+            /** @description `busy`: the search took too long. */
+            503: {
                 headers: {
                     [name: string]: unknown;
                 };
