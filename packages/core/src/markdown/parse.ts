@@ -68,9 +68,16 @@ function endUrlsAtDirectionMarks(linkify: MarkdownItInstance['linkify']): void {
     found.push({ start, text: text.slice(start) });
     return found;
   };
-  linkify.matchAtStart = (text) => matchAtStart(runs(text)[0]?.text ?? '');
-  linkify.test = (text) => runs(text).some((run) => test(run.text));
+  // markdown-it's inline rule calls this at every `://`, with the rest of the paragraph: only the
+  // link found is searched for a mark, so a long paragraph isn't read again at each one.
+  linkify.matchAtStart = (text) => {
+    const link = matchAtStart(text);
+    const mark = link === null ? -1 : text.slice(0, link.lastIndex).search(DIRECTION_MARK);
+    return mark < 0 ? link : matchAtStart(text.slice(0, mark));
+  };
+  linkify.test = (text) => (text.search(DIRECTION_MARK) < 0 ? test(text) : runs(text).some((run) => test(run.text)));
   linkify.match = (text) => {
+    if (text.search(DIRECTION_MARK) < 0) return match(text);
     const found = runs(text).flatMap((run) =>
       (match(run.text) ?? []).map((link) =>
         Object.assign(Object.create(Object.getPrototypeOf(link) as object) as typeof link, link, {

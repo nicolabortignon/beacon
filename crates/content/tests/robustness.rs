@@ -248,6 +248,8 @@ fn adversarial() -> Vec<(&'static str, Build)> {
         ("astral letters", build("#\u{1d49c}")),
         ("right-to-left marks", build("\u{200f}#\u{5d0} ")),
         ("control characters", build("\u{1}<\u{0}a\u{1}")),
+        ("schemes before direction marks", build("a://\u{200e}")),
+        ("URLs before direction marks", build("http://x\u{200e}")),
     ]
 }
 

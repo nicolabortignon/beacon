@@ -120,6 +120,8 @@ const ADVERSARIAL: [string, Build][] = [
   ['combining marks', (size) => `#${fill('a\u0301', size)}`],
   ['astral letters', (size) => fill('#\u{1d49c}', size)],
   ['right-to-left marks', (size) => fill('\u200f#\u05d0 ', size)],
+  ['schemes before direction marks', (size) => fill('a://\u200e', size)],
+  ['URLs before direction marks', (size) => fill('http://x\u200e', size)],
   ['control characters', (size) => fill('\u0001<\u0000a\u0001', size)],
 ];
 
@@ -285,6 +287,24 @@ describe('adversarial input', () => {
   it.each(ADVERSARIAL)('%s: time grows about linearly with size', (_name, build) => {
     const [small, large] = bestTimes(build(SIZE / 4), build(SIZE));
     expect(large).toBeLessThan(GROWTH_LIMIT * small + GROWTH_SLACK_MS);
+  });
+});
+
+// markdown-it's inline linkify rule runs at every `://` with the rest of the paragraph, so ending
+// URLs at direction marks mustn't read that rest again each time.
+const SCHEMES_AND_MARKS: [name: string, unit: string][] = [
+  ['schemes before direction marks', 'a://\u200e'],
+  ['URL schemes before direction marks', 'http://\u200e'],
+  ['URLs before direction marks', 'http://x\u200e'],
+  ['schemes without direction marks', 'a://'],
+];
+
+describe('schemes and direction marks', () => {
+  it.each(SCHEMES_AND_MARKS)('%s, 40,000 code points: returns in time', (_name, unit) => {
+    const source = fill(unit, 40_000);
+    const started = performance.now();
+    extractBeaconMarkdown(source);
+    expect(performance.now() - started).toBeLessThan(TIME_LIMIT_MS);
   });
 });
 
