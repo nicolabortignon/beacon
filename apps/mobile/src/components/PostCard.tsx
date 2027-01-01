@@ -20,7 +20,7 @@ import { appEvents } from '@/lib/events';
 import { postMenuActions, type PostMenuAction } from '@/lib/groups';
 import { deletePost, pinPost, unpinPost } from '@/lib/groupsApi';
 import { failureDialog } from '@/lib/messages';
-import { POST_SETTINGS_COPY, changePostSetting, type PostSettingsAction } from '@/lib/postSettings';
+import { POST_SETTINGS_COPY, changePostSetting, postSettingsMarker, type PostSettingsAction } from '@/lib/postSettings';
 import { useApi, useSession } from '@/lib/session';
 import { formatDateTime, formatTimeAgo, parseTime } from '@/lib/time';
 
@@ -171,6 +171,8 @@ export const PostCard = memo(function PostCard({ post, showGroup, now, onPressMo
   // "Make an announcement…" is only ever on the reader's own posts, which they can always delete, so
   // the button is there whenever it would be offered.
   const hasActions = postMenuActions(post).length > 0;
+  // "Muted", for the reader only: why the post's comments and mentions don't reach them.
+  const marker = postSettingsMarker(post.viewer);
 
   const openLink = useCallback((href: string) => {
     Linking.openURL(href).catch(() => Alert.alert('Couldn’t open the link', href, undefined, { cancelable: true }));
@@ -191,7 +193,7 @@ export const PostCard = memo(function PostCard({ post, showGroup, now, onPressMo
 
   return (
     <View style={{ backgroundColor: colors.backgroundLayer1, borderRadius: cornerRadius.large, borderCurve: 'continuous', padding: spacing[300], gap: spacing[200] }}>
-      {showGroup || post.pinned ? (
+      {showGroup || post.pinned || marker !== null ? (
         <View style={{ flexDirection: 'row', flexWrap: 'wrap', alignItems: 'center', columnGap: spacing[200], marginTop: -spacing[100], marginBottom: -spacing[100] }}>
           {showGroup ? (
             <Pressable
@@ -217,14 +219,20 @@ export const PostCard = memo(function PostCard({ post, showGroup, now, onPressMo
               </Text>
             </Pressable>
           ) : null}
-          {post.pinned ? (
-            <View
-              accessible
-              accessibilityLabel="Pinned post"
-              style={{ flexDirection: 'row', alignItems: 'center', gap: spacing[75], minHeight: theme.minTouchTarget, marginLeft: showGroup ? 'auto' : 0 }}
-            >
-              <Icon name="pin" color={colors.neutralSubduedContent} size={16} />
-              <Text variant="meta">Pinned</Text>
+          {post.pinned || marker !== null ? (
+            <View style={{ flexDirection: 'row', alignItems: 'center', columnGap: spacing[200], marginLeft: showGroup ? 'auto' : 0 }}>
+              {post.pinned ? (
+                <View accessible accessibilityLabel="Pinned post" style={{ flexDirection: 'row', alignItems: 'center', gap: spacing[75], minHeight: theme.minTouchTarget }}>
+                  <Icon name="pin" color={colors.neutralSubduedContent} size={16} />
+                  <Text variant="meta">Pinned</Text>
+                </View>
+              ) : null}
+              {marker !== null ? (
+                <View accessible accessibilityLabel={marker.spoken} style={{ flexDirection: 'row', alignItems: 'center', gap: spacing[75], minHeight: theme.minTouchTarget }}>
+                  <Icon name={marker.icon} color={colors.neutralSubduedContent} size={16} />
+                  <Text variant="meta">{marker.text}</Text>
+                </View>
+              ) : null}
             </View>
           ) : null}
         </View>

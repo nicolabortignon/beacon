@@ -3,17 +3,20 @@
 // everywhere the post is listed, a left group's posts leave the home and hashtag feeds. Pure, so
 // it can be unit-tested in Node.
 
-import type { Group, Post } from '@beacon/core';
+import type { Group, Post, PostSettings } from '@beacon/core';
 import type { FeedAction } from './feed';
 
 /**
- * Part of a post changed here, its engagement or the person's own settings (in `viewer`): each
- * screen changes only these fields in its own copy.
+ * Part of a post changed here, its engagement or the person's own settings: each screen changes
+ * only these fields in its own copy. The settings go into the copy's own `viewer`, whose other
+ * flags (what the person may do) stay as that copy has them.
  */
-export type PostPatch = Partial<Pick<Post, 'reactions' | 'commentCount' | 'poll' | 'viewer'>>;
+export type PostPatch = Partial<Pick<Post, 'reactions' | 'commentCount' | 'poll'>> & { readonly settings?: Partial<PostSettings> };
 
 export function patchPost(post: Post, patch: PostPatch): Post {
-  return { ...post, ...patch };
+  const { settings, ...rest } = patch;
+  const patched = { ...post, ...rest };
+  return settings === undefined ? patched : { ...patched, viewer: { ...post.viewer, ...settings } };
 }
 
 export type AppEvent =

@@ -2,11 +2,12 @@
 // post's action sheet uses. Each is the person's own, never shown to anyone else. Pure apart from
 // the injected API client, so it runs in Node tests.
 
-import { postSettingsOf, withSetting, type Post, type PostSetting, type PostSettings, type SavedPostsPage } from '@beacon/core';
+import { postSettingsOf, withSetting, type Post, type PostSetting, type PostSettings, type PostViewer, type SavedPostsPage } from '@beacon/core';
 import { isRecord, type ApiClient, type ApiError, type ApiResult } from './api';
 import { contractPath, type QueryParams } from './contract';
 import type { AppEvent, PostPatch } from './events';
 import { FEED_PAGE_SIZE, parsePost, type PageQuery } from './groupsApi';
+import { notificationsStore } from './notifications';
 import { nullableText, parseList } from './parsing';
 
 /** The person's own actions in a post's action sheet, named by what pressing them does. */
@@ -107,10 +108,86 @@ export function listSavedPosts(api: ApiClient, query: PageQuery, signal?: AbortS
   });
 }
 
-/** The patch that shows `settings` on `post`: its viewer flags with the three settings changed. */
-export function settingsPatch(post: Pick<Post, 'viewer'>, settings: PostSettings): PostPatch {
-  return { viewer: { ...post.viewer, ...settings } };
+/** The patch that shows `settings`: each screen sets them in its own copy's viewer flags. */
+export function settingsPatch(settings: Partial<PostSettings>): PostPatch {
+  return { settings };
 }
+
+/** What a post's header says of the person's own settings, for them only: "Muted", or nothing. */
+export interface PostSettingsMarker {
+  readonly icon: 'muted';
+  readonly text: string;
+  /** What screen readers hear: why the post's comments and mentions don't reach them, and where to undo it. */
+  readonly spoken: string;
+}
+
+export function postSettingsMarker(viewer: Pick<PostViewer, 'muted'>): PostSettingsMarker | null {
+  if (!viewer.muted) return null;
+  return { icon: 'muted', text: 'Muted', spoken: 'Muted: you won’t be notified about this post. Unmute it from More actions.' };
+}
+
+/** Taken before fetching a copy of a post, for `OwnSettings.over` once it arrives. */
+export interface OwnSettingsMark {
+  readonly changes: number;
+  readonly changing: boolean;
+}
+
+/**
+ * The person's settings as shown here, for each post they've changed them on. A copy of the post
+ * fetched while a change was on its way, or made since (the live updates' refresh of an edited
+ * post), may have older settings: it takes these instead. Nobody else can change them, so the
+ * copy's other fields are still the newer ones.
+ */
+export interface OwnSettings {
+  /** A change to the post's settings is on its way. Call what it returns once it's answered. */
+  begin(postId: string): () => void;
+  /** The settings now shown for the post. */
+  shown(postId: string, settings: Partial<PostSettings>): void;
+  mark(postId: string): OwnSettingsMark;
+  /** `post`, fetched since `mark`, with the settings shown here if they may be newer. */
+  over(post: Post, mark: OwnSettingsMark): Post;
+}
+
+export function createOwnSettings(): OwnSettings {
+  const posts = new Map<string, { changes: number; pending: number; settings: Partial<PostSettings> }>();
+  const entry = (postId: string) => {
+    let found = posts.get(postId);
+    if (found === undefined) {
+      found = { changes: 0, pending: 0, settings: {} };
+      posts.set(postId, found);
+    }
+    return found;
+  };
+  return {
+    begin(postId) {
+      const changed = entry(postId);
+      changed.changes += 1;
+      changed.pending += 1;
+      let ended = false;
+      return () => {
+        if (ended) return;
+        ended = true;
+        changed.pending -= 1;
+      };
+    },
+    shown(postId, settings) {
+      const changed = entry(postId);
+      changed.settings = { ...changed.settings, ...settings };
+    },
+    mark(postId) {
+      const changed = posts.get(postId);
+      return { changes: changed?.changes ?? 0, changing: (changed?.pending ?? 0) > 0 };
+    },
+    over(post, mark) {
+      const changed = posts.get(post.id);
+      if (changed === undefined || (!mark.changing && changed.pending === 0 && changed.changes === mark.changes)) return post;
+      return { ...post, viewer: { ...post.viewer, ...changed.settings } };
+    },
+  };
+}
+
+/** The app's one registry. */
+export const ownSettings: OwnSettings = createOwnSettings();
 
 /**
  * The requests for one post's settings, one after another, so the server sees the person's changes
@@ -120,6 +197,8 @@ interface Chain {
   tail: Promise<void>;
   /** The number of the last change made; only its answer is shown. */
   latest: number;
+  /** The setting the last change made is to. */
+  latestSetting: PostSetting;
   /** What the server last confirmed (or what was shown before the first change). */
   confirmed: PostSettings;
 }
@@ -134,36 +213,63 @@ export interface PostSettingsDeps {
   readonly announce: (message: string) => void;
   /** Explains a failure (a dialog). */
   readonly fail: (title: string, error: ApiError) => void;
+  /** The notifications and their badges (the app's store by default). */
+  readonly notifications?: { invalidate(): void };
+  /** Where what's shown is kept for copies fetched meanwhile (the app's registry by default). */
+  readonly own?: OwnSettings;
 }
 
 /**
  * Makes one change to the person's settings for `post`: shown at once on every screen listing it,
  * then sent. Quick changes go one after another; the last one's answer stays, and is announced. If
- * it fails, the settings go back to what the server last confirmed, and `fail` explains.
+ * it fails, the settings go back to what the server last confirmed, and `fail` explains; when a
+ * change to another setting has followed it, only its own setting goes back, and `fail` still
+ * explains, as nothing else will. Muting or unmuting refreshes the notifications and their
+ * badges, once the server has it: muting hides what the post told.
  */
 export function changePostSetting(deps: PostSettingsDeps, post: Post, action: PostSettingsAction): Promise<void> {
   const { setting, on, done, failed } = POST_SETTINGS_COPY[action];
+  const notifications = deps.notifications ?? notificationsStore;
+  const own = deps.own ?? ownSettings;
   const shown = postSettingsOf(post.viewer);
   let chain = chains.get(post.id);
   if (chain === undefined) {
-    chain = { tail: Promise.resolve(), latest: 0, confirmed: shown };
+    chain = { tail: Promise.resolve(), latest: 0, latestSetting: setting, confirmed: shown };
     chains.set(post.id, chain);
   }
   const entry = chain;
   const attempt = ++entry.latest;
-  const show = (settings: PostSettings) => deps.emit({ type: 'post-patched', postId: post.id, patch: settingsPatch(post, settings) });
+  entry.latestSetting = setting;
+  const show = (settings: Partial<PostSettings>) => {
+    own.shown(post.id, settings);
+    deps.emit({ type: 'post-patched', postId: post.id, patch: settingsPatch(settings) });
+  };
+  const settled = own.begin(post.id);
   show(withSetting(shown, setting, on));
   entry.tail = entry.tail.then(async () => {
-    const result = await setPostSetting(deps.api, post.id, setting, on);
-    if (result.ok) entry.confirmed = result.data;
-    if (entry.latest !== attempt) return;
-    chains.delete(post.id);
-    if (result.ok) {
-      show(result.data);
-      deps.announce(done);
-    } else {
-      show(entry.confirmed);
-      deps.fail(failed, result.error);
+    try {
+      const result = await setPostSetting(deps.api, post.id, setting, on);
+      if (result.ok) {
+        const wasMuted = entry.confirmed.muted;
+        entry.confirmed = result.data;
+        if (setting === 'muted' || result.data.muted !== wasMuted) notifications.invalidate();
+      }
+      if (entry.latest === attempt) {
+        chains.delete(post.id);
+        if (result.ok) {
+          show(result.data);
+          deps.announce(done);
+        } else {
+          show(entry.confirmed);
+          deps.fail(failed, result.error);
+        }
+      } else if (!result.ok && entry.latestSetting !== setting) {
+        // The change that followed shows the rest, and its answer all three.
+        show({ [setting]: entry.confirmed[setting] });
+        deps.fail(failed, result.error);
+      }
+    } finally {
+      settled();
     }
   });
   return entry.tail;

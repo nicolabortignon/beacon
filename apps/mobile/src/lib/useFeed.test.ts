@@ -308,9 +308,8 @@ describe('useFeed', () => {
     await server.last.answer(page([post(2), post(9)]));
     await refocus();
     expect(server.requests).toHaveLength(1);
-    const viewer = postViewer({ saved: false });
-    act(() => appEvents.emit({ type: 'post-patched', postId: pid(2), patch: { viewer } }));
-    expect(feed().state.items[0]?.viewer.saved).toBe(false);
+    act(() => appEvents.emit({ type: 'post-patched', postId: pid(2), patch: { settings: { muted: true } } }));
+    expect(feed().state.items[0]?.viewer.muted).toBe(true);
     expect(ids(feed().state.items)).toEqual([2, 9]);
   });
 });
