@@ -1,7 +1,11 @@
 //! Image headers: dimensions and frame counts without decoding any pixels.
 
+use zune_jpeg::JpegDecoder;
+use zune_jpeg::zune_core::bytestream::ZCursor;
+use zune_jpeg::zune_core::options::DecoderOptions;
+
 use crate::resize::fit;
-use crate::{ImageFormat, MediaError, VariantName};
+use crate::{ImageFormat, MediaError, VariantName, icc};
 
 /// What an image's header says about it.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -17,10 +21,13 @@ pub struct Dimensions {
     /// its peak for this image, not counting the uploaded bytes themselves. It's the image's
     /// weight in the server's memory budget.
     pub memory_estimate: u64,
-    /// The fewest bytes a file with this header can have: JPEG spends at least a bit on every
-    /// block of every component, and deflate expands PNG data at most 1,032 times. A shorter file
-    /// is refused before a buffer is allocated for the image it claims.
+    /// The fewest bytes of image data a file with this header can have: JPEG spends at least a
+    /// bit on every block of every component, and deflate expands PNG data at most 1,032 times.
+    /// A file with less is refused before a buffer is allocated for the image it claims.
     pub(crate) min_len: u64,
+    /// The file's bytes of image data: a JPEG's scans, up to its end-of-image marker, and the
+    /// whole file for other formats.
+    pub(crate) data_len: u64,
 }
 
 impl Dimensions {
@@ -83,198 +90,145 @@ fn le32(bytes: &[u8], at: usize) -> Option<u32> {
     Some(u32::from_le_bytes(bytes.get(at..at + 4)?.try_into().ok()?))
 }
 
-/// A JPEG frame header (SOF).
-struct JpegFrame {
-    width: u16,
-    height: u16,
+/// Options for zune-jpeg, reading headers or decoding: frames of at most `max_width` ×
+/// `max_height`, and no metadata larger than the largest ICC profile kept.
+pub(crate) fn jpeg_options(max_width: u32, max_height: u32) -> DecoderOptions {
+    DecoderOptions::default()
+        .set_max_width(max_width as usize)
+        .set_max_height(max_height as usize)
+        .jpeg_set_max_metadata_size(icc::MAX_BYTES)
+}
+
+/// A JPEG's headers up to its first scan, as zune-jpeg reads them.
+struct JpegHeader {
+    width: u32,
+    height: u32,
     progressive: bool,
+    /// Whether decoding keeps every DCT coefficient of the image until the last scan, as it does
+    /// for a progressive JPEG or one whose first scan lacks a component.
+    buffers_coefficients: bool,
     /// Horizontal and vertical sampling factors of each component.
-    sampling: Vec<(u8, u8)>,
+    sampling: Vec<(usize, usize)>,
+    /// Bytes of entropy-coded data, from the first scan to the end-of-image marker or the end of
+    /// the file.
+    data_len: usize,
 }
 
-fn probe_jpeg(bytes: &[u8]) -> Result<Dimensions, MediaError> {
-    if !bytes.starts_with(&[0xFF, 0xD8]) {
-        return Err(MediaError::unreadable("no JPEG start of image"));
+/// Reads a JPEG's headers with the decoder itself. Readers disagree on corner cases, such as
+/// whether a restart marker before the first scan has a segment, so a frame found by any other
+/// reader might not be the one that gets decoded.
+fn read_jpeg_header(bytes: &[u8]) -> Result<JpegHeader, MediaError> {
+    let bad = |reason: &str| MediaError::unreadable(format!("JPEG: {reason}"));
+    // Any size a JPEG can describe: the limits are checked afterwards, to say why.
+    let options = jpeg_options(u32::from(u16::MAX), u32::from(u16::MAX));
+    let mut decoder = JpegDecoder::new_with_options(ZCursor::new(bytes), options);
+    decoder.decode_headers().map_err(|e| bad(&e.to_string()))?;
+    let info = decoder.info().ok_or_else(|| bad("no headers"))?;
+    if info.sof.is_lossless() {
+        // Nothing shows lossless JPEGs, and decoding them isn't budgeted for.
+        return Err(bad("lossless JPEGs aren't supported"));
     }
-    let truncated = || MediaError::unreadable("JPEG ends before its first scan");
-    let mut at = 2;
-    let mut frame: Option<JpegFrame> = None;
-    loop {
-        // Decoders skip stray bytes before a marker, and any number of fill bytes.
-        while bytes.get(at).is_some_and(|&b| b != 0xFF) {
-            at += 1;
-        }
-        while bytes.get(at) == Some(&0xFF) {
-            at += 1;
-        }
-        let marker = *bytes.get(at).ok_or_else(truncated)?;
-        at += 1;
-        match marker {
-            // Not a marker, or one without a segment: TEM, RST0–7 and SOI.
-            0x00 | 0x01 | 0xD0..=0xD8 => {}
-            0xD9 => return Err(truncated()),
-            _ => {
-                let length = usize::from(be16(bytes, at).ok_or_else(truncated)?);
-                if length < 2 {
-                    return Err(MediaError::unreadable(
-                        "JPEG segment shorter than its length",
-                    ));
-                }
-                let segment = bytes
-                    .get(at + 2..at + length)
-                    .ok_or_else(|| MediaError::unreadable("JPEG segment runs past the end"))?;
-                if marker == 0xDA {
-                    let frame = frame.ok_or_else(|| {
-                        MediaError::unreadable("JPEG scan before its frame header")
-                    })?;
-                    let scan_components = *segment.first().ok_or_else(truncated)?;
-                    return Ok(jpeg_dimensions(&frame, scan_components, bytes.len()));
-                }
-                if matches!(marker, 0xC0..=0xC3 | 0xC5..=0xC7 | 0xC9..=0xCB | 0xCD..=0xCF) {
-                    if frame.is_some() {
-                        return Err(MediaError::unreadable("JPEG with two frame headers"));
-                    }
-                    frame = Some(parse_jpeg_frame(marker, segment)?);
-                }
-                at += length;
-            }
-        }
-    }
-}
-
-fn parse_jpeg_frame(marker: u8, segment: &[u8]) -> Result<JpegFrame, MediaError> {
-    let bad = |reason: &str| MediaError::unreadable(format!("JPEG frame header: {reason}"));
-    let (height, width) = (be16(segment, 1), be16(segment, 3));
-    let (Some(height), Some(width), Some(&count)) = (height, width, segment.get(5)) else {
-        return Err(bad("too short"));
-    };
-    if width == 0 {
+    if info.width == 0 {
         return Err(bad("zero width"));
     }
-    if height == 0 {
+    if info.height == 0 {
         // The height would come from a DNL marker after the first scan, too late to check it.
         return Err(bad("height set by a DNL marker"));
     }
-    if !(1..=4).contains(&count) {
-        return Err(bad("unsupported number of components"));
-    }
-    let components = segment
-        .get(6..6 + 3 * usize::from(count))
-        .ok_or_else(|| bad("too short"))?;
-    let sampling = components
-        .as_chunks::<3>()
-        .0
+    let buffers_coefficients = decoder
+        .buffers_all_coefficients()
+        .ok_or_else(|| bad("no headers"))?;
+    let progressive = decoder.decoded_scans().is_some();
+    let scan_start = decoder
+        .inner_reader()
+        .position()
+        .ok()
+        .and_then(|at| usize::try_from(at).ok())
+        .ok_or_else(|| bad("no scan"))?;
+    let layout = decoder
+        .raw_output()
+        .layout()
+        .ok_or_else(|| bad("no component layout"))?;
+    let sampling = layout
         .iter()
-        .map(|&[_, factors, _]| (factors >> 4, factors & 0x0F))
+        .take(usize::from(info.components))
+        .map(|plane| {
+            (
+                plane.horizontal_sampling_factor,
+                plane.vertical_sampling_factor,
+            )
+        })
         .collect::<Vec<_>>();
-    if sampling
-        .iter()
-        .any(|&(h, v)| !(1..=4).contains(&h) || !(1..=4).contains(&v))
+    if sampling.is_empty()
+        || sampling
+            .iter()
+            .any(|&(h, v)| !(1..=4).contains(&h) || !(1..=4).contains(&v))
     {
-        return Err(bad("sampling factor out of range"));
+        return Err(bad("sampling factors out of range"));
     }
-    Ok(JpegFrame {
-        width,
-        height,
-        progressive: matches!(marker, 0xC2 | 0xC6 | 0xCA | 0xCE),
+    let data_end = jpeg_scan_end(bytes, scan_start).unwrap_or(bytes.len());
+    Ok(JpegHeader {
+        width: u32::from(info.width),
+        height: u32::from(info.height),
+        progressive,
+        buffers_coefficients,
         sampling,
+        data_len: data_end.saturating_sub(scan_start),
     })
 }
 
-fn jpeg_dimensions(frame: &JpegFrame, scan_components: u8, input_len: usize) -> Dimensions {
-    let (width, height) = (u32::from(frame.width), u32::from(frame.height));
-    let channels = if frame.sampling.len() == 1 { 1 } else { 3 };
+fn probe_jpeg(bytes: &[u8]) -> Result<Dimensions, MediaError> {
+    let header = read_jpeg_header(bytes)?;
+    let (width, height) = (header.width, header.height);
+    let channels = if header.sampling.len() == 1 { 1 } else { 3 };
     let source = u64::from(width) * u64::from(height) * channels;
-    let h_max = u32::from(frame.sampling.iter().map(|s| s.0).max().unwrap_or(1));
-    let v_max = u32::from(frame.sampling.iter().map(|s| s.1).max().unwrap_or(1));
+    let h_max = header.sampling.iter().map(|s| s.0).max().unwrap_or(1) as u32;
+    let v_max = header.sampling.iter().map(|s| s.1).max().unwrap_or(1) as u32;
     let mcu_columns = u64::from(width.div_ceil(8 * h_max));
     let mcu_rows = u64::from(height.div_ceil(8 * v_max));
-    let blocks: u64 = frame
+    let blocks: u64 = header
         .sampling
         .iter()
-        .map(|&(h, v)| mcu_columns * u64::from(h) * mcu_rows * u64::from(v))
+        .map(|&(h, v)| mcu_columns * h as u64 * mcu_rows * v as u64)
         .sum();
-    // A progressive or non-interleaved JPEG keeps every DCT coefficient of every component until
-    // its last scan: 64 of them per block, two bytes each, plus a byte of bookkeeping per block.
-    let buffers_coefficients =
-        frame.progressive || usize::from(scan_components) != frame.sampling.len();
-    let coefficients = if buffers_coefficients {
+    // Kept coefficients: 64 of them per block, two bytes each, plus a byte of bookkeeping.
+    let coefficients = if header.buffers_coefficients {
         blocks * 129
     } else {
         0
     };
     // A baseline JPEG missing its end marker is decoded again from a copy of the file.
-    let retry = if frame.progressive {
+    let retry = if header.progressive {
         0
     } else {
-        input_len as u64
+        bytes.len() as u64
     };
-    Dimensions {
+    Ok(Dimensions {
         width,
         height,
         frames: 1,
         memory_estimate: pipeline_estimate(width, height, channels, source + coefficients + retry),
         min_len: blocks / 8,
-    }
+        data_len: header.data_len as u64,
+    })
 }
 
-/// Whether a JPEG's scans run all the way to its end-of-image marker, rather than stopping at the
-/// end of the file. Entropy-coded data can't contain a marker (a 0xFF byte there is followed by
-/// a stuffed 0x00 or a restart marker), so walking from marker to marker finds where each scan
-/// ends; the segments between progressive scans are skipped by their lengths.
-pub(crate) fn jpeg_reaches_end(bytes: &[u8]) -> bool {
-    // Past the segments before the first scan.
-    let mut at = 2;
+/// Where a JPEG's scans end: the offset of its end-of-image marker, found by walking from the
+/// first scan's entropy-coded data at `scan_start`, or `None` if the file stops first.
+/// Entropy-coded data can't contain a marker (a 0xFF byte there is followed by a stuffed 0x00 or
+/// a restart marker), so walking from marker to marker finds where each scan ends; the segments
+/// between progressive scans are skipped by their lengths.
+pub(crate) fn jpeg_scan_end(bytes: &[u8], scan_start: usize) -> Option<usize> {
+    let mut at = scan_start;
     loop {
-        while bytes.get(at).is_some_and(|&b| b != 0xFF) {
-            at += 1;
-        }
-        while bytes.get(at) == Some(&0xFF) {
-            at += 1;
-        }
-        let Some(&marker) = bytes.get(at) else {
-            return false;
-        };
-        at += 1;
-        match marker {
-            0x00 | 0x01 | 0xD0..=0xD8 => {}
-            0xD9 => return false,
-            _ => {
-                let Some(length) = be16(bytes, at) else {
-                    return false;
-                };
-                at += usize::from(length);
-                if marker == 0xDA {
-                    break;
-                }
-            }
-        }
-    }
-    // From the first scan on: entropy-coded data, segments between scans, and finally EOI.
-    loop {
-        let Some(offset) = bytes
-            .get(at..)
-            .and_then(|rest| rest.iter().position(|&b| b == 0xFF))
-        else {
-            return false;
-        };
-        at += offset + 1;
-        let Some(&marker) = bytes.get(at) else {
-            return false;
-        };
-        match marker {
+        at += bytes.get(at..)?.iter().position(|&b| b == 0xFF)? + 1;
+        match *bytes.get(at)? {
             // A stuffed zero, a restart marker, or a fill byte: still inside the scan.
-            0x00 | 0xD0..=0xD7 | 0xFF => {}
-            0xD9 => return true,
-            _ => {
-                let Some(length) = be16(bytes, at + 1) else {
-                    return false;
-                };
-                at += 1 + usize::from(length);
-                continue;
-            }
+            0x00 | 0xD0..=0xD7 => at += 1,
+            0xFF => {}
+            0xD9 => return Some(at - 1),
+            _ => at += 1 + usize::from(be16(bytes, at + 1)?),
         }
-        at += usize::from(marker != 0xFF);
     }
 }
 
@@ -319,6 +273,7 @@ fn probe_png(bytes: &[u8]) -> Result<Dimensions, MediaError> {
         frames: 1,
         memory_estimate: pipeline_estimate(width, height, channels, decoding),
         min_len: row * u64::from(height) / 1032,
+        data_len: bytes.len() as u64,
     })
 }
 
@@ -330,16 +285,8 @@ fn probe_webp(bytes: &[u8]) -> Result<Dimensions, MediaError> {
     let data = bytes.get(20..).unwrap_or_default();
     let (width, height, animated) = match bytes.get(12..16) {
         Some(b"VP8 ") => {
-            let frame = data.get(..10).ok_or_else(|| bad("too short"))?;
-            if frame[0] & 1 != 0 {
-                return Err(bad("the first frame isn't a key frame"));
-            }
-            if frame[3..6] != [0x9D, 0x01, 0x2A] {
-                return Err(bad("no VP8 start code"));
-            }
-            let width = le16(frame, 6).unwrap_or_default() & 0x3FFF;
-            let height = le16(frame, 8).unwrap_or_default() & 0x3FFF;
-            (u32::from(width), u32::from(height), false)
+            let (width, height) = vp8_size(data)?;
+            (width, height, false)
         }
         Some(b"VP8L") => {
             let header = data.get(..5).ok_or_else(|| bad("too short"))?;
@@ -353,7 +300,9 @@ fn probe_webp(bytes: &[u8]) -> Result<Dimensions, MediaError> {
             let header = data.get(..10).ok_or_else(|| bad("too short"))?;
             let width = le24(header, 4).unwrap_or_default() + 1;
             let height = le24(header, 7).unwrap_or_default() + 1;
-            (width, height, header[0] & 0x02 != 0)
+            let animated = header[0] & 0x02 != 0;
+            check_lossy_size(bytes, (width, height), animated)?;
+            (width, height, animated)
         }
         _ => return Err(bad("unknown first chunk")),
     };
@@ -371,7 +320,100 @@ fn probe_webp(bytes: &[u8]) -> Result<Dimensions, MediaError> {
         memory_estimate: pipeline_estimate(width, height, 4, decoding),
         // Lossless WebP can describe a whole image of one colour in a few bytes.
         min_len: 0,
+        data_len: bytes.len() as u64,
     })
+}
+
+/// The size in a VP8 key frame's header.
+fn vp8_size(frame: &[u8]) -> Result<(u32, u32), MediaError> {
+    let bad = |reason: &str| MediaError::unreadable(format!("WebP header: {reason}"));
+    let frame = frame.get(..10).ok_or_else(|| bad("too short"))?;
+    if frame[0] & 1 != 0 {
+        return Err(bad("the first frame isn't a key frame"));
+    }
+    if frame[3..6] != [0x9D, 0x01, 0x2A] {
+        return Err(bad("no VP8 start code"));
+    }
+    let width = le16(frame, 6).unwrap_or_default() & 0x3FFF;
+    let height = le16(frame, 8).unwrap_or_default() & 0x3FFF;
+    Ok((u32::from(width), u32::from(height)))
+}
+
+/// A chunk of a RIFF file: its name, its data as far as the file goes, and where the next chunk
+/// starts by its declared size.
+struct RiffChunk<'a> {
+    name: &'a [u8],
+    data: &'a [u8],
+    next: usize,
+}
+
+fn riff_chunk(bytes: &[u8], at: usize) -> Option<RiffChunk<'_>> {
+    let name = bytes.get(at..at.checked_add(4)?)?;
+    let size = le32(bytes, at + 4)? as usize;
+    let start = at + 8;
+    let end = start.saturating_add(size);
+    Some(RiffChunk {
+        name,
+        data: &bytes[start..end.min(bytes.len())],
+        next: end.saturating_add(size & 1),
+    })
+}
+
+/// Checks that the lossy bitstream an extended WebP decodes is the size the decoder expects: the
+/// canvas, or in an animation the first frame. image-webp's VP8 decoder allocates for the size in
+/// its own header and compares only afterwards; its lossless decoder compares first. The
+/// bitstream is found as image-webp finds it: the first VP8 chunk among the top-level chunks, or
+/// the first frame's first chunk, where whatever follows an ALPH chunk is read as VP8.
+fn check_lossy_size(bytes: &[u8], canvas: (u32, u32), animated: bool) -> Result<(), MediaError> {
+    let bad = |reason: String| MediaError::unreadable(format!("WebP: {reason}"));
+    let check = |data: &[u8], expected: (u32, u32)| {
+        let found = vp8_size(data)?;
+        if found == expected {
+            Ok(())
+        } else {
+            Err(bad(format!(
+                "image data of {}×{} for a {}×{} image",
+                found.0, found.1, expected.0, expected.1
+            )))
+        }
+    };
+
+    // The top-level chunks after VP8X, as far as the RIFF size says, or the file goes.
+    let vp8x_size = le32(bytes, 16).unwrap_or_default() as usize;
+    let mut at = 20_usize.saturating_add(vp8x_size.saturating_add(vp8x_size & 1));
+    let riff_size = le32(bytes, 4).unwrap_or_default() as usize;
+    let end = at.saturating_add(riff_size.saturating_sub(12));
+    let (mut lossy, mut frame) = (None, None);
+    while at < end {
+        let Some(chunk) = riff_chunk(bytes, at) else {
+            break;
+        };
+        match chunk.name {
+            b"VP8 " if lossy.is_none() => lossy = Some(chunk.data),
+            b"ANMF" if frame.is_none() => frame = Some(at + 8),
+            _ => {}
+        }
+        at = chunk.next;
+    }
+    if !animated {
+        return lossy.map_or(Ok(()), |data| check(data, canvas));
+    }
+    // An animation without frames is refused by the decoder.
+    let Some(frame) = frame else {
+        return Ok(());
+    };
+    let (Some(width), Some(height)) = (le24(bytes, frame + 6), le24(bytes, frame + 9)) else {
+        return Err(bad("animation frame too short".to_owned()));
+    };
+    let Some(first) = riff_chunk(bytes, frame + 16) else {
+        return Err(bad("animation frame without image data".to_owned()));
+    };
+    let lossy = match first.name {
+        b"VP8L" => return Ok(()),
+        b"ALPH" => riff_chunk(bytes, first.next).map_or(&[][..], |after| after.data),
+        _ => first.data,
+    };
+    check(lossy, (width + 1, height + 1))
 }
 
 /// What walking a GIF's blocks found.
@@ -402,6 +444,7 @@ impl GifScan {
             frames: self.frames,
             memory_estimate: 5 * canvas + input_len as u64 + resizing + 4 * large + OVERHEAD,
             min_len: 0,
+            data_len: input_len as u64,
         }
     }
 }
@@ -633,27 +676,65 @@ pub(crate) mod tests {
     }
 
     #[test]
-    fn a_jpeg_reaches_its_end_only_with_every_scan_whole() {
+    fn only_huffman_coded_dct_jpegs_are_read() {
+        // Baseline, extended sequential and progressive.
+        for sof in [0xC0, 0xC1, 0xC2] {
+            assert_eq!(
+                size(&jpeg_header(sof, 64, 48, 3), ImageFormat::Jpeg),
+                (64, 48, 1)
+            );
+        }
+        // Lossless, hierarchical and arithmetic-coded frames.
+        for sof in [0xC3, 0xC5, 0xC9, 0xCA, 0xCB] {
+            assert!(
+                matches!(
+                    probe(&jpeg_header(sof, 64, 48, 3), ImageFormat::Jpeg),
+                    Err(MediaError::Unreadable { .. })
+                ),
+                "{sof:#04X}"
+            );
+        }
+    }
+
+    #[test]
+    fn a_jpeg_scan_ends_only_at_the_end_marker() {
         let header = jpeg_header(0xC2, 16, 16, 1);
+        let start = header.len();
         let with = |tail: &[u8]| [header.as_slice(), tail].concat();
         // Entropy data with a stuffed 0xFF and a restart marker, then the end.
         let whole = with(&[0x12, 0xFF, 0x00, 0x34, 0xFF, 0xD0, 0x56, 0xFF, 0xD9]);
-        assert!(jpeg_reaches_end(&whole));
+        assert_eq!(jpeg_scan_end(&whole, start), Some(whole.len() - 2));
         // Anything after the end, such as appended HTML, doesn't matter.
-        assert!(jpeg_reaches_end(&[whole.as_slice(), b"<html>"].concat()));
+        let html = [whole.as_slice(), b"<html>"].concat();
+        assert_eq!(jpeg_scan_end(&html, start), Some(whole.len() - 2));
         // A second scan after a table segment.
         let mut second = vec![0x12, 0xFF, 0xC4, 0x00, 0x04, 0xFF, 0xD9];
         second.extend_from_slice(&[0xFF, 0xDA, 0x00, 0x08, 1, 1, 0, 0, 63, 0, 0x78, 0xFF, 0xD9]);
-        assert!(jpeg_reaches_end(&with(&second)));
-        // Cut anywhere, or missing its end marker, it doesn't.
-        for end in header.len()..whole.len() {
-            assert!(!jpeg_reaches_end(&whole[..end]), "cut at {end}");
+        let two_scans = with(&second);
+        assert_eq!(jpeg_scan_end(&two_scans, start), Some(two_scans.len() - 2));
+        // Cut anywhere, or missing its end marker, it doesn't end.
+        for end in start..whole.len() {
+            assert_eq!(jpeg_scan_end(&whole[..end], start), None, "cut at {end}");
         }
         // An end marker's bytes inside a segment between scans aren't the end.
         let hidden = with(&[0x12, 0xFF, 0xFE, 0x00, 0x06, b'x', 0xFF, 0xD9, b'y', 0x9A]);
-        assert!(!jpeg_reaches_end(&hidden));
-        // No scan at all.
-        assert!(!jpeg_reaches_end(&[0xFF, 0xD8, 0xFF, 0xD9]));
+        assert_eq!(jpeg_scan_end(&hidden, start), None);
+    }
+
+    #[test]
+    fn jpeg_image_data_is_counted_in_the_scans() {
+        let header = jpeg_header(0xC0, 16, 16, 1);
+        let whole = [header.as_slice(), &[0x12, 0x34, 0xFF, 0xD9]].concat();
+        let data_len = |bytes: &[u8]| probe(bytes, ImageFormat::Jpeg).unwrap().data_len;
+        assert_eq!(data_len(&whole), 2);
+        // Not what follows the end marker, nor metadata before the frame.
+        assert_eq!(data_len(&[whole.as_slice(), &[0; 1000]].concat()), 2);
+        let mut with_comment = whole.clone();
+        let comment = [&[0xFF, 0xFE, 0x03, 0xEA][..], &[b'x'; 1000]].concat();
+        with_comment.splice(2..2, comment);
+        assert_eq!(data_len(&with_comment), 2);
+        // A file cut short counts to its end.
+        assert_eq!(data_len(&whole[..whole.len() - 2]), 2);
     }
 
     #[test]
@@ -719,6 +800,100 @@ pub(crate) mod tests {
         }
         for end in 0..lossy.len() {
             assert!(probe(&lossy[..end], ImageFormat::WebP).is_err(), "{end}");
+        }
+    }
+
+    #[test]
+    fn extended_webp_lossy_data_must_be_the_size_of_its_canvas_or_first_frame() {
+        let chunk = |name: &[u8; 4], data: &[u8]| {
+            let mut out = name.to_vec();
+            out.extend_from_slice(&(data.len() as u32).to_le_bytes());
+            out.extend_from_slice(data);
+            if data.len() % 2 == 1 {
+                out.push(0);
+            }
+            out
+        };
+        let file = |chunks: &[Vec<u8>]| {
+            let body = chunks.concat();
+            let mut out = b"RIFF".to_vec();
+            out.extend_from_slice(&(4 + body.len() as u32).to_le_bytes());
+            out.extend_from_slice(b"WEBP");
+            out.extend_from_slice(&body);
+            out
+        };
+        let size_minus_one = |width: u32, height: u32| {
+            [
+                &(width - 1).to_le_bytes()[..3],
+                &(height - 1).to_le_bytes()[..3],
+            ]
+            .concat()
+        };
+        let vp8x = |flags: u8, width: u32, height: u32| {
+            chunk(
+                b"VP8X",
+                &[&[flags, 0, 0, 0][..], &size_minus_one(width, height)].concat(),
+            )
+        };
+        let vp8 = |width: u16, height: u16| {
+            let mut data = vec![0x10, 0x02, 0x00, 0x9D, 0x01, 0x2A];
+            data.extend_from_slice(&width.to_le_bytes());
+            data.extend_from_slice(&height.to_le_bytes());
+            chunk(b"VP8 ", &data)
+        };
+        let frame = |width: u32, height: u32, chunks: &[Vec<u8>]| {
+            let mut data = vec![0; 6];
+            data.extend_from_slice(&size_minus_one(width, height));
+            data.extend_from_slice(&[100, 0, 0, 0]);
+            data.extend_from_slice(&chunks.concat());
+            chunk(b"ANMF", &data)
+        };
+        let (icc, alpha, anim) = (
+            chunk(b"ICCP", &[0; 5]),
+            chunk(b"ALPH", &[0, 0]),
+            chunk(b"ANIM", &[0; 6]),
+        );
+
+        // Read: the lossy data is the size of the canvas, or of the first frame; later frames
+        // aren't decoded.
+        for bytes in [
+            file(&[vp8x(0x20, 640, 480), icc.clone(), vp8(640, 480)]),
+            file(&[vp8x(0x10, 640, 480), alpha.clone(), vp8(640, 480)]),
+            file(&[
+                vp8x(0x02, 640, 480),
+                anim.clone(),
+                frame(320, 240, &[vp8(320, 240)]),
+                frame(640, 480, &[vp8(1, 1)]),
+            ]),
+            file(&[
+                vp8x(0x12, 640, 480),
+                anim.clone(),
+                frame(320, 240, &[alpha.clone(), vp8(320, 240)]),
+            ]),
+        ] {
+            assert_eq!(size(&bytes, ImageFormat::WebP), (640, 480, 1), "{bytes:?}");
+        }
+        // Refused: it's another size, whatever a later chunk says.
+        for bytes in [
+            file(&[vp8x(0, 640, 480), vp8(641, 480), vp8(640, 480)]),
+            file(&[
+                vp8x(0x02, 640, 480),
+                anim.clone(),
+                frame(320, 240, &[vp8(640, 480)]),
+            ]),
+            file(&[
+                vp8x(0x12, 640, 480),
+                anim.clone(),
+                frame(320, 240, &[alpha.clone(), vp8(320, 241)]),
+            ]),
+        ] {
+            assert!(
+                matches!(
+                    probe(&bytes, ImageFormat::WebP),
+                    Err(MediaError::Unreadable { .. })
+                ),
+                "{bytes:?}"
+            );
         }
     }
 

@@ -6,10 +6,9 @@ use std::io::Cursor;
 use zune_jpeg::JpegDecoder;
 use zune_jpeg::zune_core::bytestream::ZCursor;
 use zune_jpeg::zune_core::colorspace::ColorSpace;
-use zune_jpeg::zune_core::options::DecoderOptions;
 
 use crate::pixels::{Orientation, Pixels};
-use crate::{Dimensions, ImageFormat, ImageLimits, MediaError, exif, icc, probe};
+use crate::{Dimensions, ImageFormat, MediaError, exif, icc, probe};
 
 /// What decoding keeps.
 pub(crate) struct Decoded {
@@ -29,15 +28,15 @@ fn unreadable(format: &str, error: impl std::fmt::Display) -> MediaError {
     MediaError::unreadable(format!("{format}: {error}"))
 }
 
-/// Decodes a JPEG, PNG or WebP whose header gave `dimensions`, already checked against `limits`.
+/// Decodes a JPEG, PNG or WebP whose header gave `dimensions`, already checked against the
+/// limits.
 pub(crate) fn decode(
     bytes: &[u8],
     format: ImageFormat,
     dimensions: &Dimensions,
-    limits: &ImageLimits,
 ) -> Result<Decoded, MediaError> {
     let decoded = match format {
-        ImageFormat::Jpeg => jpeg(bytes, limits)?,
+        ImageFormat::Jpeg => jpeg(bytes, dimensions)?,
         ImageFormat::Png => png(bytes)?,
         ImageFormat::WebP => webp(bytes)?,
         ImageFormat::Gif => {
@@ -61,12 +60,9 @@ pub(crate) fn decode(
     })
 }
 
-fn jpeg(bytes: &[u8], limits: &ImageLimits) -> Result<Decoded, MediaError> {
-    let max_side = limits.max_side as usize;
-    let options = DecoderOptions::default()
-        .set_max_width(max_side)
-        .set_max_height(max_side)
-        .jpeg_set_max_metadata_size(icc::MAX_BYTES);
+fn jpeg(bytes: &[u8], dimensions: &Dimensions) -> Result<Decoded, MediaError> {
+    // The probe read the headers with this decoder too, and no larger frame gets through.
+    let options = probe::jpeg_options(dimensions.width, dimensions.height);
     let mut decoder = JpegDecoder::new_with_options(ZCursor::new(bytes), options);
     decoder
         .decode_headers()
@@ -74,6 +70,17 @@ fn jpeg(bytes: &[u8], limits: &ImageLimits) -> Result<Decoded, MediaError> {
     let (width, height) = decoder
         .dimensions()
         .ok_or_else(|| MediaError::unreadable("JPEG without dimensions"))?;
+    if (width, height) != (dimensions.width as usize, dimensions.height as usize) {
+        return Err(MediaError::unreadable(
+            "JPEG headers read differently twice",
+        ));
+    }
+    let scan_start = decoder
+        .inner_reader()
+        .position()
+        .ok()
+        .and_then(|at| usize::try_from(at).ok())
+        .ok_or_else(|| MediaError::unreadable("JPEG without a scan"))?;
     let grey = matches!(
         decoder.input_colorspace(),
         Some(ColorSpace::Luma | ColorSpace::LumaA)
@@ -94,7 +101,7 @@ fn jpeg(bytes: &[u8], limits: &ImageLimits) -> Result<Decoded, MediaError> {
     // Left to itself, the decoder fills whatever a truncated file lacks with grey and calls it a
     // success, so the file's structure is checked first. (Its incremental mode would report the
     // truncation instead, but keeps a second copy of a progressive JPEG's coefficients.)
-    if probe::jpeg_reaches_end(bytes) {
+    if probe::jpeg_scan_end(bytes, scan_start).is_some() {
         decoder
             .decode_into(&mut data)
             .map_err(|e| unreadable("JPEG", e))?;

@@ -36,8 +36,8 @@ pub fn process_image(
     }
     let dimensions = probe(bytes, format)?;
     limits.check(&dimensions)?;
-    check_plausible(bytes, &dimensions)?;
-    let decoded = decode::decode(bytes, format, &dimensions, limits)?;
+    check_plausible(&dimensions)?;
+    let decoded = decode::decode(bytes, format, &dimensions)?;
     let (variants, placeholder) = still_variants(
         decoded.pixels,
         decoded.icc,
@@ -53,15 +53,13 @@ pub fn process_image(
     })
 }
 
-/// Refuses a file too small to hold the image its header claims (see [`Dimensions`]), before a
-/// buffer is allocated for it.
-fn check_plausible(bytes: &[u8], dimensions: &Dimensions) -> Result<(), MediaError> {
-    if (bytes.len() as u64) < dimensions.min_len {
+/// Refuses a file with too little image data for the image its header claims (see
+/// [`Dimensions`]), before a buffer is allocated for it.
+fn check_plausible(dimensions: &Dimensions) -> Result<(), MediaError> {
+    if dimensions.data_len < dimensions.min_len {
         return Err(MediaError::unreadable(format!(
-            "{} bytes can't hold a {}×{} image",
-            bytes.len(),
-            dimensions.width,
-            dimensions.height
+            "{} bytes of image data can't hold a {}×{} image",
+            dimensions.data_len, dimensions.width, dimensions.height
         )));
     }
     Ok(())
