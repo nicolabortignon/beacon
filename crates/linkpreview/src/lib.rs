@@ -19,6 +19,9 @@
 //!     `<title>` and `<meta name="description">`;
 //!   - an image is kept only if it's at most 5 MiB and its bytes say JPEG, PNG, GIF or WebP. A
 //!     link straight to such an image becomes a preview of it, titled with its file name;
+//!   - a whole preview reads at most 16,384 pieces of bodies, as the connection delivers them,
+//!     since each costs CPU time however few its bytes: a page sent in tinier pieces keeps what
+//!     came in them, and an image fails;
 //!   - the only identifying header is `User-Agent: Mozilla/5.0 (compatible;
 //!     BeaconLinkPreview/<version>)`. No cookies, referrer or language are sent.
 //! - Text is cleaned for display: entities decoded; control characters and invisible format

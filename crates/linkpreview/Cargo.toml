@@ -25,6 +25,7 @@ webpki-roots.workspace = true
 [dev-dependencies]
 # The integration tests in tests/ use the test seam the way the server's tests will.
 beacon-linkpreview = { path = ".", features = ["test-util"] }
+cpu-time.workspace = true
 
 [lints]
 workspace = true

@@ -15,6 +15,8 @@ argon2 = "0.6.0"
 axum = "0.8.9"
 base64 = "0.22.1"
 clap = { version = "4.6.10", features = ["derive"] }
+# Tests: a thread's CPU time, to check that hostile responses cost the link previewer little.
+cpu-time = "1.0.0"
 # Link previews: decodes pages in their declared charset, as the WHATWG Encoding Standard says.
 encoding_rs = "0.8.44"
 # Query strings: the same parser serde_urlencoded uses, so failing fields can be named.

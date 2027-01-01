@@ -8,7 +8,7 @@ use std::time::Duration;
 
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio::net::{TcpListener, TcpStream};
-use tokio::task::JoinHandle;
+use tokio::sync::oneshot;
 use url::Url;
 
 /// A request the server received.
@@ -39,6 +39,12 @@ pub enum Reply {
     },
     /// `prefix`, then chunks of filler until the client goes away.
     Endless {
+        content_type: String,
+        prefix: Vec<u8>,
+    },
+    /// `prefix`, then chunks of one byte, each written on its own, until the client goes away:
+    /// the most pieces for the fewest bytes.
+    Drip {
         content_type: String,
         prefix: Vec<u8>,
     },
@@ -93,41 +99,79 @@ impl Reply {
 pub struct Server {
     pub addr: SocketAddr,
     requests: Arc<Mutex<Vec<Request>>>,
-    /// Body bytes written by `Reply::Endless` replies.
+    /// Body bytes sent by `Reply::Endless` and `Reply::Drip` replies after their prefix.
     pub endless_bytes: Arc<AtomicUsize>,
-    task: JoinHandle<()>,
+    /// Dropped with the server, which stops it accepting connections.
+    _stop: oneshot::Sender<()>,
 }
 
 type Handler = Arc<dyn Fn(&Request) -> Reply + Send + Sync>;
 
 impl Server {
+    /// A server on the test's own runtime.
     pub async fn start(handler: impl Fn(&Request) -> Reply + Send + Sync + 'static) -> Server {
         let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let (server, accepting) = Server::new(listener, Arc::new(handler));
+        tokio::spawn(accepting);
+        server
+    }
+
+    /// A server on a thread and runtime of its own, so it sends as fast as it can while the test
+    /// measures the CPU time of its own thread. Dropping the server ends its runtime, and every
+    /// connection with it.
+    pub fn start_on_own_thread(
+        handler: impl Fn(&Request) -> Reply + Send + Sync + 'static,
+    ) -> Server {
+        let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        listener.set_nonblocking(true).unwrap();
+        let (ready, started) = std::sync::mpsc::channel();
+        std::thread::spawn(move || {
+            let runtime = tokio::runtime::Builder::new_current_thread()
+                .enable_all()
+                .build()
+                .unwrap();
+            let listener = runtime.block_on(async { TcpListener::from_std(listener).unwrap() });
+            let (server, accepting) = Server::new(listener, Arc::new(handler));
+            ready.send(server).unwrap();
+            runtime.block_on(accepting);
+        });
+        started.recv().unwrap()
+    }
+
+    /// The server, and the future that accepts its connections until the server is dropped.
+    fn new(listener: TcpListener, handler: Handler) -> (Server, impl Future<Output = ()>) {
         let addr = listener.local_addr().unwrap();
         let requests = Arc::new(Mutex::new(Vec::new()));
         let endless_bytes = Arc::new(AtomicUsize::new(0));
-        let handler: Handler = Arc::new(handler);
-        let task = tokio::spawn({
+        let (stop, stopped) = oneshot::channel();
+        let accepting = {
             let requests = requests.clone();
             let endless_bytes = endless_bytes.clone();
             async move {
-                while let Ok((stream, _)) = listener.accept().await {
-                    tokio::spawn(serve(
-                        stream,
-                        addr,
-                        handler.clone(),
-                        requests.clone(),
-                        endless_bytes.clone(),
-                    ));
+                let accept = async {
+                    while let Ok((stream, _)) = listener.accept().await {
+                        tokio::spawn(serve(
+                            stream,
+                            addr,
+                            handler.clone(),
+                            requests.clone(),
+                            endless_bytes.clone(),
+                        ));
+                    }
+                };
+                tokio::select! {
+                    () = accept => {}
+                    _ = stopped => {}
                 }
             }
-        });
-        Server {
+        };
+        let server = Server {
             addr,
             requests,
             endless_bytes,
-            task,
-        }
+            _stop: stop,
+        };
+        (server, accepting)
     }
 
     pub fn url(&self, path: &str) -> Url {
@@ -143,12 +187,6 @@ impl Server {
             .into_iter()
             .map(|request| request.path)
             .collect()
-    }
-}
-
-impl Drop for Server {
-    fn drop(&mut self) {
-        self.task.abort();
     }
 }
 
@@ -195,6 +233,22 @@ async fn serve(
             let filler = vec![b'x'; 16 * 1024];
             while write_chunk(&mut stream, &filler).await.is_ok() {
                 endless_bytes.fetch_add(filler.len(), Ordering::Relaxed);
+            }
+        }
+        Reply::Drip {
+            content_type,
+            prefix,
+        } => {
+            // Each write leaves as a packet of its own.
+            let _ = stream.set_nodelay(true);
+            if write_chunked_head(&mut stream, &content_type, &prefix)
+                .await
+                .is_err()
+            {
+                return;
+            }
+            while stream.write_all(b"1\r\n \r\n").await.is_ok() {
+                endless_bytes.fetch_add(1, Ordering::Relaxed);
             }
         }
         Reply::Stall {
