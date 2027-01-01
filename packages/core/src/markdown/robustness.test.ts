@@ -352,6 +352,8 @@ const INDENTS: [name: string, source: string, line: number | null][] = [
   ['a later definition that text follows on its line is a paragraph', '[r]: /a\n\n>> [r]:\n    # x', 4],
   ['text right after a later definition continues its paragraph lazily', '[r]: /a\n>> [R]:\n    #\n[a][r]', null],
   ['a heading in a lazy paragraph after a later definition', '[a][r]\n\n>> [r]:\n>     /x "t"\n>> [ r ]:\n      ```\n> [r]:\n\t# h', 8],
+  ['later definitions after a later definition, lazily', '>> - [r]: /a\n> [r]:\n    ```\n>> [r]:\n>     ```\n\n[a][r]', null],
+  ['a later definition after a later definition in a new quote', '[a][r]\n\n- [r]: /a\n>> [ r ]:\n\t***\n[r]:\n\t***', null],
   // Known false positive: the quote marker that the list item indents 4 columns reads as text.
   ['a quote continued inside a list item with a two-digit number', '10. > quoted\n    > more', 2],
 ];

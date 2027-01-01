@@ -151,7 +151,28 @@ function ambiguousDefinitionLine(token: Token, quotes: number, items: number, li
 }
 
 /** `[label]:` alone: a paragraph that markdown-it ended before a definition's destination. */
-const DEFINITION_START = /^\[((?:[^\\[\]]|\\[\s\S])+)\]:[ \t]*$/;
+const DEFINITION_START = /^\[((?:[^\\[\]]|\\[\s\S])+)\]:/;
+
+/** Whether `line` from `at` holds a definition's destination and maybe its title, and nothing else. */
+function completesDefinition(line: string, at: number, md: MarkdownIt): boolean {
+  const skipSpaces = (from: number) => {
+    while (line[from] === ' ' || line[from] === '\t') from++;
+    return from;
+  };
+  const destination = md.helpers.parseLinkDestination(line, skipSpaces(at), line.length);
+  if (!destination.ok) return false;
+  const titleStart = skipSpaces(destination.pos);
+  if (titleStart === line.length) return true;
+  const title = md.helpers.parseLinkTitle(line, titleStart, line.length);
+  return title.ok && skipSpaces(title.pos) === line.length;
+}
+
+/** The label of `[label]:` alone on `text`, normalised as markdown-it does, or null. */
+function labelAlone(text: string, md: MarkdownIt): string | null {
+  const start = DEFINITION_START.exec(text);
+  if (start?.[1] === undefined || text.slice(start[0].length).trim() !== '') return null;
+  return md.utils.normalizeReference(start[1]);
+}
 
 /**
  * Whether a paragraph markdown-it read as `content`, ended by indented code whose first line is
@@ -160,35 +181,56 @@ const DEFINITION_START = /^\[((?:[^\\[\]]|\\[\s\S])+)\]:[ \t]*$/;
  * server, ignores every later definition of a label.
  */
 function isLaterDefinition(content: string, line: string, labels: Set<string>, md: MarkdownIt): boolean {
-  const label = DEFINITION_START.exec(content)?.[1];
-  if (label === undefined || !labels.has(md.utils.normalizeReference(label))) return false;
-  const skipSpaces = (at: number) => {
-    while (line[at] === ' ' || line[at] === '\t') at++;
-    return at;
-  };
-  const destination = md.helpers.parseLinkDestination(line, skipSpaces(0), line.length);
-  if (!destination.ok) return false;
-  const titleStart = skipSpaces(destination.pos);
-  if (titleStart === line.length) return true;
-  const title = md.helpers.parseLinkTitle(line, titleStart, line.length);
-  return title.ok && skipSpaces(title.pos) === line.length;
+  const label = labelAlone(content, md);
+  return label !== null && labels.has(label) && completesDefinition(line, 0, md);
 }
 
 /**
- * The 0-based number of the first ambiguous line of the paragraph that CommonMark goes on with
- * from line `from`, inside `quotes` block quotes and `items` list items, or null. Its lines are
- * lazy, whatever blocks markdown-it makes of them: it ends at a blank line, at a line with more
- * quote markers, or at one that starts a block less than 4 columns in.
+ * The 0-based number of the first ambiguous line of what CommonMark goes on with from line `from`,
+ * inside `quotes` block quotes and `items` list items, after a later definition, or null. Its lines
+ * are lazy, whatever blocks markdown-it makes of them, up to a blank line, a line with more quote
+ * markers or one that starts a block less than 4 columns in. More definitions can come first: a
+ * later one is skipped, and the line after a first one's `[label]:` is read with the line rule, as
+ * the server reads it. What follows them is the paragraph.
  */
-function ambiguousLazyLine(from: number, quotes: number, items: number, lines: string[]): number | null {
-  for (let line = from; line < lines.length; line++) {
-    const source = lines[line] ?? '';
-    if (source.trim() === '') return null;
+function ambiguousLazyLine(
+  from: number,
+  quotes: number,
+  items: number,
+  lines: string[],
+  labels: Set<string>,
+  md: MarkdownIt,
+): number | null {
+  const lazy = (line: number) => {
+    const source = lines[line];
+    if (source === undefined || source.trim() === '') return null;
     const read = readContinuationLine(source);
-    if (isAmbiguous(read, quotes, items)) return line;
     if (read.quoteMarkers > quotes || (read.indent < 4 && startsABlock(source, read.textStart))) return null;
+    return { source, read };
+  };
+  let definitions = true;
+  for (let line = from; ; line++) {
+    const current = lazy(line);
+    if (current === null) return null;
+    const text = current.source.slice(current.read.textStart);
+    if (definitions) {
+      const label = labelAlone(text, md);
+      const next = label === null ? null : lazy(line + 1);
+      if (label !== null && next !== null && completesDefinition(next.source, next.read.textStart, md)) {
+        if (!labels.has(label) && isAmbiguous(next.read, quotes, items)) return line + 1;
+        labels.add(label);
+        line++;
+        continue;
+      }
+      const start = DEFINITION_START.exec(text);
+      if (start?.[1] !== undefined && completesDefinition(text, start[0].length, md)) {
+        labels.add(md.utils.normalizeReference(start[1]));
+        continue;
+      }
+      definitions = false;
+    }
+    if (isAmbiguous(current.read, quotes, items)) return line;
   }
-  return null;
 }
 
 /**
@@ -256,7 +298,7 @@ export function ambiguousIndentLine(tokens: Token[], source: string, md: Markdow
         if (start === leafEnd && afterParagraph && start !== containerStart) {
           const firstLine = token.content.split('\n')[0] ?? '';
           if (paragraph === null || !isLaterDefinition(paragraph.content, firstLine, labels, md)) return start + 1;
-          found = ambiguousLazyLine(start + 1, paragraph.quotes, paragraph.items, sourceLines());
+          found = ambiguousLazyLine(start + 1, paragraph.quotes, paragraph.items, sourceLines(), labels, md);
         }
         leafEnd = end;
         afterParagraph = false;
