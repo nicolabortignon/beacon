@@ -1,6 +1,7 @@
 import {cleanup} from '@testing-library/react';
 import {afterEach, beforeEach, vi} from 'vitest';
 import {closeAllToasts} from '../lib/toast';
+import {resetAnnouncer} from '../ui/announce';
 
 // Browser APIs the composer's editor (Lexical) relies on, set before any test imports it.
 if (typeof window !== 'undefined') {
@@ -80,4 +81,6 @@ afterEach(() => {
   cleanup();
   // S2's toast queue is global: a toast from one test mustn't show up in the next.
   closeAllToasts();
+  // So is the announcer's live region: a message from one test mustn't be heard in the next.
+  resetAnnouncer();
 });
