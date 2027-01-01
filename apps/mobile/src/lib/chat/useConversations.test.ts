@@ -5,13 +5,12 @@
 import { act, cleanup, renderHook } from '@testing-library/react';
 import { createElement, type ReactNode } from 'react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { ada, directConversation, groupConversation, message, messageId } from '../../test/chatFixtures';
+import { ada, directConversation, groupConversation, me, message, messageId } from '../../test/chatFixtures';
 import { fakeServer } from '../../test/fakeServer';
-import { createApiClient } from '../api';
 import { LIVE_FALLBACK_POLL_MS, LiveContext } from '../live/context';
 import { CONVERSATIONS_REFRESH_MS, createConversationsStore, isListLoaded } from './conversations';
 import { createOutbox } from './outbox';
-import { useChatSignOut, useConversations } from './useConversations';
+import { useChatSession, useConversations } from './useConversations';
 
 const app = vi.hoisted(() => ({ state: 'active', listeners: new Set<(next: string) => void>() }));
 const focus = vi.hoisted(() => ({ screens: new Set<() => void>() }));
@@ -151,14 +150,38 @@ describe('useConversations', () => {
   });
 });
 
-describe('useChatSignOut', () => {
-  it('forgets the conversations and unsent messages when the tabs go', () => {
+describe('useChatSession', () => {
+  function sessionSetup() {
+    const server = fakeServer();
     const store = createConversationsStore();
     store.dispatch({ type: 'start', request: 'search', requestId: 1 });
     store.dispatch({ type: 'page', requestId: 1, page: page() });
-    const outbox = createOutbox({ send: () => new Promise(() => undefined) });
-    outbox.send(createApiClient({ baseUrl: 'https://beacon.example.com' }), 'k-1', 'Hello');
-    const hook = renderHook(() => useChatSignOut(store, outbox));
+    const outbox = createOutbox({ newKey: () => 'key-1' });
+    const hook = renderHook(() => useChatSession(server.api, store, outbox));
+    const sends = () => server.requests.filter((request) => request.method === 'POST');
+    return { ...server, store, outbox, hook, sends };
+  }
+
+  it('moves a conversation to the top once the reader’s message is sent, without the stream', async () => {
+    const { api, store, outbox, sends } = sessionSetup();
+    outbox.send(api, 'k-1', 'Hello');
+    await sends()[0]!.answer(201, message(9, me, { conversationId: 'k-1', body: 'Hello' }));
+    expect(store.snapshot().items[0]).toMatchObject({ id: 'k-1', lastMessage: { excerpt: 'Hello' }, unreadCount: 0 });
+  });
+
+  it('fetches a new one-to-one after its first message, which the list didn’t have', async () => {
+    const { api, store, outbox, sends, to } = sessionSetup();
+    outbox.send(api, 'k-5', 'Hi');
+    const first = message(9, me, { conversationId: 'k-5', body: 'Hi' });
+    await sends()[0]!.answer(201, first);
+    const fetched = directConversation({ id: 'k-5', lastMessage: { id: first.id, author: me, excerpt: 'Hi', createdAt: first.createdAt }, lastActivityAt: first.createdAt });
+    await to('/conversations/k-5')[0]!.answer(200, fetched);
+    expect(store.snapshot().items[0]).toEqual(fetched);
+  });
+
+  it('forgets the conversations and unsent messages when the tabs go', () => {
+    const { api, store, outbox, hook } = sessionSetup();
+    outbox.send(api, 'k-1', 'Hello');
     hook.unmount();
     expect(store.snapshot().items).toEqual([]);
     expect(outbox.snapshot()).toEqual([]);

@@ -10,7 +10,7 @@ import { AppState } from 'react-native';
 import type { ApiClient } from '../api';
 import { useLivePollInterval } from '../live/context';
 import { canLoadMoreItems, type ListRequest } from '../pagedList';
-import { listConversations } from './chatApi';
+import { getConversation, listConversations } from './chatApi';
 import { CONVERSATIONS_REFRESH_MS, conversationsStore, isListLoaded, type ConversationsState, type ConversationsStore } from './conversations';
 import { chatOutbox, type Outbox } from './outbox';
 
@@ -118,11 +118,30 @@ export function useConversations(api: ApiClient, store: ConversationsStore = con
 }
 
 /**
- * Forgets the reader's conversations and unsent messages when they sign out. Mount it once, in the
- * tabs' layout, which signing out removes: chat is kept up to date from sign-in, whether the Chat tab
- * has been opened or not.
+ * Chat while signed in, whether the Chat tab has been opened or not. Mount it once, in the tabs'
+ * layout, which signing out removes. The reader's own messages, once sent, move their conversation to
+ * the top of the list even while the stream is down (a new one-to-one's first message is fetched, as
+ * the list doesn't have it yet). Signing out forgets the conversations and unsent messages.
  */
-export function useChatSignOut(store: ConversationsStore = conversationsStore, outbox: Outbox = chatOutbox): void {
+export function useChatSession(api: ApiClient, store: ConversationsStore = conversationsStore, outbox: Outbox = chatOutbox): void {
+  useEffect(() => {
+    const requests = new Set<AbortController>();
+    const stopSent = outbox.onSent(({ conversationId, message }) => {
+      store.dispatch({ type: 'message', message, own: true, counts: false });
+      if (store.find(conversationId) !== undefined || !isListLoaded(store.snapshot())) return;
+      const controller = new AbortController();
+      requests.add(controller);
+      void getConversation(api, conversationId, controller.signal).then((result) => {
+        requests.delete(controller);
+        if (result.ok) store.dispatch({ type: 'fetched', conversation: result.data });
+      });
+    });
+    return () => {
+      stopSent();
+      for (const controller of requests) controller.abort();
+    };
+  }, [api, store, outbox]);
+
   useEffect(
     () => () => {
       store.clear();
