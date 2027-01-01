@@ -1,0 +1,123 @@
+//! Cursor pagination for the lists added with groups and posts: page sizes, and cursors that are
+//! opaque to clients (base64url-encoded JSON).
+
+use base64::Engine;
+use base64::engine::general_purpose::URL_SAFE_NO_PAD;
+use serde::Serialize;
+use serde::de::DeserializeOwned;
+
+use crate::http::ApiError;
+
+/// Default page size of feeds and group lists.
+pub const DEFAULT_LIMIT: i64 = 20;
+/// Largest page of feeds and group lists.
+pub const MAX_LIMIT: i64 = 50;
+
+/// The `limit` query parameter: `default` when absent or empty, otherwise 1 to `max`.
+pub fn limit(value: Option<&str>, default: i64, max: i64) -> Result<i64, ApiError> {
+    match value.map(str::trim) {
+        None | Some("") => Ok(default),
+        Some(limit) => limit
+            .parse::<i64>()
+            .ok()
+            .filter(|limit| (1..=max).contains(limit))
+            .ok_or_else(|| ApiError::invalid("limit", format!("Use a number from 1 to {max}."))),
+    }
+}
+
+/// Where a page ends. Each list has its own cursor type, with its own field names, so a cursor
+/// from one list doesn't fit another.
+pub trait Cursor: Serialize + DeserializeOwned {
+    fn encode(&self) -> String {
+        URL_SAFE_NO_PAD.encode(serde_json::to_vec(self).expect("cursors serialize"))
+    }
+
+    /// The `cursor` query parameter: `None` when absent or empty, `validation_failed` when it
+    /// isn't one of this list's cursors.
+    fn decode(text: Option<&str>) -> Result<Option<Self>, ApiError> {
+        let Some(text) = text.filter(|text| !text.is_empty()) else {
+            return Ok(None);
+        };
+        URL_SAFE_NO_PAD
+            .decode(text)
+            .ok()
+            .and_then(|bytes| serde_json::from_slice(&bytes).ok())
+            .map(Some)
+            .ok_or_else(|| ApiError::invalid("cursor", "This cursor isn't valid for this list."))
+    }
+}
+
+/// Splits a page fetched with `limit + 1` rows into the page and the cursor for the next one,
+/// if there is a next one.
+pub fn split<T, C: Cursor>(
+    mut rows: Vec<T>,
+    limit: i64,
+    cursor: impl Fn(&T) -> C,
+) -> (Vec<T>, Option<String>) {
+    let limit = usize::try_from(limit).expect("limits are positive");
+    let more = rows.len() > limit;
+    rows.truncate(limit);
+    let next = more
+        .then(|| rows.last().map(|last| cursor(last).encode()))
+        .flatten();
+    (rows, next)
+}
+
+#[cfg(test)]
+mod tests {
+    use serde::Deserialize;
+    use uuid::Uuid;
+
+    use super::*;
+
+    #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+    #[serde(deny_unknown_fields)]
+    struct PostCursor {
+        #[serde(rename = "p")]
+        post: Uuid,
+    }
+
+    impl Cursor for PostCursor {}
+
+    #[test]
+    fn limits_default_and_stay_in_range() {
+        assert_eq!(limit(None, 20, 50).unwrap(), 20);
+        assert_eq!(limit(Some(" "), 20, 50).unwrap(), 20);
+        assert_eq!(limit(Some("50"), 20, 50).unwrap(), 50);
+        for bad in ["0", "51", "-1", "ten"] {
+            assert!(limit(Some(bad), 20, 50).is_err(), "{bad}");
+        }
+    }
+
+    #[test]
+    fn cursors_round_trip_and_reject_anything_else() {
+        let cursor = PostCursor {
+            post: Uuid::now_v7(),
+        };
+
+        let decoded = PostCursor::decode(Some(&cursor.encode())).unwrap();
+
+        assert_eq!(decoded, Some(cursor));
+        assert_eq!(PostCursor::decode(None).unwrap(), None);
+        assert_eq!(PostCursor::decode(Some("")).unwrap(), None);
+        let other_list = URL_SAFE_NO_PAD.encode(br#"{"p":"x","n":"ada"}"#);
+        for bad in ["not base64!", "e30", other_list.as_str()] {
+            assert!(PostCursor::decode(Some(bad)).is_err(), "{bad}");
+        }
+    }
+
+    #[test]
+    fn pages_end_with_a_cursor_only_when_more_follow() {
+        let ids: Vec<Uuid> = (0..3).map(|_| Uuid::now_v7()).collect();
+        let to_cursor = |id: &Uuid| PostCursor { post: *id };
+
+        let (page, next) = split(ids.clone(), 2, to_cursor);
+        assert_eq!(page, ids[..2]);
+        let next = PostCursor::decode(next.as_deref()).unwrap();
+        assert_eq!(next, Some(PostCursor { post: ids[1] }));
+
+        let (page, next) = split(ids.clone(), 3, to_cursor);
+        assert_eq!(page, ids);
+        assert_eq!(next, None);
+    }
+}

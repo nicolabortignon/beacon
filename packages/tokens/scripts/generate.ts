@@ -142,6 +142,9 @@ export interface SpectrumModel {
   borderWidth: NumberScale;
   focusRing: { thickness: number; gap: number };
   baseHeight: Record<Scale, NumberScale>;
+  controlSize: Record<Scale, NumberScale>;
+  radioSelectionIndicator: number;
+  opacity: { disabled: number };
   fontSize: Record<Scale, NumberScale>;
   lineHeight: Record<Scale, NumberScale>;
   lineHeightMultiplier: NumberScale;
@@ -184,6 +187,15 @@ export function buildSpectrumModel({ version, tokens }: SpectrumSource): Spectru
     baseHeight: perScale((scale) =>
       namedScale(tokens, /^base-height-(.+)$/, (name) => dimension(name, scale)),
     ),
+    // Checkbox and radio button sizes. Spectrum deprecated checkbox-control-size-* and
+    // radio-button-control-size-* ("consolidated into the shared control-size-* scale"), and React
+    // Spectrum S2 sizes both controls from this scale, so it's the one to use.
+    controlSize: perScale((scale) =>
+      namedScale(tokens, /^control-size-(.+)$/, (name) => dimension(name, scale)),
+    ),
+    // The dot a selected radio button keeps inside its filled ring.
+    radioSelectionIndicator: invariantDimension('radio-button-selection-indicator'),
+    opacity: { disabled: asOpacity(invariant('opacity-disabled'), 'opacity-disabled') },
     fontSize: perScale((scale) =>
       numberedScale(tokens, /^font-size-(\d+)$/, (name) => dimension(name, scale)),
     ),
@@ -232,6 +244,13 @@ function namedScale(tokens: TokenDictionary, pattern: RegExp, read: (name: strin
 
 function camelCase(value: string): string {
   return value.replace(/-([a-z0-9])/g, (_, letter: string) => letter.toUpperCase());
+}
+
+/** Opacity tokens are numbers written as strings ("0.3"). */
+function asOpacity(value: TokenValue, name: string): number {
+  const opacity = typeof value === 'number' ? value : typeof value === 'string' && value.trim() !== '' ? Number(value) : Number.NaN;
+  if (Number.isFinite(opacity) && opacity >= 0 && opacity <= 1) return opacity;
+  throw new Error(`Token "${name}" should be an opacity from 0 to 1, got ${JSON.stringify(value)}`);
 }
 
 function asNumber(value: TokenValue, name: string): number {
@@ -306,6 +325,12 @@ export function renderSpectrumModule(model: SpectrumModel): string {
     constant('focusRing', model.focusRing),
     '',
     constant('baseHeight', model.baseHeight),
+    '',
+    constant('controlSize', model.controlSize),
+    '',
+    constant('radioSelectionIndicator', model.radioSelectionIndicator),
+    '',
+    constant('opacity', model.opacity),
     '',
     constant('fontSize', model.fontSize),
     '',

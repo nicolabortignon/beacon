@@ -1,27 +1,22 @@
-// Typed calls for the accounts endpoints of the v0.0.2 contract
-// (docs/plans/2026-12-30-v0.0.2-accounts.md). Every answer is parsed before screens see it: a
-// malformed answer becomes an `invalid-response` error instead of a crash while rendering.
+// Typed calls for the accounts endpoints, compiled against the server's OpenAPI contract as
+// generated into @beacon/api (./contract.ts): paths, request bodies, queries and answers. Every
+// answer is parsed before screens see it: a malformed answer becomes an `invalid-response` error
+// instead of a crash while rendering.
 
-import type {
-  LoginRequest,
-  OrgRole,
-  Page,
-  ProfileUpdate,
-  RevokeOthersResponse,
-  Session,
-  SessionList,
-  SessionResponse,
-  User,
-  UserProfile,
-  UserSummary,
-} from '@beacon/core';
+import type { components } from '@beacon/api';
 import { isRecord, type ApiClient, type ApiResult } from './api';
+import { contractPath, type QueryParams, type RequestJson, type ResponseJson } from './contract';
+import { nullableText, parseEvery, parseList } from './parsing';
+
+type Schemas = components['schemas'];
+type OrgRole = Schemas['OrgRole'];
 
 /** The server's default page size for `GET /users`. */
 export const DIRECTORY_PAGE_SIZE = 25;
 
+/** A mobile sign-in: the contract's answer, with the bearer token it sends mobile clients. */
 export interface SignedIn {
-  readonly user: User;
+  readonly user: ResponseJson<'/auth/login', 'post'>['user'];
   readonly token: string;
 }
 
@@ -31,8 +26,8 @@ export function login(
   credentials: { readonly email: string; readonly password: string },
   signal?: AbortSignal,
 ): Promise<ApiResult<SignedIn>> {
-  const body: LoginRequest = { email: credentials.email.trim(), password: credentials.password, client: 'mobile' };
-  return api.request<SignedIn>('POST', '/auth/login', {
+  const body: RequestJson<'/auth/login', 'post'> = { email: credentials.email.trim(), password: credentials.password, client: 'mobile' };
+  return api.request<SignedIn>('POST', contractPath('/auth/login'), {
     body,
     signal,
     parse: (data) => {
@@ -44,8 +39,8 @@ export function login(
 }
 
 /** `GET /auth/session`: who is signed in, or 401 when the token is no longer valid. */
-export function getSession(api: ApiClient, signal?: AbortSignal): Promise<ApiResult<SessionResponse>> {
-  return api.request('GET', '/auth/session', {
+export function getSession(api: ApiClient, signal?: AbortSignal): Promise<ApiResult<ResponseJson<'/auth/session', 'get'>>> {
+  return api.request('GET', contractPath('/auth/session'), {
     signal,
     parse: (data) => {
       if (!isRecord(data)) return undefined;
@@ -58,11 +53,11 @@ export function getSession(api: ApiClient, signal?: AbortSignal): Promise<ApiRes
 
 /** `POST /auth/logout`: revokes the session whose token is sent. */
 export function logout(api: ApiClient, signal?: AbortSignal): Promise<ApiResult<void>> {
-  return api.request('POST', '/auth/logout', { signal });
+  return api.request('POST', contractPath('/auth/logout'), { signal });
 }
 
-export function listSessions(api: ApiClient, signal?: AbortSignal): Promise<ApiResult<SessionList>> {
-  return api.request('GET', '/me/sessions', {
+export function listSessions(api: ApiClient, signal?: AbortSignal): Promise<ApiResult<ResponseJson<'/me/sessions', 'get'>>> {
+  return api.request('GET', contractPath('/me/sessions'), {
     signal,
     parse: (data) => {
       // All or nothing: a device missing from this list would look safely signed out.
@@ -73,29 +68,32 @@ export function listSessions(api: ApiClient, signal?: AbortSignal): Promise<ApiR
 }
 
 export function revokeSession(api: ApiClient, id: string): Promise<ApiResult<void>> {
-  return api.request('DELETE', `/me/sessions/${encodeURIComponent(id)}`);
+  return api.request('DELETE', contractPath('/me/sessions/{id}', { id }));
 }
 
-export function revokeOtherSessions(api: ApiClient): Promise<ApiResult<RevokeOthersResponse>> {
-  return api.request('POST', '/me/sessions/revoke-others', {
-    parse: (data) => (isRecord(data) && typeof data.revoked === 'number' ? (data as unknown as RevokeOthersResponse) : undefined),
+export function revokeOtherSessions(api: ApiClient): Promise<ApiResult<ResponseJson<'/me/sessions/revoke-others', 'post'>>> {
+  return api.request('POST', contractPath('/me/sessions/revoke-others'), {
+    parse: (data) => (isRecord(data) && typeof data.revoked === 'number' ? { revoked: data.revoked } : undefined),
   });
 }
 
 /** `PATCH /users/me` with only the fields that changed. */
-export function updateProfile(api: ApiClient, update: ProfileUpdate): Promise<ApiResult<User>> {
-  return api.request('PATCH', '/users/me', { body: update, parse: parseUser });
+export function updateProfile(api: ApiClient, update: RequestJson<'/users/me', 'patch'>): Promise<ApiResult<ResponseJson<'/users/me', 'patch'>>> {
+  return api.request('PATCH', contractPath('/users/me'), { body: update, parse: parseUser });
 }
 
+type UsersQuery = QueryParams<'/users', 'get'>;
+
 export interface DirectoryQuery {
-  readonly q?: string;
-  readonly cursor?: string | null;
-  readonly limit?: number;
+  readonly q?: UsersQuery['q'];
+  /** Null for the first page. */
+  readonly cursor?: UsersQuery['cursor'] | null;
+  readonly limit?: UsersQuery['limit'];
 }
 
 /** `GET /users`: active people matching `q`, a page at a time. */
-export function listUsers(api: ApiClient, query: DirectoryQuery, signal?: AbortSignal): Promise<ApiResult<Page<UserSummary>>> {
-  return api.request('GET', '/users', {
+export function listUsers(api: ApiClient, query: DirectoryQuery, signal?: AbortSignal): Promise<ApiResult<ResponseJson<'/users', 'get'>>> {
+  return api.request('GET', contractPath('/users'), {
     query: { q: query.q?.trim(), cursor: query.cursor, limit: query.limit ?? DIRECTORY_PAGE_SIZE },
     signal,
     parse: (data) => {
@@ -108,8 +106,8 @@ export function listUsers(api: ApiClient, query: DirectoryQuery, signal?: AbortS
 }
 
 /** `GET /users/{id}`: a profile with its manager and direct reports. */
-export function getUser(api: ApiClient, id: string, signal?: AbortSignal): Promise<ApiResult<UserProfile>> {
-  return api.request('GET', `/users/${encodeURIComponent(id)}`, {
+export function getUser(api: ApiClient, id: string, signal?: AbortSignal): Promise<ApiResult<ResponseJson<'/users/{id}', 'get'>>> {
+  return api.request('GET', contractPath('/users/{id}', { id }), {
     signal,
     parse: parseUserProfile,
   });
@@ -119,30 +117,9 @@ export function getUser(api: ApiClient, id: string, signal?: AbortSignal): Promi
 // answer malformed. People lists (directory, reports) drop malformed entries, so one bad record
 // doesn't hide the rest; the sessions list is all or nothing (see listSessions).
 
-/** Missing or null is null; text is text; anything else is malformed (undefined). */
-function nullableText(value: unknown): string | null | undefined {
-  if (value === null || value === undefined) return null;
-  return typeof value === 'string' ? value : undefined;
-}
-
-/** The entries that parse, or undefined when `value` isn't a list. */
-function parseList<T>(value: unknown, parseItem: (item: unknown) => T | undefined): T[] | undefined {
-  if (!Array.isArray(value)) return undefined;
-  return value.flatMap((item: unknown) => {
-    const parsed = parseItem(item);
-    return parsed === undefined ? [] : [parsed];
-  });
-}
-
-/** Every entry parsed, or undefined when `value` isn't a list or any entry fails. */
-function parseEvery<T>(value: unknown, parseItem: (item: unknown) => T | undefined): T[] | undefined {
-  const parsed = parseList(value, parseItem);
-  return parsed !== undefined && Array.isArray(value) && parsed.length === value.length ? parsed : undefined;
-}
-
 const ORG_ROLES: readonly string[] = ['owner', 'admin', 'member'] satisfies OrgRole[];
 
-export function parseUserSummary(data: unknown): UserSummary | undefined {
+export function parseUserSummary(data: unknown): Schemas['UserSummary'] | undefined {
   if (!isRecord(data) || typeof data.id !== 'string' || typeof data.displayName !== 'string') return undefined;
   const jobTitle = nullableText(data.jobTitle);
   const department = nullableText(data.department);
@@ -150,7 +127,7 @@ export function parseUserSummary(data: unknown): UserSummary | undefined {
   return { id: data.id, displayName: data.displayName, jobTitle, department };
 }
 
-export function parseUser(data: unknown): User | undefined {
+export function parseUser(data: unknown): Schemas['User'] | undefined {
   const summary = parseUserSummary(data);
   if (summary === undefined || !isRecord(data) || typeof data.email !== 'string') return undefined;
   const location = nullableText(data.location);
@@ -173,7 +150,7 @@ export function parseUser(data: unknown): User | undefined {
   };
 }
 
-export function parseUserProfile(data: unknown): UserProfile | undefined {
+export function parseUserProfile(data: unknown): Schemas['UserProfile'] | undefined {
   const user = parseUser(data);
   if (user === undefined || !isRecord(data)) return undefined;
   const manager = data.manager === null || data.manager === undefined ? null : parseUserSummary(data.manager);
@@ -186,7 +163,7 @@ export function parseUserProfile(data: unknown): UserProfile | undefined {
  * hides a signed-in device. A session not clearly marked as this one counts as another device,
  * which keeps "Sign out of all other devices" available.
  */
-export function parseSession(data: unknown): Session | undefined {
+export function parseSession(data: unknown): Schemas['Session'] | undefined {
   if (!isRecord(data) || typeof data.id !== 'string') return undefined;
   const text = (value: unknown) => (typeof value === 'string' ? value : null);
   const time = (value: unknown) => (typeof value === 'string' ? value : '');

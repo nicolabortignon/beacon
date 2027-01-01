@@ -67,6 +67,18 @@ pub enum ErrorCode {
     RateLimited,
     /// The request is malformed or has invalid fields; see `errors`.
     ValidationFailed,
+    /// The group is archived: it can be read, but nobody can post in it, edit its posts or
+    /// join it until it's unarchived.
+    GroupArchived,
+    /// The group would be left without an admin.
+    LastAdmin,
+    /// The company group doesn't allow this: everyone stays in it, it stays open and
+    /// unarchived, and its roles follow organisation roles.
+    CompanyGroup,
+    /// The group has posts, so it can't become less private.
+    PrivacyWidening,
+    /// The group already has the most pinned posts it can have.
+    PinLimit,
 }
 
 /// One rejected field of a request.
@@ -188,6 +200,16 @@ pub enum ApiError {
     RateLimited { retry_after_secs: u64 },
     #[error("validation failed")]
     Validation(Vec<FieldError>),
+    #[error("group archived")]
+    GroupArchived,
+    #[error("last admin")]
+    LastAdmin,
+    #[error("company group")]
+    CompanyGroup(&'static str),
+    #[error("privacy widening")]
+    PrivacyWidening,
+    #[error("pin limit")]
+    PinLimit,
     #[error("unsupported media type")]
     UnsupportedMediaType,
     /// The request couldn't be read, such as a body over the size limit.
@@ -262,6 +284,21 @@ impl ApiError {
                     .with_detail("Some fields need attention.")
                     .with_errors(errors.clone())
             }
+            Self::GroupArchived => problem(StatusCode::CONFLICT, C::GroupArchived).with_detail(
+                "This group is archived. Nobody can post in it, edit its posts or join it until \
+                 it's unarchived.",
+            ),
+            Self::LastAdmin => problem(StatusCode::CONFLICT, C::LastAdmin)
+                .with_detail("A group needs at least one admin. Make someone else an admin first."),
+            Self::CompanyGroup(detail) => {
+                problem(StatusCode::CONFLICT, C::CompanyGroup).with_detail(*detail)
+            }
+            Self::PrivacyWidening => problem(StatusCode::CONFLICT, C::PrivacyWidening).with_detail(
+                "This group has posts, so it can't become less private: they were written for \
+                 a smaller audience.",
+            ),
+            Self::PinLimit => problem(StatusCode::CONFLICT, C::PinLimit)
+                .with_detail("A group can have at most 3 pinned posts. Unpin one first."),
             Self::UnsupportedMediaType => Problem::from_status(StatusCode::UNSUPPORTED_MEDIA_TYPE)
                 .with_detail(
                     "Send the request body as JSON, with `Content-Type: application/json`.",

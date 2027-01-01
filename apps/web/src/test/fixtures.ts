@@ -1,5 +1,18 @@
 import type {Health} from '@beacon/api';
-import type {Invite, Session, SessionResponse, User, UserProfile, UserSummary} from '@beacon/core';
+import type {
+  Group,
+  GroupRef,
+  GroupSummary,
+  GroupViewer,
+  Invite,
+  Post,
+  PostViewer,
+  Session,
+  SessionResponse,
+  User,
+  UserProfile,
+  UserSummary
+} from '@beacon/core';
 
 // Invented people at an invented organisation.
 
@@ -141,3 +154,121 @@ export const pendingInvite: Invite = {
   createdAt: '2026-12-29T10:00:00Z',
   expiresAt: '2027-01-05T10:00:00Z'
 };
+
+// --- Groups and posts (v0.0.3) -------------------------------------------------------------------
+
+const viewerNone: GroupViewer = {
+  pendingRequest: false,
+  canPost: false,
+  canEdit: false,
+  canArchive: false,
+  canManageMembers: false,
+  canChangeRoles: false,
+  canJoin: false,
+  canRequest: false,
+  canLeave: false
+};
+
+/** What a member, moderator or admin of an open, unarchived group may do. */
+export const viewerAs = {
+  outsider: {...viewerNone, canJoin: true},
+  member: {...viewerNone, canPost: true, canLeave: true},
+  moderator: {...viewerNone, canPost: true, canLeave: true, canManageMembers: true},
+  admin: {
+    ...viewerNone,
+    canPost: true,
+    canLeave: true,
+    canManageMembers: true,
+    canEdit: true,
+    canArchive: true,
+    canChangeRoles: true
+  }
+} satisfies Record<string, GroupViewer>;
+
+export function groupFixture(
+  id: number,
+  fields: Partial<Omit<Group, 'viewer'>> & {viewer?: Partial<GroupViewer>} = {}
+): Group {
+  const {viewer, ...rest} = fields;
+  const merged = {...viewerAs.member, ...viewer};
+  return {
+    id: `0190a5d2-0000-7000-b000-${String(id).padStart(12, '0')}`,
+    name: `Group ${id}`,
+    privacy: 'open',
+    posting: 'members',
+    isCompany: false,
+    archivedAt: null,
+    memberCount: 12,
+    lastPostAt: '2026-12-30T09:00:00Z',
+    viewerRole: 'member',
+    viewerCanPost: merged.canPost,
+    description: '',
+    createdAt: '2026-12-01T09:00:00Z',
+    ...rest,
+    viewer: merged
+  };
+}
+
+export const everyone = groupFixture(1, {
+  name: 'Everyone',
+  isCompany: true,
+  posting: 'admins',
+  memberCount: 3,
+  description: 'Everyone at Northwind.',
+  viewer: {canPost: false, canLeave: false}
+});
+
+export const design = groupFixture(2, {
+  name: 'Design',
+  description: 'Critiques, research and the design system.',
+  memberCount: 8
+});
+
+export const leadership = groupFixture(3, {
+  name: 'Leadership',
+  privacy: 'closed',
+  viewerRole: null,
+  memberCount: 5,
+  viewer: {...viewerAs.outsider, canJoin: false, canRequest: true}
+});
+
+export function groupSummaryOf(group: Group): GroupSummary {
+  const {description: _description, createdAt: _createdAt, viewer: _viewer, ...summary} = group;
+  return summary;
+}
+
+export function groupRefOf(group: Pick<Group, 'id' | 'name' | 'privacy'>): GroupRef {
+  return {id: group.id, name: group.name, privacy: group.privacy};
+}
+
+/** Post IDs grow with `n`, as UUIDv7s grow with time: a higher `n` is a newer post. */
+export function postId(n: number): string {
+  return `0190a5d3-0000-7000-c000-${String(n).padStart(12, '0')}`;
+}
+
+export function postFixture(
+  n: number,
+  fields: Partial<Omit<Post, 'viewer'>> & {viewer?: Partial<PostViewer>} = {}
+): Post {
+  const {viewer, ...rest} = fields;
+  return {
+    id: postId(n),
+    group: groupRefOf(design),
+    author: summaryOf(member),
+    body: `Post number ${n}`,
+    createdAt: new Date(Date.UTC(2026, 11, 30, 9, 0, n)).toISOString(),
+    editedAt: null,
+    pinned: false,
+    ...rest,
+    viewer: {canEdit: false, canDelete: false, canPin: false, ...viewer}
+  };
+}
+
+/** `count` posts, newest first, numbered down from `newest`. */
+export function postsFixture(
+  count: number,
+  newest: number,
+  fields?: Parameters<typeof postFixture>[1]
+) {
+  return Array.from({length: count}, (_, index) => postFixture(newest - index, fields));
+}

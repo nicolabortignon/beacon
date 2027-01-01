@@ -1,0 +1,877 @@
+//! Walks pulldown-cmark's events for a prepared post and builds, for each paragraph or heading, a
+//! small tree of the same shape as the TypeScript parser's: text nodes are merged, links with a
+//! disallowed destination disappear into their text, and mentions take the `@` before them.
+//! Hashtags are then found in text outside links, exactly as in `@beacon/core`.
+
+use std::borrow::Cow;
+use std::collections::HashSet;
+use std::ops::Range;
+
+use pulldown_cmark::{Event, LinkType, Parser, Tag, TagEnd};
+use uuid::Uuid;
+
+use crate::chars::trim_white_space;
+use crate::hashtag::scan_hashtags;
+use crate::indent::read_continuation_line;
+use crate::prepare::{MARKER, Prepared, normalise, options, prepare};
+
+/// Formatting nested deeper than this adds no structure: its content joins the level above. It
+/// bounds recursion over the tree. markdown-it sets no limit for emphasis and strikethrough, so
+/// `@beacon/core` applies the same one.
+const MAX_GROUP_DEPTH: usize = 64;
+
+/// markdown-it's `commonmark` preset nests block quotes, lists and list items at most this deep.
+/// It hides what's inside the deepest ones and, after a list item there, the rest of the quote or
+/// post around the list.
+const MAX_BLOCK_DEPTH: usize = 20;
+
+/// Mentions, hashtags and plain text of a post body, as `extract` returns them.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct Extracted {
+    /// Unique mentioned users, in order of first appearance.
+    pub mentions: Vec<Uuid>,
+    /// Unique normalised tags (NFC, then lowercase), in order of first appearance.
+    pub hashtags: Vec<String>,
+    /// What a reader sees: blocks, list items and line breaks separated by `\n`, trimmed.
+    pub plain_text: String,
+    /// Whether block quotes, lists and list items nest 20 levels deep, counting each of them.
+    /// The clients' markdown-it hides content in such a post, so the server rejects it. The other
+    /// fields then describe the post as written, including what markdown-it would hide.
+    pub too_deep: bool,
+    /// The 1-based number of the first line that continues a paragraph or heading inside a block
+    /// quote or list item, or starts one there right after a link definition, with 4 or more
+    /// columns of whitespace after its quote markers before what starts a list item, block quote,
+    /// fence, ATX heading or thematic break. In a paragraph inside quotes only, the line must miss
+    /// at least two of them. CommonMark, and this crate, read it as text of the paragraph;
+    /// markdown-it, in the clients, can end the paragraph there and show the line as code, then
+    /// hide what follows or nest it differently. The server rejects such a post. This finds every
+    /// line `extractBeaconMarkdown` reports as `ambiguousIndentLine`, and some in list items, or
+    /// starting with `>`, that markdown-it reads correctly.
+    pub ambiguous_indent_line: Option<u32>,
+}
+
+/// Extracts the mentions, hashtags and plain text of a Beacon Markdown post body, and whether its
+/// blocks nest too deep to accept.
+///
+/// It follows `contracts/beacon-markdown/fixtures.json`, like `extractBeaconMarkdown` in
+/// `@beacon/core`. It never panics, whatever the input.
+///
+/// ```
+/// let post = "Thanks @[Ana](user:0190A1B2-C3D4-7E5F-8A9B-0C1D2E3F4A5B) for #Beacon!";
+/// let extracted = beacon_content::extract(post);
+/// assert_eq!(extracted.mentions[0].to_string(), "0190a1b2-c3d4-7e5f-8a9b-0c1d2e3f4a5b");
+/// assert_eq!(extracted.hashtags, ["beacon"]);
+/// assert_eq!(extracted.plain_text, "Thanks @Ana for #Beacon!");
+/// ```
+pub fn extract(source: &str) -> Extracted {
+    let normalised = normalise(source);
+    let prepared = prepare(&normalised);
+    // The ambiguous-indent check reads lines of `normalised` by their number in `prepared`.
+    debug_assert_eq!(
+        prepared.source.matches('\n').count(),
+        normalised.matches('\n').count(),
+        "preparing keeps every line"
+    );
+    let mut extractor = Extractor::new(&prepared, &normalised);
+    for (event, range) in Parser::new_ext(&prepared.source, options()).into_offset_iter() {
+        extractor.event(event, range);
+    }
+    extractor.finish()
+}
+
+struct Text {
+    text: String,
+    /// Sorted byte offsets of `#` and `@` characters written as escapes or character references.
+    literal: Vec<usize>,
+}
+
+enum Node {
+    Text(Text),
+    /// Strong, emphasis or strikethrough: only the structure matters here.
+    Group(Vec<Node>),
+    /// A link with an allowed destination, or a bare URL: no hashtags inside.
+    Link(Vec<Node>),
+    Mention {
+        user: Uuid,
+        name: String,
+    },
+    Code(String),
+    Break,
+}
+
+enum Frame {
+    Group(Vec<Node>),
+    Link(Vec<Node>),
+    Mention(Uuid, Vec<Node>),
+    /// A link with a disallowed destination: its content takes its place.
+    Unwrap(Vec<Node>),
+}
+
+/// Inline content of one paragraph, heading or tight list item.
+#[derive(Default)]
+struct Inline {
+    root: Vec<Node>,
+    frames: Vec<Frame>,
+    /// Group frames on the stack, and group starts ignored past MAX_GROUP_DEPTH.
+    groups: usize,
+    ignored: usize,
+}
+
+impl Inline {
+    fn children(&mut self) -> &mut Vec<Node> {
+        match self.frames.last_mut() {
+            Some(
+                Frame::Group(children)
+                | Frame::Link(children)
+                | Frame::Mention(_, children)
+                | Frame::Unwrap(children),
+            ) => children,
+            None => &mut self.root,
+        }
+    }
+
+    fn inside_link(&self) -> bool {
+        self.frames
+            .iter()
+            .any(|frame| matches!(frame, Frame::Link(_) | Frame::Mention(..)))
+    }
+
+    fn push(&mut self, node: Node) {
+        append(self.children(), node);
+    }
+
+    fn open_group(&mut self) {
+        if self.groups >= MAX_GROUP_DEPTH {
+            self.ignored += 1;
+        } else {
+            self.groups += 1;
+            self.frames.push(Frame::Group(Vec::new()));
+        }
+    }
+
+    fn close_group(&mut self) {
+        if self.ignored > 0 {
+            self.ignored -= 1;
+        } else if matches!(self.frames.last(), Some(Frame::Group(_))) {
+            self.close();
+        }
+    }
+
+    fn close(&mut self) {
+        let Some(frame) = self.frames.pop() else {
+            return;
+        };
+        match frame {
+            Frame::Group(children) => {
+                self.groups = self.groups.saturating_sub(1);
+                self.children().push(Node::Group(children));
+            }
+            Frame::Link(children) => self.children().push(Node::Link(children)),
+            Frame::Mention(user, children) => {
+                let mut name = String::new();
+                plain_name(&children, &mut name);
+                let name = trim_white_space(&name);
+                let parent = self.children();
+                if name.is_empty() {
+                    // Not a mention, and `user:` isn't an allowed scheme: the link renders as its text.
+                    for child in children {
+                        append(parent, child);
+                    }
+                    return;
+                }
+                // One unescaped `@` right before the link belongs to the mention.
+                if let Some(Node::Text(last)) = parent.last_mut()
+                    && last.text.ends_with('@')
+                    && last.literal.last() != Some(&(last.text.len() - 1))
+                {
+                    last.text.pop();
+                    if last.text.is_empty() {
+                        parent.pop();
+                    }
+                }
+                parent.push(Node::Mention {
+                    user,
+                    name: name.to_owned(),
+                });
+            }
+            Frame::Unwrap(children) => {
+                let parent = self.children();
+                for child in children {
+                    append(parent, child);
+                }
+            }
+        }
+    }
+}
+
+/// Appends a node, merging adjacent text nodes and dropping empty ones.
+fn append(children: &mut Vec<Node>, node: Node) {
+    match node {
+        Node::Text(text) if text.text.is_empty() => {}
+        Node::Text(text) => {
+            if let Some(Node::Text(last)) = children.last_mut() {
+                let offset = last.text.len();
+                last.text.push_str(&text.text);
+                last.literal
+                    .extend(text.literal.iter().map(|index| index + offset));
+            } else {
+                children.push(Node::Text(text));
+            }
+        }
+        node => children.push(node),
+    }
+}
+
+/// A mention's name: plain text, with line breaks as spaces.
+fn plain_name(nodes: &[Node], name: &mut String) {
+    for node in nodes {
+        match node {
+            Node::Text(text) => name.push_str(&text.text),
+            Node::Code(code) => name.push_str(code),
+            Node::Break => name.push(' '),
+            Node::Mention { name: inner, .. } => {
+                name.push('@');
+                name.push_str(inner);
+            }
+            Node::Group(children) | Node::Link(children) => plain_name(children, name),
+        }
+    }
+}
+
+/// Offsets of the `#` and `@` characters in `text` that are literal: all of them for a character
+/// reference, or the first character when it was backslash-escaped. pulldown-cmark starts a new
+/// text event at each escaped character and gives each character reference its own event.
+fn literal_offsets(source: &str, range: &Range<usize>, text: &str) -> Vec<usize> {
+    let raw = source.get(range.clone()).unwrap_or_default();
+    if raw != text {
+        if !raw.starts_with('&') {
+            return Vec::new();
+        }
+        return text
+            .char_indices()
+            .filter(|&(_, c)| c == '#' || c == '@')
+            .map(|(index, _)| index)
+            .collect();
+    }
+    let escaped = range.start > 0 && source.as_bytes()[range.start - 1] == b'\\';
+    if escaped && (text.starts_with('#') || text.starts_with('@')) {
+        vec![0]
+    } else {
+        Vec::new()
+    }
+}
+
+/// Removes the markers `prepare` puts after neutralised `<` characters, moving literal offsets
+/// to match.
+fn without_markers(text: &str, literal: Vec<usize>) -> (String, Vec<usize>) {
+    if !text.contains(MARKER) {
+        return (text.to_owned(), literal);
+    }
+    let removed: Vec<usize> = text.match_indices(MARKER).map(|(index, _)| index).collect();
+    let literal = literal
+        .into_iter()
+        .map(|index| index - removed.partition_point(|&at| at < index) * MARKER.len_utf8())
+        .collect();
+    (text.replace(MARKER, ""), literal)
+}
+
+enum Destination {
+    Mention(Uuid),
+    Link,
+    Unwrap,
+}
+
+/// Checks a link destination after CommonMark has decoded its escapes and character references.
+/// ASCII-only case folding, as in the TypeScript parser's regular expressions.
+fn classify(destination: &str) -> Destination {
+    let bytes = destination.as_bytes();
+    if bytes.len() == 41 && bytes[..5].eq_ignore_ascii_case(b"user:") {
+        let uuid = &destination[5..];
+        let shaped = uuid.bytes().enumerate().all(|(index, byte)| {
+            if matches!(index, 8 | 13 | 18 | 23) {
+                byte == b'-'
+            } else {
+                byte.is_ascii_hexdigit()
+            }
+        });
+        if shaped && let Ok(user) = Uuid::parse_str(uuid) {
+            return Destination::Mention(user);
+        }
+    }
+    let allowed = ["http:", "https:", "mailto:"].iter().any(|scheme| {
+        bytes.len() >= scheme.len() && bytes[..scheme.len()].eq_ignore_ascii_case(scheme.as_bytes())
+    });
+    if allowed {
+        Destination::Link
+    } else {
+        Destination::Unwrap
+    }
+}
+
+/// An image being read: everything inside it is its alt text.
+struct Image {
+    depth: usize,
+    alt: Text,
+    destination: String,
+    inside_link: bool,
+}
+
+struct Extractor<'a> {
+    source: &'a str,
+    urls: &'a [(Range<usize>, String)],
+    /// The first URL that may still be ahead, and the last one already added as a link.
+    next_url: usize,
+    added_url: Option<usize>,
+    inline: Option<Inline>,
+    image: Option<Image>,
+    code: Option<String>,
+    in_html_block: bool,
+    /// Block quotes, lists and list items open around the current event.
+    depth: usize,
+    too_deep: bool,
+    /// Block quotes and list items open around the current event.
+    quotes: usize,
+    items: usize,
+    /// The normalised post's lines, which the prepared source has too.
+    lines: Vec<&'a str>,
+    /// A byte offset of the prepared source and how many newlines come before it.
+    newlines_before: (usize, usize),
+    /// The bytes of the prepared source spanned by inline events since the last block event.
+    inline_span: Option<Range<usize>>,
+    ambiguous_indent_line: Option<u32>,
+    parts: Vec<String>,
+    mentions: Vec<Uuid>,
+    seen_mentions: HashSet<Uuid>,
+    hashtags: Vec<String>,
+    seen_hashtags: HashSet<String>,
+}
+
+impl<'a> Extractor<'a> {
+    fn new(prepared: &'a Prepared, normalised: &'a str) -> Self {
+        Extractor {
+            source: &prepared.source,
+            urls: &prepared.urls,
+            next_url: 0,
+            added_url: None,
+            inline: None,
+            image: None,
+            code: None,
+            in_html_block: false,
+            depth: 0,
+            too_deep: false,
+            quotes: 0,
+            items: 0,
+            lines: normalised.split('\n').collect(),
+            newlines_before: (0, 0),
+            inline_span: None,
+            ambiguous_indent_line: None,
+            parts: Vec::new(),
+            mentions: Vec::new(),
+            seen_mentions: HashSet::new(),
+            hashtags: Vec::new(),
+            seen_hashtags: HashSet::new(),
+        }
+    }
+
+    fn inline(&mut self) -> &mut Inline {
+        self.inline.get_or_insert_with(Inline::default)
+    }
+
+    fn event(&mut self, event: Event<'_>, range: Range<usize>) {
+        if self.is_inline(&event) {
+            self.inline_span = Some(match self.inline_span.take() {
+                Some(span) => span.start.min(range.start)..span.end.max(range.end),
+                None => range.clone(),
+            });
+        } else {
+            self.check_inline_span();
+        }
+        match event {
+            Event::Start(Tag::BlockQuote(_) | Tag::List(_) | Tag::Item) => {
+                self.depth += 1;
+                self.too_deep |= self.depth >= MAX_BLOCK_DEPTH;
+            }
+            Event::End(TagEnd::BlockQuote(_) | TagEnd::List(_) | TagEnd::Item) => {
+                self.depth = self.depth.saturating_sub(1);
+            }
+            _ => {}
+        }
+        match event {
+            Event::Start(Tag::BlockQuote(_)) => self.quotes += 1,
+            Event::End(TagEnd::BlockQuote(_)) => self.quotes = self.quotes.saturating_sub(1),
+            Event::Start(Tag::Item) => self.items += 1,
+            Event::End(TagEnd::Item) => self.items = self.items.saturating_sub(1),
+            _ => {}
+        }
+        if self.image.is_some() {
+            self.image_event(event, range);
+            return;
+        }
+        match event {
+            Event::Start(tag) => self.start(tag),
+            Event::End(tag) => self.end(tag),
+            Event::Text(text) => self.text(&text, range),
+            Event::Code(code) => {
+                let (code, _) = without_markers(&self.restore_code(&code, &range), Vec::new());
+                self.inline().children().push(Node::Code(code));
+            }
+            Event::InlineMath(text) | Event::DisplayMath(text) => self.push_text(&text, Vec::new()),
+            Event::Html(html) | Event::InlineHtml(html) => self.raw_html(&html, &range),
+            Event::SoftBreak | Event::HardBreak => self.inline().children().push(Node::Break),
+            Event::Rule => self.flush(),
+            Event::FootnoteReference(_) | Event::TaskListMarker(_) => {}
+        }
+    }
+
+    /// Whether `event` belongs to the inline content of a paragraph or heading.
+    fn is_inline(&self, event: &Event<'_>) -> bool {
+        match event {
+            Event::Text(_) => self.code.is_none() && !self.in_html_block,
+            Event::Code(_)
+            | Event::InlineHtml(_)
+            | Event::InlineMath(_)
+            | Event::SoftBreak
+            | Event::HardBreak
+            | Event::FootnoteReference(_) => true,
+            Event::Start(tag) => matches!(
+                tag,
+                Tag::Emphasis
+                    | Tag::Strong
+                    | Tag::Strikethrough
+                    | Tag::Superscript
+                    | Tag::Subscript
+                    | Tag::Link { .. }
+                    | Tag::Image { .. }
+            ),
+            Event::End(tag) => matches!(
+                tag,
+                TagEnd::Emphasis
+                    | TagEnd::Strong
+                    | TagEnd::Strikethrough
+                    | TagEnd::Superscript
+                    | TagEnd::Subscript
+                    | TagEnd::Link
+                    | TagEnd::Image
+            ),
+            _ => false,
+        }
+    }
+
+    /// Checks the lines of the paragraph or heading whose inline content just ended: every line
+    /// that starts inside its span (see [`Extracted::ambiguous_indent_line`]), and its first line
+    /// when its text, not a marker, is what starts like a block. That happens after a link
+    /// definition, which CommonMark reads as part of the paragraph. Without a list item around,
+    /// markdown-it reads a line correctly when it matches every quote around the paragraph or
+    /// misses only the innermost: only a quote inside the one that takes the line as lazy goes
+    /// wrong.
+    fn check_inline_span(&mut self) {
+        let Some(span) = self.inline_span.take() else {
+            return;
+        };
+        if self.ambiguous_indent_line.is_some() || self.quotes + self.items == 0 {
+            return;
+        }
+        let bytes = self.source.as_bytes();
+        let end = span.end.min(bytes.len());
+        let first_start = bytes[..span.start]
+            .iter()
+            .rposition(|&byte| byte == b'\n')
+            .map_or(0, |newline| newline + 1);
+        let mut line_start = first_start;
+        let mut line = if first_start == 0 {
+            0
+        } else {
+            self.line_after(first_start - 1)
+        };
+        loop {
+            let Some(text) = self.lines.get(line) else {
+                return;
+            };
+            let read = read_continuation_line(text.as_bytes());
+            let counts = line_start > first_start || line_start + read.text_start == span.start;
+            if counts
+                && read.indented_block_start
+                && (self.items > 0 || read.quote_markers + 2 <= self.quotes)
+            {
+                self.ambiguous_indent_line = Some(u32::try_from(line + 1).unwrap_or(u32::MAX));
+                return;
+            }
+            let Some(newline) = (line_start..end.saturating_sub(1)).find(|&at| bytes[at] == b'\n')
+            else {
+                return;
+            };
+            line = self.line_after(newline);
+            line_start = newline + 1;
+        }
+    }
+
+    /// The 0-based number of the line after the newline at `offset` of the prepared source.
+    fn line_after(&mut self, offset: usize) -> usize {
+        let (mut from, mut newlines) = self.newlines_before;
+        if offset < from {
+            (from, newlines) = (0, 0);
+        }
+        newlines += self.source.as_bytes()[from..offset]
+            .iter()
+            .filter(|&&byte| byte == b'\n')
+            .count();
+        self.newlines_before = (offset + 1, newlines + 1);
+        newlines + 1
+    }
+
+    fn start(&mut self, tag: Tag<'_>) {
+        match tag {
+            Tag::Emphasis | Tag::Strong | Tag::Strikethrough | Tag::Superscript => {
+                self.inline().open_group()
+            }
+            // markdown-it only strikes through `~~text~~`; a single tilde pair is literal text.
+            Tag::Subscript => self.push_text("~", Vec::new()),
+            Tag::Link {
+                link_type,
+                dest_url,
+                ..
+            } => {
+                let inline = self.inline();
+                let frame = if inline.inside_link() {
+                    Frame::Unwrap(Vec::new())
+                } else if link_type == LinkType::Email {
+                    Frame::Link(Vec::new())
+                } else {
+                    match classify(&dest_url) {
+                        Destination::Mention(user) => Frame::Mention(user, Vec::new()),
+                        Destination::Link => Frame::Link(Vec::new()),
+                        Destination::Unwrap => Frame::Unwrap(Vec::new()),
+                    }
+                };
+                inline.frames.push(frame);
+            }
+            Tag::Image { dest_url, .. } => {
+                let inside_link = self.inline().inside_link();
+                self.image = Some(Image {
+                    depth: 1,
+                    alt: Text {
+                        text: String::new(),
+                        literal: Vec::new(),
+                    },
+                    destination: dest_url.into_string(),
+                    inside_link,
+                });
+            }
+            Tag::CodeBlock(_) => {
+                self.flush();
+                self.code = Some(String::new());
+            }
+            Tag::HtmlBlock => {
+                self.flush();
+                self.in_html_block = true;
+            }
+            _ => self.flush(),
+        }
+    }
+
+    fn end(&mut self, tag: TagEnd) {
+        match tag {
+            TagEnd::Emphasis | TagEnd::Strong | TagEnd::Strikethrough | TagEnd::Superscript => {
+                self.inline().close_group();
+            }
+            TagEnd::Subscript => self.push_text("~", Vec::new()),
+            TagEnd::Link => {
+                if let Some(inline) = self.inline.as_mut()
+                    && matches!(
+                        inline.frames.last(),
+                        Some(Frame::Link(_) | Frame::Mention(..) | Frame::Unwrap(_))
+                    )
+                {
+                    inline.close();
+                }
+            }
+            TagEnd::CodeBlock => {
+                let mut code = self.code.take().unwrap_or_default();
+                if code.ends_with('\n') {
+                    code.pop();
+                }
+                self.parts.push(code);
+            }
+            TagEnd::HtmlBlock => {
+                self.flush();
+                self.in_html_block = false;
+            }
+            _ => self.flush(),
+        }
+    }
+
+    fn push_text(&mut self, text: &str, literal: Vec<usize>) {
+        let (text, literal) = without_markers(text, literal);
+        self.inline().push(Node::Text(Text { text, literal }));
+    }
+
+    fn text(&mut self, text: &str, range: Range<usize>) {
+        if self.code.is_some() {
+            let restored = without_markers(&self.restore_text(text, &range), Vec::new()).0;
+            if let Some(code) = self.code.as_mut() {
+                code.push_str(&restored);
+            }
+            return;
+        }
+        if self.in_html_block {
+            // pulldown-cmark reports an HTML block's indentation as text; markdown-it drops it.
+            return;
+        }
+        let literal = literal_offsets(self.source, &range, text);
+        let verbatim = self.source.get(range.clone()) == Some(text);
+        if !verbatim {
+            self.push_text(text, literal);
+            return;
+        }
+        // Split the text where bare URLs start and end; each URL becomes one link node.
+        let mut offset = 0;
+        while offset < text.len() {
+            let position = range.start + offset;
+            while self
+                .urls
+                .get(self.next_url)
+                .is_some_and(|(url, _)| url.end <= position)
+            {
+                self.next_url += 1;
+            }
+            match self.urls.get(self.next_url) {
+                Some((url, url_text)) if url.start <= position => {
+                    if self.added_url != Some(self.next_url) {
+                        self.added_url = Some(self.next_url);
+                        let link = vec![Node::Text(Text {
+                            text: url_text.clone(),
+                            literal: Vec::new(),
+                        })];
+                        self.inline().children().push(Node::Link(link));
+                    }
+                    offset = url.end.min(range.end) - range.start;
+                }
+                Some((url, _)) if url.start < range.end => {
+                    let end = url.start - range.start;
+                    let part = literal
+                        .iter()
+                        .copied()
+                        .filter(|&index| index >= offset && index < end)
+                        .map(|index| index - offset);
+                    self.push_text(&text[offset..end], part.collect());
+                    offset = end;
+                }
+                _ => {
+                    let part = literal
+                        .iter()
+                        .copied()
+                        .filter(|&index| index >= offset)
+                        .map(|index| index - offset);
+                    self.push_text(&text[offset..], part.collect());
+                    offset = text.len();
+                }
+            }
+        }
+    }
+
+    /// HTML left after the neutralisation rounds (see `prepare`): shown as text.
+    fn raw_html(&mut self, html: &str, range: &Range<usize>) {
+        let html = self.restore_text(html, range).into_owned();
+        if self.in_html_block {
+            let inline = self.inline();
+            if !inline.root.is_empty() {
+                inline.root.push(Node::Break);
+            }
+            let (text, literal) = without_markers(html.trim_end_matches('\n'), Vec::new());
+            inline.push(Node::Text(Text { text, literal }));
+        } else {
+            self.push_text(&html, Vec::new());
+        }
+    }
+
+    /// `content` as written. pulldown-cmark reads the prepared source, where ASCII punctuation
+    /// in bare URLs is `%`; a later round can leave a URL inside code, an image or raw HTML. `at`
+    /// is where `content` starts in the source, which it matches byte for byte.
+    fn restore<'c>(&self, content: &'c str, at: usize) -> Cow<'c, str> {
+        let end = at + content.len();
+        let first = self.urls.partition_point(|(url, _)| url.end <= at);
+        let mut restored: Option<String> = None;
+        for (url, written) in self.urls.get(first..).unwrap_or_default() {
+            if url.start >= end {
+                break;
+            }
+            let (from, to) = (url.start.max(at), url.end.min(end));
+            let output = restored.get_or_insert_with(|| content.to_owned());
+            // `%` stands for one ASCII punctuation character, so the lengths match.
+            if let Some(part) = written.get(from - url.start..to - url.start)
+                && output.is_char_boundary(from - at)
+                && output.is_char_boundary(to - at)
+                && part.len() == to - from
+            {
+                output.replace_range(from - at..to - at, part);
+            }
+        }
+        restored.map_or(Cow::Borrowed(content), Cow::Owned)
+    }
+
+    /// Text that pulldown-cmark took straight from the source, as written.
+    fn restore_text<'c>(&self, content: &'c str, range: &Range<usize>) -> Cow<'c, str> {
+        if self.lines_up(content, range.start) {
+            self.restore(content, range.start)
+        } else {
+            Cow::Borrowed(content)
+        }
+    }
+
+    /// A code span's content, as written. pulldown-cmark takes it from between the backtick runs,
+    /// turns line endings into spaces and may strip one space at each end, so it still lines up
+    /// with the source.
+    fn restore_code<'c>(&self, content: &'c str, range: &Range<usize>) -> Cow<'c, str> {
+        let Some(span) = self.source.get(range.clone()) else {
+            return Cow::Borrowed(content);
+        };
+        let ticks = span.len() - span.trim_start_matches('`').len();
+        let inner = range.start + ticks..range.end.saturating_sub(ticks);
+        let at = if content.len() + 2 == inner.len() {
+            inner.start + 1
+        } else {
+            inner.start
+        };
+        if self.lines_up(content, at) {
+            self.restore(content, at)
+        } else {
+            Cow::Borrowed(content)
+        }
+    }
+
+    /// Whether `content` is the source from `at`, up to line endings read as spaces.
+    fn lines_up(&self, content: &str, at: usize) -> bool {
+        !self.urls.is_empty()
+            && self
+                .source
+                .as_bytes()
+                .get(at..at + content.len())
+                .is_some_and(|source| {
+                    source
+                        .iter()
+                        .zip(content.as_bytes())
+                        .all(|(&s, &c)| s == c || (s == b'\n' && c == b' '))
+                })
+    }
+
+    fn image_event(&mut self, event: Event<'_>, range: Range<usize>) {
+        let (text, literal) = match event {
+            Event::Start(Tag::Image { .. }) => {
+                if let Some(image) = self.image.as_mut() {
+                    image.depth += 1;
+                }
+                return;
+            }
+            Event::End(TagEnd::Image) => {
+                if let Some(image) = self.image.as_mut() {
+                    image.depth -= 1;
+                    if image.depth == 0 {
+                        self.finish_image();
+                    }
+                }
+                return;
+            }
+            Event::Text(text) => {
+                let literal = literal_offsets(self.source, &range, &text);
+                (self.restore_text(&text, &range).into_owned(), literal)
+            }
+            Event::Code(text) => (self.restore_code(&text, &range).into_owned(), Vec::new()),
+            Event::Html(text) | Event::InlineHtml(text) => {
+                (self.restore_text(&text, &range).into_owned(), Vec::new())
+            }
+            Event::InlineMath(text) | Event::DisplayMath(text) => (text.into_string(), Vec::new()),
+            Event::SoftBreak | Event::HardBreak => (" ".to_owned(), Vec::new()),
+            // Single tildes, which markdown-it keeps as text.
+            Event::Start(Tag::Subscript) | Event::End(TagEnd::Subscript) => {
+                ("~".to_owned(), Vec::new())
+            }
+            _ => return,
+        };
+        let (text, literal) = without_markers(&text, literal);
+        if let Some(image) = self.image.as_mut() {
+            let offset = image.alt.text.len();
+            image.alt.text.push_str(&text);
+            image
+                .alt
+                .literal
+                .extend(literal.into_iter().map(|index| index + offset));
+        }
+    }
+
+    fn finish_image(&mut self) {
+        let Some(image) = self.image.take() else {
+            return;
+        };
+        let alt = Node::Text(image.alt);
+        if !image.inside_link && matches!(classify(&image.destination), Destination::Link) {
+            let mut children = Vec::new();
+            append(&mut children, alt);
+            self.inline().children().push(Node::Link(children));
+        } else {
+            self.inline().push(alt);
+        }
+    }
+
+    /// Ends the current paragraph, heading or tight list item.
+    fn flush(&mut self) {
+        let Some(mut inline) = self.inline.take() else {
+            return;
+        };
+        while !inline.frames.is_empty() {
+            inline.close();
+        }
+        let mut plain = String::new();
+        self.walk(&inline.root, false, &mut plain);
+        self.parts.push(plain);
+    }
+
+    fn walk(&mut self, nodes: &[Node], in_link: bool, plain: &mut String) {
+        for node in nodes {
+            match node {
+                Node::Text(text) => {
+                    plain.push_str(&text.text);
+                    if !in_link {
+                        scan_hashtags(&text.text, &text.literal, |tag| {
+                            if self.seen_hashtags.insert(tag.clone()) {
+                                self.hashtags.push(tag);
+                            }
+                        });
+                    }
+                }
+                Node::Group(children) => self.walk(children, in_link, plain),
+                Node::Link(children) => self.walk(children, true, plain),
+                Node::Mention { user, name } => {
+                    plain.push('@');
+                    plain.push_str(name);
+                    if self.seen_mentions.insert(*user) {
+                        self.mentions.push(*user);
+                    }
+                }
+                Node::Code(code) => plain.push_str(code),
+                Node::Break => plain.push('\n'),
+            }
+        }
+    }
+
+    fn finish(mut self) -> Extracted {
+        self.check_inline_span();
+        self.flush();
+        if let Some(code) = self.code.take() {
+            self.parts.push(code);
+        }
+        let joined = self
+            .parts
+            .iter()
+            .filter(|part| !part.is_empty())
+            .map(String::as_str)
+            .collect::<Vec<_>>()
+            .join("\n");
+        Extracted {
+            mentions: self.mentions,
+            hashtags: self.hashtags,
+            plain_text: trim_white_space(&joined).to_owned(),
+            too_deep: self.too_deep,
+            ambiguous_indent_line: self.ambiguous_indent_line,
+        }
+    }
+}
