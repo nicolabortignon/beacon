@@ -430,6 +430,9 @@ pub(crate) struct GifScan {
     pub frames: u32,
     /// Whether the file ends inside a block, rather than between blocks or at the trailer.
     pub truncated: bool,
+    /// The loop count of the first looping extension, wherever it is (0 loops forever). Without
+    /// one, the GIF plays once.
+    pub repeat: Option<u16>,
 }
 
 impl GifScan {
@@ -482,6 +485,7 @@ pub(crate) fn scan_gif(bytes: &[u8], stop_after: u32) -> Result<GifScan, MediaEr
     let (mut width, mut height) = (u32::from(screen_width), u32::from(screen_height));
     let mut frames = 0_u32;
     let mut truncated = false;
+    let mut repeat = None;
     while let Some(&block) = bytes.get(at) {
         at += 1;
         match block {
@@ -507,13 +511,16 @@ pub(crate) fn scan_gif(bytes: &[u8], stop_after: u32) -> Result<GifScan, MediaEr
                     }
                 }
             }
-            0x21 => match skip_sub_blocks(bytes, at + 1) {
-                Some(next) => at = next,
-                None => {
-                    truncated = true;
-                    break;
+            0x21 => {
+                repeat = repeat.or_else(|| loop_count(bytes, at));
+                match skip_sub_blocks(bytes, at + 1) {
+                    Some(next) => at = next,
+                    None => {
+                        truncated = true;
+                        break;
+                    }
                 }
-            },
+            }
             // The trailer, or a block decoders don't know and stop at.
             _ => break,
         }
@@ -526,7 +533,19 @@ pub(crate) fn scan_gif(bytes: &[u8], stop_after: u32) -> Result<GifScan, MediaEr
         height,
         frames,
         truncated,
+        repeat,
     })
+}
+
+/// The loop count of a looping extension whose label is at `at`: an application extension named
+/// NETSCAPE2.0 whose next sub-block is 1 and a 16-bit count, as the gif crate reads it.
+fn loop_count(bytes: &[u8], at: usize) -> Option<u16> {
+    match bytes.get(at..at.checked_add(17)?)? {
+        [0xFF, 11, name @ .., 3, 1, low, high] if name == b"NETSCAPE2.0" => {
+            Some(u16::from_le_bytes([*low, *high]))
+        }
+        _ => None,
+    }
 }
 
 /// Bytes in a colour table announced by a screen or image descriptor's flags.

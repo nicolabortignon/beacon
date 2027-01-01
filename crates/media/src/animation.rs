@@ -93,8 +93,14 @@ fn rebuild(bytes: &[u8], scan: &GifScan, target: (u32, u32)) -> Result<Vec<u8>, 
         global_palette.as_deref().unwrap_or_default(),
     )
     .map_err(internal)?;
-    // A GIF without a looping extension plays once; `Finite(0)` writes none.
-    encoder.set_repeat(decoder.repeat()).map_err(internal)?;
+    // The scan's loop count, since the gif crate only reads one before the first frame. A GIF
+    // without a looping extension plays once; `Finite(0)` writes none.
+    let repeat = match scan.repeat {
+        None => gif::Repeat::Finite(0),
+        Some(0) => gif::Repeat::Infinite,
+        Some(count) => gif::Repeat::Finite(count),
+    };
+    encoder.set_repeat(repeat).map_err(internal)?;
     let canvas = (scan.width, scan.height);
     // Exactly the frames the scan counted: anything after them, including a missing trailer, is
     // of no interest.

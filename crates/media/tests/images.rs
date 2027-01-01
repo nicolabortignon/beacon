@@ -483,6 +483,33 @@ fn gif_looping_is_kept_exactly() {
 }
 
 #[test]
+fn gif_looping_is_kept_wherever_its_extension_is() {
+    // Some encoders write the looping extension after the first frame, where browsers still
+    // honour it.
+    let original = gif(40, 30, &animation()[..2], None, false);
+    let (after_first, _) = gif_block_ends(&original)
+        .into_iter()
+        .find(|&(_, frames)| frames == 1)
+        .unwrap();
+    for (count, expected) in [(0_u16, gif::Repeat::Infinite), (3, gif::Repeat::Finite(3))] {
+        let extension = [
+            &[0x21, 0xFF, 0x0B][..],
+            b"NETSCAPE2.0",
+            &[0x03, 0x01],
+            &count.to_le_bytes(),
+            &[0x00],
+        ]
+        .concat();
+        let mut late = original.clone();
+        late.splice(after_first..after_first, extension);
+        let image = process(&late, ImageFormat::Gif);
+        let (_, repeat, frames) = decode_gif(&image.variant(VariantName::Full).bytes);
+        assert_eq!(repeat, expected);
+        assert_eq!(frames.len(), 2);
+    }
+}
+
+#[test]
 fn single_frame_gifs_are_stills() {
     let original = gif(40, 30, &animation()[..1], Some(gif::Repeat::Infinite), true);
     let image = process(&original, ImageFormat::Gif);
