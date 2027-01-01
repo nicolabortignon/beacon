@@ -7,7 +7,6 @@ import {
   bannerOf,
   dropPending,
   pendingAnnouncementsQuery,
-  restorePending,
   storeAnnouncement
 } from '../lib/announcements';
 import {errorMessage} from '../lib/errors';
@@ -24,58 +23,66 @@ function isGoneAnyway(error: unknown): boolean {
 }
 
 /**
- * Acknowledges (or dismisses) a pending announcement, removing it from the pinned list at once.
- * If the server refuses, it comes back, and a toast says why; if it has ended or gone meanwhile,
- * it stays gone. The pending list is checked again once the last acknowledgement on its way has
- * an answer (an earlier check could still have those on their way).
+ * Acknowledges (or dismisses) a pending announcement. Its banner shows progress meanwhile and
+ * leaves once the server has recorded it, or at once if it has ended or gone; so screen readers
+ * never hear "acknowledged" before a failure. If the server refuses, or can't be reached (it fails
+ * at once while offline, and gives up after a while), the banner stays and a toast says why.
+ *
+ * The cached pending list drops it as soon as the server answers, and is checked again after each
+ * answer (cancelling any check still on its way), so a check made before the server recorded it
+ * can't bring it back.
  */
 function useAcknowledge() {
   const queryClient = useQueryClient();
   return useMutation({
     mutationKey: ACKNOWLEDGE_KEY,
-    mutationFn: (id: string) => announcementsApi.acknowledge(id),
-    onMutate: async id => {
-      await queryClient.cancelQueries({queryKey: announcementKeys.pending()});
-      return {dropped: dropPending(queryClient, id)};
+    mutationFn: (announcement: Announcement) => announcementsApi.acknowledge(announcement.id),
+    // Offline, fail at once rather than wait, paused, with the banner showing progress.
+    networkMode: 'always',
+    onSuccess: acknowledged => {
+      storeAnnouncement(queryClient, acknowledged);
+      dropPending(queryClient, acknowledged.id);
     },
-    onSuccess: announcement => storeAnnouncement(queryClient, announcement),
-    onError: (error, _id, context) => {
-      if (isGoneAnyway(error)) return;
-      const dropped: Announcement | undefined = context?.dropped;
-      if (dropped) restorePending(queryClient, dropped);
-      const what =
-        dropped?.requiresAcknowledgement === false
-          ? 'The announcement wasn’t dismissed'
-          : 'The announcement wasn’t acknowledged';
+    onError: (error, announcement) => {
+      if (isGoneAnyway(error)) {
+        dropPending(queryClient, announcement.id);
+        return;
+      }
+      const what = announcement.requiresAcknowledgement
+        ? 'The announcement wasn’t acknowledged'
+        : 'The announcement wasn’t dismissed';
       const reason = errorMessage(error, {
         forbidden: 'You can’t acknowledge your own announcement.'
       });
       toast('negative', `${what}. ${reason}`);
     },
-    onSettled: () => {
-      if (queryClient.isMutating({mutationKey: ACKNOWLEDGE_KEY}) === 1) {
-        void queryClient.invalidateQueries({queryKey: announcementKeys.pending()});
-      }
-    }
+    onSettled: () => queryClient.invalidateQueries({queryKey: announcementKeys.pending()})
   });
 }
 
 /**
  * The reader's pending announcements, pinned above the home feed (Aston's AnnouncementStrip),
  * newest published first, until they acknowledge or dismiss each one. Nothing shows when there
- * are none, or while they load. Announcements whose acknowledgement is on its way stay hidden,
- * even if a check of the list made meanwhile still has them.
+ * are none, or while they load.
  */
 export function PinnedAnnouncements() {
   const pending = useQuery(pendingAnnouncementsQuery);
   const acknowledge = useAcknowledge();
   const inFlight = useMutationState({
     filters: {mutationKey: ACKNOWLEDGE_KEY, status: 'pending'},
-    select: mutation => mutation.state.variables as string
+    select: mutation => (mutation.state.variables as Announcement).id
   });
-  const banners = useMemo(() => {
-    const hidden = new Set(inFlight);
-    return (pending.data?.items ?? []).filter(item => !hidden.has(item.id)).map(bannerOf);
-  }, [pending.data, inFlight]);
-  return <AnnouncementStrip announcements={banners} onAcknowledge={id => acknowledge.mutate(id)} />;
+  const items = pending.data?.items;
+  const banners = useMemo(() => (items ?? []).map(bannerOf), [items]);
+  const acknowledgingIds = useMemo(() => new Set(inFlight), [inFlight]);
+  return (
+    <AnnouncementStrip
+      announcements={banners}
+      acknowledgingIds={acknowledgingIds}
+      onAcknowledge={id => {
+        const announcement = items?.find(item => item.id === id);
+        if (announcement) acknowledge.mutate(announcement);
+      }}
+    />
+  );
 }

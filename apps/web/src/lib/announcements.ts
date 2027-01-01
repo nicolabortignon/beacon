@@ -25,6 +25,9 @@ export const ANNOUNCEMENTS_PAGE_SIZE = 20;
  */
 export const PENDING_ANNOUNCEMENTS_REFRESH_MS = 60_000;
 
+/** How long an acknowledgement may take before it counts as failed, so no banner waits forever. */
+export const ACKNOWLEDGE_TIMEOUT_MS = 15_000;
+
 /**
  * Beacon's announcements API (Altair, v0.0.13), typed from the server's OpenAPI contract
  * (@beacon/api). Writes carry the CSRF header (see lib/api.ts).
@@ -48,9 +51,24 @@ export const announcementsApi = {
     contractData(api.GET('/api/v1/announcements/{id}', {params: {path: {id}}, signal})),
   publish: (body: PublishAnnouncementRequest) =>
     contractData(api.POST('/api/v1/announcements', {body})),
-  /** Acknowledges it, or dismisses it when it doesn't ask to be acknowledged. */
-  acknowledge: (id: string) =>
-    contractData(api.POST('/api/v1/announcements/{id}/acknowledge', {params: {path: {id}}})),
+  /**
+   * Acknowledges it, or dismisses it when it doesn't ask to be acknowledged. Gives up (rejecting,
+   * as an unreachable server does) after `timeoutMs`.
+   */
+  acknowledge: async (id: string, {timeoutMs = ACKNOWLEDGE_TIMEOUT_MS} = {}) => {
+    const controller = new AbortController();
+    const timer = setTimeout(() => controller.abort(), timeoutMs);
+    try {
+      return await contractData(
+        api.POST('/api/v1/announcements/{id}/acknowledge', {
+          params: {path: {id}},
+          signal: controller.signal
+        })
+      );
+    } finally {
+      clearTimeout(timer);
+    }
+  },
   /** Unpins it for everyone; it stays, with its report. */
   end: (id: string) =>
     contractData(api.POST('/api/v1/announcements/{id}/end', {params: {path: {id}}})),
@@ -115,13 +133,9 @@ export function announcementQuery(id: string) {
   });
 }
 
-/**
- * The address of an announcement's report. Typed as its route's path, which links accept, until
- * the app frame's `RouterConfig` (app/AppShell.tsx, Aston's) lists `/announcements/${string}` as
- * it does `/posts/${string}`.
- */
-export function announcementHref(id: string): '/announcements/$id' {
-  return `/announcements/${encodeURIComponent(id)}` as '/announcements/$id';
+/** The address of an announcement's report. */
+export function announcementHref(id: string): `/announcements/${string}` {
+  return `/announcements/${encodeURIComponent(id)}`;
 }
 
 /** An announcement as Aston's banner shows it. */
@@ -169,16 +183,6 @@ export function dropPending(queryClient: QueryClient, id: string): Announcement 
     items: data.items.filter(item => item.id !== id)
   });
   return dropped;
-}
-
-/** Puts `announcement` back in the cached pending list, newest published first. */
-export function restorePending(queryClient: QueryClient, announcement: Announcement): void {
-  const data = queryClient.getQueryData<PendingAnnouncements>(announcementKeys.pending());
-  if (!data || data.items.some(item => item.id === announcement.id)) return;
-  const items = [...data.items, announcement].sort(
-    (a, b) => Date.parse(b.publishedAt) - Date.parse(a.publishedAt) || (a.id < b.id ? 1 : -1)
-  );
-  queryClient.setQueryData<PendingAnnouncements>(announcementKeys.pending(), {...data, items});
 }
 
 /**

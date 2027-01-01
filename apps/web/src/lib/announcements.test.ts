@@ -1,13 +1,14 @@
 import type {PendingAnnouncements} from '@beacon/core';
-import {describe, expect, it} from 'vitest';
+import {describe, expect, it, vi} from 'vitest';
 import {announcementFixture} from '../test/announcementFixtures';
 import {design, groupRefOf} from '../test/fixtures';
 import {createQueryClient} from './queryClient';
 import {
+  announcementHref,
   announcementKeys,
+  announcementsApi,
   bannerOf,
   dropPending,
-  restorePending,
   titleError
 } from './announcements';
 
@@ -83,13 +84,31 @@ describe('the pending list in the cache', () => {
     expect(ids(queryClient)).toEqual([first.id, third.id]);
     expect(dropPending(queryClient, second.id)).toBeUndefined();
   });
+});
 
-  it('puts one back where it belongs, newest published first, once', () => {
-    const queryClient = cacheWith([first, third]);
+describe('announcementHref', () => {
+  it('is the address of the announcement’s report', () => {
+    expect(announcementHref(announcementFixture(1).id)).toBe(
+      `/announcements/${announcementFixture(1).id}`
+    );
+  });
+});
 
-    restorePending(queryClient, second);
-    restorePending(queryClient, second);
+describe('acknowledging', () => {
+  it('gives up on a server that doesn’t answer in time', async () => {
+    // A server that never answers: the request ends only when it's called off.
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(
+        (request: Request) =>
+          new Promise((_resolve, reject) =>
+            request.signal.addEventListener('abort', () => reject(request.signal.reason))
+          )
+      )
+    );
 
-    expect(ids(queryClient)).toEqual([first.id, second.id, third.id]);
+    await expect(
+      announcementsApi.acknowledge(announcementFixture(1).id, {timeoutMs: 20})
+    ).rejects.toBeDefined();
   });
 });

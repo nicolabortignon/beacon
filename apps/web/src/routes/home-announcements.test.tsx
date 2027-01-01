@@ -1,37 +1,73 @@
 import type {Announcement} from '@beacon/core';
-import {focusManager} from '@tanstack/react-query';
+import {focusManager, onlineManager, type QueryClient} from '@tanstack/react-query';
 import {act, screen, waitFor, within} from '@testing-library/react';
 import {afterEach, describe, expect, it} from 'vitest';
 import {lastAnnouncement} from '../test/announcements';
 import {announcementFixture, pendingFixture} from '../test/announcementFixtures';
 import {member, postFixture, postId} from '../test/fixtures';
-import {json, type MockRoutes, noContent, problem} from '../test/mockApi';
+import {announcementKeys} from '../lib/announcements';
+import {json, type MockApi, type MockRoutes, noContent, problem} from '../test/mockApi';
 import {renderApp} from '../test/renderApp';
 
 const PENDING = 'GET /api/v1/announcements/pending';
 const ACKNOWLEDGE = 'POST /api/v1/announcements/:id/acknowledge';
 
+interface Server {
+  /** Records an acknowledgement, so it's no longer pending, and answers as the server does. */
+  acknowledge: (id: string) => Response;
+  /** Ends an announcement: it's no longer pending for anyone. */
+  end: (id: string) => void;
+}
+
 /**
  * The home page for a member, with one post in the feed and `announcements` pending until
- * acknowledged.
+ * acknowledged. `checks` holds back the pending list's answers while it's closed, `hold` the
+ * answer to an acknowledgement, and `answer` replaces what the server does with one.
  */
-function renderHome(announcements: Announcement[], {routes = {}}: {routes?: MockRoutes} = {}) {
+function renderHome(
+  announcements: Announcement[],
+  {
+    routes = {},
+    checks,
+    hold,
+    answer = (id, server) => server.acknowledge(id)
+  }: {
+    routes?: MockRoutes;
+    checks?: Gate;
+    hold?: (id: string) => Promise<void>;
+    answer?: (id: string, server: Server) => Response;
+  } = {}
+) {
   let pending = announcements;
+  const server: Server = {
+    acknowledge(id) {
+      const acknowledged = pending.find(item => item.id === id);
+      pending = pending.filter(item => item.id !== id);
+      return acknowledged
+        ? json({
+            ...acknowledged,
+            viewer: {...acknowledged.viewer, acknowledgedAt: '2027-01-01T10:00:00Z'}
+          })
+        : problem(404, 'not_found');
+    },
+    end(id) {
+      pending = pending.filter(item => item.id !== id);
+    }
+  };
   return renderApp('/', {
     user: member,
     routes: {
       'GET /api/v1/feed': () => json({items: [postFixture(1)], nextCursor: null, seenPostId: null}),
       'POST /api/v1/feed/seen': () => noContent(),
-      [PENDING]: () => json(pendingFixture(pending)),
-      [ACKNOWLEDGE]: ({params}) => {
-        const acknowledged = pending.find(item => item.id === params.id);
-        pending = pending.filter(item => item.id !== params.id);
-        return acknowledged
-          ? json({
-              ...acknowledged,
-              viewer: {...acknowledged.viewer, acknowledgedAt: '2027-01-01T10:00:00Z'}
-            })
-          : problem(404, 'not_found');
+      // The list as it is when asked, answered once `checks` (if any) lets answers through.
+      [PENDING]: async () => {
+        const answer = pendingFixture(pending);
+        await checks?.passed();
+        return json(answer);
+      },
+      [ACKNOWLEDGE]: async ({params}) => {
+        await hold?.(params.id!);
+        return answer(params.id!, server);
       },
       ...routes
     }
@@ -53,8 +89,49 @@ function held() {
   return {until, release};
 }
 
+/** Holds answers back while closed; open at first. */
+interface Gate {
+  close: () => void;
+  open: () => void;
+  /** Resolves once the gate is open. */
+  passed: () => Promise<void>;
+}
+
+function gate(): Gate {
+  let current: ReturnType<typeof held> | null = null;
+  return {
+    close: () => {
+      current = held();
+    },
+    open: () => {
+      current?.release();
+      current = null;
+    },
+    passed: () => current?.until ?? Promise.resolve()
+  };
+}
+
+const acknowledgeButton = (banner: HTMLElement) =>
+  within(banner).getByRole('button', {name: /^(Acknowledge|Dismiss)/});
+
+/** Whether the pending list is being fetched. */
+const isChecking = (queryClient: QueryClient) =>
+  queryClient.getQueryState(announcementKeys.pending())?.fetchStatus === 'fetching';
+
+/** Checks the pending list again, as the window regaining focus does, and waits for the answer. */
+async function checkAgain(api: MockApi, queryClient: QueryClient) {
+  const before = api.calls(PENDING).length;
+  act(() => {
+    focusManager.setFocused(false);
+    focusManager.setFocused(true);
+  });
+  await waitFor(() => expect(api.calls(PENDING).length).toBeGreaterThan(before));
+  await waitFor(() => expect(isChecking(queryClient)).toBe(false));
+}
+
 afterEach(() => {
   focusManager.setFocused(undefined);
+  onlineManager.setOnline(true);
 });
 
 describe('announcements on the home feed', () => {
@@ -93,38 +170,88 @@ describe('announcements on the home feed', () => {
     await waitFor(() => expect(router.state.location.pathname).toBe(`/posts/${postId(3)}`));
   });
 
-  it('removes an acknowledged announcement at once, and moves focus to the next', async () => {
+  it('shows progress while acknowledging, then removes it once the server says so', async () => {
     const answer = held();
-    let pending = [announcementFixture(3), announcementFixture(2)];
-    const {api, user} = renderHome([], {
-      routes: {
-        [PENDING]: () => json(pendingFixture(pending)),
-        [ACKNOWLEDGE]: async () => {
-          await answer.until;
-          pending = [announcementFixture(2)];
-          return json(
-            announcementFixture(3, {viewer: {acknowledgedAt: '2027-01-01T10:00:00Z'}})
-          );
-        }
-      }
+    const {api, user} = renderHome([announcementFixture(3), announcementFixture(2)], {
+      hold: () => answer.until
     });
     const region = await strip();
     const [first] = within(region).getAllByRole('article');
 
     await user.click(within(first!).getByRole('button', {name: 'Acknowledge'}));
 
-    // Gone before the server answers.
-    await waitFor(() => expect(bannerTitles(region)).toEqual(['Announcement number 2']));
+    // Still there, showing progress, until the server answers; nothing is said yet.
     expect(api.calls(ACKNOWLEDGE).map(request => request.params.id)).toEqual([
       announcementFixture(3).id
     ]);
-    await waitFor(() => expect(lastAnnouncement()).toBe('Announcement acknowledged'));
-    expect(document.activeElement).toBe(within(region).getAllByRole('article')[0]);
+    await waitFor(() =>
+      expect(acknowledgeButton(first!).hasAttribute('data-pending')).toBe(true)
+    );
+    expect(bannerTitles(region)).toEqual(['Announcement number 3', 'Announcement number 2']);
+    expect(lastAnnouncement() ?? '').toBe('');
 
     answer.release();
+
+    await waitFor(() => expect(bannerTitles(region)).toEqual(['Announcement number 2']));
+    await waitFor(() => expect(lastAnnouncement()).toBe('Announcement acknowledged'));
+    expect(document.activeElement).toBe(within(region).getAllByRole('article')[0]);
     // Still gone once the pending list is checked again.
     await waitFor(() => expect(api.calls(PENDING).length).toBeGreaterThan(1));
     expect(bannerTitles(region)).toEqual(['Announcement number 2']);
+  });
+
+  it('keeps it gone when a check of the list lands while it’s being acknowledged', async () => {
+    const answer = held();
+    const checks = gate();
+    const {api, user, queryClient} = renderHome(
+      [announcementFixture(3), announcementFixture(2)],
+      {checks, hold: () => answer.until}
+    );
+    const region = await strip();
+
+    await user.click(within(region).getAllByRole('button', {name: 'Acknowledge'})[0]!);
+    // A check made meanwhile still has it.
+    await checkAgain(api, queryClient);
+    expect(bannerTitles(region)).toEqual(['Announcement number 3', 'Announcement number 2']);
+    checks.close();
+
+    answer.release();
+
+    // Gone as soon as the server says so, not when the next check comes back.
+    await waitFor(() => expect(bannerTitles(region)).toEqual(['Announcement number 2']));
+    checks.open();
+    await waitFor(() => expect(isChecking(queryClient)).toBe(false));
+    expect(bannerTitles(region)).toEqual(['Announcement number 2']);
+  });
+
+  it('keeps both gone when a check lands while two are being acknowledged', async () => {
+    const answers = new Map([
+      [announcementFixture(3).id, held()],
+      [announcementFixture(2).id, held()]
+    ]);
+    const checks = gate();
+    const {api, user, queryClient} = renderHome(
+      [announcementFixture(3), announcementFixture(2)],
+      {checks, hold: id => answers.get(id)!.until}
+    );
+    const region = await strip();
+    const [first, second] = within(region).getAllByRole('button', {name: 'Acknowledge'});
+
+    await user.click(first!);
+    await user.click(second!);
+    await checkAgain(api, queryClient);
+    expect(bannerTitles(region)).toEqual(['Announcement number 3', 'Announcement number 2']);
+    checks.close();
+
+    answers.get(announcementFixture(3).id)!.release();
+    await waitFor(() => expect(bannerTitles(region)).toEqual(['Announcement number 2']));
+    // The check that follows is still on its way when the second answer comes.
+    answers.get(announcementFixture(2).id)!.release();
+
+    await waitFor(() => expect(screen.queryByRole('region', {name: 'Announcements'})).toBeNull());
+    checks.open();
+    await waitFor(() => expect(isChecking(queryClient)).toBe(false));
+    expect(screen.queryByRole('region', {name: 'Announcements'})).toBeNull();
   });
 
   it('dismisses announcements that don’t ask to be acknowledged', async () => {
@@ -138,40 +265,67 @@ describe('announcements on the home feed', () => {
     expect(document.activeElement).toBe(screen.getByRole('heading', {level: 1, name: 'Home'}));
   });
 
-  it('puts the announcement back and says so when acknowledging fails', async () => {
+  it('keeps the announcement and says so when acknowledging fails', async () => {
     const {user} = renderHome([announcementFixture(3), announcementFixture(2)], {
       routes: {[ACKNOWLEDGE]: () => new Response(null, {status: 503})}
     });
     const region = await strip();
+    const second = within(region).getAllByRole('article')[1]!;
 
-    await user.click(within(region).getAllByRole('button', {name: 'Acknowledge'})[1]!);
+    await user.click(acknowledgeButton(second));
 
     expect(
       await screen.findByText(
         'The announcement wasn’t acknowledged. Beacon ran into a problem. Try again in a moment.'
       )
     ).toBeDefined();
-    await waitFor(() =>
-      expect(bannerTitles(region)).toEqual(['Announcement number 3', 'Announcement number 2'])
-    );
+    expect(bannerTitles(region)).toEqual(['Announcement number 3', 'Announcement number 2']);
+    await waitFor(() => expect(acknowledgeButton(second).hasAttribute('data-pending')).toBe(false));
+    expect(lastAnnouncement() ?? '').toBe('');
   });
 
-  it('leaves out an announcement that ended meanwhile, without an error', async () => {
-    let ended = false;
-    const {user} = renderHome([], {
+  it('fails at once while offline, keeping the announcement', async () => {
+    const {api, user} = renderHome([announcementFixture(3)], {
       routes: {
-        [PENDING]: () => json(pendingFixture(ended ? [] : [announcementFixture(3)])),
         [ACKNOWLEDGE]: () => {
-          ended = true;
-          return problem(409, 'announcement_ended');
+          throw new TypeError('Failed to fetch');
         }
       }
     });
+    const region = await strip();
+    onlineManager.setOnline(false);
 
-    await user.click(within(await strip()).getByRole('button', {name: 'Acknowledge'}));
+    await user.click(within(region).getByRole('button', {name: 'Acknowledge'}));
 
+    expect(
+      await screen.findByText(
+        'The announcement wasn’t acknowledged. Beacon couldn’t be reached. Check your connection and try again.'
+      )
+    ).toBeDefined();
+    expect(api.calls(ACKNOWLEDGE)).toHaveLength(1);
+    expect(bannerTitles(region)).toEqual(['Announcement number 3']);
+  });
+
+  it('removes an announcement that ended meanwhile at once, without an error', async () => {
+    const checks = gate();
+    const {user, queryClient} = renderHome([announcementFixture(3)], {
+      checks,
+      answer: (id, server) => {
+        server.end(id);
+        return problem(409, 'announcement_ended');
+      }
+    });
+    const region = await strip();
+    checks.close();
+
+    await user.click(within(region).getByRole('button', {name: 'Acknowledge'}));
+
+    // Gone before the pending list is checked again.
     await waitFor(() => expect(screen.queryByRole('region', {name: 'Announcements'})).toBeNull());
     expect(screen.queryByText(/wasn’t acknowledged/)).toBeNull();
+    checks.open();
+    await waitFor(() => expect(isChecking(queryClient)).toBe(false));
+    expect(screen.queryByRole('region', {name: 'Announcements'})).toBeNull();
   });
 
   it('checks again when the window regains focus', async () => {
