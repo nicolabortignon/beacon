@@ -173,7 +173,6 @@ pub(crate) async fn join(
                 audit::Entry {
                     actor: Some(auth.user.id),
                     action: Action::GroupJoinedAsOrgAdmin,
-                    target_type: "group",
                     target_id: Some(group.id),
                     details: json!({
                         "orgRole": auth.user.org_role.as_str(),
@@ -259,19 +258,17 @@ pub(crate) async fn list(
 ) -> Result<Json<GroupMemberPage>, ApiError> {
     let group = super::visible(&auth, &id).await?;
     let limit = page::limit(query.limit.as_deref(), page::DEFAULT_LIMIT, page::MAX_LIMIT)?;
-    let search = query
-        .q
-        .as_deref()
-        .map(str::trim)
+    // Control characters are spaces, as in search (a NUL can't even reach Postgres).
+    let search = Some(crate::search::clean(query.q.as_deref()))
         .filter(|q| !q.is_empty())
-        .map(str::to_lowercase);
+        .map(|q| q.to_lowercase());
     if search
         .as_ref()
         .is_some_and(|q| q.chars().count() > MAX_QUERY)
     {
         return Err(ApiError::invalid("q", "Use at most 100 characters."));
     }
-    let cursor = MemberCursor::decode(query.cursor.as_deref())?;
+    let cursor = MemberCursor::decode_named(query.cursor.as_deref(), |cursor| &cursor.name)?;
     let rows = sqlx::query_as::<_, MemberRow>(concat!(
         select_members!(),
         "where m.group_id = $1 and u.status = 'active' \
@@ -402,7 +399,6 @@ pub(crate) async fn add(
             audit::Entry {
                 actor: Some(auth.user.id),
                 action: Action::GroupMemberAdded,
-                target_type: "group",
                 target_id: Some(group.id),
                 details: json!({"userId": id, "role": role.as_str()}),
                 ip: auth.meta.ip,
@@ -473,7 +469,6 @@ pub(crate) async fn change_role(
             audit::Entry {
                 actor: Some(auth.user.id),
                 action: Action::GroupRoleChanged,
-                target_type: "group",
                 target_id: Some(group.id),
                 details: json!({
                     "userId": user, "from": from.as_str(), "to": request.role.as_str(),
@@ -555,7 +550,6 @@ pub(crate) async fn remove(
             audit::Entry {
                 actor: Some(auth.user.id),
                 action: Action::GroupMemberRemoved,
-                target_type: "group",
                 target_id: Some(group.id),
                 details: json!({"userId": user, "role": role.as_str()}),
                 ip: auth.meta.ip,

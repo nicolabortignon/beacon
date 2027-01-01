@@ -46,6 +46,28 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/admin/audit": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Audit log
+         * @description Who changed what the organisation answers for, newest first, paginated with `cursor` and
+         *     `limit`, and filtered by action, actor, target and time. For owners and admins. Reading the
+         *     log isn't itself audited.
+         */
+        get: operations["listAuditLog"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/admin/sample-data": {
         parameters: {
             query?: never;
@@ -1859,6 +1881,55 @@ export interface components {
          */
         AttachmentKind: "image" | "file";
         /**
+         * @description What happened. The first part names the kind of thing acted on (`group.`, `post.` and so on), which filters can ask for as a prefix.
+         * @enum {string}
+         */
+        AuditAction: "setup.completed" | "invite.created" | "invite.revoked" | "invite.accepted" | "session.revoked" | "user.updated" | "group.created" | "group.updated" | "group.archived" | "group.unarchived" | "group.member_added" | "group.joined_as_org_admin" | "group.member_removed" | "group.role_changed" | "group.request_approved" | "group.request_declined" | "post.removed" | "post.pinned" | "post.unpinned" | "comment.removed" | "poll.closed" | "sample_data.added" | "sample_data.removed" | "announcement.published" | "announcement.ended" | "announcement.unpublished";
+        /** @description Facts about a change, as recorded, which differ by action: for example the person added and their role. Never secrets, and never the values of profile fields. Show them as text. */
+        AuditDetails: {
+            [key: string]: unknown;
+        };
+        /** @description One entry of the audit log. */
+        AuditEntry: {
+            action: components["schemas"]["AuditAction"];
+            actor: components["schemas"]["UserSummary"] | null;
+            /** Format: date-time */
+            createdAt: string;
+            details: components["schemas"]["AuditDetails"];
+            /** Format: uuid */
+            id: string;
+            /**
+             * @description Where the request came from, when known.
+             * @example 203.0.113.10
+             */
+            ip: string | null;
+            /**
+             * Format: uuid
+             * @description What it was about; `null` for the organisation itself.
+             */
+            targetId: string | null;
+            /**
+             * @description A name for what it was about, where there's one: a group's (unless it's a secret group
+             *     the caller isn't in), a person's, an invite's email address or an announcement's title.
+             *     `null` for everything else, and once the target is gone.
+             * @example Engineering
+             */
+            targetLabel: string | null;
+            targetType: components["schemas"]["AuditTargetType"];
+        };
+        /** @description A page of the audit log. */
+        AuditPage: {
+            /** @description Newest first. */
+            items: components["schemas"]["AuditEntry"][];
+            /** @description Pass as `cursor` for the next page; `null` on the last page. */
+            nextCursor: string | null;
+        };
+        /**
+         * @description The kind of thing an entry is about. `instance` is the organisation itself (setup and sample data).
+         * @enum {string}
+         */
+        AuditTargetType: "instance" | "invite" | "session" | "user" | "group" | "post" | "comment" | "announcement";
+        /**
          * @description Signed in: the account and, for mobile clients, the session token. Web clients get an
          *     HttpOnly `beacon_session` cookie instead.
          */
@@ -3382,6 +3453,83 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["NotReady"];
+                };
+            };
+        };
+    };
+    listAuditLog: {
+        parameters: {
+            query?: {
+                /**
+                 * @description Only these actions: a comma-separated list of up to 50 action names (`post.removed`) and
+                 *     prefixes (`group.`, every group action).
+                 * @example group.,post.removed
+                 */
+                action?: string;
+                /**
+                 * @description Only what this person did (their ID), or `system` for what Beacon did by itself.
+                 * @example system
+                 */
+                actor?: string;
+                /** @description Only entries about this kind of thing. */
+                targetType?: components["schemas"]["AuditTargetType"];
+                /** @description Only entries about this thing. Give `targetType` with it. */
+                targetId?: string;
+                /**
+                 * @description Only entries from this moment on (RFC 3339, inclusive).
+                 * @example 2027-01-01T00:00:00Z
+                 */
+                from?: string;
+                /**
+                 * @description Only entries before this moment (RFC 3339, exclusive), which is after `from`.
+                 * @example 2027-02-01T00:00:00Z
+                 */
+                to?: string;
+                /** @description The `nextCursor` of the previous page. */
+                cursor?: string;
+                /** @description Page size, 1 to 100 (default 50). */
+                limit?: number;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description A page of the audit log. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AuditPage"];
+                };
+            };
+            /** @description `unauthorized`. */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ApiProblem"];
+                };
+            };
+            /** @description `forbidden`: not an owner or admin. */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ApiProblem"];
+                };
+            };
+            /** @description `validation_failed`: a bad filter, `limit` or `cursor`; every one is named. */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ApiProblem"];
                 };
             };
         };

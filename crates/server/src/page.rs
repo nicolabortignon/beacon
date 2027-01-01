@@ -5,6 +5,8 @@ use base64::Engine;
 use base64::engine::general_purpose::URL_SAFE_NO_PAD;
 use serde::Serialize;
 use serde::de::DeserializeOwned;
+use time::format_description::well_known::Rfc3339;
+use time::{OffsetDateTime, UtcOffset};
 
 use crate::http::ApiError;
 
@@ -46,7 +48,57 @@ pub trait Cursor: Serialize + DeserializeOwned {
             .ok()
             .and_then(|bytes| serde_json::from_slice(&bytes).ok())
             .map(Some)
-            .ok_or_else(|| ApiError::invalid("cursor", "This cursor isn't valid for this list."))
+            .ok_or_else(invalid_cursor)
+    }
+
+    /// [`Cursor::decode`] for a list whose cursors carry a sort name, which `name` gives: also
+    /// `validation_failed` when it's a name nothing listed could have (see [`fits_cursor`]).
+    fn decode_named(
+        text: Option<&str>,
+        name: impl Fn(&Self) -> &str,
+    ) -> Result<Option<Self>, ApiError> {
+        match Self::decode(text)? {
+            Some(cursor) if !fits_cursor(name(&cursor)) => Err(invalid_cursor()),
+            cursor => Ok(cursor),
+        }
+    }
+}
+
+/// `validation_failed` on `cursor`.
+fn invalid_cursor() -> ApiError {
+    ApiError::invalid("cursor", "This cursor isn't valid for this list.")
+}
+
+/// An RFC 3339 moment the database can be asked about, in UTC: `None` unless `text` is one.
+///
+/// RFC 3339 allows `9999-12-31T23:59:59-23:59`, which is in the year 10000 in UTC, past what the
+/// server's date type holds: sending it to Postgres would panic. So a moment counts only once it
+/// has a UTC equivalent.
+pub fn parse_moment(text: &str) -> Option<OffsetDateTime> {
+    OffsetDateTime::parse(text, &Rfc3339)
+        .ok()?
+        .checked_to_offset(UtcOffset::UTC)
+}
+
+/// For a cursor's times, as `#[serde(with = "page::moment")]`: written as RFC 3339, and read only
+/// as what [`parse_moment`] accepts, so a tampered cursor is refused like any other bad one.
+pub mod moment {
+    use serde::de::Error;
+    use serde::{Deserialize, Deserializer, Serializer};
+    use time::OffsetDateTime;
+
+    pub fn serialize<S: Serializer>(
+        value: &OffsetDateTime,
+        serializer: S,
+    ) -> Result<S::Ok, S::Error> {
+        time::serde::rfc3339::serialize(value, serializer)
+    }
+
+    pub fn deserialize<'de, D: Deserializer<'de>>(
+        deserializer: D,
+    ) -> Result<OffsetDateTime, D::Error> {
+        let text = String::deserialize(deserializer)?;
+        super::parse_moment(&text).ok_or_else(|| D::Error::custom("not a moment in range"))
     }
 }
 
@@ -116,6 +168,48 @@ mod tests {
         }
     }
 
+    #[derive(Debug, PartialEq, Eq, Serialize, Deserialize)]
+    #[serde(deny_unknown_fields)]
+    struct TimeCursor {
+        #[serde(rename = "t", with = "moment")]
+        at: OffsetDateTime,
+    }
+
+    impl Cursor for TimeCursor {}
+
+    #[test]
+    fn moments_are_rfc_3339_with_a_utc_equivalent() {
+        let utc = |text| parse_moment(text).map(|at| (at, at.offset()));
+        let noon = OffsetDateTime::parse("2027-01-01T12:00:00Z", &Rfc3339).unwrap();
+        assert_eq!(
+            utc("2027-01-01T13:00:00+01:00"),
+            Some((noon, UtcOffset::UTC))
+        );
+        assert!(parse_moment("9999-12-31T23:59:59Z").is_some());
+        assert!(parse_moment("0000-01-01T00:00:00+23:59").is_some());
+        for bad in [
+            "9999-12-31T23:59:59-23:59",
+            "9999-12-31T23:00:00-01:00",
+            "2027-01-01",
+            "now",
+        ] {
+            assert_eq!(parse_moment(bad), None, "{bad}");
+        }
+    }
+
+    #[test]
+    fn cursors_with_times_out_of_range_are_refused() {
+        let cursor = TimeCursor {
+            at: parse_moment("2027-01-01T12:00:00Z").unwrap(),
+        };
+        assert_eq!(
+            TimeCursor::decode(Some(&cursor.encode())).unwrap(),
+            Some(cursor)
+        );
+        let tampered = URL_SAFE_NO_PAD.encode(br#"{"t":"9999-12-31T23:59:59-23:59"}"#);
+        assert!(TimeCursor::decode(Some(&tampered)).is_err());
+    }
+
     #[test]
     fn pages_end_with_a_cursor_only_when_more_follow() {
         let ids: Vec<Uuid> = (0..3).map(|_| Uuid::now_v7()).collect();
@@ -129,6 +223,38 @@ mod tests {
         let (page, next) = split(ids.clone(), 3, to_cursor);
         assert_eq!(page, ids);
         assert_eq!(next, None);
+    }
+
+    #[derive(Debug, PartialEq, Eq, Serialize, Deserialize)]
+    #[serde(deny_unknown_fields)]
+    struct NameCursor {
+        #[serde(rename = "n")]
+        name: String,
+    }
+
+    impl Cursor for NameCursor {}
+
+    #[test]
+    fn named_cursors_are_refused_for_names_nothing_could_have() {
+        let decode = |name: &str| {
+            let text = URL_SAFE_NO_PAD.encode(serde_json::json!({ "n": name }).to_string());
+            NameCursor::decode_named(Some(&text), |cursor| &cursor.name)
+        };
+
+        assert_eq!(
+            decode("ada lovelace").unwrap(),
+            Some(NameCursor {
+                name: "ada lovelace".to_owned()
+            })
+        );
+        assert_eq!(
+            NameCursor::decode_named(None, |cursor| &cursor.name).unwrap(),
+            None
+        );
+        for unfit in ["nul\u{0}byte".to_owned(), "a".repeat(201)] {
+            assert!(decode(&unfit).is_err(), "{unfit:?}");
+        }
+        assert!(NameCursor::decode_named(Some("e30"), |cursor| &cursor.name).is_err());
     }
 
     #[test]

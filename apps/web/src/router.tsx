@@ -12,6 +12,7 @@ import {
   type RouterHistory
 } from '@tanstack/react-router';
 import {AppRoot, AppShell} from './app/AppShell';
+import {auditFiltersFrom} from './lib/auditLog';
 import {groupQuery} from './lib/groups';
 import {profileQuery} from './lib/people';
 import {
@@ -61,6 +62,7 @@ const pages = {
     'AdminSampleDataPage'
   ),
   notifications: lazyRouteComponent(() => import('./routes/notifications'), 'NotificationsPage'),
+  adminAudit: lazyRouteComponent(() => import('./routes/admin-audit'), 'AdminAuditPage'),
   changelog: lazyRouteComponent(() => import('./routes/changelog'), 'ChangelogPage'),
   signIn: lazyRouteComponent(() => import('./routes/sign-in'), 'SignInPage'),
   setup: lazyRouteComponent(() => import('./routes/setup'), 'SetupPage'),
@@ -316,6 +318,14 @@ const adminSampleDataRoute = createRoute({
   component: pages.adminSampleData
 });
 
+/** The audit log, filtered by what its address says (see auditFiltersFrom). */
+const adminAuditRoute = createRoute({
+  getParentRoute: () => adminRoute,
+  path: 'audit',
+  validateSearch: auditFiltersFrom,
+  component: pages.adminAudit
+});
+
 /** What's new: every release in CHANGELOG.md, with the running version marked. */
 const changelogRoute = createRoute({
   getParentRoute: () => shellRoute,
@@ -389,7 +399,12 @@ const routeTree = rootRoute.addChildren([
       securitySettingsRoute,
       optionsSettingsRoute
     ]),
-    adminRoute.addChildren([adminIndexRoute, adminPeopleRoute, adminSampleDataRoute]),
+    adminRoute.addChildren([
+      adminIndexRoute,
+      adminPeopleRoute,
+      adminAuditRoute,
+      adminSampleDataRoute
+    ]),
     changelogRoute,
     unknownPageRoute
   ]),

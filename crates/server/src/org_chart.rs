@@ -95,15 +95,17 @@ impl Cursor {
         URL_SAFE_NO_PAD.encode(serde_json::to_vec(self).expect("cursors serialize"))
     }
 
-    /// The cursor in `text`, if it's one that `list` made.
+    /// The cursor in `text`, if it's one that `list` made: with a name someone listed could have
+    /// (a NUL can't even reach Postgres).
     fn decode(text: &str, list: &str) -> Option<Self> {
         let bytes = URL_SAFE_NO_PAD.decode(text).ok()?;
         let cursor: Self = serde_json::from_slice(&bytes).ok()?;
         let top = list == Self::TOP;
         (cursor.version == Self::VERSION
             && cursor.list == list
-            && cursor.no_reports.is_some() == top)
-            .then_some(cursor)
+            && cursor.no_reports.is_some() == top
+            && crate::page::fits_cursor(&cursor.name))
+        .then_some(cursor)
     }
 }
 

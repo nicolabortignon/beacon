@@ -55,10 +55,11 @@ const mono = style({
   lineHeight: '[16px]'
 });
 
-/** Owners can use every Admin page. Admins only have People, so they get no navigation. */
-const OWNER_PAGES = [
-  {href: '/admin/people', label: 'People'},
-  {href: '/admin/sample-data', label: 'Sample data'}
+/** The Admin pages: owners have them all; admins all but those for owners only. */
+const ADMIN_PAGES = [
+  {href: '/admin/people', label: 'People', isOwnerOnly: false},
+  {href: '/admin/audit', label: 'Audit log', isOwnerOnly: false},
+  {href: '/admin/sample-data', label: 'Sample data', isOwnerOnly: true}
 ] as const;
 
 // Lined up with the page below it (see PageLayout).
@@ -98,12 +99,12 @@ const adminNavLink = style<LinkRenderProps>({
   disableTapHighlight: true
 });
 
-/** Owners' way between the Admin pages; the current one is marked for screen readers too. */
-function AdminNav() {
+/** The way between the Admin pages someone may use; the current one is marked for screen readers. */
+function AdminNav({isOwner}: {isOwner: boolean}) {
   const pathname = useLocation({select: location => location.pathname});
   return (
     <nav aria-label="Admin" className={adminNav}>
-      {OWNER_PAGES.map(({href, label}) => (
+      {ADMIN_PAGES.filter(page => isOwner || !page.isOwnerOnly).map(({href, label}) => (
         <Link
           key={href}
           href={href}
@@ -117,8 +118,8 @@ function AdminNav() {
 }
 
 /**
- * Admin is for owners and admins; anyone else is told so, rather than shown a broken page. Owners
- * also get the navigation between Admin pages.
+ * Admin is for owners and admins; anyone else is told so, rather than shown a broken page. Both
+ * get the navigation between the Admin pages they may use.
  */
 export function AdminLayout() {
   const user = useCurrentUser();
@@ -144,7 +145,7 @@ export function AdminLayout() {
   }
   return (
     <>
-      {user.orgRole === 'owner' && <AdminNav />}
+      <AdminNav isOwner={user.orgRole === 'owner'} />
       <Outlet />
     </>
   );

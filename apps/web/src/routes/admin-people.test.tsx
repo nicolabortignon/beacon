@@ -176,6 +176,11 @@ describe('admin: manage people', () => {
     const {user, router} = renderAdmin(owner);
 
     const nav = await screen.findByRole('navigation', {name: 'Admin'});
+    expect(within(nav).getAllByRole('link').map(link => link.textContent)).toEqual([
+      'People',
+      'Audit log',
+      'Sample data'
+    ]);
     const people = within(nav).getByRole('link', {name: 'People'});
     const sampleData = within(nav).getByRole('link', {name: 'Sample data'});
     expect(people.getAttribute('aria-current')).toBe('page');
@@ -189,11 +194,15 @@ describe('admin: manage people', () => {
     expect(people.getAttribute('aria-current')).toBeNull();
   });
 
-  it('leaves Sample data out for admins, as it is for owners only', async () => {
+  it('leaves Sample data out of admins’ navigation, as it is for owners only', async () => {
     renderAdmin(admin);
 
     await screen.findByRole('heading', {level: 1, name: 'Manage people'});
-    expect(screen.queryByRole('navigation', {name: 'Admin'})).toBeNull();
+    const nav = screen.getByRole('navigation', {name: 'Admin'});
+    expect(within(nav).getAllByRole('link').map(link => link.textContent)).toEqual([
+      'People',
+      'Audit log'
+    ]);
     expect(screen.queryByRole('link', {name: 'Sample data'})).toBeNull();
   });
 

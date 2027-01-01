@@ -1,7 +1,7 @@
 import type { Post } from '@beacon/core';
 import { ProgressCircle, useTheme } from '@beacon/ui-native';
 import { useLocalSearchParams, useNavigation, useRouter } from 'expo-router';
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useEffect, useMemo, useState } from 'react';
 import { View } from 'react-native';
 import { EmptyState } from '@/components/EmptyState';
 import { ErrorNotice } from '@/components/ErrorNotice';
@@ -9,6 +9,7 @@ import { PostThread } from '@/components/engagement/PostThread';
 import { usePostMenu } from '@/components/PostCard';
 import { StackScroll } from '@/components/Screen';
 import { isProblem, type ApiError } from '@/lib/api';
+import { commentTargetFrom } from '@/lib/engagement/commentTarget';
 import { appEvents, patchPost, postScreenActionFor } from '@/lib/events';
 import { isUnreadable } from '@/lib/feed';
 import { getPost } from '@/lib/groupsApi';
@@ -21,9 +22,13 @@ type PostState =
   | { readonly status: 'error'; readonly error: ApiError }
   | { readonly status: 'deleted' };
 
-/** One post (`GET /posts/{id}`) and its comments, for links to a post. `comment=1` opens it to comment. */
+/**
+ * One post (`GET /posts/{id}`) and its comments, for links to a post. `comment=1` opens it to comment;
+ * `commentId` (with `replyId` for a reply in that comment's thread) shows a comment, as notifications do.
+ */
 export default function PostScreen() {
-  const { id, comment } = useLocalSearchParams<{ id: string; comment?: string }>();
+  const { id, comment, commentId, replyId } = useLocalSearchParams<{ id: string; comment?: string; commentId?: string; replyId?: string }>();
+  const target = useMemo(() => commentTargetFrom({ commentId, replyId }), [commentId, replyId]);
   const api = useApi();
   const router = useRouter();
   const navigation = useNavigation();
@@ -87,7 +92,7 @@ export default function PostScreen() {
   };
 
   if (state.status === 'loaded') {
-    return <PostThread post={state.post} now={now} onPressMore={openMenu} onReloadPost={refresh} reloadingPost={refreshing} focusComment={comment === '1'} />;
+    return <PostThread post={state.post} now={now} onPressMore={openMenu} onReloadPost={refresh} reloadingPost={refreshing} focusComment={comment === '1'} target={target} />;
   }
 
   return (

@@ -541,7 +541,6 @@ pub(crate) async fn create_company_group(
         audit::Entry {
             actor: Some(owner),
             action: Action::GroupCreated,
-            target_type: "group",
             target_id: Some(id),
             details: json!({
                 "name": COMPANY_NAME, "privacy": "open", "posting": "admins", "isCompany": true,
@@ -669,19 +668,17 @@ pub(crate) async fn list(
 /// Open and closed groups the caller isn't in and that aren't archived, by name.
 async fn discover(auth: &AuthSession, query: &GroupListQuery) -> Result<GroupPage, ApiError> {
     let limit = page::limit(query.limit.as_deref(), page::DEFAULT_LIMIT, page::MAX_LIMIT)?;
-    let search = query
-        .q
-        .as_deref()
-        .map(str::trim)
+    // Control characters are spaces, as in search (a NUL can't even reach Postgres).
+    let search = Some(crate::search::clean(query.q.as_deref()))
         .filter(|q| !q.is_empty())
-        .map(str::to_lowercase);
+        .map(|q| q.to_lowercase());
     if search
         .as_ref()
         .is_some_and(|q| q.chars().count() > MAX_QUERY)
     {
         return Err(ApiError::invalid("q", "Use at most 100 characters."));
     }
-    let cursor = NameCursor::decode(query.cursor.as_deref())?;
+    let cursor = NameCursor::decode_named(query.cursor.as_deref(), |cursor| &cursor.name)?;
     let pattern = search.as_deref().map(like_pattern);
 
     let mut tx = auth.db.begin().await?;
@@ -824,7 +821,6 @@ pub(crate) async fn create(
         audit::Entry {
             actor: Some(auth.user.id),
             action: Action::GroupCreated,
-            target_type: "group",
             target_id: Some(id),
             details: json!({
                 "name": name, "privacy": request.privacy.as_str(), "posting": posting.as_str(),
@@ -1004,7 +1000,6 @@ pub(crate) async fn update(
             audit::Entry {
                 actor: Some(auth.user.id),
                 action: Action::GroupUpdated,
-                target_type: "group",
                 target_id: Some(current.id),
                 details: json!({"fields": changed}),
                 ip: auth.meta.ip,
@@ -1099,7 +1094,6 @@ async fn set_archived(auth: AuthSession, id: &str, archive: bool) -> Result<Json
                 } else {
                     Action::GroupUnarchived
                 },
-                target_type: "group",
                 target_id: Some(current.id),
                 details: json!({}),
                 ip: auth.meta.ip,

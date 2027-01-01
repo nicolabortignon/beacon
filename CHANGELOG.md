@@ -13,6 +13,29 @@ Live updates on the web: new posts, comments, reactions and seen-by counts show 
 - Live updates on the web, over the realtime stream: comments, reactions, poll votes and seen-by counts change in place on the posts you're looking at, new comments appear at the end of an open thread, and edited or deleted posts and comments change or go, with focus moving to the next one if it was on them. Nothing new is slipped in under you: new posts wait behind a button at the top of the feed that says how many ("3 new posts"), which shows them and takes you to the first. Screen readers hear about new posts once, when the button appears.
 - New notifications reach the bell and badges at once. While live updates are on, the checks for new posts, comments and notifications slow from every minute to every five minutes, and pick up again if the connection drops. Each tab keeps one connection, to Beacon's own server only, picks up where it left off after a dropped connection, and lets it go after five minutes in the background, taking it up again when you come back.
 
+### Fixed
+- Searching for groups to join, or a group's members, with control characters in the search (such as a NUL) no longer fails with a server error: they count as spaces, as in search. A tampered page cursor for those lists, the org chart or the list of who hasn't acknowledged an announcement gets a validation error on `cursor` instead of a server error.
+
+## [0.0.22] - 2027-01-01
+
+Notifications arrive in the mobile app, with a badge on the tab.
+
+### Added
+- A Notifications tab in the mobile app: who mentioned you, commented on your post, replied to your comment or closed a poll you voted in, and where, newest first, with an excerpt and the time, in the same words as on the web. Pull to refresh; older ones load as you scroll. Tapping one opens the post, or the comment in place on it, and marks it read at once. "Mark all as read" marks everything up to the newest shown, and screen readers hear when it's done. Each row reads as one sentence, such as "Unread, Ana Silva mentioned you in Marketing, 5 minutes ago". A kind of notification the app doesn't know yet, from a newer server, still shows, as "Ana Silva was active in Marketing", and opens the post, so older versions of the app keep their badge right.
+- An unread badge on the mobile app's Notifications tab, "99+" above 99, which screen readers hear with the tab's name ("Notifications, 3 unread"). It's checked every minute while the app is open, when you come back to it and when you open the tab, and marking read updates it at once.
+- Links to a comment in the mobile app: a post's screen can open at a comment, or at a reply in its thread, loading earlier comments if need be, and moves screen readers to it.
+- `@beacon/core` words each kind of notification (`notificationSummary`, with "was active in" for a kind the app doesn't know) and says where it leads (`notificationDestination`), for the web and mobile apps alike.
+
+## [0.0.21] - 2027-01-01
+
+Owners and admins can read the audit log: who changed what, and when.
+
+### Added
+- Admin › Audit log, for owners and admins: every audited change, newest first, with when it happened (to the second on hover or focus), who made it, what they did in words, and what it was about, linked where it has a page. Open an entry to see everything recorded about it. Filter by action or kind of action, by person (or Beacon itself), and by dates; more entries load with "Show more". Reading the log isn't recorded, and a secret group you aren't in stays nameless. Admins now see the Admin navigation too, with People and Audit log.
+
+### Fixed
+- A time past the year 9999 once in UTC, in a list's page cursor (who reacted, who has seen a post, who voted, announcements and who acknowledged them), is refused as an invalid cursor instead of causing a server error.
+
 ## [0.0.20] - 2027-01-01
 
 Notifications arrive on the web: a bell with unread counts, and a list of what's new.

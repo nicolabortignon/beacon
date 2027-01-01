@@ -103,8 +103,8 @@ export const NOTIFICATION_LIMITS = { excerptMaxLength: 140, retentionDays: 90, m
 ```
 
 **How the blocks use it** (Alphard, Alphecca):
-- `NotificationItem` (web) and `NotificationListItem` (native): `actorName` = `actor.displayName`, `target` = `group.name`, `excerpt`, `createdAt`, `isUnread` = `readAt === null`; `action` is the client's copy for `kind` ("mentioned you in a post in", "replied to your comment in", "closed a poll you voted in, in"…); `href` = `/posts/{postId}`, with the comment (and `commentParentId`'s thread) to scroll to.
-- `UnreadCounts` is exactly the shape of the web's `UnreadCounts` and feeds `UnreadCountsProvider` as it comes; the native `tabBarBadgeOptions` takes its numbers. Both badges already show "99+" above 99; accessible labels should say "more than 99" for 100 rather than the exact number. The mark-read endpoints answer with fresh counts, so badges update without another request.
+- `NotificationItem` (web) and `NotificationListItem` (native): `actorName` = `actor.displayName`, `target` = `group.name`, `excerpt`, `createdAt`, `isUnread` = `readAt === null`; `action` is the client's copy for `kind`, shared in `@beacon/core` as `notificationSummary` ("mentioned you in", "replied to your comment in", "closed a poll you voted in, in"…, and "was active in" for a kind the app doesn't know); `href` = `/posts/{postId}`, with the comment (and `commentParentId`'s thread) to scroll to.
+- `UnreadCounts` is exactly the shape of the web's `UnreadCounts` and feeds `UnreadCountsProvider` as it comes; the native `tabBarBadgeOptions` takes its numbers. Both badges show "99+" above 99, and so do their accessible labels ("Notifications, 99+ unread"): 100 means more than 99, not exactly 100. The mark-read endpoints answer with fresh counts, so badges update without another request.
 
 ### Data model: migration `0009_notifications.sql` (the coordinator may renumber it)
 

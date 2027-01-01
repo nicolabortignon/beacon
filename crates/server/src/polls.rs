@@ -83,7 +83,7 @@ pub struct VotersQuery {
 #[derive(Debug, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 struct VoterCursor {
-    #[serde(rename = "v", with = "time::serde::rfc3339")]
+    #[serde(rename = "v", with = "page::moment")]
     voted_at: OffsetDateTime,
     #[serde(rename = "u")]
     user: Uuid,
@@ -678,7 +678,6 @@ pub(crate) async fn close(
                 audit::Entry {
                     actor: Some(auth.user.id),
                     action: Action::PollClosed,
-                    target_type: "post",
                     target_id: Some(post.id),
                     details: json!({"groupId": post.group_id, "authorId": post.author_id}),
                     ip: auth.meta.ip,
