@@ -7,6 +7,8 @@ Each release opens with a one-line summary: a sentence under its heading, before
 
 ## [Unreleased]
 
+## [0.0.15] - 2027-01-01
+
 Link previews read no more than 8 MiB from a site, headers and all.
 
 ### Security
