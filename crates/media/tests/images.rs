@@ -601,6 +601,67 @@ fn gif_looping_is_kept_exactly() {
 }
 
 #[test]
+fn gif_palette_colours_no_pixel_shows_are_zeroed() {
+    // A palette of 256 entries can carry 768 bytes of anything in colours no pixel uses. In the
+    // rebuilt animation, each frame's own palette keeps only the colours its pixels use, the
+    // global one only those of frames without a palette of their own, and the transparent
+    // entries stay.
+    let planted = |used: [u8; 6]| {
+        let mut palette = used.to_vec();
+        while palette.len() < 768 {
+            palette.extend_from_slice(b"BEACON-PALETTE-SECRET");
+        }
+        palette.truncate(768);
+        palette
+    };
+    let global = planted([255, 0, 0, 0, 0, 255]);
+    let local = planted([0, 255, 0, 255, 255, 0]);
+    let checks: Vec<u8> = (0..64).map(|i| (i + i / 8) as u8 % 2).collect();
+    let mut bytes = Vec::new();
+    {
+        let mut encoder = gif::Encoder::new(&mut bytes, 8, 8, &global).unwrap();
+        encoder.set_repeat(gif::Repeat::Infinite).unwrap();
+        for (palette, transparent) in [(None, Some(5)), (Some(local.clone()), None)] {
+            let frame = gif::Frame {
+                width: 8,
+                height: 8,
+                delay: 10,
+                transparent,
+                palette,
+                buffer: checks.as_slice().into(),
+                ..gif::Frame::default()
+            };
+            encoder.write_frame(&frame).unwrap();
+        }
+    }
+    assert!(contains(&bytes, b"BEACON-PALETTE-SECRET"));
+
+    let image = process(&bytes, ImageFormat::Gif);
+    let full = &image.variant(VariantName::Full).bytes;
+    assert!(!contains(full, b"BEACON-PALETTE-SECRET"));
+    let kept = |palette: &[u8], entries: &[usize]| {
+        let mut expected = vec![0; 768];
+        for &entry in entries {
+            expected[3 * entry..3 * entry + 3].copy_from_slice(&palette[3 * entry..3 * entry + 3]);
+        }
+        expected
+    };
+    let mut options = gif::DecodeOptions::new();
+    options.set_color_output(gif::ColorOutput::Indexed);
+    let mut decoder = options.read_info(full.as_slice()).unwrap();
+    assert_eq!(
+        decoder.global_palette(),
+        Some(&kept(&global, &[0, 1, 5])[..])
+    );
+    let first = decoder.read_next_frame().unwrap().unwrap();
+    assert_eq!((first.palette.clone(), first.transparent), (None, Some(5)));
+    assert_eq!(&first.buffer[..], &checks[..]);
+    let second = decoder.read_next_frame().unwrap().unwrap();
+    assert_eq!(second.palette.as_deref(), Some(&kept(&local, &[0, 1])[..]));
+    assert_eq!(&second.buffer[..], &checks[..]);
+}
+
+#[test]
 fn gif_looping_is_kept_wherever_its_extension_is() {
     // Some encoders write the looping extension after the first frame, where browsers still
     // honour it.

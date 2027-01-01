@@ -1,7 +1,8 @@
 //! GIFs. An animation is rebuilt frame by frame: each frame's palette indices are decoded and
 //! encoded again with their timing, disposal and transparency, under a new header with nothing
 //! but the looping extension. Comments, plain text and application extensions such as XMP never
-//! reach the output, and neither do bytes hidden after the image data.
+//! reach the output, and neither do bytes hidden after the image data or palette colours no pixel
+//! shows.
 
 use std::borrow::Cow;
 use std::io;
@@ -169,6 +170,8 @@ fn rebuild(
     };
     encoder.set_repeat(repeat).map_err(internal)?;
     let canvas = (scan.width, scan.height);
+    // The global palette's entries that frames without a palette of their own use.
+    let mut global_used = [false; 256];
     // Exactly the frames the scan counted: anything after them, including a missing trailer, is
     // of no interest.
     for _ in 0..scan.frames {
@@ -182,9 +185,48 @@ fn rebuild(
         } else {
             scale_frame(frame, canvas, target)
         };
+        if rebuilt.palette.is_none() {
+            mark_used(&mut global_used, &rebuilt.buffer, rebuilt.transparent);
+        }
         encoder.write_frame(&rebuilt).map_err(encoding_error)?;
     }
-    Ok(encoder.into_inner().map_err(encoding_error)?.0)
+    let mut out = encoder.into_inner().map_err(encoding_error)?.0;
+    // The global palette went out with the header, before the frames were known, right after
+    // the signature and screen descriptor's 13 bytes: its colours no frame shows are zeroed now.
+    let len = global_palette.as_ref().map_or(0, Vec::len);
+    if let Some(table) = out.get_mut(13..13 + len) {
+        zero_unused(table, &global_used);
+    }
+    Ok(out)
+}
+
+/// Marks the palette entries `indices` use, and `transparent`'s, which stays as it is.
+fn mark_used(used: &mut [bool; 256], indices: &[u8], transparent: Option<u8>) {
+    for &index in indices {
+        used[usize::from(index)] = true;
+    }
+    if let Some(transparent) = transparent {
+        used[usize::from(transparent)] = true;
+    }
+}
+
+/// Zeroes the colours of `palette`'s entries not `used`: colours no pixel shows, which could
+/// carry anything.
+fn zero_unused(palette: &mut [u8], used: &[bool; 256]) {
+    for (colour, &used) in palette.chunks_mut(3).zip(used) {
+        if !used {
+            colour.fill(0);
+        }
+    }
+}
+
+/// A frame's own palette, if it has one, with only the colours of `indices` and `transparent`.
+fn own_palette(palette: Option<&[u8]>, indices: &[u8], transparent: Option<u8>) -> Option<Vec<u8>> {
+    let mut palette = palette?.to_vec();
+    let mut used = [false; 256];
+    mark_used(&mut used, indices, transparent);
+    zero_unused(&mut palette, &used);
+    Some(palette)
 }
 
 /// A frame with what it looks like and when, and nothing else.
@@ -203,7 +245,7 @@ fn copy_frame<'a>(frame: &'a gif::Frame<'_>) -> gif::Frame<'a> {
         height: frame.height,
         // The decoder hands over rows in display order.
         interlaced: false,
-        palette: frame.palette.clone(),
+        palette: own_palette(frame.palette.as_deref(), &frame.buffer, frame.transparent),
         buffer: Cow::Borrowed(&frame.buffer),
     }
 }
@@ -262,6 +304,7 @@ fn scale_frame(
             buffer.push(frame.buffer.get(row + column).copied().unwrap_or(0));
         }
     }
+    let palette = own_palette(frame.palette.as_deref(), &buffer, frame.transparent);
     gif::Frame {
         delay: frame.delay,
         dispose: frame.dispose,
@@ -273,7 +316,7 @@ fn scale_frame(
         width: (x1 - x0) as u16,
         height: (y1 - y0) as u16,
         interlaced: false,
-        palette: frame.palette.clone(),
+        palette,
         buffer: Cow::Owned(buffer),
     }
 }
