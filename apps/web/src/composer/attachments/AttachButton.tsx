@@ -1,4 +1,3 @@
-import {MEDIA_LIMITS} from '@beacon/core';
 import {ActionButton, FileTrigger, Tooltip, TooltipTrigger} from '@react-spectrum/s2';
 import AttachIcon from '@react-spectrum/s2/icons/Attach';
 import type {ComposerMedia} from './useComposerMedia';
@@ -8,7 +7,8 @@ const LABEL = 'Attach images or files';
 /**
  * Opens the file picker, for images and files alike, several at a time. Off while the post has a
  * poll (a poll post can't have attachments), and once it has the most files a post can have,
- * which the tray then says, and the button cites.
+ * which the tray then says, and the button cites. (A turned-off button shows no tooltip, so the
+ * tray's note is what says why.)
  */
 export function AttachButton({media}: {media: ComposerMedia}) {
   const {attachments, hasPoll, isFull, limitNoteId} = media;
@@ -24,9 +24,7 @@ export function AttachButton({media}: {media: ComposerMedia}) {
           aria-describedby={isFull ? limitNoteId : undefined}>
           <AttachIcon />
         </ActionButton>
-        <Tooltip>
-          {isFull ? `You can attach up to ${MEDIA_LIMITS.maxAttachments} files` : LABEL}
-        </Tooltip>
+        <Tooltip>{LABEL}</Tooltip>
       </TooltipTrigger>
     </FileTrigger>
   );
