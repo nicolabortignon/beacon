@@ -108,6 +108,30 @@ async fn comments_hold_1_to_8000_characters_and_keys_are_unique_per_author(pool:
 
 #[sqlx::test(migrator = "beacon_server::db::MIGRATOR")]
 #[cfg_attr(not(db_tests), ignore = "needs Postgres: set DATABASE_URL")]
+async fn a_reply_is_on_the_same_post_as_its_parent(pool: PgPool) {
+    let ada = insert_user(&pool, "ada@example.com").await;
+    let post = insert_post(&pool, ada).await;
+    let other = insert_post(&pool, ada).await;
+    let parent = insert_comment(&pool, post, ada, "Parent", None)
+        .await
+        .unwrap();
+    let reply = |on: Uuid| {
+        sqlx::query(
+            "insert into comments (post_id, parent_id, author_id, body) \
+             values ($1, $2, $3, 'Reply')",
+        )
+        .bind(on)
+        .bind(parent)
+        .bind(ada)
+        .execute(&pool)
+    };
+
+    assert!(reply(other).await.is_err(), "a parent on another post");
+    assert!(reply(post).await.is_ok());
+}
+
+#[sqlx::test(migrator = "beacon_server::db::MIGRATOR")]
+#[cfg_attr(not(db_tests), ignore = "needs Postgres: set DATABASE_URL")]
 async fn each_person_has_one_reaction_of_the_seven_types_per_target(pool: PgPool) {
     let ada = insert_user(&pool, "ada@example.com").await;
     let post = insert_post(&pool, ada).await;

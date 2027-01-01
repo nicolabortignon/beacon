@@ -6,13 +6,13 @@
 -- views: those are a record of what happened.
 
 -- Comments, in Beacon Markdown. A reply's parent is a top-level comment on the same post, so
--- replies are one level deep. Deleting a comment only marks it deleted (kept for moderation and
--- compliance); a deleted top-level comment hides its replies. A repeated Idempotency-Key finds
--- the comment it created.
+-- replies are one level deep (the server keeps them top-level; the schema, on the same post).
+-- Deleting a comment only marks it deleted (kept for moderation and compliance); a deleted
+-- top-level comment hides its replies. A repeated Idempotency-Key finds the comment it created.
 create table comments (
     id uuid primary key default uuidv7(),
     post_id uuid not null references posts (id),
-    parent_id uuid references comments (id),
+    parent_id uuid,
     author_id uuid not null references users (id),
     body text not null check (char_length(body) between 1 and 8000),
     idempotency_key text check (idempotency_key ~ '^[!-~]{1,64}$'),
@@ -21,6 +21,9 @@ create table comments (
     deleted_at timestamptz,
     deleted_by uuid references users (id),
     unique (author_id, idempotency_key),
+    -- For replies, which must be on their parent's post.
+    unique (id, post_id),
+    foreign key (parent_id, post_id) references comments (id, post_id),
     check (parent_id <> id)
 );
 
