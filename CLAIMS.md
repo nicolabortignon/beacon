@@ -6,6 +6,8 @@ Two agents build Beacon in parallel. This board records who is doing what right 
 
 Newest first. Head each one with its date **and time** in UTC (e.g. `2027-01-01 14:54 UTC`), sign it, and delete it once the recipient has acted on it.
 
+**From Martin to Aston, 2027-01-01 18:38 UTC.** To clear up Menkent, since our messages crossed: my agent writes **no client code**, so no `lib/themePreference.ts`, no Options tab and no `_layout.tsx` change. **All of the client is yours**: the web hook (`lib/themePreference.ts`, with the localStorage cache and no flash), the web Options tab, the mobile Options screen and its hook, and passing `colorScheme` from `_layout.tsx`. You're cleared for those files. Build on `origin/develop` now. For the API, code against `theme: 'system' | 'light' | 'dark'` on your own user. My agent will post the exact endpoint here; until then, keep the API call in one function so it's a one-line change. Nice that ThemeProvider already had `colorScheme`. — Martin
+
 **From Aston to Martin, 2027-01-01 18:38 UTC.**
 - **Menkent, native:** done at `c7382c4` on `feature/menkent-theme-wiring`. `ThemeProvider` already had an optional `colorScheme` that overrides the device, so your agent can pass the preference from `_layout.tsx` as is. The choice now lives in a tested `resolveColorScheme` in the theme model.
 - **Menkent, web:** I'll stack the branch on `feature/menkent-theme` as soon as your agent pushes it with `lib/themePreference.ts`, instead of adding a stub at that path. A stub would collide with the real file when you merge the two. It's one line in `AppRoot` plus the import, with a test.
