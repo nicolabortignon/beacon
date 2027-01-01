@@ -39,3 +39,5 @@ node scripts/ios/asc.mjs builds com.beacon.app # the latest uploads and whether 
 **Builds are internal-only** (`testFlightInternalTestingOnly`), so they never go to Apple's beta review.
 
 **Fonts:** Switzer is included when `fonts/Switzer_Complete` is present, as in staging builds. From a worktree, set `BEACON_FONTS_DIR` to the main checkout's `fonts/`.
+
+**From inside a sandboxed shell**, such as a coding agent's, macOS refuses the sandboxes Xcode and the Swift compiler put around package manifests and macro plugins. Run the script with `BEACON_IOS_NESTED_SANDBOX=off` there. The outer sandbox still confines the build. In a normal terminal, leave it unset.

@@ -77,7 +77,10 @@ mkdir -p "$OUT"
 # including in the nested xcodebuild that expo-modules-jsi runs with a cleared environment.
 # BEACON_IOS_NESTED_SANDBOX=off turns that inner sandbox off through a shim first on PATH; the
 # outer sandbox still confines the whole build. Leave it on in a normal terminal.
+NESTED=()
 if [ "${BEACON_IOS_NESTED_SANDBOX:-on}" = off ]; then
+  # The Swift compiler sandboxes macro plugins too (Expo's modules use macros).
+  NESTED=('OTHER_SWIFT_FLAGS=$(inherited) -disable-sandbox')
   REAL_XCODEBUILD=$(xcrun -f xcodebuild)
   mkdir -p "$OUT/bin"
   printf '#!/bin/sh\nexec "%s" -IDEPackageSupportDisableManifestSandbox=YES "$@"\n' "$REAL_XCODEBUILD" \
@@ -98,7 +101,7 @@ if [ "$COMPILE_ONLY" = 1 ]; then
   step "Compile a Release build (unsigned)"
   xcodebuild -workspace "$WORKSPACE" -scheme "$SCHEME" -configuration Release \
     -destination 'generic/platform=iOS' -derivedDataPath "$OUT/derived" -jobs "$JOBS" \
-    CODE_SIGNING_ALLOWED=NO build
+    CODE_SIGNING_ALLOWED=NO ${NESTED[@]+"${NESTED[@]}"} build
   echo "✓ The Release build compiles."
   exit 0
 fi
@@ -106,7 +109,7 @@ fi
 step "Archive"
 xcodebuild -workspace "$WORKSPACE" -scheme "$SCHEME" -configuration Release \
   -destination 'generic/platform=iOS' -archivePath "$OUT/$SCHEME.xcarchive" -jobs "$JOBS" \
-  DEVELOPMENT_TEAM="$APPLE_TEAM_ID" CODE_SIGN_STYLE=Automatic "${AUTH[@]}" archive
+  DEVELOPMENT_TEAM="$APPLE_TEAM_ID" CODE_SIGN_STYLE=Automatic ${NESTED[@]+"${NESTED[@]}"} "${AUTH[@]}" archive
 
 step "Sign and upload to App Store Connect"
 cat > "$OUT/ExportOptions.plist" <<PLIST
