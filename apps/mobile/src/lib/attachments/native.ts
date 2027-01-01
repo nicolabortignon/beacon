@@ -4,16 +4,15 @@
 // expo-file-system with progress. Thin on purpose: the rules live in the pure modules beside it.
 
 import * as DocumentPicker from 'expo-document-picker';
-import { Directory, File, Paths, UploadTask, UploadType } from 'expo-file-system';
+import { File, UploadTask, UploadType } from 'expo-file-system';
 import { ImageManipulator, SaveFormat } from 'expo-image-manipulator';
 import * as ImagePicker from 'expo-image-picker';
+import { STAGING_DIRECTORY, stagingFolder } from '../media/caches';
 import type { UploadTransport } from '../mediaApi';
 import { needsJpegConversion, uploadFileName, withExtension } from './files';
 import type { LocalFile } from './state';
 import type { AttachmentDeps, PickedFile } from './useComposerAttachments';
 
-/** Under the cache directory, one folder per attachment, holding the file under its upload name. */
-export const STAGING_DIRECTORY = 'beacon-uploads';
 /** The server's `full` variant is at most this long on its long side, so a conversion needs no more. */
 const MAX_CONVERTED_SIDE = 4096;
 const JPEG_QUALITY = 0.9;
@@ -120,10 +119,11 @@ async function convertToJpeg(file: LocalFile): Promise<LocalFile> {
 
 /**
  * Moves (or, failing that, copies) the file into its own folder under its upload name: the upload
- * names the multipart part after the file, and the pickers' copies have generated names.
+ * names the multipart part after the file, and the pickers' copies have generated names. Copies
+ * left behind are deleted at launch and at sign-out (media/caches.ts).
  */
 function stage(file: LocalFile, key: string): LocalFile {
-  const directory = new Directory(Paths.cache, STAGING_DIRECTORY, key.replace(/[^A-Za-z0-9_-]/g, '-'));
+  const directory = stagingFolder(key);
   directory.create({ intermediates: true, idempotent: true });
   const target = new File(directory, file.name);
   const source = new File(file.uri);

@@ -4,14 +4,13 @@
 // without another download.
 
 import type { Attachment } from '@beacon/core';
-import { Directory, File, Paths } from 'expo-file-system';
+import { File } from 'expo-file-system';
 import * as Sharing from 'expo-sharing';
 import { Platform } from 'react-native';
 import type { ApiClient, ApiError } from '../api';
 import { uploadFileName } from '../attachments/files';
+import { downloadFolder } from './caches';
 import { downloadRequest } from './urls';
-
-export const DOWNLOADS_DIRECTORY = 'beacon-downloads';
 
 export type ShareResult =
   | { readonly ok: true }
@@ -38,7 +37,7 @@ export interface ShareOptions {
 export async function shareAttachment(api: ApiClient, attachment: Attachment, options: ShareOptions = {}): Promise<ShareResult> {
   const request = downloadRequest(api, attachment.urls.full);
   if (request === null) return { ok: false, reason: 'unsafe' };
-  const directory = new Directory(Paths.cache, DOWNLOADS_DIRECTORY, attachment.id.replace(/[^A-Za-z0-9_-]/g, '-'));
+  const directory = downloadFolder(attachment.id);
   const target = new File(directory, uploadFileName(attachment.name, 'file'));
 
   if (!(target.exists && target.size === attachment.size)) {
