@@ -188,10 +188,9 @@ export function listGroupPosts(
 export function createPost(
   api: ApiClient,
   groupId: string,
-  body: string,
+  request: RequestJson<'/groups/{id}/posts', 'post'>,
   idempotencyKey?: string,
 ): Promise<ApiResult<ResponseJson<'/groups/{id}/posts', 'post', 201>>> {
-  const request: RequestJson<'/groups/{id}/posts', 'post'> = { body };
   return api.request('POST', contractPath('/groups/{id}/posts', { id: groupId }), {
     body: request,
     headers: idempotencyKey === undefined ? undefined : { [IDEMPOTENCY_KEY_HEADER]: idempotencyKey },
@@ -203,9 +202,9 @@ export function getPost(api: ApiClient, postId: string, signal?: AbortSignal): P
   return api.request('GET', contractPath('/posts/{id}', { id: postId }), { signal, parse: parsePost });
 }
 
-export function editPost(api: ApiClient, postId: string, body: string): Promise<ApiResult<ResponseJson<'/posts/{id}', 'patch'>>> {
-  const request: RequestJson<'/posts/{id}', 'patch'> = { body };
-  return api.request('PATCH', contractPath('/posts/{id}', { id: postId }), { body: request, parse: parsePost });
+/** `PATCH /posts/{id}` with at least one field; `attachments` replaces the whole list. */
+export function editPost(api: ApiClient, postId: string, update: RequestJson<'/posts/{id}', 'patch'>): Promise<ApiResult<ResponseJson<'/posts/{id}', 'patch'>>> {
+  return api.request('PATCH', contractPath('/posts/{id}', { id: postId }), { body: update, parse: parsePost });
 }
 
 export function deletePost(api: ApiClient, postId: string): Promise<ApiResult<void>> {

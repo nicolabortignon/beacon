@@ -136,7 +136,13 @@ describe('requests', () => {
       { method: 'GET', url: '/groups/g-1/posts?cursor=c3&limit=20' },
     ],
     ['a post', (api) => getPost(api, 'p-1'), post('p-1'), { method: 'GET', url: '/posts/p-1' }],
-    ['edit a post', (api) => editPost(api, 'p-1', 'New text'), post('p-1'), { method: 'PATCH', url: '/posts/p-1', body: { body: 'New text' } }],
+    ['edit a post', (api) => editPost(api, 'p-1', { body: 'New text' }), post('p-1'), { method: 'PATCH', url: '/posts/p-1', body: { body: 'New text' } }],
+    [
+      'change a post’s attachments and turn its link preview off',
+      (api) => editPost(api, 'p-1', { attachments: [{ id: 'm-1', altText: 'Whiteboard' }], linkPreview: false }),
+      post('p-1'),
+      { method: 'PATCH', url: '/posts/p-1', body: { attachments: [{ id: 'm-1', altText: 'Whiteboard' }], linkPreview: false } },
+    ],
     ['delete a post', (api) => deletePost(api, 'p-1'), undefined, { method: 'DELETE', url: '/posts/p-1' }],
     ['pin', (api) => pinPost(api, 'p-1'), post('p-1'), { method: 'POST', url: '/posts/p-1/pin' }],
     ['unpin', (api) => unpinPost(api, 'p-1'), post('p-1'), { method: 'DELETE', url: '/posts/p-1/pin' }],
@@ -160,13 +166,19 @@ describe('requests', () => {
 
   it("sends the composer's Idempotency-Key with a new post, and none when there isn't one", async () => {
     const first = answering(201, post('p-1'));
-    expect(await createPost(first.api, 'g-1', 'Hello', 'key-123')).toEqual({ ok: true, data: post('p-1') });
+    expect(await createPost(first.api, 'g-1', { body: 'Hello' }, 'key-123')).toEqual({ ok: true, data: post('p-1') });
     expect(first.fetch.mock.calls[0]![1].headers['Idempotency-Key']).toBe('key-123');
     expect(sent(first.fetch)).toEqual({ method: 'POST', url: '/groups/g-1/posts', body: { body: 'Hello' } });
 
     const second = answering(201, post('p-2'));
-    await createPost(second.api, 'g-1', 'Hello');
+    await createPost(second.api, 'g-1', { body: 'Hello' });
     expect(second.fetch.mock.calls[0]![1].headers).not.toHaveProperty('Idempotency-Key');
+  });
+
+  it('sends a new post’s attachments and link preview setting', async () => {
+    const { fetch, api } = answering(201, post('p-1'));
+    await createPost(api, 'g-1', { body: '', attachments: [{ id: 'm-1', altText: '' }, { id: 'm-2' }], linkPreview: false });
+    expect(sent(fetch).body).toEqual({ body: '', attachments: [{ id: 'm-1', altText: '' }, { id: 'm-2' }], linkPreview: false });
   });
 });
 
