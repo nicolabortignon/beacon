@@ -7,6 +7,8 @@ Each release opens with a one-line summary: a sentence under its heading, before
 
 ## [Unreleased]
 
+## [0.0.27] - 2027-01-01
+
 Chat arrives on the server: one-to-one and group conversations, live over the event stream, ready for the web and mobile apps.
 
 ### Added
