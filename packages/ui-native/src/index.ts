@@ -7,7 +7,22 @@ export { Badge, type BadgeProps } from './Badge';
 export { formatBadgeCount, tabBarBadgeOptions, unreadLabel, type TabBarBadgeOptions, type TabPosition } from './badgeModel';
 export { Button, type ButtonProps } from './Button';
 export type { ButtonFillStyle, ButtonVariant } from './buttonStyle';
+export { ChatComposer, type ChatComposerProps } from './ChatComposer';
+export { TYPING_INTERVAL_MS } from './chatComposerModel';
+export { ChatThread, type ChatThreadProps } from './ChatThread';
+export {
+  dayLabel,
+  formatMessageTime,
+  groupMessages,
+  messageLabel,
+  receiptText,
+  typingText,
+  type ChatMessage,
+  type ChatMessageGroup,
+  type ChatMessageStatus,
+} from './chatThreadModel';
 export { initials, type StatusVariant } from './componentModel';
+export { ConversationListItem, type ConversationListItemProps } from './ConversationListItem';
 export type { FontFamilies } from './fontStyle';
 export { InlineAlert, type InlineAlertProps } from './InlineAlert';
 export { MAX_CONTENT_WIDTH } from './layout';
