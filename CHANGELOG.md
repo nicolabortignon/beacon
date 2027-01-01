@@ -7,6 +7,14 @@ Each release opens with a one-line summary: a sentence under its heading, before
 
 ## [Unreleased]
 
+Notifications arrive on the web: a bell with unread counts, and a list of what's new.
+
+### Added
+- A Notifications page on the web: who mentioned you, commented on your post, replied to your comment or closed a poll you voted in, and where, newest first, with an excerpt and the time. Opening one (a click, or Enter in the list) goes to the post, or to the comment in place, and marks it read at once. "Mark all as read" marks everything up to the newest shown, and "Show more" loads older ones. The list is one stop for the Tab key, and the arrow keys move through it.
+- Unread counts on the web: a bell in the header on wide screens and a badge on the tab bar's Notifications item on phones, with unread chats beside Chat once chat arrives. Screen readers hear the count with the name ("Notifications, 3 unread"). The counts are checked every minute while Beacon is on screen and whenever you come back to it, and marking read updates them at once.
+- Links to a comment: a post's page shows the comment a link points to in place, opening its thread for a reply and loading earlier comments if need be, and moves focus to it.
+- The web app's building blocks for this: the header's notifications bell, unread badges in the side navigation and tab bar, and the notification list.
+
 ## [0.0.15] - 2027-01-01
 
 Link previews read no more than 8 MiB from a site, headers and all.
