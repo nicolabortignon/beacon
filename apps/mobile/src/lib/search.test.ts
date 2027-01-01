@@ -13,6 +13,7 @@ import {
   searchErrorMessage,
   searchReducer,
   searchRows,
+  searchView,
   writtenMeta,
   type SearchAction,
   type SearchState,
@@ -249,5 +250,28 @@ describe('announcements and messages', () => {
       'The search took too long. Try more specific words.',
     );
     expect(searchErrorMessage(network).title).toBe("Can't reach the server");
+  });
+});
+
+describe('searchView', () => {
+  it('follows a search from idle through loading to results, no results or an error', () => {
+    expect(searchView(initialSearchState, '')).toBe('idle');
+    expect(searchView(initialSearchState, 'lau')).toBe('suggestions');
+    const loading = run([{ type: 'start', request: 'search', requestId: 1, query: 'launch' }]);
+    expect(searchView(loading, ' launch ')).toBe('searching');
+    expect(searchView(searchReducer(loading, { type: 'page', requestId: 1, page: page({ items: [post('p1')] }) }), 'launch')).toBe('results');
+    expect(searchView(searchReducer(loading, { type: 'page', requestId: 1, page: page() }), 'launch')).toBe('no-results');
+    expect(searchView(searchReducer(loading, { type: 'failed', requestId: 1, error: network }), 'launch')).toBe('failed');
+  });
+
+  it('keeps the results while more load or when more fail, and suggests once the text changes', () => {
+    const shown = run([
+      { type: 'start', request: 'search', requestId: 1, query: 'launch' },
+      { type: 'page', requestId: 1, page: page({ items: [post('p1')], nextCursor: 'c' }) },
+      { type: 'start', request: 'load-more', requestId: 2 },
+    ]);
+    expect(searchView(shown, 'launch')).toBe('results');
+    expect(searchView(searchReducer(shown, { type: 'failed', requestId: 2, error: network }), 'launch')).toBe('results');
+    expect(searchView(shown, 'launch plan')).toBe('suggestions');
   });
 });

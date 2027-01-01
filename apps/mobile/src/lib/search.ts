@@ -129,6 +129,29 @@ export function canLoadMore(state: SearchState): boolean {
   return state.status === 'done' && state.nextCursor !== null;
 }
 
+/** What the screen shows. */
+export type SearchView = 'suggestions' | 'idle' | 'searching' | 'failed' | 'no-results' | 'results';
+
+/**
+ * What the screen shows for `state` with `text` in the search field: suggestions while the text
+ * differs from the search shown, otherwise where that search is. A failed next page keeps the
+ * results, with the error under them.
+ */
+export function searchView(state: SearchState, text: string): SearchView {
+  const typed = normaliseSearchQuery(text);
+  if (typed !== '' && typed !== state.query) return 'suggestions';
+  switch (state.status) {
+    case 'idle':
+      return 'idle';
+    case 'loading':
+      return state.request === 'search' ? 'searching' : 'results';
+    case 'error':
+      return searchRows(state).length === 0 ? 'failed' : 'results';
+    case 'done':
+      return searchRows(state).length === 0 ? 'no-results' : 'results';
+  }
+}
+
 /** A row of the results list. */
 export type SearchRow =
   | { readonly kind: 'header'; readonly key: string; readonly title: string }
