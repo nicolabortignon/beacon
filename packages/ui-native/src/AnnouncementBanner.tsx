@@ -3,6 +3,7 @@ import {
   ACKNOWLEDGE_VARIANT,
   ANNOUNCEMENT_EYEBROW,
   acknowledgeLabel,
+  announcementActionLabel,
   announcementLabel,
   announcementMeta,
 } from './announcementBannerModel';
@@ -21,9 +22,13 @@ export interface AnnouncementBannerProps {
   excerpt: string;
   /** Opens the full announcement. */
   onOpen: () => void;
+  /** Whether it asks to be acknowledged (the default). When false, the button says Dismiss. */
+  requiresAcknowledgement?: boolean;
+  /** Whether the reader can acknowledge or dismiss it (the default); false for their own, with no button. */
+  canAcknowledge?: boolean;
   /**
    * Acknowledges the announcement. Once that has succeeded the banner leaves the list and can't say
-   * anything, so the screen announces `ANNOUNCEMENT_ACKNOWLEDGED_MESSAGE` with `AccessibilityInfo`
+   * anything, so the screen announces `announcementDoneMessage(requiresAcknowledgement)` with `AccessibilityInfo`
    * (queued), as it does for other saves.
    */
   onAcknowledge: () => void;
@@ -46,6 +51,8 @@ export function AnnouncementBanner({
   time,
   excerpt,
   onOpen,
+  requiresAcknowledgement = true,
+  canAcknowledge = true,
   onAcknowledge,
   isAcknowledging = false,
   style,
@@ -87,17 +94,19 @@ export function AnnouncementBanner({
         <Text variant="meta">{announcementMeta(authorName, groupName, time)}</Text>
         <Text numberOfLines={3}>{excerpt}</Text>
       </Pressable>
-      <View style={{ alignItems: 'flex-start' }}>
-        <Button
-          variant={ACKNOWLEDGE_VARIANT}
-          isPending={isAcknowledging}
-          onPress={onAcknowledge}
-          accessibilityLabel={acknowledgeLabel(title)}
-          accessibilityHint="Confirms you’ve read the announcement"
-        >
-          Acknowledge
-        </Button>
-      </View>
+      {canAcknowledge ? (
+        <View style={{ alignItems: 'flex-start' }}>
+          <Button
+            variant={ACKNOWLEDGE_VARIANT}
+            isPending={isAcknowledging}
+            onPress={onAcknowledge}
+            accessibilityLabel={acknowledgeLabel(title, requiresAcknowledgement)}
+            accessibilityHint={requiresAcknowledgement ? 'Confirms you’ve read the announcement' : 'Removes it from the top of your feed'}
+          >
+            {announcementActionLabel(requiresAcknowledgement)}
+          </Button>
+        </View>
+      ) : null}
     </View>
   );
 }

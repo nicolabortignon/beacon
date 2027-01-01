@@ -1,6 +1,13 @@
 import { colors } from '@beacon/tokens';
 import { describe, expect, it } from 'vitest';
-import { ACKNOWLEDGE_VARIANT, acknowledgeLabel, announcementLabel, announcementMeta } from './announcementBannerModel';
+import {
+  ACKNOWLEDGE_VARIANT,
+  acknowledgeLabel,
+  announcementActionLabel,
+  announcementDoneMessage,
+  announcementLabel,
+  announcementMeta,
+} from './announcementBannerModel';
 import { buttonColors } from './buttonStyle';
 
 const closure = {
@@ -39,6 +46,22 @@ describe('announcementLabel', () => {
 describe('acknowledgeLabel', () => {
   it('starts with the visible label, then names the announcement, so several banners stay distinct', () => {
     expect(acknowledgeLabel('Office closed on Friday')).toBe('Acknowledge, Office closed on Friday');
+  });
+});
+
+describe('dismissing instead of acknowledging', () => {
+  it('labels the button Dismiss for an announcement that doesn\'t ask to be acknowledged', () => {
+    expect(announcementActionLabel(true)).toBe('Acknowledge');
+    expect(announcementActionLabel(false)).toBe('Dismiss');
+  });
+
+  it('names the announcement after Dismiss too', () => {
+    expect(acknowledgeLabel('Office closed on Friday', false)).toBe('Dismiss, Office closed on Friday');
+  });
+
+  it('gives the screen the right words to announce once it has gone', () => {
+    expect(announcementDoneMessage(true)).toBe('Announcement acknowledged');
+    expect(announcementDoneMessage(false)).toBe('Announcement dismissed');
   });
 });
 

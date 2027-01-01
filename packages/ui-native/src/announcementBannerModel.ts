@@ -13,6 +13,22 @@ export const ANNOUNCEMENT_EYEBROW = 'Announcement';
  */
 export const ANNOUNCEMENT_ACKNOWLEDGED_MESSAGE = 'Announcement acknowledged';
 
+/** The same, for an announcement that was dismissed rather than acknowledged. */
+export const ANNOUNCEMENT_DISMISSED_MESSAGE = 'Announcement dismissed';
+
+/**
+ * The button's label: "Acknowledge", or "Dismiss" for an announcement that doesn't ask to be
+ * acknowledged (the server's `requiresAcknowledgement`). Both send the same request.
+ */
+export function announcementActionLabel(requiresAcknowledgement: boolean): 'Acknowledge' | 'Dismiss' {
+  return requiresAcknowledgement ? 'Acknowledge' : 'Dismiss';
+}
+
+/** What the screen announces once the banner has gone, queued (see ANNOUNCEMENT_ACKNOWLEDGED_MESSAGE). */
+export function announcementDoneMessage(requiresAcknowledgement: boolean): string {
+  return requiresAcknowledgement ? ANNOUNCEMENT_ACKNOWLEDGED_MESSAGE : ANNOUNCEMENT_DISMISSED_MESSAGE;
+}
+
 /**
  * Acknowledge is a neutral (primary) button, not the accent: each view has one accent element
  * (design decision 6), and a feed can pin several announcements.
@@ -41,6 +57,6 @@ export function announcementLabel({ title, authorName, groupName, time, excerpt 
  * The Acknowledge button's accessible name: the visible label first (so voice control finds it), then
  * the title, so a list of buttons read out of context still tells the banners apart.
  */
-export function acknowledgeLabel(title: string): string {
-  return combinedLabel(['Acknowledge', title]);
+export function acknowledgeLabel(title: string, requiresAcknowledgement = true): string {
+  return combinedLabel([announcementActionLabel(requiresAcknowledgement), title]);
 }

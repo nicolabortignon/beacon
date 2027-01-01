@@ -1,7 +1,7 @@
 export { ActionButton, ProgressCircle, type ActionButtonProps, type ProgressCircleProps } from './ActionButton';
 export { ActionSheet, type ActionSheetAction, type ActionSheetProps } from './ActionSheet';
 export { AnnouncementBanner, type AnnouncementBannerProps } from './AnnouncementBanner';
-export { ANNOUNCEMENT_ACKNOWLEDGED_MESSAGE } from './announcementBannerModel';
+export { ANNOUNCEMENT_ACKNOWLEDGED_MESSAGE, ANNOUNCEMENT_DISMISSED_MESSAGE, announcementDoneMessage } from './announcementBannerModel';
 export { Avatar, type AvatarProps } from './Avatar';
 export { Badge, type BadgeProps } from './Badge';
 export { formatBadgeCount, tabBarBadgeOptions, unreadLabel, type TabBarBadgeOptions, type TabPosition } from './badgeModel';
