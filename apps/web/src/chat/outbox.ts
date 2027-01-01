@@ -1,0 +1,173 @@
+import {type ConversationMessage, IDEMPOTENCY_KEY_HEADER} from '@beacon/core';
+import {notifyManager, type QueryClient, queryOptions} from '@tanstack/react-query';
+import {chatApi, chatKeys} from '../lib/chat';
+import {errorMessage} from '../lib/errors';
+import {formatWait} from '../lib/format';
+import {problemOf} from '../lib/http';
+import {notificationKeys} from '../lib/notifications';
+import {newIdempotencyKey} from '../lib/posts';
+import {sendAsMutation} from '../lib/sendAsMutation';
+import {toast} from '../lib/toast';
+import {writeOverFetches} from '../posts/engagement/cacheWrites';
+import {addMessage, isConversationShown, messageArrived} from './chatCache';
+
+/** A message the reader wrote that the server hasn't taken yet: on its way, or failed. */
+export interface OutboxEntry {
+  /** Stays the same while it's retried: the thread's key for it. */
+  id: string;
+  /** The Idempotency-Key it goes with, so a retry after a lost answer can't send it twice. */
+  key: string;
+  body: string;
+  /** When it was written, shown until the server's time replaces it. */
+  createdAt: string;
+  status: 'sending' | 'failed';
+}
+
+const NO_ENTRIES: readonly OutboxEntry[] = [];
+
+/**
+ * A conversation's outbox, which only this tab knows: it lives in the query cache, so it survives
+ * leaving the page and goes at sign-out with everything else, but it's never fetched (its
+ * "fetch" reads what's cached), and lib/queryClient.ts keeps it while the tab is open.
+ */
+export function outboxQuery(queryClient: QueryClient, conversationId: string) {
+  const queryKey = chatKeys.outbox(conversationId);
+  return queryOptions({
+    queryKey,
+    queryFn: () => queryClient.getQueryData<readonly OutboxEntry[]>(queryKey) ?? NO_ENTRIES,
+    initialData: NO_ENTRIES,
+    staleTime: Infinity
+  });
+}
+
+function entries(queryClient: QueryClient, conversationId: string): readonly OutboxEntry[] {
+  return queryClient.getQueryData(chatKeys.outbox(conversationId)) ?? NO_ENTRIES;
+}
+
+function writeEntries(
+  queryClient: QueryClient,
+  conversationId: string,
+  change: (entries: readonly OutboxEntry[]) => readonly OutboxEntry[]
+) {
+  const key = chatKeys.outbox(conversationId);
+  queryClient.setQueryData(key, change(entries(queryClient, conversationId)));
+}
+
+function updateEntry(
+  queryClient: QueryClient,
+  conversationId: string,
+  id: string,
+  change: Partial<OutboxEntry>
+) {
+  writeEntries(queryClient, conversationId, list =>
+    list.map(entry => (entry.id === id ? {...entry, ...change} : entry))
+  );
+}
+
+// Each conversation's sends, one after another, so the server numbers them in the order written.
+const queues = new WeakMap<QueryClient, Map<string, Promise<void>>>();
+
+function enqueue(queryClient: QueryClient, conversationId: string, task: () => Promise<void>) {
+  let byConversation = queues.get(queryClient);
+  if (!byConversation) {
+    byConversation = new Map();
+    queues.set(queryClient, byConversation);
+  }
+  const next = (byConversation.get(conversationId) ?? Promise.resolve()).then(task);
+  byConversation.set(conversationId, next);
+  return next;
+}
+
+/**
+ * Sends a message: it shows at once, as "Sending…", after the conversation's messages; the
+ * server's message takes its place once it answers. If it fails, it stays as "Not sent", with a
+ * toast saying why, for `retryMessage`. Resolves once it has settled.
+ */
+export function sendMessage(
+  queryClient: QueryClient,
+  conversationId: string,
+  body: string
+): Promise<void> {
+  const key = newIdempotencyKey();
+  const entry: OutboxEntry = {
+    id: `outbox:${key}`,
+    key,
+    body,
+    createdAt: new Date().toISOString(),
+    status: 'sending'
+  };
+  writeEntries(queryClient, conversationId, list => [...list, entry]);
+  return enqueue(queryClient, conversationId, () => deliver(queryClient, conversationId, entry.id));
+}
+
+/**
+ * Sends a failed message again, with the same key: if the server got it after all, it's sent once.
+ */
+export function retryMessage(
+  queryClient: QueryClient,
+  conversationId: string,
+  id: string
+): Promise<void> {
+  const entry = entries(queryClient, conversationId).find(candidate => candidate.id === id);
+  if (entry?.status !== 'failed') return Promise.resolve();
+  updateEntry(queryClient, conversationId, id, {status: 'sending'});
+  return enqueue(queryClient, conversationId, () => deliver(queryClient, conversationId, id));
+}
+
+/** The server refused the key because it went with another message. */
+function isReusedKey(error: unknown): boolean {
+  const problem = problemOf(error);
+  return problem?.status === 422 && IDEMPOTENCY_KEY_HEADER in problem.fieldErrors;
+}
+
+async function deliver(queryClient: QueryClient, conversationId: string, id: string) {
+  const entry = entries(queryClient, conversationId).find(candidate => candidate.id === id);
+  if (!entry) return;
+  const attempt = (key: string) =>
+    sendAsMutation(queryClient, () => chatApi.send(conversationId, entry.body, key));
+  let message: ConversationMessage;
+  try {
+    try {
+      message = await attempt(entry.key);
+    } catch (error) {
+      if (!isReusedKey(error)) throw error;
+      // Once, with a key of its own.
+      const key = newIdempotencyKey();
+      updateEntry(queryClient, conversationId, id, {key});
+      message = await attempt(key);
+    }
+  } catch (error) {
+    updateEntry(queryClient, conversationId, id, {status: 'failed'});
+    toast('negative', `Your message wasn’t sent. ${sendRefusal(error)}`);
+    return;
+  }
+  const messages = [{queryKey: chatKeys.messages(conversationId), exact: true}];
+  await writeOverFetches(queryClient, messages, () => {
+    let badgeMayChange = false;
+    notifyManager.batch(() => {
+      addMessage(queryClient, message);
+      writeEntries(queryClient, conversationId, list => list.filter(item => item.id !== id));
+      badgeMayChange = messageArrived(queryClient, message, {
+        isOwn: true,
+        isShown: isConversationShown(queryClient, conversationId)
+      });
+    });
+    if (badgeMayChange) {
+      void queryClient.invalidateQueries({queryKey: notificationKeys.unreadCounts()});
+    }
+  });
+}
+
+/** Why a message wasn't sent, for the reader. */
+export function sendRefusal(error: unknown): string {
+  const problem = problemOf(error);
+  if (problem?.code === 'rate_limited') {
+    return `You’re sending messages quickly. Try again ${formatWait(problem.retryAfterSeconds)}.`;
+  }
+  const body = problem?.fieldErrors.body;
+  if (problem?.code === 'validation_failed' && body) return body;
+  return errorMessage(error, {
+    forbidden: 'You can’t send messages in this conversation.',
+    not_found: 'This conversation isn’t available any more.'
+  });
+}

@@ -39,7 +39,7 @@ export function memberOf(
   };
 }
 
-/** Message `n` in conversation `conversation` (1 by default), by Theo Mensah unless `fields` say otherwise. */
+/** Message `n` in conversation 1, by Theo Mensah, unless `fields` say otherwise. */
 export function messageFixture(
   n: number,
   fields: Partial<ConversationMessage> = {}

@@ -35,6 +35,7 @@ import {useEffect, useState} from 'react';
 import {Button as AriaButton, RouterProvider} from 'react-aria-components';
 import {signOutWhenReady} from '../lib/beforeSignOut';
 import {
+  type ChatHref,
   type ExternalHref,
   type GroupHref,
   type HashtagHref,
@@ -76,6 +77,8 @@ declare module 'react-aria-components' {
       // People with search parameters, such as the org chart: `?tab=org-chart&focus=…` (Markab).
       | `/people?${string}`
       | HashtagHref
+      // A chat conversation (Atria).
+      | ChatHref
       | ExternalHref
       | MediaHref
       | `mailto:${string}`;
