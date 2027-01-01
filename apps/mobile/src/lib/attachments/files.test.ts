@@ -25,6 +25,14 @@ describe('uploadFileName', () => {
     expect(uploadFileName(null, 'photo.jpg')).toBe('photo.jpg');
     expect(uploadFileName('\u2066\u2069', 'file')).toBe('file');
   });
+
+  it('never gives a name made only of dots, which would point at a folder instead of a file', () => {
+    expect(uploadFileName('.', 'file')).toBe('file');
+    expect(uploadFileName('..', 'file')).toBe('file');
+    expect(uploadFileName(' ... ', 'photo.jpg')).toBe('photo.jpg');
+    expect(uploadFileName(`${'.'.repeat(250)}${'a'.repeat(150)}`, 'file')).toBe('file');
+    expect(uploadFileName('.env', 'file')).toBe('.env');
+  });
 });
 
 describe('withExtension', () => {

@@ -16,16 +16,19 @@ function extensionOf(name: string): string {
  * A name to upload a file under: the server names the attachment after the multipart part's file
  * name, which the platform writes into a header as it is. So no control characters or bidi
  * controls, no path separators (replaced with `_`) and no double quotes (replaced with `'`), at most
- * 200 code points with the extension kept, and `fallback` when nothing is left.
+ * 200 code points with the extension kept, and `fallback` when nothing is left. A name made only of
+ * dots counts as nothing: as a file's name on the device, `.` or `..` would be a folder.
  */
 export function uploadFileName(name: string | null | undefined, fallback: string): string {
   const cleaned = (name ?? '').normalize('NFC').replace(HIDDEN, '').replace(/[/\\]/g, '_').replace(/"/g, "'").trim();
-  if (cleaned === '') return fallback;
   const characters = Array.from(cleaned);
-  if (characters.length <= MAX_FILE_NAME_LENGTH) return cleaned;
-  const extension = Array.from(extensionOf(cleaned));
-  const keep = extension.length < MAX_FILE_NAME_LENGTH / 2 ? extension : [];
-  return characters.slice(0, MAX_FILE_NAME_LENGTH - keep.length).join('') + keep.join('');
+  let shortened = cleaned;
+  if (characters.length > MAX_FILE_NAME_LENGTH) {
+    const extension = Array.from(extensionOf(cleaned));
+    const keep = extension.length < MAX_FILE_NAME_LENGTH / 2 ? extension : [];
+    shortened = characters.slice(0, MAX_FILE_NAME_LENGTH - keep.length).join('') + keep.join('');
+  }
+  return /^\.*$/.test(shortened) ? fallback : shortened;
 }
 
 /** `IMG_0001.HEIC` with `jpg` is `IMG_0001.jpg`; a name without an extension gains one. */
