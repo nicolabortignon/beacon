@@ -242,3 +242,330 @@ https://spectrum.adobe.com/content/grammar-and-mechanics *[site]*; https://spect
 **Pronouns.** "You" for the person; "we" only for apologies after serious failures; singular "they". Contractions are fine except in legal, payment and security text.
 
 ---
+
+## 3. Every S2 1.9.0 component
+
+All 91 capitalised `.tsx` files in `node_modules/@react-spectrum/s2/src/`, grouped as Spectrum groups them. Each public entry gives: **For / not for**, **Props** (S2's own props from the source; each also takes the React Aria props it wraps, `styles` from the style macro within S2's allowed overrides, and `UNSAFE_*` escape hatches Beacon avoids), **A11y**, and **Beacon** (the screens that should use it).
+
+- Spectrum's page for each component: `https://spectrum.adobe.com/web/rsp/components/<kebab-name>`; its usage guidance: `https://spectrum.adobe.com/fragments/components/<kebab-name>/usage-guidelines`. Entries marked *[site]* had that guidance read on 2027-01-01; the rest come from the S2 source (its doc comments and props) and the React Spectrum S2 docs, marked *[source]*.
+- **Not exported in 1.9.0** (the package's `exports/index.ts` omits them, and `./private/*` is blocked): `ListBox`, `Toolbar`, `CoachMark`, plus the internals `ClearButton`, `ColorHandle`, `Field`, `Fonts`, `Modal`, `TabsPicker`. Don't import them; use the public component that wraps them, or React Aria Components.
+- Import everything from `@react-spectrum/s2`; icons from `@react-spectrum/s2/icons/<Name>`; styles from `@react-spectrum/s2/style` with `{type: 'macro'}`.
+
+### 3.1 Actions
+
+**Button** (`Button.tsx`; also exports `LinkButton`) *[site]*
+- For: the actions that move a task forward: submit, post, save, confirm. Not for: navigation (use `LinkButton` or `Link`), task options in a toolbar (use `ActionButton`), decoration.
+- Props: `variant` `'primary' | 'secondary' | 'accent' | 'negative' | 'premium' | 'genai'` (default `primary`, dark grey), `fillStyle` `'fill' | 'outline'`, `size` `S–XL`, `staticColor`, RAC `isPending`, `isDisabled`, `onPress`, `type`, `form`. Children: text, optional `Icon` + `Text`.
+- A11y: native `<button>`; `isPending` keeps focus, ignores presses and announces progress; icon-only buttons need `aria-label`. Don't customise colours.
+- Beacon: composer "Post" (`accent`, the page's one), form submits, "Try again" in error states (`secondary`), "Show more …" pagination (`secondary`), Acknowledge (`primary`). Never `premium`/`genai`.
+
+**LinkButton** (in `Button.tsx`)
+- For: navigation that should look like a button ("Create a group" going to a page). Not for: actions.
+- Props: `Button`'s style props plus RAC `Link` props (`href`, `target`, `rel`, `routerOptions`). A11y: a real link, so it opens in new tabs and is announced as a link.
+- Beacon: empty-state actions that navigate ("Find groups"), the lightbox's Download.
+
+**ButtonGroup** (`ButtonGroup.tsx`)
+- For: two or three related `Button`s (dialog footers, form actions); it switches to vertical when they don't fit. Not for: toolbars of icon buttons (`ActionButtonGroup`).
+- Props: `orientation`, `align` `'start' | 'end' | 'center'`, `size`, `isDisabled`. A11y: a plain group; order matters (secondary before primary, primary at the end).
+- Beacon: every `Dialog` and `IllustratedMessage` action row.
+
+**ActionButton** (`ActionButton.tsx`)
+- For: task-based options that shouldn't draw attention (reply, react, attach, close, previous/next). Not for: the main action of a view (`Button`), navigation (it's a button).
+- Props: `size` `XS–XL`, `isQuiet`, `staticColor`, RAC `onPress`, `isDisabled`, `isPending`. Slots: `Icon`, `Text`, `Avatar` (sized to one line), `NotificationBadge` (positioned on the corner automatically), `Image`.
+- A11y: icon-only needs `aria-label` and a `TooltipTrigger`; press scale and focus ring built in.
+- Beacon: comment/reply actions, attach (`AttachButton`), reaction trigger, lightbox controls (`staticColor="white"`). An icon button with an unread count: `ActionButton` + `NotificationBadge` (when it needn't be a link).
+
+**ActionButtonGroup** (`ActionButtonGroup.tsx`)
+- For: a set of related `ActionButton`s acting on the same object. Not for: mutually exclusive choices (`ToggleButtonGroup`/`SegmentedControl`).
+- Props: `size`, `density` `'compact' | 'regular'`, `isQuiet`, `isJustified`, `staticColor`, `orientation`, `isDisabled`. A11y: renders a React Aria `Toolbar` (role `toolbar`, arrow keys move between buttons); give it `aria-label`.
+- Beacon: a post's action row (react, comment, share) if it grows beyond two actions; lightbox top bar.
+
+**ActionMenu** (`ActionMenu.tsx`)
+- For: "more actions" overflow on an object. Not for: primary actions, or options that need a label visible.
+- Props: `menuSize`, `size`, `isQuiet`, `align`, `direction`, `shouldFlip`, `items`, `disabledKeys`, `onAction`, `shouldCloseOnSelect`, `isOpen`/`onOpenChange`. Children: `MenuItem`s.
+- A11y: defaults its button's name to "More actions"; give a specific `aria-label` ("Actions for the post by Maya"). Menu keyboard model from React Aria.
+- Beacon: post, comment, group and member menus (already used). Destructive items end with "…" when they open a confirmation.
+
+**CloseButton** (`CloseButton.tsx`)
+- For: dismissing a dialog or panel. Props: `size`, `staticColor`, `onPress`, `isDisabled`. A11y: named "Dismiss" by default. Beacon: S2 `Dialog isDismissible` renders it for you; use directly only in custom panels.
+
+**ToggleButton** (`ToggleButton.tsx`)
+- For: an on/off option (bold, pin a filter). Not for: settings that apply immediately app-wide (`Switch`).
+- Props: `ActionButton`'s style props plus `isEmphasized`, RAC `isSelected`, `defaultSelected`, `onChange`. A11y: `aria-pressed`. Beacon: composer formatting (`composer/Toolbar.tsx`), the quick Like (`ReactionControls`).
+
+**ToggleButtonGroup** (`ToggleButtonGroup.tsx`)
+- For: a set of toggles with single or multiple selection. Not for: switching views (`SegmentedControl`) or pages (`Tabs`).
+- Props: `ActionButtonGroup` props plus `isEmphasized`, RAC `selectionMode` `'single' | 'multiple'`, `selectedKeys`, `onSelectionChange`, `disallowEmptySelection`. A11y: React Aria toggle group (arrow keys).
+- Beacon: candidate for the reaction picker's row and composer block formats (verify the keyboard model against the current picker first, §6).
+
+**ActionBar** (`ActionBar.tsx`) *[site]*
+- For: single and bulk actions on selected items in a list, table, tree or card view; it stays until selection clears. Not for: actions without a selection; don't make it draggable.
+- Props: `selectedItemCount` (number or `'all'`), `onClearSelection`, `isEmphasized`, `scrollRef`; children `ActionButton`s. Usually passed via a collection's `renderActionBar`.
+- A11y: announces the selected count, Escape clears the selection, focus order from the collection into the bar.
+- Beacon: admin people and groups tables (Enif, Fomalhaut: suspend, change role, archive, with an `AlertDialog` for destructive bulk actions), moderation queue (Eltanin), members panel bulk remove.
+
+**Toolbar** (`Toolbar.tsx`): not exported in 1.9.0. Use React Aria's `Toolbar` with S2 buttons inside, as `composer/Toolbar.tsx` does, or `ActionButtonGroup`.
+
+**ClearButton** (`ClearButton.tsx`): internal; the "×" inside `SearchField` and `ComboBox`.
+
+### 3.2 Navigation
+
+**Link** (`Link.tsx`)
+- For: navigation, inline in text or standalone. Not for: actions (`Button`/`ActionButton`).
+- Props: `variant` `'primary' | 'secondary'`, `staticColor`, `isStandalone`, `isQuiet`, RAC `href`, `target`, `rel`, `routerOptions`. A11y: real `<a>`; keep link text meaningful out of context, keywords first. Standalone links set their own font.
+- Beacon: author and group names in bylines (`isStandalone isQuiet`), links in posts (Beacon Markdown), "What's new". Metadata links in Geist Mono are a Beacon variant (§6, A11).
+
+**Breadcrumbs** (`Breadcrumbs.tsx`; `Breadcrumb`)
+- For: showing where a page sits in a hierarchy and going up it. Not for: a flat app, or step-by-step flows.
+- Props: `size` `'M' | 'L'`, `isDisabled`, RAC `onAction`, `items`; `Breadcrumb` takes `href` and `routerOptions`. Overflowing items collapse into a menu.
+- A11y: an ordered list whose last item is the current page (`aria-current="page"`). S2 renders no landmark: wrap it in `<nav aria-label="Breadcrumbs">`.
+- Beacon: not used yet. Use on deep pages: a post page ("Design team › Post"), an announcement report ("Announcements › Title"), admin subpages, group settings.
+
+**SideNav** (`SideNav.tsx`; `SideNavItem`, `SideNavItemContent`, `SideNavItemLink`, `SideNavSection`, `SideNavHeader`) *[site]*
+- For: an app's main, hierarchical navigation on wide screens. Labels of one or two words; icons on level one only; at most three levels. Not for: in-page sections (`Tabs`).
+- Props: `selectedRoute`, RAC navigation tree props (`items`, `expandedKeys`, `onExpandedChange`); `SideNavItem`: `href`, `textValue`, `hasChildItems`; `SideNavItemLink` holds `Icon`, `Text`, and an `ActionMenu`/`ActionButtonGroup`.
+- A11y: a navigation tree of links; the selected route is marked current; items are named by their text (put counts inside the text, as `LabelWithUnread` does).
+- Beacon: the main navigation from 768px (`AppShell.tsx`, used). Admin's pages could be nested items (§6, A8).
+
+**SideNavPanel** (`SideNavPanel.tsx`)
+- For: a container for `SideNav` and app chrome that collapses to an icon rail. Props: `isCollapsed`, `defaultCollapsed`, `onCollapsedChange`, labelling props. Beacon: optional later, for a collapsible nav at `md`–`lg`.
+
+**Tabs** (`Tabs.tsx`; `TabList`, `Tab`, `TabPanel`) *[site]*
+- For: sections of equal importance within one view. Not for: content of different importance, step-by-step flows, or nested levels (use side navigation). Don't truncate tab labels; don't mix icon and text-only tabs.
+- Props: `density` `'compact' | 'regular'`, `labelBehavior` `'show' | 'hide'`, RAC `selectedKey`, `onSelectionChange`, `orientation`, `keyboardActivation`; `Tab` takes `id` and RAC `href` (tabs that are links, for routed tabs). Horizontal tabs that don't fit collapse into a picker.
+- A11y: ARIA tabs, arrow keys move, panels labelled by their tab; put `aria-label` on `Tabs`.
+- Beacon: group (Posts, About, Members), groups (Mine, Discover), search result types, people (Directory, Org chart), announcement report (Acknowledged, Not yet), reaction list. Admin subpages can be routed tabs (§6, A8).
+
+**SegmentedControl** (`SegmentedControl.tsx`; `SegmentedControlItem`)
+- For: switching the view of the same content (chart/list, day/week). Not for: navigation or filtering data sets (`Tabs`, `Picker`).
+- Props: `selectedKey`, `defaultSelectedKey`, `onSelectionChange`, `isJustified`, `isDisabled`; items need `id`. A11y: built on React Aria's `ToggleButtonGroup`; needs `aria-label`.
+- Beacon: org chart Chart/List (`OrgChart.tsx`, used); a future feed density or chat list filter.
+
+**TabsPicker** (`TabsPicker.tsx`): internal; the picker `Tabs` collapses into.
+
+### 3.3 Containers
+
+**Card** (`Card.tsx`; `CardPreview`, `CollectionCardPreview`, `AssetCard`, `UserCard`, `ProductCard`) *[site]*
+- For: a preview of an object the user can select or navigate to ("a taste of the available information"). Not for: full content, or more information than a preview needs; buttons only in a standard card's footer, never in quiet cards.
+- Props: `size` `XS–XL` (standalone widths 112/192/240/320/400px, default M), `density`, `variant` `'primary' | 'secondary' | 'tertiary' | 'quiet'`, RAC `href`, `id`, `textValue`. Slots: `CardPreview` + `Image`, `Avatar`, `Text slot="title"`, `Text slot="description"`, `Content`, `Footer` (buttons), `ActionMenu`.
+- A11y: standalone with `href` it renders a link and **must not contain interactive elements**; standalone without `href` it's a plain `div`; inside `CardView` it's a grid cell with selection.
+- Beacon: link previews, group discovery tiles, saved posts and search results as previews, `UserCard` for people in a card layout. **Not** the post itself (§4.8).
+
+**CardView** (`CardView.tsx`)
+- For: a collection of cards with selection and bulk actions. Props: `layout` `'grid' | 'waterfall'`, `size`, `density`, `variant`, `selectionStyle` `'checkbox' | 'highlight'`, `loadingState`, `onLoadMore`, `renderActionBar`, RAC `items`, `selectionMode`, `onAction`, `renderEmptyState`.
+- A11y: React Aria `GridList` (arrow keys across the grid); virtualised. Beacon: a "Discover groups" grid, media/files tabs on groups (P1). Give it no fixed height (layout rule 1) or accept its own scroll only in a dedicated panel.
+
+**Accordion** (`Accordion.tsx`; `AccordionItem`, `AccordionItemHeader`, `AccordionItemTitle`, `AccordionItemPanel`)
+- For: several collapsible sections. Props: `size`, `density`, `isQuiet`, `allowsMultipleExpanded`, `expandedKeys`, `defaultExpandedKeys`, `onExpandedChange`, `isDisabled`; title `level` (default 3); panel `role` `'group' | 'region'`.
+- A11y: headings with buttons, `aria-expanded`. Beacon: settings help, FAQ-like admin pages.
+
+**Disclosure** (`Disclosure.tsx`; `DisclosureTitle`, `DisclosureHeader`, `DisclosurePanel`)
+- For: one collapsible section. Props: `size`, `density`, `isQuiet`, RAC `isExpanded`, `defaultExpanded`, `onExpandedChange`; title `level`. Beacon: release notes on What's new (`ReleaseList`, used), "Show details" on audit entries.
+
+**Divider** (`Divider.tsx`)
+- For: separating groups of content or actions when space alone isn't enough. Props: `size` `'S' | 'M' | 'L'`, `orientation`, `staticColor`. A11y: a separator (decorative in toolbars). Beacon: composer toolbar groups (used), the "New since you last looked" line (§6, A19).
+
+**Content** (`Content.tsx`: `Heading`, `Header`, `Content`, `Footer`, `Text`, `Keyboard`)
+- The slot components S2 containers read: `Heading` (`level`), `Header`, `Content`, `Footer`, `Text` (with `slot="label" | "description" | "title"`), `Keyboard` (shortcut hints). Use them inside `Dialog`, `IllustratedMessage`, `InlineAlert`, `ContextualHelp`, `MenuItem`, `Card`, `ListViewItem`; each parent styles them.
+
+**Provider** (`Provider.tsx`)
+- For: the S2 root (theme, locale, router) and nested surface changes. Props: `locale` (default `en-US`), `router`, `colorScheme`, `background` `'base' | 'layer-1' | 'layer-2'`, `elementType`, `styles`.
+- Beacon: `AppRoot` sets `locale="en-GB"` and the person's `colorScheme`; `main` is `<Provider background="layer-2" elementType="main">` (used).
+
+**CenterBaseline** (`CenterBaseline.tsx`, exported): vertically centres an icon or inline element on the surrounding text baseline. Use it for an icon beside custom text (a "Pinned" label) instead of hand-tuned margins.
+
+### 3.4 Inputs
+
+**Form** (`Form.tsx`)
+- For: grouping fields with shared size, label position and validation. Props: `size`, `isDisabled`, `isEmphasized`, `labelPosition` `'top' | 'side'`, `labelAlign`, `necessityIndicator` `'icon' | 'label'`, RAC `validationBehavior`, `validationErrors`, `onSubmit`.
+- A11y: native form; server errors through `validationErrors` appear on the right fields. Beacon: every settings and admin form (used); `focusFirstInvalid` on submit.
+
+**TextField / TextArea** (`TextField.tsx`)
+- For: short text / multi-line text. Props: `size`, `prefix`, `label`, `description`, `errorMessage`, `isRequired`, `necessityIndicator`, `contextualHelp`, `labelPosition`, RAC `validate`, `value`, `onChange`, `type`, `inputMode`, `autoComplete`, `maxLength`. A11y: label, description and error wired to the input.
+- Beacon: profile fields, group name and description, invite email, alt text. Never a placeholder as the label.
+
+**SearchField** (`SearchField.tsx`)
+- For: searching. Props: `size`, `label`/`aria-label`, `description`, RAC `onSubmit`, `onClear`, `value`, `onChange`. A11y: `type="search"`, Escape clears. Beacon: header search (inside a `search` landmark), directory filter, "Find people" (used).
+
+**NumberField** (`NumberField.tsx`)
+- For: numbers with formatting and steppers. Props: `hideStepper`, `size`, `prefix`, RAC `minValue`, `maxValue`, `step`, `formatOptions`. Beacon: admin limits (required groups, retention days).
+
+**Picker** (`Picker.tsx`; `PickerItem`, `PickerSection`)
+- For: choosing from a short list (about 6 to 15) without typing. Fewer than 6: `RadioGroup`. Long or searchable: `ComboBox` *[site]*.
+- Props: `size`, `isQuiet`, `direction`, `align`, `menuWidth`, `loadingState`, `renderValue`, `onLoadMore`, RAC `selectionMode` (single or multiple), `selectedKey(s)`, `items`, `placeholder` ("Select a role…").
+- A11y: a button opening a listbox popover, with typeahead. Beacon: member role, group privacy, audit action filter.
+
+**ComboBox** (`ComboBox.tsx`; `ComboBoxItem`, `ComboBoxSection`) *[site]*
+- For: a long list people search or filter, with autocomplete. Not for: short lists (`Picker`, `RadioGroup`).
+- Props: `size`, `prefix`, `direction`, `align`, `menuWidth`, `loadingState` (`'loading'`, `'loadingMore'`, `'filtering'`: S2 shows and announces progress), RAC `items`, `inputValue`, `onInputChange`, `selectedKey`, `onSelectionChange`, `allowsCustomValue`, `menuTrigger` `'input' | 'focus' | 'manual'`, `onLoadMore`. Items take `Avatar`, `Icon`, `Text slot="label"`/`"description"`.
+- A11y: ARIA combobox with virtual focus. Beacon: time zone (used), audit person filter (used), adding one person at a time to a group (§6, A12), picking a manager in admin.
+
+**Checkbox / CheckboxGroup** (`Checkbox.tsx`, `CheckboxGroup.tsx`)
+- For: independent on/off options; multiple selection from a list. Props: `size`, `isEmphasized`, RAC `isSelected`, `isIndeterminate`, `value`; group `orientation`, `label`, `description`, `errorMessage`, `isRequired`. Beacon: multi-answer polls (used), notification settings lists, terms.
+
+**RadioGroup / Radio** (`RadioGroup.tsx`)
+- For: one choice from 2 to 5 visible options. Props: `size`, `orientation`, `isEmphasized`, label and help props; `Radio` takes `description`. Beacon: single-answer polls, group privacy in the create dialog (used), theme choice.
+
+**Switch** (`Switch.tsx`)
+- For: a setting that takes effect immediately. Props: `size`, `isEmphasized`, RAC `isSelected`, `onChange`, `description`. Beacon: notification settings, "Require acknowledgement" (used). Label says what's on ("Email me about mentions"), not "Enable…".
+
+**TagGroup / Tag** (`TagGroup.tsx`)
+- For: a set of removable or selectable keywords or people. Props: `size`, `isEmphasized`, `maxRows` (with a show-all button), `groupActionLabel`, `onGroupAction`, `renderEmptyState`, `isInvalid`, `errorMessage`, RAC `onRemove`, `selectionMode`; tags take `Avatar` and `Icon`. A11y: grid with Delete/Backspace to remove.
+- Beacon: chosen people in Add members (used), hashtags on a post, directory filters (Canopus: department, location).
+
+**SelectBoxGroup / SelectBox** (`SelectBoxGroup.tsx`)
+- For: a few rich, card-like choices (icon, title, description). Props: `selectionMode` `'single' | 'multiple'`, `orientation`, `isDisabled`, RAC `selectedKeys`. Beacon: "What do you want to post?" (post, poll, announcement), setup wizard choices.
+
+**DropZone** (`DropZone.tsx`)
+- For: a visible area to drop files or objects into. Not for: hidden drop handling on a bigger surface. Props: `isFilled`, `replaceMessage` (default "Drop file to replace"), `size` `'S' | 'M' | 'L'`, RAC `onDrop`, `getDropOperation`; child usually an `IllustratedMessage` with a `FileTrigger` button.
+- A11y: a React Aria drop target: keyboard and screen-reader users can paste instead of dragging, and drops are announced. Beacon: profile photo (Canopus), group cover, admin CSV import. Composer-wide drops: React Aria `useDrop` (§6, A16).
+
+**Date and time: DateField, DatePicker, DateRangePicker, TimeField, Calendar, RangeCalendar** (six files)
+- For: entering dates and times with locale-aware segments, or picking from a calendar. Props: `size`; pickers `maxVisibleMonths`, `firstDayOfWeek`, `isDateUnavailable`, `pageBehavior`; calendars `visibleMonths`, `errorMessage`; RAC `granularity`, `hourCycle`, `minValue`, `maxValue`, `placeholderValue`.
+- A11y: each segment is a spinbutton; calendar grid with arrow keys. Beacon: poll closing date (`DatePicker`, used), audit range (`DateRangePicker`, used), scheduled announcements (`DatePicker` with `granularity="minute"`).
+
+**Slider / RangeSlider / SliderInput** (three files)
+- For: choosing a value or range along a track when the exact number matters less. Props: `size`, `isEmphasized`, `trackStyle` `'thin' | 'thick'`, `thumbStyle` `'default' | 'precise'`, `fillOffset`; `SliderInput` child adds a text field; range adds `startName`/`endName`. Beacon: image crop zoom (Canopus photo), none today.
+
+**Colour: ColorArea, ColorField, ColorSlider, ColorSwatch, ColorSwatchPicker, ColorWheel** (six files)
+- For: choosing or showing colours. Props: `ColorSwatch` `size`, `rounding`; `ColorSwatchPicker` `density`, `size`, `rounding`; `ColorField` `size`, `prefix`; `ColorWheel` `size` (default 192). Beacon: only for org branding (F74: per-org accent) in admin; pick from a `ColorSwatchPicker` of tested swatches rather than free colour.
+
+**ColorHandle** (`ColorHandle.tsx`) and **Field** (`Field.tsx`: field label, group, help text): internal building blocks of the inputs above.
+
+### 3.5 Status
+
+**Avatar** (`Avatar.tsx`) *[site]*
+- For: a thumbnail of a person or organisation. Spectrum: a generic (gradient) avatar when no image is set; initials only for Latin-script names; a guest avatar for people without an account.
+- Props: `src`, `alt` (default `''`), `size` `16 | 20 | 24 | 28 | 32 | 36 | 40 | 44 | 48 | 56 | 64 | 80 | 96 | 112` or any number or `'<n>lh'` (default 24), `isOverBackground`. **No initials fallback and no error fallback** in 1.9.0 *[source]*.
+- A11y: renders S2 `Image`; `alt=""` is decorative (right when the name is next to it); give `alt` the name when it stands alone.
+- Beacon: every place `Initials` appears today once photos exist (§4.6).
+
+**AvatarGroup** (`AvatarGroup.tsx`)
+- For: a few related people shown together. Props: `label` (visible, e.g. "+12"), `size` `16–40`, labelling props. A11y: role `group`; label it ("Seen by Maya, Ben and 12 others").
+- Beacon: "Seen by" and reactors on a post, group members preview on a group header, chat participants.
+
+**Badge** (`Badge.tsx`) *[site]*
+- For: a small piece of colour-categorised metadata, with a text label. One per item. Avoid blue (confused with accent buttons) and yellow (deals only).
+- Props: `size` `S–XL` (default S), `variant` semantic or categorical hue (default `neutral`), `fillStyle` `'bold' | 'subtle' | 'outline'`, `overflowMode` `'wrap' | 'truncate'`. Icon-only badges need a tooltip.
+- Beacon: "Admin"/"Owner" role, "You" on your own profile, "This device" (used), release labels (used), "Announcement" kind on the banner (§6, A17).
+
+**NotificationBadge** (`NotificationBadge.tsx`)
+- For: an unread count or a dot on a control. Props: `value` (positive integer; `null`/absent = dot; above 99 shows "99+"), `size` `S–XL`. A11y: role `img` with a label only when it's a dot; Beacon hides it and puts the count in the control's name instead (`ui/unread.tsx`).
+- Beacon: nav, tab bar and bell unread counts (used), chat list rows.
+
+**StatusLight** (`StatusLight.tsx`) *[site]*
+- For: the status of an object, always with a text label. Not for: categories or labels; never recolour the label text.
+- Props: `variant` (semantic or categorical hue, default `neutral`), `size`, `role="status"` when it changes live. Beacon: announcement Active/Ended (used), member Suspended, invite Pending/Expired, presence text in chat lists ("Online").
+
+**Meter** (`Meter.tsx`)
+- For: a quantity within a known range set by user actions or limits (not system progress). Props: `variant` `'informative' | 'positive' | 'notice' | 'negative'`, `size`, `staticColor`, `labelPosition`, `label`, RAC `value`, `minValue`, `maxValue`, `valueLabel`, `formatOptions`. Beacon: acknowledgement progress (used), storage use.
+
+**ProgressBar** (`ProgressBar.tsx`)
+- For: system operations with progress: uploads, imports. Props: `size`, `isIndeterminate`, `staticColor`, `labelPosition`, `label`, RAC `value`, `valueLabel`. A11y: `progressbar` role, value announced. Beacon: sample data (used), attachment uploads ("Uploading… 40%").
+
+**ProgressCircle** (`ProgressCircle.tsx`)
+- For: short or unknown waits inside a component or region. Not for: whole pages whose layout is known (`Skeleton`). Props: `size` `'S' | 'M' | 'L'`, `staticColor`, `isIndeterminate`, RAC `value`; needs `aria-label`. Beacon: "Loading more posts", comment threads (used).
+
+**Skeleton** (`Skeleton.tsx`; `useIsSkeleton`)
+- For: placeholders in the shape of content while it loads. Props: `isLoading`; children are real S2 components (`Text`, `Image`, `Card`, `Avatar`…) that render as shimmering shapes and become inert.
+- A11y: placeholders are inert; announce loading separately (a `role="status"` line, as `FeedSkeleton` does). Beacon: feed (used), link previews (used); should cover profile, group and post pages (§6, A5).
+
+**SkeletonCollection** (`SkeletonCollection.tsx`)
+- For: placeholder items inside a collection (`CardView`, `ListView`). Props: `children` (a function returning one placeholder item, cached per node). Beacon: directory and groups lists while the first page loads, instead of a spinner in the list.
+
+### 3.6 Feedback
+
+**InlineAlert** (`InlineAlert.tsx`)
+- For: a non-modal message tied to a view or form: several field errors, a section that failed, an explanation. Not for: transient confirmations (`Toast`).
+- Props: `variant` `'informative' | 'positive' | 'notice' | 'negative' | 'neutral'` (default neutral), `fillStyle` `'border' | 'subtleFill' | 'boldFill'` (default border), `autoFocus`; children `Heading` + `Content`.
+- A11y: role `alert`; `autoFocus` when it appears after a submit. Beacon: load errors, "No reporting lines yet" (used), form failures in dialogs (used).
+
+**Toast** (`Toast.tsx`: `ToastContainer`, `ToastQueue`) *[site]*
+- For: confirmations, simple notifications and low-priority alerts. Not for: anything critical or needing a response (`AlertDialog`); several at once; a "Dismiss" action.
+- API: `ToastQueue.neutral | positive | negative | info(message, {actionLabel, onAction, shouldCloseOnAction, timeout, onClose})`, returns a close function. **A timeout is clamped to at least 5000ms, and a toast with an action never times out** *[source]*. `ToastContainer placement` `'top' | 'top end' | 'bottom' | 'bottom end'` (default bottom). At most one action.
+- A11y: a React Aria toast region (a landmark; new toasts are announced). Beacon: `lib/toast.ts` wraps the queue (used); errors stay until dismissed. Add the action option (§6, A4).
+
+**IllustratedMessage** (`IllustratedMessage.tsx`) *[site]*
+- For: empty states, errors, confirmations and onboarding moments that communicate a state and offer a next step. Not for: promotion or upsells; hands-on tasks like uploading (`DropZone`).
+- Props: `size` `'S' | 'M' | 'L'`, `orientation` `'vertical' | 'horizontal'`; children: optional illustration, `Heading`, `Content`, `ButtonGroup` (buttons, not links, for next steps).
+- Beacon: every empty list and failed page (used, without illustrations, §2.5).
+
+**CoachMark** (`CoachMark.tsx`): not exported in 1.9.0. For onboarding tips, wait for S2 or use a `Popover` with a `ContextualHelp`-style heading; keep tours under 10 steps.
+
+### 3.7 Data display
+
+**ListView** (`ListView.tsx`; `ListViewItem`) *[site]*
+- For: flat collections of items at one level, with navigation, selection or actions. Nested data: `TreeView`. Many columns: `TableView`.
+- Props: `isQuiet`, `selectionStyle` `'checkbox' | 'highlight'`, `overflowMode` `'truncate' | 'wrap'`, `loadingState`, `onLoadMore`, `renderActionBar`, `hideLinkOutIcon`, RAC `items`, `selectionMode`, `onAction`, `renderEmptyState`; items: `href`, `textValue`, `hasChildItems`; slots `Text`, `Text slot="description"`, `Icon`, `Image`, `ActionMenu`, `ActionButtonGroup`.
+- A11y: React Aria `GridList`; arrow keys between rows, Tab into row actions; virtualised with estimated row heights.
+- Beacon: directory, groups, notifications (used), chat conversation list (Atria's blocks), search results (§6, A24).
+
+**TableView** (`TableView.tsx`; `TableHeader`, `TableBody`, `Row`, `Column`, `Cell`, `EditableCell`, `TableFooter`)
+- For: scanning, sorting and acting on many items with several attributes. Props: `isQuiet`, `density`, `overflowMode`, `onAction`, `onResize*`, `loadingState`, `onLoadMore`, `renderActionBar`, `selectionStyle`, RAC `sortDescriptor`, `onSortChange`, `selectionMode`; `Column`: `isRowHeader`, `allowsSorting`, `allowsResizing`, `showDivider`, `align`, `menuItems`, widths; `Cell isSticky`; `EditableCell` with `renderEditing`, `onSubmit`, `isSaving`.
+- A11y: ARIA grid with row headers; announced sorting. Beacon: audit log and pending invites (used), admin people and groups, moderation queue. Right-align numeric columns. No `maxHeight` (§6, A9).
+
+**TreeView** (`TreeView.tsx`; `TreeViewItem`, `TreeViewItemContent`, `TreeViewLoadMoreItem`) *[site]*
+- For: navigating nested hierarchies (folders, categories); chevrons at every level; "Show more" or a spinner for large levels. Not for: flat lists.
+- Props: `selectionStyle`, `onAction`, `renderActionBar`, RAC `items`, `expandedKeys`, `onExpandedChange`, `selectionMode`; items `hasChildItems`, `href`, `textValue`; `TreeViewLoadMoreItem` `onLoadMore`, `loadingState`. Rows are a **fixed 40px (50px touch)**, virtualised; content slots `Text`, `Icon`, `ActionMenu`, `ActionButtonGroup` (no `Avatar` slot) *[source]*.
+- Beacon: not a fit for the org chart (§6, A15); use for topic or folder hierarchies if they come.
+
+**LabeledValue** (`LabeledValue.tsx`)
+- For: read-only values with a label, formatted for the locale (numbers, dates, lists, strings or elements). Props: `label`, `value`, `formatOptions`, `size`, `labelPosition`, `contextualHelp`. Beacon: profile details and group About (used). Use it for every read-only "label: value" pair.
+
+**Image** (`Image.tsx`) and **ImageCoordinator** (`ImageCoordinator.tsx`)
+- For: images with a loading shimmer, an error fallback and coordinated reveal. Props: `src` (string or `ImageSource[]` with `srcSet`, `sizes`, `media`, `type`, `colorScheme`), `alt`, `width`, `height`, `loading`, `decoding`, `fetchPriority`, `crossOrigin`, `referrerPolicy`, `renderError`, `group`; `ImageCoordinator` `timeout` (default 5000ms), `group`.
+- A11y: `alt` is required in spirit: `''` when decorative. Beacon: attachment images, link preview images, group covers (§6, A6).
+
+**Icon** (`Icon.tsx`: `createIcon`, `createIllustration`, `IconContext`, `IllustrationContext`)
+- Props: `aria-label` or `aria-hidden`, `styles` via `iconStyle`; illustrations `size` `'S' | 'M' | 'L'`. See §2.4.
+
+**DragPreview** (`DragPreview.tsx`)
+- For: the preview shown while dragging collection items. Props: `items`, `overflowMode`. Beacon: reordering poll options or pinned posts, if drag and drop comes (`useDragAndDrop`).
+
+### 3.8 Overlays
+
+**Dialog** (`Dialog.tsx`)
+- For: a focused task or information that interrupts: create a group, add members, edit profile. Props: `size` `S–XL`, `isDismissible` (adds the close button), `isKeyboardDismissDisabled`; slots `Heading slot="title"`, `Header`, `Content`, `Footer`, `ButtonGroup`, hero `Image`.
+- A11y: modal dialog, focus trapped and restored, Escape closes, labelled by its heading. Beacon: used widely (create group, add members, voters, describe image).
+
+**AlertDialog** (`AlertDialog.tsx`) *[site]*
+- For: important information the user must acknowledge before continuing; confirmations of destructive actions. Not for: low-priority notices or excessive confirmations; never one alert dialog from another.
+- Props: `variant` `'confirmation' | 'information' | 'destructive' | 'error' | 'warning'`, `title`, `primaryActionLabel`, `secondaryActionLabel`, `cancelLabel`, `isPrimaryActionDisabled`, `onPrimaryAction`, `onSecondaryAction`, `onCancel`, `autoFocusButton`, `size`.
+- A11y: `alertdialog`; with no `autoFocusButton` focus goes to the dialog itself, so screen readers read the title and message first. Beacon: delete post, leave group, revoke invite, end announcement (used).
+
+**CustomDialog** (`CustomDialog.tsx`)
+- For: a modal with a layout S2's `Dialog` slots don't fit. Props: `size` `'S' | 'M' | 'L' | 'fullscreen' | 'fullscreenTakeover'`, `isDismissible`, `isKeyboardDismissDisabled`, `padding` `'default' | 'none'`. Beacon: the media lightbox (`fullscreenTakeover`, `padding="none"`) is a candidate (§6, A14).
+
+**FullscreenDialog** (`FullscreenDialog.tsx`)
+- For: takeover workflows: complex, multi-section tasks. Props: `variant` `'fullscreen' | 'fullscreenTakeover'`, `isKeyboardDismissDisabled`; the same slots as `Dialog`. Beacon: the setup wizard, writing a long announcement on a phone.
+
+**DialogTrigger** (`DialogTrigger.tsx`) and **DialogContainer** (`DialogContainer.tsx`)
+- `DialogTrigger` links a trigger to a `Dialog` or `Popover` (RAC `isOpen`, `onOpenChange`). `DialogContainer` shows a dialog with no trigger or whose trigger unmounts (menu item actions); `onDismiss`. Beacon: menu → confirmation flows use `DialogContainer` (used).
+
+**Popover** (`Popover.tsx`)
+- For: non-modal or light-dismiss content anchored to a trigger. Props: `hideArrow`, `size` `'S' | 'M' | 'L'`, `padding`, `placement`, `isNonModal`, `triggerRef`, `offset`, `shouldFlip`, `styles`. A11y: a dialog in a popover, focus managed. Beacon: link insertion in the composer (used), the reaction picker's container (§6, A13).
+
+**ContextualHelp** (`ContextualHelp.tsx`; `ContextualHelpPopover`) *[site]*
+- For: extra explanation of a view, a setting, or why something is disabled. Not for: a few words (tooltip) or essential information (help text).
+- Props: `variant` `'help' | 'info'`, `placement` (default `'bottom start'`), `size` `'XS' | 'S'`, `isOpen`/`onOpenChange`; children `Heading`, `Content`, `Footer` (a link to more help). Most fields take it through their `contextualHelp` prop.
+- A11y: a quiet icon-only button named "Help"/"Information", opening a popover dialog. Beacon: "Who can post", group privacy, "Require acknowledgement", audit retention, admin roles (§6, A26).
+
+**Tooltip / TooltipTrigger** (`Tooltip.tsx`)
+- For: a short label or hint for a focusable element (icon-only buttons, truncated text, absolute times). Not for: essential information or interactive content. Props: trigger `placement` (default `top`), RAC `delay`, `trigger`, `shouldFlip`, `isDisabled`.
+- A11y: shown on hover and keyboard focus; describes the trigger. Beacon: icon-only buttons, relative times (used). Text in Geist Mono (global rule).
+
+**Menu** (`Menu.tsx`; `MenuTrigger`, `MenuItem`, `MenuSection`, `SubmenuTrigger`, `UnavailableMenuItemTrigger`)
+- For: lists of actions or options from a trigger. Props: `MenuTrigger` `align`, `direction`, `shouldFlip`, RAC `trigger` (`'press' | 'longPress'`); `Menu` `size`, `items`, `selectionMode`, `onAction`, `loadingState`, `onLoadMore`, `isVirtualized`, `hideLinkOutIcon`; `MenuItem` `href`, `textValue`, slots `Icon`, `Text slot="label"`/`"description"`, `Keyboard`, `Image`; `UnavailableMenuItemTrigger` `isUnavailable` with a contextual-help popover.
+- A11y: ARIA menu, typeahead, submenus with arrow keys. Beacon: the account menu (used), post and member menus, "why can't I?" items through `UnavailableMenuItemTrigger`.
+
+**ListBox** (`ListBox.tsx`): not exported in 1.9.0. For an inline list of options use `ListView`; for choosing one, `Picker`/`ComboBox`.
+
+**Modal** (`Modal.tsx`): internal; the overlay under `Dialog`, `AlertDialog`, `CustomDialog`, `FullscreenDialog`.
+
+### 3.9 Infrastructure
+
+**Fonts** (`Fonts.tsx`): internal; loads Adobe Clean from Typekit. **Stubbed out in Beacon** (`src/vendor/s2-fonts-stub.ts`); the build fails if `typekit` appears. Never remove the stub.
+
+Also exported and useful: `pressScale` (the press-in effect for custom controls), `FileTrigger` (file picker behind any button: `AttachButton`), `Autocomplete` (React Aria's, for search-over-a-list), `useListData`, `useTreeData`, `useAsyncList`, `useDragAndDrop`, `useLocale`.
+
+---
