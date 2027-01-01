@@ -132,15 +132,16 @@ export function routeLiveEvents(client: RealtimeClient, options: LiveRoutingOpti
   }
 
   // The reader's groups, for telling whether a new post may be in their home feed: unknown until a
-  // post first needs it, then kept up to date from their membership events.
-  let myGroups: Set<string> | 'unknown' | 'loading' | 'too-many' = 'unknown';
+  // post first needs it, then kept up to date from their membership events. Without them (too many,
+  // or the fetch failed, until the next resync), every new post may be in it.
+  let myGroups: Set<string> | 'unknown' | 'loading' | 'too-many' | 'failed' = 'unknown';
 
   function mayBeInHomeFeed(groupId: string): boolean {
     if (myGroups === 'unknown') {
       myGroups = 'loading';
       void request((signal) => listMyGroups(api, signal)).then((result) => {
         if (isStopped || myGroups !== 'loading') return;
-        if (!result.ok) myGroups = 'unknown';
+        if (!result.ok) myGroups = 'failed';
         else myGroups = result.data.items.length >= MY_GROUPS_LIMIT ? 'too-many' : new Set(result.data.items.map((group) => group.id));
       });
     }

@@ -128,7 +128,22 @@ describe('new posts', () => {
     await live.waits();
     expect(live.of('new-posts').map((signal) => signal.type === 'new-posts' && signal.feed.kind)).toEqual(['home', 'group', 'hashtag']);
   });
+
+  it('asks for the reader’s groups once, even when that fails, until the next resync', async () => {
+    const live = setup();
+    live.socket().send('post.created', { postId: 'p-1', groupId: 'g-1', authorId: 'u-1' });
+    await live.requests[0]?.answer(500, {});
+    live.socket().send('post.created', { postId: 'p-2', groupId: 'g-1', authorId: 'u-1' });
+    await live.waits();
+    expect(live.requests).toHaveLength(1);
+    // Without them, the home feed looks for every new post.
+    expect(live.of('new-posts').filter((signal) => signal.type === 'new-posts' && signal.feed.kind === 'home')).toHaveLength(2);
+    live.socket().send('resync', {});
+    live.socket().send('post.created', { postId: 'p-3', groupId: 'g-1', authorId: 'u-1' });
+    expect(live.requests).toHaveLength(2);
+  });
 });
+
 
 describe('posts', () => {
   it('fetches an edited post only when a screen holds it, once for a burst, and hands it over', async () => {
