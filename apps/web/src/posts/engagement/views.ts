@@ -20,6 +20,8 @@ export class ViewReporter {
   private failures = 0;
   private sends = 0;
   private lastFailedSend = 0;
+  /** Its session is over: nothing goes again, not even a report that was on its way. */
+  private stopped = false;
   private readonly send: Send;
 
   constructor(send: Send = (postIds, options) => engagementApi.reportViews(postIds, options)) {
@@ -73,6 +75,7 @@ export class ViewReporter {
 
   /** Drops what's waiting: the session it belonged to is over. */
   stop(): void {
+    this.stopped = true;
     clearTimeout(this.timer);
     this.timer = undefined;
     this.waiting.clear();
@@ -85,6 +88,8 @@ export class ViewReporter {
   }
 
   private retry(batch: string[], error: unknown, send: number): void {
+    // Sent again, it would go with whoever's session came next.
+    if (this.stopped) return;
     // A refusal won't change; no answer, a rate limit or a server error may.
     if (error instanceof ApiError && error.status < 500 && error.status !== 429) return;
     // Once for each send, however many reports it took.
