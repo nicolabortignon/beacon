@@ -1,21 +1,15 @@
-import type {User} from '@beacon/core';
 import {CLIENT_HEADER} from '@beacon/core';
 import {screen, waitFor, within} from '@testing-library/react';
 import {describe, expect, it} from 'vitest';
 import {THEME_STORAGE_KEY} from '../lib/themePreference';
 import {member} from '../test/fixtures';
-import {json, type MockRoutes, problem} from '../test/mockApi';
+import {type MockApiOptions, problem} from '../test/mockApi';
 import {renderApp} from '../test/renderApp';
 
 const page = document.documentElement;
 
-/** Saves as the server will once accounts carry a theme (Martin's Menkent contract). */
-const savesTheme: MockRoutes = {
-  'PATCH /api/v1/users/me': ({body}) => json({...member, ...(body as object)})
-};
-
-function renderOptions(routes: MockRoutes = savesTheme, user: User = member) {
-  return renderApp('/settings/options', {user, routes});
+function renderOptions(options: MockApiOptions = {}) {
+  return renderApp('/settings/options', {user: member, ...options});
 }
 
 const themeGroup = () => screen.getByRole('radiogroup', {name: 'Theme'});
@@ -41,14 +35,6 @@ describe('options settings', () => {
     await waitFor(() => expect(document.title).toBe('Options · Beacon'));
   });
 
-  it('starts from the choice cached on this device', async () => {
-    localStorage.setItem(THEME_STORAGE_KEY, 'light');
-    renderOptions();
-
-    await screen.findByRole('heading', {name: 'Options'});
-    expect(themeRadio('Light').checked).toBe(true);
-  });
-
   it('applies a choice at once, caches it and saves it on your account', async () => {
     const {user, api} = renderOptions();
     await screen.findByRole('heading', {name: 'Options'});
@@ -57,8 +43,8 @@ describe('options settings', () => {
 
     expect(page.dataset.colorScheme).toBe('dark');
     expect(localStorage.getItem(THEME_STORAGE_KEY)).toBe('dark');
-    await waitFor(() => expect(api.calls('PATCH /api/v1/users/me')).toHaveLength(1));
-    const [patch] = api.calls('PATCH /api/v1/users/me');
+    await waitFor(() => expect(api.calls('PATCH /api/v1/me/preferences')).toHaveLength(1));
+    const [patch] = api.calls('PATCH /api/v1/me/preferences');
     expect(patch?.body).toEqual({theme: 'dark'});
     expect(patch?.headers.get(CLIENT_HEADER)).toBe('web');
 
@@ -69,7 +55,7 @@ describe('options settings', () => {
 
   it('goes back to the previous choice and says so when saving fails', async () => {
     const {user} = renderOptions({
-      'PATCH /api/v1/users/me': () => problem(422, 'validation_failed')
+      routes: {'PATCH /api/v1/me/preferences': () => problem(422, 'validation_failed')}
     });
     await screen.findByRole('heading', {name: 'Options'});
 
@@ -83,7 +69,7 @@ describe('options settings', () => {
 
   it('takes the theme saved on your account over this device’s', async () => {
     localStorage.setItem(THEME_STORAGE_KEY, 'light');
-    renderOptions(savesTheme, {...member, theme: 'dark'} as User);
+    renderOptions({theme: 'dark'});
 
     await screen.findByRole('heading', {name: 'Options'});
     await waitFor(() => expect(themeRadio('Dark').checked).toBe(true));

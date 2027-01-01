@@ -42,7 +42,7 @@ import {
   personHref
 } from '../lib/links';
 import {isAdminRole, useCurrentUser} from '../lib/session';
-import {useColorSchemePreference} from '../lib/themePreference';
+import {useColorSchemePreference, useThemeFromAccount} from '../lib/themePreference';
 import {useSignOut} from '../lib/useSignOut';
 import {TabBar, type TabBarItem} from '../ui/TabBar';
 import {useMediaQuery} from '../ui/useMediaQuery';
@@ -267,6 +267,7 @@ export function AppShell() {
   const section = sectionOf(pathname);
   const isWide = useMediaQuery(WIDE_SCREEN, true);
   const ownId = useCurrentUser()?.id;
+  useThemeFromAccount();
   return (
     <div className={shell}>
       <a href={`#${PAGE_HEADING_ID}`} className={skipLink}>

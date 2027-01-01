@@ -1,13 +1,14 @@
-import type {SessionResponse, User} from '@beacon/core';
+import type {Preferences} from '@beacon/core';
 import {Radio, RadioGroup} from '@react-spectrum/s2';
 import {useMutation, useQueryClient} from '@tanstack/react-query';
 import {PageLayout} from '../app/PageLayout';
-import {sessionQueryKey} from '../lib/session';
 import {
   getThemeChoice,
   parseThemeChoice,
+  preferencesQuery,
   saveThemeChoice,
   setThemeChoice,
+  THEME_SAVE_KEY,
   type ThemeChoice,
   useThemeChoice
 } from '../lib/themePreference';
@@ -30,15 +31,12 @@ export function OptionsSettingsPage() {
 function ThemeSetting() {
   const queryClient = useQueryClient();
   const choice = useThemeChoice();
-  const save = useMutation<User, Error, ThemeChange>({
+  const save = useMutation<Preferences, Error, ThemeChange>({
+    mutationKey: THEME_SAVE_KEY,
     mutationFn: ({theme}) => saveThemeChoice(theme),
     // One at a time, in order, so the last choice is the one the account keeps.
     scope: {id: 'theme'},
-    onSuccess: user =>
-      queryClient.setQueryData<SessionResponse>(
-        sessionQueryKey,
-        session => session && {...session, user}
-      ),
+    onSuccess: preferences => queryClient.setQueryData(preferencesQuery.queryKey, preferences),
     onError: (_error, {theme, previous}) => {
       // Unless another choice has been made since, back to what was there before.
       if (getThemeChoice() === theme) setThemeChoice(previous);

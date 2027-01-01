@@ -21,7 +21,6 @@ import {
   watchForSignIn,
   watchForSignOut
 } from './lib/session';
-import {watchThemeFromSession} from './lib/themePreference';
 import {ComingSoon} from './routes/coming-soon';
 import {RouteError} from './routes/error';
 import {NotFoundPage} from './routes/not-found';
@@ -374,8 +373,6 @@ export function createAppRouter({
   // with any posts that weren't published. Pages outside the app frame (sign-in, setup, invites)
   // handle their own 401s.
   watchForSignIn(queryClient);
-  // The theme saved on the account wins over this device's, once the session says what it is.
-  watchThemeFromSession(queryClient);
   watchForSignOut(queryClient, () => {
     if (!router.state.matches.some(match => match.routeId === shellRoute.id)) return;
     void router.navigate({

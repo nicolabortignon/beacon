@@ -1,28 +1,26 @@
-import type {User} from '@beacon/core';
 import {CLIENT_HEADER} from '@beacon/core';
-import {act, renderHook} from '@testing-library/react';
+import {MutationObserver, QueryClientProvider} from '@tanstack/react-query';
+import {act, renderHook, waitFor} from '@testing-library/react';
+import type {ReactNode} from 'react';
 import {afterEach, describe, expect, it, vi} from 'vitest';
 import bootScript from '../../public/theme.js?raw';
-import {member, sessionFor} from '../test/fixtures';
-import {json, mockApi} from '../test/mockApi';
+import {member} from '../test/fixtures';
+import {type MockApiOptions, mockApi, problem} from '../test/mockApi';
 import {createQueryClient} from './queryClient';
-import {sessionQueryKey} from './session';
 import {
   colorSchemeFor,
   parseThemeChoice,
+  preferencesQuery,
   saveThemeChoice,
-  serverThemeChoice,
   setThemeChoice,
+  THEME_SAVE_KEY,
   THEME_STORAGE_KEY,
   useColorSchemePreference,
   useThemeChoice,
-  watchThemeFromSession
+  useThemeFromAccount
 } from './themePreference';
 
 const page = document.documentElement;
-
-/** `member`, as the server sends them once accounts carry a theme (Martin's Menkent contract). */
-const withTheme = (theme: unknown): User => ({...member, theme}) as User;
 
 afterEach(() => {
   setThemeChoice('system');
@@ -42,13 +40,6 @@ describe('theme choice values', () => {
     expect(colorSchemeFor('system')).toBeUndefined();
     expect(colorSchemeFor('light')).toBe('light');
     expect(colorSchemeFor('dark')).toBe('dark');
-  });
-
-  it('takes the theme saved on the account when the server sends a valid one', () => {
-    expect(serverThemeChoice(withTheme('dark'))).toBe('dark');
-    expect(serverThemeChoice(withTheme('system'))).toBe('system');
-    expect(serverThemeChoice(member)).toBeUndefined();
-    expect(serverThemeChoice(withTheme('sepia'))).toBeUndefined();
   });
 });
 
@@ -153,43 +144,69 @@ describe('the boot script (public/theme.js)', () => {
   });
 });
 
-describe('watchThemeFromSession', () => {
-  it('takes the theme saved on the account whenever the session loads', () => {
+describe('useThemeFromAccount', () => {
+  /** Runs the hook signed in as `member`, against a mock server. */
+  function renderWithAccount(options: MockApiOptions = {}) {
+    const api = mockApi({user: member, ...options});
     const queryClient = createQueryClient({maxRetries: 0});
-    const stop = watchThemeFromSession(queryClient);
+    const wrapper = ({children}: {children: ReactNode}) => (
+      <QueryClientProvider client={queryClient}>{children}</QueryClientProvider>
+    );
+    return {queryClient, ...renderHook(() => useThemeFromAccount(), {wrapper})};
+  }
+
+  it('takes the theme saved on the account over this device’s', async () => {
     setThemeChoice('light');
+    renderWithAccount({theme: 'dark'});
 
-    queryClient.setQueryData(sessionQueryKey, sessionFor(withTheme('dark')));
-    expect(page.dataset.colorScheme).toBe('dark');
+    await waitFor(() => expect(page.dataset.colorScheme).toBe('dark'));
     expect(localStorage.getItem(THEME_STORAGE_KEY)).toBe('dark');
+  });
 
-    stop();
-    queryClient.setQueryData(sessionQueryKey, sessionFor(withTheme('light')));
+  it('keeps this device’s choice when the account’s can’t be loaded', async () => {
+    setThemeChoice('dark');
+    const {queryClient} = renderWithAccount({
+      routes: {'GET /api/v1/me/preferences': () => problem(503, 'busy')}
+    });
+
+    await waitFor(() =>
+      expect(queryClient.getQueryState(preferencesQuery.queryKey)?.status).toBe('error')
+    );
     expect(page.dataset.colorScheme).toBe('dark');
   });
 
-  it('keeps this device’s choice while the server has no theme to give', () => {
+  it('leaves a choice being saved alone, then follows the account', async () => {
     const queryClient = createQueryClient({maxRetries: 0});
-    watchThemeFromSession(queryClient);
+    let finishSave: () => void = () => {};
+    const save = new MutationObserver(queryClient, {
+      mutationKey: THEME_SAVE_KEY,
+      mutationFn: () => new Promise<void>(resolve => (finishSave = resolve))
+    });
+    void save.mutate();
     setThemeChoice('dark');
+    mockApi({user: member, theme: 'light'});
+    const wrapper = ({children}: {children: ReactNode}) => (
+      <QueryClientProvider client={queryClient}>{children}</QueryClientProvider>
+    );
+    renderHook(() => useThemeFromAccount(), {wrapper});
 
-    queryClient.setQueryData(sessionQueryKey, sessionFor(member));
-    queryClient.setQueryData(sessionQueryKey, sessionFor(withTheme('sepia')));
+    await waitFor(() =>
+      expect(queryClient.getQueryData(preferencesQuery.queryKey)).toEqual({theme: 'light'})
+    );
     expect(page.dataset.colorScheme).toBe('dark');
+
+    await act(async () => finishSave());
+    await waitFor(() => expect(page.dataset.colorScheme).toBe('light'));
   });
 });
 
 describe('saveThemeChoice', () => {
-  it('saves the choice on your own account, naming the client for the CSRF guard', async () => {
-    const api = mockApi({
-      user: member,
-      routes: {'PATCH /api/v1/users/me': ({body}) => json({...member, ...(body as object)})}
-    });
+  it('saves the choice in your own preferences, naming the client for the CSRF guard', async () => {
+    const api = mockApi({user: member});
 
-    const saved = await saveThemeChoice('dark');
+    expect(await saveThemeChoice('dark')).toEqual({theme: 'dark'});
 
-    expect(serverThemeChoice(saved)).toBe('dark');
-    const [patch] = api.calls('PATCH /api/v1/users/me');
+    const [patch] = api.calls('PATCH /api/v1/me/preferences');
     expect(patch?.body).toEqual({theme: 'dark'});
     expect(patch?.headers.get(CLIENT_HEADER)).toBe('web');
   });

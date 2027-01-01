@@ -1,15 +1,14 @@
-import type {ProfileUpdate, SessionResponse, User} from '@beacon/core';
-import type {QueryClient} from '@tanstack/react-query';
+import type {Preferences, Theme} from '@beacon/core';
+import {queryOptions, useIsMutating, useQuery} from '@tanstack/react-query';
 import {useEffect, useSyncExternalStore} from 'react';
 import {accountsApi} from './accounts';
-import {sessionQueryKey} from './session';
 
 /**
  * How someone wants Beacon to look (Menkent): like their device's setting (System), or always
  * Light or Dark. It's saved on their account, so it follows them to every device, and cached on
  * this one, so pages start in the right scheme before the app loads, even when signed out.
  */
-export type ThemeChoice = 'system' | 'light' | 'dark';
+export type ThemeChoice = Theme;
 
 /**
  * Where this device keeps the choice. public/theme.js reads the same key before the first paint;
@@ -25,14 +24,6 @@ export function parseThemeChoice(value: unknown): ThemeChoice {
 /** The scheme for S2's Provider and the page: none for System, so they follow the device. */
 export function colorSchemeFor(choice: ThemeChoice): 'light' | 'dark' | undefined {
   return choice === 'system' ? undefined : choice;
-}
-
-/** The theme saved on the account, if the server sent a valid one. */
-export function serverThemeChoice(user: User): ThemeChoice | undefined {
-  // TODO(Menkent): `theme` arrives with Martin's feature/menkent-theme contract; until then the
-  // generated User type doesn't have it.
-  const {theme} = user as User & {theme?: unknown};
-  return theme === 'system' || theme === 'light' || theme === 'dark' ? theme : undefined;
 }
 
 // The choice for this visit when storage is full or turned off, so it still holds until reload.
@@ -114,27 +105,34 @@ export function useColorSchemePreference(): 'light' | 'dark' | undefined {
   return colorSchemeFor(choice);
 }
 
-/**
- * Whenever the signed-in person's session loads or changes, takes the theme saved on their
- * account: it's one choice for all their devices. Returns a function that stops watching.
- */
-export function watchThemeFromSession(queryClient: QueryClient): () => void {
-  return queryClient.getQueryCache().subscribe(event => {
-    if (event.type !== 'updated' || event.action.type !== 'success') return;
-    if (event.query.queryKey[0] !== sessionQueryKey[0]) return;
-    const session = event.action.data as SessionResponse | undefined;
-    const choice = session && serverThemeChoice(session.user);
-    if (choice && choice !== cachedChoice()) setThemeChoice(choice);
-  });
-}
+/** The signed-in person's preferences (`GET /me/preferences`), such as the theme. */
+export const preferencesQuery = queryOptions({
+  queryKey: ['preferences'],
+  queryFn: ({signal}) => accountsApi.preferences(signal),
+  // Checked again when the window regains focus once stale, so a choice made on another device
+  // shows up.
+  staleTime: 60_000
+});
+
+/** The key of every save of the theme, which run one at a time (see saveThemeChoice). */
+export const THEME_SAVE_KEY = ['preferences', 'theme'] as const;
 
 /**
- * Saves the choice on your own account, answering with the updated account.
- *
- * TODO(Menkent): the endpoint is assumed (`PATCH /api/v1/users/me` with `{theme}`) until Martin's
- * feature/menkent-theme contract lands. This is the one place to change.
+ * In the signed-in frame: loads the theme saved on the account, which wins over this device's
+ * (it's one choice for all their devices). While a choice made here is being saved, the account's
+ * older answer is left alone.
  */
-export function saveThemeChoice(theme: ThemeChoice): Promise<User> {
-  const body = {theme} as ProfileUpdate & {theme: ThemeChoice};
-  return accountsApi.updateProfile(body);
+export function useThemeFromAccount(): void {
+  const theme = useQuery(preferencesQuery).data?.theme;
+  const saving = useIsMutating({mutationKey: THEME_SAVE_KEY}) > 0;
+  useEffect(() => {
+    if (theme === undefined || saving) return;
+    const choice = parseThemeChoice(theme);
+    if (choice !== getThemeChoice()) setThemeChoice(choice);
+  }, [theme, saving]);
+}
+
+/** Saves the choice on your own account (`PATCH /me/preferences`), answering with them all. */
+export function saveThemeChoice(theme: ThemeChoice): Promise<Preferences> {
+  return accountsApi.updatePreferences({theme});
 }
