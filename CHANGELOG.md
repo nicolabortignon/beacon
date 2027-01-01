@@ -7,6 +7,13 @@ Each release opens with a one-line summary: a sentence under its heading, before
 
 ## [Unreleased]
 
+Behind the scenes on the web: times, counts and other small print now share one style, so they look the same everywhere.
+
+### Changed
+- The web app's small print (times, counts, file sizes, hints and other details) comes from one shared definition: Geist Mono at a fixed 12px on a 16px line. It already looked that way; now it can't drift apart. Nothing changes on screen.
+- Counts and times you can press, such as "4 comments", "Seen by 3", a poll answer's votes and an audit entry's time, are now one shared kind of button. Their names, keyboard use and focus ring are as before; the only difference is that they no longer flash grey when tapped on a touch screen, like Beacon's other buttons.
+- Text that only screen readers hear, such as "your vote" in a poll or why a muted post stays quiet, is hidden in React Aria's standard way. The words are the same.
+
 ## [0.0.28] - 2027-01-01
 
 Save posts to come back to, follow the ones you care about, and mute the ones that won't stop.
