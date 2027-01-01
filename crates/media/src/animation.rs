@@ -4,10 +4,12 @@
 //! reach the output, and neither do bytes hidden after the image data.
 
 use std::borrow::Cow;
+use std::io;
 use std::num::NonZeroU64;
 
+use crate::deadline::Deadline;
 use crate::pixels::{Orientation, Pixels};
-use crate::probe::GifScan;
+use crate::probe::{GifScan, rebuilt_capacity};
 use crate::process::still_variants;
 use crate::resize::fit;
 use crate::{MediaError, ProcessedImage, Variant, VariantName};
@@ -22,15 +24,57 @@ fn internal(error: impl std::fmt::Display) -> MediaError {
     }
 }
 
-/// Cleans a GIF whose blocks `scan` walked, already checked against the limits.
-pub(crate) fn process(bytes: &[u8], scan: &GifScan) -> Result<ProcessedImage, MediaError> {
+/// Why the encoder stopped: the rebuilt file outgrew its capacity, or a bug here.
+fn encoding_error(error: gif::EncodingError) -> MediaError {
+    match error {
+        gif::EncodingError::Io(error) if error.kind() == io::ErrorKind::FileTooLarge => {
+            MediaError::unreadable("GIF: rebuilt, it would be over twice the original's size")
+        }
+        error => internal(error),
+    }
+}
+
+/// The rebuilt file, which may not grow past the capacity it was given (see
+/// [`rebuilt_capacity`]), so its memory is what the estimate counts.
+struct Bounded(Vec<u8>);
+
+impl io::Write for Bounded {
+    fn write(&mut self, bytes: &[u8]) -> io::Result<usize> {
+        if bytes.len() > self.0.capacity() - self.0.len() {
+            return Err(io::Error::new(
+                io::ErrorKind::FileTooLarge,
+                "the rebuilt GIF outgrew its capacity",
+            ));
+        }
+        self.0.extend_from_slice(bytes);
+        Ok(bytes.len())
+    }
+
+    fn flush(&mut self) -> io::Result<()> {
+        Ok(())
+    }
+}
+
+/// Cleans a GIF whose blocks `scan` walked, already checked against the limits, checking the
+/// deadline between frames.
+pub(crate) fn process(
+    bytes: &[u8],
+    scan: &GifScan,
+    deadline: &Deadline,
+) -> Result<ProcessedImage, MediaError> {
     if scan.truncated {
         return Err(MediaError::unreadable("GIF cut short inside a block"));
     }
     if scan.frames == 1 {
+        deadline.check()?;
         let still = first_frame(bytes, scan)?;
-        let (variants, placeholder) =
-            still_variants(still, None, Orientation::Normal, &VariantName::ALL)?;
+        let (variants, placeholder) = still_variants(
+            still,
+            None,
+            Orientation::Normal,
+            &VariantName::ALL,
+            deadline,
+        )?;
         return Ok(ProcessedImage {
             width: variants[0].width,
             height: variants[0].height,
@@ -40,13 +84,16 @@ pub(crate) fn process(bytes: &[u8], scan: &GifScan) -> Result<ProcessedImage, Me
         });
     }
     let (width, height) = fit(scan.width, scan.height, VariantName::Full.max_side());
-    let animation = rebuild(bytes, scan, (width, height))?;
+    let capacity = rebuilt_capacity(bytes.len());
+    let animation = rebuild(bytes, scan, (width, height), deadline, capacity)?;
+    deadline.check()?;
     let still = first_frame(bytes, scan)?;
     let (stills, placeholder) = still_variants(
         still,
         None,
         Orientation::Normal,
         &[VariantName::Large, VariantName::Thumb],
+        deadline,
     )?;
     let mut variants = vec![Variant {
         name: VariantName::Full,
@@ -78,27 +125,39 @@ fn decoder<'a>(bytes: &'a [u8], scan: &GifScan) -> Result<gif::Decoder<&'a [u8]>
 
 /// The animation, rebuilt at `target` size: the canvas itself, or smaller when the canvas is
 /// longer than `full` allows.
-fn rebuild(bytes: &[u8], scan: &GifScan, target: (u32, u32)) -> Result<Vec<u8>, MediaError> {
+fn rebuild(
+    bytes: &[u8],
+    scan: &GifScan,
+    target: (u32, u32),
+    deadline: &Deadline,
+    capacity: usize,
+) -> Result<Vec<u8>, MediaError> {
     let mut decoder = decoder(bytes, scan)?;
     let global_palette = decoder.global_palette().map(<[u8]>::to_vec);
     let (width, height) = (
         u16::try_from(target.0).map_err(internal)?,
         u16::try_from(target.1).map_err(internal)?,
     );
-    let mut out = Vec::with_capacity(bytes.len());
     let mut encoder = gif::Encoder::new(
-        &mut out,
+        Bounded(Vec::with_capacity(capacity)),
         width,
         height,
         global_palette.as_deref().unwrap_or_default(),
     )
     .map_err(internal)?;
-    // A GIF without a looping extension plays once; `Finite(0)` writes none.
-    encoder.set_repeat(decoder.repeat()).map_err(internal)?;
+    // The scan's loop count, since the gif crate only reads one before the first frame. A GIF
+    // without a looping extension plays once; `Finite(0)` writes none.
+    let repeat = match scan.repeat {
+        None => gif::Repeat::Finite(0),
+        Some(0) => gif::Repeat::Infinite,
+        Some(count) => gif::Repeat::Finite(count),
+    };
+    encoder.set_repeat(repeat).map_err(internal)?;
     let canvas = (scan.width, scan.height);
     // Exactly the frames the scan counted: anything after them, including a missing trailer, is
     // of no interest.
     for _ in 0..scan.frames {
+        deadline.check()?;
         let frame = decoder
             .read_next_frame()
             .map_err(unreadable)?
@@ -108,10 +167,9 @@ fn rebuild(bytes: &[u8], scan: &GifScan, target: (u32, u32)) -> Result<Vec<u8>, 
         } else {
             scale_frame(frame, canvas, target)
         };
-        encoder.write_frame(&rebuilt).map_err(internal)?;
+        encoder.write_frame(&rebuilt).map_err(encoding_error)?;
     }
-    drop(encoder);
-    Ok(out)
+    Ok(encoder.into_inner().map_err(encoding_error)?.0)
 }
 
 /// A frame with what it looks like and when, and nothing else.
@@ -250,6 +308,62 @@ fn first_frame(bytes: &[u8], scan: &GifScan) -> Result<Pixels, MediaError> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::probe::scan_gif;
+
+    /// An animated GIF of `frames` frames of 64 × 48 stripes.
+    fn animation(frames: usize) -> Vec<u8> {
+        let mut out = Vec::new();
+        let palette = [255, 0, 0, 0, 255, 0, 0, 0, 255, 255, 255, 255];
+        let mut encoder = gif::Encoder::new(&mut out, 64, 48, &palette).unwrap();
+        for i in 0..frames {
+            let indices: Vec<u8> = (0..64 * 48).map(|p| ((p / 64 + i) % 4) as u8).collect();
+            let frame = gif::Frame {
+                width: 64,
+                height: 48,
+                delay: 10,
+                buffer: indices.into(),
+                ..gif::Frame::default()
+            };
+            encoder.write_frame(&frame).unwrap();
+        }
+        drop(encoder);
+        out
+    }
+
+    #[test]
+    fn a_rebuilt_animation_may_not_outgrow_its_budget() {
+        let bytes = animation(3);
+        let scan = scan_gif(&bytes, u32::MAX).unwrap();
+        let open = Deadline::new(None);
+        let rebuilt = rebuild(
+            &bytes,
+            &scan,
+            (64, 48),
+            &open,
+            rebuilt_capacity(bytes.len()),
+        );
+        assert!(rebuilt.unwrap().len() <= rebuilt_capacity(bytes.len()));
+        assert!(matches!(
+            rebuild(&bytes, &scan, (64, 48), &open, bytes.len() / 2),
+            Err(MediaError::Unreadable { .. })
+        ));
+    }
+
+    #[test]
+    fn the_deadline_is_checked_between_frames() {
+        let checks = |frames: usize| {
+            let bytes = animation(frames);
+            let deadline = Deadline::new(None);
+            process(&bytes, &scan_gif(&bytes, u32::MAX).unwrap(), &deadline).unwrap();
+            deadline.checks()
+        };
+        assert!(
+            checks(12) >= checks(2) + 10,
+            "{} and {}",
+            checks(12),
+            checks(2)
+        );
+    }
 
     #[test]
     fn scaled_frames_tile_the_target_as_they_tiled_the_source() {

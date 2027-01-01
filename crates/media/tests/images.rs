@@ -2,6 +2,8 @@
 
 mod common;
 
+use std::time::{Duration, Instant};
+
 use base64::Engine as _;
 use beacon_media::{
     ImageFormat, ImageLimits, MediaError, ProcessedImage, VariantName, probe, process_image,
@@ -220,16 +222,13 @@ fn orientation_is_applied_to_images_that_are_scaled_down() {
 }
 
 #[test]
-fn the_icc_profile_is_kept() {
+fn icc_profiles_keep_their_colour_and_lose_what_identifies_the_device() {
     let rgb = icc_profile(b"RGB ");
     let image = process(&jpeg(64, 48, &JpegExtras::everything(1)), ImageFormat::Jpeg);
     for variant in &image.variants {
-        assert_eq!(
-            decode(&variant.bytes).icc.as_ref(),
-            Some(&rgb),
-            "{:?}",
-            variant.name
-        );
+        let kept = decode(&variant.bytes).icc;
+        assert_sanitised(kept.as_deref().expect("a profile"), &rgb);
+        assert_no_secrets(&variant.bytes, variant.name.as_str());
     }
 
     let gray = icc_profile(b"GRAY");
@@ -241,7 +240,7 @@ fn the_icc_profile_is_kept() {
     let image = process(&jpeg(64, 48, &extras), ImageFormat::Jpeg);
     let full = decode(&image.variant(VariantName::Full).bytes);
     assert_eq!(full.channels, 1);
-    assert_eq!(full.icc, Some(gray));
+    assert_sanitised(full.icc.as_deref().expect("a profile"), &gray);
 
     let pixels = pattern(64, 48, 4);
     let extras = PngExtras {
@@ -250,13 +249,29 @@ fn the_icc_profile_is_kept() {
     };
     let image = process(&png(64, 48, 4, &pixels, &extras), ImageFormat::Png);
     for variant in &image.variants {
-        assert_eq!(
-            decode(&variant.bytes).icc.as_ref(),
-            Some(&rgb),
-            "{:?}",
-            variant.name
-        );
+        let kept = decode(&variant.bytes).icc;
+        assert_sanitised(kept.as_deref().expect("a profile"), &rgb);
+        assert_no_secrets(&variant.bytes, variant.name.as_str());
     }
+}
+
+#[test]
+fn a_sanitised_profile_leaves_the_pixels_as_they_were() {
+    // Pixels aren't converted between profiles: the image comes out the same with its original
+    // profile as with the rebuilt one, whose colour tags are the original's.
+    let with = |icc: Vec<u8>| {
+        let extras = JpegExtras {
+            icc: Some(icc),
+            ..JpegExtras::default()
+        };
+        let image = process(&jpeg(64, 48, &extras), ImageFormat::Jpeg);
+        decode(&image.variant(VariantName::Full).bytes)
+    };
+    let original = with(icc_profile(b"RGB "));
+    let sanitised = original.icc.clone().expect("a profile");
+    let again = with(sanitised.clone());
+    assert_eq!(again.pixels, original.pixels);
+    assert_eq!(again.icc, Some(sanitised));
 }
 
 #[test]
@@ -371,6 +386,28 @@ fn opaque_images_are_stored_as_jpeg() {
     assert_variants(&image, [(48, 32); 3], "image/webp");
     let full = decode(&image.variant(VariantName::Full).bytes);
     assert_eq!(full.rgba(5, 0), [5, 5, 5, 5]);
+
+    // Palette PNGs, in stripes of red, green, blue and yellow: opaque, then with yellow made
+    // transparent by a tRNS chunk.
+    let palette = [255, 0, 0, 0, 255, 0, 0, 0, 255, 255, 255, 0];
+    let indices: Vec<u8> = (0..48 * 32).map(|i| (i % 48 / 12) as u8).collect();
+    let image = process(
+        &png_palette(48, 32, &palette, None, &indices),
+        ImageFormat::Png,
+    );
+    assert_variants(&image, [(48, 32); 3], "image/jpeg");
+    let full = decode(&image.variant(VariantName::Full).bytes);
+    let stripes = [6, 18, 30, 42].map(|x| colour(full.rgba(x, 16)));
+    assert_eq!(stripes, ['R', 'G', 'B', 'Y']);
+
+    let image = process(
+        &png_palette(48, 32, &palette, Some(&[255, 255, 255, 0]), &indices),
+        ImageFormat::Png,
+    );
+    assert_variants(&image, [(48, 32); 3], "image/webp");
+    let full = decode(&image.variant(VariantName::Full).bytes);
+    assert_eq!(full.rgba(6, 16), [255, 0, 0, 255]);
+    assert_eq!(full.rgba(42, 16)[3], 0);
 }
 
 #[test]
@@ -385,7 +422,7 @@ fn webp_exif_is_removed_and_orientation_applied() {
         assert_no_secrets(&variant.bytes, variant.name.as_str());
         let decoded = decode(&variant.bytes);
         assert_eq!(corners(&decoded), ['B', 'R', 'Y', 'G']);
-        assert_eq!(decoded.icc.as_ref(), Some(&icc));
+        assert_sanitised(decoded.icc.as_deref().expect("a profile"), &icc);
     }
 
     // EXIF written with the JPEG-style prefix is read too.
@@ -448,8 +485,14 @@ fn animated_gifs_are_rebuilt_without_metadata() {
         assert_eq!(out.transparent, frame.transparent);
         assert_eq!(out.indices, frame.indices);
     }
-    // Only the looping extension and the frames' own blocks are left.
-    assert!(contains(&full.bytes, b"NETSCAPE2.0"));
+    // Only the looping extension and the frames' timing (graphic control) extensions are left.
+    let mut extensions = gif_extensions(&full.bytes);
+    assert_eq!(extensions.remove(0), (0xFF, b"NETSCAPE2.0".to_vec()));
+    assert_eq!(extensions.len(), frames.len());
+    assert!(
+        extensions.iter().all(|(label, _)| *label == 0xF9),
+        "{extensions:?}"
+    );
 
     // `large` and `thumb` are stills of the first frame: red, green, blue and white stripes.
     for name in [VariantName::Large, VariantName::Thumb] {
@@ -479,6 +522,33 @@ fn gif_looping_is_kept_exactly() {
         assert_eq!(decoded_repeat, repeat.unwrap_or(gif::Repeat::Finite(0)));
         // Without a looping extension, none is added: the GIF still plays once.
         assert_eq!(contains(full, b"NETSCAPE2.0"), repeat.is_some());
+    }
+}
+
+#[test]
+fn gif_looping_is_kept_wherever_its_extension_is() {
+    // Some encoders write the looping extension after the first frame, where browsers still
+    // honour it.
+    let original = gif(40, 30, &animation()[..2], None, false);
+    let (after_first, _) = gif_block_ends(&original)
+        .into_iter()
+        .find(|&(_, frames)| frames == 1)
+        .unwrap();
+    for (count, expected) in [(0_u16, gif::Repeat::Infinite), (3, gif::Repeat::Finite(3))] {
+        let extension = [
+            &[0x21, 0xFF, 0x0B][..],
+            b"NETSCAPE2.0",
+            &[0x03, 0x01],
+            &count.to_le_bytes(),
+            &[0x00],
+        ]
+        .concat();
+        let mut late = original.clone();
+        late.splice(after_first..after_first, extension);
+        let image = process(&late, ImageFormat::Gif);
+        let (_, repeat, frames) = decode_gif(&image.variant(VariantName::Full).bytes);
+        assert_eq!(repeat, expected);
+        assert_eq!(frames.len(), 2);
     }
 }
 
@@ -810,6 +880,39 @@ fn errors_say_why() {
     )
     .unwrap_err();
     assert!(matches!(error, MediaError::AnimationTooLarge { .. }));
+}
+
+#[test]
+fn processing_stops_at_its_deadline() {
+    let passed = ImageLimits {
+        deadline: Some(Instant::now()),
+        ..ImageLimits::default()
+    };
+    let later = ImageLimits {
+        deadline: Some(Instant::now() + Duration::from_secs(600)),
+        ..ImageLimits::default()
+    };
+    let pixels = pattern(64, 48, 3);
+    for (format, bytes) in [
+        (ImageFormat::Jpeg, jpeg(64, 48, &JpegExtras::default())),
+        (
+            ImageFormat::Png,
+            png(64, 48, 3, &pixels, &PngExtras::default()),
+        ),
+        (ImageFormat::WebP, webp(64, 48, 3, &pixels, None, None)),
+        (ImageFormat::Gif, gif(40, 30, &animation(), None, false)),
+        (
+            ImageFormat::Gif,
+            gif(40, 30, &animation()[..1], None, false),
+        ),
+    ] {
+        assert_eq!(
+            process_image(&bytes, format, &passed),
+            Err(MediaError::TooSlow),
+            "{format:?}"
+        );
+        assert!(process_image(&bytes, format, &later).is_ok(), "{format:?}");
+    }
 }
 
 /// A PNG whose header claims `width` × `height` RGB pixels, with no pixel data.

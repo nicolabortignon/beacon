@@ -1,5 +1,6 @@
 //! The image pipeline: check the header, decode, turn upright, scale, encode.
 
+use crate::deadline::Deadline;
 use crate::pixels::{Orientation, Pixels};
 use crate::probe::scan_gif;
 use crate::resize::{fit, premultiply, resize, unpremultiply};
@@ -18,6 +19,8 @@ use crate::{
 /// - Opaque images become JPEGs: `full` at quality 90 without chroma subsampling, so it looks
 ///   lossless. Images with transparency become lossless WebPs.
 /// - Animated GIFs are rebuilt frame by frame; `large` and `thumb` are stills of the first frame.
+/// - Past `limits.deadline`, it stops with [`MediaError::TooSlow`]: the clock is checked between
+///   a GIF's frames, around each resize and encode, and while a JPEG decodes.
 /// - Errors say why the image was refused. [`MediaError::Internal`] is a bug here instead.
 ///
 /// The work is CPU-bound and single-threaded: run it on a blocking thread, weighted by
@@ -27,22 +30,24 @@ pub fn process_image(
     format: ImageFormat,
     limits: &ImageLimits,
 ) -> Result<ProcessedImage, MediaError> {
+    let deadline = Deadline::new(limits.deadline);
     if format == ImageFormat::Gif {
         // Counting stops one frame past the limit, so a GIF of a million frames is refused
         // without walking all of them.
         let scan = scan_gif(bytes, limits.max_frames)?;
         limits.check(&scan.dimensions(bytes.len()))?;
-        return animation::process(bytes, &scan);
+        return animation::process(bytes, &scan, &deadline);
     }
     let dimensions = probe(bytes, format)?;
     limits.check(&dimensions)?;
-    check_plausible(bytes, &dimensions)?;
-    let decoded = decode::decode(bytes, format, &dimensions, limits)?;
+    check_plausible(&dimensions)?;
+    let decoded = decode::decode(bytes, format, &dimensions, &deadline)?;
     let (variants, placeholder) = still_variants(
         decoded.pixels,
         decoded.icc,
         decoded.orientation,
         &VariantName::ALL,
+        &deadline,
     )?;
     Ok(ProcessedImage {
         width: variants[0].width,
@@ -53,28 +58,29 @@ pub fn process_image(
     })
 }
 
-/// Refuses a file too small to hold the image its header claims (see [`Dimensions`]), before a
-/// buffer is allocated for it.
-fn check_plausible(bytes: &[u8], dimensions: &Dimensions) -> Result<(), MediaError> {
-    if (bytes.len() as u64) < dimensions.min_len {
+/// Refuses a file with too little image data for the image its header claims (see
+/// [`Dimensions`]), before a buffer is allocated for it.
+fn check_plausible(dimensions: &Dimensions) -> Result<(), MediaError> {
+    if dimensions.data_len < dimensions.min_len {
         return Err(MediaError::unreadable(format!(
-            "{} bytes can't hold a {}×{} image",
-            bytes.len(),
-            dimensions.width,
-            dimensions.height
+            "{} bytes of image data can't hold a {}×{} image",
+            dimensions.data_len, dimensions.width, dimensions.height
         )));
     }
     Ok(())
 }
 
 /// Encodes a decoded image as the variants `names` (largest first), upright, with `icc` when it
-/// fits, and makes the placeholder from the smallest.
+/// fits, and makes the placeholder from the smallest. The deadline is checked before each resize
+/// and encode.
 pub(crate) fn still_variants(
     mut pixels: Pixels,
     icc: Option<Vec<u8>>,
     orientation: Orientation,
     names: &[VariantName],
+    deadline: &Deadline,
 ) -> Result<(Vec<Variant>, String), MediaError> {
+    deadline.check()?;
     pixels.drop_opaque_alpha();
     let transparent = pixels.has_alpha();
 
@@ -100,6 +106,7 @@ pub(crate) fn still_variants(
 
     let mut variants: Vec<Variant> = Vec::with_capacity(names.len());
     for (i, &name) in names.iter().enumerate() {
+        deadline.check()?;
         unpremultiply(&mut current)?;
         let same_as_previous = variants.last().filter(|previous| {
             (previous.width, previous.height) == (current.width, current.height)

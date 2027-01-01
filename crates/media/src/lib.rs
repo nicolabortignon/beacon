@@ -13,7 +13,10 @@
 //! Everything is pure Rust, and this crate has no `unsafe` code. [`process_image`] is CPU-bound
 //! and single-threaded: call it from a blocking thread.
 
+use std::time::Instant;
+
 mod animation;
+mod deadline;
 mod decode;
 mod encode;
 mod error;
@@ -54,8 +57,8 @@ impl ImageFormat {
     }
 }
 
-/// How large an image may be. Every limit is checked from the header, before anything is
-/// decoded.
+/// How large an image may be, and how long processing it may take. Every size limit is checked
+/// from the header, before anything is decoded.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct ImageLimits {
     /// Most pixels in an image, or in one frame of an animation.
@@ -67,17 +70,21 @@ pub struct ImageLimits {
     /// Most pixels across all frames of an animated GIF, counting each frame at the size of the
     /// whole animation: frames × width × height.
     pub max_animation_pixels: u64,
+    /// When to give up with [`MediaError::TooSlow`], checked between a GIF's frames, around each
+    /// resize and encode, and while a JPEG decodes. `None` waits however long it takes.
+    pub deadline: Option<Instant>,
 }
 
 impl Default for ImageLimits {
-    /// Beacon's limits: 64 megapixels, 16,384 px on a side, and for GIFs 1,000 frames and 500
-    /// megapixels across all frames.
+    /// Beacon's limits: 64 megapixels, 16,384 px on a side, and for GIFs 1,000 frames and 250
+    /// megapixels across all frames (1,000 frames of 500 × 500, say), with no deadline.
     fn default() -> Self {
         Self {
             max_pixels: 64_000_000,
             max_side: 16_384,
             max_frames: 1_000,
-            max_animation_pixels: 500_000_000,
+            max_animation_pixels: 250_000_000,
+            deadline: None,
         }
     }
 }

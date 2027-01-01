@@ -13,6 +13,13 @@ pub const SECRETS: &[&[u8]] = &[
     b"BEACON-COMMENT-SECRET",
     b"BEACON-TEXT-SECRET",
     b"BEACON-HTML-SECRET",
+    // What a display's ICC profile says about the display.
+    b"BEACON-TEST-ICC-PROFILE",
+    b"BEACON-ICC-COPYRIGHT",
+    b"BEACON-ICC-MAKER",
+    b"BEACON-ICC-MODEL",
+    b"BEACON-ICC-SERIAL",
+    b"BEACON-ICC-PRIVATE",
     // Signatures of the metadata blocks themselves.
     b"Exif\0\0",
     b"http://ns.adobe.com/xap/1.0/",
@@ -145,33 +152,141 @@ pub fn xmp_packet() -> Vec<u8> {
         .to_vec()
 }
 
-/// An ICC profile header and tag table: enough for the pipeline to accept it. `colour_space` is
-/// `RGB ` or `GRAY`.
-pub fn icc_profile(colour_space: &[u8; 4]) -> Vec<u8> {
-    let mut description = b"desc\0\0\0\0".to_vec();
-    description.extend_from_slice(&(ICC_MARKER.len() as u32 + 1).to_be_bytes());
-    description.extend_from_slice(ICC_MARKER);
-    description.push(0);
-    description.resize(description.len() + 79, 0);
-    let size = 128 + 4 + 12 + description.len() as u32;
+/// The colour tags of the test ICC profiles.
+pub const ICC_COLOUR_TAGS: &[&[u8; 4]] = &[
+    b"rXYZ", b"gXYZ", b"bXYZ", b"rTRC", b"gTRC", b"bTRC", b"kTRC", b"wtpt", b"chad",
+];
 
-    let mut out = Vec::new();
-    out.extend_from_slice(&size.to_be_bytes());
-    out.extend_from_slice(b"none");
-    out.extend_from_slice(&[0x02, 0x10, 0, 0]);
-    out.extend_from_slice(b"mntr");
-    out.extend_from_slice(colour_space);
-    out.extend_from_slice(b"XYZ ");
-    out.extend_from_slice(&[0; 12]);
-    out.extend_from_slice(b"acsp");
-    out.resize(128, 0);
-    out.extend_from_slice(&1_u32.to_be_bytes());
-    out.extend_from_slice(b"desc");
-    out.extend_from_slice(&(128_u32 + 4 + 12).to_be_bytes());
-    out.extend_from_slice(&(description.len() as u32).to_be_bytes());
-    out.extend_from_slice(&description);
-    assert_eq!(out.len() as u32, size);
+/// A display profile like a Mac's. Its colour tags (primaries, a tone curve shared by the three
+/// channels, the white point and chromatic adaptation; for grey, one curve and the white point)
+/// sit among tags that identify the display: a description and copyright, its maker's and
+/// model's names, Apple's model tag with a serial number, video card calibration and a private
+/// tag. The header names the maker, model and creator, with a creation date and a profile ID.
+/// `colour_space` is `RGB ` or `GRAY`.
+pub fn icc_profile(colour_space: &[u8; 4]) -> Vec<u8> {
+    let typed = |kind: &[u8; 4], body: &[u8]| [&kind[..], &[0; 4], body].concat();
+    let text = |value: &[u8]| {
+        let mut body = (value.len() as u32 + 1).to_be_bytes().to_vec();
+        body.extend_from_slice(value);
+        body.push(0);
+        body.resize(body.len() + 78, 0);
+        typed(b"desc", &body)
+    };
+    let xyz = |values: [i32; 3]| {
+        let body: Vec<u8> = values.iter().flat_map(|v| v.to_be_bytes()).collect();
+        typed(b"XYZ ", &body)
+    };
+    let curve = typed(b"curv", &[0, 0, 0, 1, 0x02, 0x33]);
+    let white = xyz([0xF6D6, 0x1_0000, 0xD32D]);
+    let colour: Vec<(&[u8; 4], Vec<u8>)> = if colour_space == b"GRAY" {
+        vec![(b"kTRC", curve), (b"wtpt", white)]
+    } else {
+        let adaptation: Vec<u8> = [
+            0x1_0C44, 0x5E2, -0x2D3, 0x7C6, 0xF88F, -0x1F6, -0x30C, 0x9E3, 0xC06D,
+        ]
+        .iter()
+        .flat_map(|v: &i32| v.to_be_bytes())
+        .collect();
+        vec![
+            (b"rXYZ", xyz([0x6FA2, 0x38F5, 0x0390])),
+            (b"gXYZ", xyz([0x6299, 0xB785, 0x18DA])),
+            (b"bXYZ", xyz([0x24A0, 0x0F84, 0xB6CF])),
+            (b"rTRC", curve.clone()),
+            (b"gTRC", curve.clone()),
+            (b"bTRC", curve),
+            (b"wtpt", white),
+            (b"chad", typed(b"sf32", &adaptation)),
+        ]
+    };
+    let mut tags: Vec<(&[u8; 4], Vec<u8>)> = vec![
+        (b"desc", text(ICC_MARKER)),
+        (b"cprt", typed(b"text", b"BEACON-ICC-COPYRIGHT\0")),
+        (b"dmnd", text(b"BEACON-ICC-MAKER")),
+        (b"dmdd", text(b"BEACON-ICC-MODEL")),
+        (b"mmod", typed(b"mmod", b"BEACON-ICC-SERIAL 0123456789")),
+        (b"vcgt", typed(b"vcgt", &[0, 0, 0, 1, 0, 3, 0, 1, 0, 8])),
+        (b"ZZZZ", b"BEACON-ICC-PRIVATE".to_vec()),
+    ];
+    tags.splice(2..2, colour);
+
+    let mut out = vec![0; 128];
+    out[4..8].copy_from_slice(b"appl");
+    out[8..12].copy_from_slice(&[0x02, 0x10, 0, 0]);
+    out[12..16].copy_from_slice(b"mntr");
+    out[16..20].copy_from_slice(colour_space);
+    out[20..24].copy_from_slice(b"XYZ ");
+    out[24..36].copy_from_slice(&[0x07, 0xE8, 0, 5, 0, 6, 0, 7, 0, 8, 0, 9]);
+    out[36..40].copy_from_slice(b"acsp");
+    out[40..44].copy_from_slice(b"APPL");
+    out[48..52].copy_from_slice(b"APPL");
+    out[52..56].copy_from_slice(b"BCN1");
+    out[56..64].copy_from_slice(&[1, 2, 3, 4, 5, 6, 7, 8]);
+    out[68..80].copy_from_slice(&[0, 0, 0xF6, 0xD6, 0, 1, 0, 0, 0, 0, 0xD3, 0x2D]);
+    out[80..84].copy_from_slice(b"appl");
+    out[84..100].copy_from_slice(&[0xAB; 16]);
+    out.extend_from_slice(&(tags.len() as u32).to_be_bytes());
+    let table = out.len();
+    out.resize(table + 12 * tags.len(), 0);
+    let mut stored: Vec<(Vec<u8>, usize)> = Vec::new();
+    for (i, (signature, data)) in tags.iter().enumerate() {
+        let at = match stored.iter().find(|(d, _)| d == data) {
+            Some(&(_, at)) => at,
+            None => {
+                let at = out.len();
+                out.extend_from_slice(data);
+                out.resize(out.len().next_multiple_of(4), 0);
+                stored.push((data.clone(), at));
+                at
+            }
+        };
+        let entry = table + 12 * i;
+        out[entry..entry + 4].copy_from_slice(*signature);
+        out[entry + 4..entry + 8].copy_from_slice(&(at as u32).to_be_bytes());
+        out[entry + 8..entry + 12].copy_from_slice(&(data.len() as u32).to_be_bytes());
+    }
+    let len = out.len() as u32;
+    out[0..4].copy_from_slice(&len.to_be_bytes());
     out
+}
+
+/// An ICC profile's tags, in order: signature and data.
+pub fn icc_tags(profile: &[u8]) -> Vec<([u8; 4], Vec<u8>)> {
+    let be32 = |at: usize| u32::from_be_bytes(profile[at..at + 4].try_into().unwrap()) as usize;
+    (0..be32(128))
+        .map(|i| {
+            let entry = 132 + 12 * i;
+            let (offset, size) = (be32(entry + 4), be32(entry + 8));
+            let signature = profile[entry..entry + 4].try_into().unwrap();
+            (signature, profile[offset..offset + size].to_vec())
+        })
+        .collect()
+}
+
+/// Panics unless `kept` is `original` rebuilt: the same colour tags, byte for byte, a generic
+/// description, no other tag, and nothing left in the header about where it came from.
+pub fn assert_sanitised(kept: &[u8], original: &[u8]) {
+    let colour = |profile: &[u8]| {
+        icc_tags(profile)
+            .into_iter()
+            .filter(|(signature, _)| ICC_COLOUR_TAGS.contains(&signature))
+            .collect::<Vec<_>>()
+    };
+    assert_eq!(colour(kept), colour(original));
+    let tags = icc_tags(kept);
+    assert_eq!(&tags[0].0, b"desc");
+    assert!(contains(&tags[0].1, b"Beacon colour profile"));
+    assert_eq!(
+        tags.len(),
+        colour(kept).len() + 1,
+        "only colour tags and the description"
+    );
+    for range in [4..8, 24..36, 40..44, 48..64, 80..128] {
+        assert!(
+            kept[range.clone()].iter().all(|&b| b == 0),
+            "header bytes {range:?}"
+        );
+    }
+    assert_no_secrets(kept, "the ICC profile");
 }
 
 /// What to put in a test JPEG besides its pixels.
@@ -284,6 +399,30 @@ pub fn png(width: u32, height: u32, channels: usize, pixels: &[u8], extras: &Png
         }
         let mut writer = encoder.write_header().unwrap();
         writer.write_image_data(pixels).unwrap();
+        writer.finish().unwrap();
+    }
+    out
+}
+
+/// A palette PNG of `indices` into `palette` (RGB triples), with a tRNS chunk of alpha values for
+/// the first entries when given.
+pub fn png_palette(
+    width: u32,
+    height: u32,
+    palette: &[u8],
+    transparency: Option<&[u8]>,
+    indices: &[u8],
+) -> Vec<u8> {
+    let mut info = png::Info::with_size(width, height);
+    info.color_type = png::ColorType::Indexed;
+    info.bit_depth = png::BitDepth::Eight;
+    info.palette = Some(palette.to_vec().into());
+    info.trns = transparency.map(|alpha| alpha.to_vec().into());
+    let mut out = Vec::new();
+    {
+        let encoder = png::Encoder::with_info(&mut out, info).unwrap();
+        let mut writer = encoder.write_header().unwrap();
+        writer.write_image_data(indices).unwrap();
         writer.finish().unwrap();
     }
     out
@@ -449,6 +588,20 @@ pub fn gif_block_ends(bytes: &[u8]) -> Vec<(usize, u32)> {
         ends.push((at, frames));
     }
     ends
+}
+
+/// The extensions of a well-formed GIF, in order: each one's label and first sub-block (for an
+/// application extension, its name).
+pub fn gif_extensions(bytes: &[u8]) -> Vec<(u8, Vec<u8>)> {
+    let starts = gif_block_ends(bytes);
+    starts
+        .iter()
+        .filter(|&&(at, _)| bytes.get(at) == Some(&0x21))
+        .map(|&(at, _)| {
+            let len = bytes[at + 2] as usize;
+            (bytes[at + 1], bytes[at + 3..at + 3 + len].to_vec())
+        })
+        .collect()
 }
 
 /// A decoded frame of a GIF the pipeline produced.

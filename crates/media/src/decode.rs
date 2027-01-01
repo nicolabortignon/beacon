@@ -4,12 +4,13 @@
 use std::io::Cursor;
 
 use zune_jpeg::JpegDecoder;
+use zune_jpeg::errors::DecodeErrors;
 use zune_jpeg::zune_core::bytestream::ZCursor;
 use zune_jpeg::zune_core::colorspace::ColorSpace;
-use zune_jpeg::zune_core::options::DecoderOptions;
 
+use crate::deadline::Deadline;
 use crate::pixels::{Orientation, Pixels};
-use crate::{Dimensions, ImageFormat, ImageLimits, MediaError, exif, icc, probe};
+use crate::{Dimensions, ImageFormat, MediaError, exif, icc, probe};
 
 /// What decoding keeps.
 pub(crate) struct Decoded {
@@ -29,15 +30,16 @@ fn unreadable(format: &str, error: impl std::fmt::Display) -> MediaError {
     MediaError::unreadable(format!("{format}: {error}"))
 }
 
-/// Decodes a JPEG, PNG or WebP whose header gave `dimensions`, already checked against `limits`.
+/// Decodes a JPEG, PNG or WebP whose header gave `dimensions`, already checked against the
+/// limits. The JPEG decoder stops at the deadline; the others are quick enough to finish.
 pub(crate) fn decode(
     bytes: &[u8],
     format: ImageFormat,
     dimensions: &Dimensions,
-    limits: &ImageLimits,
+    deadline: &Deadline,
 ) -> Result<Decoded, MediaError> {
     let decoded = match format {
-        ImageFormat::Jpeg => jpeg(bytes, limits)?,
+        ImageFormat::Jpeg => jpeg(bytes, dimensions, deadline)?,
         ImageFormat::Png => png(bytes)?,
         ImageFormat::WebP => webp(bytes)?,
         ImageFormat::Gif => {
@@ -56,24 +58,41 @@ pub(crate) fn decode(
     Ok(Decoded {
         icc: decoded
             .icc
-            .and_then(|profile| icc::usable(profile, decoded.pixels.channels)),
+            .and_then(|profile| icc::sanitise(&profile, decoded.pixels.channels)),
         ..decoded
     })
 }
 
-fn jpeg(bytes: &[u8], limits: &ImageLimits) -> Result<Decoded, MediaError> {
-    let max_side = limits.max_side as usize;
-    let options = DecoderOptions::default()
-        .set_max_width(max_side)
-        .set_max_height(max_side)
-        .jpeg_set_max_metadata_size(icc::MAX_BYTES);
+/// Why zune-jpeg stopped: the deadline, or the file.
+fn jpeg_error(error: DecodeErrors) -> MediaError {
+    match error {
+        DecodeErrors::Cancelled => MediaError::TooSlow,
+        error => unreadable("JPEG", error),
+    }
+}
+
+fn jpeg(bytes: &[u8], dimensions: &Dimensions, deadline: &Deadline) -> Result<Decoded, MediaError> {
+    // The probe read the headers with this decoder too, and no larger frame gets through.
+    let options = probe::jpeg_options(dimensions.width, dimensions.height);
     let mut decoder = JpegDecoder::new_with_options(ZCursor::new(bytes), options);
-    decoder
-        .decode_headers()
-        .map_err(|e| unreadable("JPEG", e))?;
+    if let Some(cancel) = deadline.cancel_check() {
+        decoder.set_cancel(cancel);
+    }
+    decoder.decode_headers().map_err(jpeg_error)?;
     let (width, height) = decoder
         .dimensions()
         .ok_or_else(|| MediaError::unreadable("JPEG without dimensions"))?;
+    if (width, height) != (dimensions.width as usize, dimensions.height as usize) {
+        return Err(MediaError::unreadable(
+            "JPEG headers read differently twice",
+        ));
+    }
+    let scan_start = decoder
+        .inner_reader()
+        .position()
+        .ok()
+        .and_then(|at| usize::try_from(at).ok())
+        .ok_or_else(|| MediaError::unreadable("JPEG without a scan"))?;
     let grey = matches!(
         decoder.input_colorspace(),
         Some(ColorSpace::Luma | ColorSpace::LumaA)
@@ -94,10 +113,13 @@ fn jpeg(bytes: &[u8], limits: &ImageLimits) -> Result<Decoded, MediaError> {
     // Left to itself, the decoder fills whatever a truncated file lacks with grey and calls it a
     // success, so the file's structure is checked first. (Its incremental mode would report the
     // truncation instead, but keeps a second copy of a progressive JPEG's coefficients.)
-    if probe::jpeg_reaches_end(bytes) {
-        decoder
-            .decode_into(&mut data)
-            .map_err(|e| unreadable("JPEG", e))?;
+    //
+    // A scan cut short and then closed with an end marker still decodes, grey where data is
+    // missing, as browsers show it. A truncated upload can't end that way, since entropy-coded
+    // data never holds a marker, so only a crafted file does; catching it takes strict decoding,
+    // which also refuses photos with minor damage that browsers display.
+    if probe::jpeg_scan_end(bytes, scan_start).is_some() {
+        decoder.decode_into(&mut data).map_err(jpeg_error)?;
     } else if decoder.decoded_scans().is_none() {
         // A baseline JPEG that stops before its end-of-image marker: some encoders leave the
         // marker out after a complete scan. Decoded strictly with the marker added, such a file
@@ -109,9 +131,10 @@ fn jpeg(bytes: &[u8], limits: &ImageLimits) -> Result<Decoded, MediaError> {
             .set_strict_mode(true)
             .jpeg_set_out_colorspace(colorspace);
         let mut retry = JpegDecoder::new_with_options(ZCursor::new(&completed[..]), strict);
-        retry
-            .decode_into(&mut data)
-            .map_err(|e| unreadable("JPEG", e))?;
+        if let Some(cancel) = deadline.cancel_check() {
+            retry.set_cancel(cancel);
+        }
+        retry.decode_into(&mut data).map_err(jpeg_error)?;
     } else {
         // A progressive JPEG cut short, even between two scans, would pass for a whole one with
         // less detail, so it needs its marker.
@@ -194,4 +217,28 @@ fn webp(bytes: &[u8]) -> Result<Decoded, MediaError> {
         icc,
         orientation,
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use std::time::Instant;
+
+    use super::*;
+
+    #[test]
+    fn a_jpeg_stops_decoding_at_its_deadline() {
+        let mut bytes = Vec::new();
+        let pixels = vec![128; 64 * 48 * 3];
+        jpeg_encoder::Encoder::new(&mut bytes, 90)
+            .encode(&pixels, 64, 48, jpeg_encoder::ColorType::Rgb)
+            .unwrap();
+        let dimensions = probe::probe(&bytes, ImageFormat::Jpeg).unwrap();
+        let passed = Deadline::new(Some(Instant::now()));
+        assert!(matches!(
+            decode(&bytes, ImageFormat::Jpeg, &dimensions, &passed),
+            Err(MediaError::TooSlow)
+        ));
+        let open = Deadline::new(None);
+        assert!(decode(&bytes, ImageFormat::Jpeg, &dimensions, &open).is_ok());
+    }
 }

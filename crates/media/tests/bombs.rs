@@ -74,6 +74,66 @@ fn jpeg_header(width: u16, height: u16) -> Vec<u8> {
     out
 }
 
+/// `jpeg_header` with a decoy: a tiny frame and scan header first, wrapped after `marker` as if
+/// the marker had a segment. A reader that takes RST, SOI or TEM to stand alone finds the decoy;
+/// zune-jpeg reads a length after them, skips it, and finds the real frame.
+fn jpeg_with_decoy(marker: u8, width: u16, height: u16) -> Vec<u8> {
+    let decoy_frame = [0xFF, 0xC0, 0x00, 0x0B, 8, 0, 8, 0, 8, 1, 1, 0x11, 0];
+    let decoy_scan = [0xFF, 0xDA, 0x00, 0x08, 1, 1, 0, 0, 63, 0];
+    let mut out = vec![0xFF, 0xD8, 0xFF, marker];
+    out.extend_from_slice(&(2 + decoy_frame.len() as u16 + decoy_scan.len() as u16).to_be_bytes());
+    out.extend_from_slice(&decoy_frame);
+    out.extend_from_slice(&decoy_scan);
+    out.extend_from_slice(&jpeg_header(width, height)[2..]);
+    out
+}
+
+fn riff_chunk(fourcc: &[u8; 4], data: &[u8]) -> Vec<u8> {
+    let mut out = fourcc.to_vec();
+    out.extend_from_slice(&(data.len() as u32).to_le_bytes());
+    out.extend_from_slice(data);
+    if data.len() % 2 == 1 {
+        out.push(0);
+    }
+    out
+}
+
+fn webp_file(chunks: &[Vec<u8>]) -> Vec<u8> {
+    let body = chunks.concat();
+    let mut out = b"RIFF".to_vec();
+    out.extend_from_slice(&(4 + body.len() as u32).to_le_bytes());
+    out.extend_from_slice(b"WEBP");
+    out.extend_from_slice(&body);
+    out
+}
+
+/// A VP8X chunk: `flags`, then the canvas size.
+fn vp8x(flags: u8, width: u32, height: u32) -> Vec<u8> {
+    let mut data = vec![flags, 0, 0, 0];
+    data.extend_from_slice(&(width - 1).to_le_bytes()[..3]);
+    data.extend_from_slice(&(height - 1).to_le_bytes()[..3]);
+    riff_chunk(b"VP8X", &data)
+}
+
+/// A VP8 chunk whose key frame header claims `width` × `height`, with a few bytes of data.
+fn vp8(width: u16, height: u16) -> Vec<u8> {
+    let mut data = vec![0x10, 0x02, 0x00, 0x9D, 0x01, 0x2A];
+    data.extend_from_slice(&width.to_le_bytes());
+    data.extend_from_slice(&height.to_le_bytes());
+    data.extend_from_slice(&[0; 16]);
+    riff_chunk(b"VP8 ", &data)
+}
+
+/// An animation frame of `width` × `height` at the origin, holding `chunks`.
+fn anmf(width: u32, height: u32, chunks: &[Vec<u8>]) -> Vec<u8> {
+    let mut data = vec![0; 6];
+    data.extend_from_slice(&(width - 1).to_le_bytes()[..3]);
+    data.extend_from_slice(&(height - 1).to_le_bytes()[..3]);
+    data.extend_from_slice(&[100, 0, 0, 0]);
+    data.extend_from_slice(&chunks.concat());
+    riff_chunk(b"ANMF", &data)
+}
+
 fn webp_lossless_header(width: u32, height: u32) -> Vec<u8> {
     let bits = (width - 1) | (height - 1) << 14;
     let mut data = vec![0x2F];
@@ -115,6 +175,16 @@ fn huge_dimensions_in_tiny_files_are_refused() {
     let cases = [
         (ImageFormat::Png, png_header(100_000, 100_000)),
         (ImageFormat::Png, png_header(1 << 30, 1)),
+        // The largest size PNG allows, at 8 and 16 bits: the estimate mustn't overflow.
+        (
+            ImageFormat::Png,
+            png_header(i32::MAX as u32, i32::MAX as u32),
+        ),
+        (ImageFormat::Png, {
+            let mut deep = png_header(i32::MAX as u32, i32::MAX as u32);
+            deep[24] = 16;
+            deep
+        }),
         (ImageFormat::Jpeg, jpeg_header(65_535, 65_535)),
         (ImageFormat::Jpeg, jpeg_header(16_385, 8)),
         (ImageFormat::WebP, webp_lossless_header(16_384, 16_384)),
@@ -140,12 +210,53 @@ fn claims_within_the_limits_that_the_file_is_too_small_for_are_refused() {
     for (format, bytes) in [
         (ImageFormat::Png, png_header(8000, 8000)),
         (ImageFormat::Jpeg, jpeg_header(8000, 8000)),
+        // Padding after the end marker isn't image data, however much of it there is.
+        (
+            ImageFormat::Jpeg,
+            [jpeg_header(8000, 8000), vec![0; 400_000]].concat(),
+        ),
     ] {
         let error = refuse(&bytes, format);
         assert!(
             matches!(error, MediaError::Unreadable { .. }),
             "{format:?}: {error:?}"
         );
+    }
+}
+
+#[test]
+fn headers_the_decoder_reads_another_way_are_checked_its_way() {
+    // The frame checked against the limits must be the one the decoder allocates for.
+    for marker in [0xD0, 0xD7, 0xD8, 0x01] {
+        let bytes = jpeg_with_decoy(marker, 16_384, 16_384);
+        let error = refuse(&bytes, ImageFormat::Jpeg);
+        assert!(
+            matches!(
+                error,
+                MediaError::TooLarge {
+                    width: 16_384,
+                    height: 16_384,
+                    ..
+                }
+            ),
+            "marker {marker:#04X}: {error:?}"
+        );
+    }
+
+    // A WebP canvas of one pixel around a lossy bitstream that claims 16,383²: image-webp
+    // allocates for the bitstream's size before comparing it with the canvas.
+    let huge = || vp8(16_383, 16_383);
+    let alpha = || riff_chunk(b"ALPH", &[0, 0]);
+    let anim = || riff_chunk(b"ANIM", &[0; 6]);
+    for bytes in [
+        webp_file(&[vp8x(0, 1, 1), huge()]),
+        webp_file(&[vp8x(0x10, 1, 1), alpha(), huge()]),
+        webp_file(&[vp8x(0x02, 1, 1), anim(), anmf(1, 1, &[huge()])]),
+        webp_file(&[vp8x(0x12, 1, 1), anim(), anmf(1, 1, &[alpha(), huge()])]),
+    ] {
+        assert!(bytes.len() < 200, "a tiny file");
+        let error = refuse(&bytes, ImageFormat::WebP);
+        assert!(matches!(error, MediaError::Unreadable { .. }), "{error:?}");
     }
 }
 
@@ -162,18 +273,16 @@ fn endless_animations_are_refused() {
         }
     );
 
-    // Fewer frames, but far more pixels across them than allowed: 600 × 1 megapixel.
-    let bytes = gif_frames((1000, 1000), (1000, 1000), 600);
+    // Fewer frames, but more pixels across them than the 250 megapixels allowed: 300 × 1
+    // megapixel.
+    let bytes = gif_frames((1000, 1000), (1000, 1000), 300);
     let error = refuse(&bytes, ImageFormat::Gif);
-    assert!(
-        matches!(
-            error,
-            MediaError::AnimationTooLarge {
-                megapixels: 600,
-                ..
-            }
-        ),
-        "{error:?}"
+    assert_eq!(
+        error,
+        MediaError::AnimationTooLarge {
+            megapixels: 300,
+            max_megapixels: 250
+        }
     );
 }
 
