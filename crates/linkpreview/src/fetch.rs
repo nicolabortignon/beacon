@@ -5,6 +5,7 @@ use std::error::Error;
 use std::fmt;
 use std::net::IpAddr;
 use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::Duration;
 
 use encoding_rs::Encoding;
@@ -588,9 +589,24 @@ async fn parse(
     charset: Option<&'static Encoding>,
     budget: Duration,
 ) -> Result<(Vec<u8>, Head, Duration), PreviewError> {
+    parse_with(parse_head, bytes, charset, budget).await
+}
+
+/// How a page is parsed: [`parse_head`], except in tests.
+type Parser = fn(&[u8], Option<&'static Encoding>, std::time::Instant, &AtomicBool) -> Head;
+
+/// [`parse`], with `parser`. The parser is told to stop if this future is dropped.
+async fn parse_with(
+    parser: Parser,
+    bytes: Vec<u8>,
+    charset: Option<&'static Encoding>,
+    budget: Duration,
+) -> Result<(Vec<u8>, Head, Duration), PreviewError> {
+    let cancelled = Arc::new(AtomicBool::new(false));
+    let _stop_when_dropped = StopWhenDropped(cancelled.clone());
     let parsed = tokio::task::spawn_blocking(move || {
         let started = std::time::Instant::now();
-        let head = parse_head(&bytes, charset, started + budget);
+        let head = parser(&bytes, charset, started + budget, &cancelled);
         (bytes, head, started.elapsed())
     });
     match parsed.await {
@@ -599,6 +615,16 @@ async fn parse(
         Err(error) if error.is_panic() => std::panic::resume_unwind(error.into_panic()),
         // Only a runtime that's shutting down cancels a blocking task.
         Err(_) => Err(PreviewError::Timeout),
+    }
+}
+
+/// Tells a parse to stop once the preview that wanted it is dropped, at its time limit, so its
+/// blocking thread doesn't go on for nothing.
+struct StopWhenDropped(Arc<AtomicBool>);
+
+impl Drop for StopWhenDropped {
+    fn drop(&mut self) {
+        self.0.store(true, Ordering::Relaxed);
     }
 }
 
@@ -662,6 +688,7 @@ mod tests {
             &bytes,
             None,
             std::time::Instant::now() + Duration::from_secs(60),
+            &AtomicBool::new(false),
         );
 
         let (returned, head, spent) = parse(bytes.clone(), None, PARSE_BUDGET).await.unwrap();
@@ -670,5 +697,39 @@ mod tests {
         assert_eq!(head.title.as_deref(), Some("Far away"));
         assert_eq!(head, expected);
         assert!(spent < PARSE_BUDGET);
+    }
+
+    static TOLD_TO_STOP: AtomicBool = AtomicBool::new(false);
+
+    /// Parses nothing until told to stop, for 10 seconds at most.
+    fn waits_to_be_stopped(
+        _: &[u8],
+        _: Option<&'static Encoding>,
+        _: std::time::Instant,
+        cancelled: &AtomicBool,
+    ) -> Head {
+        let started = std::time::Instant::now();
+        while !cancelled.load(Ordering::Relaxed) && started.elapsed() < Duration::from_secs(10) {
+            std::thread::sleep(Duration::from_millis(1));
+        }
+        TOLD_TO_STOP.store(cancelled.load(Ordering::Relaxed), Ordering::Relaxed);
+        Head::default()
+    }
+
+    #[tokio::test]
+    async fn dropping_a_parse_tells_the_parser_to_stop() {
+        let parse = parse_with(waits_to_be_stopped, Vec::new(), None, PARSE_BUDGET);
+        assert!(
+            tokio::time::timeout(Duration::from_millis(50), parse)
+                .await
+                .is_err()
+        );
+        for _ in 0..200 {
+            if TOLD_TO_STOP.load(Ordering::Relaxed) {
+                return;
+            }
+            tokio::time::sleep(Duration::from_millis(10)).await;
+        }
+        panic!("the parser wasn't told to stop");
     }
 }

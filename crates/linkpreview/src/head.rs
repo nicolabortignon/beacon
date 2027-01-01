@@ -9,6 +9,7 @@
 //! the bytes and calls [`parse_head`], which runs start to finish.
 
 use std::cell::RefCell;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::Instant;
 
 use encoding_rs::{Encoding, UTF_8, UTF_16BE, UTF_16LE, WINDOWS_1252, X_USER_DEFINED};
@@ -48,25 +49,28 @@ pub(crate) struct Head {
 /// The head ends at `</head>` or `<body>`. Both tags are optional, so a page that leaves them out
 /// is read to the end of `bytes`, taking the first value of each field wherever it appears.
 ///
-/// Reading stops at `deadline`, keeping what was found by then: html5ever compares each attribute
-/// with every earlier one on its tag, so a crafted tag with a great many attributes would
-/// otherwise take seconds or minutes. The first few KiB are always read.
+/// Reading stops at `deadline`, or once `cancelled` is set, keeping what was found by then:
+/// html5ever compares each attribute with every earlier one on its tag, so a crafted tag with a
+/// great many attributes would otherwise take seconds or minutes. The first few KiB are always
+/// read.
 pub(crate) fn parse_head(
     bytes: &[u8],
     declared: Option<&'static Encoding>,
     deadline: Instant,
+    cancelled: &AtomicBool,
 ) -> Head {
+    let stop = || Instant::now() >= deadline || cancelled.load(Ordering::Relaxed);
     if let Some((encoding, bom_length)) = Encoding::for_bom(bytes) {
-        return scan(&bytes[bom_length..], encoding, deadline).into_head();
+        return scan(&bytes[bom_length..], encoding, &stop).into_head();
     }
     if let Some(encoding) = declared {
-        return scan(bytes, encoding, deadline).into_head();
+        return scan(bytes, encoding, &stop).into_head();
     }
     let guess = if is_utf8(bytes) { UTF_8 } else { WINDOWS_1252 };
-    let scanned = scan(bytes, guess, deadline);
+    let scanned = scan(bytes, guess, &stop);
     match scanned.charset {
         // Tags are ASCII in every charset a <meta> can name, so the guess found it.
-        Some(charset) if charset != guess => scan(bytes, charset, deadline).into_head(),
+        Some(charset) if charset != guess => scan(bytes, charset, &stop).into_head(),
         _ => scanned.into_head(),
     }
 }
@@ -95,8 +99,8 @@ fn is_utf8(bytes: &[u8]) -> bool {
 /// Text handed to the tokenizer between looks at the clock.
 const SLICE_BYTES: usize = 4 * 1024;
 
-/// Tokenizes `bytes` as `encoding` until the head ends, the text runs out, or `deadline` passes.
-fn scan(bytes: &[u8], encoding: &'static Encoding, deadline: Instant) -> Collected {
+/// Tokenizes `bytes` as `encoding` until the head ends, the text runs out, or `stop` says so.
+fn scan(bytes: &[u8], encoding: &'static Encoding, stop: &dyn Fn() -> bool) -> Collected {
     let (text, _) = encoding.decode_without_bom_handling(bytes);
     let tokenizer = Tokenizer::new(HeadSink::default(), TokenizerOpts::default());
     let input = BufferQueue::default();
@@ -117,7 +121,7 @@ fn scan(bytes: &[u8], encoding: &'static Encoding, deadline: Instant) -> Collect
             tokenizer.end();
             break;
         }
-        if Instant::now() >= deadline {
+        if stop() {
             break;
         }
     }
@@ -359,6 +363,7 @@ fn charset_in_content(content: &str) -> Option<&str> {
 
 #[cfg(test)]
 mod tests {
+    use std::sync::atomic::AtomicBool;
     use std::time::Duration;
 
     use encoding_rs::{SHIFT_JIS, UTF_8, WINDOWS_1252};
@@ -367,7 +372,12 @@ mod tests {
 
     /// Parses without any practical deadline.
     fn parse_head(bytes: &[u8], declared: Option<&'static Encoding>) -> Head {
-        super::parse_head(bytes, declared, Instant::now() + Duration::from_secs(60))
+        super::parse_head(
+            bytes,
+            declared,
+            Instant::now() + Duration::from_secs(60),
+            &AtomicBool::new(false),
+        )
     }
 
     fn head(html: &str) -> Head {
@@ -572,7 +582,12 @@ mod tests {
     fn tokenizing_stops_at_the_deadline() {
         let page = countless_attributes();
         let started = Instant::now();
-        let head = super::parse_head(&page, None, started + Duration::from_millis(100));
+        let head = super::parse_head(
+            &page,
+            None,
+            started + Duration::from_millis(100),
+            &AtomicBool::new(false),
+        );
         assert!(
             started.elapsed() < Duration::from_secs(2),
             "took {:?}",
@@ -585,7 +600,30 @@ mod tests {
     #[test]
     fn a_passed_deadline_still_reads_the_first_slice() {
         let page = countless_attributes();
-        let head = super::parse_head(&page, None, Instant::now() - Duration::from_secs(1));
+        let head = super::parse_head(
+            &page,
+            None,
+            Instant::now() - Duration::from_secs(1),
+            &AtomicBool::new(false),
+        );
+        assert_eq!(head.title.as_deref(), Some("Before"));
+    }
+
+    #[test]
+    fn a_cancelled_parse_stops_after_the_first_slice() {
+        let page = countless_attributes();
+        let started = Instant::now();
+        let head = super::parse_head(
+            &page,
+            None,
+            started + Duration::from_secs(30),
+            &AtomicBool::new(true),
+        );
+        assert!(
+            started.elapsed() < Duration::from_secs(2),
+            "took {:?}",
+            started.elapsed()
+        );
         assert_eq!(head.title.as_deref(), Some("Before"));
     }
 
