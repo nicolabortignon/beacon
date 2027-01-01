@@ -1,6 +1,6 @@
 {
   "name": "@beacon/mobile",
-  "version": "0.0.4",
+  "version": "0.0.5",
   "private": true,
   "description": "Beacon for iOS and Android (Expo).",
   "main": "expo-router/entry",
