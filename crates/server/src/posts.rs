@@ -606,9 +606,10 @@ pub(crate) fn idempotency_key(headers: &HeaderMap) -> Result<Option<String>, Api
 
 /// Replaces the mentions and hashtags of `post`, an undeleted post in `group` written by
 /// `author`, with `extracted`'s, keeps the group's hashtag counts in step, and tells the people
-/// mentioned who haven't been told yet. Mentions of IDs that aren't people are dropped, and so
-/// are mentions of people deleted meanwhile (removing sample data deletes sample people): the
-/// people mentioned are locked, in ID order, and only those still there are kept.
+/// it newly mentions: all of them for a new post, and for an edit only those its earlier version
+/// didn't mention, so fixing a typo tells nobody anything. Mentions of IDs that aren't people are
+/// dropped, and so are mentions of people deleted meanwhile (removing sample data deletes sample
+/// people): the people mentioned are locked, in ID order, and only those still there are kept.
 async fn save_extracted(
     conn: &mut PgConnection,
     post: Uuid,
@@ -616,17 +617,19 @@ async fn save_extracted(
     author: Uuid,
     extracted: &Extracted,
 ) -> Result<(), sqlx::Error> {
-    sqlx::query("delete from post_mentions where post_id = $1")
-        .bind(post)
-        .execute(&mut *conn)
-        .await?;
-    sqlx::query(
+    let before: Vec<Uuid> =
+        sqlx::query_scalar("delete from post_mentions where post_id = $1 returning user_id")
+            .bind(post)
+            .fetch_all(&mut *conn)
+            .await?;
+    let now: Vec<Uuid> = sqlx::query_scalar(
         "insert into post_mentions (post_id, user_id) \
-         select $1, id from users where id = any($2) order by id for key share",
+         select $1, id from users where id = any($2) order by id for key share \
+         returning user_id",
     )
     .bind(post)
     .bind(&extracted.mentions)
-    .execute(&mut *conn)
+    .fetch_all(&mut *conn)
     .await?;
     let removed: Vec<String> = sqlx::query_scalar(
         "delete from post_hashtags where post_id = $1 and tag <> all($2) returning tag",
@@ -644,7 +647,8 @@ async fn save_extracted(
     .fetch_all(&mut *conn)
     .await?;
     count_hashtags(&mut *conn, group, &added, &removed).await?;
-    notifications::post_mentioned(conn, post, author, &extracted.mentions).await
+    let newly_mentioned: Vec<Uuid> = now.into_iter().filter(|id| !before.contains(id)).collect();
+    notifications::post_mentioned(conn, post, author, &newly_mentioned).await
 }
 
 /// Counts one more post in `group` for each `added` tag and one fewer for each `removed` one

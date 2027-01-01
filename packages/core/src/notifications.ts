@@ -60,6 +60,7 @@ export type NotificationsPage = Page<Notification>;
  * the web app's `UnreadCounts`, so it can go straight to `UnreadCountsProvider`.
  */
 export interface UnreadCounts {
+  /** Up to 100, which stands for "99+": badges show 99+, and labels say "more than 99". */
   notifications: number;
   /** 0 until chat arrives. */
   chat: number;
@@ -80,4 +81,6 @@ export const NOTIFICATION_LIMITS = {
   retentionDays: 90,
   /** Marking read, one or all: requests a minute per person. */
   markReadPerMinute: 120,
+  /** Unread counts stop here; it stands for "99+". */
+  maxUnreadCount: 100,
 } as const;

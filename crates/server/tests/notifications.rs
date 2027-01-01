@@ -11,7 +11,9 @@ use axum::http::StatusCode;
 use beacon_server::{cleanup, jobs};
 use common::accounts::{Call, TestApp};
 use common::engagement::{comment_uri, from_now};
-use common::groups::{Person, answer, code, group_uri, id_of, post_uri};
+use common::groups::{
+    Person, answer, code, group_uri, id_of, post_uri, send_in_background, until_waiting_for_locks,
+};
 use serde_json::{Value, json};
 use sqlx::PgPool;
 use time::Duration;
@@ -52,6 +54,15 @@ async fn unread(app: &TestApp, person: &Person) -> i64 {
     let counts = app.read(person, UNREAD).await;
     assert_eq!(counts["chat"], 0, "{counts}");
     counts["notifications"].as_i64().unwrap()
+}
+
+/// How many notifications are stored for `person`, shown or not.
+async fn stored_for(app: &TestApp, person: &Person) -> i64 {
+    sqlx::query_scalar("select count(*) from notifications where recipient_id = $1")
+        .bind(person.id)
+        .fetch_one(&app.db)
+        .await
+        .unwrap()
 }
 
 fn mention(person: &Person, name: &str) -> String {
@@ -420,13 +431,11 @@ async fn only_active_people_who_can_read_the_post_are_told(db: PgPool) {
         "only the open group's: {for_outsider:?}"
     );
     assert_eq!(for_outsider[0]["group"]["name"], "Open");
-    let stored_for_gone: i64 =
-        sqlx::query_scalar("select count(*) from notifications where recipient_id = $1")
-            .bind(gone.id)
-            .fetch_one(&app.db)
-            .await
-            .unwrap();
-    assert_eq!(stored_for_gone, 0, "deactivated people aren't told");
+    assert_eq!(
+        stored_for(&app, &gone).await,
+        0,
+        "deactivated people aren't told"
+    );
 
     // Joining later doesn't bring back what they were never told.
     app.make_member(&closed, &outsider, "member").await;
@@ -756,6 +765,156 @@ async fn lists_are_newest_first_in_full_pages(db: PgPool) {
             "{bad}"
         );
     }
+}
+
+#[sqlx::test(migrator = "beacon_server::db::MIGRATOR")]
+#[cfg_attr(not(db_tests), ignore = "needs Postgres: set DATABASE_URL")]
+async fn edits_tell_nobody_of_mentions_they_already_had(db: PgPool) {
+    let app = TestApp::new(db);
+    let _owner = app.organisation().await;
+    let ada = app.person("Ada", "member").await;
+    let otto = app.person("Otto", "member").await;
+    let gone = app.person("Gone", "member").await;
+    let cy = app.person("Cy", "member").await;
+    let closed = app.group(&ada, "Closed", "closed").await;
+    for person in [&gone, &cy] {
+        app.make_member(&closed, person, "member").await;
+    }
+    app.deactivate(&gone).await;
+    let named = format!("{} {}", mention(&otto, "Otto"), mention(&gone, "Gone"));
+    // Otto can't read the group and Gone is deactivated: neither is told.
+    let post = app.write(&ada, &closed, &format!("Hi {named}")).await;
+    let comment = app.comment(&ada, &post, &format!("Also {named}")).await;
+    assert_eq!(stored_for(&app, &otto).await, 0);
+    assert_eq!(stored_for(&app, &gone).await, 0);
+
+    // Otto joins and Gone is back.
+    app.make_member(&closed, &otto, "member").await;
+    sqlx::query("update users set status = 'active', deactivated_at = null where id = $1")
+        .bind(gone.id)
+        .execute(&app.db)
+        .await
+        .unwrap();
+    // Typo fixes that leave their mentions as they were tell them nothing.
+    send_ok(
+        &app,
+        ada.patch(
+            &post_uri(&post, ""),
+            json!({"body": format!("Hi {named}!")}),
+        ),
+    )
+    .await;
+    send_ok(
+        &app,
+        ada.patch(
+            &comment_uri(&comment, ""),
+            json!({"body": format!("Also {named}!")}),
+        ),
+    )
+    .await;
+    assert_eq!(stored_for(&app, &otto).await, 0);
+    assert_eq!(stored_for(&app, &gone).await, 0);
+
+    // A mention an edit adds is news to whoever it names.
+    send_ok(
+        &app,
+        ada.patch(
+            &post_uri(&post, ""),
+            json!({"body": format!("Hi {named} and {}!", mention(&cy, "Cy"))}),
+        ),
+    )
+    .await;
+    assert_eq!(kinds_of(&app, &cy).await, told(&[("post_mention", "Ada")]));
+    assert_eq!(stored_for(&app, &otto).await, 0);
+    assert_eq!(stored_for(&app, &gone).await, 0);
+}
+
+#[sqlx::test(migrator = "beacon_server::db::MIGRATOR")]
+#[cfg_attr(not(db_tests), ignore = "needs Postgres: set DATABASE_URL")]
+async fn people_deleted_while_being_told_are_left_out(db: PgPool) {
+    let app = TestApp::new(db);
+    let _owner = app.organisation().await;
+    let ada = app.person("Ada", "member").await;
+    let bo = app.person("Bo", "member").await;
+    let cy = app.person("Cy", "member").await;
+    let group = app.group(&ada, "Engines", "open").await;
+    for person in [&bo, &cy] {
+        app.make_member(&group, person, "member").await;
+    }
+    let poll = app
+        .write_poll(&ada, &group, "Lunch?", json!({"options": ["A", "B"]}))
+        .await;
+    for person in [&bo, &cy] {
+        send_ok(&app, vote(person, &poll, 0)).await;
+    }
+    // Bo is being deleted (as removing sample data deletes people) as the poll closes.
+    let mut deleting = app.db.begin().await.unwrap();
+    for sql in [
+        "delete from poll_votes where user_id = $1",
+        "delete from group_members where user_id = $1",
+        "delete from users where id = $1",
+    ] {
+        sqlx::query(sql)
+            .bind(bo.id)
+            .execute(&mut *deleting)
+            .await
+            .unwrap();
+    }
+
+    let closing = send_in_background(&app, ada.post(&post_uri(&poll, "/poll/close")));
+    until_waiting_for_locks(&app, 1).await;
+    deleting.commit().await.unwrap();
+
+    let (status, closed) = closing.await.unwrap();
+    assert_eq!(status, StatusCode::OK, "{closed}");
+    assert_eq!(kinds_of(&app, &cy).await, told(&[("poll_closed", "Ada")]));
+    assert_eq!(stored_for(&app, &bo).await, 0);
+}
+
+#[sqlx::test(migrator = "beacon_server::db::MIGRATOR")]
+#[cfg_attr(not(db_tests), ignore = "needs Postgres: set DATABASE_URL")]
+async fn unread_counts_stop_at_100(db: PgPool) {
+    let app = TestApp::new(db);
+    let _owner = app.organisation().await;
+    let ada = app.person("Ada", "member").await;
+    let bo = app.person("Bo", "member").await;
+    let group = app.group(&ada, "Engines", "open").await;
+    let posts = app.seed_posts(&ada, &group, 101).await;
+    sqlx::query(
+        "insert into notifications (recipient_id, kind, actor_id, post_id) \
+         select $1, 'post_mention', $2, unnest($3::uuid[])",
+    )
+    .bind(bo.id)
+    .bind(ada.id)
+    .bind(&posts[..100])
+    .execute(&app.db)
+    .await
+    .unwrap();
+    assert_eq!(unread(&app, &bo).await, 100);
+
+    sqlx::query(
+        "insert into notifications (recipient_id, kind, actor_id, post_id) \
+         values ($1, 'post_mention', $2, $3)",
+    )
+    .bind(bo.id)
+    .bind(ada.id)
+    .bind(posts[100])
+    .execute(&app.db)
+    .await
+    .unwrap();
+
+    // 100 stands for "99+": the count stops there, the list doesn't.
+    assert_eq!(unread(&app, &bo).await, 100);
+    let first = app.read(&bo, &format!("{NOTIFICATIONS}?limit=50")).await;
+    assert!(first["nextCursor"].is_string());
+    let counts = send_ok(
+        &app,
+        bo.post(&format!("{NOTIFICATIONS}/read"))
+            .json(json!({"upTo": first["items"][49]["id"]})),
+    )
+    .await;
+    // Up to the 50th newest: the 49 newer ones stay unread.
+    assert_eq!(counts, json!({"notifications": 49, "chat": 0}));
 }
 
 #[sqlx::test(migrator = "beacon_server::db::MIGRATOR")]

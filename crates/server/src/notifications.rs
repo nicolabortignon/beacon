@@ -41,6 +41,9 @@ pub const POLL_NOTIFY_CLOSED: &str = "poll.notify_closed";
 pub const MAX_EXCERPT: usize = 140;
 /// Most characters of a body read for its excerpt, so a page costs the same whatever the bodies.
 const EXCERPT_SOURCE: usize = 2_000;
+/// Unread counts stop here: 100 stands for "99+", so counting costs the same for someone who
+/// never reads their notifications.
+pub const MAX_UNREAD: i64 = 100;
 /// Notifications older than this many days are deleted.
 pub const RETENTION_DAYS: i32 = 90;
 /// Old notifications deleted per statement, so the clean-up never holds many rows at once.
@@ -136,7 +139,8 @@ pub struct NotificationsPage {
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, ToSchema)]
 #[serde(rename_all = "camelCase")]
 pub struct UnreadCounts {
-    /// Unread notifications the caller can see.
+    /// Unread notifications the caller can see, up to 100: 100 stands for "99+", or more.
+    #[schema(maximum = 100)]
     pub notifications: i64,
     /// Unread chats: 0 until chat arrives.
     pub chat: i64,
@@ -189,8 +193,9 @@ pub(crate) struct Created {
 /// `recipients` that [`crate::policy::notify`] lets be told, skipping anyone who already has one
 /// it dedupes with: one per person per comment, whatever the kind, and one per person per post
 /// for each post kind. So writing the most specific kind first decides which one a person gets.
-/// People are taken in ID order, as every writer takes them. Returns what it wrote, after
-/// handing it to the realtime hook.
+/// People are locked (`for key share`) in ID order, as every writer takes them, so anyone
+/// deleted meanwhile (removing sample data deletes people) is left out rather than failing the
+/// write. Returns what it wrote, after handing it to the realtime hook.
 async fn write(
     conn: &mut PgConnection,
     kind: NotificationKind,
@@ -209,7 +214,7 @@ async fn write(
          left join group_members vm on vm.group_id = g.id and vm.user_id = u.id \
          where p.id = $3 and u.id = any($5) and ",
         sql_notify!("$2"),
-        " order by u.id \
+        " order by u.id for key share of u \
          on conflict do nothing \
          returning id, recipient_id, kind"
     ))
@@ -244,9 +249,10 @@ async fn announce_created(
     Ok(())
 }
 
-/// Tells the people `mentions` names that `author` mentioned them in `post`: on writing it, and
-/// on every edit, where only people never told about it before hear of it. Call it after saving
-/// the post's mentions, which takes the people mentioned in ID order first.
+/// Tells the people `mentions` names that `author` mentioned them in `post`: everyone mentioned
+/// when it's written, and after an edit only those the edit added (anyone already told about the
+/// post isn't told again). Call it after saving the post's mentions, which takes the people
+/// mentioned in ID order first.
 pub(crate) async fn post_mentioned(
     conn: &mut PgConnection,
     post: Uuid,
@@ -265,51 +271,68 @@ pub(crate) async fn post_mentioned(
     .map(drop)
 }
 
+/// The authors of `comments` on `post`: for a reply, the comments it answers (the top-level
+/// comment of its thread, and the reply its `parentId` named).
+pub(crate) async fn authors_of(
+    conn: &mut PgConnection,
+    post: Uuid,
+    comments: &[Uuid],
+) -> Result<Vec<Uuid>, sqlx::Error> {
+    if comments.is_empty() {
+        return Ok(Vec::new());
+    }
+    sqlx::query_scalar(
+        "select distinct author_id from comments where id = any($1) and post_id = $2",
+    )
+    .bind(comments)
+    .bind(post)
+    .fetch_all(conn)
+    .await
+}
+
+/// Locks `people` (`for key share`) until the transaction ends, in one run in ID order, as
+/// removing sample data locks the people it deletes, so a writer about to tell them and the
+/// removal never wait for each other. Those deleted meanwhile are skipped.
+pub(crate) async fn lock_people(
+    conn: &mut PgConnection,
+    people: &[Uuid],
+) -> Result<(), sqlx::Error> {
+    sqlx::query("select 1 from users where id = any($1) order by id for key share")
+        .bind(people)
+        .execute(conn)
+        .await
+        .map(drop)
+}
+
 /// A comment just written, as notifying needs it.
 pub(crate) struct NewComment<'a> {
     pub id: Uuid,
     pub post: Uuid,
     pub post_author: Uuid,
     pub author: Uuid,
-    /// The top-level comment a reply joins; `None` for a top-level comment.
-    pub thread: Option<Uuid>,
-    /// The comment the request answered (its `parentId`): the thread's top-level comment, or a
-    /// reply in it.
-    pub answered: Option<Uuid>,
+    /// For a reply, the authors of the comments it answers (see [`authors_of`]); empty for a
+    /// top-level comment.
+    pub replied_to: &'a [Uuid],
+    /// The people it mentions.
     pub mentions: &'a [Uuid],
 }
 
 /// Tells everyone about a new comment, each once, in its most specific way: the authors of the
-/// thread and of the reply answered that they were replied to, then the people mentioned, then
-/// the post's author that their post has a comment. Call it after saving the comment's mentions.
+/// comments it answers that they were replied to, then the people mentioned, then the post's
+/// author that their post has a comment. Call it after saving the comment's mentions.
 pub(crate) async fn comment_written(
     conn: &mut PgConnection,
     comment: &NewComment<'_>,
 ) -> Result<(), sqlx::Error> {
-    let answered: Vec<Uuid> = comment
-        .thread
-        .iter()
-        .chain(&comment.answered)
-        .copied()
-        .collect();
-    if !answered.is_empty() {
-        let replied_to: Vec<Uuid> = sqlx::query_scalar(
-            "select distinct author_id from comments where id = any($1) and post_id = $2",
-        )
-        .bind(&answered)
-        .bind(comment.post)
-        .fetch_all(&mut *conn)
-        .await?;
-        write(
-            conn,
-            NotificationKind::CommentReply,
-            comment.author,
-            comment.post,
-            Some(comment.id),
-            &replied_to,
-        )
-        .await?;
-    }
+    write(
+        conn,
+        NotificationKind::CommentReply,
+        comment.author,
+        comment.post,
+        Some(comment.id),
+        comment.replied_to,
+    )
+    .await?;
     write(
         conn,
         NotificationKind::CommentMention,
@@ -331,8 +354,8 @@ pub(crate) async fn comment_written(
     .map(drop)
 }
 
-/// Tells the people `mentions` names that `author` mentioned them in the comment `comment` on
-/// `post`, after an edit: only people who haven't heard of the comment yet, in any way. Call it
+/// Tells the people `mentions` names, those an edit added, that `author` mentioned them in the
+/// comment `comment` on `post`, unless they've heard of the comment already, in any way. Call it
 /// after saving the comment's mentions.
 pub(crate) async fn comment_mentioned(
     conn: &mut PgConnection,
@@ -526,17 +549,19 @@ macro_rules! visible_notifications {
     };
 }
 
-/// How many of `recipient`'s notifications are unread, counting only those that show to them.
+/// How many of `recipient`'s notifications are unread, counting only those that show to them,
+/// up to [`MAX_UNREAD`].
 async fn unread_counts<'e>(
     db: impl PgExecutor<'e>,
     recipient: Uuid,
 ) -> Result<UnreadCounts, sqlx::Error> {
     let notifications: i64 = sqlx::query_scalar(concat!(
-        "select count(*) ",
+        "select count(*) from (select 1 ",
         visible_notifications!(""),
-        "and n.read_at is null"
+        "and n.read_at is null limit $2) as unread"
     ))
     .bind(recipient)
+    .bind(MAX_UNREAD)
     .fetch_one(db)
     .await?;
     Ok(UnreadCounts {
@@ -604,7 +629,7 @@ pub(crate) async fn list(
 ///
 /// How many notifications (and, once chat arrives, chats) the caller hasn't read, for the badges
 /// in the navigation. Notifications that don't show (see `GET /me/notifications`) aren't
-/// counted. `chat` is 0 for now.
+/// counted, and the count stops at 100, which stands for "99+". `chat` is 0 for now.
 #[utoipa::path(
     get,
     path = "/v1/me/unread-counts",

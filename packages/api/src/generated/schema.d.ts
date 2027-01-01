@@ -882,7 +882,7 @@ export interface paths {
          * Unread counts
          * @description How many notifications (and, once chat arrives, chats) the caller hasn't read, for the badges
          *     in the navigation. Notifications that don't show (see `GET /me/notifications`) aren't
-         *     counted. `chat` is 0 for now.
+         *     counted, and the count stops at 100, which stands for "99+". `chat` is 0 for now.
          */
         get: operations["getUnreadCounts"];
         put?: never;
@@ -2330,7 +2330,7 @@ export interface components {
             chat: number;
             /**
              * Format: int64
-             * @description Unread notifications the caller can see.
+             * @description Unread notifications the caller can see, up to 100: 100 stands for "99+", or more.
              */
             notifications: number;
         };
