@@ -7,6 +7,8 @@ Each release opens with a one-line summary: a sentence under its heading, before
 
 ## [Unreleased]
 
+## [0.0.18] - 2027-01-01
+
 Search: find people, groups, posts and comments, with suggestions as you type.
 
 ### Added
