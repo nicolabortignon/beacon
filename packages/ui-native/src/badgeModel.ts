@@ -109,7 +109,7 @@ export interface TabBarBadgeOptions {
 /**
  * The unread count as a tab bar badge, in Beacon's style: the notification badge's colours and
  * geometry, and Geist Mono 12 in place of the tab bar's 13px system font. The tab's accessible label
- * gets the exact count.
+ * says the count as the badge shows it: "Chat, 3 unread", or "99+" from 100 (see unreadLabel).
  *
  * On iOS the tab bar labels each tab "Chat, tab, 3 of 5", but only when it builds the label itself;
  * pass `position` so a label with a count keeps that ending. Spread the result into the options in
