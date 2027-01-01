@@ -213,6 +213,8 @@ export function notificationListReducer(state: ListState<ListedNotification>, ac
 /** What NotificationListItem shows for a notification. */
 export interface NotificationRow {
   readonly actorName: string;
+  /** Gives the avatar the actor's own colour, as on the web and the rest of the app. */
+  readonly actorId: string;
   readonly action: string;
   readonly target: string;
   readonly excerpt: string | null;
@@ -226,6 +228,7 @@ export function notificationRow(notification: ListedNotification, now: number): 
   const created = parseTime(notification.createdAt);
   return {
     ...notificationSummary(notification),
+    actorId: notification.actor.id,
     excerpt: notification.excerpt,
     time: created === null ? '' : formatTimeAgo(created, now),
     isUnread: notification.readAt === null,
