@@ -6,6 +6,8 @@
 
 mod common;
 
+use std::io;
+use std::ops::Range;
 use std::path::Path;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicUsize, Ordering};
@@ -13,7 +15,7 @@ use std::time::{Duration, Instant};
 
 use axum::http::{StatusCode, header};
 use beacon_server::media::Media;
-use beacon_server::media::store::LocalStore;
+use beacon_server::media::store::{BoxFuture, ByteReader, LocalStore, MediaStore};
 use beacon_server::{AppState, app, db};
 use common::{body_json, get};
 use serde_json::json;
@@ -42,6 +44,78 @@ async fn assert_not_ready_because(state: AppState, reason: &str) {
 /// Media stored in `root`.
 fn media_in(root: &Path) -> Media {
     Media::new(LocalStore::open(root).unwrap(), 1024 * 1024)
+}
+
+/// A local store that counts its write checks, and with `hung`, never finishes one, like a
+/// volume that stopped answering.
+#[derive(Debug)]
+struct Checked {
+    store: LocalStore,
+    checks: Arc<AtomicUsize>,
+    hung: bool,
+}
+
+impl MediaStore for Checked {
+    fn spool(&self) -> io::Result<tempfile::NamedTempFile> {
+        self.store.spool()
+    }
+
+    fn put_file<'a>(
+        &'a self,
+        key: &'a str,
+        file: tempfile::NamedTempFile,
+    ) -> BoxFuture<'a, io::Result<()>> {
+        self.store.put_file(key, file)
+    }
+
+    fn put_bytes<'a>(&'a self, key: &'a str, bytes: Vec<u8>) -> BoxFuture<'a, io::Result<()>> {
+        self.store.put_bytes(key, bytes)
+    }
+
+    fn size<'a>(&'a self, key: &'a str) -> BoxFuture<'a, io::Result<Option<u64>>> {
+        self.store.size(key)
+    }
+
+    fn read<'a>(
+        &'a self,
+        key: &'a str,
+        range: Range<u64>,
+    ) -> BoxFuture<'a, io::Result<Option<ByteReader>>> {
+        self.store.read(key, range)
+    }
+
+    fn delete_prefix<'a>(&'a self, prefix: &'a str) -> BoxFuture<'a, io::Result<()>> {
+        self.store.delete_prefix(prefix)
+    }
+
+    fn check_writable(&self) -> BoxFuture<'_, io::Result<()>> {
+        self.checks.fetch_add(1, Ordering::SeqCst);
+        match self.hung {
+            true => Box::pin(std::future::pending()),
+            false => self.store.check_writable(),
+        }
+    }
+
+    fn available_space(&self) -> io::Result<u64> {
+        self.store.available_space()
+    }
+
+    fn remove_stale_spools(&self, age: Duration) -> BoxFuture<'_, io::Result<usize>> {
+        self.store.remove_stale_spools(age)
+    }
+}
+
+/// A ready server whose media, in `root`, counts its write checks.
+fn counting_checks(pool: PgPool, root: &Path, hung: bool) -> (AppState, Arc<AtomicUsize>) {
+    let checks = Arc::new(AtomicUsize::new(0));
+    let store = Checked {
+        store: LocalStore::open(root).unwrap(),
+        checks: checks.clone(),
+        hung,
+    };
+    let state = AppState::for_tests().with_media(Media::new(store, 1024 * 1024));
+    state.set_db(pool).unwrap();
+    (state, checks)
 }
 
 #[tokio::test]
@@ -159,8 +233,60 @@ async fn not_ready_while_the_media_directory_cannot_be_written(pool: PgPool) {
         body_json(response).await,
         json!({"status": "unavailable", "reason": "media"})
     );
+    let response = get(app(state.clone()), "/api/ready").await;
+    assert_eq!(
+        response.status(),
+        StatusCode::SERVICE_UNAVAILABLE,
+        "the answer stands for 5 seconds"
+    );
+    tokio::time::sleep(Duration::from_millis(5_100)).await;
     let response = get(app(state), "/api/ready").await;
     assert_eq!(response.status(), StatusCode::OK, "writable again");
+}
+
+#[sqlx::test(migrator = "beacon_server::db::MIGRATOR")]
+#[cfg_attr(not(db_tests), ignore = "needs Postgres: set DATABASE_URL")]
+async fn a_flood_of_probes_is_answered_from_one_check(pool: PgPool) {
+    let media = tempfile::tempdir().unwrap();
+    let (state, checks) = counting_checks(pool, media.path(), false);
+
+    let probes: Vec<_> = (0..20)
+        .map(|_| tokio::spawn(get(app(state.clone()), "/api/ready")))
+        .collect();
+    for probe in probes {
+        assert_eq!(probe.await.unwrap().status(), StatusCode::OK);
+    }
+    let later = get(app(state), "/api/ready").await;
+
+    assert_eq!(later.status(), StatusCode::OK);
+    assert_eq!(
+        checks.load(Ordering::SeqCst),
+        1,
+        "one check for all of them"
+    );
+}
+
+#[sqlx::test(migrator = "beacon_server::db::MIGRATOR")]
+#[cfg_attr(not(db_tests), ignore = "needs Postgres: set DATABASE_URL")]
+async fn a_hung_media_volume_gets_one_check_at_a_time(pool: PgPool) {
+    let media = tempfile::tempdir().unwrap();
+    let (state, checks) = counting_checks(pool, media.path(), true);
+
+    let started = Instant::now();
+    assert_not_ready_because(state.clone(), "media").await;
+    assert!(
+        started.elapsed() < Duration::from_secs(4),
+        "gave up after 2 seconds"
+    );
+    tokio::time::sleep(Duration::from_millis(5_100)).await;
+    let started = Instant::now();
+    assert_not_ready_because(state, "media").await;
+
+    assert!(
+        started.elapsed() < Duration::from_millis(500),
+        "no new check while the last one hangs"
+    );
+    assert_eq!(checks.load(Ordering::SeqCst), 1);
 }
 
 #[sqlx::test(migrations = false)]
@@ -174,9 +300,10 @@ async fn connect_loop_migrates_and_makes_the_server_ready(
 
     let task = db::spawn_connect_loop(state.clone(), options);
 
-    let deadline = Instant::now() + Duration::from_secs(10);
+    // Each answer stands for 5 seconds, so a probe that came too early waits that long.
+    let deadline = Instant::now() + Duration::from_secs(20);
     while get(app(state.clone()), "/api/ready").await.status() != StatusCode::OK {
-        assert!(Instant::now() < deadline, "not ready after 10 seconds");
+        assert!(Instant::now() < deadline, "not ready after 20 seconds");
         tokio::time::sleep(Duration::from_millis(50)).await;
     }
     tokio::time::timeout(Duration::from_secs(1), task)

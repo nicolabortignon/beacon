@@ -35,7 +35,7 @@ export interface paths {
         /**
          * Readiness
          * @description Ready once the database is connected, migrated and answering queries, and the media directory
-         *     can be written.
+         *     can be written. An answer stands for 5 seconds.
          */
         get: operations["getReadiness"];
         put?: never;

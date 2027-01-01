@@ -34,7 +34,7 @@
           "system"
         ],
         "summary": "Readiness",
-        "description": "Ready once the database is connected, migrated and answering queries, and the media directory\ncan be written.",
+        "description": "Ready once the database is connected, migrated and answering queries, and the media directory\ncan be written. An answer stands for 5 seconds.",
         "operationId": "getReadiness",
         "responses": {
           "200": {

@@ -10,6 +10,7 @@ use time::format_description::well_known::Rfc3339;
 use crate::auth::password::Passwords;
 use crate::auth::rate_limit::RateLimiter;
 use crate::config::{PublicUrl, TrustedProxies};
+use crate::http::health::Readiness;
 use crate::jobs::JobSignal;
 use crate::link_previews::LinkPreviews;
 use crate::media::Media;
@@ -33,6 +34,7 @@ struct Inner {
     media: Option<Media>,
     link_previews: LinkPreviews,
     jobs: JobSignal,
+    readiness: Readiness,
 }
 
 impl AppState {
@@ -58,6 +60,7 @@ impl AppState {
                 media: None,
                 link_previews: LinkPreviews::off(),
                 jobs: JobSignal::default(),
+                readiness: Readiness::default(),
             }),
         }
     }
@@ -150,6 +153,11 @@ impl AppState {
     /// Wakes this process's job worker.
     pub fn jobs(&self) -> &JobSignal {
         &self.inner.jobs
+    }
+
+    /// The last readiness answer, reused for a few seconds.
+    pub(crate) fn readiness(&self) -> &Readiness {
+        &self.inner.readiness
     }
 
     /// Attempt counters for sign-in, setup and invite acceptance.

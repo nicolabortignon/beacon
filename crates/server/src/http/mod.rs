@@ -1,7 +1,7 @@
 //! HTTP routing: the JSON API under `/api`, the web app for every other path.
 
 mod extract;
-mod health;
+pub(crate) mod health;
 mod middleware;
 mod problem;
 mod static_files;
