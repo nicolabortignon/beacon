@@ -44,3 +44,17 @@ LICENSE-APACHE). The workspace `Cargo.toml` swaps it in with `[patch.crates-io]`
 
 Copy the new release over this directory, keep this file, and apply each change again, or drop
 the vendoring once upstream covers them.
+
+## Watching upstream
+
+Because the workspace takes this crate through a path patch, `Cargo.lock` no longer lists
+image-webp as a registry package, so a lockfile advisory scanner (cargo-audit or cargo-deny, once
+one is configured) won't report advisories for it. Until the vendoring is dropped:
+
+- Check the RustSec advisory database and the image-webp repository's releases and security
+  advisories for image-webp whenever Beacon's dependencies are reviewed, and before each release
+  that changes media code.
+- Re-vendor when upstream publishes a release that fixes a decoding bug, a panic or a resource
+  bound, applying the changes above again (see Updating).
+- Drop the vendoring once upstream caps the prefix code groups, reads lossy data once and lets
+  lossy decoding stop early; then the crate goes back to the registry and the scanners see it.
