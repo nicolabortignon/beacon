@@ -217,7 +217,7 @@ describe('post engagement', () => {
     await user.click(within(dialog).getByRole('button', {name: 'Close poll'}));
 
     expect(await screen.findByText('Poll closed.')).toBeDefined();
-    expect(await screen.findByText('1 vote · Closed')).toBeDefined();
+    expect(await screen.findByText('1 vote · closed')).toBeDefined();
     // Closed polls can't be closed again.
     expect(screen.queryByRole('button', {name: 'Actions for the post by Theo Mensah'})).toBeNull();
   });

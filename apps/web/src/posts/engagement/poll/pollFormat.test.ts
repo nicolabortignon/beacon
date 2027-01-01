@@ -32,7 +32,7 @@ describe('poll formatting', () => {
     ).toBe('5 votes · closes in 2 days');
     expect(
       pollSummary(pollFixture({options: pollOptionsFixture([0, 0]), closedAt: inMinutes(-1)}), NOW)
-    ).toBe('0 votes · Closed');
+    ).toBe('0 votes · closed');
     // People choose more than one answer, so it counts them.
     expect(
       pollSummary(

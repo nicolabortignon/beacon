@@ -189,7 +189,7 @@ describe('PollView', () => {
       votedFor(pollFixture({options, closedAt: '2026-12-31T09:00:00Z'}), [pollOptionId(2)])
     );
 
-    expect(await screen.findByText('4 votes · Closed')).toBeDefined();
+    expect(await screen.findByText('4 votes · closed')).toBeDefined();
     expect(screen.queryByRole('radiogroup')).toBeNull();
     expect(screen.queryByRole('button', {name: 'Change vote'})).toBeNull();
     expect(screen.queryByRole('button', {name: 'Withdraw vote'})).toBeNull();
@@ -198,7 +198,7 @@ describe('PollView', () => {
   it('counts a poll whose closing time has passed as closed', async () => {
     renderPoll(pollFixture({options, closesAt: new Date(Date.now() - 1000).toISOString()}));
 
-    expect(await screen.findByText('3 votes · Closed')).toBeDefined();
+    expect(await screen.findByText('3 votes · closed')).toBeDefined();
     expect(screen.queryByRole('radiogroup')).toBeNull();
   });
 
@@ -211,7 +211,7 @@ describe('PollView', () => {
     await user.click(screen.getByRole('button', {name: 'Vote'}));
 
     expect(await screen.findByText('This poll has closed, so votes can’t change.')).toBeDefined();
-    expect(screen.getByText('3 votes · Closed')).toBeDefined();
+    expect(screen.getByText('3 votes · closed')).toBeDefined();
     expect(screen.queryByRole('radiogroup')).toBeNull();
     // Nothing is left to press, so focus goes to the poll.
     await waitFor(() => expect(document.activeElement?.getAttribute('tabindex')).toBe('-1'));

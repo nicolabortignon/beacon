@@ -23,14 +23,14 @@ export function formatClosesIn(closesAt: string, now = Date.now()): string {
 }
 
 /**
- * "5 votes · closes in 2 days", or "Closed". A multiple-choice poll counts people, since they can
- * choose more than one answer.
+ * "5 votes · closes in 2 days", or "5 votes · closed". A multiple-choice poll counts people,
+ * since they can choose more than one answer.
  */
 export function pollSummary(poll: Poll, now = Date.now()): string {
   const votes = poll.multipleChoice
     ? `${plural(poll.voterCount, 'person', 'people')} voted`
     : plural(poll.voterCount, 'vote', 'votes');
-  if (isPollClosed(poll, now)) return `${votes} · Closed`;
+  if (isPollClosed(poll, now)) return `${votes} · closed`;
   return poll.closesAt ? `${votes} · ${formatClosesIn(poll.closesAt, now)}` : votes;
 }
 
