@@ -23,8 +23,8 @@ use crate::auth::{csrf, handlers as auth, session};
 use crate::groups::{self, members, requests};
 use crate::media::{serve as media, upload as uploads};
 use crate::{
-    AppState, comments, feed, hashtags, invites, link_previews, openapi, polls, posts, reactions,
-    sample_data, setup, users, views,
+    AppState, comments, feed, hashtags, invites, link_previews, openapi, org_chart, polls, posts,
+    reactions, sample_data, setup, users, views,
 };
 
 /// Where the JSON API is mounted.
@@ -65,6 +65,9 @@ pub(crate) fn documented_api_routes() -> OpenApiRouter<AppState> {
         .routes(routes!(users::update_me))
         .routes(routes!(users::list))
         .routes(routes!(users::get))
+        .routes(routes!(org_chart::top))
+        .routes(routes!(org_chart::reports))
+        .routes(routes!(org_chart::chain))
         .routes(routes!(invites::create, invites::list))
         .routes(routes!(invites::revoke))
         .routes(routes!(invites::preview))

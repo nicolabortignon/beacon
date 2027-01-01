@@ -33,6 +33,14 @@ pub fn can_manage_sample_data(actor: OrgRole) -> bool {
     actor == OrgRole::Owner
 }
 
+/// Whether `actor` may see the org chart: everyone signed in, like the directory and the
+/// profiles it's built from. (Guests, when they arrive, may be narrowed here.)
+pub fn can_see_org_chart(actor: OrgRole) -> bool {
+    match actor {
+        OrgRole::Owner | OrgRole::Admin | OrgRole::Member => true,
+    }
+}
+
 // Groups and posts.
 //
 // Each rule answers for one person and one group. Someone who can't see the group always gets
@@ -497,6 +505,16 @@ mod tests {
     use super::*;
 
     const ROLES: [OrgRole; 3] = [OrgRole::Owner, OrgRole::Admin, OrgRole::Member];
+
+    #[test]
+    fn everyone_sees_the_org_chart() {
+        let allowed: Vec<OrgRole> = ROLES
+            .into_iter()
+            .filter(|role| can_see_org_chart(*role))
+            .collect();
+
+        assert_eq!(allowed, ROLES);
+    }
 
     #[test]
     fn owners_and_admins_manage_invites() {

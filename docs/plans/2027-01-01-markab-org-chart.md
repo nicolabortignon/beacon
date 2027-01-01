@@ -74,7 +74,15 @@ export interface OrgChartChain {
 - Cards link to `/people/<id>`.
 
 ### Performance
-3,000 sample people (Acamar), one reporting tree 7 levels deep. Measured with `EXPLAIN (ANALYZE, BUFFERS)` on a test database filled by the sample data generator (`org_chart_query_plans`, an ignored test in `crates/server/tests/org_chart.rs`; run it with `--ignored --nocapture`). Results are in the section below once measured.
+3,000 sample people (Acamar), one reporting tree 7 levels deep. Measured with `EXPLAIN (ANALYZE, BUFFERS)` on a test database filled by the sample data generator (`org_chart_query_plans`, an ignored test in `crates/server/tests/org_chart.rs`; run it with `--ignored --nocapture`). Measured on the Mac (debug build, Postgres 19, warm cache):
+
+| Query | Plan | Execution |
+|---|---|---|
+| The top (100) | one pass over `users` (hash anti-join against active managers), counts through `users_manager_idx` for the rows returned | 0.9 ms |
+| The CEO's reports (100) | `users_manager_idx`, then a count per report through the same index | 0.07 ms |
+| The chain of the deepest person (7 levels) | recursive walk up `users_pkey`, carrying the columns it returns; counts through `users_manager_idx` | 0.07 ms |
+
+Each request took about 13 ms end to end in the debug build, most of it the session check. No index is missing: the top must look at everyone (anyone's manager could have been deactivated), and at 3,000 people that's under a millisecond; at 30,000 it would be about 10 ms.
 
 ## Test plan
 
