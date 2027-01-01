@@ -38,7 +38,7 @@ export const rowTime = style({
   whiteSpace: 'nowrap'
 });
 
-/** A title that links somewhere. S2's Link sets its own font when standalone, so it's styled here. */
+/** A linked title. S2's Link sets its own font when standalone, so it's styled here. */
 export const titleLink = style({
   ...focusRing(),
   borderRadius: 'sm',

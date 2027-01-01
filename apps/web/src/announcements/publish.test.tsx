@@ -269,7 +269,7 @@ describe('making an announcement', () => {
     );
   });
 
-  it('doesn’t ask for the pending list again when a post’s menu appears after Home', async () => {
+  it('doesn’t fetch the pending list again when a post’s menu appears after Home', async () => {
     const post = ownPost();
     const {api, router} = renderApp('/', {
       user: admin,

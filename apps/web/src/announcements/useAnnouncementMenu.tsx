@@ -145,6 +145,7 @@ function PublishDialog({
   const [fieldErrors, setFieldErrors] = useState<Record<string, string>>({});
   const [failure, setFailure] = useState<{id: number; message: string} | null>(null);
   const fields = useRef<HTMLDivElement>(null);
+  const titleLimit = ANNOUNCEMENT_LIMITS.titleMaxLength;
   // Server errors on fields: focus the first one, so its message is read out.
   useEffect(() => {
     if (Object.keys(fieldErrors).length > 0) focusFirstInvalid(fields.current);
@@ -213,7 +214,7 @@ function PublishDialog({
               name="title"
               isRequired
               autoFocus
-              description={`One line, up to ${ANNOUNCEMENT_LIMITS.titleMaxLength} characters, shown on the banner.`}
+              description={`One line, up to ${titleLimit} characters, shown on the banner.`}
               value={title}
               onChange={value => {
                 setTitle(value);
