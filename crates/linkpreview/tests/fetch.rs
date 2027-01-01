@@ -488,10 +488,13 @@ async fn cuts_off_an_endless_page() {
         .unwrap();
 
     assert_eq!(preview.title.as_deref(), Some("Forever"));
+    // Once the server has seen the connection close, it has sent the 1 MiB read plus whatever the
+    // sockets buffered: about 2 MiB on macOS.
+    tokio::time::sleep(Duration::from_millis(200)).await;
     let sent = server
         .endless_bytes
         .load(std::sync::atomic::Ordering::Relaxed);
-    assert!(sent < 64 * MIB, "the server sent {sent} bytes");
+    assert!(sent < 8 * MIB, "the server sent {sent} bytes");
 }
 
 #[tokio::test]
