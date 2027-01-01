@@ -161,9 +161,15 @@ pub(crate) enum ResolveError {
     Unresolved(#[source] io::Error),
 }
 
-/// reqwest's resolver: it keeps only the addresses the policy allows, and fails when none are
-/// left. reqwest connects only to the addresses it returns, so a name is resolved once per
+/// Addresses a name may give, at most: each may cost a connection attempt.
+const MAX_ADDRESSES: usize = 8;
+
+/// reqwest's resolver: it keeps only the first 8 addresses the policy allows, and fails when none
+/// are left. reqwest connects only to the addresses it returns, so a name is resolved once per
 /// connection and the addresses checked are the addresses used.
+///
+/// The fetcher's time limits cover resolving, which is part of connecting. The system resolver's
+/// own thread can't be stopped, though, and gives up by its own timeouts.
 pub(crate) struct GuardedResolver {
     pub(crate) policy: Arc<Policy>,
     pub(crate) names: Names,
@@ -182,6 +188,7 @@ impl Resolve for GuardedResolver {
             let allowed: Vec<SocketAddr> = found
                 .iter()
                 .filter(|&&ip| policy.allows_ip(ip))
+                .take(MAX_ADDRESSES)
                 // Port 0 makes reqwest use the URL's port.
                 .map(|&ip| SocketAddr::new(ip, 0))
                 .collect();
@@ -301,6 +308,19 @@ mod tests {
             resolve(&resolver, "site.test").await,
             Ok(vec!["1.1.1.1:0".parse().unwrap()])
         );
+    }
+
+    #[tokio::test]
+    async fn gives_the_first_8_allowed_addresses_at_most() {
+        let addresses: Vec<String> = std::iter::once("10.0.0.1".to_owned())
+            .chain((1..=20).map(|n| format!("93.184.215.{n}")))
+            .collect();
+        let addresses: Vec<&str> = addresses.iter().map(String::as_str).collect();
+        let resolver = resolver(&[("many.test", &addresses)]);
+        let first_8: Vec<SocketAddr> = (1..=8)
+            .map(|n| format!("93.184.215.{n}:0").parse().unwrap())
+            .collect();
+        assert_eq!(resolve(&resolver, "many.test").await, Ok(first_8));
     }
 
     async fn resolve(resolver: &GuardedResolver, name: &str) -> Result<Vec<SocketAddr>, String> {
