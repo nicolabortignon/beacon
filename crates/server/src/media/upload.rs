@@ -10,7 +10,7 @@ use axum::http::{HeaderMap, StatusCode, header};
 use serde::Deserialize;
 use sqlx::PgPool;
 use tempfile::NamedTempFile;
-use tokio::io::AsyncWriteExt;
+use tokio::io::{AsyncWriteExt, BufWriter};
 use utoipa::ToSchema;
 use uuid::Uuid;
 
@@ -33,6 +33,9 @@ const IDLE_TIMEOUT: Duration = Duration::from_secs(60);
 pub const UPLOAD_DEADLINE: Duration = Duration::from_secs(30 * 60);
 /// The first bytes of a file that sniffing looks at.
 const SNIFF_BYTES: usize = 4096;
+/// The spooled file is written through a buffer this size, so a body that arrives in tiny pieces
+/// is still written in large ones.
+const SPOOL_BUFFER: usize = 64 * 1024;
 
 /// `POST /uploads`: one part named `file`, with a file name.
 #[derive(Debug, Deserialize, ToSchema)]
@@ -147,8 +150,10 @@ async fn receive(
     let mut upload = FileUpload::new(body, &boundary, IDLE_TIMEOUT);
     let name = upload.open().await.map_err(upload_error)?;
     let file = media.store().spool().map_err(anyhow::Error::new)?;
-    let mut out =
-        tokio::fs::File::from_std(file.as_file().try_clone().map_err(anyhow::Error::new)?);
+    let mut out = BufWriter::with_capacity(
+        SPOOL_BUFFER,
+        tokio::fs::File::from_std(file.as_file().try_clone().map_err(anyhow::Error::new)?),
+    );
     let mut size = 0_u64;
     let mut head = Vec::with_capacity(SNIFF_BYTES);
     while let Some(chunk) = upload.chunk().await.map_err(upload_error)? {
@@ -160,6 +165,7 @@ async fn receive(
         head.extend_from_slice(&chunk[..wanted]);
         out.write_all(&chunk).await.map_err(anyhow::Error::new)?;
     }
+    // Everything buffered is in the file before anything reads it.
     out.flush().await.map_err(anyhow::Error::new)?;
     drop(out);
     upload.close().await.map_err(upload_error)?;
