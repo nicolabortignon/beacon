@@ -37,7 +37,7 @@ async fn the_same_comment_sent_twice_at_once_is_commented_once(db: PgPool) {
     let second = send_in_background(&app, send());
     until_waiting_for_locks(&app, 2).await;
     drop(held);
-    let mut answers = vec![first.await.unwrap(), second.await.unwrap()];
+    let mut answers = [first.await.unwrap(), second.await.unwrap()];
     answers.sort_by_key(|(status, _)| status.as_u16());
 
     assert_eq!(
