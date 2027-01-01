@@ -14,6 +14,23 @@ Easier to see in the mobile app: a focus ring for keyboard users, switches that 
 - Switches are easier to see when off: the off track is now a mid grey, at least 3:1 against the page in light and dark, where it was a pale grey that almost disappeared on white.
 - Notice alerts have their own icon, a diamond, as in Spectrum 2, so they no longer look like error alerts in everything but colour.
 
+## [0.0.29] - 2027-01-01
+
+Profiles show the whole reporting line, from the top of the organisation down to the person's manager.
+
+### Added
+- A profile's reporting line now shows everyone the person reports to, from the top of the organisation down to them. On the web it's a trail of links at the top of the profile's Reporting line, which folds the people in between into a menu when there's no room for them all. In the mobile app it's a "Reports to" list, where a line of more than four managers shows the top, a "Show 3 more managers" row and the two nearest. The direct manager shows at once and the rest fills in; if the rest can't be loaded, the direct manager stays, with "Try again".
+
+## [0.0.28] - 2027-01-01
+
+Save posts to come back to, follow the ones you care about, and mute the ones that won't stop.
+
+### Added
+- Saving posts: every post's menu, on the web and in the mobile app, has "Save post" ("Remove from saved" once saved). Saved posts show "Saved" on the web, and are listed most recently saved first in Saved: a page on the web, linked from the account menu, the Me page and your own profile, and a screen on the mobile app's Me tab. Only you can see what you've saved. A saved post you can no longer read (deleted, or in a group you've left) drops out, and comes back if you rejoin. Up to 5,000 saved posts.
+- Following posts: you follow a post when you write it or comment on it, and can follow any post you can read from its menu. You're told when someone comments on a post you follow ("Cy commented on a post you follow in Engines"), in one notification per post until you've read it, about its newest comment, however busy the thread. "Unfollow post" stops that, but replies to your comments and mentions of you still reach you; commenting again doesn't follow it again.
+- Muting posts: "Mute post" stops every notification about a post, even mentions and replies, and hides the ones it already gave you until you unmute it; the unread counts change with it. The post stays in your feeds, marked "Muted" (only you see it), and screen readers hear that you won't be notified about it and where to unmute it. Unmuting follows it again if you wrote it or commented on it.
+- Each change shows at once, and screen readers hear it once Beacon has it ("Post saved."); if it couldn't be made, it goes back, with a message saying why. Menu items say what they'll do from the post's current state, such as "Save post" or "Remove from saved".
+
 ## [0.0.27] - 2027-01-01
 
 Chat arrives on the server: one-to-one and group conversations, live over the event stream, ready for the web and mobile apps.

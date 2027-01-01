@@ -40,7 +40,11 @@ describe('post engagement', () => {
     renderCard(postFixture(1));
 
     const article = await screen.findByRole('article');
-    expect(within(article).queryAllByRole('button')).toEqual([]);
+    // Only the post's menu, for the reader's own settings (save, follow, mute).
+    const buttons = within(article).queryAllByRole('button');
+    expect(buttons.map(button => button.getAttribute('aria-label'))).toEqual([
+      'Actions for the post by Theo Mensah'
+    ]);
   });
 
   it('shows the reactions, comment count and views under the post', async () => {
@@ -219,7 +223,9 @@ describe('post engagement', () => {
     expect(await screen.findByText('Poll closed.')).toBeDefined();
     expect(await screen.findByText('1 vote · closed')).toBeDefined();
     // Closed polls can't be closed again.
-    expect(screen.queryByRole('button', {name: 'Actions for the post by Theo Mensah'})).toBeNull();
+    await user.click(screen.getByRole('button', {name: 'Actions for the post by Theo Mensah'}));
+    expect(await screen.findByRole('menu')).toBeDefined();
+    expect(screen.queryByRole('menuitem', {name: 'Close poll…'})).toBeNull();
   });
 
   it('keeps a poll closed when a refresh of the post that began before it lands', async () => {
@@ -260,7 +266,8 @@ describe('post engagement', () => {
     await user.click(await screen.findByRole('button', {name: 'Actions for the post by Theo Mensah'}));
 
     const menu = await screen.findByRole('menu');
-    expect(within(menu).getAllByRole('menuitem').map(item => item.textContent)).toEqual([
+    const manage = within(menu).getByRole('group', {name: 'Manage the post'});
+    expect(within(manage).getAllByRole('menuitem').map(item => item.textContent)).toEqual([
       'Delete…'
     ]);
   });

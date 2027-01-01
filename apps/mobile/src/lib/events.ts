@@ -3,14 +3,20 @@
 // everywhere the post is listed, a left group's posts leave the home and hashtag feeds. Pure, so
 // it can be unit-tested in Node.
 
-import type { Group, Post } from '@beacon/core';
+import type { Group, Post, PostSettings } from '@beacon/core';
 import type { FeedAction } from './feed';
 
-/** Part of a post's engagement, changed here: each screen changes only these fields in its own copy. */
-export type PostPatch = Partial<Pick<Post, 'reactions' | 'commentCount' | 'poll'>>;
+/**
+ * Part of a post changed here, its engagement or the person's own settings: each screen changes
+ * only these fields in its own copy. The settings go into the copy's own `viewer`, whose other
+ * flags (what the person may do) stay as that copy has them.
+ */
+export type PostPatch = Partial<Pick<Post, 'reactions' | 'commentCount' | 'poll'>> & { readonly settings?: Partial<PostSettings> };
 
 export function patchPost(post: Post, patch: PostPatch): Post {
-  return { ...post, ...patch };
+  const { settings, ...rest } = patch;
+  const patched = { ...post, ...rest };
+  return settings === undefined ? patched : { ...patched, viewer: { ...post.viewer, ...settings } };
 }
 
 export type AppEvent =
@@ -48,8 +54,12 @@ export function createEventBus(): EventBus {
 /** The app's one bus. */
 export const appEvents: EventBus = createEventBus();
 
-/** Which posts a feed lists, so it only takes the changes that belong to it. */
-export type FeedScope = { readonly kind: 'home' } | { readonly kind: 'group'; readonly groupId: string } | { readonly kind: 'hashtag'; readonly tag: string };
+/** Which posts a feed lists, so it only takes the changes that belong to it. Saved lists the person's saved posts. */
+export type FeedScope =
+  | { readonly kind: 'home' }
+  | { readonly kind: 'group'; readonly groupId: string }
+  | { readonly kind: 'hashtag'; readonly tag: string }
+  | { readonly kind: 'saved' };
 
 /**
  * The feed action for an event, or null when the event doesn't concern this feed. New posts go to
@@ -70,7 +80,9 @@ export function feedActionFor(scope: FeedScope, event: AppEvent): FeedAction | n
     case 'post-removed':
       return { type: 'post-removed', postId: event.postId };
     case 'group-left':
-      // The group's own screen reloads its feed once the person's role there has changed.
+      // The group's own screen reloads its feed once the person's role there has changed. Saved
+      // drops the group's posts too: a closed group's can no longer be read, and an open group's
+      // come back when Saved is next loaded.
       return scope.kind === 'group' ? null : { type: 'group-left', groupId: event.groupId };
     case 'group-changed':
       return null;
