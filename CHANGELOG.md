@@ -7,6 +7,11 @@ Each release opens with a one-line summary: a sentence under its heading, before
 
 ## [Unreleased]
 
+Your account button is back in the top-right corner.
+
+### Fixed
+- The account button sits at the far right of the header again; since 0.0.11 it had drifted next to the search field on wide screens.
+
 ## [0.0.11] - 2027-01-01
 
 Everyone's initials sit on their own colour from the Spectrum 2 palette, starting with your account button.
