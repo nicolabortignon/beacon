@@ -7,6 +7,9 @@ Each release opens with a one-line summary: a sentence under its heading, before
 
 ## [Unreleased]
 
+### Fixed
+- Screen readers no longer hear "Announcement acknowledged" when a pinned announcement you tried to acknowledge, without success, later ends on its own. If focus was on it, it moves to the next announcement.
+
 ## [0.0.23] - 2027-01-01
 
 Company announcements on the web: pinned at the top of Home until you acknowledge them, with a report of who has.
