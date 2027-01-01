@@ -131,6 +131,50 @@ const REPLIES: &[&str] = &[
     "I'll send you the details.",
 ];
 
+/// What colleagues say to each other in chat.
+const CHAT_LINES: &[&str] = &[
+    "Morning! Have you got five minutes later?",
+    "Sure, after my 11 o'clock works.",
+    "Thanks, that's really helpful.",
+    "Did you see the notes from yesterday?",
+    "Yes, I'll reply this afternoon.",
+    "Can you send me the latest draft?",
+    "Sent, let me know what you think.",
+    "Looks good to me 👍",
+    "Lunch at 12:30?",
+    "Running five minutes late, sorry!",
+    "No rush.",
+    "I've booked a room for Thursday.",
+    "Could we move it to next week?",
+    "**Quick one:** who owns the release checklist now?",
+    "I think it's still with the platform team.",
+    "Great, I'll ask them.",
+    "Nice work on the demo today.",
+    "Thank you! It went better than the rehearsal.",
+    "Shall I add this to Friday's agenda?",
+    "Yes please.",
+    "On my way.",
+    "Happy to review it tomorrow morning.",
+    "Here's the link: [project notes](https://notes.example.invalid/q3)",
+    "Let's pick this up after the stand-up.",
+    "Have a good weekend!",
+];
+
+/// Names sample group chats take, when they have one.
+pub(super) const CHAT_NAMES: &[&str] = &[
+    "Coffee club",
+    "Launch crew",
+    "Release train",
+    "Friday lunch",
+    "Offsite planning",
+    "Book swap",
+];
+
+/// Something one colleague says to another in chat.
+pub(super) fn chat_line(d: &mut Dice) -> String {
+    (*d.pick(CHAT_LINES)).to_owned()
+}
+
 fn tag(tag: &str) -> String {
     format!("#{tag}")
 }

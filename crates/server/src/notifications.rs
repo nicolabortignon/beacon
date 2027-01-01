@@ -145,7 +145,9 @@ pub struct UnreadCounts {
     /// Unread notifications the caller can see, up to 100: 100 stands for "99+", or more.
     #[schema(maximum = 100)]
     pub notifications: i64,
-    /// Unread chats: 0 until chat arrives.
+    /// Conversations with messages the caller hasn't read, up to 100: 100 stands for "99+", or
+    /// more.
+    #[schema(maximum = 100)]
     pub chat: i64,
 }
 
@@ -585,9 +587,9 @@ macro_rules! visible_notifications {
 }
 
 /// How many of `recipient`'s notifications are unread, counting only those that show to them,
-/// up to [`MAX_UNREAD`].
-async fn unread_counts<'e>(
-    db: impl PgExecutor<'e>,
+/// and how many of their conversations have unread messages, each up to [`MAX_UNREAD`].
+pub(crate) async fn unread_counts(
+    db: &PgPool,
     recipient: Uuid,
 ) -> Result<UnreadCounts, sqlx::Error> {
     let notifications: i64 = sqlx::query_scalar(concat!(
@@ -601,7 +603,7 @@ async fn unread_counts<'e>(
     .await?;
     Ok(UnreadCounts {
         notifications,
-        chat: 0,
+        chat: crate::chat::unread_conversations(db, recipient).await?,
     })
 }
 
@@ -662,9 +664,9 @@ pub(crate) async fn list(
 
 /// Unread counts
 ///
-/// How many notifications (and, once chat arrives, chats) the caller hasn't read, for the badges
-/// in the navigation. Notifications that don't show (see `GET /me/notifications`) aren't
-/// counted, and the count stops at 100, which stands for "99+". `chat` is 0 for now.
+/// How many notifications the caller hasn't read, and how many of their conversations have
+/// unread messages, for the badges in the navigation. Notifications that don't show (see
+/// `GET /me/notifications`) aren't counted. Each count stops at 100, which stands for "99+".
 #[utoipa::path(
     get,
     path = "/v1/me/unread-counts",

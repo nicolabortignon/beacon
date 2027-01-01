@@ -280,9 +280,56 @@ async fn adding_builds_a_sample_organisation_nobody_can_sign_in_to(db: PgPool) {
             "select count(*) from polls where post_id in (select id from posts \
                  where author_id in (select id from users where is_sample))",
         ),
+        (
+            "conversations",
+            "select count(*) from conversations where is_sample",
+        ),
+        (
+            "messages",
+            "select count(*) from chat_messages where author_id in (select id from users where is_sample)",
+        ),
     ] {
         assert_eq!(counts[kind], scalar(db, sql).await, "{kind}");
     }
+    // Chats between sample people, and three one-to-ones and a group with the owner who added
+    // it, whose messages (all by sample people) they haven't read.
+    assert!(counts["conversations"].as_i64().unwrap() > 4, "{counts}");
+    let (status, theirs) =
+        answer(app.send(owner.get("/api/v1/conversations?limit=50")).await).await;
+    assert_eq!(status, StatusCode::OK);
+    let theirs = theirs["items"].as_array().unwrap();
+    let kinds: Vec<&str> = theirs.iter().map(|c| c["kind"].as_str().unwrap()).collect();
+    assert_eq!(
+        kinds.iter().filter(|kind| **kind == "direct").count(),
+        3,
+        "{kinds:?}"
+    );
+    assert_eq!(
+        kinds.iter().filter(|kind| **kind == "group").count(),
+        1,
+        "{kinds:?}"
+    );
+    assert!(
+        theirs
+            .iter()
+            .all(|c| c["unreadCount"].as_i64().unwrap() > 0)
+    );
+    let (_, unread) = answer(app.send(owner.get("/api/v1/me/unread-counts")).await).await;
+    assert_eq!(unread["chat"], 4);
+    assert_eq!(
+        scalar(
+            db,
+            &format!(
+                "select count(*) from chat_messages where author_id = '{}'",
+                owner.id
+            )
+        )
+        .await,
+        0,
+        "nothing is written in the owner's name"
+    );
+    let (_, members) = answer(app.send(member.get("/api/v1/conversations")).await).await;
+    assert_eq!(members["items"], json!([]), "nobody else is in them");
 
     // People: sample addresses, members of the company group as invited members are, and no way
     // to sign in.
@@ -670,6 +717,12 @@ async fn removal_takes_everything_sample_and_leaves_every_real_row(db: PgPool) {
         let response = app.send(person.post(&post_uri(post, "/pin"))).await;
         assert_eq!(response.status(), StatusCode::OK);
     }
+    // Real chats: a one-to-one and a group, with messages and read markers.
+    let real_direct = app.direct(&bo, &cy).await;
+    app.say(&bo, &real_direct, "Real hello").await;
+    app.say(&cy, &real_direct, "Real reply").await;
+    let real_chat_group = app.group_chat(&ada, &[&bo, &cy], Some("Real crew")).await;
+    app.say(&ada, &real_chat_group, "Real group hello").await;
     app.deactivate(&gone_person).await;
     // A real reporting line (nothing writes them yet, but a directory sync might one day).
     sqlx::query("update users set manager_id = $1 where id = $2")
@@ -878,20 +931,175 @@ async fn removal_takes_everything_sample_and_leaves_every_real_row(db: PgPool) {
         1
     );
 
+    // Real people chat with sample people: a one-to-one (which goes whole); a reply in a sample
+    // chat (which goes with it); a group left with only a sample person in it (which goes); and a
+    // group whose only admin is a sample person (which stays, handing the role on).
+    let sample_people_ids: Vec<Uuid> = ids(
+        &app.db,
+        "select id from users where is_sample order by id limit 3",
+    )
+    .await;
+    let (sample_a, sample_b, sample_c) = (
+        sample_people_ids[0],
+        sample_people_ids[1],
+        sample_people_ids[2],
+    );
+    let (status, with_sample) = answer(
+        app.send(
+            bo.post("/api/v1/conversations/direct")
+                .json(json!({"userId": sample_a})),
+        )
+        .await,
+    )
+    .await;
+    assert_eq!(status, StatusCode::CREATED, "{with_sample}");
+    app.say(&bo, &with_sample, "Real words to a sample person")
+        .await;
+    let owners_chat: Uuid = sqlx::query_scalar(
+        "select c.id from conversations c join conversation_members m on m.conversation_id = c.id \
+         where c.is_sample and m.user_id = $1 order by c.id limit 1",
+    )
+    .bind(owner.id)
+    .fetch_one(&app.db)
+    .await
+    .unwrap();
+    app.say(
+        &owner,
+        &json!({"id": owners_chat}),
+        "Thanks, glad to be here",
+    )
+    .await;
+    let (status, abandoned) = answer(
+        app.send(
+            bo.post("/api/v1/conversations")
+                .json(json!({"memberIds": [sample_b]})),
+        )
+        .await,
+    )
+    .await;
+    assert_eq!(status, StatusCode::CREATED, "{abandoned}");
+    app.say(&bo, &abandoned, "Anyone there?").await;
+    let (status, _) = answer(
+        app.send(bo.delete(&format!(
+            "/api/v1/conversations/{}/members/{}",
+            id_of(&abandoned),
+            bo.id
+        )))
+        .await,
+    )
+    .await;
+    assert_eq!(status, StatusCode::NO_CONTENT);
+    let (status, mixed) = answer(
+        app.send(
+            ada.post("/api/v1/conversations")
+                .json(json!({"memberIds": [bo.id, sample_c]})),
+        )
+        .await,
+    )
+    .await;
+    assert_eq!(status, StatusCode::CREATED, "{mixed}");
+    app.say(&ada, &mixed, "Handing over to our sample colleague")
+        .await;
+    let mixed_uri = format!("/api/v1/conversations/{}", id_of(&mixed));
+    let (status, _) = answer(
+        app.send(ada.patch(
+            &format!("{mixed_uri}/members/{sample_c}"),
+            json!({"role": "admin"}),
+        ))
+        .await,
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK);
+    let (status, _) = answer(
+        app.send(ada.delete(&format!("{mixed_uri}/members/{}", ada.id)))
+            .await,
+    )
+    .await;
+    assert_eq!(status, StatusCode::NO_CONTENT);
+    let conversations_before: HashSet<Uuid> = ids(&app.db, "select id from conversations")
+        .await
+        .into_iter()
+        .collect();
+
     let administered = "select g.id from groups g where not g.is_sample and exists ( \
              select 1 from group_members m join users u on u.id = m.user_id \
              where m.group_id = g.id and m.role = 'admin' and u.status = 'active') order by g.id";
     let administered_before = ids(&app.db, administered).await;
     let just_before = snapshot(&app.db).await;
+    let owners_chats: Vec<Uuid> = sqlx::query_scalar(
+        "select c.id from conversations c join conversation_members m on m.conversation_id = c.id \
+         where c.is_sample and m.user_id = $1 order by c.id",
+    )
+    .bind(owner.id)
+    .fetch_all(&app.db)
+    .await
+    .unwrap();
+    let outbox_before = scalar(&app.db, "select coalesce(max(id), 0) from realtime_outbox").await;
     let status = remove(&app, &owner).await;
     assert_eq!(status["canAdd"], true);
     assert_eq!(status["canRemove"], false);
     let after = snapshot(&app.db).await;
+    // The real chats stay, and so does the group the sample admin was in, with its real person now
+    // its admin; every other conversation went.
+    let conversations_after: HashSet<Uuid> = ids(&app.db, "select id from conversations")
+        .await
+        .into_iter()
+        .collect();
+    let staying: HashSet<Uuid> = [&real_direct, &real_chat_group, &mixed]
+        .into_iter()
+        .map(id_of)
+        .collect();
+    assert_eq!(conversations_after, staying);
+    let mixed_people: Vec<(Uuid, String)> =
+        sqlx::query_as("select user_id, role from conversation_members where conversation_id = $1")
+            .bind(id_of(&mixed))
+            .fetch_all(&app.db)
+            .await
+            .unwrap();
+    assert_eq!(mixed_people, [(bo.id, "admin".to_owned())]);
+    // Real people are told about their chats: those that went are dropped, the new admin hears
+    // of the role, and the group that stayed changed.
+    let events: Vec<(String, Option<Uuid>, Option<Uuid>, Value)> = sqlx::query_as(
+        "select kind, user_id, conversation_id, data from realtime_outbox where id > $1 order by id",
+    )
+    .bind(outbox_before)
+    .fetch_all(&app.db)
+    .await
+    .unwrap();
+    let mut told: Vec<(Uuid, Value, Value)> = events
+        .iter()
+        .filter(|(kind, ..)| kind == "conversation.membership.changed")
+        .map(|(_, user, _, data)| {
+            (
+                user.unwrap(),
+                data["conversationId"].clone(),
+                data["role"].clone(),
+            )
+        })
+        .collect();
+    told.sort_by_key(|(user, conversation, _)| (*user, conversation.to_string()));
+    let mut expected: Vec<(Uuid, Value, Value)> = owners_chats
+        .iter()
+        .map(|chat| (owner.id, json!(chat), Value::Null))
+        .chain([
+            (bo.id, with_sample["id"].clone(), Value::Null),
+            (bo.id, mixed["id"].clone(), json!("admin")),
+        ])
+        .collect();
+    expected.sort_by_key(|(user, conversation, _)| (*user, conversation.to_string()));
+    assert_eq!(told, expected);
+    let updated: Vec<Option<Uuid>> = events
+        .iter()
+        .filter(|(kind, ..)| kind == "conversation.updated")
+        .map(|(_, _, conversation, _)| *conversation)
+        .collect();
+    assert_eq!(updated, [Some(id_of(&mixed))]);
 
     // Every real row from before sample data arrived is still there, unchanged.
     assert_eq!(missing(&before, &after), BTreeMap::new());
     // Nothing sample is left anywhere, nor anything attached to it.
     let mut gone: HashSet<Uuid> = sample_people.clone();
+    gone.extend(conversations_before.difference(&conversations_after));
     gone.extend(&sample_groups);
     gone.extend(&sample_posts);
     gone.insert(running_club);
@@ -948,8 +1156,12 @@ async fn removal_takes_everything_sample_and_leaves_every_real_row(db: PgPool) {
                 .any(|id| {
                     gone.contains(&id) || sample_comment_ids_contain(&just_before, id, &gone)
                 });
-            // Counts go down, and attachments of posts that go are detached (checked below).
-            let expected = matches!(table.as_str(), "group_hashtag_counts" | "media");
+            // Counts go down, attachments of posts that go are detached (checked below), and the
+            // real person left in a chat whose admin went becomes its admin (checked above).
+            let handed_on = table == "conversation_members"
+                && value["conversation_id"] == json!(id_of(&mixed))
+                && value["user_id"] == json!(bo.id);
+            let expected = matches!(table.as_str(), "group_hashtag_counts" | "media") || handed_on;
             assert!(
                 refers_to_gone || expected,
                 "{table}: removed a row that has nothing to do with sample data: {row}"
@@ -989,7 +1201,7 @@ async fn removal_takes_everything_sample_and_leaves_every_real_row(db: PgPool) {
         details["real"],
         json!({
             "people": 0, "groups": 0, "posts": 1, "polls": 0, "comments": 4,
-            "reactions": 2, "votes": 1, "views": 1,
+            "reactions": 2, "votes": 1, "views": 1, "conversations": 2, "messages": 3,
         })
     );
     assert_eq!(
@@ -1500,6 +1712,10 @@ const KNOWN_KEYS: &[(&str, &str)] = &[
         "sample people never act",
     ),
     (
+        "chat_messages (author_id) -> users, on delete no action",
+        "deleted",
+    ),
+    (
         "comment_mentions (user_id) -> users, on delete no action",
         "deleted; the text stays",
     ),
@@ -1518,6 +1734,18 @@ const KNOWN_KEYS: &[(&str, &str)] = &[
     (
         "comments (deleted_by) -> users, on delete no action",
         "sample people never delete",
+    ),
+    (
+        "conversation_members (user_id) -> users, on delete no action",
+        "deleted",
+    ),
+    (
+        "conversations (direct_high) -> users, on delete no action",
+        "one-to-ones with a sample person go whole",
+    ),
+    (
+        "conversations (direct_low) -> users, on delete no action",
+        "one-to-ones with a sample person go whole",
     ),
     (
         "feed_markers (user_id) -> users, on delete no action",
@@ -1695,6 +1923,15 @@ const KNOWN_KEYS: &[(&str, &str)] = &[
     (
         "poll_votes (post_id) -> polls, on delete no action",
         "deleted",
+    ),
+    // Into the conversations that go.
+    (
+        "chat_messages (conversation_id) -> conversations, on delete cascade",
+        "deleted first",
+    ),
+    (
+        "conversation_members (conversation_id) -> conversations, on delete cascade",
+        "deleted first",
     ),
     // Into media, which removal only detaches.
     (

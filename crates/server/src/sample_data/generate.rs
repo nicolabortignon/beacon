@@ -7,6 +7,8 @@
 //! - **Groups:** a closed group per department, open interest groups, and secret groups.
 //! - **Posts** over the last 30 days, in working hours, in those groups and the company group,
 //!   with views, comments and replies, reactions and a few polls by the groups' members.
+//! - **Chats** over the last two weeks: one-to-ones between colleagues and small team groups, and
+//!   a few with the owner adding sample data, so chat has something to show.
 //!
 //! Every body is checked with the server's own checks, so nothing is stored that the API would
 //! refuse.
@@ -27,7 +29,7 @@ use super::names::{
     pronouns,
 };
 use super::text::{self, Mention, Topic};
-use crate::{comments, posts, search};
+use crate::{chat, comments, posts, search};
 
 /// The seed every run uses, so runs are reproducible.
 pub const SEED: u64 = 0x0BEA_C0DE_5A3F_1E01;
@@ -272,6 +274,9 @@ pub struct SampleOrg {
     pub comment_reactions: Vec<Reaction>,
     pub votes: Vec<Vote>,
     pub views: Vec<View>,
+    pub chats: Vec<Chat>,
+    /// Every chat's messages, each chat's in order.
+    pub chat_messages: Vec<ChatMessage>,
 }
 
 impl SampleOrg {
@@ -286,8 +291,43 @@ impl SampleOrg {
             reactions: count(self.post_reactions.len() + self.comment_reactions.len()),
             votes: count(self.votes.len()),
             views: count(self.views.len()),
+            conversations: count(self.chats.len()),
+            messages: count(self.chat_messages.len()),
         }
     }
+}
+
+/// Who is in a sample chat, or wrote in one: a sample person, or the owner adding sample data.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum Talker {
+    Person(usize),
+    Owner,
+}
+
+/// A sample chat: a one-to-one (`name` is `None` and there are two members) or a group.
+#[derive(Debug, Clone)]
+pub struct Chat {
+    pub id: Uuid,
+    pub direct: bool,
+    pub name: Option<String>,
+    /// Everyone in it; a group's first member is its admin.
+    pub members: Vec<Talker>,
+    /// How many of its messages each member (in `members`' order) has read.
+    pub read: Vec<i64>,
+    pub created_at: OffsetDateTime,
+}
+
+/// A message in a sample chat.
+#[derive(Debug, Clone)]
+pub struct ChatMessage {
+    pub id: Uuid,
+    pub chat: usize,
+    /// Its number in the chat, from 1.
+    pub seq: i64,
+    /// Never the owner: sample data doesn't put words in a real person's mouth.
+    pub author: Talker,
+    pub body: String,
+    pub created_at: OffsetDateTime,
 }
 
 /// The reactions, with how often each is chosen.
@@ -329,6 +369,7 @@ pub fn generate(people: u32, seed: u64, now: OffsetDateTime) -> anyhow::Result<S
     build_groups(&mut d, &mut org, &structure, now);
     build_posts(&mut d, &mut org, &structure, now)?;
     build_engagement(&mut d, &mut org, now)?;
+    build_chats(&mut d, &mut org, &structure, now);
     Ok(org)
 }
 
@@ -930,6 +971,140 @@ fn build_posts(
     Ok(())
 }
 
+/// Chats over the two weeks before `now`: one-to-ones between colleagues in a department and
+/// between people and their managers, groups of a manager and their team, and three one-to-ones
+/// and a group with the owner adding sample data, whose messages they haven't read.
+fn build_chats(d: &mut Dice, org: &mut SampleOrg, structure: &Structure, now: OffsetDateTime) {
+    let mut pairs: HashSet<(usize, usize)> = HashSet::new();
+    let mut directs: Vec<(usize, usize)> = Vec::new();
+    let mut pair = |a: usize, b: usize, directs: &mut Vec<(usize, usize)>| {
+        if a != b && pairs.insert((a.min(b), a.max(b))) {
+            directs.push((a, b));
+        }
+    };
+    for (_, people) in &structure.departments {
+        for &person in people {
+            if people.len() > 1 && d.chance(0.5) {
+                let other = people[d.below(people.len())];
+                pair(person, other, &mut directs);
+            }
+            if let Some(manager) = org.people[person].manager
+                && d.chance(0.3)
+            {
+                pair(person, manager, &mut directs);
+            }
+        }
+    }
+    for (a, b) in directs {
+        let members = vec![Talker::Person(a), Talker::Person(b)];
+        add_chat(d, org, true, None, members, now);
+    }
+    let mut teams: HashMap<usize, Vec<usize>> = HashMap::new();
+    for (person, p) in org.people.iter().enumerate() {
+        if let Some(manager) = p.manager {
+            teams.entry(manager).or_default().push(person);
+        }
+    }
+    let mut managers: Vec<usize> = teams.keys().copied().collect();
+    managers.sort_unstable();
+    for manager in managers {
+        let team = &teams[&manager];
+        if team.len() < 2 || !d.chance(0.5) {
+            continue;
+        }
+        let mut members = vec![Talker::Person(manager)];
+        members.extend(
+            team.iter()
+                .take(chat::MAX_MEMBERS - 1)
+                .map(|&p| Talker::Person(p)),
+        );
+        let name = d
+            .chance(0.6)
+            .then(|| (*d.pick(text::CHAT_NAMES)).to_owned());
+        add_chat(d, org, false, name, members, now);
+    }
+
+    // The owner's: the chief executive and two others say hello, and a small group welcomes them.
+    let mut others: Vec<usize> = d
+        .sample(org.people.len(), 6)
+        .into_iter()
+        .filter(|&p| p != structure.ceo)
+        .collect();
+    others.truncate(5);
+    for person in std::iter::once(structure.ceo).chain(others.iter().copied().take(2)) {
+        add_chat(
+            d,
+            org,
+            true,
+            None,
+            vec![Talker::Person(person), Talker::Owner],
+            now,
+        );
+    }
+    let mut welcome = vec![Talker::Person(structure.ceo), Talker::Owner];
+    welcome.extend(others.iter().skip(2).map(|&p| Talker::Person(p)));
+    add_chat(d, org, false, Some("Welcome crew".to_owned()), welcome, now);
+}
+
+/// Adds a chat of `members` with 3 to 12 messages by its sample people, started in the last two
+/// weeks. Its sample people have read most of it, and at least up to their own last message
+/// (sending marks a chat read); the owner has read none of it.
+fn add_chat(
+    d: &mut Dice,
+    org: &mut SampleOrg,
+    direct: bool,
+    name: Option<String>,
+    members: Vec<Talker>,
+    now: OffsetDateTime,
+) {
+    let latest = now - Duration::seconds(30);
+    let created_at = now
+        - Duration::days(i64::from(d.range(1, 14)))
+        - Duration::seconds(i64::from(d.range(0, 86_399)));
+    let chat = org.chats.len();
+    let authors: Vec<Talker> = members
+        .iter()
+        .copied()
+        .filter(|talker| *talker != Talker::Owner)
+        .collect();
+    let count = d.range(3, 12);
+    let mut last_own: HashMap<Talker, i64> = HashMap::new();
+    let mut at = created_at;
+    for seq in 1..=i64::from(count) {
+        at = d.after(at, Duration::minutes(45), latest);
+        let author = *d.pick(&authors);
+        last_own.insert(author, seq);
+        org.chat_messages.push(ChatMessage {
+            id: d.id_at(at),
+            chat,
+            seq,
+            author,
+            body: text::chat_line(d),
+            created_at: at,
+        });
+    }
+    let total = i64::from(count);
+    let read = members
+        .iter()
+        .map(|talker| {
+            let read = match talker {
+                Talker::Owner => 0,
+                Talker::Person(_) if d.chance(0.7) => total,
+                Talker::Person(_) => i64::from(d.range(0, count)),
+            };
+            read.max(last_own.get(talker).copied().unwrap_or(0))
+        })
+        .collect();
+    org.chats.push(Chat {
+        id: d.id_at(created_at),
+        direct,
+        name,
+        members,
+        read,
+        created_at,
+    });
+}
+
 fn build_engagement(d: &mut Dice, org: &mut SampleOrg, now: OffsetDateTime) -> anyhow::Result<()> {
     let latest = now - Duration::seconds(30);
     let reaction_weights: Vec<u32> = REACTIONS.iter().map(|(_, weight)| *weight).collect();
@@ -1395,6 +1570,12 @@ mod tests {
                 assert_eq!(body, comment.body);
                 assert_eq!(extracted.mentions, comment.mentions);
             }
+            for message in &org.chat_messages {
+                let (body, _) =
+                    posts::check_markdown(&message.body, chat::messages::MAX_BODY, "message")
+                        .expect("a valid message body");
+                assert_eq!(body, message.body);
+            }
             for poll in &org.polls {
                 assert!((2..=10).contains(&poll.options.len()));
                 let distinct: HashSet<String> = poll
@@ -1593,6 +1774,71 @@ mod tests {
     }
 
     #[test]
+    fn chats_follow_the_rules() {
+        for size in [50, 300, 3000] {
+            let org = org(size);
+            let mut pairs = HashSet::new();
+            let mut owners = (0, 0);
+            for chat in &org.chats {
+                let distinct: HashSet<Talker> = chat.members.iter().copied().collect();
+                assert_eq!(distinct.len(), chat.members.len(), "nobody twice");
+                assert_eq!(chat.read.len(), chat.members.len());
+                if chat.direct {
+                    assert_eq!(chat.members.len(), 2);
+                    assert_eq!(chat.name, None);
+                    let mut pair = chat.members.clone();
+                    pair.sort_by_key(|talker| match talker {
+                        Talker::Person(index) => *index,
+                        Talker::Owner => usize::MAX,
+                    });
+                    assert!(pairs.insert(pair), "one one-to-one per pair");
+                } else {
+                    assert!((2..=chat::MAX_MEMBERS).contains(&chat.members.len()));
+                }
+                if chat.members.contains(&Talker::Owner) {
+                    if chat.direct {
+                        owners.0 += 1;
+                    } else {
+                        owners.1 += 1;
+                    }
+                }
+            }
+            assert_eq!(
+                owners,
+                (3, 1),
+                "three one-to-ones and a group with the owner"
+            );
+            assert!(org.chats.len() > size as usize / 4, "{}", org.chats.len());
+            let mut next = vec![1_i64; org.chats.len()];
+            let mut last_at = vec![None; org.chats.len()];
+            let mut last_own: HashMap<(usize, Talker), i64> = HashMap::new();
+            for message in &org.chat_messages {
+                let chat = &org.chats[message.chat];
+                assert_ne!(message.author, Talker::Owner, "nothing in the owner's name");
+                assert!(chat.members.contains(&message.author));
+                assert_eq!(message.seq, next[message.chat], "numbered 1, 2, 3...");
+                next[message.chat] += 1;
+                assert!(message.created_at > chat.created_at && message.created_at < NOW());
+                assert!(last_at[message.chat].is_none_or(|at| at <= message.created_at));
+                last_at[message.chat] = Some(message.created_at);
+                last_own.insert((message.chat, message.author), message.seq);
+            }
+            for (index, chat) in org.chats.iter().enumerate() {
+                let count = next[index] - 1;
+                assert!((3..=12).contains(&count));
+                for (member, read) in chat.members.iter().zip(&chat.read) {
+                    assert!((0..=count).contains(read));
+                    let own = last_own.get(&(index, *member)).copied().unwrap_or(0);
+                    assert!(*read >= own, "sending marks a chat read");
+                    if *member == Talker::Owner {
+                        assert_eq!(*read, 0, "the owner has read none of it");
+                    }
+                }
+            }
+        }
+    }
+
+    #[test]
     fn the_same_seed_gives_the_same_organisation() {
         let (a, b) = (org(300), generate(300, SEED, NOW()).unwrap());
         let summary = |org: &SampleOrg| {
@@ -1608,6 +1854,10 @@ mod tests {
                 org.comments
                     .iter()
                     .map(|c| (c.id, c.body.clone()))
+                    .collect::<Vec<_>>(),
+                org.chat_messages
+                    .iter()
+                    .map(|m| (m.id, m.body.clone()))
                     .collect::<Vec<_>>(),
                 org.counts(),
             )

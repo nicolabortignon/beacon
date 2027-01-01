@@ -1,0 +1,478 @@
+//! Messages in a conversation: reading them in pages, sending them (safe to retry with an
+//! `Idempotency-Key`), and the caller's "last read" marker.
+//!
+//! Each message gets the next number in its conversation (`seq`) under the conversation's row
+//! lock, so numbers follow commit order with no gaps. Numbers stay on the server: clients see IDs
+//! and times, in the order given. Members see the messages numbered above their `history_from`.
+
+use std::collections::HashMap;
+
+use axum::Json;
+use axum::extract::{Path, State};
+use axum::http::{HeaderMap, StatusCode};
+use axum::response::{IntoResponse, Response};
+use serde::{Deserialize, Serialize};
+use sqlx::{PgConnection, PgExecutor};
+use time::OffsetDateTime;
+use utoipa::{IntoParams, ToSchema};
+use uuid::Uuid;
+
+use super::{ConversationKind, ConversationMessage, Membership, lock, membership};
+use crate::AppState;
+use crate::auth::rate_limit::{self, Limit};
+use crate::auth::session::AuthSession;
+use crate::content::Extracted;
+use crate::http::{ApiError, ApiJson, ApiQuery, Problem};
+use crate::notifications::{self, UnreadCounts};
+use crate::page::{self, Cursor};
+use crate::policy;
+use crate::posts;
+use crate::realtime::{self, Change, Scope};
+use crate::users::UserSummary;
+
+/// Longest message body, in characters (code points) after trimming.
+pub const MAX_BODY: usize = 4_000;
+
+/// A page of a conversation's messages.
+#[derive(Debug, Serialize, ToSchema)]
+#[serde(rename_all = "camelCase")]
+pub struct ConversationMessagesPage {
+    /// Oldest first within the page; the first page holds the newest messages.
+    pub items: Vec<ConversationMessage>,
+    /// Pass as `before` for the page of older messages; `null` on the oldest page the caller
+    /// can see.
+    #[schema(required = true)]
+    pub older_cursor: Option<String>,
+}
+
+/// Send a message.
+#[derive(Debug, Deserialize, ToSchema)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct SendMessageRequest {
+    /// Beacon Markdown: 1 to 4,000 characters after trimming, at least one of them visible,
+    /// mentioning at most 50 people and using at most 30 hashtags.
+    #[schema(
+        example = "Lunch at 12:30, @[Ada Lovelace](user:0190f5a4-1c2d-7e3f-8a9b-0c1d2e3f4a5b)?"
+    )]
+    pub body: String,
+}
+
+/// Mark a conversation read.
+#[derive(Debug, Deserialize, ToSchema)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct MarkConversationReadRequest {
+    /// Read up to and including this message: pass the newest one shown, so any that arrived
+    /// since stay unread. Left out: up to the newest message.
+    #[serde(default, deserialize_with = "crate::groups::not_null")]
+    #[schema(nullable = false)]
+    pub up_to: Option<Uuid>,
+}
+
+/// Message list query parameters.
+#[derive(Debug, Deserialize, IntoParams)]
+#[into_params(parameter_in = Query)]
+pub struct MessagesQuery {
+    /// The `olderCursor` of the page after this one: loads the messages before it.
+    pub before: Option<String>,
+    /// Page size, 1 to 50 (default 20).
+    #[param(value_type = Option<u32>, minimum = 1, maximum = 50)]
+    pub limit: Option<String>,
+}
+
+/// Where a page of messages starts: its oldest message's ID (never its number).
+#[derive(Debug, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct MessageCursor {
+    #[serde(rename = "m")]
+    message: Uuid,
+}
+
+impl Cursor for MessageCursor {}
+
+/// A message as stored, with its author.
+#[derive(Debug, sqlx::FromRow)]
+struct MessageRow {
+    id: Uuid,
+    conversation_id: Uuid,
+    seq: i64,
+    body: String,
+    created_at: OffsetDateTime,
+    author_id: Uuid,
+    author_display_name: String,
+    author_job_title: Option<String>,
+    author_department: Option<String>,
+}
+
+impl MessageRow {
+    fn into_message(self) -> ConversationMessage {
+        ConversationMessage {
+            id: self.id,
+            conversation_id: self.conversation_id,
+            author: UserSummary {
+                id: self.author_id,
+                display_name: self.author_display_name,
+                job_title: self.author_job_title,
+                department: self.author_department,
+            },
+            body: self.body,
+            created_at: self.created_at,
+        }
+    }
+}
+
+/// Selects [`MessageRow`]s, followed by a `where` clause, as a literal for `concat!`. `msg` is
+/// the message and `a` its author.
+macro_rules! select_messages {
+    () => {
+        "select msg.id, msg.conversation_id, msg.seq, msg.body, msg.created_at, msg.author_id, \
+                a.display_name as author_display_name, a.job_title as author_job_title, \
+                a.department as author_department \
+         from chat_messages msg join users a on a.id = msg.author_id "
+    };
+}
+
+/// The messages `ids`, with their conversations and numbers, in one query: what the realtime
+/// stream delivers with `message.created`. Messages since removed are left out.
+pub(crate) async fn for_delivery<'e>(
+    db: impl PgExecutor<'e>,
+    ids: &[Uuid],
+) -> Result<HashMap<Uuid, (i64, ConversationMessage)>, sqlx::Error> {
+    if ids.is_empty() {
+        return Ok(HashMap::new());
+    }
+    let rows: Vec<MessageRow> =
+        sqlx::query_as(concat!(select_messages!(), "where msg.id = any($1)"))
+            .bind(ids)
+            .fetch_all(db)
+            .await?;
+    Ok(rows
+        .into_iter()
+        .map(|row| (row.id, (row.seq, row.into_message())))
+        .collect())
+}
+
+/// The number of message `id` in `member`'s conversation, if it's one they can see.
+async fn visible_seq<'e>(
+    db: impl PgExecutor<'e>,
+    member: &Membership,
+    id: Uuid,
+) -> Result<Option<i64>, sqlx::Error> {
+    sqlx::query_scalar(
+        "select seq from chat_messages where id = $1 and conversation_id = $2 and seq > $3",
+    )
+    .bind(id)
+    .bind(member.conversation)
+    .bind(member.history_from)
+    .fetch_optional(db)
+    .await
+}
+
+/// [`posts::check_markdown`] for a message, on a blocking thread, since parsing Markdown is CPU
+/// work. Handlers call it before taking any locks and report its verdict after the permission
+/// checks, so outsiders still get their 404 first.
+async fn check_body_in_background(
+    raw: String,
+) -> Result<Result<(String, Extracted), ApiError>, ApiError> {
+    tokio::task::spawn_blocking(move || posts::check_markdown(&raw, MAX_BODY, "message"))
+        .await
+        .map_err(|error| ApiError::Internal(anyhow::Error::new(error)))
+}
+
+/// What a person already sent to a conversation with an `Idempotency-Key`. Keys are per
+/// conversation: one used elsewhere says nothing here, so a key never tells anyone whether a
+/// conversation they left still exists.
+enum Earlier {
+    Nothing,
+    /// The same message: the same body (once line endings and the surrounding whitespace are
+    /// normalised).
+    Same(Box<ConversationMessage>),
+    /// A different message: the key was reused by mistake.
+    Different,
+}
+
+/// What `author` sent to `conversation` with `key`, compared with sending `body`.
+async fn sent_with<'e>(
+    db: impl PgExecutor<'e>,
+    author: Uuid,
+    key: &str,
+    conversation: Uuid,
+    body: &str,
+) -> Result<Earlier, ApiError> {
+    let earlier: Option<MessageRow> = sqlx::query_as(concat!(
+        select_messages!(),
+        "where msg.conversation_id = $3 and msg.author_id = $1 and msg.idempotency_key = $2"
+    ))
+    .bind(author)
+    .bind(key)
+    .bind(conversation)
+    .fetch_optional(db)
+    .await?;
+    Ok(match earlier {
+        None => Earlier::Nothing,
+        Some(row) if row.body == posts::normalise_body(body) => {
+            Earlier::Same(Box::new(row.into_message()))
+        }
+        Some(_) => Earlier::Different,
+    })
+}
+
+fn reused_key() -> ApiError {
+    ApiError::invalid(
+        "Idempotency-Key",
+        "This key was already used for a different message. Use a new key for each message.",
+    )
+}
+
+/// A conversation's messages
+///
+/// The messages of one of the caller's conversations that they can see (those sent since they
+/// joined): the newest page first, oldest first within each page. `olderCursor` loads the page
+/// before.
+#[utoipa::path(
+    get,
+    path = "/v1/conversations/{id}/messages",
+    tag = "chat",
+    operation_id = "listConversationMessages",
+    security(("session" = []), ("bearer" = [])),
+    params(("id" = Uuid, Path, description = "The conversation's ID."), MessagesQuery),
+    responses(
+        (status = 200, description = "A page of messages.", body = ConversationMessagesPage),
+        (status = 401, description = "`unauthorized`.", body = Problem, content_type = "application/problem+json"),
+        (status = 404, description = "`not_found`: no such conversation the caller is in.", body = Problem, content_type = "application/problem+json"),
+        (status = 422, description = "`validation_failed`: a bad `limit` or `before`.", body = Problem, content_type = "application/problem+json"),
+    ),
+)]
+pub(crate) async fn list(
+    auth: AuthSession,
+    Path(id): Path<String>,
+    ApiQuery(query): ApiQuery<MessagesQuery>,
+) -> Result<Json<ConversationMessagesPage>, ApiError> {
+    let member = membership(&auth.db, &id, auth.user.id).await?;
+    let limit = page::limit(query.limit.as_deref(), page::DEFAULT_LIMIT, page::MAX_LIMIT)?;
+    let invalid_cursor = || ApiError::invalid("before", "This cursor isn't valid for this list.");
+    let before =
+        match MessageCursor::decode(query.before.as_deref()).map_err(|_| invalid_cursor())? {
+            None => None,
+            Some(cursor) => Some(
+                visible_seq(&auth.db, &member, cursor.message)
+                    .await?
+                    .ok_or_else(invalid_cursor)?,
+            ),
+        };
+    // The membership is checked again in the same statement, so a page read as the caller is
+    // removed holds nothing sent after.
+    let rows: Vec<MessageRow> = sqlx::query_as(concat!(
+        select_messages!(),
+        "join conversation_members m on m.conversation_id = msg.conversation_id and m.user_id = $2 \
+         where msg.conversation_id = $1 and ",
+        crate::policy::sql_sees_message!(),
+        " and ($3::int8 is null or msg.seq < $3) \
+         order by msg.seq desc limit $4"
+    ))
+    .bind(member.conversation)
+    .bind(auth.user.id)
+    .bind(before)
+    .bind(limit + 1)
+    .fetch_all(&auth.db)
+    .await?;
+    let (mut rows, older_cursor) = page::split(rows, limit, |oldest: &MessageRow| MessageCursor {
+        message: oldest.id,
+    });
+    rows.reverse();
+    Ok(Json(ConversationMessagesPage {
+        items: rows.into_iter().map(MessageRow::into_message).collect(),
+        older_cursor,
+    }))
+}
+
+/// Send a message
+///
+/// Sends a message to one of the caller's conversations, and marks the conversation read up to
+/// it. Its members get `message.created`, with the message. Not to a one-to-one with someone
+/// whose account is deactivated (`forbidden`). With an `Idempotency-Key`, repeating the request
+/// (same conversation, same body) returns the message already sent with `200` instead of sending
+/// it again; reusing the key in the same conversation for a different message is
+/// `validation_failed` on `Idempotency-Key`. Keys are per conversation. 60 messages a minute per
+/// person.
+#[utoipa::path(
+    post,
+    path = "/v1/conversations/{id}/messages",
+    tag = "chat",
+    operation_id = "sendMessage",
+    security(("session" = []), ("bearer" = [])),
+    params(
+        ("id" = Uuid, Path, description = "The conversation's ID."),
+        ("Idempotency-Key" = Option<String>, Header, description = "1 to 64 visible ASCII characters, unique per message in the conversation: repeating it returns the message it sent."),
+    ),
+    request_body = SendMessageRequest,
+    responses(
+        (status = 201, description = "Sent.", body = ConversationMessage),
+        (status = 200, description = "Already sent with this `Idempotency-Key`: that message.", body = ConversationMessage),
+        (status = 401, description = "`unauthorized`.", body = Problem, content_type = "application/problem+json"),
+        (status = 403, description = "`forbidden`: a one-to-one with someone whose account is deactivated.", body = Problem, content_type = "application/problem+json"),
+        (status = 404, description = "`not_found`: no such conversation the caller is in.", body = Problem, content_type = "application/problem+json"),
+        (status = 422, description = "`validation_failed`: the body, or an `Idempotency-Key` that's malformed or was used for a different message.", body = Problem, content_type = "application/problem+json"),
+        (status = 429, description = "`rate_limited`.", body = Problem, content_type = "application/problem+json"),
+    ),
+)]
+pub(crate) async fn send(
+    State(state): State<AppState>,
+    auth: AuthSession,
+    Path(id): Path<String>,
+    headers: HeaderMap,
+    ApiJson(request): ApiJson<SendMessageRequest>,
+) -> Result<Response, ApiError> {
+    let checked = check_body_in_background(request.body.clone()).await?;
+    let key = posts::idempotency_key(&headers);
+    let mut tx = auth.db.begin().await?;
+    let member = lock(&mut tx, &id, auth.user.id).await?;
+    let earlier = match &key {
+        Ok(Some(key)) => {
+            sent_with(
+                &mut *tx,
+                auth.user.id,
+                key,
+                member.conversation,
+                &request.body,
+            )
+            .await?
+        }
+        _ => Earlier::Nothing,
+    };
+    if let Earlier::Same(message) = earlier {
+        return Ok((StatusCode::OK, Json(message)).into_response());
+    }
+    policy::send_message(member.kind, Some(member.role), member.others_active)?;
+    let key = key?;
+    if matches!(earlier, Earlier::Different) {
+        return Err(reused_key());
+    }
+    let (body, _) = checked?;
+    state
+        .rate_limiter()
+        .check(&[(Limit::ChatMessage, rate_limit::user_key(auth.user.id))])?;
+    let seq: i64 = sqlx::query_scalar(
+        "update conversations set last_seq = last_seq + 1 where id = $1 returning last_seq",
+    )
+    .bind(member.conversation)
+    .fetch_one(&mut *tx)
+    .await?;
+    let inserted: Option<Uuid> = sqlx::query_scalar(
+        "insert into chat_messages (id, conversation_id, seq, author_id, body, idempotency_key) \
+         values ($1, $2, $3, $4, $5, $6) on conflict (conversation_id, author_id, idempotency_key) do nothing \
+         returning id",
+    )
+    .bind(Uuid::now_v7())
+    .bind(member.conversation)
+    .bind(seq)
+    .bind(auth.user.id)
+    .bind(&body)
+    .bind(key.as_deref())
+    .fetch_optional(&mut *tx)
+    .await?;
+    let Some(message_id) = inserted else {
+        // A request with the same key got there first: nothing of this one is kept.
+        drop(tx);
+        let key = key.as_deref().unwrap_or_default();
+        return match sent_with(&auth.db, auth.user.id, key, member.conversation, &body).await? {
+            Earlier::Same(message) => Ok((StatusCode::OK, Json(message)).into_response()),
+            Earlier::Different => Err(reused_key()),
+            Earlier::Nothing => Err(anyhow::anyhow!("the message with this key vanished").into()),
+        };
+    };
+    // A one-to-one starts with its first message: until then its times read as now, so that's
+    // when it was started, and when both people joined.
+    if seq == 1 && member.kind == ConversationKind::Direct {
+        sqlx::query("update conversations set created_at = now() where id = $1")
+            .bind(member.conversation)
+            .execute(&mut *tx)
+            .await?;
+        sqlx::query("update conversation_members set joined_at = now() where conversation_id = $1")
+            .bind(member.conversation)
+            .execute(&mut *tx)
+            .await?;
+    }
+    // Sending a message means having read what came before it.
+    sqlx::query(
+        "update conversation_members set last_read_seq = $3 \
+         where conversation_id = $1 and user_id = $2",
+    )
+    .bind(member.conversation)
+    .bind(auth.user.id)
+    .bind(seq)
+    .execute(&mut *tx)
+    .await?;
+    realtime::emit(
+        &mut tx,
+        [(
+            Scope::Conversation(member.conversation),
+            Change::MessageCreated { message_id },
+        )],
+    )
+    .await?;
+    let message = load(&mut tx, message_id).await?;
+    tx.commit().await?;
+    state.realtime().wake();
+    Ok((StatusCode::CREATED, Json(message)).into_response())
+}
+
+/// Message `id`, as it is now.
+async fn load(conn: &mut PgConnection, id: Uuid) -> Result<ConversationMessage, ApiError> {
+    let row: MessageRow = sqlx::query_as(concat!(select_messages!(), "where msg.id = $1"))
+        .bind(id)
+        .fetch_optional(conn)
+        .await?
+        .ok_or_else(|| anyhow::anyhow!("a message vanished"))?;
+    Ok(row.into_message())
+}
+
+/// Mark a conversation read
+///
+/// Moves the caller's "last read" marker in one of their conversations up to the newest message,
+/// or up to `upTo`, and answers with their unread counts. The marker never moves back, so marking
+/// an older message read changes nothing. 300 a minute per person.
+#[utoipa::path(
+    post,
+    path = "/v1/conversations/{id}/read",
+    tag = "chat",
+    operation_id = "markConversationRead",
+    security(("session" = []), ("bearer" = [])),
+    params(("id" = Uuid, Path, description = "The conversation's ID.")),
+    request_body = MarkConversationReadRequest,
+    responses(
+        (status = 200, description = "Marked read: the caller's unread counts now.", body = UnreadCounts),
+        (status = 401, description = "`unauthorized`.", body = Problem, content_type = "application/problem+json"),
+        (status = 404, description = "`not_found`: no such conversation the caller is in.", body = Problem, content_type = "application/problem+json"),
+        (status = 422, description = "`validation_failed`: `upTo` isn't a message of this conversation the caller can see.", body = Problem, content_type = "application/problem+json"),
+        (status = 429, description = "`rate_limited`.", body = Problem, content_type = "application/problem+json"),
+    ),
+)]
+pub(crate) async fn mark_read(
+    State(state): State<AppState>,
+    auth: AuthSession,
+    Path(id): Path<String>,
+    ApiJson(request): ApiJson<MarkConversationReadRequest>,
+) -> Result<Json<UnreadCounts>, ApiError> {
+    let member = membership(&auth.db, &id, auth.user.id).await?;
+    let up_to = match request.up_to {
+        None => member.last_seq,
+        Some(message) => visible_seq(&auth.db, &member, message)
+            .await?
+            .ok_or_else(|| ApiError::invalid("upTo", "Choose a message of this conversation."))?,
+    };
+    state
+        .rate_limiter()
+        .check(&[(Limit::ChatRead, rate_limit::user_key(auth.user.id))])?;
+    sqlx::query(
+        "update conversation_members set last_read_seq = greatest(last_read_seq, $3) \
+         where conversation_id = $1 and user_id = $2",
+    )
+    .bind(member.conversation)
+    .bind(auth.user.id)
+    .bind(up_to)
+    .execute(&auth.db)
+    .await?;
+    Ok(Json(
+        notifications::unread_counts(&auth.db, auth.user.id).await?,
+    ))
+}
