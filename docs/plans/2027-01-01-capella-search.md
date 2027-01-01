@@ -40,7 +40,7 @@
 | Method and path | Request | Response |
 |---|---|---|
 | `GET /search` | `?q=&type=&cursor=&limit=`. `type`: `all` (default), `people`, `groups`, `posts`, `comments`. `limit` 1–50, default 20 | `200 SearchResults` |
-| `GET /search/typeahead` | `?q=&limit=`. `limit` 1–10, default 5 | `200 TypeaheadResults`: the best people and groups for `q`, by name. Empty lists for an empty `q` or one starting with `#` |
+| `GET /search/typeahead` | `?q=&limit=`. `limit` 1–10, default 5 | `200 TypeaheadResults`: people whose names have a word starting with `q` (names starting with it first, then by name), and groups by name (substring and trigram). Empty lists for an empty `q` or one starting with `#` |
 
 - **`type=all`:** `items` holds posts and comments together, in one order. The first page (no `cursor`) also carries `topPeople` and `topGroups`, the best 3 of each, with `morePeople` and `moreGroups` saying whether `type=people` or `type=groups` would find more.
 - **Other types:** `items` holds only that kind; `topPeople` and `topGroups` are empty.
@@ -107,7 +107,22 @@ export const SEARCH_LIMITS = {
 
 ### Performance
 - **Target:** under about 100 ms per search in the server, at 3,000 people and tens of thousands of posts and comments, on the Mac; typeahead well under that.
-- **Measured** with `search_timings` (ignored by default: `cargo test -p beacon-server --test search -- --ignored --nocapture search_timings`): 3,000 sample people, their posts and comments multiplied to about 30,000 posts and 100,000+ comments, then the common searches timed over HTTP and their plans printed with `EXPLAIN (ANALYZE, BUFFERS)`. Results are recorded below once measured.
+- **Measured** with `search_timings` (ignored by default: `cargo test --release -p beacon-server --test search -- --ignored --nocapture search_timings`): 3,000 sample people, their posts and comments copied further back in time to 30,000 posts and about 79,000 comments, searched by someone in every group (the largest sets to filter). Medians of five runs over HTTP, release build, on the Mac (2027-01-01, with other agents building alongside):
+
+  | Search | Median |
+  |---|---|
+  | `type=all`, the most common word in posts (6,800 posts match) | 34 ms |
+  | `type=posts`, two common words (3,360 match) | 17 ms |
+  | `type=comments`, a common word | 14 ms |
+  | `type=all`, a rare word | 35 ms |
+  | `type=posts`, the most used hashtag | 8 ms |
+  | `type=people`, a name (94 match) | 11 ms |
+  | `type=people`, `sam` (in every sample address, `@sample.invalid`, so all 3,000 match) | 31 ms |
+  | `type=groups` | 18 ms |
+  | typeahead, 1 to 4 letters | 13–16 ms |
+
+  The full-text query itself takes 8 ms for the most common word (`EXPLAIN ANALYZE`: a bitmap scan of `posts_search_idx`, then a top-N sort of the 6,800 ranks). The rest is the page's snippets, people and groups, and round trips.
+- **Fixed on the way:** Postgres costs pg_trgm's word-similarity operator as if it were free, so the directory's people search read every row and computed each similarity: 19 ms at 3,000 people whatever the query. The people search now runs with sequential scans off, so it uses the trigram index: 1.5 ms for a name (the directory benefits too). A query that matches everyone (part of the shared email domain) still scores every row, about 21 ms. Typeahead matches names by word prefix instead, which stays cheap even for one or two letters.
 
 ---
 
