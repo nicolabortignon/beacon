@@ -1,43 +1,32 @@
 // The engagement API (v0.0.4): comments, reactions, seen-by and polls, and parsing the engagement a
-// post carries. Strict, in the style of groupsApi.ts: a part that is there must be well-formed, or it
-// reads as malformed (undefined), and lists drop malformed entries so one bad record doesn't hide the
-// rest. Flags follow the usual rule: only `true` counts, so the app never offers more than the server
-// allows. A reaction type from a newer server is ignored, because the app can't draw it.
-//
-// Until the server's OpenAPI contract has the engagement endpoints (and @beacon/api is regenerated),
-// this module is the one place that knows their paths and answers, typed with @beacon/core's
-// engagement types. Integration then switches the paths to contractPath and the types to
-// ResponseJson here, and nowhere else.
+// post carries. Compiled against the server's OpenAPI contract as generated into @beacon/api
+// (./contract.ts), as groupsApi.ts is: paths, request bodies, queries and answers. Strict, in the
+// style of groupsApi.ts: a part that is there must be well-formed, or it reads as malformed
+// (undefined), and lists drop malformed entries so one bad record doesn't hide the rest. Flags follow
+// the usual rule: only `true` counts, so the app never offers more than the server allows. A reaction
+// type from a newer server is ignored, because the app can't draw it.
 
 import type { components } from '@beacon/api';
-import {
-  IDEMPOTENCY_KEY_HEADER,
-  REACTION_TYPES,
-  type Comment,
-  type CommentViewer,
-  type CommentsPage,
-  type CreateCommentRequest,
-  type Page,
-  type Poll,
-  type ReactionSummary,
-  type Reactor,
-  type ReactorsPage,
-  type RepliesPage,
-  type SeenByEntry,
-  type SeenByPage,
-  type SeenPostsRequest,
-  type SetReactionRequest,
-  type UpdateCommentRequest,
-  type Voter,
-  type VoteRequest,
-  type VotersPage,
-} from '@beacon/core';
+import { IDEMPOTENCY_KEY_HEADER, REACTION_TYPES, type Comment, type CommentViewer, type CommentsPage, type Page, type Reactor, type SeenByEntry, type Voter } from '@beacon/core';
 import { parseUserSummary } from './accountsApi';
 import { isRecord, type ApiClient, type ApiResult } from './api';
+import { contractPath, type QueryParams, type RequestJson, type ResponseJson } from './contract';
 import { nullableText, parseEvery, parseList, wholeNumber } from './parsing';
 
 type Schemas = components['schemas'];
 type ReactionType = Schemas['ReactionType'];
+
+type CommentsQuery = QueryParams<'/posts/{id}/comments', 'get'>;
+type CursorPageQuery = QueryParams<'/comments/{id}/replies', 'get'>;
+type ReactorsQuery = QueryParams<'/posts/{id}/reactions', 'get'>;
+
+/** What the post and the comment reaction endpoints both answer, to setting and to removing a reaction. */
+type ReactionAnswer = ResponseJson<'/posts/{id}/reaction', 'put'> &
+  ResponseJson<'/posts/{id}/reaction', 'delete'> &
+  ResponseJson<'/comments/{id}/reaction', 'put'> &
+  ResponseJson<'/comments/{id}/reaction', 'delete'>;
+/** What the post and the comment "who reacted" endpoints both answer. */
+type ReactorsAnswer = ResponseJson<'/posts/{id}/reactions', 'get'> & ResponseJson<'/comments/{id}/reactions', 'get'>;
 
 /** Comments and replies per page: the server's default (it allows up to 50). */
 export const COMMENT_PAGE_SIZE = 20;
@@ -49,17 +38,20 @@ export type ReactionTarget = { readonly kind: 'post'; readonly id: string } | { 
 
 export interface CursorQuery {
   /** Null for the first page. */
-  readonly cursor?: string | null;
-  readonly limit?: number;
+  readonly cursor?: CursorPageQuery['cursor'] | null;
+  readonly limit?: CursorPageQuery['limit'];
 }
 
-/** A path under `/api/v1`, with each ID percent-encoded: path`/posts/${id}/comments`. */
-function path(strings: TemplateStringsArray, ...ids: readonly string[]): string {
-  return strings.reduce((result, part, index) => result + part + (index < ids.length ? encodeURIComponent(ids[index] ?? '') : ''), '');
+function reactionPath(target: ReactionTarget): string {
+  return target.kind === 'post' ? contractPath('/posts/{id}/reaction', { id: target.id }) : contractPath('/comments/{id}/reaction', { id: target.id });
 }
 
-function targetPath(target: ReactionTarget, rest: string): string {
-  return target.kind === 'post' ? path`/posts/${target.id}` + rest : path`/comments/${target.id}` + rest;
+function reactorsPath(target: ReactionTarget): string {
+  return target.kind === 'post' ? contractPath('/posts/{id}/reactions', { id: target.id }) : contractPath('/comments/{id}/reactions', { id: target.id });
+}
+
+function cursorPage(query: CursorQuery, defaultLimit: number): CursorPageQuery {
+  return { cursor: query.cursor ?? undefined, limit: query.limit ?? defaultLimit };
 }
 
 // Comments
@@ -71,20 +63,17 @@ function targetPath(target: ReactionTarget, rest: string): string {
 export function listComments(
   api: ApiClient,
   postId: string,
-  query: { readonly before?: string | null; readonly limit?: number },
+  query: { readonly before?: CommentsQuery['before'] | null; readonly limit?: CommentsQuery['limit'] },
   signal?: AbortSignal,
-): Promise<ApiResult<CommentsPage>> {
-  return api.request('GET', path`/posts/${postId}/comments`, {
-    query: { before: query.before ?? undefined, limit: query.limit ?? COMMENT_PAGE_SIZE },
-    signal,
-    parse: parseCommentsPage,
-  });
+): Promise<ApiResult<ResponseJson<'/posts/{id}/comments', 'get'>>> {
+  const params: CommentsQuery = { before: query.before ?? undefined, limit: query.limit ?? COMMENT_PAGE_SIZE };
+  return api.request('GET', contractPath('/posts/{id}/comments', { id: postId }), { query: params, signal, parse: parseCommentsPage });
 }
 
 /** `GET /comments/{id}/replies`: oldest first. */
-export function listReplies(api: ApiClient, commentId: string, query: CursorQuery, signal?: AbortSignal): Promise<ApiResult<RepliesPage>> {
-  return api.request('GET', path`/comments/${commentId}/replies`, {
-    query: { cursor: query.cursor ?? undefined, limit: query.limit ?? COMMENT_PAGE_SIZE },
+export function listReplies(api: ApiClient, commentId: string, query: CursorQuery, signal?: AbortSignal): Promise<ApiResult<ResponseJson<'/comments/{id}/replies', 'get'>>> {
+  return api.request('GET', contractPath('/comments/{id}/replies', { id: commentId }), {
+    query: cursorPage(query, COMMENT_PAGE_SIZE),
     signal,
     parse: pageOf(parseComment),
   });
@@ -95,9 +84,14 @@ export function listReplies(api: ApiClient, commentId: string, query: CursorQuer
  * answer) returns the original comment instead of a duplicate. A `parentId` that names a reply
  * attaches the comment to that reply's parent.
  */
-export function createComment(api: ApiClient, postId: string, request: CreateCommentRequest, idempotencyKey?: string): Promise<ApiResult<Comment>> {
-  const body: CreateCommentRequest = { body: request.body, parentId: request.parentId ?? null };
-  return api.request('POST', path`/posts/${postId}/comments`, {
+export function createComment(
+  api: ApiClient,
+  postId: string,
+  request: RequestJson<'/posts/{id}/comments', 'post'>,
+  idempotencyKey?: string,
+): Promise<ApiResult<ResponseJson<'/posts/{id}/comments', 'post', 201>>> {
+  const body: RequestJson<'/posts/{id}/comments', 'post'> = { body: request.body, parentId: request.parentId ?? null };
+  return api.request('POST', contractPath('/posts/{id}/comments', { id: postId }), {
     body,
     headers: idempotencyKey === undefined ? undefined : { [IDEMPOTENCY_KEY_HEADER]: idempotencyKey },
     parse: parseComment,
@@ -105,41 +99,38 @@ export function createComment(api: ApiClient, postId: string, request: CreateCom
 }
 
 /** `PATCH /comments/{id}`: the server keeps the old text as a revision. */
-export function editComment(api: ApiClient, commentId: string, body: string): Promise<ApiResult<Comment>> {
-  const request: UpdateCommentRequest = { body };
-  return api.request('PATCH', path`/comments/${commentId}`, { body: request, parse: parseComment });
+export function editComment(api: ApiClient, commentId: string, body: string): Promise<ApiResult<ResponseJson<'/comments/{id}', 'patch'>>> {
+  const request: RequestJson<'/comments/{id}', 'patch'> = { body };
+  return api.request('PATCH', contractPath('/comments/{id}', { id: commentId }), { body: request, parse: parseComment });
 }
 
 /** `DELETE /comments/{id}`: deleting a top-level comment hides its replies too. */
 export function deleteComment(api: ApiClient, commentId: string): Promise<ApiResult<void>> {
-  return api.request('DELETE', path`/comments/${commentId}`);
+  return api.request('DELETE', contractPath('/comments/{id}', { id: commentId }));
 }
 
 // Reactions
 
 /** `PUT /posts/{id}/reaction` or `PUT /comments/{id}/reaction`: replaces the person's reaction. */
-export function setReaction(api: ApiClient, target: ReactionTarget, type: ReactionType): Promise<ApiResult<ReactionSummary>> {
-  const body: SetReactionRequest = { type };
-  return api.request('PUT', targetPath(target, '/reaction'), { body, parse: parseReactionSummary });
+export function setReaction(api: ApiClient, target: ReactionTarget, type: ReactionType): Promise<ApiResult<ReactionAnswer>> {
+  const body: RequestJson<'/posts/{id}/reaction', 'put'> & RequestJson<'/comments/{id}/reaction', 'put'> = { type };
+  return api.request('PUT', reactionPath(target), { body, parse: parseReactionSummary });
 }
 
 /** `DELETE /posts/{id}/reaction` or `DELETE /comments/{id}/reaction`. */
-export function removeReaction(api: ApiClient, target: ReactionTarget): Promise<ApiResult<ReactionSummary>> {
-  return api.request('DELETE', targetPath(target, '/reaction'), { parse: parseReactionSummary });
+export function removeReaction(api: ApiClient, target: ReactionTarget): Promise<ApiResult<ReactionAnswer>> {
+  return api.request('DELETE', reactionPath(target), { parse: parseReactionSummary });
 }
 
 /** `GET /posts/{id}/reactions` or `GET /comments/{id}/reactions`: newest first; `type` filters. */
 export function listReactors(
   api: ApiClient,
   target: ReactionTarget,
-  query: CursorQuery & { readonly type?: ReactionType | null },
+  query: CursorQuery & { readonly type?: ReactorsQuery['type'] | null },
   signal?: AbortSignal,
-): Promise<ApiResult<ReactorsPage>> {
-  return api.request('GET', targetPath(target, '/reactions'), {
-    query: { type: query.type ?? undefined, cursor: query.cursor ?? undefined, limit: query.limit ?? PEOPLE_PAGE_SIZE },
-    signal,
-    parse: pageOf(parseReactor),
-  });
+): Promise<ApiResult<ReactorsAnswer>> {
+  const params: ReactorsQuery = { type: query.type ?? undefined, ...cursorPage(query, PEOPLE_PAGE_SIZE) };
+  return api.request('GET', reactorsPath(target), { query: params, signal, parse: pageOf(parseReactor) });
 }
 
 // Seen by
@@ -149,14 +140,14 @@ export function listReactors(
  * read or wrote, and answers 204 either way.
  */
 export function reportPostViews(api: ApiClient, postIds: readonly string[]): Promise<ApiResult<void>> {
-  const body: SeenPostsRequest = { postIds: [...postIds] };
-  return api.request('POST', '/post-views', { body });
+  const body: RequestJson<'/post-views', 'post'> = { postIds: [...postIds] };
+  return api.request('POST', contractPath('/post-views'), { body });
 }
 
 /** `GET /posts/{id}/seen-by`: newest first; for the author and the group's admins and moderators. */
-export function listSeenBy(api: ApiClient, postId: string, query: CursorQuery, signal?: AbortSignal): Promise<ApiResult<SeenByPage>> {
-  return api.request('GET', path`/posts/${postId}/seen-by`, {
-    query: { cursor: query.cursor ?? undefined, limit: query.limit ?? PEOPLE_PAGE_SIZE },
+export function listSeenBy(api: ApiClient, postId: string, query: CursorQuery, signal?: AbortSignal): Promise<ApiResult<ResponseJson<'/posts/{id}/seen-by', 'get'>>> {
+  return api.request('GET', contractPath('/posts/{id}/seen-by', { id: postId }), {
+    query: cursorPage(query, PEOPLE_PAGE_SIZE),
     signal,
     parse: (data) => {
       const page = pageOf(parseSeenByEntry)(data);
@@ -168,25 +159,31 @@ export function listSeenBy(api: ApiClient, postId: string, query: CursorQuery, s
 // Polls
 
 /** `PUT /posts/{id}/poll/votes`: replaces the person's votes. A closed poll answers 409 `poll_closed`. */
-export function votePoll(api: ApiClient, postId: string, optionIds: readonly string[]): Promise<ApiResult<Poll>> {
-  const body: VoteRequest = { optionIds: [...optionIds] };
-  return api.request('PUT', path`/posts/${postId}/poll/votes`, { body, parse: parsePoll });
+export function votePoll(api: ApiClient, postId: string, optionIds: readonly string[]): Promise<ApiResult<ResponseJson<'/posts/{id}/poll/votes', 'put'>>> {
+  const body: RequestJson<'/posts/{id}/poll/votes', 'put'> = { optionIds: [...optionIds] };
+  return api.request('PUT', contractPath('/posts/{id}/poll/votes', { id: postId }), { body, parse: parsePoll });
 }
 
 /** `DELETE /posts/{id}/poll/votes`: withdraws the person's votes. */
-export function withdrawVote(api: ApiClient, postId: string): Promise<ApiResult<Poll>> {
-  return api.request('DELETE', path`/posts/${postId}/poll/votes`, { parse: parsePoll });
+export function withdrawVote(api: ApiClient, postId: string): Promise<ApiResult<ResponseJson<'/posts/{id}/poll/votes', 'delete'>>> {
+  return api.request('DELETE', contractPath('/posts/{id}/poll/votes', { id: postId }), { parse: parsePoll });
 }
 
 /** `POST /posts/{id}/poll/close`: closing a closed poll returns it unchanged. */
-export function closePoll(api: ApiClient, postId: string): Promise<ApiResult<Poll>> {
-  return api.request('POST', path`/posts/${postId}/poll/close`, { parse: parsePoll });
+export function closePoll(api: ApiClient, postId: string): Promise<ApiResult<ResponseJson<'/posts/{id}/poll/close', 'post'>>> {
+  return api.request('POST', contractPath('/posts/{id}/poll/close', { id: postId }), { parse: parsePoll });
 }
 
 /** `GET /posts/{id}/poll/options/{optionId}/voters`: newest first. */
-export function listVoters(api: ApiClient, postId: string, optionId: string, query: CursorQuery, signal?: AbortSignal): Promise<ApiResult<VotersPage>> {
-  return api.request('GET', path`/posts/${postId}/poll/options/${optionId}/voters`, {
-    query: { cursor: query.cursor ?? undefined, limit: query.limit ?? PEOPLE_PAGE_SIZE },
+export function listVoters(
+  api: ApiClient,
+  postId: string,
+  optionId: string,
+  query: CursorQuery,
+  signal?: AbortSignal,
+): Promise<ApiResult<ResponseJson<'/posts/{id}/poll/options/{optionId}/voters', 'get'>>> {
+  return api.request('GET', contractPath('/posts/{id}/poll/options/{optionId}/voters', { id: postId, optionId }), {
+    query: cursorPage(query, PEOPLE_PAGE_SIZE),
     signal,
     parse: pageOf(parseVoter),
   });
