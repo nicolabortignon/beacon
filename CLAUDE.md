@@ -33,6 +33,13 @@ Read before working:
 - **Lockfile conflicts.** If `package-lock.json` conflicts on merge, take `develop`'s copy, re-run `npm install` and commit.
 - **Releases.** Only through `scripts/release.sh X.Y.Z`, which bumps `VERSION` and every manifest, updates the changelog and tags, then pushes develop, main and the tag in one atomic push.
 
+## Working in parallel
+- **Two agents.**
+  - **Martin**, the coordinator, owns features: the milestone plans, their tracks, and merges into `develop`. Track agents that Martin starts work under Martin's name.
+  - **Aston** owns the UI building blocks: the web app shell, shared custom web components, `packages/ui-native` and `packages/tokens`.
+- **Claims board.** `CLAIMS.md` on the `coordination` branch says who is working on what right now. Read it before starting: `git fetch origin coordination && git show origin/coordination:CLAIMS.md`. Claim your work there before writing code, and don't start anything that overlaps someone else's claim. The board explains how to edit it.
+- **Commit trailer.** Both agents commit as the owner, so end every commit message with `Agent: Martin` or `Agent: Aston`.
+
 ## Product rules
 - **Design.**
   - Adobe Spectrum 2 throughout.
