@@ -624,6 +624,44 @@ fn indents() -> Vec<(&'static str, &'static str, Option<u32>)> {
             "[r]: /a\n\n>> [r\n\n]:\n    #",
             None,
         ),
+        // A label alone that a nested block follows, with the same quote markers and indented
+        // from the label's `[` up to 3 columns past it, is text before that block in both
+        // engines.
+        (
+            "a label alone before a nested list",
+            "1. [Shopping list]:\n    - eggs\n    - milk",
+            None,
+        ),
+        (
+            "a label alone before a nested ordered list",
+            "* [Agenda]:\n    1. Intro\n    2. Demo",
+            None,
+        ),
+        (
+            "a label alone in a nested list item before a nested list",
+            "- Plan\n  - [Week 1]:\n    - kickoff",
+            None,
+        ),
+        (
+            "a label alone before a nested list of links",
+            "1. [Links]:\n    * [Docs](https://docs.test/)",
+            None,
+        ),
+        (
+            "a label alone before a nested list in a quote",
+            "> 10. [List]:\n>     - eggs",
+            None,
+        ),
+        (
+            "a label alone before a list indented 4 columns past its bracket",
+            "1. [r]:\n       - x",
+            Some(2),
+        ),
+        (
+            "a label alone before a list with fewer quote markers",
+            ">> 1. [r]:\n       - x",
+            Some(2),
+        ),
         (
             "a label alone with an escaped bracket",
             "[\\]]: /a\n\n>> [\\]]:\n    #",

@@ -389,6 +389,15 @@ const INDENTS: [name: string, source: string, line: number | null][] = [
   ['a later definition with its label over three lines in a quote', '[r]: /a\n\n>> [\n>>  r\n> ]:\n    #', 6],
   ['a label over two lines less indented than its list item', '[r]: /a\n\n123.   [r\n]:\n     #\n        - y', 5],
   ['a label that a blank line ends', '[r]: /a\n\n>> [r\n\n]:\n    #', null],
+  // A label alone that a nested block follows, with the same quote markers and indented from the
+  // label's `[` up to 3 columns past it, is text before that block in both engines.
+  ['a label alone before a nested list', '1. [Shopping list]:\n    - eggs\n    - milk', null],
+  ['a label alone before a nested ordered list', '* [Agenda]:\n    1. Intro\n    2. Demo', null],
+  ['a label alone in a nested list item before a nested list', '- Plan\n  - [Week 1]:\n    - kickoff', null],
+  ['a label alone before a nested list of links', '1. [Links]:\n    * [Docs](https://docs.test/)', null],
+  ['a label alone before a nested list in a quote', '> 10. [List]:\n>     - eggs', null],
+  ['a label alone before a list indented 4 columns past its bracket', '1. [r]:\n       - x', 2],
+  ['a label alone before a list with fewer quote markers', '>> 1. [r]:\n       - x', 2],
   ['a label alone with an escaped bracket', '[\\]]: /a\n\n>> [\\]]:\n    #', 4],
   ['a label alone after two list markers', '- 1. [r]: /a\n\n- 2. [r]:\n         #', 4],
   ['a label alone in a fenced code block', '> - ```\n>   [r]:\n>       #\n>   ```', null],

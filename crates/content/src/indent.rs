@@ -134,6 +134,35 @@ pub(crate) fn label_alone_end(lines: &[&str], open: usize) -> Option<(usize, usi
     alone.then_some((bracket, close))
 }
 
+/// The column of `line[index]`, with tab stops every 4 columns from the start of the line.
+pub(crate) fn column_of(line: &[u8], index: usize) -> usize {
+    line.iter().take(index).fold(0, |column, &byte| {
+        if byte == b'\t' {
+            column + 4 - column % 4
+        } else {
+            column + 1
+        }
+    })
+}
+
+/// Whether `line`, read as `read`, starts a block nested where a label alone whose `[` is at
+/// `column`, on a line with `quote_markers` quote markers, goes on: with as many quote markers,
+/// and its text from that column to 3 columns past it, such as a nested list. Both engines read
+/// such a block as ending the label's paragraph, so the label is text and hides nothing. The same
+/// as `nestsUnderLabel` in `packages/core/src/markdown/indent.ts`.
+pub(crate) fn nests_under_label(
+    line: &[u8],
+    read: &ContinuationLine,
+    column: usize,
+    quote_markers: usize,
+) -> bool {
+    if read.quote_markers != quote_markers || !starts_a_block(&line[read.text_start..]) {
+        return false;
+    }
+    let text_column = column_of(line, read.text_start);
+    text_column >= column && text_column < column + 4
+}
+
 /// Whether `text` starts like a list item, block quote, fenced code block, ATX heading or
 /// thematic break: the blocks markdown-it lets interrupt a paragraph (raw HTML is off).
 fn starts_a_block(text: &[u8]) -> bool {
