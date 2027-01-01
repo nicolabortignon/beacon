@@ -18,7 +18,7 @@ import {
 import {style} from '@react-spectrum/s2/style' with {type: 'macro'};
 import {useInfiniteQuery, useQuery} from '@tanstack/react-query';
 import {useNavigate, useSearch} from '@tanstack/react-router';
-import {type ReactNode, useEffect, useState} from 'react';
+import {type ReactNode, useEffect, useRef, useState} from 'react';
 import {PageHeading} from '../app/PageHeading';
 import {CreateGroupButton} from '../groups/GroupDialogs';
 import {PRIVACY_LABELS, PrivacyIcon} from '../groups/privacy';
@@ -26,22 +26,21 @@ import {errorMessage} from '../lib/errors';
 import {plural} from '../lib/format';
 import {discoverGroupsQuery, myGroupsQuery} from '../lib/groups';
 import {groupHref} from '../lib/links';
+import {useShowMore} from '../lib/useShowMore';
 
 /** Typing pauses this long before Discover is searched. */
 export const GROUP_SEARCH_DELAY_MS = 300;
 
 export type GroupsTab = 'mine' | 'discover';
 
-// The lists scroll inside the page, which fills the window under the 56px header, so Discover
-// can load more groups as it nears its end.
+// The page is as tall as its lists and scrolls with the window, so the version stays at the
+// bottom, after them. Discover shows more groups from a button under its list (see useShowMore).
 const page = style({
   display: 'flex',
   flexDirection: 'column',
   gap: 16,
   width: 'full',
   maxWidth: 960,
-  height: '[calc(100dvh - 56px)]',
-  minHeight: 480,
   padding: {default: 16, md: 32},
   boxSizing: 'border-box'
 });
@@ -56,15 +55,7 @@ const header = style({
 
 const heading = style({font: 'heading-xl', color: 'heading', margin: 0});
 
-const panel = style({
-  display: 'flex',
-  flexDirection: 'column',
-  gap: 16,
-  height: 'full',
-  minHeight: 0,
-  paddingTop: 16,
-  boxSizing: 'border-box'
-});
+const panel = style({display: 'flex', flexDirection: 'column', gap: 16, paddingTop: 16});
 
 /** "Open · 12 members", or with "Archived" for an archived group. */
 function groupLine(group: GroupSummary): string {
@@ -130,21 +121,18 @@ export function GroupsPage() {
           void navigate({
             search: previous => ({...previous, tab: key === 'discover' ? 'discover' : undefined})
           })
-        }
-        styles={style({flexGrow: 1, minHeight: 0})}>
+        }>
         <TabList>
           <Tab id="mine">Your groups</Tab>
           <Tab id="discover">Discover</Tab>
         </TabList>
-        <TabPanel id="mine" styles={style({flexGrow: 1, minHeight: 0})}>
+        <TabPanel id="mine">
           <div className={panel}>
             <MyGroups q={q} />
           </div>
         </TabPanel>
-        <TabPanel id="discover" styles={style({flexGrow: 1, minHeight: 0})}>
-          <div className={panel}>
-            <DiscoverGroups q={q} />
-          </div>
+        <TabPanel id="discover">
+          <DiscoverGroups q={q} />
         </TabPanel>
       </Tabs>
     </div>
@@ -201,71 +189,74 @@ function MyGroups({q}: {q: string}) {
 function DiscoverGroups({q}: {q: string}) {
   const discover = useInfiniteQuery(discoverGroupsQuery(q));
   const items = discover.data?.pages.flatMap(page => page.items) ?? [];
-  const loadMore = () => {
-    if (discover.hasNextPage && !discover.isFetchingNextPage) {
-      void discover.fetchNextPage({cancelRefetch: false});
-    }
-  };
-  if (discover.isError && items.length === 0) {
-    return (
-      <LoadError
-        heading="Groups couldn’t be loaded"
-        error={discover.error}
-        retry={() => void discover.refetch()}
-      />
-    );
-  }
+  const area = useRef<HTMLDivElement>(null);
+  const {showMore, controls} = useShowMore(discover, items, area);
   return (
-    <>
-      <GroupList
-        label={q ? `Groups to discover matching “${q}”` : 'Groups to discover'}
-        items={items}
-        loadingState={
-          discover.isPending ? 'loading' : discover.isFetchingNextPage ? 'loadingMore' : 'idle'
-        }
-        onLoadMore={discover.hasNextPage ? loadMore : undefined}
-        emptyState={
-          q ? (
-            <IllustratedMessage>
-              <Heading>{`No groups match “${q}”`}</Heading>
-              <Content>Check the spelling, or create the group yourself.</Content>
-            </IllustratedMessage>
-          ) : (
-            <IllustratedMessage>
-              <Heading>No more groups to discover</Heading>
-              <Content>
-                You’re in every open and closed group. Create one for something new.
-              </Content>
-            </IllustratedMessage>
-          )
-        }
-      />
-      {discover.isFetchNextPageError && (
-        <InlineAlert variant="negative">
-          <Heading>More groups couldn’t be loaded</Heading>
-          <Content>
-            {errorMessage(discover.error)}{' '}
-            <Button variant="secondary" onPress={loadMore}>
-              Try again
-            </Button>
-          </Content>
-        </InlineAlert>
+    <div className={panel} ref={area}>
+      {discover.isError && items.length === 0 ? (
+        <LoadError
+          heading="Groups couldn’t be loaded"
+          error={discover.error}
+          retry={() => void discover.refetch()}
+        />
+      ) : (
+        <GroupList
+          label={q ? `Groups to discover matching “${q}”` : 'Groups to discover'}
+          items={items}
+          loadingState={discover.isPending ? 'loading' : 'idle'}
+          emptyState={
+            q ? (
+              <IllustratedMessage>
+                <Heading>{`No groups match “${q}”`}</Heading>
+                <Content>Check the spelling, or create the group yourself.</Content>
+              </IllustratedMessage>
+            ) : (
+              <IllustratedMessage>
+                <Heading>No more groups to discover</Heading>
+                <Content>
+                  You’re in every open and closed group. Create one for something new.
+                </Content>
+              </IllustratedMessage>
+            )
+          }
+        />
       )}
-    </>
+      {discover.hasNextPage && (
+        <div ref={controls}>
+          {discover.isFetchNextPageError ? (
+            <InlineAlert variant="negative">
+              <Heading>More groups couldn’t be loaded</Heading>
+              <Content>
+                {errorMessage(discover.error)}{' '}
+                <Button
+                  variant="secondary"
+                  isPending={discover.isFetchingNextPage}
+                  onPress={showMore}>
+                  Try again
+                </Button>
+              </Content>
+            </InlineAlert>
+          ) : (
+            <Button variant="secondary" isPending={discover.isFetchingNextPage} onPress={showMore}>
+              Show more groups
+            </Button>
+          )}
+        </div>
+      )}
+    </div>
   );
 }
 
+/** A list of groups, as tall as its rows. No `onLoadMore`: Discover shows more below it. */
 function GroupList({
   label,
   items,
   loadingState,
-  onLoadMore,
   emptyState
 }: {
   label: string;
   items: GroupSummary[];
-  loadingState: 'loading' | 'loadingMore' | 'idle';
-  onLoadMore?: () => void;
+  loadingState: 'loading' | 'idle';
   emptyState: ReactNode;
 }) {
   return (
@@ -273,9 +264,7 @@ function GroupList({
       aria-label={label}
       items={items}
       loadingState={loadingState}
-      onLoadMore={onLoadMore}
-      renderEmptyState={() => emptyState}
-      styles={style({flexGrow: 1, minHeight: 0})}>
+      renderEmptyState={() => emptyState}>
       {group => (
         <ListViewItem id={group.id} textValue={group.name} href={groupHref(group.id)}>
           <PrivacyIcon privacy={group.privacy} />
