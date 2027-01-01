@@ -1,0 +1,265 @@
+import type { Notification, UnreadCounts } from '@beacon/core';
+import { describe, expect, it, vi } from 'vitest';
+import { initialListState, type ListState } from './pagedList';
+import {
+  NO_READ_MARKS,
+  countsAfterReadingAll,
+  countsAfterReadingOne,
+  createNotificationsStore,
+  hasUnread,
+  markAllRead,
+  markRead,
+  notificationListReducer,
+  notificationRoute,
+  notificationRow,
+  unmarkRead,
+  withReadMarks,
+} from './notifications';
+import { MINUTE_MS } from './time';
+
+/** UUIDv7-shaped IDs that sort by `n`, as real notification IDs sort by time. */
+const nid = (n: number) => `01900000-0000-7000-8000-${String(n).padStart(12, '0')}`;
+
+const notification = (n: number, overrides: Partial<Notification> = {}): Notification => ({
+  id: nid(n),
+  kind: 'post_mention',
+  actor: { id: 'u-1', displayName: 'Ana Silva', jobTitle: null, department: null },
+  group: { id: 'g-1', name: 'Marketing', privacy: 'open' },
+  postId: 'p-1',
+  commentId: null,
+  commentParentId: null,
+  excerpt: null,
+  createdAt: '2027-01-01T09:00:00Z',
+  readAt: null,
+  ...overrides,
+});
+
+const ids = (items: readonly Notification[]) => items.map((item) => Number(item.id.slice(-12)));
+const counts = (notifications: number): UnreadCounts => ({ notifications, chat: 0 });
+
+describe('the notifications store', () => {
+  it('has no counts until the first answer, then tells its listeners of each change', () => {
+    const store = createNotificationsStore();
+    const listener = vi.fn();
+    store.subscribe(listener);
+    expect(store.counts()).toBeNull();
+    store.fetched(store.beginFetch(), counts(3));
+    expect(store.counts()).toEqual(counts(3));
+    store.setCounts(counts(3));
+    expect(listener).toHaveBeenCalledTimes(1);
+    store.setCounts(counts(2));
+    expect(listener).toHaveBeenCalledTimes(2);
+  });
+
+  it('keeps the same counts object until they change, as React needs', () => {
+    const store = createNotificationsStore();
+    store.setCounts(counts(3));
+    const first = store.counts();
+    store.setCounts(counts(3));
+    expect(store.counts()).toBe(first);
+  });
+
+  it('ignores a fetch that began before the counts changed here, which would undo marking read', () => {
+    const store = createNotificationsStore();
+    store.setCounts(counts(5));
+    const token = store.beginFetch();
+    store.setCounts(counts(4));
+    store.fetched(token, counts(5));
+    expect(store.counts()).toEqual(counts(4));
+  });
+
+  it('takes answers to fetches that overlap each other', () => {
+    const store = createNotificationsStore();
+    const first = store.beginFetch();
+    const second = store.beginFetch();
+    store.fetched(first, counts(1));
+    store.fetched(second, counts(2));
+    expect(store.counts()).toEqual(counts(2));
+  });
+
+  it('asks everything showing notifications to load them again when invalidated', () => {
+    const store = createNotificationsStore();
+    const listener = vi.fn();
+    const stop = store.onInvalidate(listener);
+    store.invalidate();
+    expect(listener).toHaveBeenCalledTimes(1);
+    stop();
+    store.invalidate();
+    expect(listener).toHaveBeenCalledTimes(1);
+  });
+
+  it('forgets the counts on signing out, and answers still on their way', () => {
+    const store = createNotificationsStore();
+    store.setCounts(counts(3));
+    const token = store.beginFetch();
+    store.clear();
+    store.fetched(token, counts(3));
+    expect(store.counts()).toBeNull();
+  });
+});
+
+describe('counts marked read ahead of the answer', () => {
+  it('take one off, but 100 stands for "99+", so one fewer may still be 100 or more', () => {
+    expect(countsAfterReadingOne(counts(3))).toEqual(counts(2));
+    expect(countsAfterReadingOne(counts(0))).toEqual(counts(0));
+    expect(countsAfterReadingOne(counts(100))).toEqual(counts(100));
+  });
+
+  it('are none after marking all, leaving chats alone', () => {
+    expect(countsAfterReadingAll({ notifications: 7, chat: 2 })).toEqual({ notifications: 0, chat: 2 });
+  });
+});
+
+describe('read marks', () => {
+  const at = '2027-01-01T12:00:00Z';
+  const items = [notification(3), notification(2), notification(1, { readAt: '2027-01-01T10:00:00Z' })];
+
+  it('show a notification read here at once, and unread again when that fails', () => {
+    const marks = markRead(NO_READ_MARKS, nid(2), at);
+    expect(withReadMarks(items, marks).map((item) => item.readAt)).toEqual([null, at, '2027-01-01T10:00:00Z']);
+    expect(withReadMarks(items, unmarkRead(marks, nid(2))).map((item) => item.readAt)).toEqual([null, null, '2027-01-01T10:00:00Z']);
+  });
+
+  it('show everything up to the newest shown read after "Mark all as read", not those that arrived since', () => {
+    const marks = markAllRead(NO_READ_MARKS, nid(2), at);
+    const shown = withReadMarks([notification(4), ...items], marks);
+    expect(shown.map((item) => item.readAt)).toEqual([null, null, at, '2027-01-01T10:00:00Z']);
+  });
+
+  it('keep a notification read when the server still lists it unread from before', () => {
+    const marks = markRead(NO_READ_MARKS, nid(3), at);
+    expect(withReadMarks([notification(3)], marks)[0]!.readAt).toBe(at);
+  });
+
+  it('never move "Mark all as read" back to an older notification', () => {
+    const marks = markAllRead(markAllRead(NO_READ_MARKS, nid(3), at), nid(2), at);
+    expect(marks.upTo?.id).toBe(nid(3));
+  });
+
+  it('leave the list as it is when nothing is marked', () => {
+    expect(withReadMarks(items, NO_READ_MARKS)).toBe(items);
+  });
+});
+
+describe('hasUnread', () => {
+  it('is true while a notification shown is unread', () => {
+    expect(hasUnread([notification(1)], counts(0))).toBe(true);
+    expect(hasUnread([notification(1, { readAt: 'x' })], counts(0))).toBe(false);
+  });
+
+  it('is true when unread ones are further down than those shown', () => {
+    expect(hasUnread([notification(1, { readAt: 'x' })], counts(4))).toBe(true);
+  });
+
+  it('is false with nothing shown: there is nothing to mark up to', () => {
+    expect(hasUnread([], counts(4))).toBe(false);
+  });
+});
+
+describe('notificationListReducer', () => {
+  const loaded = (items: Notification[], nextCursor: string | null = null): ListState<Notification> => ({
+    ...initialListState<Notification>(),
+    items,
+    nextCursor,
+    status: 'done',
+    requestId: 1,
+  });
+
+  it('pages as other lists do', () => {
+    const started = notificationListReducer(initialListState(), { type: 'start', request: 'search', requestId: 1, query: '' });
+    const first = notificationListReducer(started, { type: 'page', requestId: 1, page: { items: [notification(2)], nextCursor: 'c2' } });
+    expect(ids(first.items)).toEqual([2]);
+  });
+
+  it('puts new notifications from a background check on top, and keeps those further down', () => {
+    const state = loaded([notification(5), notification(4), notification(3), notification(2)], 'c2');
+    const checked = notificationListReducer(state, {
+      type: 'checked',
+      page: { items: [notification(7), notification(6), notification(5, { readAt: 'x' })], nextCursor: 'c9' },
+    });
+    expect(ids(checked.items)).toEqual([7, 6, 5, 4, 3, 2]);
+    expect(checked.items[2]!.readAt).toBe('x');
+    // The next page still follows the last one loaded.
+    expect(checked.nextCursor).toBe('c2');
+  });
+
+  it('drops notifications the check no longer lists, such as one whose post was deleted', () => {
+    const state = loaded([notification(5), notification(4), notification(3)]);
+    const checked = notificationListReducer(state, { type: 'checked', page: { items: [notification(5), notification(3)], nextCursor: null } });
+    expect(ids(checked.items)).toEqual([5, 3]);
+  });
+
+  it('takes the check’s next page when everything loaded was on it', () => {
+    const checked = notificationListReducer(loaded([notification(2)]), { type: 'checked', page: { items: [notification(3), notification(2)], nextCursor: 'c1' } });
+    expect(checked.nextCursor).toBe('c1');
+  });
+
+  it('empties the list when the check finds none', () => {
+    const checked = notificationListReducer(loaded([notification(2)]), { type: 'checked', page: { items: [], nextCursor: null } });
+    expect(checked.items).toEqual([]);
+  });
+
+  it('ignores a check before the first page has loaded, or while a refresh is loading', () => {
+    const page = { items: [notification(9)], nextCursor: null };
+    const loading = notificationListReducer(initialListState(), { type: 'start', request: 'search', requestId: 1, query: '' });
+    expect(notificationListReducer(loading, { type: 'checked', page })).toBe(loading);
+    const refreshing: ListState<Notification> = { ...loaded([notification(1)]), request: 'refresh', status: 'loading' };
+    expect(notificationListReducer(refreshing, { type: 'checked', page })).toBe(refreshing);
+  });
+
+  it('clears a failed refresh once a check gets through, but not a failed next page', () => {
+    const page = { items: [notification(3)], nextCursor: 'c3' };
+    const failedRefresh: ListState<Notification> = { ...loaded([notification(3)]), request: 'refresh', status: 'error', error: { kind: 'network' } };
+    expect(notificationListReducer(failedRefresh, { type: 'checked', page })).toMatchObject({ status: 'done', error: null });
+    const failedMore: ListState<Notification> = {
+      ...loaded([notification(3), notification(2)], 'c1'),
+      request: 'load-more',
+      status: 'error',
+      error: { kind: 'network' },
+    };
+    expect(notificationListReducer(failedMore, { type: 'checked', page })).toMatchObject({ status: 'error', nextCursor: 'c1' });
+  });
+});
+
+describe('notificationRow', () => {
+  const now = Date.parse('2027-01-01T09:05:00Z');
+
+  it('says who did what, where, and when, for the list item', () => {
+    const row = notificationRow(notification(1, { excerpt: 'Launch on Friday?' }), now);
+    expect(row).toEqual({
+      actorName: 'Ana Silva',
+      action: 'mentioned you in',
+      target: 'Marketing',
+      excerpt: 'Launch on Friday?',
+      time: '5 minutes ago',
+      isUnread: true,
+      accessibilityHint: 'Opens the post',
+    });
+  });
+
+  it('opens the comment for comment kinds, and says when it was read', () => {
+    const row = notificationRow(notification(1, { kind: 'post_comment', commentId: 'c-7', readAt: 'x' }), now + 60 * MINUTE_MS);
+    expect(row).toMatchObject({ action: 'commented on your post in', time: '1 hour ago', isUnread: false, accessibilityHint: 'Opens the comment' });
+  });
+
+  it('leaves the time out when the server sent none it can read', () => {
+    expect(notificationRow(notification(1, { createdAt: 'soon' }), now).time).toBe('');
+  });
+});
+
+describe('notificationRoute', () => {
+  it('opens the post', () => {
+    expect(notificationRoute(notification(1))).toEqual({ pathname: '/posts/[id]', params: { id: 'p-1' } });
+  });
+
+  it('opens a comment in place on the post, or a reply in its thread', () => {
+    expect(notificationRoute(notification(1, { kind: 'post_comment', commentId: 'c-7' }))).toEqual({
+      pathname: '/posts/[id]',
+      params: { id: 'p-1', commentId: 'c-7' },
+    });
+    expect(notificationRoute(notification(1, { kind: 'comment_reply', commentId: 'c-9', commentParentId: 'c-7' }))).toEqual({
+      pathname: '/posts/[id]',
+      params: { id: 'p-1', commentId: 'c-7', replyId: 'c-9' },
+    });
+  });
+});
