@@ -41,11 +41,15 @@ describe('unread counts from the server', () => {
       const {api} = renderApp('/', {
         routes: countsRoute({notifications: 1, chat: 0}, {notifications: 5, chat: 0})
       });
-      await waitFor(() => expect(bell().getAttribute('aria-label')).toBe('Notifications, 1 unread'));
+      await waitFor(() =>
+        expect(bell().getAttribute('aria-label')).toBe('Notifications, 1 unread')
+      );
 
       await act(() => vi.advanceTimersByTimeAsync(UNREAD_COUNTS_REFRESH_MS));
 
-      await waitFor(() => expect(bell().getAttribute('aria-label')).toBe('Notifications, 5 unread'));
+      await waitFor(() =>
+        expect(bell().getAttribute('aria-label')).toBe('Notifications, 5 unread')
+      );
       expect(api.calls(COUNTS)).toHaveLength(2);
     } finally {
       vi.useRealTimers();

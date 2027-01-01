@@ -1,8 +1,4 @@
-import type {
-  MarkNotificationsReadRequest,
-  Notification,
-  NotificationsPage
-} from '@beacon/core';
+import type {MarkNotificationsReadRequest, Notification, NotificationsPage} from '@beacon/core';
 import {
   type InfiniteData,
   infiniteQueryOptions,
@@ -38,9 +34,7 @@ export const notificationsApi = {
   unreadCounts: (signal?: AbortSignal) =>
     contractData(api.GET('/api/v1/me/unread-counts', {signal})),
   markRead: (id: string) =>
-    contractData(
-      api.POST('/api/v1/me/notifications/{id}/read', {params: {path: {id}}})
-    ),
+    contractData(api.POST('/api/v1/me/notifications/{id}/read', {params: {path: {id}}})),
   /** All unread notifications, or with `upTo` only those up to and including that one. */
   markAllRead: (body: MarkNotificationsReadRequest) =>
     contractData(api.POST('/api/v1/me/notifications/read', {body}))
