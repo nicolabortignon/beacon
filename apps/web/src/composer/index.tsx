@@ -5,6 +5,7 @@ import {useQuery} from '@tanstack/react-query';
 import {type ReactNode, type Ref, useCallback, useEffect, useId, useRef, useState} from 'react';
 import {PrivacyIcon} from '../groups/privacy';
 import {setupStatusQuery} from '../lib/session';
+import {AttachButtonPlaceholder} from './attachments/AttachButton';
 import type {DraftEditorProps, PostEditorProps} from './Composer';
 import {editorArea, frame, NewPostFooter, toolbar} from './frame';
 
@@ -212,6 +213,8 @@ function EditorStandIn({
         audienceId={audienceId}
         hintId={hintId}
         isPostDisabled
+        // The attach button's place, so nothing moves when the editor arrives.
+        actions={<AttachButtonPlaceholder />}
         onPost={() => {}}
       />
     </div>
