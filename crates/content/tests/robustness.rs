@@ -549,6 +549,16 @@ fn indents() -> Vec<(&'static str, &'static str, Option<u32>)> {
             "[r]: /a\n\n>> [r]:\n    # x",
             Some(4),
         ),
+        (
+            "text right after a later definition continues its paragraph lazily",
+            "[r]: /a\n>> [R]:\n    #\n[a][r]",
+            None,
+        ),
+        (
+            "a heading in a lazy paragraph after a later definition",
+            "[a][r]\n\n>> [r]:\n>     /x \"t\"\n>> [ r ]:\n      ```\n> [r]:\n\t# h",
+            Some(8),
+        ),
         // Known false positive: the quote marker that the list item indents 4 columns reads as
         // text.
         (

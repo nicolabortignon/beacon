@@ -18,6 +18,8 @@ export interface ContinuationLine {
   indentedBlockStart: boolean;
   /** The index of the first character after the markers and that whitespace. */
   textStart: number;
+  /** How many columns that whitespace takes. */
+  indent: number;
 }
 
 /**
@@ -59,7 +61,7 @@ export function readContinuationLine(line: string): ContinuationLine {
       }
       continue;
     }
-    return { quoteMarkers, indentedBlockStart: indent >= 4 && startsABlock(line, next), textStart: next };
+    return { quoteMarkers, indentedBlockStart: indent >= 4 && startsABlock(line, next), textStart: next, indent };
   }
 }
 
@@ -173,15 +175,18 @@ function isLaterDefinition(content: string, line: string, labels: Set<string>, m
 }
 
 /**
- * The 0-based number of the first ambiguous line of the paragraph CommonMark continues from line
- * `from` to the first blank line before `end`, inside `quotes` block quotes and `items` list items,
- * or null.
+ * The 0-based number of the first ambiguous line of the paragraph that CommonMark goes on with
+ * from line `from`, inside `quotes` block quotes and `items` list items, or null. Its lines are
+ * lazy, whatever blocks markdown-it makes of them: it ends at a blank line, at a line with more
+ * quote markers, or at one that starts a block less than 4 columns in.
  */
-function ambiguousLineFrom(from: number, end: number, quotes: number, items: number, lines: string[]): number | null {
-  for (let line = from; line < end; line++) {
+function ambiguousLazyLine(from: number, quotes: number, items: number, lines: string[]): number | null {
+  for (let line = from; line < lines.length; line++) {
     const source = lines[line] ?? '';
     if (source.trim() === '') return null;
-    if (isAmbiguous(readContinuationLine(source), quotes, items)) return line;
+    const read = readContinuationLine(source);
+    if (isAmbiguous(read, quotes, items)) return line;
+    if (read.quoteMarkers > quotes || (read.indent < 4 && startsABlock(source, read.textStart))) return null;
   }
   return null;
 }
@@ -202,7 +207,8 @@ function ambiguousLineFrom(from: number, end: number, quotes: number, items: num
  *   interrupt a paragraph. So markdown-it ended a paragraph that CommonMark continues, and the
  *   server reads that line as the paragraph's. Except when that paragraph is `[label]:` alone
  *   and the line completes a later definition of a label (see isLaterDefinition): CommonMark and
- *   the server ignore it, so only the paragraph that follows it is read, with the line rule.
+ *   the server ignore it, so only the paragraph that follows it is read, with the line rule, as
+ *   far as CommonMark continues it (see ambiguousLazyLine).
  *
  * The parser keeps markdown-it's `reference_definition` tokens for this.
  */
@@ -250,7 +256,7 @@ export function ambiguousIndentLine(tokens: Token[], source: string, md: Markdow
         if (start === leafEnd && afterParagraph && start !== containerStart) {
           const firstLine = token.content.split('\n')[0] ?? '';
           if (paragraph === null || !isLaterDefinition(paragraph.content, firstLine, labels, md)) return start + 1;
-          found = ambiguousLineFrom(start + 1, end, paragraph.quotes, paragraph.items, sourceLines());
+          found = ambiguousLazyLine(start + 1, paragraph.quotes, paragraph.items, sourceLines());
         }
         leafEnd = end;
         afterParagraph = false;
