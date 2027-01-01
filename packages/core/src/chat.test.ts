@@ -1,0 +1,103 @@
+import { describe, expect, it } from 'vitest';
+import type { components } from '@beacon/api';
+import contract from '../../../contracts/openapi.json?raw';
+import {
+  CHAT_LIMITS,
+  CHAT_ROLES,
+  CONVERSATION_KINDS,
+  cannotSendReason,
+  conversationTitle,
+  type Conversation,
+  type ConversationMember,
+} from './chat';
+
+const person = (displayName: string, active = true): ConversationMember => ({
+  user: { id: `u-${displayName}`, displayName, jobTitle: null, department: null },
+  role: 'member',
+  joinedAt: '2027-01-01T09:00:00Z',
+  active,
+});
+
+const conversation = (overrides: Partial<Conversation> = {}): Conversation => ({
+  id: 'c-1',
+  kind: 'group',
+  name: null,
+  members: [],
+  memberCount: 1,
+  lastMessage: null,
+  unreadCount: 0,
+  lastReadMessageId: null,
+  createdAt: '2027-01-01T09:00:00Z',
+  lastActivityAt: '2027-01-01T09:00:00Z',
+  viewer: { canSend: true, canRename: true, canManageMembers: true, canLeave: true },
+  ...overrides,
+});
+
+/** The people shown on a group of `count` others, the first five of them. */
+const others = (count: number) => ({
+  members: ['Ada Lovelace', 'Bo Diddley', 'Cy Twombly', 'Dee Dee', 'Eve Arden', 'Fay Wray']
+    .slice(0, Math.min(count, CHAT_LIMITS.previewMembers))
+    .map(name => person(name)),
+  memberCount: count + 1,
+});
+
+describe('chat', () => {
+  it('lists every kind and role of the contract once', () => {
+    // A kind or role added to the contract and not here fails to compile.
+    const kinds: Record<components['schemas']['ConversationKind'], true> = { direct: true, group: true };
+    const roles: Record<components['schemas']['ChatRole'], true> = { admin: true, member: true };
+    expect([...CONVERSATION_KINDS].sort()).toEqual(Object.keys(kinds).sort());
+    expect([...CHAT_ROLES].sort()).toEqual(Object.keys(roles).sort());
+  });
+
+  it('counts unread up to the maximum the contract states', () => {
+    const schemas = JSON.parse(contract).components.schemas;
+    expect(schemas.Conversation.properties.unreadCount.maximum).toBe(CHAT_LIMITS.maxUnreadCount);
+    expect(schemas.UnreadCounts.properties.chat.maximum).toBe(CHAT_LIMITS.maxUnreadCount);
+  });
+
+  describe('conversationTitle', () => {
+    it('uses the name when there is one', () => {
+      expect(conversationTitle(conversation({ name: 'Launch crew', ...others(3) }))).toBe('Launch crew');
+    });
+
+    it("names a one-to-one after the other person", () => {
+      const direct = conversation({ kind: 'direct', members: [person('Bo Diddley')], memberCount: 2 });
+      expect(conversationTitle(direct)).toBe('Bo Diddley');
+    });
+
+    it('names an unnamed group after its people', () => {
+      expect(conversationTitle(conversation(others(1)))).toBe('Ada Lovelace');
+      expect(conversationTitle(conversation(others(2)))).toBe('Ada Lovelace and Bo Diddley');
+      expect(conversationTitle(conversation(others(3)))).toBe('Ada Lovelace, Bo Diddley and Cy Twombly');
+      expect(conversationTitle(conversation(others(4)))).toBe('Ada Lovelace, Bo Diddley and 2 others');
+      expect(conversationTitle(conversation(others(40)))).toBe('Ada Lovelace, Bo Diddley and 38 others');
+      expect(conversationTitle(conversation(others(0)))).toBe('Only you');
+    });
+  });
+
+  describe('cannotSendReason', () => {
+    it('is null while the caller can send', () => {
+      expect(cannotSendReason(conversation())).toBeNull();
+    });
+
+    it("says when a one-to-one's other person is deactivated", () => {
+      const direct = conversation({
+        kind: 'direct',
+        members: [person('Bo Diddley', false)],
+        memberCount: 2,
+        viewer: { canSend: false, canRename: false, canManageMembers: false, canLeave: false },
+      });
+      expect(cannotSendReason(direct)).toBe(
+        "Bo Diddley's account is deactivated, so they can't receive messages.",
+      );
+    });
+
+    it('falls back to a general reason', () => {
+      const group = conversation({
+        viewer: { canSend: false, canRename: false, canManageMembers: false, canLeave: true },
+      });
+      expect(cannotSendReason(group)).toBe("You can't send messages in this conversation.");
+    });
+  });
+});
