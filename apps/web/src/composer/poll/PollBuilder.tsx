@@ -1,4 +1,4 @@
-import {POLL_LIMITS, type PollInput} from '@beacon/core';
+import {POLL_LIMITS} from '@beacon/core';
 import {
   ActionButton,
   Picker,
@@ -15,13 +15,15 @@ import {style} from '@react-spectrum/s2/style' with {type: 'macro'};
 import {lazy, type ReactNode, Suspense, useEffect, useId, useRef, useState} from 'react';
 import {
   addOption,
+  draftFromUnsentPoll,
   newPollDraft,
   type PollClosing,
   type PollDraft,
   type PollDraftErrors,
   pollDraftErrors,
   removeOption,
-  toPollInput
+  toUnsentPoll,
+  type UnsentPoll
 } from './pollDraft';
 
 const builder = style({
@@ -74,6 +76,8 @@ export interface PollBuilderProps {
   onRemove: () => void;
   /** Changes when posting found something wrong: focus goes to the first field that's wrong. */
   focusErrorSignal?: number;
+  /** Whether the first option takes focus as the builder appears: not for a poll put back. */
+  focusFirst?: boolean;
 }
 
 /**
@@ -86,14 +90,17 @@ export function PollBuilder({
   errors,
   onChange,
   onRemove,
-  focusErrorSignal = 0
+  focusErrorSignal = 0,
+  focusFirst = true
 }: PollBuilderProps) {
   const titleId = useId();
   const rootRef = useRef<HTMLDivElement>(null);
   const fields = useRef(new Map<string, {focus(): void}>());
   // The option field that should take focus: the first when the poll appears, a new one when
   // it's added, or the one before when one is removed.
-  const [focusKey, setFocusKey] = useState<string | null>(draft.options[0]?.key ?? null);
+  const [focusKey, setFocusKey] = useState<string | null>(
+    focusFirst ? (draft.options[0]?.key ?? null) : null
+  );
   useEffect(() => {
     if (focusKey === null) return;
     fields.current.get(focusKey)?.focus();
@@ -214,8 +221,8 @@ export interface PollComposer {
   renderAddButton: (options?: {isDisabled?: boolean}) => ReactNode;
   /** Checks the poll before posting, and shows what's wrong. True when there's nothing wrong. */
   check: () => boolean;
-  /** The new post's `poll`, with preset closing times counted from now. */
-  input: () => PollInput | null;
+  /** The poll to send with the post, its closing as chosen (see UnsentPoll), or null. */
+  input: () => UnsentPoll | null;
   /** Empties the composer of its poll, once the post has gone. */
   reset: () => void;
 }
@@ -227,10 +234,15 @@ export function AddPollRow({children}: {children: ReactNode}) {
 
 /**
  * The composer's poll (see composer/Composer.tsx): whether there is one, the builder, "Add poll",
- * and its checks.
+ * and its checks. `initial` is a poll put back to change, e.g. that of a post that wasn't
+ * published.
  */
-export function usePollComposer(): PollComposer {
-  const [draft, setDraft] = useState<PollDraft | null>(null);
+export function usePollComposer(initial: UnsentPoll | null = null): PollComposer {
+  const [draft, setDraft] = useState<PollDraft | null>(() =>
+    initial ? draftFromUnsentPoll(initial) : null
+  );
+  // A poll added here takes focus as it appears; one put back doesn't.
+  const [isAdded, setAdded] = useState(false);
   const [isChecked, setChecked] = useState(false);
   const [focusError, setFocusError] = useState(0);
   const addButton = useRef<{focus(): void} | null>(null);
@@ -258,6 +270,7 @@ export function usePollComposer(): PollComposer {
           setFocusAdd(true);
         }}
         focusErrorSignal={focusError}
+        focusFirst={isAdded}
       />
     ),
     renderAddButton: ({isDisabled = false} = {}) =>
@@ -266,7 +279,10 @@ export function usePollComposer(): PollComposer {
           ref={addButton as never}
           isQuiet
           isDisabled={isDisabled}
-          onPress={() => setDraft(newPollDraft())}>
+          onPress={() => {
+            setDraft(newPollDraft());
+            setAdded(true);
+          }}>
           <ChartBarVertIcon />
           <Text>Add poll</Text>
         </ActionButton>
@@ -278,7 +294,7 @@ export function usePollComposer(): PollComposer {
       setFocusError(signal => signal + 1);
       return false;
     },
-    input: () => (draft ? toPollInput(draft) : null),
+    input: () => (draft ? toUnsentPoll(draft) : null),
     reset
   };
 }

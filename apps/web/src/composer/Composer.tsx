@@ -54,6 +54,7 @@ import {$countMentionsAndHashtags, $exportBody, BEACON_TRANSFORMERS} from './mar
 import {COMPOSER_NODES} from './nodes';
 import {FormatGuardPlugin, SafeLinksPlugin, URL_MATCHERS} from './plugins';
 import {AddPollRow, usePollComposer} from './poll/PollBuilder';
+import type {UnsentPoll} from './poll/pollDraft';
 import {composerTheme} from './theme';
 import {isAllowedUrl, refocus, Toolbar} from './Toolbar';
 import {TypeaheadPlugin} from './TypeaheadPlugin';
@@ -285,17 +286,25 @@ export function PostEditor({post, onDone}: PostEditorProps) {
 export interface DraftEditorProps {
   /** The text of a post that wasn't published. */
   body: string;
-  /** Called with the edited text, to send it. */
-  onSubmit: (body: string) => void;
+  /** Its poll, if it has one, to change too. */
+  poll?: UnsentPoll | null;
+  /** Called with the edited text and poll, to send them. */
+  onSubmit: (body: string, poll: UnsentPoll | null) => void;
   onCancel: () => void;
 }
 
 /** Editing a post that wasn't published, in place, before sending it again. */
-export function DraftEditor({body: initialBody, onSubmit, onCancel}: DraftEditorProps) {
+export function DraftEditor({
+  body: initialBody,
+  poll: initialPoll = null,
+  onSubmit,
+  onCancel
+}: DraftEditorProps) {
   const editorRef = useRef<LexicalEditor | null>(null);
   const [empty, setEmpty] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const hintId = useId();
+  const poll = usePollComposer(initialPoll);
 
   function submit() {
     const editor = editorRef.current;
@@ -306,7 +315,9 @@ export function DraftEditor({body: initialBody, onSubmit, onCancel}: DraftEditor
       setError(problem);
       return;
     }
-    onSubmit(body);
+    setError(null);
+    if (!poll.check()) return;
+    onSubmit(body, poll.input());
   }
 
   return (
@@ -319,6 +330,7 @@ export function DraftEditor({body: initialBody, onSubmit, onCancel}: DraftEditor
         autoFocus
         onSubmit={submit}
         onEmptyChange={setEmpty}>
+        {poll.builder ?? <AddPollRow>{poll.renderAddButton()}</AddPollRow>}
         <div className={footer}>
           <span id={hintId} className={hint}>{`${shortcut('Enter')} to post`}</span>
           <div className={style({display: 'flex', gap: 8})}>

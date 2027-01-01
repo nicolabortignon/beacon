@@ -126,14 +126,75 @@ export function pollDraftErrors(draft: PollDraft, now = Date.now()): PollDraftEr
   return options.some(Boolean) || closesAt ? {options, closesAt} : null;
 }
 
-/** The `poll` of a new post, with preset closing times counted from `now`. */
-export function toPollInput(draft: PollDraft, now = Date.now()): PollInput {
-  let closesAt: string | null = null;
-  if (draft.closing === 'custom') closesAt = draft.closesAt;
-  else if (draft.closing !== 'never') closesAt = new Date(now + PRESETS[draft.closing]).toISOString();
+/**
+ * A poll as a post that isn't published yet keeps it (see lib/unsent.ts): with its closing as
+ * chosen, so a preset counts from each time it's sent, and a chosen date and time stays as it is.
+ */
+export interface UnsentPoll {
+  /** Trimmed, in order. */
+  options: string[];
+  multipleChoice: boolean;
+  closing: PollClosing;
+  /** For `custom`: the chosen time (RFC 3339); null otherwise. */
+  closesAt: string | null;
+}
+
+/** The poll being written, to keep with the post until it's published. */
+export function toUnsentPoll(draft: PollDraft): UnsentPoll {
   return {
     options: draft.options.map(option => trimmed(option.text)),
     multipleChoice: draft.multipleChoice,
-    closesAt
+    closing: draft.closing,
+    closesAt: draft.closing === 'custom' ? draft.closesAt : null
   };
+}
+
+/** The `poll` a new post sends, with a preset closing time counted from `now`. */
+export function pollInputAt(poll: UnsentPoll, now = Date.now()): PollInput {
+  let closesAt: string | null = null;
+  if (poll.closing === 'custom') closesAt = poll.closesAt;
+  else if (poll.closing !== 'never') closesAt = new Date(now + PRESETS[poll.closing]).toISOString();
+  return {options: poll.options, multipleChoice: poll.multipleChoice, closesAt};
+}
+
+/** The `poll` of a new post, with preset closing times counted from `now`. */
+export function toPollInput(draft: PollDraft, now = Date.now()): PollInput {
+  return pollInputAt(toUnsentPoll(draft), now);
+}
+
+/** A kept poll back in the composer, to change before sending again. */
+export function draftFromUnsentPoll(poll: UnsentPoll): PollDraft {
+  return {
+    options: poll.options.map(text => ({key: nextKey(), text})),
+    multipleChoice: poll.multipleChoice,
+    closing: poll.closing,
+    closesAt: poll.closing === 'custom' ? poll.closesAt : null
+  };
+}
+
+const CLOSINGS: ReadonlySet<unknown> = new Set<PollClosing>(['never', '1d', '3d', '1w', 'custom']);
+
+/** Whether `value`, read back from storage, is a poll as an unsent post keeps it. */
+export function isUnsentPoll(value: unknown): value is UnsentPoll {
+  if (typeof value !== 'object' || value === null) return false;
+  const poll = value as Record<string, unknown>;
+  return (
+    Array.isArray(poll.options) &&
+    poll.options.every(option => typeof option === 'string') &&
+    typeof poll.multipleChoice === 'boolean' &&
+    CLOSINGS.has(poll.closing) &&
+    (poll.closesAt === null || typeof poll.closesAt === 'string')
+  );
+}
+
+/** Whether two kept polls would send the same poll. */
+export function isSameUnsentPoll(a: UnsentPoll | null, b: UnsentPoll | null): boolean {
+  if (a === null || b === null) return a === b;
+  return (
+    a.multipleChoice === b.multipleChoice &&
+    a.closing === b.closing &&
+    a.closesAt === b.closesAt &&
+    a.options.length === b.options.length &&
+    a.options.every((option, index) => option === b.options[index])
+  );
 }

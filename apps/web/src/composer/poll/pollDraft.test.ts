@@ -1,11 +1,16 @@
 import {describe, expect, it} from 'vitest';
 import {
   addOption,
+  draftFromUnsentPoll,
+  isSameUnsentPoll,
+  isUnsentPoll,
   newPollDraft,
   type PollDraft,
   pollDraftErrors,
+  pollInputAt,
   removeOption,
-  toPollInput
+  toPollInput,
+  toUnsentPoll
 } from './pollDraft';
 
 const NOW = Date.UTC(2027, 0, 1, 12, 0, 0);
@@ -114,6 +119,48 @@ describe('poll drafts', () => {
     );
     expect(pollDraftErrors(custom(at(5 * MINUTE)), NOW)).toBeNull();
     expect(pollDraftErrors(custom(at(90 * DAY)), NOW)).toBeNull();
+  });
+
+  it('are kept with an unsent post as chosen, a preset counting from each send', () => {
+    const kept = toUnsentPoll(draft([' Park ', 'Rooftop'], {closing: '1d'}));
+
+    expect(kept).toEqual({
+      options: ['Park', 'Rooftop'],
+      multipleChoice: false,
+      closing: '1d',
+      closesAt: null
+    });
+    expect(pollInputAt(kept, NOW).closesAt).toBe(new Date(NOW + DAY).toISOString());
+    expect(pollInputAt(kept, NOW + 60 * MINUTE).closesAt).toBe(
+      new Date(NOW + 60 * MINUTE + DAY).toISOString()
+    );
+    // A chosen date and time stays as it is.
+    const chosen = new Date(NOW + 2 * DAY).toISOString();
+    const custom = toUnsentPoll(draft(['a', 'b'], {closing: 'custom', closesAt: chosen}));
+    expect(pollInputAt(custom, NOW + DAY).closesAt).toBe(chosen);
+  });
+
+  it('go back into the composer as they were kept', () => {
+    const kept = toUnsentPoll(draft(['Park', 'Rooftop', 'Office'], {multipleChoice: true, closing: '3d'}));
+    const restored = draftFromUnsentPoll(kept);
+
+    expect(restored.options.map(option => option.text)).toEqual(['Park', 'Rooftop', 'Office']);
+    expect(new Set(restored.options.map(option => option.key)).size).toBe(3);
+    expect(toUnsentPoll(restored)).toEqual(kept);
+    expect(isSameUnsentPoll(kept, toUnsentPoll(restored))).toBe(true);
+    expect(isSameUnsentPoll(kept, {...kept, closing: '1w'})).toBe(false);
+    expect(isSameUnsentPoll(kept, null)).toBe(false);
+  });
+
+  it('are read back from storage only as kept', () => {
+    expect(isUnsentPoll(toUnsentPoll(draft(['a', 'b'])))).toBe(true);
+    expect(isUnsentPoll({options: ['a', 'b'], multipleChoice: false, closesAt: null})).toBe(false);
+    expect(isUnsentPoll({options: ['a', 2], multipleChoice: false, closing: 'never', closesAt: null})).toBe(
+      false
+    );
+    expect(isUnsentPoll({options: ['a'], multipleChoice: false, closing: 'soon', closesAt: null})).toBe(
+      false
+    );
   });
 
   it('turns into the poll a new post sends', () => {

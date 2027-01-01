@@ -1,4 +1,4 @@
-import type {CreatePostRequest} from '@beacon/core';
+import {type CreatePostRequest, IDEMPOTENCY_KEY_HEADER} from '@beacon/core';
 import {screen, waitFor, within} from '@testing-library/react';
 import {useState} from 'react';
 import {describe, expect, it} from 'vitest';
@@ -242,6 +242,111 @@ describe('the poll builder', () => {
 
     await waitFor(() => expect(api.calls(CREATE)).toHaveLength(2));
     expect(api.calls(CREATE)[1]?.body).toEqual(api.calls(CREATE)[0]?.body);
+  });
+
+  describe('with a post that wasn’t published', () => {
+    const FEED_ROUTES: MockRoutes = {
+      'GET /api/v1/groups': () => json({items: [groupSummaryOf(design)], nextCursor: null}),
+      'GET /api/v1/feed': () => json({items: [], nextCursor: null, seenPostId: null})
+    };
+    const sent = (api: {calls: (route: string) => MockRequest[]}) =>
+      api.calls(CREATE).map(request => ({
+        key: request.headers.get(IDEMPOTENCY_KEY_HEADER),
+        poll: (request.body as CreatePostRequest).poll
+      }));
+
+    /** Writes "Lunch?" with a poll closing in 3 days, and posts it. */
+    async function postPoll(user: ReturnType<typeof renderApp>['user']) {
+      await user.click(await screen.findByRole('textbox', {name: 'Write a post'}, EDITOR_LOADS));
+      await user.keyboard('Lunch?');
+      await user.click(screen.getByRole('button', {name: 'Add poll'}));
+      await user.type(within(poll()).getByRole('textbox', {name: 'Option 1'}), 'Pizza');
+      await user.type(within(poll()).getByRole('textbox', {name: 'Option 2'}), 'Salad');
+      await user.click(within(poll()).getByRole('button', {name: /Poll closes/}));
+      await user.click(await screen.findByRole('option', {name: 'In 3 days'}));
+      await user.click(screen.getByRole('button', {name: 'Post'}));
+    }
+
+    it('counts a preset closing time from each send, with a new key', async () => {
+      let fail = true;
+      const {api, user} = renderApp('/', {
+        routes: {
+          ...FEED_ROUTES,
+          [CREATE]: request => (fail ? problem(429, 'rate_limited') : created(request))
+        }
+      });
+      await postPoll(user);
+      await screen.findByRole('button', {name: 'Retry'});
+      fail = false;
+      await new Promise(resolve => setTimeout(resolve, 5));
+
+      await user.click(screen.getByRole('button', {name: 'Retry'}));
+
+      await waitFor(() => expect(api.calls(CREATE)).toHaveLength(2));
+      const [first, second] = sent(api);
+      expect(second?.key).not.toBe(first?.key);
+      expect(Date.parse(second!.poll!.closesAt!)).toBeGreaterThan(Date.parse(first!.poll!.closesAt!));
+      expect(Date.parse(second!.poll!.closesAt!)).toBeLessThanOrEqual(Date.now() + 3 * DAY);
+    });
+
+    it('repeats the poll exactly when the last try may have been posted', async () => {
+      let fail = true;
+      const {api, user} = renderApp('/', {
+        routes: {
+          ...FEED_ROUTES,
+          [CREATE]: request => (fail ? new Response(null, {status: 503}) : created(request))
+        }
+      });
+      await postPoll(user);
+      await screen.findByRole('button', {name: 'Retry'});
+      fail = false;
+      await new Promise(resolve => setTimeout(resolve, 5));
+
+      await user.click(screen.getByRole('button', {name: 'Retry'}));
+
+      await waitFor(() => expect(api.calls(CREATE)).toHaveLength(2));
+      const [first, second] = sent(api);
+      expect(second).toEqual(first);
+    });
+
+    it('puts the poll back in the editor to change, and sends it changed', async () => {
+      let fail = true;
+      const {api, user} = renderApp('/', {
+        routes: {
+          ...FEED_ROUTES,
+          [CREATE]: request =>
+            fail
+              ? problem(422, 'validation_failed', {
+                  errors: [{field: 'poll.options[1]', message: 'Make each option different.'}]
+                })
+              : created(request)
+        }
+      });
+      await postPoll(user);
+      const card = (await screen.findByText('Not posted')).closest('article')!;
+      fail = false;
+
+      await user.click(within(card as HTMLElement).getByRole('button', {name: 'Edit'}));
+
+      const restored = await within(card as HTMLElement).findByRole('group', {name: 'Poll'});
+      const second = within(restored).getByRole('textbox', {name: 'Option 2'}) as HTMLInputElement;
+      expect(
+        (within(restored).getByRole('textbox', {name: 'Option 1'}) as HTMLInputElement).value
+      ).toBe('Pizza');
+      expect(second.value).toBe('Salad');
+      expect(within(restored).getByRole('button', {name: /Poll closes/}).textContent).toContain(
+        'In 3 days'
+      );
+      await user.clear(second);
+      await user.type(second, 'Soup');
+      await user.click(within(card as HTMLElement).getByRole('button', {name: 'Post'}));
+
+      await waitFor(() => expect(api.calls(CREATE)).toHaveLength(2));
+      const [first, again] = sent(api);
+      expect(again?.poll?.options).toEqual(['Pizza', 'Soup']);
+      expect(again?.key).not.toBe(first?.key);
+      expect(Date.parse(again!.poll!.closesAt!)).toBeGreaterThan(Date.now() + 3 * DAY - 60_000);
+    });
   });
 
   it('says what the server refused about a poll', async () => {

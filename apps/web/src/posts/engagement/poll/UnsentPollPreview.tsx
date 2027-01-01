@@ -1,5 +1,5 @@
-import type {PollInput} from '@beacon/core';
 import {style} from '@react-spectrum/s2/style' with {type: 'macro'};
+import type {UnsentPoll} from '../../../composer/poll/pollDraft';
 import {metadataText} from '../styles';
 
 const preview = style({display: 'flex', flexDirection: 'column', gap: 8});
@@ -26,7 +26,7 @@ const option = style({
 });
 
 /** The poll of a post that isn't published yet: its options, kept with the post until it's sent. */
-export function UnsentPollPreview({poll}: {poll: PollInput}) {
+export function UnsentPollPreview({poll}: {poll: Pick<UnsentPoll, 'options' | 'multipleChoice'>}) {
   return (
     <div className={preview}>
       <ul aria-label="Poll options" className={list}>
