@@ -307,7 +307,7 @@ Details are finalised with `docs/research/deployment-release.md`.
 | 4 | **Kochab** | Org owners and admins join any group they can see directly, without asking | server, web, mobile | — | F04, F07 | 0.0.7 |
 | 5 | **Menkar** | People without a profile photo show their initials on a colour from the Spectrum 2 palette, picked from their account ID (the same colour everywhere) and readable in light and dark themes | web, mobile | initials avatar (web `Initials`, native `Avatar`) | F05, F35 | 0.0.11 |
 | 6 | **Menkent** | Theme choice: System (the default), Light or Dark, in a new Options tab in settings, remembered per person | server, web, mobile | ThemeProvider `colorScheme` prop; app root `Provider colorScheme` | F31 | |
-| 7 | **Adhara** | Link previews fetched by a byte-budgeted client (about 8 MiB a preview), replacing reqwest | server, dark | — | F13 | |
+| 7 | **Adhara** | Link previews fetched by a byte-budgeted client (about 8 MiB a preview), replacing reqwest | server, dark | — | F13 | 0.0.15 |
 | 8 | **Aldebaran** | Realtime event stream: a WebSocket with resume, synced across a person's devices | server, dark | — | F27 | |
 | 9 | **Alioth** | Live updates on web: a new-posts notice; comments, reactions and seen-by counts update live | web | — | F27 | |
 | 10 | **Alkaid** | Live updates on mobile | mobile | — | F27 | |
