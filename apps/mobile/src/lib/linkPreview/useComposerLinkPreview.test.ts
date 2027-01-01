@@ -3,16 +3,43 @@
 // paused, follows the first link, honours removal until the first link changes, and stays out of
 // the way of attachments and polls.
 
-import { MEDIA_LIMITS, type LinkPreview } from '@beacon/core';
+import { MEDIA_LIMITS, type Attachment, type LinkPreview, type Poll } from '@beacon/core';
 import { act, cleanup, renderHook } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { createApiClient, type ApiFetch, type ApiRequestInit } from '../api';
-import { firstLink, linkPreviewField } from './state';
+import { firstLink, linkPreviewField, previewSettingOf, type LinkPreviewState } from './state';
 import { useComposerLinkPreview, type ComposerLinkPreviewOptions } from './useComposerLinkPreview';
 
 const DEBOUNCE = MEDIA_LIMITS.linkPreviewDebounceMs;
 
 const previewFor = (url: string, title = `Title of ${url}`): LinkPreview => ({ url, title, description: null, siteName: 'Example', image: null });
+
+const photo: Attachment = {
+  id: 'm-1',
+  kind: 'image',
+  name: 'team.jpg',
+  contentType: 'image/jpeg',
+  size: 1000,
+  width: 800,
+  height: 600,
+  animated: false,
+  placeholder: null,
+  altText: '',
+  urls: { full: '/api/v1/media/m-1/full', large: '/api/v1/media/m-1/large', thumb: null },
+};
+
+const poll: Poll = {
+  options: [
+    { id: 'o-1', text: 'Tuesday', voteCount: 0 },
+    { id: 'o-2', text: 'Thursday', voteCount: 0 },
+  ],
+  multipleChoice: false,
+  closesAt: null,
+  closedAt: null,
+  voterCount: 0,
+  viewerVotes: [],
+  viewer: { canVote: true, canClose: false },
+};
 
 beforeEach(() => {
   vi.useFakeTimers();
@@ -160,7 +187,7 @@ describe('useComposerLinkPreview', () => {
   });
 
   describe('editing', () => {
-    const onPost = { body: 'https://example.org/a', linkPreview: previewFor('https://example.org/a') };
+    const onPost = { body: 'https://example.org/a', linkPreview: previewFor('https://example.org/a'), attachments: [], poll: null };
 
     it('shows the post’s own preview without asking, and turns it off when removed', async () => {
       const { hook, requests } = setup({ source: onPost.body });
@@ -176,7 +203,7 @@ describe('useComposerLinkPreview', () => {
 
     it('leaves a preview that’s off (or not there) alone, and turns it on for a new first link', async () => {
       const { hook, requests, type } = setup({ source: onPost.body });
-      act(() => hook.result.current.loadPost({ body: onPost.body, linkPreview: null }));
+      act(() => hook.result.current.loadPost({ ...onPost, linkPreview: null }));
       await wait(DEBOUNCE);
       expect(requests).toHaveLength(0);
       expect(hook.result.current.card).toEqual({ kind: 'none' });
@@ -189,17 +216,79 @@ describe('useComposerLinkPreview', () => {
       expect(hook.result.current.card).toMatchObject({ kind: 'preview' });
       expect(hook.result.current.field).toBe(true);
     });
+
+    it('turns a preview that was off back on when the first link returns to the post’s own with its card', async () => {
+      const { hook, requests, type } = setup({ source: onPost.body });
+      act(() => hook.result.current.loadPost({ ...onPost, linkPreview: null }));
+      type('https://example.org/b');
+      await wait(DEBOUNCE);
+      requests[0]!.respond(previewFor('https://example.org/b'));
+      await wait(0);
+
+      type('https://example.org/a');
+      await wait(DEBOUNCE);
+      requests[1]!.respond(previewFor('https://example.org/a'));
+      await wait(0);
+      expect(hook.result.current.card).toMatchObject({ kind: 'preview', preview: { url: 'https://example.org/a' } });
+      expect(hook.result.current.field).toBe(true);
+    });
+
+    it('once a post’s attachments are removed, shows the preview it will get, and sends that choice', async () => {
+      const withPhoto = { ...onPost, linkPreview: null, attachments: [photo] };
+      const { hook, requests, type } = setup({ source: withPhoto.body, suppressed: true });
+      act(() => hook.result.current.loadPost(withPhoto));
+      await wait(DEBOUNCE);
+      expect(hook.result.current.card).toEqual({ kind: 'none' });
+      expect(hook.result.current.field).toBeUndefined();
+
+      type(withPhoto.body, { suppressed: false });
+      await wait(0);
+      requests[0]!.respond(previewFor('https://example.org/a'));
+      await wait(0);
+      expect(hook.result.current.card).toMatchObject({ kind: 'preview' });
+      expect(hook.result.current.field).toBe(true);
+
+      act(() => hook.result.current.remove());
+      expect(hook.result.current.field).toBe(false);
+    });
+  });
+});
+
+describe('previewSettingOf', () => {
+  it('reads the setting from the post: a preview means on, none means off, unless attachments or a poll keep it away', () => {
+    expect(previewSettingOf({ linkPreview: previewFor('https://a.example/'), attachments: [], poll: null })).toBe('on');
+    expect(previewSettingOf({ linkPreview: null, attachments: [], poll: null })).toBe('off');
+    expect(previewSettingOf({ linkPreview: null, attachments: [photo], poll: null })).toBe('unknown');
+    expect(previewSettingOf({ linkPreview: null, attachments: [], poll })).toBe('unknown');
   });
 });
 
 describe('linkPreviewField', () => {
-  it('sends false only for a removal the person made, and true only to turn a preview back on', () => {
-    const base = { link: 'https://a.example/', removedFor: null, previews: {}, loading: null, initial: null };
-    expect(linkPreviewField(base)).toBeUndefined();
-    expect(linkPreviewField({ ...base, removedFor: 'https://a.example/' })).toBe(false);
-    expect(linkPreviewField({ ...base, removedFor: 'https://a.example/', initial: { link: 'https://a.example/', on: false } })).toBeUndefined();
-    expect(linkPreviewField({ ...base, initial: { link: 'https://a.example/', on: true }, removedFor: 'https://a.example/' })).toBe(false);
-    expect(linkPreviewField({ ...base, link: 'https://b.example/', initial: { link: 'https://a.example/', on: false } })).toBe(true);
-    expect(linkPreviewField({ ...base, link: null, initial: { link: 'https://a.example/', on: false } })).toBeUndefined();
+  const A = 'https://a.example/';
+  const B = 'https://b.example/';
+  const base: LinkPreviewState = { link: A, removedFor: null, previews: { [A]: previewFor(A) }, loading: null, initial: null };
+
+  it('for a new post, or one whose preview was on, says only that the person removed it', () => {
+    expect(linkPreviewField(base, false)).toBeUndefined();
+    expect(linkPreviewField({ ...base, removedFor: A }, false)).toBe(false);
+    expect(linkPreviewField({ ...base, initial: { link: A, setting: 'on' } }, false)).toBeUndefined();
+    expect(linkPreviewField({ ...base, initial: { link: A, setting: 'on' }, removedFor: A }, false)).toBe(false);
+  });
+
+  it('for a post whose preview was off, turns it on whenever a card is showing', () => {
+    const off = { ...base, initial: { link: A, setting: 'off' as const } };
+    expect(linkPreviewField({ ...off, removedFor: A }, false)).toBeUndefined();
+    expect(linkPreviewField(off, false)).toBe(true);
+    expect(linkPreviewField({ ...off, link: B, previews: { [B]: previewFor(B) } }, false)).toBe(true);
+    expect(linkPreviewField({ ...off, link: B, previews: { [B]: null } }, false)).toBeUndefined();
+    expect(linkPreviewField(off, true)).toBeUndefined();
+    expect(linkPreviewField({ ...off, link: null }, false)).toBeUndefined();
+  });
+
+  it('for a post that can’t say, sends what the person sees: on with a card, off once removed', () => {
+    const unknown = { ...base, initial: { link: A, setting: 'unknown' as const } };
+    expect(linkPreviewField(unknown, false)).toBe(true);
+    expect(linkPreviewField({ ...unknown, removedFor: A }, false)).toBe(false);
+    expect(linkPreviewField(unknown, true)).toBeUndefined();
   });
 });

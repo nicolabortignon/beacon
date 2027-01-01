@@ -37,7 +37,7 @@ export interface ComposerMedia {
   /** Editing: the attachment list differs from the post's. */
   readonly attachmentsChanged: boolean;
   /** Editing: the post as it was. */
-  loadPost(post: Pick<Post, 'body' | 'attachments' | 'linkPreview'>): void;
+  loadPost(post: Pick<Post, 'body' | 'attachments' | 'linkPreview' | 'poll'>): void;
 }
 
 export function useComposerMedia({ api, source, editing, pollActive, deps }: ComposerMediaOptions): ComposerMedia {
@@ -49,7 +49,7 @@ export function useComposerMedia({ api, source, editing, pollActive, deps }: Com
 
   const { loadPost: loadLinkPreview } = linkPreview;
   const loadPost = useCallback(
-    (post: Pick<Post, 'body' | 'attachments' | 'linkPreview'>) => {
+    (post: Pick<Post, 'body' | 'attachments' | 'linkPreview' | 'poll'>) => {
       setInitial(post.attachments);
       load(post.attachments);
       loadLinkPreview(post);

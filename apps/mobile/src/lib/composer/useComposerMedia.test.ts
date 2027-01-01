@@ -98,7 +98,7 @@ describe('useComposerMedia', () => {
   describe('editing', () => {
     it('starts from the post’s attachments and preview, with nothing changed', () => {
       const { hook } = setup({ editing: true, source: 'https://example.org/' });
-      act(() => hook.result.current.loadPost({ body: 'https://example.org/', attachments: [image('m-1', 'Whiteboard'), image('m-2')], linkPreview: null }));
+      act(() => hook.result.current.loadPost({ body: 'https://example.org/', attachments: [image('m-1', 'Whiteboard'), image('m-2')], linkPreview: null, poll: null }));
       expect(hook.result.current.attachments.items.map((item) => item.status === 'done' && item.attachment.id)).toEqual(['m-1', 'm-2']);
       expect(hook.result.current.attachmentsChanged).toBe(false);
       expect(hook.result.current.status).toEqual({ attachmentCount: 2, hasMedia: true, otherChanges: false });
@@ -110,7 +110,7 @@ describe('useComposerMedia', () => {
 
     it('notices removed attachments and changed descriptions, and sends the whole new list', () => {
       const { hook } = setup({ editing: true });
-      act(() => hook.result.current.loadPost({ body: 'Hello', attachments: [image('m-1', 'Whiteboard'), image('m-2')], linkPreview: null }));
+      act(() => hook.result.current.loadPost({ body: 'Hello', attachments: [image('m-1', 'Whiteboard'), image('m-2')], linkPreview: null, poll: null }));
       const [first, second] = hook.result.current.attachments.items;
       act(() => hook.result.current.attachments.remove(second!.key));
       act(() => hook.result.current.attachments.setAltText(first!.key, 'Whiteboard, day two'));
@@ -121,7 +121,7 @@ describe('useComposerMedia', () => {
 
     it('shows a post’s own link preview when it has no attachments', () => {
       const { hook } = setup({ editing: true, source: 'https://example.org/' });
-      act(() => hook.result.current.loadPost({ body: 'https://example.org/', attachments: [], linkPreview: preview }));
+      act(() => hook.result.current.loadPost({ body: 'https://example.org/', attachments: [], linkPreview: preview, poll: null }));
       expect(hook.result.current.linkPreview.card).toEqual({ kind: 'preview', preview });
     });
   });

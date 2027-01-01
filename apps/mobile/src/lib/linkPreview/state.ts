@@ -1,14 +1,31 @@
 // The composer's link preview, as the plan describes it: the preview of the body's first link,
 // asked for once typing pauses, shown as a card the person can remove. Removing it sends
 // `linkPreview: false`; a different first link brings previews back. No card while the post has
-// attachments or a poll. Editing starts from the post's own preview, and only sends `linkPreview`
-// when the person changed it. Pure, so it can be unit-tested in Node.
+// attachments or a poll. Editing starts from the post's own setting, and sends `linkPreview` when
+// what the person sees would otherwise differ from what the saved post gets. Pure, so it can be
+// unit-tested in Node.
 
 import { extractBeaconMarkdown, type LinkPreview, type Post } from '@beacon/core';
 
 /** The link whose preview the post gets: the first http(s) link outside code, as the server picks it. */
 export function firstLink(source: string): string | null {
   return extractBeaconMarkdown(source).links[0] ?? null;
+}
+
+/**
+ * Whether a post's preview was on when the composer opened it. `unknown` when the post can't say:
+ * one with attachments or a poll has no preview either way.
+ */
+export type PreviewSetting = 'on' | 'off' | 'unknown';
+
+/**
+ * A post's setting, read from the post. Posts don't carry it yet, so a preview means on, none means
+ * off (it may also be a site with nothing to show), and none on a post with attachments or a poll
+ * can't tell. Once posts say whether their preview is off, this reads that instead.
+ */
+export function previewSettingOf(post: Pick<Post, 'linkPreview' | 'attachments' | 'poll'>): PreviewSetting {
+  if (post.linkPreview !== null) return 'on';
+  return post.attachments.length > 0 || post.poll !== null ? 'unknown' : 'off';
 }
 
 export interface LinkPreviewState {
@@ -20,8 +37,8 @@ export interface LinkPreviewState {
   readonly previews: Readonly<Record<string, LinkPreview | null>>;
   /** The link being asked about. */
   readonly loading: string | null;
-  /** Editing: the post's first link and whether it had a preview when it opened. */
-  readonly initial: { readonly link: string | null; readonly on: boolean } | null;
+  /** Editing: the post's first link and its setting when it opened. */
+  readonly initial: { readonly link: string | null; readonly setting: PreviewSetting } | null;
 }
 
 export const initialLinkPreviewState: LinkPreviewState = { link: null, removedFor: null, previews: {}, loading: null, initial: null };
@@ -35,7 +52,7 @@ export type LinkPreviewAction =
   | { readonly type: 'failed'; readonly link: string }
   | { readonly type: 'removed' }
   /** Editing: the post as it was. */
-  | { readonly type: 'post-loaded'; readonly post: Pick<Post, 'body' | 'linkPreview'> };
+  | { readonly type: 'post-loaded'; readonly post: Pick<Post, 'body' | 'linkPreview' | 'attachments' | 'poll'> };
 
 export function linkPreviewReducer(state: LinkPreviewState, action: LinkPreviewAction): LinkPreviewState {
   switch (action.type) {
@@ -54,14 +71,14 @@ export function linkPreviewReducer(state: LinkPreviewState, action: LinkPreviewA
       return state.link === null ? state : { ...state, removedFor: state.link };
     case 'post-loaded': {
       const link = firstLink(action.post.body);
-      const on = action.post.linkPreview !== null;
+      const setting = previewSettingOf(action.post);
       return {
         link,
-        // A post without a preview may have it turned off; the app can't tell, so it leaves it that way.
-        removedFor: on || link === null ? null : link,
+        // Off stays off, as if the person had removed it; a different first link brings it back.
+        removedFor: setting === 'off' && link !== null ? link : null,
         previews: link !== null && action.post.linkPreview !== null ? { [link]: action.post.linkPreview } : {},
         loading: null,
-        initial: { link, on },
+        initial: { link, setting },
       };
     }
   }
@@ -86,14 +103,14 @@ export function linkToFetch(state: LinkPreviewState, suppressed: boolean): strin
 }
 
 /**
- * The post's `linkPreview`, or undefined to leave it out: false when the person removed the preview
- * of the current first link (unless it was already off), true when editing turns a preview that was
- * off back on because the first link changed.
+ * The post's `linkPreview`, or undefined to leave it out. A new post, or one whose preview was on,
+ * sends false once the person removes the card. One whose preview was off sends true whenever a card
+ * is showing. One that couldn't say sends what the person sees: true with a card, false once removed.
  */
-export function linkPreviewField(state: LinkPreviewState): boolean | undefined {
-  const { link, removedFor, initial } = state;
-  const removed = link !== null && removedFor === link;
-  if (initial === null) return removed ? false : undefined;
-  if (initial.on) return removed ? false : undefined;
-  return link !== null && link !== initial.link && !removed ? true : undefined;
+export function linkPreviewField(state: LinkPreviewState, suppressed: boolean): boolean | undefined {
+  const { link, initial } = state;
+  const removed = link !== null && state.removedFor === link;
+  if (initial === null || initial.setting === 'on') return removed ? false : undefined;
+  if (removed) return initial.setting === 'unknown' ? false : undefined;
+  return linkPreviewCard(state, suppressed).kind === 'none' ? undefined : true;
 }

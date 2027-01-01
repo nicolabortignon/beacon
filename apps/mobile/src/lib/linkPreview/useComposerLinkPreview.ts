@@ -24,7 +24,7 @@ export interface ComposerLinkPreview {
   /** "Remove link preview". */
   remove(): void;
   /** Editing: the post as it was, so its preview shows straight away and its setting is kept. */
-  loadPost(post: Pick<Post, 'body' | 'linkPreview'>): void;
+  loadPost(post: Pick<Post, 'body' | 'linkPreview' | 'attachments' | 'poll'>): void;
 }
 
 export function useComposerLinkPreview({ api, source, suppressed }: ComposerLinkPreviewOptions): ComposerLinkPreview {
@@ -58,8 +58,8 @@ export function useComposerLinkPreview({ api, source, suppressed }: ComposerLink
   }, [api, wanted]);
 
   const remove = useCallback(() => dispatch({ type: 'removed' }), []);
-  const loadPost = useCallback((post: Pick<Post, 'body' | 'linkPreview'>) => dispatch({ type: 'post-loaded', post }), []);
+  const loadPost = useCallback((post: Pick<Post, 'body' | 'linkPreview' | 'attachments' | 'poll'>) => dispatch({ type: 'post-loaded', post }), []);
   const card = useMemo(() => linkPreviewCard(state, suppressed), [state, suppressed]);
 
-  return { card, field: linkPreviewField(state), remove, loadPost };
+  return { card, field: linkPreviewField(state, suppressed), remove, loadPost };
 }
