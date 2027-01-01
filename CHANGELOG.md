@@ -7,6 +7,11 @@ Each release opens with a one-line summary: a sentence under its heading, before
 
 ## [Unreleased]
 
+Owners and admins can read the audit log: who changed what, and when.
+
+### Added
+- Admin › Audit log, for owners and admins: every audited change, newest first, with when it happened (to the second on hover or focus), who made it, what they did in words, and what it was about, linked where it has a page. Open an entry to see everything recorded about it. Filter by action or kind of action, by person (or Beacon itself), and by dates; more entries load with "Show more". Reading the log isn't recorded, and a secret group you aren't in stays nameless. Admins now see the Admin navigation too, with People and Audit log.
+
 ## [0.0.12] - 2027-01-01
 
 Your account button is back in the top-right corner.
