@@ -84,6 +84,11 @@ pub struct Limits {
     /// average 1 KiB over the 8 MiB budget, less than a TCP segment, so a site that sends whole
     /// segments runs out of bytes before reads.
     pub max_reads: usize,
+    /// TLS records a whole preview reads, at most, on its `https` connections. rustls decrypts
+    /// every record a read brings, about 150 of the smallest in 4 KiB, and some records cost
+    /// more than a decryption (a TLS 1.3 KeyUpdate derives a key), so the reads don't bound
+    /// them. 8 MiB takes about 512 records of 16 KiB, or about 6,000 of a TCP segment each.
+    pub max_tls_records: usize,
     /// The largest response head (status line and header fields), for each response, interim
     /// ones included, and for chunked trailers.
     pub max_header_bytes: usize,
@@ -107,6 +112,7 @@ impl Limits {
         max_concurrent: 2,
         max_bytes: 8 * MIB,
         max_reads: 8 * 1024,
+        max_tls_records: 16 * 1024,
         max_header_bytes: 64 * KIB,
         max_headers: 100,
         max_interim_responses: 8,
@@ -191,9 +197,9 @@ pub enum PreviewError {
     /// A link straight to something whose bytes aren't a JPEG, PNG, GIF or WebP image.
     #[error("the file isn't a JPEG, PNG, GIF or WebP image")]
     NotAnImage,
-    /// The response came in too many pieces: over 8,192 reads from the network for the preview,
-    /// or, for a link straight to an image, over 16,384 pieces of bodies. A page keeps the
-    /// metadata that arrived before.
+    /// The response came in too many pieces: over 8,192 reads from the network or 16,384 TLS
+    /// records for the preview, or, for a link straight to an image, over 16,384 pieces of
+    /// bodies. A page keeps the metadata that arrived before.
     #[error("the response came in too many small pieces")]
     Fragmented,
     /// The preview read its 8 MiB from the network, everything included. A page keeps the
@@ -616,7 +622,7 @@ struct Budget {
     frames: usize,
     /// Time to wait for responses to start, connecting included.
     headers: Duration,
-    /// Bytes and reads from the network, across every connection.
+    /// Bytes, reads and TLS records from the network, across every connection.
     network: Arc<Meter>,
 }
 

@@ -701,3 +701,79 @@ async fn the_tls_handshake_counts_against_the_budget() {
         .unwrap();
     assert_eq!(preview.title.as_deref(), Some("Secure"));
 }
+
+#[tokio::test]
+async fn a_key_update_flood_is_cut_short() {
+    // Each byte of the body comes after 16 TLS 1.3 KeyUpdate messages: rustls takes 32 in a row,
+    // and each byte resets the count. Every update is a record of 27 bytes that costs a key
+    // derivation, and rustls decrypts every record in a read, about 150 of them in 4 KiB, so 8 MiB
+    // of them would take only about 2,000 reads.
+    let server = Server::start_tls_on_own_thread(|request| {
+        let page = request.path == "/page";
+        Reply::KeyUpdates {
+            content_type: if page { "text/html" } else { "image/png" }.into(),
+            prefix: if page {
+                b"<html><head><title>Key updates</title>".to_vec()
+            } else {
+                png(16)
+            },
+            key_updates: 16,
+        }
+    });
+    let seam = TestSeam::allowing(server.addr)
+        .host("site.test", &[localhost()])
+        .trusting(&test_ca())
+        .limits(patient_limits());
+    let fetcher = fetcher(seam);
+
+    let (preview, cpu, _) = measure(
+        "a page among key updates",
+        fetcher.preview(&server.https("site.test", "/page")),
+    )
+    .await;
+    assert_eq!(preview.unwrap().title.as_deref(), Some("Key updates"));
+    assert!(cpu < HOSTILE_CPU, "used {cpu:?} of CPU");
+
+    // The TLS records run out long before the bytes or the reads.
+    let (preview, cpu, _) = measure(
+        "an image among key updates",
+        fetcher.preview(&server.https("site.test", "/image.png")),
+    )
+    .await;
+    let error = preview.unwrap_err();
+    assert!(matches!(error, PreviewError::Fragmented), "{error:?}");
+    assert!(cpu < HOSTILE_CPU, "used {cpu:?} of CPU");
+}
+
+#[tokio::test]
+async fn tls_records_are_counted_across_connections() {
+    // Five redirects, each over a connection of its own, then the page.
+    let server = Server::start_tls(|request| match request.path.as_str() {
+        "/5" => Reply::html("<title>Arrived</title>"),
+        path => Reply::redirect(&format!("/{}", path[1..].parse::<u8>().unwrap() + 1)),
+    })
+    .await;
+    let seam = |max_tls_records| {
+        TestSeam::allowing(server.addr)
+            .host("site.test", &[localhost()])
+            .trusting(&test_ca())
+            .limits(Limits {
+                max_tls_records,
+                ..patient_limits()
+            })
+    };
+
+    // A connection takes about six records, the handshake's and the response's, and six of them
+    // about 34.
+    let preview = fetcher(seam(20))
+        .preview(&server.https("site.test", "/5"))
+        .await
+        .unwrap();
+    assert_eq!(preview.title.as_deref(), Some("Arrived"));
+    let error = fetcher(seam(20))
+        .preview(&server.https("site.test", "/0"))
+        .await
+        .unwrap_err();
+    assert!(matches!(error, PreviewError::Fragmented), "{error:?}");
+    assert!(server.paths().len() < 1 + 6, "{:?}", server.paths());
+}

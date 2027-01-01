@@ -10,7 +10,7 @@ use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use tokio::io::{AsyncRead, AsyncReadExt, AsyncWrite, AsyncWriteExt};
-use tokio::net::TcpListener;
+use tokio::net::{TcpListener, TcpStream};
 use tokio::sync::oneshot;
 use tokio_rustls::TlsAcceptor;
 use tokio_rustls::rustls;
@@ -72,6 +72,14 @@ pub enum Reply {
     HeaderDrip,
     /// A status line, then a header byte every `every`, for a minute.
     SlowHeaders { every: Duration },
+    /// Over TLS 1.3 only: a head without a length and `prefix`, then body bytes one at a time, each
+    /// after `key_updates` KeyUpdate messages, in bulk, until the client goes away. Each update is
+    /// a TLS record of 27 bytes that makes the client derive a key.
+    KeyUpdates {
+        content_type: String,
+        prefix: Vec<u8>,
+        key_updates: usize,
+    },
     /// A chunked body: `prefix`, then `chunks` chunks of one byte, written in bulk.
     TinyChunks {
         content_type: String,
@@ -183,6 +191,18 @@ impl Server {
     pub fn start_on_own_thread(
         handler: impl Fn(&Request) -> Reply + Send + Sync + 'static,
     ) -> Server {
+        Server::on_own_thread(Arc::new(handler), None)
+    }
+
+    /// A TLS server, as [`Server::start_tls`], on a thread and runtime of its own, as
+    /// [`Server::start_on_own_thread`].
+    pub fn start_tls_on_own_thread(
+        handler: impl Fn(&Request) -> Reply + Send + Sync + 'static,
+    ) -> Server {
+        Server::on_own_thread(Arc::new(handler), Some(tls_acceptor()))
+    }
+
+    fn on_own_thread(handler: Handler, tls: Option<TlsAcceptor>) -> Server {
         let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
         listener.set_nonblocking(true).unwrap();
         let (ready, started) = std::sync::mpsc::channel();
@@ -192,7 +212,7 @@ impl Server {
                 .build()
                 .unwrap();
             let listener = runtime.block_on(async { TcpListener::from_std(listener).unwrap() });
-            let (server, accepting) = Server::new(listener, Arc::new(handler), None);
+            let (server, accepting) = Server::new(listener, handler, tls);
             ready.send(server).unwrap();
             runtime.block_on(accepting);
         });
@@ -274,10 +294,21 @@ impl Server {
     }
 }
 
-/// Either side of a test connection: plain TCP or TLS.
-trait Stream: AsyncRead + AsyncWrite + Send + Unpin {}
+/// The server's side of a test connection: plain TCP or TLS.
+trait Stream: AsyncRead + AsyncWrite + Send + Unpin {
+    /// The TLS connection under the stream, to drive by hand; `None` over plain TCP.
+    fn tls(&mut self) -> Option<&mut rustls::ServerConnection> {
+        None
+    }
+}
 
-impl<S: AsyncRead + AsyncWrite + Send + Unpin> Stream for S {}
+impl Stream for TcpStream {}
+
+impl Stream for tokio_rustls::server::TlsStream<TcpStream> {
+    fn tls(&mut self) -> Option<&mut rustls::ServerConnection> {
+        Some(self.get_mut().1)
+    }
+}
 
 async fn serve(
     mut stream: impl Stream,
@@ -406,6 +437,41 @@ async fn respond(stream: &mut impl Stream, reply: Reply, endless_bytes: &AtomicU
                     return;
                 }
                 endless_bytes.fetch_add(1, Ordering::Relaxed);
+            }
+        }
+        Reply::KeyUpdates {
+            content_type,
+            prefix,
+            key_updates,
+        } => {
+            let head = format!(
+                "HTTP/1.1 200 OK\r\nContent-Type: {content_type}\r\nConnection: close\r\n\r\n"
+            );
+            if stream.write_all(head.as_bytes()).await.is_err()
+                || stream.write_all(&prefix).await.is_err()
+            {
+                return;
+            }
+            // Updates and bytes are queued in the TLS connection and go out in bulk, so the client
+            // finds many records in each read.
+            loop {
+                let Some(tls) = stream.tls() else {
+                    return;
+                };
+                for _ in 0..32 {
+                    for _ in 0..key_updates {
+                        if tls.refresh_traffic_keys().is_err() {
+                            return;
+                        }
+                    }
+                    if std::io::Write::write_all(&mut tls.writer(), b" ").is_err() {
+                        return;
+                    }
+                }
+                if stream.flush().await.is_err() {
+                    return;
+                }
+                endless_bytes.fetch_add(32, Ordering::Relaxed);
             }
         }
         Reply::TinyChunks {

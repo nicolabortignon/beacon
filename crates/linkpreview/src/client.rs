@@ -3,8 +3,10 @@
 //!
 //! The meter sits right on the TCP stream, below TLS, so it counts everything the preview takes
 //! off its sockets: TLS handshakes and records, status lines, headers, interim responses, chunk
-//! framing and bodies. A read is never offered more than the bytes left, and once the bytes or
-//! the reads run out, the next read fails. hyper's own limits cap each response head.
+//! framing and bodies. On `https` connections it also counts TLS records, from their headers as
+//! they go past, since rustls decrypts every record a read brings. A read is never offered more
+//! than the bytes left, and once the bytes, the reads or the records run out, the next read
+//! fails. hyper's own limits cap each response head.
 //!
 //! Each connection is driven inside the preview's future, never on a task of its own, so the
 //! preview's time limits, or its being dropped, stop all of its work.
@@ -39,6 +41,8 @@ use crate::guard::{GuardedResolver, Policy, ResolveError};
 pub(crate) struct Meter {
     bytes: AtomicUsize,
     reads: AtomicUsize,
+    /// TLS records, which only `https` connections count.
+    records: AtomicUsize,
 }
 
 impl Meter {
@@ -46,6 +50,7 @@ impl Meter {
         Arc::new(Meter {
             bytes: AtomicUsize::new(limits.max_bytes),
             reads: AtomicUsize::new(limits.max_reads),
+            records: AtomicUsize::new(limits.max_tls_records),
         })
     }
 
@@ -53,17 +58,66 @@ impl Meter {
         self.bytes.load(Ordering::Relaxed)
     }
 
-    pub(crate) fn is_spent(&self) -> bool {
-        self.bytes_left() == 0 || self.reads.load(Ordering::Relaxed) == 0
+    fn reads_left(&self) -> usize {
+        self.reads.load(Ordering::Relaxed)
     }
 
-    /// Takes one read of `bytes` off what's left.
-    fn spend(&self, bytes: usize) {
+    fn records_left(&self) -> usize {
+        self.records.load(Ordering::Relaxed)
+    }
+
+    pub(crate) fn is_spent(&self) -> bool {
+        self.bytes_left() == 0 || self.reads_left() == 0 || self.records_left() == 0
+    }
+
+    /// Takes one read of `bytes`, in which `records` TLS records started, off what's left.
+    fn spend(&self, bytes: usize, records: usize) {
         let (relaxed, take) = (Ordering::Relaxed, |by: usize| {
             move |left: usize| left.saturating_sub(by)
         });
         self.bytes.update(relaxed, relaxed, take(bytes));
         self.reads.update(relaxed, relaxed, take(1));
+        self.records.update(relaxed, relaxed, take(records));
+    }
+}
+
+/// Counts the TLS records in a connection's bytes as they go past, from each record's 5-byte
+/// header: a content type, a version, and the length of the record's body, big-endian. Nothing
+/// is decrypted or checked; rustls does that, and refuses what isn't TLS.
+#[derive(Default)]
+struct TlsRecords {
+    /// Bytes of the current record's header seen so far, up to 5.
+    header: u8,
+    /// The current record's length, as far as its header has given it.
+    length: u16,
+    /// Bytes of the current record's body still to come.
+    body_left: usize,
+}
+
+impl TlsRecords {
+    /// The records that start in `bytes`, the next bytes read.
+    fn count(&mut self, mut bytes: &[u8]) -> usize {
+        let mut started = 0;
+        loop {
+            let skipped = self.body_left.min(bytes.len());
+            self.body_left -= skipped;
+            bytes = &bytes[skipped..];
+            let Some((&byte, rest)) = bytes.split_first() else {
+                return started;
+            };
+            bytes = rest;
+            match self.header {
+                0 => started += 1,
+                3 => self.length = u16::from(byte) << 8,
+                4 => self.length |= u16::from(byte),
+                _ => {}
+            }
+            self.header += 1;
+            if self.header == 5 {
+                self.header = 0;
+                self.body_left = usize::from(self.length);
+            }
+        }
     }
 }
 
@@ -77,6 +131,8 @@ enum Refusal {
     Reads = 2,
     /// The request had more interim responses than it may.
     Interim = 3,
+    /// The preview's TLS records ran out.
+    Records = 4,
 }
 
 impl Refusal {
@@ -85,6 +141,7 @@ impl Refusal {
             1 => Some(Refusal::Bytes),
             2 => Some(Refusal::Reads),
             3 => Some(Refusal::Interim),
+            4 => Some(Refusal::Records),
             _ => None,
         }
     }
@@ -92,7 +149,7 @@ impl Refusal {
     fn error(self) -> PreviewError {
         match self {
             Refusal::Bytes => PreviewError::TooMuchData,
-            Refusal::Reads => PreviewError::Fragmented,
+            Refusal::Reads | Refusal::Records => PreviewError::Fragmented,
             Refusal::Interim => PreviewError::TooManyInterimResponses,
         }
     }
@@ -144,10 +201,12 @@ impl Tap {
     }
 }
 
-/// A TCP stream that counts what's read from it against its [`Tap`].
+/// A TCP stream that counts what's read from it against its [`Tap`], and on `https` connections
+/// the TLS records in it too.
 struct Metered {
     stream: TcpStream,
     tap: Arc<Tap>,
+    records: Option<TlsRecords>,
 }
 
 impl AsyncRead for Metered {
@@ -165,14 +224,16 @@ impl AsyncRead for Metered {
         if left == 0 {
             return Poll::Ready(Err(tap.refuse(Refusal::Bytes)));
         }
-        if tap.meter.reads.load(Ordering::Relaxed) == 0 {
+        if tap.meter.reads_left() == 0 {
             return Poll::Ready(Err(tap.refuse(Refusal::Reads)));
         }
+        if this.records.is_some() && tap.meter.records_left() == 0 {
+            return Poll::Ready(Err(tap.refuse(Refusal::Records)));
+        }
+        let before = buf.filled().len();
         let stream = Pin::new(&mut this.stream);
-        let read = if left >= buf.remaining() {
-            let before = buf.filled().len();
+        if left >= buf.remaining() {
             ready!(stream.poll_read(cx, buf))?;
-            buf.filled().len() - before
         } else {
             // Offer the socket no more than what's left.
             let read = {
@@ -181,10 +242,14 @@ impl AsyncRead for Metered {
                 limited.filled().len()
             };
             buf.advance(read);
-            read
-        };
-        if read > 0 {
-            tap.meter.spend(read);
+        }
+        let read = &buf.filled()[before..];
+        if !read.is_empty() {
+            let records = this
+                .records
+                .as_mut()
+                .map_or(0, |records| records.count(read));
+            tap.meter.spend(read.len(), records);
         }
         Poll::Ready(Ok(()))
     }
@@ -347,6 +412,7 @@ impl Client {
         let metered = Metered {
             stream,
             tap: tap.clone(),
+            records: (url.scheme() == "https").then(TlsRecords::default),
         };
         if url.scheme() != "https" {
             return Ok(Box::new(metered));
@@ -450,6 +516,50 @@ impl Response {
                     driven = true;
                 }
             }
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// A TLS record as it goes over the wire: its 5-byte header, then `length` bytes.
+    fn record(length: usize) -> Vec<u8> {
+        let mut record = vec![23, 3, 3];
+        record.extend(u16::try_from(length).unwrap().to_be_bytes());
+        record.resize(5 + length, 0xaa);
+        record
+    }
+
+    #[test]
+    fn counts_tls_records_split_across_reads_at_every_offset() {
+        // Empty records, lengths with either byte of the length field zero, and the largest a
+        // record may be once encrypted.
+        let lengths = [0, 1, 0, 17, 255, 256, 300, 5, 16_640, 0, 2];
+        let mut wire = Vec::new();
+        let mut starts = Vec::new();
+        for length in lengths {
+            starts.push(wire.len());
+            wire.extend(record(length));
+        }
+        let started_before = |offset| starts.iter().filter(|&&start| start < offset).count();
+
+        for split in 0..=wire.len() {
+            let mut records = TlsRecords::default();
+            let (first, second) = wire.split_at(split);
+            assert_eq!(records.count(first), started_before(split), "at {split}");
+            assert_eq!(
+                records.count(second),
+                lengths.len() - started_before(split),
+                "after {split}"
+            );
+        }
+        // In pieces of every size from a byte to a little over a header.
+        for piece in 1..=7 {
+            let mut records = TlsRecords::default();
+            let counted: usize = wire.chunks(piece).map(|bytes| records.count(bytes)).sum();
+            assert_eq!(counted, lengths.len(), "in pieces of {piece}");
         }
     }
 }
