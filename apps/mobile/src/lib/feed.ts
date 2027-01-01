@@ -5,6 +5,7 @@
 
 import type { Post } from '@beacon/core';
 import { isProblem, type ApiError } from './api';
+import { patchPost, type PostPatch } from './events';
 
 /** How often a feed on screen checks for new posts until realtime arrives (0.0.5). */
 export const FEED_CHECK_INTERVAL_MS = 60_000;
@@ -57,6 +58,8 @@ export type FeedAction =
   | { readonly type: 'show-pending'; readonly requestId: number }
   | { readonly type: 'post-created'; readonly post: Post }
   | { readonly type: 'post-updated'; readonly post: Post }
+  /** Part of a post's engagement changed: only those fields change, in the feed's own copy. */
+  | { readonly type: 'post-patched'; readonly postId: string; readonly patch: PostPatch }
   | { readonly type: 'post-removed'; readonly postId: string }
   /** The person left a group: its posts leave the home and hashtag feeds. */
   | { readonly type: 'group-left'; readonly groupId: string };
@@ -139,6 +142,8 @@ export function feedReducer(state: FeedState, action: FeedAction): FeedState {
     }
     case 'post-updated':
       return { ...applyUpdate(state, action.post), pending: null };
+    case 'post-patched':
+      return applyPatch(state, action.postId, action.patch);
     case 'post-removed':
       return { ...withoutPosts(state, (post) => post.id === action.postId), pending: null };
     case 'group-left':
@@ -177,6 +182,20 @@ function withoutPosts(state: FeedState, leaves: (post: Post) => boolean, leavesP
     items,
     // The person's own new posts are newer than every fetched post, so they're skipped here.
     newestFetchedId: newest === null ? null : (items.find((post) => !isNewer(post.id, newest))?.id ?? null),
+  };
+}
+
+/** Patches the post wherever the feed has it, the page held behind "New posts" included; a feed without it stays as it was. */
+function applyPatch(state: FeedState, postId: string, patch: PostPatch): FeedState {
+  const lists = (held: FeedPageData | null) => (held === null ? [] : [held.items, held.pinned ?? []]);
+  if (![state.items, state.pinned, ...lists(state.pending)].some((list) => list.some((post) => post.id === postId))) return state;
+  const patched = (list: readonly Post[]) => list.map((post) => (post.id === postId ? patchPost(post, patch) : post));
+  const { pending } = state;
+  return {
+    ...state,
+    items: patched(state.items),
+    pinned: patched(state.pinned),
+    pending: pending === null ? null : { ...pending, items: patched(pending.items), ...(pending.pinned === undefined ? {} : { pinned: patched(pending.pinned) }) },
   };
 }
 

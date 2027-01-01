@@ -1,5 +1,6 @@
 // A post in a feed: its group (on feeds that mix groups), author, time, labels and body, with a
-// "More" action sheet built from the post's viewer flags.
+// "More" action sheet built from the post's viewer flags, then its poll and its engagement footer
+// (reactions, comments, seen by).
 
 import { parseBeaconMarkdown, type Post } from '@beacon/core';
 import { ActionButton, Avatar, Text, useTheme } from '@beacon/ui-native';
@@ -8,6 +9,8 @@ import { memo, useCallback, useMemo } from 'react';
 import { AccessibilityInfo, Alert, Linking, Pressable, View } from 'react-native';
 import { useActionSheet } from '@/components/ActionSheetHost';
 import { BeaconMarkdown } from '@/components/BeaconMarkdown';
+import { PollView } from '@/components/engagement/PollView';
+import { PostEngagement } from '@/components/engagement/PostEngagement';
 import { Icon } from '@/components/Icon';
 import type { ApiError } from '@/lib/api';
 import { appEvents } from '@/lib/events';
@@ -204,6 +207,8 @@ export const PostCard = memo(function PostCard({ post, showGroup, now, onPressMo
         ) : null}
       </View>
       <BeaconMarkdown blocks={blocks} onPressLink={openLink} onPressMention={openPerson} onPressHashtag={openHashtag} />
+      {post.poll !== null ? <PollView post={post} poll={post.poll} /> : null}
+      <PostEngagement post={post} />
     </View>
   );
 });

@@ -80,6 +80,10 @@ function RootNavigator({ fontsSettled }: { fontsSettled: boolean }) {
           <Stack.Screen name="groups/[id]/requests" options={{ ...pushed, title: 'Join requests' }} />
           <Stack.Screen name="groups/[id]/add-members" options={{ ...pushed, title: 'Add people' }} />
           <Stack.Screen name="posts/[id]" options={{ ...pushed, title: 'Post' }} />
+          <Stack.Screen name="posts/[id]/reactions" options={{ ...pushed, title: 'Reactions' }} />
+          <Stack.Screen name="posts/[id]/seen-by" options={{ ...pushed, title: 'Seen by' }} />
+          <Stack.Screen name="posts/[id]/voters" options={{ ...pushed, title: 'Voters' }} />
+          <Stack.Screen name="comments/[id]/reactions" options={{ ...pushed, title: 'Reactions' }} />
           <Stack.Screen name="hashtags/[tag]" options={{ ...pushed, title: 'Hashtag' }} />
           {/* Slides up and isn't swiped away, so a half-written post is only left through Cancel. */}
           <Stack.Screen name="compose" options={{ ...pushed, title: 'New post', presentation: 'fullScreenModal', gestureEnabled: false }} />

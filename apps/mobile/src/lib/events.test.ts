@@ -1,7 +1,7 @@
 import type { Post } from '@beacon/core';
 import { describe, expect, it, vi } from 'vitest';
-import { createEventBus, feedActionFor, postScreenActionFor, type AppEvent } from './events';
-import { postPlaceholders, postViewer } from '../test/fixtures';
+import { createEventBus, feedActionFor, patchPost, postScreenActionFor, type AppEvent } from './events';
+import { noReactionsFixture, postPlaceholders, postViewer } from '../test/fixtures';
 
 const post = (groupId: string): Post => ({
   id: 'p-1',
@@ -87,5 +87,26 @@ describe('postScreenActionFor', () => {
     expect(postScreenActionFor(shown.id, shown.group.id, { type: 'post-removed', postId: 'p-2' })).toBeNull();
     expect(postScreenActionFor(shown.id, shown.group.id, { type: 'post-updated', post: { ...shown, id: 'p-2' } })).toBeNull();
     expect(postScreenActionFor(shown.id, shown.group.id, { type: 'post-created', post: { ...shown, id: 'p-2' } })).toBeNull();
+  });
+});
+
+describe('a change to part of a post’s engagement', () => {
+  const liked = { ...noReactionsFixture(), counts: { ...noReactionsFixture().counts, like: 1 }, total: 1, viewerReaction: 'like' as const };
+  const patched: AppEvent = { type: 'post-patched', postId: 'p-1', patch: { reactions: liked } };
+
+  it('reaches every feed that may list the post', () => {
+    for (const scope of [{ kind: 'home' }, { kind: 'group', groupId: 'g-1' }, { kind: 'hashtag', tag: 'design' }] as const) {
+      expect(feedActionFor(scope, patched)).toEqual({ type: 'post-patched', postId: 'p-1', patch: { reactions: liked } });
+    }
+  });
+
+  it('reaches the post’s own screen, and no other', () => {
+    expect(postScreenActionFor('p-1', 'g-1', patched)).toEqual({ kind: 'patch', patch: { reactions: liked } });
+    expect(postScreenActionFor('p-2', 'g-1', patched)).toBeNull();
+  });
+
+  it('changes only what it names, keeping the rest of each screen’s own copy', () => {
+    const fresher = { ...post('g-1'), body: 'Edited', commentCount: 4 };
+    expect(patchPost(fresher, { reactions: liked })).toEqual({ ...fresher, reactions: liked });
   });
 });
