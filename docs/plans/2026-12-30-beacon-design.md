@@ -334,7 +334,9 @@ Details are finalised with `docs/research/deployment-release.md`.
 | 31 | **Hadar** | Hardening: security baseline, backups and a restore drill, accessibility pass, 3,000-user load test, mobile polish | all | — | F33–F35 | |
 
 
-**Deferred** (the owner, 2027-01-01): out of the queue until the owner brings them back. They keep their codenames. The MVP (0.1.0) no longer waits for them; local accounts and invites stay the way in.
+When the queue is done, the next release is **0.1.0, the MVP**.
+
+**After the MVP** (the owner, 2027-01-01): these come after 0.1.0, in this order, so the MVP doesn't wait for them. Until then, local accounts and invites are the way in, and accounts stay keyed on provider, tenant and subject so Entra slots in.
 
 | Codename | Feature | Slice | Building blocks (Aston) | F | Released as |
 |---|---|---|---|---|---|
@@ -344,4 +346,3 @@ Details are finalised with `docs/research/deployment-release.md`.
 | **Dubhe** | Entra directory sync from Microsoft Graph (users, attributes, managers, photos, leavers, group scope), against recorded responses | server | — | F77 | |
 | **Hamal** | End-to-end Entra test with the owner's tenant (needs an app registration and an HTTPS hostname) | — | — | F03, F77 | |
 
-When the queue is done, the next release is **0.1.0, the MVP**.
