@@ -1,4 +1,5 @@
 import {COMMENT_LIMITS, extractBeaconMarkdown} from '@beacon/core';
+import {hasVisibleCharacter} from '../../../lib/text';
 
 const number = (value: number) => value.toLocaleString('en-GB');
 
@@ -10,7 +11,8 @@ export function commentBodyProblem(
   body: string,
   {mentions, hashtags}: {mentions: number; hashtags: number}
 ): string | null {
-  if (body === '') return 'Write something first.';
+  // The server's words for a comment with nothing that shows, zero-width spaces only, say.
+  if (!hasVisibleCharacter(body)) return 'Write something first.';
   const length = [...body].length;
   if (length > COMMENT_LIMITS.maxLength) {
     return (

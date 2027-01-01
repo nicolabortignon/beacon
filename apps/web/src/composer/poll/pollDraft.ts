@@ -1,4 +1,5 @@
 import {POLL_LIMITS, type PollInput} from '@beacon/core';
+import {hasVisibleCharacter} from '../../lib/text';
 
 // A poll being written in the composer, its checks (the server's rules, in its terms where it has
 // them), and the `poll` a new post sends. Nothing here renders; see PollBuilder.tsx.
@@ -39,16 +40,20 @@ const PRESETS: Record<Exclude<PollClosing, 'never' | 'custom'>, number> = {
  * included, and the byte order mark left, unlike JavaScript's `trim()`.
  */
 const WHITE_SPACE = /[\t\n\v\f\r \u0085\u00a0\u1680\u2000-\u200a\u2028\u2029\u202f\u205f\u3000]/;
-/** Control characters, which the server refuses in an option. */
-const CONTROL = /[\u0000-\u001F\u007F-\u009F]/g;
+
+/**
+ * What has no place in an option, which is one line of plain text (the server's
+ * `is_out_of_place`): control characters, line and paragraph separators, and the bidirectional
+ * overrides and isolates that can make text read differently from what it says.
+ */
+const OUT_OF_PLACE = /[\p{Cc}\u2028\u2029\u202a-\u202e\u2066-\u2069]/u;
 
 function trimmed(text: string): string {
-  const clean = text.replace(CONTROL, '');
   let start = 0;
-  let end = clean.length;
-  while (start < end && WHITE_SPACE.test(clean.charAt(start))) start++;
-  while (end > start && WHITE_SPACE.test(clean.charAt(end - 1))) end--;
-  return clean.slice(start, end);
+  let end = text.length;
+  while (start < end && WHITE_SPACE.test(text.charAt(start))) start++;
+  while (end > start && WHITE_SPACE.test(text.charAt(end - 1))) end--;
+  return text.slice(start, end);
 }
 
 /** How the server tells options apart: after NFC and lowercasing. */
@@ -106,6 +111,8 @@ export function pollDraftErrors(draft: PollDraft, now = Date.now()): PollDraftEr
     if (text === '') {
       return index < POLL_LIMITS.minOptions ? 'Write an option.' : 'Write an option, or remove it.';
     }
+    if (OUT_OF_PLACE.test(text)) return 'Keep each option on one line, without control characters.';
+    if (!hasVisibleCharacter(text)) return 'Write something for each option.';
     const length = [...text].length;
     if (length > POLL_LIMITS.optionMaxLength) {
       return `Options can be up to ${POLL_LIMITS.optionMaxLength} characters; this one has ${length}.`;

@@ -53,6 +53,34 @@ describe('poll drafts', () => {
     ]);
   });
 
+  it('keeps each option to one line of plain text, as the server does', () => {
+    const outOfPlace = [
+      '\t',
+      '\u0007',
+      '\u2028',
+      '\u2029',
+      ...['\u202a', '\u202b', '\u202c', '\u202d', '\u202e'],
+      ...['\u2066', '\u2067', '\u2068', '\u2069']
+    ];
+    for (const character of outOfPlace) {
+      expect(pollDraftErrors(draft([`A${character}B`, 'Fine']), NOW)?.options).toEqual([
+        'Keep each option on one line, without control characters.',
+        null
+      ]);
+    }
+    // Trimmed away at either end, as the server trims.
+    expect(pollDraftErrors(draft(['\u2028A\u2029', 'Fine']), NOW)).toBeNull();
+  });
+
+  it('wants something visible in each option, as the server does', () => {
+    for (const invisible of ['\u200b', '\u0301', '\u2800', '\ufe0f\u200d']) {
+      expect(pollDraftErrors(draft([invisible, 'Fine']), NOW)?.options).toEqual([
+        'Write something for each option.',
+        null
+      ]);
+    }
+  });
+
   it('keeps options to 100 characters, counted as the server counts them', () => {
     expect(pollDraftErrors(draft(['😀'.repeat(100), 'b']), NOW)).toBeNull();
     expect(pollDraftErrors(draft(['😀'.repeat(101), 'b']), NOW)?.options[0]).toBe(
@@ -89,7 +117,7 @@ describe('poll drafts', () => {
   });
 
   it('turns into the poll a new post sends', () => {
-    expect(toPollInput(draft([' Park ', 'Roof\u0007top']), NOW)).toEqual({
+    expect(toPollInput(draft([' Park\u2029', 'Rooftop']), NOW)).toEqual({
       options: ['Park', 'Rooftop'],
       multipleChoice: false,
       closesAt: null

@@ -11,6 +11,9 @@ describe('commentBodyProblem', () => {
 
   it('asks for something to send', () => {
     expect(commentBodyProblem('', none)).toBe('Write something first.');
+    // Nothing that shows, in the server's words.
+    expect(commentBodyProblem('\u200b\u200b', none)).toBe('Write something first.');
+    expect(commentBodyProblem('\u2800 \u0301', none)).toBe('Write something first.');
   });
 
   it('counts length in characters, as the server does', () => {
