@@ -47,7 +47,7 @@ const HEADINGS: Record<SampleDataState, string> = {
 const SIZE_HINTS: Record<SampleDataSize, string> = {
   50: 'A small team: quick to add and easy to look through.',
   300: 'A mid-sized company with a few levels of managers.',
-  3000: 'A large organisation. Adding it takes a minute or two.'
+  3000: 'A large organisation. Adding it takes a few seconds.'
 };
 
 const STEPS: Record<SampleDataStep, string> = {
@@ -373,8 +373,9 @@ function RemoveSampleData({isPending, onRemove}: {isPending: boolean; onRemove: 
         cancelLabel="Cancel"
         onPrimaryAction={onRemove}>
         {'This deletes every sample person and sample group, and everything sample people ' +
-          'posted. Comments, reactions and votes that real people added to sample posts, and ' +
-          'anything posted inside sample groups, are deleted too. Nothing else changes.'}
+          'posted. Nothing real is deleted, except what real people added inside sample groups ' +
+          'or on sample posts: posts, comments, replies, reactions and votes. Real posts and ' +
+          'comments that mention a sample person stay as they are.'}
       </AlertDialog>
     </DialogTrigger>
   );

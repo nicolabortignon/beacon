@@ -111,7 +111,7 @@ describe('admin: sample data', () => {
     expect(
       screen.getByRole('radio', {
         name: '3,000 people',
-        description: 'A large organisation. Adding it takes a minute or two.'
+        description: 'A large organisation. Adding it takes a few seconds.'
       })
     ).toBeDefined();
     expect(screen.getByRole<HTMLInputElement>('radio', {name: '300 people'}).checked).toBe(true);
@@ -249,9 +249,13 @@ describe('admin: sample data', () => {
         'This deletes every sample person and sample group, and everything sample people posted.'
       );
       expect(dialog.textContent).toContain(
-        'Comments, reactions and votes that real people added to sample posts, and anything ' +
-          'posted inside sample groups, are deleted too. Nothing else changes.'
+        'Nothing real is deleted, except what real people added inside sample groups or on ' +
+          'sample posts: posts, comments, replies, reactions and votes.'
       );
+      expect(dialog.textContent).toContain(
+        'Real posts and comments that mention a sample person stay as they are.'
+      );
+      expect(dialog.textContent).not.toContain('Nothing else changes');
       await user.click(within(dialog).getByRole('button', {name: 'Remove sample data'}));
 
       const heading = await screen.findByRole('heading', {level: 2, name: 'Removing sample data'});
