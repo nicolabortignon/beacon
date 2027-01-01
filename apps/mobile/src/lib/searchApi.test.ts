@@ -16,7 +16,7 @@ const groupSummary = {
   viewerRole: null,
   viewerCanPost: false,
 };
-const groupRef = { id: 'g1', name: 'Engines', privacy: 'open' };
+const groupRef = { id: 'g1', name: 'Engines', privacy: 'open' as const };
 const text = (value: string) => ({ text: value, highlights: [{ start: 0, end: 3 }] });
 
 const page: SearchResults = {
