@@ -1,6 +1,6 @@
 # Canopus: people and profiles (manager chain, directory filters, profile photos)
 
-> **For Claude:** four branches, each from `origin/develop` and each its own release, built test-first (superpowers:test-driven-development), in this order: `feature/canopus-manager-chain` (web and mobile), `feature/canopus-directory-filters` (server, web, mobile), `feature/canopus-photos-server` (dark), then `feature/canopus-photos` (web and mobile, stacked on the server branch until that is on `develop`). Aston leads Canopus; the web `Initials` and native `Avatar` it extends are Aston's building blocks.
+> **For Claude:** four branches (and a fifth if the owner wants it), each from `origin/develop` and each its own release, built test-first (superpowers:test-driven-development), in this order: `feature/canopus-manager-chain` (web and mobile), `feature/canopus-directory-filters` (server, web, mobile), `feature/canopus-photos-server` (dark), then `feature/canopus-photos` (web and mobile, stacked on the server branch until that is on `develop`). Aston leads Canopus; the web `Initials` and native `Avatar` it extends are Aston's building blocks.
 
 **Goal** (queue item 23, F05 and F06 in `docs/research/workplace-features.md`):
 1. A profile shows the person's **whole reporting line**, from the top of the organisation down to their manager, not just their manager.
@@ -98,7 +98,7 @@ Pickers and trays are labelled ("Department", "Location"); the chosen value is r
 
 ### Storage (slice 3, migration `0016_profile_photos.sql`)
 
-`0014` (Arcturus) and `0015` (Alpheratz) are taken by branches in flight, and Bellatrix and Betelgeuse hold `0017` and `0018` provisionally, so photos take **0016**. Martin renumbers at merge if needed.
+`0014` is chat (Arcturus, released as 0.0.27), `0015` is taken by Alpheratz, in flight, and Bellatrix and Betelgeuse hold `0017` and `0018` provisionally, so photos take **0016**. Martin renumbers at merge if needed.
 
 ```sql
 alter table users add column photo_media_id uuid references media (id) on delete set null;
@@ -129,7 +129,7 @@ export interface PersonPhoto {
 // UserSummary, User, OrgChartPerson: photo: PersonPhoto | null
 ```
 
-The paths are `/api/v1/media/{mediaId}/thumb` and `.../large`. `photo_media_id` is a column of `users`, which every one of those queries already reads, so no query gains a join. Chat (Arcturus) picks it up wherever it uses `UserSummary`.
+The paths are `/api/v1/media/{mediaId}/thumb` and `.../large`. `photo_media_id` is a column of `users`, which every one of those queries already reads, so no query gains a join. Chat (Arcturus) uses `UserSummary` for members and message authors, so its answers carry `photo` too.
 
 **Errors** (no new codes):
 - `422 validation_failed` on `file`: not one `file` part; an empty file; not a JPEG, PNG, GIF or WebP ("Choose a JPEG, PNG, GIF or WebP image."); smaller than 128 × 128 px ("Choose a photo at least 128 pixels wide and tall."); and the pipeline's own refusals (over 64 megapixels or 16,384 px a side, unreadable, over 15 seconds, over the memory budget).
@@ -173,13 +173,21 @@ It runs on the server's existing processing path (`media::processing::run_budget
 - **Processing:** a 12-megapixel JPEG decodes, crops and encodes in well under a second on the NAS's N100, within the 15-second deadline; at most 2 images are processed at once across the server, so a burst of new photos queues rather than exhausting memory.
 
 ### Web (slice 4)
-- **`Initials`** (`app/Initials.tsx`, Aston's block) takes `photo?: PersonPhoto | null`. With a photo it draws an `<img alt="">` (`loading="lazy"`, `decoding="async"`, `object-fit: cover`) over the initials in the same circle: `thumb` at size M (32 px), `large` at L (80 px). The initials show while it loads, and stay if it fails (`onError` removes it). Same sizes, same `aria-hidden`: the name is always next to it. Every caller passes the person's `photo`: posts, comments, people lists, members, notifications, typeahead, the org chart, search, profiles, the Me page and the account menu.
+The owner's rules (via Martin, 2027-01-01): photos use S2's own `Avatar`, stacks of people use S2's `AvatarGroup`, the existing `Initials` is the fallback, and all of it sits behind one component used wherever a person is shown.
+- **`PersonAvatar`** (`ui/PersonAvatar.tsx`, Aston's lane): `PersonAvatar({name, id, photo, size})`, with `photo: PersonPhoto | null` and `size` `'M' | 'L'`, the `Initials` sizes (32 and 80 px).
+  - **With a photo:** S2 `Avatar` (`@react-spectrum/s2` 1.9: `src`, `alt`, `size`, `isOverBackground`; it draws only the image), `src` = `thumb` at M and `large` at L, `alt=""`. The `Initials` stay underneath until the image has loaded, and S2's `Avatar` shows over them once it has (it's transparent until then). S2's `Avatar` has no error fallback, so `PersonAvatar` listens for the image's `error` (React passes an image's `load` and `error` to its parents' handlers) and then shows the `Initials` alone, for that photo path.
+  - **Without a photo,** or once it has failed: `Initials`, exactly as today.
+  - **In an `AvatarGroup`:** it reads the group's size from S2's `AvatarContext`, so a fallback `Initials` takes the same size and overlap as the photos beside it.
+  - **Decorative:** `alt=""` and `aria-hidden`, because the name is always next to it. Where a stack stands alone, the `AvatarGroup`'s `label` names it.
+- **Used everywhere a person is shown,** replacing every direct `Initials` use: the account button (`app/AppShell.tsx`), posts (`posts/PostCard.tsx`, `UnsentPostCard.tsx`), comments (`posts/engagement/comments/CommentItem.tsx`), people lists (`posts/engagement/PeopleList.tsx`: reactors, voters, seen by), members and requests (`groups/MembersPanel.tsx`), notifications (`ui/NotificationList.tsx`), mention typeahead (`composer/TypeaheadPlugin.tsx`), the org chart (`people/OrgChart.tsx`), the directory and profiles (`routes/people.tsx`, `routes/person.tsx`, `people/ReportingLine.tsx`), the Me page (`routes/me.tsx`), and chat (`ui/chat/ChatThread.tsx` and `ui/chat/ConversationList.tsx`, from Atria's blocks, once they're on `develop`). `Initials` stays, used only by `PersonAvatar`.
+- **Stacks (`AvatarGroup`):** no screen stacks people today. Group conversations in chat (`ConversationList`) get one for their first three members. Faces on "Seen by" and on reactions need the server to send the first few people with each post's counts, which it doesn't yet: that's slice 5, below, if the owner wants it.
 - **Edit profile** (`routes/settings-profile.tsx`): a **Profile photo** section above the fields, with the photo (or initials) at size L, **Upload photo** or **Change photo** (a React Aria `FileTrigger` on an S2 `Button`, accepting `image/jpeg,image/png,image/gif,image/webp`), and **Remove photo** behind a confirmation ("Remove your photo? Your initials show instead."). Its description says "JPEG, PNG, GIF or WebP, at least 128 pixels square, up to 20 MB. Photos are cropped to a square from the centre." The button shows progress while uploading; success is announced ("Photo updated", "Photo removed") and errors show in an inline alert in the server's words. Big files are refused before upload, with the same message.
 - **Removing someone's photo** (owners and admins): on a profile with a photo that isn't theirs, **Remove photo** behind a confirmation ("Remove Ada Lovelace's photo? They can add a new one. This is recorded in the audit log.").
 - The audit log (`routes/admin-audit.tsx`) labels `user.photo_removed` "Photo removed".
 
 ### Mobile (slice 4)
-- **`Avatar`** (`packages/ui-native`, Aston's block) takes `photo?: ReactNode`, drawn over the initials, clipped to the circle: the kit stays free of Expo. The app's new `PersonAvatar` (`components/PersonAvatar.tsx`) passes an `expo-image` `Image` built from the person's `photo` (`thumb` up to 128 device pixels, else `large`), with a 150 ms fade unless Reduce Motion is on. Initials show while it loads and if it fails. Every `Avatar` of a person becomes a `PersonAvatar`; `NotificationListItem` gains the same slot.
+- **`Avatar`** (`packages/ui-native`, Aston's block) takes `photo?: {uri, headers} | null` and draws it with `expo-image` (a new peer dependency of the kit; the app already has it) over the initials, clipped to the circle, with `cachePolicy="memory-disk"` and no fade. The initials, in the person's own colours, show while it loads and whenever there's no photo or it fails (`onError`). Same sizes, still hidden from accessibility.
+- **One component:** the app's new `PersonAvatar({person, size})` (`components/PersonAvatar.tsx`) turns the person's `photo` into that source (`thumb` up to 128 device pixels, otherwise `large`; server paths only, with the session's bearer header, through `lib/media/urls.ts`) and replaces every `Avatar` of a person: `PersonRow`, `Profile`, `PostCard`, comments (`CommentRows`, `CommentBar`), `PeopleList`, group members, requests and add-members, the org chart (`OrgChartLevel`, `people/org-chart/[id]`), search results, compose and the Me tab. The kit's own composites take the same source: `NotificationListItem` (`actorPhoto`) and, from Avior's blocks, `ChatThread` and `ConversationListItem`.
 - **Edit profile** (`app/settings/profile.tsx`): the photo at 88 pt, **Choose photo** (`expo-image-picker`, images only, `allowsEditing` with a square aspect, so iOS and Android offer their own crop editor), **Remove photo** behind a confirmation alert. Progress while uploading, announced results, errors in an inline alert. The picked copy is staged and deleted like attachments' (`lib/attachments/native.ts`, `caches.ts`).
 - No admin removal on mobile: moderation is on the web.
 
@@ -189,12 +197,18 @@ Photos are decorative everywhere (`alt=""` and `aria-hidden` on the web; hidden 
 ### Tests
 **`crates/media`** (unit): `process_photo` crops a landscape and a portrait image to their centre squares (checked by colour bands), applies EXIF orientation before cropping, flattens transparency onto white, keeps no EXIF, GPS, XMP or comments, gives the first frame of an animated GIF, never scales up, and keeps `large` and `thumb` within their byte bounds.
 **Server** (`crates/server/tests/photos.rs`, `#[sqlx::test]` over HTTP): set, replace, remove; the old photo 404s at once and its files go; every person-shaped answer carries `photo` (directory, profile, post author, comment author, reactors, notifications, members, org chart, search); files that aren't images, tiny images, oversized files (by `Content-Length` and by body) refused with the plan's words; the rate limit; only the person sets their own; owners and admins remove others' (audited `user.photo_removed`), members get 403; self changes audited as `user.updated` with `photo`; a deactivated person's photo still served; 401 without a session; `policy` unit tests; OpenAPI drift.
-**Web:** `Initials` with and without a photo, while loading and after an error, at both sizes; the Edit profile photo section (upload, progress, errors, remove with confirmation, announcements); admin removal; the audit label.
-**Mobile:** `PersonAvatar`'s source (size to variant, server paths only, the token header); the photo section's model (picking, upload answers, errors); `KNOWN_CODES` unchanged.
+**Web:** `PersonAvatar` with and without a photo, while loading, after an error (the `Initials` come back) and in an `AvatarGroup`, at both sizes; no direct `Initials` use left outside it; the Edit profile photo section (upload, progress, errors, remove with confirmation, announcements); admin removal; the audit label.
+**Mobile:** `PersonAvatar`'s source (size to variant, server paths only, the token header); `Avatar`'s model (photo or initials); the photo section's model (picking, upload answers, errors); `KNOWN_CODES` unchanged.
 
 ### Changelog
 - Slice 3 (Added): "Profile photos on the server: people set, replace and remove their own photo, cleaned of metadata and cropped to a square, and owners and admins can remove one, which is recorded in the audit log. Nothing shows them yet."
 - Slice 4 (Added): "Profile photos: add, change or remove yours from Edit profile on the web or in the mobile app, and it shows wherever your initials did. Owners and admins can remove someone's photo on the web."
+
+---
+
+## Slice 5 (if the owner wants it): faces on "Seen by" and reactions
+
+Posts carry only counts for seen-by and reactions. Faces need the server to send, with each post, the first three people of each (a lateral join limited to 3 per post, through the existing `post_views (post_id, seen_at desc)` and `post_reactions (post_id, …)` indexes; a feed page of 20 posts adds two small index lookups per post). The web then shows an `AvatarGroup` of `PersonAvatar`s before "Seen by 12" and the reaction counts, and mobile the same with overlapping `Avatar`s. Its own branch (`feature/canopus-faces`) after slice 4, and only on the owner's word.
 
 ---
 
@@ -217,4 +231,5 @@ Photos are decorative everywhere (`alt=""` and `aria-hidden` on the web; hidden 
 ## Questions
 - **Owner:** is admin removal of photos wanted now (this plan says yes, audited), or should it wait for the moderation queue (Eltanin)?
 - **Martin:** Dubhe (Entra sync) will bring photos from Graph. This plan stores no "source" for a photo; Dubhe can add one and decide whether a person's own upload wins.
-- **Martin:** Atria and Avior get photos for free if chat's people are `UserSummary`; if Arcturus has its own person type, it needs `photo` too.
+- **Owner:** faces on "Seen by" and reactions (slice 5) need a small server change; build it after slice 4?
+- **Aston:** Atria's and Avior's chat blocks switch to the shared avatar in slice 4: web `ui/chat/ChatThread.tsx` and `ui/chat/ConversationList.tsx`; native `ChatThread.tsx`, `ConversationListItem.tsx` and `NotificationListItem.tsx` in `packages/ui-native`.
