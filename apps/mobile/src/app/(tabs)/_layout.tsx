@@ -1,6 +1,9 @@
-import { useTheme } from '@beacon/ui-native';
+import { tabBarBadgeOptions, useTheme } from '@beacon/ui-native';
 import { Tabs } from 'expo-router';
+import { Platform } from 'react-native';
 import { Icon, type IconName } from '@/components/Icon';
+import { useApi } from '@/lib/session';
+import { useUnreadCounts, useUnreadCountsUpdates } from '@/lib/useUnreadCounts';
 
 const TABS: { name: string; title: string; icon: IconName }[] = [
   { name: 'index', title: 'Home', icon: 'home' },
@@ -12,6 +15,11 @@ const TABS: { name: string; title: string; icon: IconName }[] = [
 
 export default function TabsLayout() {
   const theme = useTheme();
+  const api = useApi();
+  // The tabs are there while signed in, so the unread counts are kept up to date here.
+  useUnreadCountsUpdates(api);
+  const counts = useUnreadCounts();
+  const unread: Readonly<Record<string, number>> = { notifications: counts?.notifications ?? 0 };
   const { colors } = theme;
   // Labels under 14px are Geist Mono; labels next to icons use Medium (500).
   const { fontFamily, fontWeight, fontSize } = theme.textStyle('metaStrong');
@@ -27,13 +35,15 @@ export default function TabsLayout() {
         sceneStyle: { backgroundColor: colors.backgroundBase },
       }}
     >
-      {TABS.map(({ name, title, icon }) => (
+      {TABS.map(({ name, title, icon }, index) => (
         <Tabs.Screen
           key={name}
           name={name}
           options={{
             title,
             tabBarIcon: ({ color, focused }) => <Icon name={icon} color={color} filled={focused} />,
+            // The count as a badge ("99+" above 99), and in the tab's label: "Notifications, 3 unread".
+            ...tabBarBadgeOptions(theme, title, unread[name] ?? 0, { index, of: TABS.length, os: Platform.OS }),
           }}
         />
       ))}
