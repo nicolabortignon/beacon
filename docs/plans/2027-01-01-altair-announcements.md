@@ -33,6 +33,9 @@
 - **Ending** (`POST /announcements/{id}/end`) unpins it for everyone. It stays an announcement, readable with its report, which stops changing: an ended announcement takes no more acknowledgements (`409 announcement_ended`), and its audience is fixed at the moment it ended (see Audience). Ending an ended announcement changes nothing, answers as if it had, and adds no audit entry (the 0.0.3 rule for no-ops).
 - **Un-publishing** (`DELETE /announcements/{id}`) takes it back, live or ended: for a mistake, or to change its title. It disappears from the API (404 from then on) and its post is an ordinary post again. The rows stay in the database, acknowledgements included, for the audit trail; they're not in the API.
 - **Deleting the post** removes the announcement with it: everything about it answers 404 and it no longer counts towards the limit. Who may delete a post is unchanged (its author; the company group's admins and moderators).
+  - A live announcement is ended in the deletion's transaction (the post's row, then the announcement's, the order every writer locks them in), by whoever deletes the post, and audited as `announcement.ended` with the reason `post_deleted`. So an announcement never leaves everyone's feed off the record, even when its author has lost the right to end it.
+- **Deactivated authors:** their live announcements stay live until an owner or admin ends them. Whether the web and mobile apps flag that is Ankaa's and Antares's call.
+- **Edits after acknowledgement:** the post can still be edited, and acknowledgements aren't reset or flagged when it is. The post shows "Edited"; whether to say more is Ankaa's call.
 
 **Reading.** Everything about an announcement follows its post: whoever can't read the post gets `404 not_found` (`policy::read_engagement`, as for comments and reactions). The company group is open, so today every active person can read every announcement.
 
@@ -45,13 +48,13 @@
 - Acknowledging and ending queue for each other (the acknowledgement takes a share lock on the announcement, ending an update lock), so nothing is acknowledged after an announcement ended.
 
 **Tracking.** The announcement's author and the organisation's owners and admins (`policy::see_announcement_report`) see:
-- `report: {audience, acknowledged}` on the announcement (`null` for everyone else);
+- `report: {audience, acknowledged}` on the announcement (`null` for everyone else, and always `null` in the pending list, which the banners poll and never show it in: `viewer.canSeeReport` still says who may read it);
 - `GET /announcements/{id}/acknowledgements?status=acknowledged|pending`: who has (newest acknowledgement first) and who hasn't (by name), paginated, each page with its `total`.
 - An author who is no longer an owner or admin still sees their announcement's report, but can no longer end or un-publish it.
 - For an announcement that doesn't require acknowledgement, the same numbers count dismissals.
 
 **Audience** (decided: the current members, not a snapshot at publication).
-- The audience is worked out when asked, never stored: the active members of the announcement's group (the company group, so everyone who can sign in) who joined it before the announcement ended (while it's live: before now), except its author.
+- The audience is worked out when asked, never stored: the active members of the announcement's group (the company group, so everyone who can sign in) who joined it before the announcement ended (while it's live: before now), except its author and sample data's made-up people (who can't sign in, so they'd only fill the "hasn't" list).
 - Why not a snapshot at publication: the announcement is pinned for everyone who can read it, newcomers included (a new policy applies to them too), so they belong in the audience; a snapshot would also write 3,000 rows per announcement. Ending fixes the audience through `joined_at`, so people who arrive after the end never count as "hasn't acknowledged".
 - People deactivated since leave the audience, and their acknowledgements leave the counts and lists (as member lists leave them out). Their rows stay.
 
@@ -75,7 +78,7 @@
 |---|---|---|---|
 | `POST /announcements` | owners and admins, the post's author | `PublishAnnouncementRequest` | `201 Announcement` |
 | `GET /announcements` | session | `?cursor=&limit=` | `AnnouncementPage`: live and ended announcements the caller can read, newest published first (for Ankaa's report page) |
-| `GET /announcements/pending` | session | — | `PendingAnnouncements`: the caller's pending announcements, newest published first (at most 3: no pagination) |
+| `GET /announcements/pending` | session | — | `PendingAnnouncements`: the caller's pending announcements, newest published first (at most 3: no pagination), with `report: null` |
 | `GET /announcements/{id}` | can read it | — | `Announcement` |
 | `POST /announcements/{id}/acknowledge` | can read it, not its author | — | `Announcement`, with `viewer.acknowledgedAt` |
 | `POST /announcements/{id}/end` | owners and admins | — | `Announcement` |
@@ -108,7 +111,7 @@ export interface Announcement {
   requiresAcknowledgement: boolean;
   publishedAt: string;
   endedAt: string | null;
-  report: AnnouncementReport | null; // canSeeReport only
+  report: AnnouncementReport | null; // canSeeReport only, and never in the pending list
   viewer: AnnouncementViewer;
 }
 export interface PublishAnnouncementRequest { postId: string; title: string; requiresAcknowledgement?: boolean }
@@ -122,10 +125,9 @@ export const ANNOUNCEMENT_LIMITS = { titleMaxLength: 120, excerptMaxLength: 280,
 
 `viewerCanPublish` tells clients whether to offer "Publish as announcement" on the caller's own posts in the company group, without copying the role rule into the apps.
 
-**Mapping to Aston's banners** (Ankaa, Antares):
-- Web `Announcement` props: `{id, title, authorName: author.displayName, groupName: group.name, publishedAt, excerpt, href: '/posts/' + postId}`; `AnnouncementStrip.announcements` is `PendingAnnouncements.items` in order, and `onAcknowledge(id)` calls `POST /announcements/{id}/acknowledge`, dropping the item once it succeeds (or answers `409 announcement_ended` or `404`: it's gone either way).
-- Native `AnnouncementBanner`: the same fields, with `time` formatted from `publishedAt` and `onOpen` going to the post.
-- Both banners label their one button "Acknowledge". Announcements with `requiresAcknowledgement: false` need "Dismiss" instead: a request for Aston (a label or `kind` prop on both banners) goes on the claims board with Ankaa.
+**Mapping to Aston's banners** (Ankaa, Antares). Both banners take `requiresAcknowledgement` (the button says Dismiss when it's false) and `canAcknowledge` (the button is left out when it's false): web `a38e996` on `feature/ui-notifications-web`, native `f36fa96` on `feature/ui-native-0.0.5`.
+- Web `Announcement` props: `{id, title, authorName: author.displayName, groupName: group.name, publishedAt, excerpt, href: '/posts/' + postId, requiresAcknowledgement, canAcknowledge: viewer.canAcknowledge}`. `AnnouncementStrip.announcements` is `PendingAnnouncements.items` in order, and `onAcknowledge(id)` calls `POST /announcements/{id}/acknowledge`, dropping the item once it succeeds (or answers `409 announcement_ended` or `404`: it's gone either way).
+- Native `AnnouncementBanner`: the same fields, with `time` formatted from `publishedAt`, `onOpen` going to the post, and `announcementDoneMessage(requiresAcknowledgement)` announced once the acknowledgement succeeds.
 
 ### Migration `0010_announcements.sql`
 
@@ -139,7 +141,7 @@ The author is the post's author: no column of its own. Removing sample data neve
 ### Audit (target type `announcement`, written in the same transaction as the change)
 
 - `announcement.published`: `{postId, title, requiresAcknowledgement}`.
-- `announcement.ended`: `{postId, audience, acknowledged}`, the report as it ended.
+- `announcement.ended`: `{postId, reason, audience, acknowledged}`, the report as it ended. `reason` is `ended` (an owner or admin ended it; the actor) or `post_deleted` (its post was deleted; the actor is whoever deleted it).
 - `announcement.unpublished`: `{postId, title, audience, acknowledged, wasLive}`.
 
 Acknowledging isn't audited: it's a person's own action, recorded in its own table.
@@ -148,7 +150,7 @@ Acknowledging isn't audited: it's a person's own action, recorded in its own tab
 
 `announcements::emit(conn, event)` is called inside the writing transaction wherever an event happens, and does nothing yet. When Aldebaran's stream is on `develop`, it writes to its outbox instead:
 - `announcement.published {announcementId}`: to the audience, so the strip refetches `GET /announcements/pending`.
-- `announcement.ended {announcementId, reason: 'ended' | 'unpublished'}`: to the audience, so clients drop it.
+- `announcement.ended {announcementId, reason: 'ended' | 'unpublished' | 'post_deleted'}`: to the audience, so clients drop it.
 - `announcement.acknowledged {announcementId}`: to the acknowledging person's other devices, so the banner goes everywhere at once.
 
 Clients refetch the pending list on focus and every 60 seconds until then, as feeds do.
@@ -169,8 +171,9 @@ Clients refetch the pending list on focus and every 60 seconds until then, as fe
 - **Audit:** `announcement.published`, `.ended` and `.unpublished`, with actor, target and details; no entry for a no-op end.
 - **Pending lists per person:** newest published first; not the author's own; gone once acknowledged, for that person only; gone for everyone once ended, un-published or its post deleted; a newcomer sees live announcements.
 - **Acknowledging:** idempotent (the first time is kept), records who and when; dismissing one that doesn't require acknowledgement; the author 403; an ended announcement 409; unknown 404.
-- **Tracking:** `report` and the acknowledgement lists only for the author (even after losing the admin role), owners and admins (others get `report: null` and 403); counts and lists exclude the author and deactivated people; both lists paginate with stable cursors and totals; an ended announcement's audience stays fixed when people join later.
+- **Tracking:** `report` and the acknowledgement lists only for the author (even after losing the admin role), owners and admins (others get `report: null` and 403); counts and lists exclude the author, deactivated people and sample people; the pending list carries no reports; both lists paginate with stable cursors and totals; an ended announcement's audience stays fixed when people join later.
 - **Visibility:** reading follows the post (404 when the post can't be read or is deleted); an un-published announcement is 404 everywhere.
+- **Deleting the post:** a live announcement ends with it, audited with the reason `post_deleted`, even when its demoted author deletes it; an ended or un-published one logs no second end.
 - **Ending and un-publishing:** owners and admins only; ending unpins for everyone and keeps the post and the report; un-publishing frees the post to be published again, as a new announcement with no acknowledgements.
 - **Concurrency:** an acknowledgement racing an end either lands before it or is refused.
 - **Foreign keys:** the sample-data removal list knows the new keys.

@@ -58,7 +58,7 @@ const PUBLISH_LOCK_KEY: i32 = 1;
 #[serde(rename_all = "camelCase")]
 pub struct AnnouncementReport {
     /// Who it's pinned for (or was, when it ended): the active members of its group who joined
-    /// before it ended, except its author.
+    /// before it ended, except its author and sample data's made-up people.
     pub audience: i64,
     /// Members of the audience who acknowledged it, or dismissed it when it doesn't require
     /// acknowledgement.

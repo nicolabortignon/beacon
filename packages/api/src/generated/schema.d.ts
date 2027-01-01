@@ -1014,7 +1014,7 @@ export interface paths {
          * Delete a post
          * @description Deletes a post for everyone. For its author while they can see the group (even after
          *     leaving a closed group), and the group's admins and moderators; deleting someone else's post
-         *     is audited.
+         *     is audited. A live announcement of the post ends with it (audited as `announcement.ended`).
          */
         delete: operations["deletePost"];
         options?: never;
@@ -1477,7 +1477,7 @@ export interface components {
             /**
              * Format: int64
              * @description Who it's pinned for (or was, when it ended): the active members of its group who joined
-             *     before it ended, except its author.
+             *     before it ended, except its author and sample data's made-up people.
              */
             audience: number;
         };
@@ -2056,7 +2056,8 @@ export interface components {
         PendingAnnouncements: {
             /**
              * @description Live announcements the caller can read, didn't publish and hasn't acknowledged, newest
-             *     published first. At most 3, since that many can be live.
+             *     published first. At most 3, since that many can be live. Their `report` is always
+             *     `null`, since banners don't show it: `GET /announcements/{id}` has it.
              */
             items: components["schemas"]["Announcement"][];
             /**

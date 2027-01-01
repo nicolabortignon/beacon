@@ -16,7 +16,8 @@ import type { GroupRef } from './groups';
 export interface AnnouncementReport {
   /**
    * Who it's pinned for (or was, when it ended): active members of its group who joined before
-   * it ended, except its author. Worked out when asked, so newcomers join it while it's live.
+   * it ended, except its author and sample data's made-up people. Worked out when asked, so
+   * newcomers join it while it's live.
    */
   audience: number;
   /** Members of the audience who acknowledged it (or dismissed it). */
@@ -59,7 +60,7 @@ export interface Announcement {
   publishedAt: string;
   /** When it was ended (unpinned for everyone); null while live. */
   endedAt: string | null;
-  /** Only when `viewer.canSeeReport`. */
+  /** Only when `viewer.canSeeReport`, and never in the pending list (banners don't show it). */
   report: AnnouncementReport | null;
   viewer: AnnouncementViewer;
 }
@@ -75,7 +76,8 @@ export interface PublishAnnouncementRequest {
 
 /**
  * `GET /announcements/pending`: live announcements the caller can read, didn't publish and
- * hasn't acknowledged, newest published first (at most 3). The home feed pins them.
+ * hasn't acknowledged, newest published first (at most 3). The home feed pins them. Their
+ * `report` is always null: `GET /announcements/{id}` has it.
  */
 export interface PendingAnnouncements {
   items: Announcement[];

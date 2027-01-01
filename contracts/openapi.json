@@ -4204,7 +4204,7 @@
           "posts"
         ],
         "summary": "Delete a post",
-        "description": "Deletes a post for everyone. For its author while they can see the group (even after\nleaving a closed group), and the group's admins and moderators; deleting someone else's post\nis audited.",
+        "description": "Deletes a post for everyone. For its author while they can see the group (even after\nleaving a closed group), and the group's admins and moderators; deleting someone else's post\nis audited. A live announcement of the post ends with it (audited as `announcement.ended`).",
         "operationId": "deletePost",
         "parameters": [
           {
@@ -6253,7 +6253,7 @@
             "oneOf": [
               {
                 "$ref": "#/components/schemas/AnnouncementReport",
-                "description": "For its author and the organisation's owners and admins (`viewer.canSeeReport`); `null`\nfor everyone else."
+                "description": "For its author and the organisation's owners and admins (`viewer.canSeeReport`); `null`\nfor everyone else, and in the pending list."
               },
               {
                 "type": "null"
@@ -6318,7 +6318,7 @@
           "audience": {
             "type": "integer",
             "format": "int64",
-            "description": "Who it's pinned for (or was, when it ended): the active members of its group who joined\nbefore it ended, except its author."
+            "description": "Who it's pinned for (or was, when it ended): the active members of its group who joined\nbefore it ended, except its author and sample data's made-up people."
           }
         }
       },
@@ -7658,7 +7658,7 @@
             "items": {
               "$ref": "#/components/schemas/Announcement"
             },
-            "description": "Live announcements the caller can read, didn't publish and hasn't acknowledged, newest\npublished first. At most 3, since that many can be live."
+            "description": "Live announcements the caller can read, didn't publish and hasn't acknowledged, newest\npublished first. At most 3, since that many can be live. Their `report` is always\n`null`, since banners don't show it: `GET /announcements/{id}` has it."
           },
           "viewerCanPublish": {
             "type": "boolean",
