@@ -20,6 +20,8 @@ pub const SECRETS: &[&[u8]] = &[
     b"BEACON-ICC-MODEL",
     b"BEACON-ICC-SERIAL",
     b"BEACON-ICC-PRIVATE",
+    // Text hidden in an ICC colour tag, after its value.
+    b"BEACON-ICC-PADDING",
     // Signatures of the metadata blocks themselves.
     b"Exif\0\0",
     b"http://ns.adobe.com/xap/1.0/",
@@ -31,6 +33,9 @@ pub const SECRETS: &[&[u8]] = &[
 
 /// The marker in every test ICC profile's description.
 pub const ICC_MARKER: &[u8] = b"BEACON-TEST-ICC-PROFILE";
+
+/// The text after the white point's value in every test ICC profile, within the tag's size.
+pub const ICC_PADDING: &[u8] = b"BEACON-ICC-PADDING";
 
 /// Panics if any secret appears in `bytes`.
 pub fn assert_no_secrets(bytes: &[u8], what: &str) {
@@ -161,7 +166,8 @@ pub const ICC_COLOUR_TAGS: &[&[u8; 4]] = &[
 /// channels, the white point and chromatic adaptation; for grey, one curve and the white point)
 /// sit among tags that identify the display: a description and copyright, its maker's and
 /// model's names, Apple's model tag with a serial number, video card calibration and a private
-/// tag. The header names the maker, model and creator, with a creation date and a profile ID.
+/// tag. The white point's tag also takes in text after its value, as a crafted profile's might.
+/// The header names the maker, model and creator, with a creation date and a profile ID.
 /// `colour_space` is `RGB ` or `GRAY`.
 pub fn icc_profile(colour_space: &[u8; 4]) -> Vec<u8> {
     let typed = |kind: &[u8; 4], body: &[u8]| [&kind[..], &[0; 4], body].concat();
@@ -177,7 +183,7 @@ pub fn icc_profile(colour_space: &[u8; 4]) -> Vec<u8> {
         typed(b"XYZ ", &body)
     };
     let curve = typed(b"curv", &[0, 0, 0, 1, 0x02, 0x33]);
-    let white = xyz([0xF6D6, 0x1_0000, 0xD32D]);
+    let white = [xyz([0xF6D6, 0x1_0000, 0xD32D]), ICC_PADDING.to_vec()].concat();
     let colour: Vec<(&[u8; 4], Vec<u8>)> = if colour_space == b"GRAY" {
         vec![(b"kTRC", curve), (b"wtpt", white)]
     } else {
@@ -262,9 +268,9 @@ pub fn icc_tags(profile: &[u8]) -> Vec<([u8; 4], Vec<u8>)> {
         .collect()
 }
 
-/// Panics unless `kept` is `original` rebuilt: the same colour tags, byte for byte, a generic
-/// description and copyright, no other tag, and nothing left in the header about where it came
-/// from.
+/// Panics unless `kept` is `original` rebuilt: the same colour tags, byte for byte but for the
+/// text after the white point's value, a generic description and copyright, no other tag, and
+/// nothing left in the header about where it came from.
 pub fn assert_sanitised(kept: &[u8], original: &[u8]) {
     let colour = |profile: &[u8]| {
         icc_tags(profile)
@@ -272,7 +278,13 @@ pub fn assert_sanitised(kept: &[u8], original: &[u8]) {
             .filter(|(signature, _)| ICC_COLOUR_TAGS.contains(&signature))
             .collect::<Vec<_>>()
     };
-    assert_eq!(colour(kept), colour(original));
+    let mut expected = colour(original);
+    for (_, data) in &mut expected {
+        if let Some(value) = data.strip_suffix(ICC_PADDING) {
+            *data = value.to_vec();
+        }
+    }
+    assert_eq!(colour(kept), expected);
     let tags = icc_tags(kept);
     assert_eq!(&tags[0].0, b"desc");
     assert!(contains(&tags[0].1, b"Beacon colour profile"));
