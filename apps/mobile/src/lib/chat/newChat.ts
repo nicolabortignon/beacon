@@ -26,7 +26,7 @@ export function startLabel(count: number): string {
 /** The line under the search field. */
 export function chosenText(count: number): string {
   if (count === 0) return 'Choose one person, or more for a group chat.';
-  if (count >= MAX_OTHERS) return `A group chat can have up to ${CHAT_LIMITS.maxMembers} people, you included.`;
+  if (count >= MAX_OTHERS) return `A group can have up to ${MAX_OTHERS} people besides you.`;
   return `${count} chosen`;
 }
 

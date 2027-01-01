@@ -51,13 +51,13 @@ export default function PersonScreen() {
   };
 
   /** Their one-to-one with you: new, or as it is. */
-  const message = async (userId: string) => {
+  const message = async (person: { id: string; displayName: string }) => {
     if (openingChat) return;
     setOpeningChat(true);
-    const result = await startDirectConversation(api, userId);
+    const result = await startDirectConversation(api, person.id);
     setOpeningChat(false);
     if (!result.ok) {
-      showFailure('The chat couldn’t be opened', result.error);
+      showFailure(`A chat with ${person.displayName} couldn’t be started.`, result.error);
       return;
     }
     router.push({ pathname: '/chat/[id]', params: { id: result.data.id } });
@@ -118,7 +118,7 @@ export default function PersonScreen() {
         </Button>
       ) : null}
       {!isMe && profile.status === 'active' ? (
-        <Button variant="accent" isPending={openingChat} accessibilityHint="Opens your chat with them" onPress={() => void message(profile.id)}>
+        <Button variant="accent" isPending={openingChat} accessibilityHint="Opens your chat with them" onPress={() => void message(profile)}>
           Message
         </Button>
       ) : null}

@@ -28,7 +28,7 @@ const NO_LONGER_IN_IT = 'You’re no longer in this conversation.';
  * A conversation: its messages, oldest at the top and the latest by the composer, opening at the
  * first unread one; new ones arrive live and older ones load as the reader scrolls up. Messages show
  * at once as "Sending…", then "Sent"; one that couldn't go shows "Not sent" and "Try again". The
- * header's menu has "View profile" in a one-to-one, and "People" and "Leave conversation" in a group.
+ * header's menu has "View profile" in a one-to-one, and "People" and "Leave conversation…" in a group.
  */
 export default function ConversationScreen() {
   const { id } = useLocalSearchParams<{ id: string }>();
@@ -103,7 +103,7 @@ export default function ConversationScreen() {
       const result = await leaveConversation(api, current.id, userId);
       // Already gone counts as left.
       if (!result.ok && !isProblem(result.error, 'not_found')) {
-        showFailure('Couldn’t leave the conversation', result.error);
+        showFailure(`You couldn’t leave ${conversationTitle(current)}.`, result.error);
         return;
       }
       conversationsStore.dispatch({ type: 'removed', conversationId: current.id });
@@ -118,7 +118,7 @@ export default function ConversationScreen() {
     const other = conversation.kind === 'direct' ? conversation.members[0] : undefined;
     const confirmLeave = () =>
       Alert.alert(
-        'Leave this conversation?',
+        `Leave ${title}?`,
         'You’ll stop getting its messages, and you can only come back if someone adds you again.',
         [
           { text: 'Cancel', style: 'cancel' },
@@ -136,7 +136,7 @@ export default function ConversationScreen() {
           ? [{ key: 'people', label: 'People', accessibilityHint: 'Shows everyone in this conversation', onPress: () => router.push({ pathname: '/chat/[id]/people', params: { id: conversation.id } }) }]
           : []),
         ...(conversation.kind === 'group' && conversation.viewer.canLeave && !removed
-          ? [{ key: 'leave', label: 'Leave conversation', destructive: true, accessibilityHint: 'Asks you to confirm first', onPress: confirmLeave }]
+          ? [{ key: 'leave', label: 'Leave conversation…', destructive: true, accessibilityHint: 'Asks you to confirm first', onPress: confirmLeave }]
           : []),
       ],
     });

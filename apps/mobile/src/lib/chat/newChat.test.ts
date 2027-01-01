@@ -22,7 +22,7 @@ describe('choosing people', () => {
     expect(startLabel(2)).toBe('Start group chat');
     expect(chosenText(0)).toBe('Choose one person, or more for a group chat.');
     expect(chosenText(3)).toBe('3 chosen');
-    expect(chosenText(MAX_OTHERS)).toBe('A group chat can have up to 250 people, you included.');
+    expect(chosenText(MAX_OTHERS)).toBe('A group can have up to 249 people besides you.');
   });
 });
 
