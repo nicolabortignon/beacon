@@ -27,6 +27,10 @@ const ALLOWED_URLS = [
   /^http:\/\/localhost$/,
   // The page Lexical's production error messages point to; shown as text, not fetched.
   /^https:\/\/lexical\.dev\/docs\/error$/,
+  // The links in CHANGELOG.md's introduction. The What's new page builds the whole file in as text
+  // but shows only its releases, so these are never shown, let alone fetched.
+  /^https:\/\/keepachangelog\.com\/en\/1\.1\.0\/$/,
+  /^https:\/\/semver\.org\/$/,
   // A scheme followed by nothing but one template placeholder names no host: code that adds a
   // scheme to an address it was given (Lexical's link helpers; markdown-it's and linkify-it's
   // normalisers, in @beacon/core's parser). A placeholder with a host or path around it is still
@@ -57,6 +61,18 @@ export function findTypekitReferences(dir) {
 }
 
 /**
+ * The absolute http(s) URLs in `text` that aren't on the allowlist, each listed once.
+ *
+ * @param {string} text
+ * @returns {string[]}
+ */
+export function externalUrlsIn(text) {
+  return [...new Set(text.match(ABSOLUTE_URL) ?? [])].filter(
+    url => !ALLOWED_URLS.some(allowed => allowed.test(url))
+  );
+}
+
+/**
  * Lists the absolute http(s) URLs in text files under `dir` that aren't on the allowlist.
  *
  * @param {string} dir
@@ -66,9 +82,7 @@ export function findExternalUrls(dir) {
   return listFiles(dir)
     .filter(file => TEXT_FILE.test(file))
     .flatMap(file =>
-      [...new Set(readFileSync(file, 'utf8').match(ABSOLUTE_URL) ?? [])]
-        .filter(url => !ALLOWED_URLS.some(allowed => allowed.test(url)))
-        .map(url => ({file: path.relative(dir, file), url}))
+      externalUrlsIn(readFileSync(file, 'utf8')).map(url => ({file: path.relative(dir, file), url}))
     );
 }
 

@@ -1,0 +1,32 @@
+[package]
+name = "beacon-linkpreview"
+description = "Link previews: reads a page's title, description and image without ever reaching a private network."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+publish.workspace = true
+
+[features]
+# `Fetcher::with_test_seam` and `test_util`, so tests can fetch from a server on 127.0.0.1.
+# Enable it only from [dev-dependencies]: production must have no way to reach private addresses.
+test-util = []
+
+[dependencies]
+encoding_rs.workspace = true
+html5ever.workspace = true
+percent-encoding.workspace = true
+reqwest.workspace = true
+rustls.workspace = true
+thiserror.workspace = true
+tokio.workspace = true
+tracing.workspace = true
+url.workspace = true
+webpki-roots.workspace = true
+
+[dev-dependencies]
+# The integration tests in tests/ use the test seam the way the server's tests will.
+beacon-linkpreview = { path = ".", features = ["test-util"] }
+cpu-time.workspace = true
+
+[lints]
+workspace = true

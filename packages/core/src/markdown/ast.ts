@@ -30,6 +30,14 @@ export interface BeaconMarkdownExtract {
   mentions: string[];
   /** Unique normalised tags, in order of first appearance. */
   hashtags: string[];
+  /**
+   * Unique `http(s)` link destinations outside code, in order of first appearance: explicit links,
+   * autolinks, bare URLs and images, which render as links. Each is the link's `href` as the tree
+   * has it: percent-encoded, with a lowercase scheme and a host mapped as URL parsers map it (NFKC,
+   * lowercase) and in punycode (see href.ts). Mentions and `mailto:` links are left out. A post's
+   * link preview is for the first one. The server's list is the same, string for string.
+   */
+  links: string[];
   /** What a reader sees: blocks, list items and line breaks separated by `\n`, trimmed. */
   plainText: string;
   /**

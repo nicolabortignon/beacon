@@ -721,8 +721,8 @@ fn check_description(errors: &mut Vec<FieldError>, description: &str) -> Option<
 
 /// Create a group
 ///
-/// Creates a group with the caller as its admin. Creating groups and posts shares one limit:
-/// 20 a minute per person.
+/// Creates a group with the caller as its admin. Creating groups, posts and comments shares one
+/// limit: 20 a minute per person.
 #[utoipa::path(
     post,
     path = "/v1/groups",
@@ -841,7 +841,7 @@ pub struct GroupUpdate {
 }
 
 /// A field that may be left out but not sent as `null`.
-fn not_null<'de, D, T>(deserializer: D) -> Result<Option<T>, D::Error>
+pub(crate) fn not_null<'de, D, T>(deserializer: D) -> Result<Option<T>, D::Error>
 where
     D: serde::Deserializer<'de>,
     T: Deserialize<'de>,

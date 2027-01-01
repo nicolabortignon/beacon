@@ -9,6 +9,7 @@ import type { ApiResult } from './api';
 import { appEvents, type FeedScope } from './events';
 import type { FeedPageData } from './feed';
 import { useFeed, type UseFeedOptions } from './useFeed';
+import { postPlaceholders, postViewer } from '../test/fixtures';
 
 /** Screens the hook is focused on; `refocus()` blurs and focuses them again, as navigating back does. */
 const focus = vi.hoisted(() => ({ screens: new Set<() => void>() }));
@@ -45,7 +46,8 @@ const post = (n: number, overrides: Partial<Post> = {}): Post => ({
   createdAt: '2026-12-31T09:00:00Z',
   editedAt: null,
   pinned: false,
-  viewer: { canEdit: false, canDelete: false, canPin: false },
+  ...postPlaceholders(),
+  viewer: postViewer(),
   ...overrides,
 });
 

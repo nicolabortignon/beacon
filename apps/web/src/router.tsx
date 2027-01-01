@@ -48,6 +48,7 @@ const pages = {
   ),
   admin: lazyRouteComponent(() => import('./routes/admin-people'), 'AdminLayout'),
   adminPeople: lazyRouteComponent(() => import('./routes/admin-people'), 'AdminPeoplePage'),
+  changelog: lazyRouteComponent(() => import('./routes/changelog'), 'ChangelogPage'),
   signIn: lazyRouteComponent(() => import('./routes/sign-in'), 'SignInPage'),
   setup: lazyRouteComponent(() => import('./routes/setup'), 'SetupPage'),
   invite: lazyRouteComponent(() => import('./routes/invite'), 'InvitePage')
@@ -230,6 +231,13 @@ const adminPeopleRoute = createRoute({
   component: pages.adminPeople
 });
 
+/** What's new: every release in CHANGELOG.md, with the running version marked. */
+const changelogRoute = createRoute({
+  getParentRoute: () => shellRoute,
+  path: 'changelog',
+  component: pages.changelog
+});
+
 /**
  * Any other address, shown inside the app frame so the navigation stays available. (The router's
  * not-found handling would fall back to the root route here, because the frame is a pathless
@@ -289,6 +297,7 @@ const routeTree = rootRoute.addChildren([
     personRoute,
     settingsRoute.addChildren([settingsIndexRoute, profileSettingsRoute, securitySettingsRoute]),
     adminRoute.addChildren([adminIndexRoute, adminPeopleRoute]),
+    changelogRoute,
     unknownPageRoute
   ]),
   signInRoute,
@@ -322,7 +331,9 @@ export function createAppRouter({
     void router.navigate({
       to: '/sign-in',
       search: {redirect: router.state.location.href},
-      replace: true
+      replace: true,
+      // Nothing waiting on the page can stop this, or go without the session anyway.
+      ignoreBlocker: true
     });
   });
   return router;

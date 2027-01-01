@@ -125,12 +125,8 @@ async fn idempotency_keys_are_unique_per_author(pool: PgPool) {
         post(ada, Some("has space")).await.is_err(),
         "keys are visible ASCII"
     );
-    let empty = sqlx::query("insert into posts (group_id, author_id, body) values ($1, $2, '')")
-        .bind(group)
-        .bind(ada)
-        .execute(&pool)
-        .await;
-    assert!(empty.is_err(), "an empty body");
+    // Empty bodies are allowed since migration 0006, for posts with attachments: see
+    // media_schema.rs.
 }
 
 /// Seeds a database the way 0.0.2 leaves it: set up, with an owner, an admin, two members (one

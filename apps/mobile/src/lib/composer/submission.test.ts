@@ -2,8 +2,20 @@ import type { Post } from '@beacon/core';
 import { describe, expect, it, vi } from 'vitest';
 import type { ApiError, ApiResult } from '../api';
 import { apiErrorMessage } from '../messages';
+import { postPlaceholders, postViewer } from '../../test/fixtures';
 import { NESTING_PROBLEM, ambiguousIndentProblem } from './limits';
-import { changedSinceUnclear, composerStatus, earlierTryWarning, postedDifferently, sendFailure, sendPost, type Attempt } from './submission';
+import {
+  changedSinceUnclear,
+  composerStatus,
+  createRequest,
+  earlierTryWarning,
+  editRequest,
+  postedDifferently,
+  sendFailure,
+  sendPost,
+  type Attempt,
+  type Draft,
+} from './submission';
 
 const http = (status: number, extra: Partial<Extract<ApiError, { kind: 'http' }>> = {}): ApiError => ({
   kind: 'http',
@@ -26,13 +38,28 @@ const created = (groupId: string, body: string): Post => ({
   createdAt: '2026-12-31T09:00:00Z',
   editedAt: null,
   pinned: false,
-  viewer: { canEdit: true, canDelete: true, canPin: false },
+  ...postPlaceholders(),
+  viewer: postViewer({ canEdit: true, canDelete: true }),
 });
+
+const photoAttachment: Post['attachments'][number] = {
+  id: 'm-1',
+  kind: 'image',
+  name: 'whiteboard.jpg',
+  contentType: 'image/jpeg',
+  size: 1000,
+  width: 800,
+  height: 600,
+  animated: false,
+  placeholder: null,
+  altText: '',
+  urls: { full: '/api/v1/media/m-1/full', large: '/api/v1/media/m-1/large', thumb: '/api/v1/media/m-1/thumb' },
+};
 
 /** Answers each create call in turn, recording the key it was sent with. */
 function server(...answers: ApiResult<Post>[]) {
   const keys: string[] = [];
-  const create = vi.fn(async (_groupId: string, _body: string, key: string) => {
+  const create = vi.fn(async (_groupId: string, _body: string, key: string, _draft?: Draft) => {
     keys.push(key);
     const answer = answers.shift();
     if (answer === undefined) throw new Error('Unexpected request');
@@ -82,6 +109,26 @@ describe('sendPost', () => {
     expect(moved.keys).toEqual(['key-1']);
   });
 
+  it('reuses the key for the same poll, and uses a new one once the poll has changed', async () => {
+    const poll = { options: ['Tea', 'Coffee'], multipleChoice: false, closesAt: '2027-01-02T12:00:00.000Z' };
+    const unclear: Attempt = { key: 'old', groupId: 'g-1', groupName: 'Design', body: 'Hello', poll };
+    const same = server({ ok: true, data: created('g-1', 'Hello') });
+    await sendPost(same.create, { ...draft, poll: { ...poll } }, unclear, keys());
+    expect(same.keys).toEqual(['old']);
+    const changed = server({ ok: true, data: created('g-1', 'Hello') });
+    await sendPost(changed.create, { ...draft, poll: { ...poll, multipleChoice: true } }, unclear, keys());
+    expect(changed.keys).toEqual(['key-1']);
+    const dropped = server({ ok: true, data: created('g-1', 'Hello') });
+    await sendPost(dropped.create, draft, unclear, keys());
+    expect(dropped.keys).toEqual(['key-1']);
+  });
+
+  it('keeps the poll with an attempt whose outcome is unclear', async () => {
+    const poll = { options: ['Tea', 'Coffee'], multipleChoice: false, closesAt: null };
+    const outcome = await sendPost(server({ ok: false, error: { kind: 'network' } }).create, { ...draft, poll }, null, keys());
+    expect(outcome.unclear).toEqual({ key: 'key-1', groupId: 'g-1', groupName: 'Design', body: 'Hello', poll });
+  });
+
   it('tries once more with a new key when the server turns the key down', async () => {
     const unclear: Attempt = { key: 'old', groupId: 'g-1', groupName: 'Design', body: 'Hello' };
     const retried = server({ ok: false, error: keyRejected }, { ok: true, data: created('g-1', 'Hello') });
@@ -96,6 +143,115 @@ describe('sendPost', () => {
   });
 });
 
+describe('sendPost when a retry with the earlier try’s key is refused', () => {
+  // The server looks the key up before anything else it checks (posts.rs), but that try may still
+  // be on its way: only a refusal of the post itself says it was never created.
+  const earlier: Attempt = { ...draft, key: 'key-1' };
+
+  it('keeps that try when the refusal says nothing about it, so the next retry reuses the key', async () => {
+    for (const error of [
+      http(429, { code: 'rate_limited', retryAfterSeconds: 30 }),
+      http(403, { code: 'forbidden' }),
+      http(404, { code: 'not_found' }),
+      http(409, { code: 'group_archived' }),
+    ]) {
+      const outcome = await sendPost(server({ ok: false, error }).create, draft, earlier, () => 'fresh');
+      expect(outcome.unclear).toEqual(earlier);
+    }
+  });
+
+  it('retries with the same key after a 429: timeout, then 429, then the same key again', async () => {
+    const newKey = keys();
+    const answers = server({ ok: false, error: { kind: 'timeout' } }, { ok: false, error: http(429, { code: 'rate_limited' }) }, { ok: true, data: created('g-1', 'Hello') });
+    const lost = await sendPost(answers.create, draft, null, newKey);
+    const busy = await sendPost(answers.create, draft, lost.unclear, newKey);
+    const sent = await sendPost(answers.create, draft, busy.unclear, newKey);
+    expect(answers.keys).toEqual(['key-1', 'key-1', 'key-1']);
+    expect(sent.unclear).toBeNull();
+  });
+
+  it('keeps a poll post’s try the same way', async () => {
+    const poll = { options: ['Tea', 'Coffee'], multipleChoice: false, closesAt: null };
+    const withPoll: Attempt = { ...earlier, poll };
+    const outcome = await sendPost(server({ ok: false, error: http(429, { code: 'rate_limited' }) }).create, { ...draft, poll }, withPoll, () => 'fresh');
+    expect(outcome.unclear).toEqual(withPoll);
+  });
+
+  it('settles it when the server refuses the post itself: that try never created it', async () => {
+    const refused = http(422, { code: 'validation_failed', fieldErrors: [{ field: 'body', message: 'Posts need a visible character.' }] });
+    expect((await sendPost(server({ ok: false, error: refused }).create, draft, earlier, () => 'fresh')).unclear).toBeNull();
+  });
+
+  it('doesn’t keep it for a different post, which went with a new key', async () => {
+    const outcome = await sendPost(server({ ok: false, error: http(429, { code: 'rate_limited' }) }).create, { ...draft, body: 'Changed' }, earlier, () => 'fresh');
+    expect(outcome.unclear).toBeNull();
+  });
+});
+
+describe('sendPost with attachments and the link preview', () => {
+  const withPhotos = { ...draft, body: '', attachments: [{ id: 'm-1', altText: 'Whiteboard' }, { id: 'm-2' }], linkPreview: false };
+
+  it('hands the whole draft to create, so the request carries its attachments and setting', async () => {
+    const sent = server({ ok: true, data: created('g-1', '') });
+    await sendPost(sent.create, withPhotos, null, keys());
+    expect(sent.create.mock.calls[0]![3]).toEqual(withPhotos);
+  });
+
+  it('reuses the key only for the same attachments, in the same order, with the same descriptions', async () => {
+    const newKey = keys();
+    const failed = await sendPost(server({ ok: false, error: { kind: 'timeout' } }).create, withPhotos, null, newKey);
+    expect(failed.unclear).toEqual({ ...withPhotos, key: 'key-1' });
+
+    const same = server({ ok: true, data: created('g-1', '') });
+    await sendPost(same.create, { ...withPhotos }, failed.unclear, newKey);
+    expect(same.keys).toEqual(['key-1']);
+
+    for (const changed of [
+      { ...withPhotos, attachments: [{ id: 'm-2' }, { id: 'm-1', altText: 'Whiteboard' }] },
+      { ...withPhotos, attachments: [{ id: 'm-1', altText: 'Whiteboard, day two' }, { id: 'm-2' }] },
+      { ...withPhotos, attachments: [{ id: 'm-1', altText: 'Whiteboard' }] },
+      { ...withPhotos, linkPreview: undefined },
+    ]) {
+      expect(changedSinceUnclear(failed.unclear, changed)).toBe(failed.unclear);
+      const other = server({ ok: true, data: created('g-1', '') });
+      await sendPost(other.create, changed, failed.unclear, () => 'fresh');
+      expect(other.keys).toEqual(['fresh']);
+    }
+  });
+});
+
+describe('the requests the composer sends', () => {
+  it('creates a post with attachments and the link preview setting only when there are some', () => {
+    expect(createRequest(draft)).toEqual({ body: 'Hello' });
+    expect(createRequest({ ...draft, attachments: [] })).toEqual({ body: 'Hello' });
+    expect(createRequest({ ...draft, body: '', attachments: [{ id: 'm-1', altText: 'Whiteboard' }, { id: 'm-2' }], linkPreview: false })).toEqual({
+      body: '',
+      attachments: [{ id: 'm-1', altText: 'Whiteboard' }, { id: 'm-2' }],
+      linkPreview: false,
+    });
+  });
+
+  it('creates a poll post with its poll, and sends no poll when there is none', () => {
+    const poll = { options: ['Tea', 'Coffee'], multipleChoice: true, closesAt: '2027-01-08T09:00:00.000Z' };
+    expect(createRequest({ ...draft, poll })).toEqual({ body: 'Hello', poll });
+    expect(createRequest({ ...draft, poll: null })).toEqual({ body: 'Hello' });
+    expect(createRequest({ ...draft, poll: undefined })).toEqual({ body: 'Hello' });
+  });
+
+  it('edits only what changed: the body, the whole attachment list, the link preview', () => {
+    const unchanged = { body: 'Hello', initialBody: 'Hello\n', attachments: [{ id: 'm-1', altText: '' }], attachmentsChanged: false };
+    expect(editRequest({ ...unchanged, body: 'Hello there' })).toEqual({ body: 'Hello there' });
+    expect(editRequest({ ...unchanged, attachments: [], attachmentsChanged: true })).toEqual({ attachments: [] });
+    expect(editRequest({ ...unchanged, linkPreview: true })).toEqual({ linkPreview: true });
+    expect(editRequest({ ...unchanged, body: '', attachments: [{ id: 'm-1', altText: 'Described' }], attachmentsChanged: true, linkPreview: false })).toEqual({
+      body: '',
+      attachments: [{ id: 'm-1', altText: 'Described' }],
+      linkPreview: false,
+    });
+    expect(editRequest(unchanged)).toEqual({});
+  });
+});
+
 describe('postedDifferently', () => {
   it('spots a post that isn’t the one sent', () => {
     expect(postedDifferently(draft, created('g-1', 'Hello'))).toBe(false);
@@ -105,6 +261,15 @@ describe('postedDifferently', () => {
 
   it('ignores differences the server may make to line endings and surrounding space', () => {
     expect(postedDifferently({ ...draft, body: 'One\r\nTwo' }, created('g-1', 'One\nTwo\n'))).toBe(false);
+  });
+
+  it('spots an earlier try with other attachments or descriptions', () => {
+    const photo = (id: string, altText = '') => ({ ...photoAttachment, id, altText });
+    const sent = { ...draft, attachments: [{ id: 'm-1', altText: 'Whiteboard' }] };
+    expect(postedDifferently(sent, { ...created('g-1', 'Hello'), attachments: [photo('m-1', 'Whiteboard')] })).toBe(false);
+    expect(postedDifferently(sent, { ...created('g-1', 'Hello'), attachments: [photo('m-1', 'Old description')] })).toBe(true);
+    expect(postedDifferently(sent, { ...created('g-1', 'Hello'), attachments: [] })).toBe(true);
+    expect(postedDifferently(draft, { ...created('g-1', 'Hello'), attachments: [photo('m-9')] })).toBe(true);
   });
 });
 
@@ -134,6 +299,19 @@ describe('composerStatus', () => {
     expect(composerStatus(' Hello\n', { ...newPost, rejected }).canSend).toBe(false);
     expect(composerStatus('Hello there', { ...newPost, rejected })).toMatchObject({ check: { problem: null }, canSend: true });
     expect(composerStatus('Hello **everyone**', { ...edit, rejected: { body: 'Hello **everyone**', message: NESTING_PROBLEM } }).canSend).toBe(false);
+  });
+
+  it('lets a post with attachments go without text, and keeps it if the person leaves', () => {
+    expect(composerStatus('', { ...newPost, attachmentCount: 1, hasMedia: true })).toMatchObject({ dirty: true, canSend: true });
+    expect(composerStatus('  \n', { ...newPost, attachmentCount: 2, hasMedia: true })).toMatchObject({ canSend: true });
+    // Photos still on their way make the draft worth keeping, but there's nothing to post yet.
+    expect(composerStatus('', { ...newPost, attachmentCount: 0, hasMedia: true })).toMatchObject({ dirty: true, canSend: false });
+    expect(composerStatus('x'.repeat(20_001), { ...newPost, attachmentCount: 1, hasMedia: true }).canSend).toBe(false);
+  });
+
+  it('saves an edit that only changes attachments, descriptions or the link preview', () => {
+    expect(composerStatus('Hello **team**', { ...edit, attachmentCount: 1, otherChanges: true })).toMatchObject({ dirty: true, canSend: true });
+    expect(composerStatus('', { ...edit, initialBody: '', attachmentCount: 0, otherChanges: true })).toMatchObject({ dirty: true, canSend: false });
   });
 
   it('refuses a body nested 20 levels deep before the server sees it', () => {
@@ -170,6 +348,7 @@ describe('warning before a changed retry', () => {
     expect(changedSinceUnclear(unclear, draft)).toBeNull();
     expect(changedSinceUnclear(unclear, { ...draft, body: 'Hello there' })).toBe(unclear);
     expect(changedSinceUnclear(unclear, { ...draft, groupId: 'g-2', groupName: 'Research' })).toBe(unclear);
+    expect(changedSinceUnclear(unclear, { ...draft, poll: { options: ['Tea', 'Coffee'], multipleChoice: false, closesAt: null } })).toBe(unclear);
   });
 
   it('says where the earlier try may have been posted', () => {
