@@ -7,6 +7,8 @@ Each release opens with a one-line summary: a sentence under its heading, before
 
 ## [Unreleased]
 
+## [0.0.9] - 2027-01-01
+
 Screen readers hear comments, reactions, polls and uploads through one shared announcer.
 
 ### Changed
