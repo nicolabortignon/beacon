@@ -32,13 +32,23 @@ describe('placeholderUrl', () => {
 describe('isLocalSource', () => {
   it('allows Beacon’s own paths, the reader’s own copies and drawn placeholders, nothing else', () => {
     expect(isLocalSource('/api/v1/media/0190/large')).toBe(true);
-    expect(isLocalSource('blob:http://localhost/1234')).toBe(true);
+    expect(isLocalSource(`blob:${window.location.origin}/1234`)).toBe(true);
     expect(isLocalSource('data:image/png;base64,iVBORw0KGgo=')).toBe(true);
     expect(isLocalSource('https://elsewhere.example/og.png')).toBe(false);
     expect(isLocalSource('//elsewhere.example/og.png')).toBe(false);
     expect(isLocalSource('/\\elsewhere.example/og.png')).toBe(false);
+    expect(isLocalSource('blob:https://elsewhere.example/1234')).toBe(false);
+    expect(isLocalSource('data:text/html,<script>alert(1)</script>')).toBe(false);
     expect(isLocalSource('javascript:alert(1)')).toBe(false);
     expect(isLocalSource('')).toBe(false);
+  });
+
+  it('isn’t fooled by the tabs and line breaks that address parsing drops', () => {
+    for (const gap of ['\t', '\n', '\r']) {
+      expect(isLocalSource(`/${gap}/elsewhere.example/og.png`)).toBe(false);
+      expect(isLocalSource(`${gap}//elsewhere.example/og.png`)).toBe(false);
+      expect(isLocalSource(`/\\${gap}elsewhere.example/og.png`)).toBe(false);
+    }
   });
 });
 

@@ -5,12 +5,21 @@ import {thumbHashToDataURL} from 'thumbhash';
 // sizes and icons. Nothing here renders.
 
 /**
- * Whether an image may load from `src`: Beacon's own server (a path on this origin), or the
- * reader's own copy (`blob:`) or a drawn placeholder (`data:`). Nothing else, so a post can never
- * make the browser contact another site.
+ * Whether an image may load from `src`: Beacon's own server (this origin), the reader's own copy
+ * (`blob:`, which has this page's origin) or a drawn placeholder (`data:image/`). Nothing else, so
+ * a post can never make the browser contact another site. The address is read as the browser
+ * reads it, which drops tabs and line breaks (so `/\t/elsewhere.example` is another site).
  */
 export function isLocalSource(src: string): boolean {
-  return /^\/(?![/\\])/.test(src) || /^(?:blob|data):/i.test(src);
+  if (src.trim() === '') return false;
+  let url: URL;
+  try {
+    url = new URL(src, window.location.origin);
+  } catch {
+    return false;
+  }
+  if (url.protocol === 'data:') return /^data:image\//i.test(url.href);
+  return url.origin === window.location.origin;
 }
 
 /**

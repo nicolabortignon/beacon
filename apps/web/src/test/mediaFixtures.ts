@@ -97,8 +97,9 @@ export function linkPreviewFixture(fields: Partial<LinkPreview> = {}): LinkPrevi
 export function stubObjectUrls() {
   const revoked: string[] = [];
   let count = 0;
+  // As browsers make them: the page's origin, then an ID (here naming the file).
   const createObjectURL = (blob: Blob) =>
-    `blob:preview/${++count}/${blob instanceof File ? blob.name : 'blob'}`;
+    `blob:${window.location.origin}/${++count}-${blob instanceof File ? blob.name : 'blob'}`;
   const revokeObjectURL = (url: string) => {
     revoked.push(url);
   };
