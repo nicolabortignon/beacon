@@ -1,0 +1,635 @@
+#!/usr/bin/env bash
+#
+# A fake `docker` for the NAS tooling tests (scripts/test/nas_test.sh and updater_test.sh).
+# It models just enough of the NAS's Docker, in the directory $FAKE:
+#
+#   tags/<repo>=<tag>   an image tag; holds the image ID
+#   ids/sha256=<rev>    an image: "<revision label> <architecture>"
+#   beacon              the beacon container: "<running|exited> <image ID>"
+#   postgres            exists while PostgreSQL runs; holds the volume it has mounted
+#   volume-data/<name>  the data of a volume PostgreSQL left (db is the data of the one it has)
+#   compose-checks-volumes
+#                       Compose 2.32 or later: `up` recreates a container whose mounted volume
+#                       differs from the compose file's. Otherwise, as before 2.32, renaming an
+#                       external volume doesn't change the configuration hash, so no recreate.
+#   db                  the database's content, one line; each version that starts adds "+<rev>".
+#                       Empty means no tables; "<missing>" means the database doesn't exist.
+#   volumes/<name>      Docker volumes; each holds its labels (Compose labels the ones it makes)
+#   builder             the updater's BuildKit container: "<memory bytes> <cpu shares>"
+#   behaviour-<rev>     how that version runs: ok (default), never-ready, down
+#   fail-<operation>    makes that operation fail (see fail_if calls below); fail-query makes
+#                       psql queries fail as when PostgreSQL can't be reached
+#   readonly-after-dump, readonly-after-start, readonly-after-restore
+#                       hold a directory to make read-only at that moment (a full disk)
+#   truncate-after-dump holds a file to empty right after the next pg_dump
+#   unreadable-after-start
+#                       holds a file to make unreadable once beacon starts (so .env can't be rewritten)
+#   kill-during-load    the next restore kills beaconctl (kill -9) halfway through the load
+#   dump-trailer        extra blank lines pg_dump writes after its end marker
+#   build-drains-memory the next build drops MemAvailable in $MEMINFO to this many kB
+#   build-waits         builds run until the builder is stopped
+#   calls               every invocation, one per line
+#
+# Compose runs as `docker compose [--project-directory D] [-f F] [--profile P] <command>`.
+# Anything it doesn't model exits 2 with a message, so tests notice unexpected calls.
+set -u
+F="${FAKE:?FAKE must point to the fake Docker state directory}"
+mkdir -p "$F/tags" "$F/ids" "$F/volumes"
+printf '%s\n' "$*" >> "$F/calls"
+
+unsupported() { echo "fake docker: unsupported: $*" >&2; exit 2; }
+fail_if() { if [ -e "$F/fail-$1" ]; then echo "fake docker: $1 failed" >&2; exit 1; fi; }
+key() { printf '%s' "$1" | tr '/:' '%='; }
+
+# image_id <reference or ID>: the image's ID, or nothing.
+image_id() {
+  case "$1" in
+    sha256:*) if [ -f "$F/ids/$(key "$1")" ]; then printf '%s' "$1"; fi ;;
+    *:*) if [ -f "$F/tags/$(key "$1")" ]; then cat "$F/tags/$(key "$1")"; fi ;;
+    *) if [ -f "$F/tags/$(key "$1:latest")" ]; then cat "$F/tags/$(key "$1:latest")"; fi ;;
+  esac
+}
+image_field() { awk -v n="$2" '{ print $n }' "$F/ids/$(key "$1")"; }  # <ID> <1 revision | 2 arch>
+register() {  # <reference> <revision> [arch]
+  local id="sha256:$2"
+  echo "$2 ${3:-amd64}" > "$F/ids/$(key "$id")"
+  echo "$id" > "$F/tags/$(key "$1")"
+}
+beacon_state() { if [ -f "$F/beacon" ]; then awk '{ print $1 }' "$F/beacon"; fi; }
+make_readonly() {  # <trigger file>
+  if [ -f "$F/$1" ]; then chmod a-w "$(cat "$F/$1")"; rm -f "$F/$1"; fi
+}
+
+to_bytes() {
+  local number="${1%[kKmMgG]}" unit="${1##*[0-9]}"
+  case "$unit" in
+    "") echo "$number" ;;
+    k | K) echo $((number * 1024)) ;;
+    m | M) echo $((number * 1024 * 1024)) ;;
+    g | G) echo $((number * 1024 * 1024 * 1024)) ;;
+  esac
+}
+
+# ---------------------------------------------------------------- docker compose
+
+# The shell environment wins over the project's .env, as in Compose.
+env_value() {
+  local line
+  line="$(env | grep -E "^$1=" | head -n 1)"
+  if [ -n "$line" ]; then printf '%s' "${line#*=}"; return; fi
+  if [ -f "$PROJECT/.env" ]; then sed -n "s/^$1=//p" "$PROJECT/.env" | tail -n 1 | tr -d '"'; fi
+}
+
+# The project's name: -p, or the compose file's top-level name.
+project_name() {
+  if [ -n "$PROJECT_NAME" ]; then printf '%s' "$PROJECT_NAME"; return; fi
+  sed -n 's/^name: *//p' "$FILE" 2> /dev/null | head -n 1
+}
+# The database volume's Docker name (the one under the top-level volumes:), and whether it's external.
+db_volume() {
+  local named
+  named="$(sed -n '/^volumes:/,$p' "$FILE" 2> /dev/null | sed -n 's/^    name: *//p' | head -n 1)"
+  printf '%s' "${named:-$(project_name)_pgdata}"
+}
+db_volume_external() { sed -n '/^volumes:/,$p' "$FILE" 2> /dev/null | grep -q '^    external: true'; }
+
+compose_up() {
+  local service="" recreate=""
+  while [ $# -gt 0 ]; do
+    case "$1" in
+      --force-recreate) recreate=force ;;
+      --no-recreate) recreate=never ;;
+      --detach | -d | --no-deps | --wait | --build) ;;
+      --wait-timeout) shift ;;
+      -*) unsupported "compose up $1" ;;
+      *) service="$1" ;;
+    esac
+    shift
+  done
+  case "$service" in
+    postgres)
+      # Compose creates a project volume itself (with its labels), but an external one must
+      # already exist.
+      local volume
+      volume="$(db_volume)"
+      if db_volume_external; then
+        if [ ! -e "$F/volumes/$volume" ]; then
+          echo "external volume \"$volume\" not found" >&2
+          exit 1
+        fi
+      elif [ ! -e "$F/volumes/$volume" ]; then
+        echo "com.docker.compose.project=$(project_name) com.docker.compose.volume=pgdata" > "$F/volumes/$volume"
+      fi
+      fail_if postgres
+      local mounted
+      if [ ! -e "$F/postgres" ]; then
+        echo "$volume" > "$F/postgres"
+      else
+        mounted="$(cat "$F/postgres")"
+        if [ "$mounted" != "$volume" ] && { [ "$recreate" = force ] ||
+          { [ "$recreate" != never ] && [ -e "$F/compose-checks-volumes" ]; }; }; then
+          # Recreated on the other volume, whose data it then has.
+          mkdir -p "$F/volume-data"
+          cat "$F/db" > "$F/volume-data/$mounted"
+          if [ -f "$F/volume-data/$volume" ]; then cat "$F/volume-data/$volume" > "$F/db"; else echo "" > "$F/db"; fi
+          echo "$volume" > "$F/postgres"
+          echo "postgres recreated on $volume, beacon $(beacon_state)" >> "$F/events"
+        fi
+      fi
+      ;;
+    beacon)
+      fail_if up-beacon
+      local tag id rev db
+      tag="$(env_value BEACON_IMAGE_TAG)"
+      id="$(image_id "beacon-staging:${tag:-none}")"
+      if [ -z "$id" ]; then
+        echo "Error response from daemon: No such image: beacon-staging:${tag:-none}" >&2
+        exit 1
+      fi
+      echo "running $id" > "$F/beacon"
+      rev="$(image_field "$id" 1)"
+      db="$(cat "$F/db")"
+      case "$db" in *"+$rev"*) ;; *) echo "$db+$rev" > "$F/db" ;; esac
+      make_readonly readonly-after-start
+      if [ -f "$F/unreadable-after-start" ]; then chmod 000 "$(cat "$F/unreadable-after-start")"; rm -f "$F/unreadable-after-start"; fi
+      ;;
+    updater) : > "$F/updater-running" ;;
+    *) unsupported "compose up $service" ;;
+  esac
+}
+
+compose_ps() {
+  local status="" all=0 service=""
+  while [ $# -gt 0 ]; do
+    case "$1" in
+      --status) status="$2"; shift ;;
+      --quiet | -q) ;;
+      --all | -a) all=1 ;;
+      -*) unsupported "compose ps $1" ;;
+      *) service="$1" ;;
+    esac
+    shift
+  done
+  case "$service" in
+    beacon)
+      local state
+      state="$(beacon_state)"
+      [ -n "$state" ] || return 0
+      if [ -n "$status" ]; then
+        if [ "$state" = "$status" ]; then echo cid-beacon; fi
+      elif [ "$all" = 1 ] || [ "$state" = running ]; then
+        echo cid-beacon
+      fi
+      ;;
+    updater) if [ -e "$F/updater-running" ]; then echo cid-updater; fi ;;
+    postgres) if [ -e "$F/postgres" ]; then echo cid-postgres; fi ;;
+    *) unsupported "compose ps $service" ;;
+  esac
+}
+
+compose_stop() {
+  [ "${1:-}" = beacon ] || unsupported "compose stop $*"
+  if [ "$(beacon_state)" = running ]; then
+    sed 's/^running /exited /' "$F/beacon" > "$F/beacon.tmp" && mv "$F/beacon.tmp" "$F/beacon"
+  fi
+  # Stopped, but reports an error anyway.
+  fail_if stop
+}
+
+# down [-v]: remove the containers; with -v also the volumes labelled as the project's (which
+# is how Compose finds them, with or without the compose file).
+compose_down() {
+  local volumes=0 v
+  while [ $# -gt 0 ]; do
+    case "$1" in
+      -v | --volumes) volumes=1 ;;
+      -*) unsupported "compose down $1" ;;
+    esac
+    shift
+  done
+  rm -f "$F/beacon" "$F/postgres"
+  if [ "$volumes" = 1 ]; then
+    for v in "$F"/volumes/*; do
+      [ -f "$v" ] || continue
+      if grep -q "com.docker.compose.project=$(project_name)" "$v"; then rm -f "$v"; fi
+    done
+  fi
+}
+
+compose_rm() {
+  local stop=0 service=""
+  while [ $# -gt 0 ]; do
+    case "$1" in
+      -s | --stop) stop=1 ;;
+      -sf | -fs) stop=1 ;;
+      -f | --force) ;;
+      -*) unsupported "compose rm $1" ;;
+      *) service="$1" ;;
+    esac
+    shift
+  done
+  [ "$service" = beacon ] || unsupported "compose rm $service"
+  if [ "$(beacon_state)" = running ] && [ "$stop" = 0 ]; then
+    echo "fake docker: can't remove a running container without --stop" >&2
+    exit 1
+  fi
+  rm -f "$F/beacon"
+}
+
+fake_pg_dump() {
+  fail_if pg_dump
+  if [ "$(cat "$F/db")" = "<missing>" ]; then
+    echo 'pg_dump: error: connection to server failed: FATAL:  database "beacon" does not exist' >&2
+    return 1
+  fi
+  local extra
+  printf '%s\n' '--' '-- PostgreSQL database dump' '--' '' '\restrict fakekey' '' "DB:$(cat "$F/db")" '' \
+    '--' '-- PostgreSQL database dump complete' '--' '' '\unrestrict fakekey' ''
+  extra="$(cat "$F/dump-trailer" 2> /dev/null || echo 0)"
+  while [ "$extra" -gt 0 ]; do echo; extra=$((extra - 1)); done
+  make_readonly readonly-after-dump
+  if [ -f "$F/truncate-after-dump" ]; then : > "$(cat "$F/truncate-after-dump")"; rm -f "$F/truncate-after-dump"; fi
+}
+
+fail_query() {
+  if [ -e "$F/fail-query" ]; then
+    echo 'psql: error: connection to server on socket "/var/run/postgresql/.s.PGSQL.5432" failed: FATAL:  the database system is starting up' >&2
+    exit 2
+  fi
+}
+
+fake_psql() {
+  local commands="" dbname="" single=0 stream content
+  while [ $# -gt 0 ]; do
+    case "$1" in
+      --command | -c) commands="$commands $2"; shift ;;
+      --dbname=*) dbname="${1#--dbname=}" ;;
+      --single-transaction | -1) single=1 ;;
+    esac
+    shift
+  done
+  if [ "$dbname" = beacon ] && [ "$(cat "$F/db")" = "<missing>" ]; then
+    echo 'psql: error: FATAL:  database "beacon" does not exist' >&2
+    return 2
+  fi
+  case "$commands" in
+    *"SELECT count(*) FROM pg_catalog.pg_tables"*)  # how many tables Beacon's database has
+      fail_query
+      if [ -z "$(cat "$F/db")" ]; then echo 0; else echo 7; fi
+      return 0
+      ;;
+    *"FROM pg_database WHERE datname = 'beacon'"*)  # whether Beacon's database exists
+      fail_query
+      if [ "$(cat "$F/db")" = "<missing>" ]; then echo 0; else echo 1; fi
+      return 0
+      ;;
+    *DROP\ DATABASE* | *CREATE\ DATABASE*)  # in one call or two: DROP leaves no database, CREATE an empty one
+      case "$commands" in
+        *DROP\ DATABASE*)
+          fail_if drop
+          echo "<missing>" > "$F/db"
+          echo "dropped" >> "$F/events"
+          ;;
+      esac
+      case "$commands" in
+        *CREATE\ DATABASE*)
+          fail_if create
+          echo "" > "$F/db"
+          ;;
+      esac
+      return 0
+      ;;
+    ?*) unsupported "psql --command$commands" ;;
+  esac
+  # A dump on stdin. With cut-restore, the stream ends early, as when the client feeding it dies:
+  # psql reaches end of input after the first lines. --single-transaction then commits what it
+  # got (a partial restore); an explicit BEGIN without its COMMIT is rolled back.
+  stream="$(cat)"
+  if [ -e "$F/kill-during-load" ]; then
+    # beaconctl dies halfway through the load, as on a reboot or kill -9: kill the beaconctl
+    # processes this one runs under, up to the first ancestor that isn't beaconctl (the test),
+    # so nothing further up is touched, even if its command line mentions beaconctl. Nothing of
+    # the load is committed.
+    rm -f "$F/kill-during-load"
+    local pid="$PPID" cmd victims=""
+    while [ -n "$pid" ] && [ "$pid" -gt 1 ]; do
+      cmd="$(ps -o command= -p "$pid" 2> /dev/null)"
+      case "$cmd" in *beaconctl*) ;; *) break ;; esac
+      victims="$victims $pid"
+      pid="$(ps -o ppid= -p "$pid" 2> /dev/null | tr -d ' ')"
+    done
+    # shellcheck disable=SC2086
+    [ -z "$victims" ] || kill -KILL $victims 2> /dev/null
+    echo "killed" >> "$F/events"
+    return 1
+  fi
+  if [ -e "$F/cut-restore" ]; then
+    stream="$(printf '%s\n' "$stream" | sed -n '1,/^DB:/p' | sed '$d')"
+    if [ "$single" = 1 ]; then echo "PARTIAL" > "$F/db"; fi
+    echo "cut" >> "$F/events"
+    return 1
+  fi
+  fail_if restore
+  if [ "$single" = 0 ] && ! { printf '%s\n' "$stream" | head -n 1 | grep -qx 'BEGIN;' &&
+    printf '%s\n' "$stream" | tail -n 1 | grep -qx 'COMMIT;'; }; then
+    echo "fake psql: the load isn't one transaction (no --single-transaction, no BEGIN ... COMMIT)" >&2
+    return 2
+  fi
+  content="$(printf '%s\n' "$stream" | sed -n 's/^DB://p')"
+  echo "$content" > "$F/db"
+  echo "restored $content" >> "$F/events"
+  make_readonly readonly-after-restore
+}
+
+compose_exec() {
+  if [ "${1:-}" = -T ]; then shift; fi
+  local service="$1"
+  shift
+  case "$service" in
+    postgres)
+      [ -e "$F/postgres" ] || { echo "service \"postgres\" is not running" >&2; exit 1; }
+      case "$1" in
+        pg_dump) fake_pg_dump ;;
+        psql) shift; fake_psql "$@" ;;
+        *) unsupported "compose exec postgres $1" ;;
+      esac
+      ;;
+    beacon)
+      [ "$(beacon_state)" = running ] || { echo "service \"beacon\" is not running" >&2; exit 1; }
+      if [ -f "$F/setup-token" ]; then cat "$F/setup-token"; else echo "error: unrecognized subcommand 'setup-token'" >&2; exit 2; fi
+      ;;
+    *) unsupported "compose exec $service" ;;
+  esac
+}
+
+compose() {
+  PROJECT="" FILE="" PROJECT_NAME=""
+  while [ $# -gt 0 ]; do
+    case "$1" in
+      --project-directory) PROJECT="$2"; shift 2 ;;
+      -f | --file) FILE="$2"; shift 2 ;;
+      -p | --project-name) PROJECT_NAME="$2"; shift 2 ;;
+      --profile) shift 2 ;;
+      *) break ;;
+    esac
+  done
+  if [ -z "$PROJECT" ]; then
+    if [ -n "$FILE" ]; then PROJECT="$(dirname "$FILE")"; else PROJECT="$PWD"; fi
+  fi
+  [ -n "$FILE" ] || FILE="$PROJECT/compose.yaml"
+  local command="${1:-}"
+  [ $# -eq 0 ] || shift
+  case "$command" in
+    version) echo "2.40.3" ;;
+    up) compose_up "$@" ;;
+    ps) compose_ps "$@" ;;
+    stop) compose_stop "$@" ;;
+    rm) compose_rm "$@" ;;
+    down) compose_down "$@" ;;
+    logs) echo "beacon-1  | fake log line" ;;
+    exec) compose_exec "$@" ;;
+    *) unsupported "compose $command" ;;
+  esac
+}
+
+# ---------------------------------------------------------------- images and containers
+
+image_inspect() {
+  local format="" ref="" id
+  while [ $# -gt 0 ]; do
+    case "$1" in
+      --format | -f) format="$2"; shift ;;
+      *) ref="$1" ;;
+    esac
+    shift
+  done
+  id="$(image_id "$ref")"
+  [ -n "$id" ] || { echo "Error: No such image: $ref" >&2; exit 1; }
+  case "$format" in
+    "") echo "[{\"Id\": \"$id\"}]" ;;
+    *Labels*) image_field "$id" 1 ;;
+    *Architecture*) image_field "$id" 2 ;;
+    *.Id*) echo "$id" ;;
+    *) unsupported "image inspect --format $format" ;;
+  esac
+}
+
+image_ls() {
+  local repo="" format="" filter="" f ref tag id
+  while [ $# -gt 0 ]; do
+    case "$1" in
+      --format) format="$2"; shift ;;
+      --filter) filter="$2"; shift ;;
+      -*) ;;
+      *) repo="$1" ;;
+    esac
+    shift
+  done
+  for f in "$F"/tags/*; do
+    [ -f "$f" ] || continue
+    ref="$(basename "$f" | tr '%=' '/:')"
+    [ "${ref%%:*}" = "$repo" ] || continue
+    tag="${ref#*:}"
+    id="$(cat "$f")"
+    case "$filter" in
+      label=org.opencontainers.image.revision=*) [ "$(image_field "$id" 1)" = "${filter#*revision=}" ] || continue ;;
+    esac
+    case "$format" in
+      *CreatedAt*) echo "2026-12-30 00:00:00 +0000 UTC|$tag" ;;
+      *) echo "$tag" ;;
+    esac
+  done
+}
+
+image_cmd() {
+  local command="$1" ref
+  shift
+  case "$command" in
+    inspect) image_inspect "$@" ;;
+    ls) image_ls "$@" ;;
+    rm)
+      for ref in "$@"; do
+        case "$ref" in -*) continue ;; esac
+        [ -f "$F/tags/$(key "$ref")" ] || { echo "Error: No such image: $ref" >&2; exit 1; }
+        rm -f "$F/tags/$(key "$ref")"
+        echo "Untagged: $ref"
+      done
+      ;;
+    prune) ;;
+    *) unsupported "image $command" ;;
+  esac
+}
+
+inspect_cmd() {
+  local format="" target="" memory shares out
+  while [ $# -gt 0 ]; do
+    case "$1" in
+      --format | -f) format="$2"; shift ;;
+      *) target="$1" ;;
+    esac
+    shift
+  done
+  case "$target" in
+    cid-beacon)
+      [ -f "$F/beacon" ] || { echo "Error: No such object: $target" >&2; exit 1; }
+      case "$format" in
+        *RestartCount*) echo 0 ;;
+        *.Image*) awk '{ print $2 }' "$F/beacon" ;;
+        *) unsupported "inspect --format $format" ;;
+      esac
+      ;;
+    cid-postgres)
+      [ -f "$F/postgres" ] || { echo "Error: No such object: $target" >&2; exit 1; }
+      case "$format" in
+        *'.Destination "/var/lib/postgresql"'*'.Name'*) cat "$F/postgres" ;;
+        *) unsupported "inspect --format $format" ;;
+      esac
+      ;;
+    buildx_buildkit_*)
+      [ -f "$F/builder" ] || { echo "Error: No such object: $target" >&2; exit 1; }
+      memory="$(awk '{ print $1 }' "$F/builder")"
+      shares="$(awk '{ print $2 }' "$F/builder")"
+      out="${format//'{{.HostConfig.Memory}}'/$memory}"
+      echo "${out//'{{.HostConfig.CpuShares}}'/$shares}"
+      ;;
+    *) echo "Error: No such object: $target" >&2; exit 1 ;;
+  esac
+}
+
+ps_cmd() {
+  local format=""
+  while [ $# -gt 0 ]; do
+    case "$1" in --format) format="$2"; shift ;; esac
+    shift
+  done
+  case "$format" in
+    *Ports*) if [ "$(beacon_state)" = running ]; then echo "0.0.0.0:8100->8080/tcp"; fi ;;
+    *)
+      echo "NAMES                     IMAGE    STATUS"
+      if [ -f "$F/beacon" ]; then echo "beacon-staging-beacon-1   $(awk '{ print $2 "    " $1 }' "$F/beacon")"; fi
+      ;;
+  esac
+}
+
+# ---------------------------------------------------------------- buildx
+
+buildx_create() {
+  local memory="" shares=0
+  while [ $# -gt 0 ]; do
+    case "$1" in
+      --driver-opt)
+        case "$2" in
+          memory=*) memory="${2#memory=}" ;;
+          cpu-shares=*) shares="${2#cpu-shares=}" ;;
+        esac
+        shift
+        ;;
+      --name | --driver | --buildkitd-config) shift ;;
+    esac
+    shift
+  done
+  fail_if builder-create
+  echo "$(to_bytes "$memory") $shares" > "$F/builder"
+  rm -f "$F/builder-stopped"
+}
+
+buildx_build() {
+  local tag="" sha="" platform="" tries=0
+  while [ $# -gt 0 ]; do
+    case "$1" in
+      --tag | -t) tag="$2"; shift ;;
+      --build-arg) case "$2" in GIT_SHA=*) sha="${2#GIT_SHA=}" ;; esac; shift ;;
+      --platform) platform="$2"; shift ;;
+      --builder | --file | -f | --progress) shift ;;
+    esac
+    shift
+  done
+  echo "#1 [fake] building $tag"
+  rm -f "$F/builder-stopped"
+  if [ -f "$F/build-drains-memory" ] || [ -f "$F/build-waits" ]; then
+    # build-drains-memory (once): the build eats the NAS's memory (MemAvailable drops to the
+    # file's kB) until the updater's watchdog stops the builder or kills this client; then the
+    # memory comes back. build-waits: the build runs until the builder is stopped (10 s at most).
+    local saved="" max=100
+    if [ -f "$F/build-drains-memory" ]; then
+      saved="$(cat "${MEMINFO:?}")"
+      printf 'MemAvailable: %s kB\n' "$(cat "$F/build-drains-memory")" > "$MEMINFO"
+      rm -f "$F/build-drains-memory"
+      max=30
+    fi
+    trap 'if [ -n "$saved" ]; then printf "%s\n" "$saved" > "$MEMINFO"; fi; exit 143' TERM
+    while [ "$tries" -lt "$max" ]; do
+      if [ -e "$F/builder-stopped" ]; then
+        if [ -n "$saved" ]; then printf '%s\n' "$saved" > "$MEMINFO"; fi
+        echo "ERROR: failed to receive status: builder stopped"
+        exit 1
+      fi
+      sleep 0.1
+      tries=$((tries + 1))
+    done
+    if [ -n "$saved" ]; then printf '%s\n' "$saved" > "$MEMINFO"; fi
+    echo "fake docker: the builder was never stopped"
+    exit 1
+  fi
+  fail_if build
+  register "$tag" "$sha" "${platform#linux/}"
+}
+
+buildx_cmd() {
+  local command="$1"
+  shift
+  case "$command" in
+    version) echo "github.com/docker/buildx v0.39.1" ;;
+    build) buildx_build "$@" ;;
+    create) buildx_create "$@" ;;
+    inspect) [ -f "$F/builder" ] || { echo "ERROR: no builder \"$1\" found" >&2; exit 1; } ;;
+    rm) rm -f "$F/builder" ;;
+    stop) : > "$F/builder-stopped" ;;
+    prune) ;;
+    *) unsupported "buildx $command" ;;
+  esac
+}
+
+# ---------------------------------------------------------------- main
+
+[ ! -e "$F/fail-docker" ] || { echo "Cannot connect to the Docker daemon" >&2; exit 1; }
+command="${1:-}"
+[ $# -eq 0 ] || shift
+case "$command" in
+  version)
+    if [ "${1:-}" = --format ]; then echo "${2%%\{\{*}${FAKE_ARCH:-amd64}"; else echo "fake docker"; fi
+    ;;
+  info) echo "$(cat "$F/swap-limit" 2> /dev/null || echo true)" ;;
+  compose) compose "$@" ;;
+  image) image_cmd "$@" ;;
+  inspect) inspect_cmd "$@" ;;
+  tag)
+    fail_if tag
+    id="$(image_id "$1")"
+    [ -n "$id" ] || { echo "Error response from daemon: No such image: $1" >&2; exit 1; }
+    echo "$id" > "$F/tags/$(key "$2")"
+    ;;
+  ps) ps_cmd "$@" ;;
+  volume)
+    case "${1:-}" in
+      inspect) [ -e "$F/volumes/$2" ] || { echo "Error response from daemon: get $2: no such volume" >&2; exit 1; } ;;
+      create) fail_if volume-create; : > "$F/volumes/$2"; echo "$2" ;;
+      rm) [ -e "$F/volumes/$2" ] || { echo "Error: No such volume: $2" >&2; exit 1; }; rm -f "$F/volumes/$2"; echo "$2" ;;
+      *) unsupported "volume $*" ;;
+    esac
+    ;;
+  save)
+    id="$(image_id "$1")"
+    [ -n "$id" ] || { echo "Error: No such image: $1" >&2; exit 1; }
+    echo "fake-image $1 $(cat "$F/ids/$(key "$id")")"
+    ;;
+  load)
+    read -r magic ref rev arch < <(gzip -dc 2> /dev/null || true)
+    [ "${magic:-}" = fake-image ] || { echo "fake docker: not an image archive" >&2; exit 1; }
+    register "$ref" "$rev" "$arch"
+    echo "Loaded image: $ref"
+    ;;
+  buildx) buildx_cmd "$@" ;;
+  rm | stop) ;;
+  *) unsupported "$command" ;;
+esac

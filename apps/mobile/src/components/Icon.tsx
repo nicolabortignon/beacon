@@ -4,7 +4,33 @@
 import type { ColorValue } from 'react-native';
 import Svg, { Circle, Path } from 'react-native-svg';
 
-export type IconName = 'home' | 'groups' | 'chat' | 'notifications' | 'me' | 'check';
+export type IconName =
+  | 'home'
+  | 'groups'
+  | 'chat'
+  | 'notifications'
+  | 'me'
+  | 'check'
+  | 'people'
+  | 'devices'
+  | 'computer'
+  | 'edit'
+  | 'mail'
+  | 'compose'
+  | 'more'
+  | 'plus'
+  | 'pin'
+  | 'globe'
+  | 'lock'
+  | 'hidden'
+  | 'archive'
+  | 'bold'
+  | 'italic'
+  | 'list'
+  | 'quote'
+  | 'code'
+  | 'link'
+  | 'checkmark';
 
 export interface IconProps {
   name: IconName;
@@ -61,6 +87,104 @@ export function Icon({ name, color, size = 24, filled = false }: IconProps) {
           <Circle cx={10} cy={10} r={7.25} />
           <Path d="m6.75 10.25 2.25 2.25 4.25-4.75" />
         </>
+      )}
+      {name === 'people' && (
+        // The directory: a contact card with binder tabs. Only drawn as an outline.
+        <>
+          <Path
+            d="M6.25 3h8.5a1.5 1.5 0 0 1 1.5 1.5v11a1.5 1.5 0 0 1-1.5 1.5h-8.5a1.5 1.5 0 0 1-1.5-1.5v-11A1.5 1.5 0 0 1 6.25 3Z"
+          />
+          <Path d="M3.25 6.5h3M3.25 10h3M3.25 13.5h3" />
+          <Circle cx={10.5} cy={8.25} r={2.25} />
+          <Path d="M7.25 14.25c.45-1.7 1.7-2.75 3.25-2.75s2.8 1.05 3.25 2.75" />
+        </>
+      )}
+      {name === 'devices' && (
+        <>
+          <Path fill={fill} d="M7 2.75h6a1.5 1.5 0 0 1 1.5 1.5v11.5a1.5 1.5 0 0 1-1.5 1.5H7a1.5 1.5 0 0 1-1.5-1.5V4.25A1.5 1.5 0 0 1 7 2.75Z" />
+          <Path d="M9 14.5h2" />
+        </>
+      )}
+      {name === 'computer' && (
+        <>
+          <Path fill={fill} d="M3.75 4h12.5a1 1 0 0 1 1 1v8a1 1 0 0 1-1 1H3.75a1 1 0 0 1-1-1V5a1 1 0 0 1 1-1Z" />
+          <Path d="M7.25 16.75h5.5M10 14v2.75" />
+        </>
+      )}
+      {name === 'edit' && (
+        <>
+          <Path d="M12.9 3.85a1.75 1.75 0 0 1 2.5 0l.75.75a1.75 1.75 0 0 1 0 2.5L7.5 15.75l-3.75.75.75-3.75Z" />
+          <Path d="m11.5 5.25 3.25 3.25" />
+        </>
+      )}
+      {name === 'mail' && (
+        <>
+          <Path d="M3.75 4.75h12.5a1 1 0 0 1 1 1v8.5a1 1 0 0 1-1 1H3.75a1 1 0 0 1-1-1v-8.5a1 1 0 0 1 1-1Z" />
+          <Path d="m3.25 5.5 6.75 5.25 6.75-5.25" />
+        </>
+      )}
+      {name === 'compose' && (
+        // A pencil over a page: write a post.
+        <>
+          <Path d="M9.25 4.25h-4a1.5 1.5 0 0 0-1.5 1.5v9a1.5 1.5 0 0 0 1.5 1.5h9a1.5 1.5 0 0 0 1.5-1.5v-4" />
+          <Path d="M14.35 3.4a1.45 1.45 0 0 1 2.05 2.05L10.25 11.6l-2.75.7.7-2.75Z" />
+        </>
+      )}
+      {name === 'more' && (
+        <>
+          <Circle cx={4.75} cy={10} r={1.25} fill={color} stroke="none" />
+          <Circle cx={10} cy={10} r={1.25} fill={color} stroke="none" />
+          <Circle cx={15.25} cy={10} r={1.25} fill={color} stroke="none" />
+        </>
+      )}
+      {name === 'plus' && <Path d="M10 4.25v11.5M4.25 10h11.5" />}
+      {name === 'pin' && (
+        <>
+          <Path fill={fill} d="M7.5 3.25h5l-.75 4.5 2.75 3H5.5l2.75-3Z" />
+          <Path d="M10 10.75v6" />
+        </>
+      )}
+      {name === 'globe' && (
+        <>
+          <Circle cx={10} cy={10} r={7.25} />
+          <Path d="M2.75 10h14.5M10 2.75c1.9 2 2.9 4.4 2.9 7.25S11.9 15.25 10 17.25C8.1 15.25 7.1 12.85 7.1 10S8.1 4.75 10 2.75Z" />
+        </>
+      )}
+      {name === 'lock' && (
+        <>
+          <Path fill={fill} d="M5.75 8.75h8.5a1 1 0 0 1 1 1v6.5a1 1 0 0 1-1 1h-8.5a1 1 0 0 1-1-1v-6.5a1 1 0 0 1 1-1Z" />
+          <Path d="M7 8.75v-2a3 3 0 0 1 6 0v2" />
+        </>
+      )}
+      {name === 'hidden' && (
+        // An eye with a stroke through it: secret groups can't be found.
+        <>
+          <Path d="M2.75 10S5.25 5.25 10 5.25 17.25 10 17.25 10 14.75 14.75 10 14.75 2.75 10 2.75 10Z" />
+          <Circle cx={10} cy={10} r={2.25} />
+          <Path d="m3.75 3.75 12.5 12.5" />
+        </>
+      )}
+      {name === 'archive' && (
+        <>
+          <Path d="M3.25 4.75h13.5v3H3.25Z" />
+          <Path d="M4.5 7.75v7.5a1 1 0 0 0 1 1h9a1 1 0 0 0 1-1v-7.5M8.25 10.75h3.5" />
+        </>
+      )}
+      {name === 'bold' && <Path strokeWidth={2} d="M6.5 4.25h4.25a2.75 2.75 0 0 1 0 5.5H6.5Zm0 5.5h5a3 3 0 0 1 0 6h-5Z" />}
+      {name === 'italic' && <Path d="M9 4.25h6M5 15.75h6M12 4.25l-4 11.5" />}
+      {name === 'list' && (
+        <>
+          <Circle cx={4.5} cy={5.5} r={1} fill={color} stroke="none" />
+          <Circle cx={4.5} cy={10} r={1} fill={color} stroke="none" />
+          <Circle cx={4.5} cy={14.5} r={1} fill={color} stroke="none" />
+          <Path d="M8 5.5h8.5M8 10h8.5M8 14.5h8.5" />
+        </>
+      )}
+      {name === 'quote' && <Path d="M4.5 4.5v11M8.25 6.25h7.5M8.25 10h7.5M8.25 13.75h5" />}
+      {name === 'code' && <Path d="M7 5.75 2.75 10 7 14.25M13 5.75 17.25 10 13 14.25" />}
+      {name === 'checkmark' && <Path strokeWidth={2} d="m4.75 10.25 3.5 3.5 7-7.5" />}
+      {name === 'link' && (
+        <Path d="M8.75 11.25a3 3 0 0 0 4.25 0l2.5-2.5a3 3 0 0 0-4.25-4.25l-.6.6M11.25 8.75a3 3 0 0 0-4.25 0l-2.5 2.5a3 3 0 0 0 4.25 4.25l.6-.6" />
       )}
     </Svg>
   );

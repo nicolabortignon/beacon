@@ -5,7 +5,7 @@ use std::process::ExitCode;
 
 use anyhow::Context;
 use beacon_server::config::{Config, LogFormat};
-use beacon_server::{db, healthcheck, openapi};
+use beacon_server::{db, healthcheck, openapi, setup};
 use clap::{Parser, Subcommand};
 use mimalloc::MiMalloc;
 use tracing_subscriber::layer::SubscriberExt;
@@ -35,6 +35,8 @@ enum Command {
     Openapi,
     /// Exit 0 if the local server answers /api/health with 200, otherwise 1
     Healthcheck,
+    /// Print a new one-time setup token for first-run setup, replacing any earlier one
+    SetupToken,
 }
 
 fn main() -> ExitCode {
@@ -68,6 +70,27 @@ fn run(command: Command) -> anyhow::Result<ExitCode> {
             tracing::info!("database migrated");
         }
         Command::Openapi => print!("{}", openapi::to_json()),
+        Command::SetupToken => {
+            // No logging: stdout carries the token alone, so scripts can capture it.
+            let config = Config::from_env()?;
+            let url = config
+                .database_url
+                .context("BEACON_DATABASE_URL must be set to make a setup token")?;
+            let token = runtime()?.block_on(async {
+                let pool = db::connect_and_migrate(&url).await?;
+                let token = setup::issue_setup_token(&pool).await;
+                pool.close().await;
+                anyhow::Ok(token?)
+            })?;
+            let Some(token) = token else {
+                eprintln!("beacon-server: this Beacon is already set up; no setup token is needed");
+                return Ok(ExitCode::FAILURE);
+            };
+            eprintln!(
+                "Enter this setup token on Beacon's setup page. It replaces any earlier setup token."
+            );
+            println!("{}", token.as_str());
+        }
         Command::Healthcheck => {
             let config = Config::from_env()?;
             if let Err(error) = healthcheck::check(healthcheck::probe_address(config.bind)) {

@@ -5,6 +5,8 @@ import * as SplashScreen from 'expo-splash-screen';
 import { StatusBar } from 'expo-status-bar';
 import { useEffect, useMemo } from 'react';
 import { SafeAreaProvider } from 'react-native-safe-area-context';
+import { ActionSheetHost } from '@/components/ActionSheetHost';
+import { usePushedScreenOptions } from '@/components/navigation';
 import { SessionProvider, useSession } from '@/lib/session';
 import { bundledFamilies, fontSources } from '@/theme/fonts';
 
@@ -22,7 +24,9 @@ export default function RootLayout() {
     <SafeAreaProvider>
       <ThemeProvider fonts={fonts}>
         <SessionProvider>
-          <RootNavigator fontsSettled={fontsLoaded || fontError !== null} />
+          <ActionSheetHost>
+            <RootNavigator fontsSettled={fontsLoaded || fontError !== null} />
+          </ActionSheetHost>
         </SessionProvider>
       </ThemeProvider>
     </SafeAreaProvider>
@@ -32,6 +36,7 @@ export default function RootLayout() {
 function RootNavigator({ fontsSettled }: { fontsSettled: boolean }) {
   const session = useSession();
   const theme = useTheme();
+  const pushed = usePushedScreenOptions();
   const ready = fontsSettled && session.ready;
 
   useEffect(() => {
@@ -62,8 +67,22 @@ function RootNavigator({ fontsSettled }: { fontsSettled: boolean }) {
     <NavigationThemeProvider value={navigationTheme}>
       <StatusBar style="auto" />
       <Stack screenOptions={{ headerShown: false, contentStyle: { backgroundColor: theme.colors.backgroundBase } }}>
+        {/* Every signed-in screen is listed here, so signing out (or a rejected token) removes them all. */}
         <Stack.Protected guard={session.signedIn}>
           <Stack.Screen name="(tabs)" />
+          <Stack.Screen name="settings/profile" options={{ ...pushed, title: 'Edit profile' }} />
+          <Stack.Screen name="settings/security" options={{ ...pushed, title: 'Signed-in devices' }} />
+          <Stack.Screen name="people/index" options={{ ...pushed, title: 'People' }} />
+          <Stack.Screen name="people/[id]" options={{ ...pushed, title: 'Profile' }} />
+          <Stack.Screen name="groups/new" options={{ ...pushed, title: 'New group' }} />
+          <Stack.Screen name="groups/[id]/index" options={{ ...pushed, title: 'Group' }} />
+          <Stack.Screen name="groups/[id]/edit" options={{ ...pushed, title: 'Edit group' }} />
+          <Stack.Screen name="groups/[id]/requests" options={{ ...pushed, title: 'Join requests' }} />
+          <Stack.Screen name="groups/[id]/add-members" options={{ ...pushed, title: 'Add people' }} />
+          <Stack.Screen name="posts/[id]" options={{ ...pushed, title: 'Post' }} />
+          <Stack.Screen name="hashtags/[tag]" options={{ ...pushed, title: 'Hashtag' }} />
+          {/* Slides up and isn't swiped away, so a half-written post is only left through Cancel. */}
+          <Stack.Screen name="compose" options={{ ...pushed, title: 'New post', presentation: 'fullScreenModal', gestureEnabled: false }} />
         </Stack.Protected>
         <Stack.Protected guard={!session.signedIn}>
           <Stack.Screen name="(auth)" />

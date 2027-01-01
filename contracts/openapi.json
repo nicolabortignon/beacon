@@ -59,10 +59,3790 @@
           }
         }
       }
+    },
+    "/api/v1/auth/login": {
+      "post": {
+        "tags": [
+          "auth"
+        ],
+        "summary": "Sign in",
+        "description": "Signs in with an email address and password. Web clients get the `beacon_session` cookie,\nmobile clients a bearer token. A wrong email and a wrong password get the same answer.\nFailed attempts are limited: 10 a minute per IP address, and 50 in 15 minutes per email\nfrom addresses that have failed on it, so others can't lock someone out.",
+        "operationId": "login",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/LoginRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "Signed in.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AuthResponse"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "`invalid_credentials`.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiProblem"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "`setup_required`: nobody can sign in before setup.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiProblem"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "`validation_failed`.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiProblem"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "`rate_limited`.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiProblem"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/auth/logout": {
+      "post": {
+        "tags": [
+          "auth"
+        ],
+        "summary": "Sign out",
+        "description": "Ends the session making the request and removes the session cookie.",
+        "operationId": "logout",
+        "responses": {
+          "204": {
+            "description": "Signed out."
+          },
+          "401": {
+            "description": "`unauthorized`.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiProblem"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "`forbidden`: a cookie request without `X-Beacon-Client: web`.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiProblem"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "session": []
+          },
+          {
+            "bearer": []
+          }
+        ]
+      }
+    },
+    "/api/v1/auth/session": {
+      "get": {
+        "tags": [
+          "auth"
+        ],
+        "summary": "Current session",
+        "description": "Who is signed in, and the session making the request. Answers `401` when signed out.",
+        "operationId": "getSession",
+        "responses": {
+          "200": {
+            "description": "Signed in.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SessionResponse"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "`unauthorized`.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiProblem"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "session": []
+          },
+          {
+            "bearer": []
+          }
+        ]
+      }
+    },
+    "/api/v1/feed": {
+      "get": {
+        "tags": [
+          "feeds"
+        ],
+        "summary": "Home feed",
+        "description": "Posts in every group the caller is a member of, newest first, paginated with `cursor` and\n`limit`. `seenPostId` is the caller's marker from before this request.",
+        "operationId": "getHomeFeed",
+        "parameters": [
+          {
+            "name": "cursor",
+            "in": "query",
+            "description": "The `nextCursor` of the previous page.",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "limit",
+            "in": "query",
+            "description": "Page size, 1 to 50 (default 20).",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "format": "int32",
+              "maximum": 50,
+              "minimum": 1
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "A page of the home feed.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/FeedPage"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "`unauthorized`.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiProblem"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "`validation_failed`: a bad `limit` or `cursor`.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiProblem"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "session": []
+          },
+          {
+            "bearer": []
+          }
+        ]
+      }
+    },
+    "/api/v1/feed/seen": {
+      "post": {
+        "tags": [
+          "feeds"
+        ],
+        "summary": "Mark the home feed seen",
+        "description": "Moves the caller's \"seen\" marker to a post they can read. It only moves forward: an older\npost leaves it where it is.",
+        "operationId": "markFeedSeen",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/FeedSeenRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "204": {
+            "description": "Marked."
+          },
+          "401": {
+            "description": "`unauthorized`.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiProblem"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "`forbidden`: a post in a closed group the caller isn't in.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiProblem"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "`not_found`: no such post the caller can see.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiProblem"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "`validation_failed`.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiProblem"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "session": []
+          },
+          {
+            "bearer": []
+          }
+        ]
+      }
+    },
+    "/api/v1/groups": {
+      "get": {
+        "tags": [
+          "groups"
+        ],
+        "summary": "Groups",
+        "description": "`scope=mine` (the default): every group the caller is in, up to 500, archived ones included:\nthe company group first, then by latest post (newest first, groups without posts last), then\nby name. `scope=discover`: open and closed groups the caller isn't in and that aren't\narchived, by name, paginated with `cursor` and `limit`; `q` matches names, forgiving typos.",
+        "operationId": "listGroups",
+        "parameters": [
+          {
+            "name": "scope",
+            "in": "query",
+            "description": "`mine` (the default) or `discover`.",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "description": "Which groups to list.",
+              "enum": [
+                "mine",
+                "discover"
+              ]
+            }
+          },
+          {
+            "name": "q",
+            "in": "query",
+            "description": "Discover only: matches group names, forgiving typos.",
+            "required": false,
+            "schema": {
+              "type": "string"
+            },
+            "example": "eng"
+          },
+          {
+            "name": "cursor",
+            "in": "query",
+            "description": "Discover only: the `nextCursor` of the previous page.",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "limit",
+            "in": "query",
+            "description": "Discover only: page size, 1 to 50 (default 20).",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "format": "int32",
+              "maximum": 50,
+              "minimum": 1
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Groups.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/GroupPage"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "`unauthorized`.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiProblem"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "`validation_failed`: a bad `scope`, `limit`, `cursor` or `q`.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiProblem"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "session": []
+          },
+          {
+            "bearer": []
+          }
+        ]
+      },
+      "post": {
+        "tags": [
+          "groups"
+        ],
+        "summary": "Create a group",
+        "description": "Creates a group with the caller as its admin. Creating groups and posts shares one limit:\n20 a minute per person.",
+        "operationId": "createGroup",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/CreateGroupRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "201": {
+            "description": "Created.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Group"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "`unauthorized`.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiProblem"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "`validation_failed`.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiProblem"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "`rate_limited`.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiProblem"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "session": []
+          },
+          {
+            "bearer": []
+          }
+        ]
+      }
+    },
+    "/api/v1/groups/{id}": {
+      "get": {
+        "tags": [
+          "groups"
+        ],
+        "summary": "A group",
+        "description": "A group the caller can see, with what they may do in it.",
+        "operationId": "getGroup",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "description": "The group's ID.",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "The group.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Group"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "`unauthorized`.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiProblem"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "`not_found`: no such group, or a secret group the caller isn't in.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiProblem"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "session": []
+          },
+          {
+            "bearer": []
+          }
+        ]
+      },
+      "patch": {
+        "tags": [
+          "groups"
+        ],
+        "summary": "Change a group",
+        "description": "Changes a group's name, description, privacy or posting. For the group's admins. A group can\nalways become more private; it can become less private only while it has no posts\n(`privacy_widening`). Making it secret cancels its pending join requests. The company group\nstays open (`company_group`). Changes are audited by field name.",
+        "operationId": "updateGroup",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "description": "The group's ID.",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/GroupUpdate"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "The changed group.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Group"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "`unauthorized`.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiProblem"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "`forbidden`: not a group admin.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiProblem"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "`not_found`.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiProblem"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "`privacy_widening` or `company_group`.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiProblem"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "`validation_failed`.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiProblem"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "session": []
+          },
+          {
+            "bearer": []
+          }
+        ]
+      }
+    },
+    "/api/v1/groups/{id}/archive": {
+      "post": {
+        "tags": [
+          "groups"
+        ],
+        "summary": "Archive a group",
+        "description": "Archives a group: everyone who could read it still can, but nobody can post in it, edit its\nposts, join it or ask to join until it's unarchived. For the group's admins, and the\norganisation's owners and admins as oversight. The company group can't be archived.\nArchiving an archived group changes nothing.",
+        "operationId": "archiveGroup",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "description": "The group's ID.",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "The archived group.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Group"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "`unauthorized`.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiProblem"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "`forbidden`.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiProblem"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "`not_found`.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiProblem"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "`company_group`.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiProblem"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "session": []
+          },
+          {
+            "bearer": []
+          }
+        ]
+      }
+    },
+    "/api/v1/groups/{id}/join": {
+      "post": {
+        "tags": [
+          "groups"
+        ],
+        "summary": "Join a group",
+        "description": "Joins an open group straight away (`request` is `null`). For a closed group, asks to join\nand returns the pending request; asking again returns the same request. Calling it as a\nmember changes nothing. Archived groups can't be joined (`group_archived`).",
+        "operationId": "joinGroup",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "description": "The group's ID.",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Joined, or asked to join.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/JoinGroupResponse"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "`unauthorized`.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiProblem"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "`not_found`.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiProblem"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "`group_archived`.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiProblem"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "session": []
+          },
+          {
+            "bearer": []
+          }
+        ]
+      }
+    },
+    "/api/v1/groups/{id}/join-request": {
+      "delete": {
+        "tags": [
+          "groups"
+        ],
+        "summary": "Cancel my request to join",
+        "description": "Withdraws the caller's pending request to join a group.",
+        "operationId": "cancelJoinRequest",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "description": "The group's ID.",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": "Cancelled."
+          },
+          "401": {
+            "description": "`unauthorized`.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiProblem"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "`not_found`: no such group, or no pending request.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiProblem"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "session": []
+          },
+          {
+            "bearer": []
+          }
+        ]
+      }
+    },
+    "/api/v1/groups/{id}/join-requests": {
+      "get": {
+        "tags": [
+          "groups"
+        ],
+        "summary": "Join requests",
+        "description": "A group's pending join requests from active people, oldest first. For the group's admins\nand moderators.",
+        "operationId": "listJoinRequests",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "description": "The group's ID.",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Pending requests.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/JoinRequestList"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "`unauthorized`.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiProblem"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "`forbidden`: not a group admin or moderator.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiProblem"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "`not_found`.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiProblem"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "session": []
+          },
+          {
+            "bearer": []
+          }
+        ]
+      }
+    },
+    "/api/v1/groups/{id}/join-requests/{requestId}/approve": {
+      "post": {
+        "tags": [
+          "groups"
+        ],
+        "summary": "Approve a join request",
+        "description": "Lets the person in as a member. For the group's admins and moderators; only requests from\nactive people can be approved. Audited.",
+        "operationId": "approveJoinRequest",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "description": "The group's ID.",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          },
+          {
+            "name": "requestId",
+            "in": "path",
+            "description": "The request's ID.",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": "Approved: they're a member."
+          },
+          "401": {
+            "description": "`unauthorized`.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiProblem"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "`forbidden`: not a group admin or moderator.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiProblem"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "`not_found`: no such group or pending request.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiProblem"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "`validation_failed`: the person who asked is no longer active.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiProblem"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "session": []
+          },
+          {
+            "bearer": []
+          }
+        ]
+      }
+    },
+    "/api/v1/groups/{id}/join-requests/{requestId}/decline": {
+      "post": {
+        "tags": [
+          "groups"
+        ],
+        "summary": "Decline a join request",
+        "description": "Turns the request down. For the group's admins and moderators. Audited.",
+        "operationId": "declineJoinRequest",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "description": "The group's ID.",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          },
+          {
+            "name": "requestId",
+            "in": "path",
+            "description": "The request's ID.",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": "Declined."
+          },
+          "401": {
+            "description": "`unauthorized`.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiProblem"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "`forbidden`: not a group admin or moderator.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiProblem"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "`not_found`: no such group or pending request.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiProblem"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "session": []
+          },
+          {
+            "bearer": []
+          }
+        ]
+      }
+    },
+    "/api/v1/groups/{id}/members": {
+      "get": {
+        "tags": [
+          "groups"
+        ],
+        "summary": "A group's members",
+        "description": "Active members of a group the caller can see: admins, then moderators, then members, each\nby name. Paginated with `cursor` and `limit`.",
+        "operationId": "listGroupMembers",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "description": "The group's ID.",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          },
+          {
+            "name": "q",
+            "in": "query",
+            "description": "Matches names, emails, job titles and departments.",
+            "required": false,
+            "schema": {
+              "type": "string"
+            },
+            "example": "ada"
+          },
+          {
+            "name": "cursor",
+            "in": "query",
+            "description": "The `nextCursor` of the previous page.",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "limit",
+            "in": "query",
+            "description": "Page size, 1 to 50 (default 20).",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "format": "int32",
+              "maximum": 50,
+              "minimum": 1
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "A page of members.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/GroupMemberPage"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "`unauthorized`.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiProblem"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "`not_found`.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiProblem"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "`validation_failed`: a bad `limit`, `cursor` or `q`.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiProblem"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "session": []
+          },
+          {
+            "bearer": []
+          }
+        ]
+      },
+      "post": {
+        "tags": [
+          "groups"
+        ],
+        "summary": "Add members",
+        "description": "Adds 1 to 50 active people to a group as members; people already in it are skipped, and\nadding someone approves their pending request. For the group's admins and moderators. Each\naddition is audited.",
+        "operationId": "addGroupMembers",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "description": "The group's ID.",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/AddMembersRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "Added.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AddMembersResponse"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "`unauthorized`.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiProblem"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "`forbidden`: not a group admin or moderator.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiProblem"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "`not_found`.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiProblem"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "`validation_failed`: no one, too many, or someone who isn't an active person.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiProblem"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "session": []
+          },
+          {
+            "bearer": []
+          }
+        ]
+      }
+    },
+    "/api/v1/groups/{id}/members/{userId}": {
+      "delete": {
+        "tags": [
+          "groups"
+        ],
+        "summary": "Leave a group, or remove someone",
+        "description": "With the caller's own ID: leaves the group, which any member can do (not audited). With\nsomeone else's: removes them; group admins remove anyone, moderators remove members only\n(audited). The last admin can't leave or be removed (`last_admin`), and nobody leaves the\ncompany group (`company_group`).",
+        "operationId": "removeGroupMember",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "description": "The group's ID.",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          },
+          {
+            "name": "userId",
+            "in": "path",
+            "description": "The member's user ID: the caller's own to leave.",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": "Left, or removed."
+          },
+          "401": {
+            "description": "`unauthorized`.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiProblem"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "`forbidden`.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiProblem"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "`not_found`: no such group or member.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiProblem"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "`last_admin` or `company_group`.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiProblem"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "session": []
+          },
+          {
+            "bearer": []
+          }
+        ]
+      },
+      "patch": {
+        "tags": [
+          "groups"
+        ],
+        "summary": "Change a member's role",
+        "description": "Makes a member an admin, moderator or member. For the group's admins. The last admin can't\nbe demoted (`last_admin`), and roles in the company group follow organisation roles\n(`company_group`). Changes are audited.",
+        "operationId": "changeGroupMemberRole",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "description": "The group's ID.",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          },
+          {
+            "name": "userId",
+            "in": "path",
+            "description": "The member's user ID.",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ChangeRoleRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "The member, with their new role.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/GroupMember"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "`unauthorized`.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiProblem"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "`forbidden`: not a group admin.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiProblem"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "`not_found`: no such group or member.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiProblem"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "`last_admin` or `company_group`.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiProblem"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "`validation_failed`.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiProblem"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "session": []
+          },
+          {
+            "bearer": []
+          }
+        ]
+      }
+    },
+    "/api/v1/groups/{id}/posts": {
+      "get": {
+        "tags": [
+          "feeds"
+        ],
+        "summary": "A group's posts",
+        "description": "Posts in a group the caller may read. The first page (without `cursor`) also carries the\npinned posts, which `items` leaves out.",
+        "operationId": "listGroupPosts",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "description": "The group's ID.",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          },
+          {
+            "name": "cursor",
+            "in": "query",
+            "description": "The `nextCursor` of the previous page.",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "limit",
+            "in": "query",
+            "description": "Page size, 1 to 50 (default 20).",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "format": "int32",
+              "maximum": 50,
+              "minimum": 1
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "A page of the group's posts.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/GroupPostsPage"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "`unauthorized`.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiProblem"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "`forbidden`: a closed group the caller isn't in.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiProblem"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "`not_found`.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiProblem"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "`validation_failed`: a bad `limit` or `cursor`.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiProblem"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "session": []
+          },
+          {
+            "bearer": []
+          }
+        ]
+      },
+      "post": {
+        "tags": [
+          "posts"
+        ],
+        "summary": "Write a post",
+        "description": "Posts to a group, for members (or only admins and moderators, when posting is limited to\nthem). Never in an archived group (`group_archived`). With an `Idempotency-Key`, repeating\nthe request (same group, and the body the post was first written with, even after edits)\nreturns that post with `200` instead of posting again; reusing the key for a different post\nis `validation_failed` on `Idempotency-Key`.\nCreating posts and groups shares one limit: 20 a minute per person.",
+        "operationId": "createPost",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "description": "The group's ID.",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          },
+          {
+            "name": "Idempotency-Key",
+            "in": "header",
+            "description": "1 to 64 visible ASCII characters, unique per post: repeating it returns the post it created.",
+            "required": false,
+            "schema": {
+              "type": [
+                "string",
+                "null"
+              ]
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/PostBodyRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "Already posted with this `Idempotency-Key` (same group, same first body): that post as it is now.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Post"
+                }
+              }
+            }
+          },
+          "201": {
+            "description": "Posted.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Post"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "`unauthorized`.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiProblem"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "`forbidden`: may not post in this group.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiProblem"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "`not_found`.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiProblem"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "`group_archived`.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiProblem"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "`validation_failed`: the body, or an `Idempotency-Key` that's malformed or was used for a different post.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiProblem"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "`rate_limited`.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiProblem"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "session": []
+          },
+          {
+            "bearer": []
+          }
+        ]
+      }
+    },
+    "/api/v1/groups/{id}/unarchive": {
+      "post": {
+        "tags": [
+          "groups"
+        ],
+        "summary": "Unarchive a group",
+        "description": "Brings an archived group back. For whoever may archive it. Unarchiving a group that isn't\narchived changes nothing.",
+        "operationId": "unarchiveGroup",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "description": "The group's ID.",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "The group.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Group"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "`unauthorized`.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiProblem"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "`forbidden`.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiProblem"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "`not_found`.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiProblem"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "session": []
+          },
+          {
+            "bearer": []
+          }
+        ]
+      }
+    },
+    "/api/v1/hashtags": {
+      "get": {
+        "tags": [
+          "hashtags"
+        ],
+        "summary": "Hashtags",
+        "description": "Hashtags that start with `q`, most used first, counting only posts the caller may read.",
+        "operationId": "listHashtags",
+        "parameters": [
+          {
+            "name": "q",
+            "in": "query",
+            "description": "The start of the hashtags, with or without `#`; empty lists the most used.",
+            "required": false,
+            "schema": {
+              "type": "string"
+            },
+            "example": "lau"
+          },
+          {
+            "name": "limit",
+            "in": "query",
+            "description": "How many, 1 to 20 (default 10).",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "format": "int32",
+              "maximum": 20,
+              "minimum": 1
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Hashtags.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HashtagList"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "`unauthorized`.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiProblem"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "`validation_failed`: a bad `limit`.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiProblem"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "session": []
+          },
+          {
+            "bearer": []
+          }
+        ]
+      }
+    },
+    "/api/v1/hashtags/{tag}/posts": {
+      "get": {
+        "tags": [
+          "feeds"
+        ],
+        "summary": "A hashtag's posts",
+        "description": "Posts with a hashtag that the caller may read, newest first. The tag is normalised, so\n`Launch` and `launch` are the same; a leading `#` is optional.",
+        "operationId": "listHashtagPosts",
+        "parameters": [
+          {
+            "name": "tag",
+            "in": "path",
+            "description": "The hashtag, with or without `#`.",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "cursor",
+            "in": "query",
+            "description": "The `nextCursor` of the previous page.",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "limit",
+            "in": "query",
+            "description": "Page size, 1 to 50 (default 20).",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "format": "int32",
+              "maximum": 50,
+              "minimum": 1
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "A page of posts.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HashtagPostsPage"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "`unauthorized`.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiProblem"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "`not_found`: not a hashtag.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiProblem"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "`validation_failed`: a bad `limit` or `cursor`.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiProblem"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "session": []
+          },
+          {
+            "bearer": []
+          }
+        ]
+      }
+    },
+    "/api/v1/invites": {
+      "get": {
+        "tags": [
+          "invites"
+        ],
+        "summary": "Pending invites",
+        "description": "Invites that haven't been accepted, revoked or expired, newest first. For owners and\nadmins.",
+        "operationId": "listInvites",
+        "responses": {
+          "200": {
+            "description": "Pending invites.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/InviteList"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "`unauthorized`.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiProblem"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "`forbidden`: not an owner or admin.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiProblem"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "session": []
+          },
+          {
+            "bearer": []
+          }
+        ]
+      },
+      "post": {
+        "tags": [
+          "invites"
+        ],
+        "summary": "Invite someone",
+        "description": "Creates an invite and returns its link, valid for 7 days. Owners and admins can invite;\nonly owners can invite admins.",
+        "operationId": "createInvite",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/CreateInviteRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "201": {
+            "description": "Invited.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CreateInviteResponse"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "`unauthorized`.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiProblem"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "`forbidden`: not an owner or admin, or an admin inviting an admin.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiProblem"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "`email_taken`: an account or a pending invite has this email.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiProblem"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "`validation_failed`.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiProblem"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "session": []
+          },
+          {
+            "bearer": []
+          }
+        ]
+      }
+    },
+    "/api/v1/invites/{id}": {
+      "delete": {
+        "tags": [
+          "invites"
+        ],
+        "summary": "Revoke an invite",
+        "description": "Stops a pending invite's link from working. Owners revoke any invite, admins invites for\nmembers.",
+        "operationId": "revokeInvite",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "description": "The invite's ID.",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": "Revoked."
+          },
+          "401": {
+            "description": "`unauthorized`.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiProblem"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "`forbidden`: not an owner or admin, or an admin revoking an admin invite.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiProblem"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "`not_found`: no such pending invite.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiProblem"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "session": []
+          },
+          {
+            "bearer": []
+          }
+        ]
+      }
+    },
+    "/api/v1/invites/{token}/accept": {
+      "post": {
+        "tags": [
+          "invites"
+        ],
+        "summary": "Accept an invite",
+        "description": "Creates the invitee's account with the invite's email and role, puts them in the company\ngroup, and signs them in: web clients get the session cookie, mobile clients a token.\nLimited to 10 attempts a minute per IP address and per invite.",
+        "operationId": "acceptInvite",
+        "parameters": [
+          {
+            "name": "token",
+            "in": "path",
+            "description": "The token from the invite link.",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/AcceptInviteRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "201": {
+            "description": "The account was created and signed in.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AuthResponse"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "`invite_invalid`: unknown, used or revoked.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiProblem"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "`email_taken`: an account already has this email.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiProblem"
+                }
+              }
+            }
+          },
+          "410": {
+            "description": "`invite_expired`.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiProblem"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "`validation_failed` or `weak_password`.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiProblem"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "`rate_limited`.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiProblem"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/invites/{token}/preview": {
+      "get": {
+        "tags": [
+          "invites"
+        ],
+        "summary": "Preview an invite",
+        "description": "The organisation and email address an invite link is for, so the invitee can check before\ncreating their account.",
+        "operationId": "previewInvite",
+        "parameters": [
+          {
+            "name": "token",
+            "in": "path",
+            "description": "The token from the invite link.",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "The invite can be accepted.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/InvitePreview"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "`invite_invalid`: unknown, used or revoked.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiProblem"
+                }
+              }
+            }
+          },
+          "410": {
+            "description": "`invite_expired`.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiProblem"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/me/sessions": {
+      "get": {
+        "tags": [
+          "sessions"
+        ],
+        "summary": "Signed-in devices",
+        "description": "The caller's active sessions, most recently used first. The session making the request has\n`current: true`.",
+        "operationId": "listMySessions",
+        "responses": {
+          "200": {
+            "description": "The caller's sessions.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SessionList"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "`unauthorized`.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiProblem"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "session": []
+          },
+          {
+            "bearer": []
+          }
+        ]
+      }
+    },
+    "/api/v1/me/sessions/revoke-others": {
+      "post": {
+        "tags": [
+          "sessions"
+        ],
+        "summary": "Sign out other devices",
+        "description": "Ends every session of the caller's except the one making the request.",
+        "operationId": "revokeMyOtherSessions",
+        "responses": {
+          "200": {
+            "description": "The other sessions were ended.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RevokeOthersResponse"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "`unauthorized`.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiProblem"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "session": []
+          },
+          {
+            "bearer": []
+          }
+        ]
+      }
+    },
+    "/api/v1/me/sessions/{id}": {
+      "delete": {
+        "tags": [
+          "sessions"
+        ],
+        "summary": "Sign out a device",
+        "description": "Ends one of the caller's sessions. Ending the current one signs the caller out.",
+        "operationId": "revokeMySession",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "description": "The session's ID.",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": "Signed out."
+          },
+          "401": {
+            "description": "`unauthorized`.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiProblem"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "`not_found`: no such active session of the caller's.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiProblem"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "session": []
+          },
+          {
+            "bearer": []
+          }
+        ]
+      }
+    },
+    "/api/v1/posts/{id}": {
+      "get": {
+        "tags": [
+          "posts"
+        ],
+        "summary": "A post",
+        "description": "A post the caller may read: any in open groups, and in closed and secret groups they're a\nmember of.",
+        "operationId": "getPost",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "description": "The post's ID.",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "The post.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Post"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "`unauthorized`.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiProblem"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "`forbidden`: a closed group the caller isn't in.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiProblem"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "`not_found`: no such post, deleted, or in a secret group the caller isn't in.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiProblem"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "session": []
+          },
+          {
+            "bearer": []
+          }
+        ]
+      },
+      "delete": {
+        "tags": [
+          "posts"
+        ],
+        "summary": "Delete a post",
+        "description": "Deletes a post for everyone. For its author while they can see the group (even after\nleaving a closed group), and the group's admins and moderators; deleting someone else's post\nis audited.",
+        "operationId": "deletePost",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "description": "The post's ID.",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": "Deleted."
+          },
+          "401": {
+            "description": "`unauthorized`.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiProblem"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "`forbidden`.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiProblem"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "`not_found`.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiProblem"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "session": []
+          },
+          {
+            "bearer": []
+          }
+        ]
+      },
+      "patch": {
+        "tags": [
+          "posts"
+        ],
+        "summary": "Edit a post",
+        "description": "Replaces a post's body; the earlier version is kept. For its author, unless the group is\narchived (`group_archived`).",
+        "operationId": "updatePost",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "description": "The post's ID.",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/PostBodyRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "The edited post.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Post"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "`unauthorized`.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiProblem"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "`forbidden`: not the author.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiProblem"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "`not_found`.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiProblem"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "`group_archived`.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiProblem"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "`validation_failed`.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiProblem"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "session": []
+          },
+          {
+            "bearer": []
+          }
+        ]
+      }
+    },
+    "/api/v1/posts/{id}/pin": {
+      "post": {
+        "tags": [
+          "posts"
+        ],
+        "summary": "Pin a post",
+        "description": "Pins a post to the top of its group. For the group's admins and moderators; a group can\nhave at most 3 pinned posts (`pin_limit`). Pinning a pinned post changes nothing.",
+        "operationId": "pinPost",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "description": "The post's ID.",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "The pinned post.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Post"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "`unauthorized`.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiProblem"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "`forbidden`.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiProblem"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "`not_found`.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiProblem"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "`pin_limit`.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiProblem"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "session": []
+          },
+          {
+            "bearer": []
+          }
+        ]
+      },
+      "delete": {
+        "tags": [
+          "posts"
+        ],
+        "summary": "Unpin a post",
+        "description": "For the group's admins and moderators. Unpinning a post that isn't pinned changes nothing.",
+        "operationId": "unpinPost",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "description": "The post's ID.",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "The unpinned post.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Post"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "`unauthorized`.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiProblem"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "`forbidden`.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiProblem"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "`not_found`.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiProblem"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "session": []
+          },
+          {
+            "bearer": []
+          }
+        ]
+      }
+    },
+    "/api/v1/setup": {
+      "get": {
+        "tags": [
+          "setup"
+        ],
+        "summary": "Setup status",
+        "description": "Whether the organisation still has to be set up, and its name once it has.",
+        "operationId": "getSetupStatus",
+        "responses": {
+          "200": {
+            "description": "Setup status.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SetupStatus"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "No database yet.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiProblem"
+                }
+              }
+            }
+          }
+        }
+      },
+      "post": {
+        "tags": [
+          "setup"
+        ],
+        "summary": "Complete setup",
+        "description": "Names the organisation and creates its owner, who is signed in straight away: web clients\nget the session cookie, mobile clients a token. Needs the one-time setup token from the\nserver log. Limited to 5 attempts a minute per IP address and per email.",
+        "operationId": "completeSetup",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/SetupRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "201": {
+            "description": "Set up; the owner is signed in.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AuthResponse"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "`invalid_setup_token`.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiProblem"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "`setup_completed`.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiProblem"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "`validation_failed` or `weak_password`.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiProblem"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "`rate_limited`.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiProblem"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/users": {
+      "get": {
+        "tags": [
+          "people"
+        ],
+        "summary": "People directory",
+        "description": "Active people, by name, or the best matches first when searching with `q`. Paginated with\n`cursor` and `limit`.",
+        "operationId": "listUsers",
+        "parameters": [
+          {
+            "name": "q",
+            "in": "query",
+            "description": "Search: matches names, emails, job titles and departments, forgiving typos.",
+            "required": false,
+            "schema": {
+              "type": "string"
+            },
+            "example": "ada"
+          },
+          {
+            "name": "cursor",
+            "in": "query",
+            "description": "The `nextCursor` of the previous page.",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "limit",
+            "in": "query",
+            "description": "Page size, 1 to 100 (default 25).",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "format": "int32",
+              "maximum": 100,
+              "minimum": 1
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "A page of people.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/UserPage"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "`unauthorized`.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiProblem"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "`validation_failed`: a bad `limit`, `cursor` or `q`.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiProblem"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "session": []
+          },
+          {
+            "bearer": []
+          }
+        ]
+      }
+    },
+    "/api/v1/users/me": {
+      "patch": {
+        "tags": [
+          "people"
+        ],
+        "summary": "Update my profile",
+        "description": "Changes the caller's own profile fields and returns the updated account. Changes are\naudited by field name, never by value.",
+        "operationId": "updateMyProfile",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ProfileUpdate"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "The updated account.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/User"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "`unauthorized`.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiProblem"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "`validation_failed`.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiProblem"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "session": []
+          },
+          {
+            "bearer": []
+          }
+        ]
+      }
+    },
+    "/api/v1/users/{id}": {
+      "get": {
+        "tags": [
+          "people"
+        ],
+        "summary": "A person's profile",
+        "description": "Anyone's profile by ID, with their manager and the people who report to them.",
+        "operationId": "getUser",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "description": "The person's ID.",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "The profile.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/UserProfile"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "`unauthorized`.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiProblem"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "`not_found`.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiProblem"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "session": []
+          },
+          {
+            "bearer": []
+          }
+        ]
+      }
     }
   },
   "components": {
     "schemas": {
+      "AcceptInviteRequest": {
+        "type": "object",
+        "description": "Accept an invite by creating the account.",
+        "required": [
+          "displayName",
+          "password",
+          "client"
+        ],
+        "properties": {
+          "client": {
+            "$ref": "#/components/schemas/ClientKind"
+          },
+          "displayName": {
+            "type": "string",
+            "example": "Grace Hopper"
+          },
+          "password": {
+            "type": "string",
+            "format": "password",
+            "description": "At least 12 characters, not the email address, not a common password."
+          }
+        },
+        "additionalProperties": false
+      },
+      "AddMembersRequest": {
+        "type": "object",
+        "description": "Add people to a group.",
+        "required": [
+          "userIds"
+        ],
+        "properties": {
+          "userIds": {
+            "type": "array",
+            "items": {
+              "type": "string",
+              "format": "uuid"
+            },
+            "description": "1 to 50 active people.",
+            "maxItems": 50,
+            "minItems": 1
+          }
+        },
+        "additionalProperties": false
+      },
+      "AddMembersResponse": {
+        "type": "object",
+        "description": "How many people were added.",
+        "required": [
+          "added"
+        ],
+        "properties": {
+          "added": {
+            "type": "integer",
+            "format": "int64",
+            "description": "People added; those already in the group are skipped.",
+            "minimum": 0
+          }
+        }
+      },
+      "ApiErrorCode": {
+        "type": "string",
+        "description": "The kinds of problems clients handle, as the `code` member of a problem.",
+        "enum": [
+          "unauthorized",
+          "invalid_credentials",
+          "setup_required",
+          "setup_completed",
+          "invalid_setup_token",
+          "invite_invalid",
+          "invite_expired",
+          "weak_password",
+          "email_taken",
+          "forbidden",
+          "not_found",
+          "rate_limited",
+          "validation_failed",
+          "group_archived",
+          "last_admin",
+          "company_group",
+          "privacy_widening",
+          "pin_limit"
+        ]
+      },
+      "ApiProblem": {
+        "type": "object",
+        "description": "An RFC 9457 problem details response.",
+        "required": [
+          "type",
+          "title",
+          "status"
+        ],
+        "properties": {
+          "code": {
+            "$ref": "#/components/schemas/ApiErrorCode",
+            "description": "What went wrong, for programs."
+          },
+          "detail": {
+            "type": "string",
+            "description": "What went wrong in this case, for people."
+          },
+          "errors": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/FieldError"
+            },
+            "description": "Which fields were rejected and why (with `validation_failed` and `weak_password`)."
+          },
+          "status": {
+            "type": "integer",
+            "format": "int32",
+            "description": "The HTTP status code.",
+            "example": 401,
+            "minimum": 0
+          },
+          "title": {
+            "type": "string",
+            "description": "Short summary of the kind of problem.",
+            "example": "Unauthorized"
+          },
+          "type": {
+            "type": "string",
+            "description": "URI identifying the kind of problem: `about:blank`, since `code` names the kind.",
+            "example": "about:blank"
+          }
+        }
+      },
+      "AuthResponse": {
+        "type": "object",
+        "description": "Signed in: the account and, for mobile clients, the session token. Web clients get an\nHttpOnly `beacon_session` cookie instead.",
+        "required": [
+          "user"
+        ],
+        "properties": {
+          "token": {
+            "type": "string",
+            "description": "The bearer token, for mobile clients only."
+          },
+          "user": {
+            "$ref": "#/components/schemas/User"
+          }
+        }
+      },
+      "ChangeRoleRequest": {
+        "type": "object",
+        "description": "Change a member's role.",
+        "required": [
+          "role"
+        ],
+        "properties": {
+          "role": {
+            "$ref": "#/components/schemas/GroupRole"
+          }
+        },
+        "additionalProperties": false
+      },
+      "ClientKind": {
+        "type": "string",
+        "description": "The kind of app a session belongs to.",
+        "enum": [
+          "web",
+          "mobile"
+        ]
+      },
+      "CreateGroupRequest": {
+        "type": "object",
+        "description": "Create a group.",
+        "required": [
+          "name",
+          "privacy"
+        ],
+        "properties": {
+          "description": {
+            "type": "string",
+            "description": "Plain text, up to 1,000 characters."
+          },
+          "name": {
+            "type": "string",
+            "description": "1 to 80 characters.",
+            "example": "Engineering"
+          },
+          "posting": {
+            "$ref": "#/components/schemas/GroupPosting",
+            "description": "Defaults to `members`."
+          },
+          "privacy": {
+            "$ref": "#/components/schemas/GroupPrivacy"
+          }
+        },
+        "additionalProperties": false
+      },
+      "CreateInviteRequest": {
+        "type": "object",
+        "description": "Invite someone.",
+        "required": [
+          "email"
+        ],
+        "properties": {
+          "email": {
+            "type": "string",
+            "example": "grace@example.com"
+          },
+          "orgRole": {
+            "$ref": "#/components/schemas/InviteRole",
+            "description": "Defaults to `member`. Only owners can invite admins."
+          }
+        },
+        "additionalProperties": false
+      },
+      "CreateInviteResponse": {
+        "type": "object",
+        "description": "The new invite and the link to share with the invitee.",
+        "required": [
+          "invite",
+          "inviteUrl"
+        ],
+        "properties": {
+          "invite": {
+            "$ref": "#/components/schemas/Invite"
+          },
+          "inviteUrl": {
+            "type": "string",
+            "description": "The invite link. It's shown only now; Beacon keeps no copy it can show again.",
+            "example": "https://beacon.example.com/invite/q3kX…"
+          }
+        }
+      },
+      "FeedPage": {
+        "type": "object",
+        "description": "A page of the home feed.",
+        "required": [
+          "items",
+          "nextCursor",
+          "seenPostId"
+        ],
+        "properties": {
+          "items": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/Post"
+            },
+            "description": "Newest first."
+          },
+          "nextCursor": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Pass as `cursor` for the next page; `null` on the last page."
+          },
+          "seenPostId": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "uuid",
+            "description": "The newest post the caller had seen before this request (see `POST /feed/seen`).\nClients mark \"New since you last looked\" above the first post at or below it."
+          }
+        }
+      },
+      "FeedSeenRequest": {
+        "type": "object",
+        "description": "How far down the home feed the caller has looked.",
+        "required": [
+          "postId"
+        ],
+        "properties": {
+          "postId": {
+            "type": "string",
+            "format": "uuid",
+            "description": "The newest post the caller has been shown."
+          }
+        },
+        "additionalProperties": false
+      },
+      "FieldError": {
+        "type": "object",
+        "description": "One rejected field of a request.",
+        "required": [
+          "field",
+          "message"
+        ],
+        "properties": {
+          "field": {
+            "type": "string",
+            "description": "The field, as a dotted path in the request (`owner.email`), or the query parameter.",
+            "example": "displayName"
+          },
+          "message": {
+            "type": "string",
+            "description": "Why it was rejected.",
+            "example": "Enter a name of up to 100 characters."
+          }
+        }
+      },
+      "Group": {
+        "allOf": [
+          {
+            "$ref": "#/components/schemas/GroupSummary"
+          },
+          {
+            "type": "object",
+            "required": [
+              "description",
+              "createdAt",
+              "viewer"
+            ],
+            "properties": {
+              "createdAt": {
+                "type": "string",
+                "format": "date-time"
+              },
+              "description": {
+                "type": "string",
+                "description": "Plain text."
+              },
+              "viewer": {
+                "$ref": "#/components/schemas/GroupViewer"
+              }
+            }
+          }
+        ],
+        "description": "A group, with what the caller may do in it."
+      },
+      "GroupMember": {
+        "type": "object",
+        "description": "Someone in a group.",
+        "required": [
+          "user",
+          "role",
+          "joinedAt"
+        ],
+        "properties": {
+          "joinedAt": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "role": {
+            "$ref": "#/components/schemas/GroupRole"
+          },
+          "user": {
+            "$ref": "#/components/schemas/UserSummary"
+          }
+        }
+      },
+      "GroupMemberPage": {
+        "type": "object",
+        "description": "A page of a group's members.",
+        "required": [
+          "items",
+          "nextCursor"
+        ],
+        "properties": {
+          "items": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/GroupMember"
+            }
+          },
+          "nextCursor": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Pass as `cursor` for the next page; `null` on the last page."
+          }
+        }
+      },
+      "GroupPage": {
+        "type": "object",
+        "description": "A list of groups.",
+        "required": [
+          "items",
+          "nextCursor"
+        ],
+        "properties": {
+          "items": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/GroupSummary"
+            }
+          },
+          "nextCursor": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Pass as `cursor` for the next page; `null` on the last page (always, for `mine`)."
+          }
+        }
+      },
+      "GroupPosting": {
+        "type": "string",
+        "description": "Who may post in a group.",
+        "enum": [
+          "members",
+          "admins"
+        ]
+      },
+      "GroupPostsPage": {
+        "type": "object",
+        "description": "A page of a group's posts.",
+        "required": [
+          "pinned",
+          "items",
+          "nextCursor"
+        ],
+        "properties": {
+          "items": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/Post"
+            },
+            "description": "The other posts, newest first."
+          },
+          "nextCursor": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Pass as `cursor` for the next page; `null` on the last page."
+          },
+          "pinned": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/Post"
+            },
+            "description": "The group's pinned posts, most recently pinned first: on the first page only."
+          }
+        }
+      },
+      "GroupPrivacy": {
+        "type": "string",
+        "description": "Who can find a group and read it.",
+        "enum": [
+          "open",
+          "closed",
+          "secret"
+        ]
+      },
+      "GroupRef": {
+        "type": "object",
+        "description": "The group a post belongs to.",
+        "required": [
+          "id",
+          "name",
+          "privacy"
+        ],
+        "properties": {
+          "id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "name": {
+            "type": "string",
+            "example": "Engineering"
+          },
+          "privacy": {
+            "$ref": "#/components/schemas/GroupPrivacy"
+          }
+        }
+      },
+      "GroupRole": {
+        "type": "string",
+        "description": "A member's role in a group.",
+        "enum": [
+          "admin",
+          "moderator",
+          "member"
+        ]
+      },
+      "GroupSummary": {
+        "type": "object",
+        "description": "A group as listed.",
+        "required": [
+          "id",
+          "name",
+          "privacy",
+          "posting",
+          "isCompany",
+          "archivedAt",
+          "memberCount",
+          "lastPostAt",
+          "viewerRole",
+          "viewerCanPost"
+        ],
+        "properties": {
+          "archivedAt": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "date-time"
+          },
+          "id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "isCompany": {
+            "type": "boolean",
+            "description": "The company-wide group everyone belongs to."
+          },
+          "lastPostAt": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "date-time",
+            "description": "When the latest post was written."
+          },
+          "memberCount": {
+            "type": "integer",
+            "format": "int64",
+            "description": "Active members."
+          },
+          "name": {
+            "type": "string",
+            "example": "Engineering"
+          },
+          "posting": {
+            "$ref": "#/components/schemas/GroupPosting"
+          },
+          "privacy": {
+            "$ref": "#/components/schemas/GroupPrivacy"
+          },
+          "viewerCanPost": {
+            "type": "boolean",
+            "description": "Whether the caller may post in the group now (as `Group.viewer.canPost`)."
+          },
+          "viewerRole": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/GroupRole",
+                "description": "The caller's role, or `null` when they aren't a member."
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        }
+      },
+      "GroupUpdate": {
+        "type": "object",
+        "description": "Changes to a group's settings. Fields left out stay as they are.",
+        "properties": {
+          "description": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Plain text, up to 1,000 characters; empty or `null` clears it."
+          },
+          "name": {
+            "type": "string",
+            "description": "1 to 80 characters.",
+            "example": "Engineering"
+          },
+          "posting": {
+            "$ref": "#/components/schemas/GroupPosting"
+          },
+          "privacy": {
+            "$ref": "#/components/schemas/GroupPrivacy",
+            "description": "A group can always become more private (open, closed, secret). It can become less\nprivate only while it has no posts."
+          }
+        },
+        "additionalProperties": false
+      },
+      "GroupViewer": {
+        "type": "object",
+        "description": "What the caller may do in a group. The server decides; clients use it to offer actions, and\nthe server still has the final say.",
+        "required": [
+          "pendingRequest",
+          "canPost",
+          "canEdit",
+          "canArchive",
+          "canManageMembers",
+          "canChangeRoles",
+          "canJoin",
+          "canRequest",
+          "canLeave"
+        ],
+        "properties": {
+          "canArchive": {
+            "type": "boolean",
+            "description": "Archive the group, or unarchive it."
+          },
+          "canChangeRoles": {
+            "type": "boolean"
+          },
+          "canEdit": {
+            "type": "boolean",
+            "description": "Change the name, description, privacy and posting."
+          },
+          "canJoin": {
+            "type": "boolean"
+          },
+          "canLeave": {
+            "type": "boolean",
+            "description": "Leaving can still fail with `last_admin` when they're the group's only admin."
+          },
+          "canManageMembers": {
+            "type": "boolean",
+            "description": "Add members and answer join requests."
+          },
+          "canPost": {
+            "type": "boolean"
+          },
+          "canRequest": {
+            "type": "boolean"
+          },
+          "pendingRequest": {
+            "type": "boolean",
+            "description": "They've asked to join and are waiting for an answer."
+          }
+        }
+      },
+      "HashtagCount": {
+        "type": "object",
+        "description": "A hashtag and how many posts the caller can read with it.",
+        "required": [
+          "tag",
+          "postCount"
+        ],
+        "properties": {
+          "postCount": {
+            "type": "integer",
+            "format": "int64",
+            "description": "Posts with it that the caller can read."
+          },
+          "tag": {
+            "type": "string",
+            "description": "Normalised: NFC, lowercase, without `#`.",
+            "example": "launch"
+          }
+        }
+      },
+      "HashtagList": {
+        "type": "object",
+        "description": "Hashtags in use.",
+        "required": [
+          "items"
+        ],
+        "properties": {
+          "items": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/HashtagCount"
+            },
+            "description": "Most used first."
+          }
+        }
+      },
+      "HashtagPostsPage": {
+        "type": "object",
+        "description": "A page of a hashtag's posts.",
+        "required": [
+          "tag",
+          "items",
+          "nextCursor"
+        ],
+        "properties": {
+          "items": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/Post"
+            },
+            "description": "Newest first."
+          },
+          "nextCursor": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Pass as `cursor` for the next page; `null` on the last page."
+          },
+          "tag": {
+            "type": "string",
+            "description": "The hashtag, normalised: NFC, lowercase, without `#`.",
+            "example": "launch"
+          }
+        }
+      },
       "Health": {
         "type": "object",
         "description": "The server is up.",
@@ -103,6 +3883,171 @@
           }
         }
       },
+      "Invite": {
+        "type": "object",
+        "description": "A pending invite.",
+        "required": [
+          "id",
+          "email",
+          "orgRole",
+          "invitedBy",
+          "createdAt",
+          "expiresAt"
+        ],
+        "properties": {
+          "createdAt": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "email": {
+            "type": "string",
+            "example": "grace@example.com"
+          },
+          "expiresAt": {
+            "type": "string",
+            "format": "date-time",
+            "description": "The link stops working after this."
+          },
+          "id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "invitedBy": {
+            "$ref": "#/components/schemas/UserSummary"
+          },
+          "orgRole": {
+            "$ref": "#/components/schemas/InviteRole"
+          }
+        }
+      },
+      "InviteList": {
+        "type": "object",
+        "description": "Pending invites.",
+        "required": [
+          "items"
+        ],
+        "properties": {
+          "items": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/Invite"
+            },
+            "description": "Newest first."
+          }
+        }
+      },
+      "InvitePreview": {
+        "type": "object",
+        "description": "What an invite link is for, shown before accepting.",
+        "required": [
+          "orgName",
+          "email"
+        ],
+        "properties": {
+          "email": {
+            "type": "string",
+            "example": "grace@example.com"
+          },
+          "orgName": {
+            "type": "string",
+            "example": "Example Ltd"
+          }
+        }
+      },
+      "InviteRole": {
+        "type": "string",
+        "description": "The role an invite grants.",
+        "enum": [
+          "admin",
+          "member"
+        ]
+      },
+      "JoinGroupResponse": {
+        "type": "object",
+        "description": "Joined: the group, and for closed groups the pending request.",
+        "required": [
+          "group",
+          "request"
+        ],
+        "properties": {
+          "group": {
+            "$ref": "#/components/schemas/Group"
+          },
+          "request": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/JoinRequest",
+                "description": "The pending request when the group is closed; `null` when the caller is a member."
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        }
+      },
+      "JoinRequest": {
+        "type": "object",
+        "description": "A pending request to join a closed group.",
+        "required": [
+          "id",
+          "user",
+          "createdAt"
+        ],
+        "properties": {
+          "createdAt": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "user": {
+            "$ref": "#/components/schemas/UserSummary",
+            "description": "Who asked."
+          }
+        }
+      },
+      "JoinRequestList": {
+        "type": "object",
+        "description": "Pending join requests.",
+        "required": [
+          "items"
+        ],
+        "properties": {
+          "items": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/JoinRequest"
+            },
+            "description": "Oldest first."
+          }
+        }
+      },
+      "LoginRequest": {
+        "type": "object",
+        "description": "Sign in with an email address and password.",
+        "required": [
+          "email",
+          "password",
+          "client"
+        ],
+        "properties": {
+          "client": {
+            "$ref": "#/components/schemas/ClientKind"
+          },
+          "email": {
+            "type": "string",
+            "example": "ada@example.com"
+          },
+          "password": {
+            "type": "string",
+            "format": "password"
+          }
+        },
+        "additionalProperties": false
+      },
       "NotReady": {
         "type": "object",
         "description": "The server is running but can't serve requests yet.",
@@ -126,6 +4071,152 @@
           }
         }
       },
+      "OrgRole": {
+        "type": "string",
+        "description": "An organisation-wide role.",
+        "enum": [
+          "owner",
+          "admin",
+          "member"
+        ]
+      },
+      "Post": {
+        "type": "object",
+        "description": "A post.",
+        "required": [
+          "id",
+          "group",
+          "author",
+          "body",
+          "createdAt",
+          "editedAt",
+          "pinned",
+          "viewer"
+        ],
+        "properties": {
+          "author": {
+            "$ref": "#/components/schemas/UserSummary"
+          },
+          "body": {
+            "type": "string",
+            "description": "Beacon Markdown source. Parse it with `parseBeaconMarkdown`; never render it as HTML.",
+            "example": "Welcome, @[Ada Lovelace](user:0190f5a4-1c2d-7e3f-8a9b-0c1d2e3f4a5b)! #hello"
+          },
+          "createdAt": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "editedAt": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "date-time",
+            "description": "When it was last edited."
+          },
+          "group": {
+            "$ref": "#/components/schemas/GroupRef"
+          },
+          "id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "pinned": {
+            "type": "boolean"
+          },
+          "viewer": {
+            "$ref": "#/components/schemas/PostViewer"
+          }
+        }
+      },
+      "PostBodyRequest": {
+        "type": "object",
+        "description": "A post's body, from the request.",
+        "required": [
+          "body"
+        ],
+        "properties": {
+          "body": {
+            "type": "string",
+            "description": "Beacon Markdown: 1 to 20,000 characters after trimming, at least one of them visible,\nmentioning at most 50 people and using at most 30 hashtags. No control characters but tab\nand newline. Lists and quotes nest at most 19 levels deep, and no line may be indented so\nthat the apps could show it as code where CommonMark continues a paragraph.",
+            "example": "Welcome, @[Ada Lovelace](user:0190f5a4-1c2d-7e3f-8a9b-0c1d2e3f4a5b)! #hello"
+          }
+        },
+        "additionalProperties": false
+      },
+      "PostViewer": {
+        "type": "object",
+        "description": "What the caller may do with a post.",
+        "required": [
+          "canEdit",
+          "canDelete",
+          "canPin"
+        ],
+        "properties": {
+          "canDelete": {
+            "type": "boolean"
+          },
+          "canEdit": {
+            "type": "boolean"
+          },
+          "canPin": {
+            "type": "boolean"
+          }
+        }
+      },
+      "ProfileUpdate": {
+        "type": "object",
+        "description": "Changes to the caller's profile. Fields left out stay as they are; `null` (or an empty\nstring) clears an optional field.",
+        "properties": {
+          "bio": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "department": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "example": "Engines"
+          },
+          "displayName": {
+            "type": "string",
+            "example": "Ada Lovelace"
+          },
+          "jobTitle": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "example": "Analyst"
+          },
+          "location": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "example": "London"
+          },
+          "pronouns": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "example": "she/her"
+          },
+          "timeZone": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "IANA time zone name.",
+            "example": "Europe/London"
+          }
+        },
+        "additionalProperties": false
+      },
       "Ready": {
         "type": "object",
         "description": "The server can serve requests.",
@@ -140,6 +4231,378 @@
             ]
           }
         }
+      },
+      "RevokeOthersResponse": {
+        "type": "object",
+        "description": "How many sessions were signed out.",
+        "required": [
+          "revoked"
+        ],
+        "properties": {
+          "revoked": {
+            "type": "integer",
+            "format": "int64",
+            "minimum": 0
+          }
+        }
+      },
+      "Session": {
+        "type": "object",
+        "description": "A signed-in device.",
+        "required": [
+          "id",
+          "client",
+          "userAgent",
+          "ip",
+          "createdAt",
+          "lastSeenAt",
+          "expiresAt",
+          "current"
+        ],
+        "properties": {
+          "client": {
+            "$ref": "#/components/schemas/ClientKind"
+          },
+          "createdAt": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "current": {
+            "type": "boolean",
+            "description": "True for the session making the request."
+          },
+          "expiresAt": {
+            "type": "string",
+            "format": "date-time",
+            "description": "When the session ends unless it's used before then."
+          },
+          "id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "ip": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Where the session was last used from.",
+            "example": "192.0.2.10"
+          },
+          "lastSeenAt": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "userAgent": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The browser or app that signed in."
+          }
+        }
+      },
+      "SessionList": {
+        "type": "object",
+        "description": "The signed-in devices of the caller.",
+        "required": [
+          "items"
+        ],
+        "properties": {
+          "items": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/Session"
+            },
+            "description": "Most recently used first."
+          }
+        }
+      },
+      "SessionResponse": {
+        "type": "object",
+        "description": "The signed-in person and the session making the request.",
+        "required": [
+          "user",
+          "session"
+        ],
+        "properties": {
+          "session": {
+            "$ref": "#/components/schemas/Session"
+          },
+          "user": {
+            "$ref": "#/components/schemas/User"
+          }
+        }
+      },
+      "SetupOwner": {
+        "type": "object",
+        "description": "The organisation's first owner.",
+        "required": [
+          "email",
+          "displayName",
+          "password"
+        ],
+        "properties": {
+          "displayName": {
+            "type": "string",
+            "example": "Ada Lovelace"
+          },
+          "email": {
+            "type": "string",
+            "example": "ada@example.com"
+          },
+          "password": {
+            "type": "string",
+            "format": "password",
+            "description": "At least 12 characters, not the email address, not a common password."
+          }
+        },
+        "additionalProperties": false
+      },
+      "SetupRequest": {
+        "type": "object",
+        "description": "First-run setup: the organisation and its owner.",
+        "required": [
+          "setupToken",
+          "orgName",
+          "owner",
+          "client"
+        ],
+        "properties": {
+          "client": {
+            "$ref": "#/components/schemas/ClientKind"
+          },
+          "orgName": {
+            "type": "string",
+            "example": "Example Ltd"
+          },
+          "owner": {
+            "$ref": "#/components/schemas/SetupOwner"
+          },
+          "setupToken": {
+            "type": "string",
+            "description": "The one-time setup token from the server log (or `beacon-server setup-token`).",
+            "example": "7K3M-Q9TX-B2WD-E4HN-R8CJ-Z5FP"
+          }
+        },
+        "additionalProperties": false
+      },
+      "SetupStatus": {
+        "type": "object",
+        "description": "Whether this Beacon still needs first-run setup.",
+        "required": [
+          "needsSetup",
+          "orgName"
+        ],
+        "properties": {
+          "needsSetup": {
+            "type": "boolean"
+          },
+          "orgName": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The organisation's name, once set up.",
+            "example": "Example Ltd"
+          }
+        }
+      },
+      "User": {
+        "type": "object",
+        "description": "A person in the organisation.",
+        "required": [
+          "id",
+          "email",
+          "displayName",
+          "jobTitle",
+          "department",
+          "location",
+          "pronouns",
+          "bio",
+          "timeZone",
+          "orgRole",
+          "status",
+          "createdAt"
+        ],
+        "properties": {
+          "bio": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "createdAt": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "department": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "example": "Engines"
+          },
+          "displayName": {
+            "type": "string",
+            "example": "Ada Lovelace"
+          },
+          "email": {
+            "type": "string",
+            "example": "ada@example.com"
+          },
+          "id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "jobTitle": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "example": "Analyst"
+          },
+          "location": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "example": "London"
+          },
+          "orgRole": {
+            "$ref": "#/components/schemas/OrgRole"
+          },
+          "pronouns": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "example": "she/her"
+          },
+          "status": {
+            "$ref": "#/components/schemas/UserStatus"
+          },
+          "timeZone": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "IANA time zone name.",
+            "example": "Europe/London"
+          }
+        }
+      },
+      "UserPage": {
+        "type": "object",
+        "description": "A page of the people directory.",
+        "required": [
+          "items",
+          "nextCursor"
+        ],
+        "properties": {
+          "items": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/UserSummary"
+            }
+          },
+          "nextCursor": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Pass as `cursor` for the next page; `null` on the last page."
+          }
+        }
+      },
+      "UserProfile": {
+        "allOf": [
+          {
+            "$ref": "#/components/schemas/User"
+          },
+          {
+            "type": "object",
+            "required": [
+              "manager",
+              "reports"
+            ],
+            "properties": {
+              "manager": {
+                "oneOf": [
+                  {
+                    "$ref": "#/components/schemas/UserSummary",
+                    "description": "Their manager, if they have one who is active."
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              },
+              "reports": {
+                "type": "array",
+                "items": {
+                  "$ref": "#/components/schemas/UserSummary"
+                },
+                "description": "Active people who report to them, by name."
+              }
+            }
+          }
+        ],
+        "description": "A person's profile: their account plus their reporting line."
+      },
+      "UserStatus": {
+        "type": "string",
+        "description": "Whether an account can be used.",
+        "enum": [
+          "active",
+          "deactivated"
+        ]
+      },
+      "UserSummary": {
+        "type": "object",
+        "description": "A person as listed in the directory, an invite or a reporting line.",
+        "required": [
+          "id",
+          "displayName",
+          "jobTitle",
+          "department"
+        ],
+        "properties": {
+          "department": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "example": "Engines"
+          },
+          "displayName": {
+            "type": "string",
+            "example": "Ada Lovelace"
+          },
+          "id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "jobTitle": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "example": "Analyst"
+          }
+        }
+      }
+    },
+    "securitySchemes": {
+      "bearer": {
+        "type": "http",
+        "scheme": "bearer",
+        "description": "The mobile apps' session token."
+      },
+      "session": {
+        "type": "apiKey",
+        "in": "cookie",
+        "name": "beacon_session",
+        "description": "The web app's HttpOnly session cookie. Unsafe requests (POST, PUT, PATCH, DELETE) must also send `X-Beacon-Client: web`."
       }
     }
   },
@@ -147,6 +4610,42 @@
     {
       "name": "system",
       "description": "Liveness, readiness and build identity."
+    },
+    {
+      "name": "setup",
+      "description": "First-run setup: the organisation and its owner."
+    },
+    {
+      "name": "auth",
+      "description": "Signing in and out."
+    },
+    {
+      "name": "sessions",
+      "description": "The caller's signed-in devices."
+    },
+    {
+      "name": "people",
+      "description": "Profiles and the people directory."
+    },
+    {
+      "name": "invites",
+      "description": "Inviting people by link."
+    },
+    {
+      "name": "groups",
+      "description": "Groups, their members and requests to join."
+    },
+    {
+      "name": "posts",
+      "description": "Writing, editing, deleting and pinning posts."
+    },
+    {
+      "name": "feeds",
+      "description": "The home feed, group feeds and hashtag feeds."
+    },
+    {
+      "name": "hashtags",
+      "description": "Hashtags in use."
     }
   ]
 }

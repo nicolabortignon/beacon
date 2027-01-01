@@ -1,0 +1,650 @@
+import type {Group, GroupMember, JoinRequest, Post} from '@beacon/core';
+import {act, screen, waitFor, within} from '@testing-library/react';
+import {describe, expect, it} from 'vitest';
+import {EDITOR_LOADS} from '../test/editorLoads';
+import {
+  admin,
+  colleagues,
+  design,
+  everyone,
+  groupFixture,
+  groupRefOf,
+  leadership,
+  member,
+  owner,
+  postFixture,
+  postsFixture,
+  summaryOf,
+  viewerAs
+} from '../test/fixtures';
+import {type FeedData, type FeedPageData, feedKey} from '../lib/posts';
+import {json, type MockRoutes, noContent, problem} from '../test/mockApi';
+import {renderApp} from '../test/renderApp';
+
+function groupRoutes(group: Group, extra: MockRoutes = {}): MockRoutes {
+  return {
+    'GET /api/v1/groups/:id': () => json(group),
+    'GET /api/v1/groups/:id/posts': () => json({pinned: [], items: [], nextCursor: null}),
+    ...extra
+  };
+}
+
+function renderGroup(group: Group, extra: MockRoutes = {}, path = `/groups/${group.id}`) {
+  return renderApp(path, {routes: groupRoutes(group, extra)});
+}
+
+const groupHeading = (name: string) => screen.findByRole('heading', {level: 1, name});
+
+async function openMoreActions(user: ReturnType<typeof renderApp>['user']) {
+  await user.click(await screen.findByRole('button', {name: 'More group actions'}));
+  return screen.findByRole('menu');
+}
+
+describe('group page', () => {
+  it('shows the group’s name, privacy and size, and its posts', async () => {
+    const {api} = renderGroup(design, {
+      'GET /api/v1/groups/:id/posts': () =>
+        json({pinned: [], items: postsFixture(2, 2), nextCursor: null})
+    });
+
+    await groupHeading('Design');
+    expect(screen.getByText('Open group')).toBeDefined();
+    expect(screen.getByText('8 members')).toBeDefined();
+    const feed = await screen.findByRole('feed', {name: 'Posts in Design'});
+    expect(within(feed).getAllByRole('article')).toHaveLength(2);
+    // Inside the group, posts don't repeat its name.
+    expect(within(feed).queryByRole('link', {name: 'Design'})).toBeNull();
+    expect(api.calls('GET /api/v1/groups/:id/posts')[0]?.url.searchParams.get('limit')).toBe('20');
+    await waitFor(() => expect(document.title).toBe('Design · Beacon'));
+  });
+
+  it('shows pinned posts first', async () => {
+    const pinned = postsFixture(1, 1, {pinned: true});
+    renderGroup(design, {
+      'GET /api/v1/groups/:id/posts': () =>
+        json({pinned, items: postsFixture(2, 3), nextCursor: null})
+    });
+
+    const articles = within(await screen.findByRole('feed')).getAllByRole('article');
+    expect(articles).toHaveLength(3);
+    expect(within(articles[0]!).getByText('Pinned')).toBeDefined();
+  });
+
+  it('lets members post, saying who will see the post', async () => {
+    const {api, user} = renderGroup(design, {
+      'POST /api/v1/groups/:id/posts': ({body}) =>
+        json(postFixture(3, {body: (body as {body: string}).body}), {status: 201})
+    });
+
+    const box = await screen.findByRole('textbox', {name: 'Write a post'}, EDITOR_LOADS);
+    expect(screen.queryByRole('button', {name: /Post in/})).toBeNull();
+    expect(screen.getByText('Everyone at Northwind can see this post.')).toBeDefined();
+    await user.click(box);
+    await user.keyboard('Crit at 3pm{Control>}{Enter}{/Control}');
+
+    const feed = await screen.findByRole('feed', {name: 'Posts in Design'});
+    await waitFor(() =>
+      expect(within(feed).getAllByRole('article')[0]?.textContent).toContain('Crit at 3pm')
+    );
+    expect(api.calls('POST /api/v1/groups/:id/posts')[0]?.params.id).toBe(design.id);
+  });
+
+  it('has no composer for people who can’t post in the group', async () => {
+    renderGroup(everyone);
+
+    await groupHeading('Everyone');
+    expect(screen.queryByRole('status', {name: 'Loading the editor'})).toBeNull();
+    expect(screen.queryByRole('textbox', {name: 'Write a post'})).toBeNull();
+  });
+
+  it('pins a post without offering it as a new one', async () => {
+    const posts = postsFixture(3, 3, {viewer: {canPin: true}});
+    const {user} = renderGroup(design, {
+      'GET /api/v1/groups/:id/posts': () => json({pinned: [], items: posts, nextCursor: null}),
+      'POST /api/v1/posts/:id/pin': ({params}) =>
+        json({...posts.find(post => post.id === params.id), pinned: true})
+    });
+    const feed = await screen.findByRole('feed', {name: 'Posts in Design'});
+
+    await user.click(within(within(feed).getAllByRole('article')[1]!).getByRole('button', {
+      name: /Actions/
+    }));
+    await user.click(await screen.findByRole('menuitem', {name: 'Pin'}));
+
+    await waitFor(() =>
+      expect(within(feed).getAllByRole('article')[0]?.getAttribute('data-post-id')).toBe(
+        posts[1]!.id
+      )
+    );
+    expect(screen.queryByRole('button', {name: 'New posts'})).toBeNull();
+  });
+
+  it('explains a group that doesn’t exist or is secret', async () => {
+    renderApp(`/groups/${design.id}`, {
+      routes: {'GET /api/v1/groups/:id': () => problem(404, 'not_found')}
+    });
+
+    expect(await groupHeading('This group isn’t available')).toBeDefined();
+    expect(
+      screen.getByText('It may not exist, or it’s a secret group you’re not in.')
+    ).toBeDefined();
+  });
+
+  it('joins an open group', async () => {
+    const outsider = groupFixture(5, {
+      name: 'Running club',
+      viewerRole: null,
+      viewer: viewerAs.outsider
+    });
+    const joined = {...outsider, viewerRole: 'member' as const, viewer: viewerAs.member};
+    let current = outsider;
+    const {user, api} = renderApp(`/groups/${outsider.id}`, {
+      routes: groupRoutes(outsider, {
+        'GET /api/v1/groups/:id': () => json(current),
+        'POST /api/v1/groups/:id/join': () => {
+          current = joined;
+          return json({group: joined, request: null});
+        }
+      })
+    });
+
+    await user.click(await screen.findByRole('button', {name: 'Join group'}));
+
+    expect(await screen.findByText('You joined Running club.')).toBeDefined();
+    expect(api.calls('POST /api/v1/groups/:id/join')).toHaveLength(1);
+    await waitFor(() => expect(screen.queryByRole('button', {name: 'Join group'})).toBeNull());
+  });
+
+  it('asks to join a closed group, and can cancel the request', async () => {
+    const request: JoinRequest = {
+      id: '0190a5d2-0000-7000-d000-000000000001',
+      user: summaryOf(owner),
+      createdAt: '2026-12-31T09:00:00Z'
+    };
+    const pending = {
+      ...leadership,
+      viewer: {...leadership.viewer, canRequest: false, pendingRequest: true}
+    };
+    let current: Group = leadership;
+    const {user, api} = renderApp(`/groups/${leadership.id}`, {
+      routes: groupRoutes(leadership, {
+        'GET /api/v1/groups/:id': () => json(current),
+        'GET /api/v1/groups/:id/posts': () => problem(403, 'forbidden'),
+        'POST /api/v1/groups/:id/join': () => {
+          current = pending;
+          return json({group: pending, request});
+        },
+        'DELETE /api/v1/groups/:id/join-request': () => {
+          current = leadership;
+          return noContent();
+        }
+      })
+    });
+
+    expect(
+      await screen.findByRole('heading', {name: 'Only members can see posts in Leadership'})
+    ).toBeDefined();
+    await user.click(screen.getByRole('button', {name: 'Ask to join'}));
+
+    expect(
+      await screen.findByText('Request sent. An admin or moderator of Leadership will review it.')
+    ).toBeDefined();
+    expect(await screen.findByText('Request sent')).toBeDefined();
+    await user.click(screen.getByRole('button', {name: 'Cancel request'}));
+
+    expect(await screen.findByText('Request cancelled.')).toBeDefined();
+    expect(api.calls('DELETE /api/v1/groups/:id/join-request')).toHaveLength(1);
+    expect(await screen.findByRole('button', {name: 'Ask to join'})).toBeDefined();
+  });
+
+  it('leaves a group after confirming', async () => {
+    const {user, api} = renderGroup(design, {
+      'DELETE /api/v1/groups/:id/members/:userId': () => noContent()
+    });
+
+    const menu = await openMoreActions(user);
+    expect(within(menu).getAllByRole('menuitem').map(item => item.textContent)).toEqual([
+      'Leave group…'
+    ]);
+    await user.click(within(menu).getByRole('menuitem', {name: 'Leave group…'}));
+    const dialog = await screen.findByRole('alertdialog', {name: 'Leave Design?'});
+    await user.click(within(dialog).getByRole('button', {name: 'Leave'}));
+
+    expect(await screen.findByText('You left Design.')).toBeDefined();
+    expect(api.calls('DELETE /api/v1/groups/:id/members/:userId')[0]?.params.userId).toBe(owner.id);
+  });
+
+  describe('a closed group’s posts', () => {
+    const board = groupFixture(7, {name: 'Board', privacy: 'closed'});
+    const boardPosts = postsFixture(2, 2, {group: groupRefOf(board)});
+    const elsewhere = postFixture(9, {group: groupRefOf(design)});
+    const homeKey = feedKey({kind: 'home'});
+    const hashtagKey = feedKey({kind: 'hashtag', tag: 'launch'});
+
+    /** Home and hashtag feeds that already hold a group's posts, as after visiting them. */
+    function cacheOtherFeeds(
+      queryClient: ReturnType<typeof renderApp>['queryClient'],
+      groupPosts: Post[] = boardPosts
+    ) {
+      const page = (items: Post[]) => ({items, nextCursor: null, seenPostId: null});
+      queryClient.setQueryData<FeedData>(homeKey, {
+        pages: [page([...groupPosts, elsewhere])],
+        pageParams: [null]
+      });
+      queryClient.setQueryData<FeedData>(hashtagKey, {
+        pages: [page([groupPosts[0]!, elsewhere])],
+        pageParams: [null]
+      });
+      queryClient.setQueryData<FeedPageData>(
+        ['feed-latest', 'home'],
+        page([...groupPosts, elsewhere])
+      );
+    }
+
+    function cachedIds(queryClient: ReturnType<typeof renderApp>['queryClient']) {
+      const ids = (data: FeedData | undefined) =>
+        data?.pages.flatMap(page => page.items.map(post => post.id));
+      return {
+        home: ids(queryClient.getQueryData<FeedData>(homeKey)),
+        hashtag: ids(queryClient.getQueryData<FeedData>(hashtagKey)),
+        latestHome: queryClient
+          .getQueryData<FeedPageData>(['feed-latest', 'home'])
+          ?.items.map(post => post.id)
+      };
+    }
+
+    it('disappear once the reader leaves, here and in other feeds', async () => {
+      let isMember = true;
+      const {user, queryClient} = renderGroup(board, {
+        'GET /api/v1/groups/:id': () =>
+          json(
+            isMember
+              ? board
+              : {...board, viewerRole: null, viewer: {...viewerAs.outsider, canJoin: false}}
+          ),
+        'GET /api/v1/groups/:id/posts': () =>
+          isMember
+            ? json({pinned: [], items: boardPosts, nextCursor: null})
+            : problem(403, 'forbidden'),
+        'DELETE /api/v1/groups/:id/members/:userId': () => {
+          isMember = false;
+          return noContent();
+        }
+      });
+      cacheOtherFeeds(queryClient);
+      const feed = await screen.findByRole('feed', {name: 'Posts in Board'});
+      expect(within(feed).getAllByRole('article')).toHaveLength(2);
+
+      await user.click(
+        within(await openMoreActions(user)).getByRole('menuitem', {name: 'Leave group…'})
+      );
+      await user.click(
+        within(await screen.findByRole('alertdialog')).getByRole('button', {name: 'Leave'})
+      );
+
+      expect(
+        await screen.findByRole('heading', {name: 'Only members can see posts in Board'})
+      ).toBeDefined();
+      expect(screen.queryByRole('feed', {name: 'Posts in Board'})).toBeNull();
+      expect(cachedIds(queryClient)).toEqual({
+        home: [elsewhere.id],
+        hashtag: [elsewhere.id],
+        latestHome: [elsewhere.id]
+      });
+    });
+
+    it('leave only the home feed when the group is open, at once and without the server', async () => {
+      const lounge = groupFixture(8, {
+        name: 'Lounge',
+        privacy: 'open',
+        viewerRole: 'member',
+        viewer: viewerAs.member
+      });
+      const loungePosts = postsFixture(2, 2, {group: groupRefOf(lounge)});
+      let isMember = true;
+      const {user, queryClient} = renderGroup(lounge, {
+        'GET /api/v1/groups/:id': () =>
+          json(isMember ? lounge : {...lounge, viewerRole: null, viewer: viewerAs.outsider}),
+        'GET /api/v1/groups/:id/posts': () =>
+          json({pinned: [], items: loungePosts, nextCursor: null}),
+        'DELETE /api/v1/groups/:id/members/:userId': () => {
+          isMember = false;
+          return noContent();
+        },
+        // Held back: whatever the home feed shows comes from the reader leaving.
+        'GET /api/v1/feed': () => new Promise<Response>(() => {})
+      });
+      cacheOtherFeeds(queryClient, loungePosts);
+      await screen.findByRole('feed', {name: 'Posts in Lounge'});
+
+      await user.click(
+        within(await openMoreActions(user)).getByRole('menuitem', {name: 'Leave group…'})
+      );
+      await user.click(
+        within(await screen.findByRole('alertdialog')).getByRole('button', {name: 'Leave'})
+      );
+
+      expect(await screen.findByText('You left Lounge.')).toBeDefined();
+      expect(cachedIds(queryClient)).toEqual({
+        home: [elsewhere.id],
+        hashtag: [loungePosts[0]!.id, elsewhere.id],
+        latestHome: [elsewhere.id]
+      });
+      // Anyone can read an open group: its own feed stays.
+      const feed = await screen.findByRole('feed', {name: 'Posts in Lounge'});
+      expect(within(feed).getAllByRole('article')).toHaveLength(2);
+    });
+
+    it('aren’t available when the server no longer has them, and the page says why', async () => {
+      renderGroup(board, {'GET /api/v1/groups/:id/posts': () => problem(404, 'not_found')});
+
+      expect(
+        await screen.findByRole('heading', {name: 'Posts in Board aren’t available'})
+      ).toBeDefined();
+      // Archived groups stay readable, so that's not offered as a reason.
+      expect(screen.getByText('The group may have been made secret or deleted.')).toBeDefined();
+    });
+
+    it('disappear when the server refuses them on a refetch, as after being removed', async () => {
+      let removed = false;
+      const {queryClient} = renderGroup(board, {
+        'GET /api/v1/groups/:id/posts': () =>
+          removed
+            ? problem(403, 'forbidden')
+            : json({pinned: [], items: boardPosts, nextCursor: null})
+      });
+      cacheOtherFeeds(queryClient);
+      await screen.findByRole('feed', {name: 'Posts in Board'});
+
+      removed = true;
+      await act(() =>
+        queryClient.invalidateQueries({queryKey: feedKey({kind: 'group', groupId: board.id})})
+      );
+
+      expect(
+        await screen.findByRole('heading', {name: 'Only members can see posts in Board'})
+      ).toBeDefined();
+      expect(screen.queryByRole('feed', {name: 'Posts in Board'})).toBeNull();
+      await waitFor(() =>
+        expect(cachedIds(queryClient)).toEqual({
+          home: [elsewhere.id],
+          hashtag: [elsewhere.id],
+          latestHome: [elsewhere.id]
+        })
+      );
+    });
+  });
+
+  it('explains why the last admin can’t leave', async () => {
+    const mine = groupFixture(6, {name: 'Ops', viewerRole: 'admin', viewer: viewerAs.admin});
+    const {user} = renderGroup(mine, {
+      'DELETE /api/v1/groups/:id/members/:userId': () => problem(409, 'last_admin')
+    });
+
+    await user.click(
+      within(await openMoreActions(user)).getByRole('menuitem', {name: 'Leave group…'})
+    );
+    await user.click(
+      within(await screen.findByRole('alertdialog')).getByRole('button', {name: 'Leave'})
+    );
+
+    expect(
+      await screen.findByText(
+        'You didn’t leave the group. You’re its only admin: make someone else an admin first.'
+      )
+    ).toBeDefined();
+  });
+
+  it('offers no menu when the server allows none of its actions', async () => {
+    const outsider = groupFixture(5, {viewerRole: null, viewer: viewerAs.outsider});
+    renderGroup(outsider);
+
+    await screen.findByRole('button', {name: 'Join group'});
+    expect(screen.queryByRole('button', {name: 'More group actions'})).toBeNull();
+  });
+
+  it('lets group admins change the settings, sending only what changed', async () => {
+    const mine = groupFixture(6, {name: 'Ops', viewerRole: 'admin', viewer: viewerAs.admin});
+    const {user, api} = renderGroup(mine, {
+      'PATCH /api/v1/groups/:id': () => json({...mine, name: 'Operations'})
+    });
+
+    const menu = await openMoreActions(user);
+    expect(within(menu).getAllByRole('menuitem').map(item => item.textContent)).toEqual([
+      'Group settings…',
+      'Archive group…',
+      'Leave group…'
+    ]);
+    await user.click(within(menu).getByRole('menuitem', {name: 'Group settings…'}));
+    const dialog = await screen.findByRole('dialog', {name: 'Group settings'});
+    const name = within(dialog).getByRole('textbox', {name: 'Name'});
+    await user.clear(name);
+    await user.type(name, 'Operations');
+    await user.click(within(dialog).getByRole('button', {name: 'Save'}));
+
+    expect(await screen.findByText('Group settings saved.')).toBeDefined();
+    expect(api.calls('PATCH /api/v1/groups/:id')[0]?.body).toEqual({name: 'Operations'});
+    expect(await groupHeading('Operations')).toBeDefined();
+  });
+
+  it('explains why a group with posts can’t become less private', async () => {
+    const closed = groupFixture(6, {
+      name: 'Ops',
+      privacy: 'closed',
+      viewerRole: 'admin',
+      viewer: viewerAs.admin
+    });
+    const {user} = renderGroup(closed, {
+      'PATCH /api/v1/groups/:id': () => problem(409, 'privacy_widening')
+    });
+
+    await user.click(
+      within(await openMoreActions(user)).getByRole('menuitem', {name: 'Group settings…'})
+    );
+    const dialog = await screen.findByRole('dialog', {name: 'Group settings'});
+    await user.click(within(dialog).getByRole('radio', {name: /^Open/}));
+    await user.click(within(dialog).getByRole('button', {name: 'Save'}));
+
+    expect(
+      await within(dialog).findByText(/^A group with posts can’t become less private/)
+    ).toBeDefined();
+  });
+
+  it('archives a group after confirming, and says so', async () => {
+    const mine = groupFixture(6, {name: 'Ops', viewerRole: 'admin', viewer: viewerAs.admin});
+    const archived = {...mine, archivedAt: '2026-12-31T10:00:00Z'};
+    let current = mine;
+    const {user, api} = renderGroup(mine, {
+      'GET /api/v1/groups/:id': () => json(current),
+      'POST /api/v1/groups/:id/archive': () => {
+        current = archived;
+        return json(archived);
+      }
+    });
+
+    await user.click(
+      within(await openMoreActions(user)).getByRole('menuitem', {name: 'Archive group…'})
+    );
+    await user.click(
+      within(await screen.findByRole('alertdialog', {name: 'Archive Ops?'})).getByRole('button', {
+        name: 'Archive'
+      })
+    );
+
+    expect(await screen.findByText('Ops archived.')).toBeDefined();
+    expect(api.calls('POST /api/v1/groups/:id/archive')).toHaveLength(1);
+    expect(await screen.findByRole('heading', {name: 'This group is archived'})).toBeDefined();
+  });
+
+  it('describes the group on its About tab', async () => {
+    const {user, router} = renderGroup(design);
+
+    await user.click(await screen.findByRole('tab', {name: 'About'}));
+
+    expect(await screen.findByText('Critiques, research and the design system.')).toBeDefined();
+    expect(screen.getByText('All members')).toBeDefined();
+    expect(router.state.location.search).toEqual({tab: 'about'});
+  });
+});
+
+describe('group members', () => {
+  function asMember(user: typeof owner, role: GroupMember['role']): GroupMember {
+    return {user: summaryOf(user), role, joinedAt: '2026-12-01T09:00:00Z'};
+  }
+
+  const members = [
+    asMember(owner, 'admin'),
+    asMember(admin, 'moderator'),
+    asMember(member, 'member')
+  ];
+
+  function membersRoute(items: GroupMember[] = members): MockRoutes {
+    return {'GET /api/v1/groups/:id/members': () => json({items, nextCursor: null})};
+  }
+
+  it('lists members with their roles', async () => {
+    renderGroup(design, membersRoute(), `/groups/${design.id}?tab=members`);
+
+    const list = await screen.findByRole('list', {name: 'Members'});
+    const rows = within(list).getAllByRole('listitem');
+    expect(rows.map(row => row.textContent)).toEqual([
+      'MLMaya Lindqvist (you)Chief Operating Officer · OperationsAdmin',
+      'PRPriya RamanPeople Partner · PeopleModerator',
+      'TMTheo MensahSoftware Engineer · Engineering'
+    ]);
+    // A plain member manages nobody.
+    expect(within(list).queryByRole('button', {name: /Actions for/})).toBeNull();
+  });
+
+  it('lets a moderator remove members, but not admins or moderators', async () => {
+    const moderated = groupFixture(7, {viewerRole: 'moderator', viewer: viewerAs.moderator});
+    const {user} = renderGroup(
+      moderated,
+      {...membersRoute([asMember(admin, 'admin'), asMember(member, 'member')])},
+      `/groups/${moderated.id}?tab=members`
+    );
+
+    const list = await screen.findByRole('list', {name: 'Members'});
+    expect(within(list).queryByRole('button', {name: 'Actions for Priya Raman'})).toBeNull();
+    await user.click(within(list).getByRole('button', {name: 'Actions for Theo Mensah'}));
+    const menu = await screen.findByRole('menu');
+    expect(within(menu).getAllByRole('menuitem').map(item => item.textContent)).toEqual([
+      'Remove from group…'
+    ]);
+  });
+
+  it('lets an admin change a member’s role', async () => {
+    const mine = groupFixture(6, {name: 'Ops', viewerRole: 'admin', viewer: viewerAs.admin});
+    const {user, api} = renderGroup(
+      mine,
+      {
+        ...membersRoute(),
+        'PATCH /api/v1/groups/:id/members/:userId': ({body}) =>
+          json({...asMember(member, 'member'), role: (body as {role: 'moderator'}).role})
+      },
+      `/groups/${mine.id}?tab=members`
+    );
+
+    const list = await screen.findByRole('list', {name: 'Members'});
+    await user.click(within(list).getByRole('button', {name: 'Actions for Theo Mensah'}));
+    await user.click(await screen.findByRole('menuitem', {name: 'Make moderator'}));
+
+    expect(await screen.findByText('Theo Mensah is now a moderator.')).toBeDefined();
+    const [call] = api.calls('PATCH /api/v1/groups/:id/members/:userId');
+    expect(call?.params.userId).toBe(member.id);
+    expect(call?.body).toEqual({role: 'moderator'});
+  });
+
+  it('removes a member after confirming', async () => {
+    const mine = groupFixture(6, {name: 'Ops', viewerRole: 'admin', viewer: viewerAs.admin});
+    const {user, api} = renderGroup(
+      mine,
+      {...membersRoute(), 'DELETE /api/v1/groups/:id/members/:userId': () => noContent()},
+      `/groups/${mine.id}?tab=members`
+    );
+
+    const list = await screen.findByRole('list', {name: 'Members'});
+    await user.click(within(list).getByRole('button', {name: 'Actions for Theo Mensah'}));
+    await user.click(await screen.findByRole('menuitem', {name: 'Remove from group…'}));
+    await user.click(
+      within(await screen.findByRole('alertdialog', {name: 'Remove Theo Mensah?'})).getByRole(
+        'button',
+        {name: 'Remove'}
+      )
+    );
+
+    expect(await screen.findByText('Theo Mensah removed from Ops.')).toBeDefined();
+    expect(api.calls('DELETE /api/v1/groups/:id/members/:userId')[0]?.params.userId).toBe(
+      member.id
+    );
+  });
+
+  it('lets admins approve and decline requests to join', async () => {
+    const closed = groupFixture(8, {
+      name: 'Board',
+      privacy: 'closed',
+      viewerRole: 'admin',
+      viewer: viewerAs.admin
+    });
+    const requests: JoinRequest[] = [
+      {id: 'request-1', user: summaryOf(member), createdAt: '2026-12-30T09:00:00Z'},
+      {id: 'request-2', user: summaryOf(admin), createdAt: '2026-12-30T10:00:00Z'}
+    ];
+    let pending = requests;
+    const {user, api} = renderGroup(
+      closed,
+      {
+        ...membersRoute(),
+        'GET /api/v1/groups/:id/join-requests': () => json({items: pending}),
+        'POST /api/v1/groups/:id/join-requests/:requestId/approve': ({params}) => {
+          pending = pending.filter(request => request.id !== params.requestId);
+          return noContent();
+        },
+        'POST /api/v1/groups/:id/join-requests/:requestId/decline': ({params}) => {
+          pending = pending.filter(request => request.id !== params.requestId);
+          return noContent();
+        }
+      },
+      `/groups/${closed.id}?tab=members`
+    );
+
+    expect(await screen.findByRole('heading', {name: 'Requests to join (2)'})).toBeDefined();
+    await user.click(screen.getByRole('button', {name: 'Approve Theo Mensah'}));
+    expect(await screen.findByText('Theo Mensah joined Board.')).toBeDefined();
+    await user.click(await screen.findByRole('button', {name: 'Decline Priya Raman'}));
+    expect(await screen.findByText('Request from Priya Raman declined.')).toBeDefined();
+
+    const [approval] = api.calls('POST /api/v1/groups/:id/join-requests/:requestId/approve');
+    expect(approval?.params).toEqual({id: closed.id, requestId: 'request-1'});
+    expect(await screen.findByText('No one is waiting to join.')).toBeDefined();
+  });
+
+  it('adds people found in the directory', async () => {
+    const mine = groupFixture(6, {name: 'Ops', viewerRole: 'admin', viewer: viewerAs.admin});
+    const [colleague] = colleagues(1);
+    const {user, api} = renderGroup(
+      mine,
+      {
+        ...membersRoute(),
+        'GET /api/v1/users': () => json({items: [colleague], nextCursor: null}),
+        'POST /api/v1/groups/:id/members': () => json({added: 1})
+      },
+      `/groups/${mine.id}?tab=members`
+    );
+
+    await user.click(await screen.findByRole('button', {name: 'Add people'}));
+    const dialog = await screen.findByRole('dialog', {name: 'Add people to Ops'});
+    await user.type(within(dialog).getByRole('searchbox', {name: 'Find people'}), 'coll');
+    await user.click(await within(dialog).findByRole('option', {name: /Colleague 100/}));
+    const chosen = await within(dialog).findByRole('grid', {name: 'People to add (1)'});
+    expect(within(chosen).getByText('Colleague 100')).toBeDefined();
+    // Chosen people leave the matches.
+    expect(within(dialog).queryByRole('option', {name: /Colleague 100/})).toBeNull();
+    await user.click(within(dialog).getByRole('button', {name: 'Add'}));
+
+    expect(await screen.findByText('Added 1 person to Ops.')).toBeDefined();
+    expect(api.calls('POST /api/v1/groups/:id/members')[0]?.body).toEqual({
+      userIds: [colleague!.id]
+    });
+  });
+});

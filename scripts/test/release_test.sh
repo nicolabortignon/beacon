@@ -70,12 +70,28 @@ assert_fails "minor 1000 can't be encoded" version_code 1.1000.0
 
 # ---------------------------------------------------------------- manifests
 
+# A changelog shaped like the project's, but fixed: copying the real CHANGELOG.md made these
+# tests depend on which releases it already lists.
+sample_changelog() {
+  cat <<'EOF'
+# Changelog
+
+All notable changes to Beacon are documented here.
+The format follows Keep a Changelog, and the project uses Semantic Versioning.
+
+## [Unreleased]
+
+### Added
+- Something new, waiting for the next release.
+EOF
+}
+
 section "sync_all on representative manifests"
 W="$TMP/manifests"
 mkdir -p "$W/apps/web" "$W/apps/mobile" "$W/packages/api" "$W/packages/core"
 echo 0.0.0 > "$W/VERSION"
 cp "$ROOT/package.json" "$W/package.json"
-cp "$ROOT/CHANGELOG.md" "$W/CHANGELOG.md"
+sample_changelog > "$W/CHANGELOG.md"
 printf '\n## [0.0.0] - 2026-12-01\n\n### Added\n- An older entry that must stay where it is.\n' >> "$W/CHANGELOG.md"
 cat > "$W/Cargo.toml" <<'EOF'
 [workspace]
@@ -217,7 +233,7 @@ git init --quiet -b main "$REPO"
 mkdir -p "$REPO/scripts/lib" "$REPO/apps/web" "$REPO/apps/mobile" "$REPO/packages/api"
 cp "$ROOT/scripts/release.sh" "$REPO/scripts/release.sh"
 cp "$ROOT/scripts/lib/version.sh" "$REPO/scripts/lib/version.sh"
-cp "$ROOT/CHANGELOG.md" "$REPO/CHANGELOG.md"
+sample_changelog > "$REPO/CHANGELOG.md"
 echo 0.0.0 > "$REPO/VERSION"
 cat > "$REPO/package.json" <<'EOF'
 {
@@ -296,6 +312,72 @@ printf '%s\n' '/^## \[Unreleased\]$/a' '' '### Added' '- A local change.' '.' 'w
 git -C "$REPO" commit --quiet -am "docs: local"
 assert_fails "refuses when develop is behind origin/develop" run_release 0.0.3
 assert_ok "...and says why" grep -q "has everything from origin/develop" "$TMP/release.out"
+
+section "release.sh refusals before anything changes"
+git -C "$REPO" fetch --quiet origin
+git -C "$REPO" reset --quiet --hard origin/develop
+origin_refs() { git -C "$ORIGIN" for-each-ref --format='%(refname) %(objectname)' | sort; }
+before="$(state)"
+before_origin="$(origin_refs)"
+
+git -C "$TMP/other" tag v0.0.3
+git -C "$TMP/other" push --quiet origin v0.0.3
+assert_fails "refuses a version whose tag is already on origin" run_release 0.0.3
+assert_ok "...and says why" grep -q "✗ the tag v0.0.3 is free" "$TMP/release.out"
+git -C "$TMP/other" push --quiet origin :refs/tags/v0.0.3
+git -C "$TMP/other" tag -d v0.0.3 > /dev/null
+git -C "$REPO" tag -d v0.0.3 > /dev/null 2>&1  # its fetch copied the tag
+
+git -C "$TMP/other" fetch --quiet origin
+git -C "$TMP/other" switch --quiet -c main origin/main
+echo "hotfix" > "$TMP/other/HOTFIX.txt"
+git -C "$TMP/other" add HOTFIX.txt
+git -C "$TMP/other" commit --quiet -m "fix: hotfix on main"
+git -C "$TMP/other" push --quiet origin main
+assert_fails "refuses when develop doesn't contain origin/main (a hotfix)" run_release 0.0.3
+assert_ok "...and says why" grep -q "✗ develop contains origin/main" "$TMP/release.out"
+git -C "$REPO" merge --quiet --no-edit origin/main
+git -C "$REPO" push --quiet origin develop
+before="$(state)"
+before_origin="$(origin_refs)"
+
+git -C "$REPO" switch --quiet main
+git -C "$REPO" merge --quiet --ff-only origin/main
+echo "local" > "$REPO/LOCAL.txt"
+git -C "$REPO" add LOCAL.txt
+git -C "$REPO" commit --quiet -m "chore: local only"
+git -C "$REPO" switch --quiet develop
+assert_fails "refuses when local main has unpushed commits" run_release 0.0.3
+assert_ok "...and says why" grep -q "✗ local main has no unpushed commits" "$TMP/release.out"
+git -C "$REPO" branch --quiet -f main origin/main
+
+git -C "$REPO" worktree add --quiet "$TMP/main-worktree" main
+assert_fails "refuses when main is checked out in another worktree" run_release 0.0.3
+assert_ok "...and says where" grep -q "main is checked out in .*main-worktree" "$TMP/release.out"
+git -C "$REPO" worktree remove "$TMP/main-worktree"
+assert_eq "$before" "$(state)" "the refusals change nothing locally"
+assert_eq "$before_origin" "$(origin_refs)" "...or on origin"
+
+section "release.sh pushes develop, main and the tag together"
+printf '%s\n' '#!/bin/sh' 'if [ "$1" = refs/tags/v0.0.3 ]; then echo "rejected by the test" >&2; exit 1; fi' > "$ORIGIN/hooks/update"
+chmod +x "$ORIGIN/hooks/update"
+assert_fails "a release whose push is rejected fails" run_release 0.0.3
+assert_eq "$before_origin" "$(origin_refs)" "...and changes nothing on origin, develop included"
+assert_ok "...and says how to retry" grep -qF "git push --atomic origin develop main v0.0.3" "$TMP/release.out"
+assert_eq develop "$(git -C "$REPO" rev-parse --abbrev-ref HEAD)" "...from develop"
+undo="$(grep -A1 "undo the local release" "$TMP/release.out" | tail -n 1)"
+cp -R "$REPO" "$TMP/repo-undo"
+assert_ok "the undo it prints works" sh -c "cd '$TMP/repo-undo' && $undo"
+assert_eq "$(git -C "$REPO" rev-parse origin/develop)" "$(git -C "$TMP/repo-undo" rev-parse develop)" "...putting develop back"
+assert_eq "$(git -C "$REPO" rev-parse origin/main)" "$(git -C "$TMP/repo-undo" rev-parse main)" "...and main"
+assert_eq "" "$(git -C "$TMP/repo-undo" tag --list v0.0.3)" "...and removing the tag"
+assert_eq "" "$(git -C "$TMP/repo-undo" status --porcelain)" "...with a clean tree"
+rm -f "$ORIGIN/hooks/update"
+assert_ok "the retry it prints works" git -C "$REPO" push --quiet --atomic origin develop main v0.0.3
+git -C "$REPO" fetch --quiet origin
+assert_eq 0.0.3 "$(git -C "$REPO" show origin/main:VERSION)" "...main on origin has VERSION 0.0.3"
+assert_eq "$(git -C "$REPO" rev-parse origin/main)" "$(git -C "$REPO" rev-parse 'v0.0.3^{commit}')" "...the tag points at main"
+assert_eq "$(git -C "$REPO" rev-parse origin/main)" "$(git -C "$REPO" rev-parse origin/develop)" "...and develop is main"
 
 echo
 if [ "$FAIL" = 0 ]; then

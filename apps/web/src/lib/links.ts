@@ -1,0 +1,27 @@
+/** The address of a person's profile. */
+export type PersonHref = `/people/${string}`;
+/** The address of a group's page. */
+export type GroupHref = `/groups/${string}`;
+/** The address of a single post. */
+export type PostHref = `/posts/${string}`;
+/** The address of a hashtag's feed. */
+export type HashtagHref = `/hashtags/${string}`;
+/** Links in posts to other sites, which open in a new tab. */
+export type ExternalHref = `http://${string}` | `https://${string}`;
+
+export function personHref(id: string): PersonHref {
+  return `/people/${encodeURIComponent(id)}`;
+}
+
+export function groupHref(id: string): GroupHref {
+  return `/groups/${encodeURIComponent(id)}`;
+}
+
+export function postHref(id: string): PostHref {
+  return `/posts/${encodeURIComponent(id)}`;
+}
+
+/** `tag` is the normalised hashtag, without '#'. */
+export function hashtagHref(tag: string): HashtagHref {
+  return `/hashtags/${encodeURIComponent(tag)}`;
+}

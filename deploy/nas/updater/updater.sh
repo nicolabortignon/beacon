@@ -13,33 +13,53 @@
 #   undone a minute later.
 # - A commit whose build or deploy failed goes into /stack/updater/failed and isn't retried
 #   until the branch moves again, or until someone deletes that file.
+# - While /stack/NEEDS_ATTENTION exists (beaconctl writes it when a failure needs a person), it
+#   neither builds nor deploys, until a person runs `beaconctl resolve`. The same goes for
+#   /stack/RESTORING (a restore that didn't finish), until a restore finishes. If a deploy exits 2
+#   without leaving NEEDS_ATTENTION (beaconctl couldn't write it), the updater writes it, or, if
+#   it can't either, holds every deploy until it's restarted.
 # - If the commit is already running (pushed from the Mac), or its image already exists, the
 #   build is skipped.
 # - Builds must not starve the NAS's other services. No build starts while MemAvailable is
-#   below MIN_AVAILABLE_MB (it waits for the next poll instead). Builds run in a dedicated
-#   BuildKit container capped at BUILD_MEMORY, one step at a time, with CARGO_BUILD_JOBS rustc
-#   jobs and LTO set to CARGO_LTO. If the cap is hit, the build fails; nothing else is affected.
+#   below MIN_AVAILABLE_MB, by default the build container's cap plus 512 MiB (it waits for the
+#   next poll instead). Builds run in a dedicated BuildKit container capped at BUILD_MEMORY, one
+#   step at a time, with CARGO_BUILD_JOBS rustc jobs and LTO set to CARGO_LTO. If the cap is
+#   hit, the build fails; nothing else is affected. While a build runs, a watchdog stops it
+#   if MemAvailable drops below WATCHDOG_MB (the build is tried again CANCEL_COOLDOWN seconds
+#   later; the commit isn't marked failed).
+# - When the updater is stopped (docker stop sends SIGTERM), a build in progress is stopped too
+#   and starts again when the updater does; a deploy in progress finishes first.
 #
 # Environment (set in compose.yaml): REPO_SSH_URL, BRANCH (main), INTERVAL (60 seconds),
 # CARGO_BUILD_JOBS (2), CARGO_LTO (off), BUILD_MEMORY (1536m; empty uses Docker's default
-# builder without a cap), MIN_AVAILABLE_MB (1536), BUILD_CACHE_LIMIT (10gb, for the dedicated
-# builder only), DOCKER (docker).
+# builder without a cap), MIN_AVAILABLE_MB (empty: BUILD_MEMORY + 512), WATCHDOG_MB (512),
+# BUILD_CACHE_LIMIT (10gb, for the dedicated builder only), MIN_FREE_GB (5: no build starts with
+# less free disk on the stack's volume), DOCKER (docker). Also CANCEL_COOLDOWN (600 seconds)
+# and WATCHDOG_INTERVAL (5 seconds).
 set -uo pipefail
 
-STACK=/stack
+STACK="${STACK:-/stack}"
 STATE="$STACK/updater"
 SRC="$STACK/src"
 KEY="$STATE/deploy_key"
 LAST_MAIN="$STATE/last-main"
 FAILED="$STATE/failed"
+ATTENTION="$STACK/NEEDS_ATTENTION"
+RESTORING="$STACK/RESTORING"
 REPO="${REPO_SSH_URL:-}"
 BRANCH="${BRANCH:-main}"
 INTERVAL="${INTERVAL:-60}"
 JOBS="${CARGO_BUILD_JOBS:-2}"
 LTO="${CARGO_LTO-off}"
 BUILD_MEMORY="${BUILD_MEMORY-1536m}"
-MIN_AVAILABLE_MB="${MIN_AVAILABLE_MB:-1536}"
+MIN_AVAILABLE_MB="${MIN_AVAILABLE_MB:-}"
+HEADROOM_MB=512
+WATCHDOG_MB="${WATCHDOG_MB:-512}"
+WATCHDOG_INTERVAL="${WATCHDOG_INTERVAL:-5}"
+CANCEL_COOLDOWN="${CANCEL_COOLDOWN:-600}"
+BUILD_CPU_SHARES="${BUILD_CPU_SHARES:-256}"  # Docker's default is 1024
 BUILD_CACHE_LIMIT="${BUILD_CACHE_LIMIT-10gb}"
+MIN_FREE_GB="${MIN_FREE_GB:-5}"
 IMAGE_REPO="beacon-staging"
 BUILDER="beacon-staging-builder"
 # buildx keeps its builder list here, so the dedicated builder survives updater restarts.
@@ -53,13 +73,15 @@ log() { printf '%s %s\n' "$(date -u +%Y-%m-%dT%H:%M:%SZ)" "$*"; }
 LAST_NOTE=""
 ANNOUNCED=""
 POSTPONED=""
+RETRY_AFTER=0  # after the watchdog stopped a build: no new build before this time (epoch seconds)
+HOLD=""        # why every deploy is held (see the exit 2 case in cycle); only a restart clears it
 note() {
   if [ "$*" != "$LAST_NOTE" ]; then log "$*"; fi
   LAST_NOTE="$*"
 }
 
 STOP=0
-trap 'STOP=1; log "Stop requested: exiting after the current step"' TERM INT
+trap 'STOP=1; log "Stop requested: a build in progress is stopped, a deploy in progress finishes first"' TERM INT
 
 pause() {
   sleep "$((INTERVAL + RANDOM % 15))" &
@@ -169,7 +191,15 @@ warn_stack_drift() {
   fi
 }
 
-mem_available_mb() { awk '/^MemAvailable:/ { printf "%d", $2 / 1024 }' /proc/meminfo 2>/dev/null; }
+free_gb() { df -Pk "$STACK" 2>/dev/null | awk 'NR == 2 { printf "%d", $4 / 1024 / 1024 }'; }
+
+# postpone <sha> <reason> <message>: log why a build waits, once per commit and reason.
+postpone() {
+  if [ "$POSTPONED" != "$1 $2" ]; then log "$3"; fi
+  POSTPONED="$1 $2"
+}
+
+mem_available_mb() { awk '/^MemAvailable:/ { printf "%d", $2 / 1024 }' "${MEMINFO:-/proc/meminfo}" 2>/dev/null; }
 
 to_bytes() {  # 1536m -> 1610612736
   local number="${1%[kKmMgG]}" unit="${1##*[0-9]}"
@@ -183,12 +213,27 @@ to_bytes() {  # 1536m -> 1610612736
   esac
 }
 
-# The dedicated BuildKit container: memory capped (no swap), one build step at a time. Its cache
-# lives in a Docker volume, kept when the container is recreated for a new limit.
+# min_available_mb: the MemAvailable a build waits for. By default the build container's cap plus
+# HEADROOM_MB, so the NAS's other services keep that much while a build runs at its cap.
+min_available_mb() {
+  local cap
+  if [ -n "$MIN_AVAILABLE_MB" ]; then
+    echo "$MIN_AVAILABLE_MB"
+  elif [ -n "$BUILD_MEMORY" ] && cap="$(to_bytes "$BUILD_MEMORY")"; then
+    echo $((cap / 1024 / 1024 + HEADROOM_MB))
+  else
+    echo $((1536 + HEADROOM_MB))  # an uncapped build: as if capped at the default
+  fi
+}
+
+# The dedicated BuildKit container: memory capped (no swap), low CPU shares (the NAS's other
+# services win when they compete for the CPU), one build step at a time. Its cache lives in a
+# Docker volume, kept when the container is recreated for new settings.
 ensure_builder() {
-  local want have
-  want="$(to_bytes "$BUILD_MEMORY")" || { log "BUILD_MEMORY must look like 1536m or 2g, not '$BUILD_MEMORY'"; return 1; }
-  have="$("${DOCKER_CMD[@]}" inspect --format '{{.HostConfig.Memory}}' "buildx_buildkit_${BUILDER}0" 2>/dev/null || true)"
+  local want have bytes
+  bytes="$(to_bytes "$BUILD_MEMORY")" || { log "BUILD_MEMORY must look like 1536m or 2g, not '$BUILD_MEMORY'"; return 1; }
+  want="$bytes $BUILD_CPU_SHARES"
+  have="$("${DOCKER_CMD[@]}" inspect --format '{{.HostConfig.Memory}} {{.HostConfig.CpuShares}}' "buildx_buildkit_${BUILDER}0" 2>/dev/null || true)"
   if [ "$have" = "$want" ] && "${DOCKER_CMD[@]}" buildx inspect "$BUILDER" > /dev/null 2>&1; then return 0; fi
   if [ -n "$have" ] || "${DOCKER_CMD[@]}" buildx inspect "$BUILDER" > /dev/null 2>&1; then
     "${DOCKER_CMD[@]}" buildx rm --keep-state "$BUILDER" > /dev/null 2>&1 ||
@@ -197,37 +242,71 @@ ensure_builder() {
   printf '[worker.oci]\n  max-parallelism = 1\n' > "$STATE/buildkitd.toml"
   if ! "${DOCKER_CMD[@]}" buildx create --name "$BUILDER" --driver docker-container \
     --driver-opt "memory=$BUILD_MEMORY" --driver-opt "memory-swap=$BUILD_MEMORY" \
+    --driver-opt "cpu-shares=$BUILD_CPU_SHARES" \
     --buildkitd-config "$STATE/buildkitd.toml" --bootstrap > /dev/null 2>&1; then
     log "Couldn't start the build container $BUILDER"
     return 1
   fi
-  log "Build container $BUILDER is ready (memory limit $BUILD_MEMORY, one step at a time)"
+  log "Build container $BUILDER is ready (memory limit $BUILD_MEMORY, CPU shares $BUILD_CPU_SHARES, one step at a time)"
 }
 
-build() {  # <sha> <version> <image>
-  local sha="$1" version="$2" image="$3" logfile="$STATE/build-${1:0:7}.log" start free_kb old
-  local builder_args=()
-  free_kb="$(df -Pk "$STACK" 2>/dev/null | awk 'NR == 2 { print $4 }')"
-  if [ "${free_kb:-0}" -lt $((10 * 1024 * 1024)) ]; then
-    log "Warning: less than 10 GB free on the stack's volume"
+# stop_build <client pid>: stop the build container (its cache stays) and the buildx client.
+stop_build() {
+  if [ -n "$BUILD_MEMORY" ]; then
+    "${DOCKER_CMD[@]}" buildx stop "$BUILDER" > /dev/null 2>&1 ||
+      "${DOCKER_CMD[@]}" stop "buildx_buildkit_${BUILDER}0" > /dev/null 2>&1
   fi
+  kill "$1" 2> /dev/null
+}
+
+# build <sha> <version> <image>: 0 built, 1 failed, 75 stopped (by the watchdog or because the
+# updater is stopping: try again later).
+build() {
+  local sha="$1" version="$2" image="$3" logfile="$STATE/build-${1:0:7}.log" start old
+  local builder_args=() pid rc avail stopped=""
   if [ -n "$BUILD_MEMORY" ]; then
     ensure_builder || return 1
     builder_args=(--builder "$BUILDER")
   fi
   log "Building $image: $JOBS cargo jobs, LTO ${LTO:-as in Cargo.toml}, memory limit ${BUILD_MEMORY:-none} (log: updater/$(basename "$logfile"))"
   start="$(date +%s)"
-  if ! "${DOCKER_CMD[@]}" buildx build ${builder_args[@]+"${builder_args[@]}"} --load \
+  "${DOCKER_CMD[@]}" buildx build ${builder_args[@]+"${builder_args[@]}"} --load \
     --provenance=false --sbom=false --progress=plain \
     --build-arg GIT_SHA="$sha" --build-arg VERSION="$version" --build-arg BUILD_SOURCE=nas \
     --build-arg CARGO_BUILD_JOBS="$JOBS" --build-arg CARGO_PROFILE_RELEASE_LTO="$LTO" \
-    --tag "$image" --file "$SRC/deploy/Dockerfile" "$SRC" > "$logfile" 2>&1; then
-    chown "$(stack_owner)" "$logfile" 2>/dev/null || true
+    --tag "$image" --file "$SRC/deploy/Dockerfile" "$SRC" > "$logfile" 2>&1 &
+  pid=$!
+  # The watchdog: the cap keeps the build itself in bounds, but the NAS's other services can
+  # grow meanwhile. Stop the build before the NAS runs out of memory, or when the updater is
+  # asked to stop (a build can take half an hour; docker stop would kill it anyway).
+  while kill -0 "$pid" 2> /dev/null; do
+    avail="$(mem_available_mb)"
+    if [ -z "$stopped" ] && [ "$STOP" != 0 ]; then
+      stopped="stop"
+      log "Stopping the build of $image: the updater is stopping"
+      stop_build "$pid"
+    elif [ -z "$stopped" ] && [ -n "$avail" ] && [ "$avail" -lt "$WATCHDOG_MB" ]; then
+      stopped="$avail"
+      log "Stopping the build of $image: the NAS is down to $avail MiB of memory available (builds stop below $WATCHDOG_MB MiB)"
+      stop_build "$pid"
+    fi
+    sleep "$WATCHDOG_INTERVAL"
+  done
+  wait "$pid"
+  rc=$?
+  chown "$(stack_owner)" "$logfile" 2>/dev/null || true
+  if [ "$stopped" = stop ]; then
+    log "Build stopped after $(duration $(($(date +%s) - start))); it starts again when the updater does (layers already built are kept)"
+    return 75
+  elif [ -n "$stopped" ]; then
+    log "Build stopped after $(duration $(($(date +%s) - start))) to leave the NAS's other services their memory; it starts again in $((CANCEL_COOLDOWN / 60)) min if memory allows (layers already built are kept)"
+    return 75
+  fi
+  if [ "$rc" != 0 ]; then
     log "Build failed after $(duration $(($(date +%s) - start))). Last lines of the log:"
     tail -n 30 "$logfile" | sed 's/^/  | /'
     return 1
   fi
-  chown "$(stack_owner)" "$logfile" 2>/dev/null || true
   log "Built $image in $(duration $(($(date +%s) - start)))"
   # Keep the five newest build logs.
   for old in $(ls -1t "$STATE"/build-*.log 2>/dev/null | tail -n +6); do rm -f "$old"; done
@@ -241,15 +320,28 @@ prune_build_cache() {
 }
 
 cycle() {
-  local remote sha last failed version tag image rc avail
+  local remote sha last failed version tag image rc avail gate free
   setup_ok || return 0
+  if [ -n "$HOLD" ]; then
+    note "Holding all deploys: $HOLD. Once that's fixed, restart the updater: beaconctl compose --profile updater restart updater"
+    return 0
+  fi
+  if [ -e "$RESTORING" ]; then
+    note "Deploys are stopped: a database restore didn't finish ($RESTORING), so the database may be empty. It says: $(head -n 1 "$RESTORING" | cut -d' ' -f2-)"
+    return 0
+  fi
+  if [ -e "$ATTENTION" ]; then
+    note "Deploys are stopped until a person deals with $ATTENTION and runs beaconctl resolve. It says: $(head -n 1 "$ATTENTION" | cut -d' ' -f2-)"
+    return 0
+  fi
   if ! remote="$(GIT_SSH_COMMAND="$(ssh_command)" git ls-remote "$REPO" "refs/heads/$BRANCH" 2>&1)"; then
     # git ends with a generic "...and the repository exists."; the first line has the cause,
     # such as "Permission denied (publickey)".
     note "Can't reach the repository: $(printf '%s\n' "$remote" | grep -v '^[[:space:]]*$' | head -n 1) (is updater/deploy_key.pub added under the repository's Settings → Deploy keys?)"
     return 1
   fi
-  sha="${remote%%[[:space:]]*}"
+  # The line for the branch. ssh may print warnings first (2>&1 keeps them for the message above).
+  sha="$(printf '%s\n' "$remote" | awk -v ref="refs/heads/$BRANCH" '$2 == ref { print $1; exit }')"
   if ! [[ "$sha" =~ ^[0-9a-f]{40}$ ]]; then
     note "Branch $BRANCH not found in $REPO"
     return 1
@@ -284,15 +376,22 @@ cycle() {
     log "$image is already built: skipping the build"
   else
     # Checked before anything else, so a postponed build costs nothing but this check.
-    avail="$(mem_available_mb)"
-    if [ -n "$avail" ] && [ "$avail" -lt "$MIN_AVAILABLE_MB" ]; then
-      if [ "$POSTPONED" != "$sha" ]; then
-        log "Postponing the build of ${sha:0:7}: the NAS has $avail MiB of memory available and builds wait for $MIN_AVAILABLE_MB MiB"
-        POSTPONED="$sha"
-      fi
+    if [ "$(date +%s)" -lt "$RETRY_AFTER" ]; then
+      postpone "$sha" cooldown "Waiting $(( (RETRY_AFTER - $(date +%s) + 59) / 60 )) min before building ${sha:0:7} again (the watchdog stopped its last build)"
       return 0
     fi
-    if [ "$POSTPONED" = "$sha" ]; then log "Memory is available again ($avail MiB)"; fi
+    avail="$(mem_available_mb)"
+    gate="$(min_available_mb)"
+    if [ -n "$avail" ] && [ "$avail" -lt "$gate" ]; then
+      postpone "$sha" memory "Postponing the build of ${sha:0:7}: the NAS has $avail MiB of memory available and builds wait for $gate MiB"
+      return 0
+    fi
+    free="$(free_gb)"
+    if [ -n "$free" ] && [ "$free" -lt "$MIN_FREE_GB" ]; then
+      postpone "$sha" disk "Postponing the build of ${sha:0:7}: only $free GB free on the stack's volume, and builds need $MIN_FREE_GB GB (old images: docker image ls beacon-staging; dumps: backups/)"
+      return 0
+    fi
+    if [ -n "$POSTPONED" ]; then log "Starting the postponed build of ${sha:0:7} ($avail MiB of memory and $free GB of disk available)"; fi
     POSTPONED=""
     export GIT_SSH_COMMAND
     GIT_SSH_COMMAND="$(ssh_command)"
@@ -310,8 +409,15 @@ cycle() {
     image="$IMAGE_REPO:$tag"
     warn_stack_drift
     copy_fonts
-    if ! build "$sha" "$version" "$image"; then
+    build "$sha" "$version" "$image"
+    rc=$?
+    if [ "$rc" = 75 ]; then
+      RETRY_AFTER=$(($(date +%s) + CANCEL_COOLDOWN))
+      return 0
+    fi
+    if [ "$rc" != 0 ]; then
       write_state "$FAILED" "$sha"
+      prune_build_cache
       return 1
     fi
   fi
@@ -323,13 +429,38 @@ cycle() {
     return 0
   fi
 
-  "$STACK/beaconctl" deploy "$image"
+  # In the foreground: the updater waits for the deploy and logs its output itself.
+  BEACONCTL_FOREGROUND=1 "$STACK/beaconctl" deploy "$image"
   rc=$?
   case "$rc" in
     0)
       handled "$sha"
       log "Deployed $image"
       prune_build_cache
+      ;;
+    2)
+      write_state "$FAILED" "$sha"
+      log "Deploying $image failed and needs a person (exit 2, details above); ${sha:0:7} won't be retried"
+      # beaconctl writes NEEDS_ATTENTION when it exits 2. If it couldn't (a full disk, say), write
+      # it here, or else hold every deploy, so the next commit isn't deployed on top of the damage.
+      if [ ! -e "$ATTENTION" ]; then
+        if printf '%s %s\n  %s\n' "$(date -u +%Y-%m-%dT%H:%M:%SZ)" \
+          "beaconctl deploy $image exited 2 (it needs a person) and left no NEEDS_ATTENTION." \
+          "See the updater's log (beaconctl logs updater) and beaconctl status. Once Beacon is fine: beaconctl resolve" \
+          > "$ATTENTION.tmp" 2> /dev/null && mv -f "$ATTENTION.tmp" "$ATTENTION" 2> /dev/null; then
+          chown "$(stack_owner)" "$ATTENTION" 2> /dev/null || true
+          log "Wrote $ATTENTION, which beaconctl couldn't"
+        else
+          rm -f "$ATTENTION.tmp" 2> /dev/null
+          HOLD="deploying $image needed a person (exit 2) and $ATTENTION couldn't be written"
+          log "Couldn't write $ATTENTION either: holding all deploys until the updater is restarted"
+        fi
+      fi
+      return 1
+      ;;
+    3)
+      log "beaconctl didn't deploy $image: $ATTENTION appeared in the meantime. Trying again once it's resolved"
+      return 1
       ;;
     75)
       log "Another deploy held the lock for too long; trying again on the next poll"
@@ -343,9 +474,20 @@ cycle() {
   esac
 }
 
+# What the updater will do, logged once when it starts.
+announce() {
+  log "Beacon updater: watching ${REPO:-<REPO_SSH_URL not set>} ($BRANCH) every ${INTERVAL}s"
+  log "Builds start when the NAS has $(min_available_mb) MiB of memory available and stop if it drops below $WATCHDOG_MB MiB; build container memory limit ${BUILD_MEMORY:-none}, $JOBS cargo jobs"
+  case "$("${DOCKER_CMD[@]}" info --format '{{.SwapLimit}}' 2> /dev/null)" in
+    true) log "Swap accounting works: the build container can't use swap beyond its memory limit" ;;
+    false) log "Note: Docker reports \"No swap limit support\": the build container's memory limit doesn't cover swap, so a build can also push the NAS into swap" ;;
+    *) log "Couldn't ask Docker whether swap accounting works" ;;
+  esac
+}
+
 main() {
   mkdir -p "$STATE"
-  log "Beacon updater: watching ${REPO:-<REPO_SSH_URL not set>} ($BRANCH) every ${INTERVAL}s"
+  announce
   while [ "$STOP" = 0 ]; do
     cycle || true
     [ "$STOP" = 0 ] || break
@@ -354,4 +496,5 @@ main() {
   log "Updater stopped"
 }
 
-main "$@"
+# Run, unless sourced (scripts/test/updater_test.sh sources it to test cycle()).
+if [ "${BASH_SOURCE[0]}" = "$0" ]; then main "$@"; fi

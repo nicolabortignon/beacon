@@ -81,29 +81,33 @@ fn describe(options: &PgConnectOptions) -> String {
 /// Connects and migrates in the background, retrying with exponential backoff (at most 30 s
 /// apart), then hands the pool to `state`. The task ends once the database is ready.
 pub fn spawn_connect_loop(state: AppState, options: PgConnectOptions) -> JoinHandle<()> {
-    tokio::spawn(async move {
-        let mut delays = retry_delays();
-        loop {
-            match connect_and_migrate_with(options.clone()).await {
-                Ok(pool) => {
-                    tracing::info!("database connected and migrated");
-                    if state.set_db(pool).is_err() {
-                        tracing::warn!("a database pool was already set; keeping it");
-                    }
-                    return;
+    tokio::spawn(connect_loop(state, options))
+}
+
+/// Connects and migrates, retrying with exponential backoff (at most 30 s apart), then hands
+/// the pool to `state`. Returns once the database is ready.
+pub async fn connect_loop(state: AppState, options: PgConnectOptions) {
+    let mut delays = retry_delays();
+    loop {
+        match connect_and_migrate_with(options.clone()).await {
+            Ok(pool) => {
+                tracing::info!("database connected and migrated");
+                if state.set_db(pool).is_err() {
+                    tracing::warn!("a database pool was already set; keeping it");
                 }
-                Err(error) => {
-                    let delay = delays.next().unwrap_or(MAX_RETRY_DELAY);
-                    if matches!(error, DbError::Migrate(_)) {
-                        tracing::error!(%error, retry_in = ?delay, "database not ready");
-                    } else {
-                        tracing::warn!(%error, retry_in = ?delay, "database not ready");
-                    }
-                    tokio::time::sleep(delay).await;
+                return;
+            }
+            Err(error) => {
+                let delay = delays.next().unwrap_or(MAX_RETRY_DELAY);
+                if matches!(error, DbError::Migrate(_)) {
+                    tracing::error!(%error, retry_in = ?delay, "database not ready");
+                } else {
+                    tracing::warn!(%error, retry_in = ?delay, "database not ready");
                 }
+                tokio::time::sleep(delay).await;
             }
         }
-    })
+    }
 }
 
 /// 0.5 s, 1 s, 2 s, … doubling up to 30 s.

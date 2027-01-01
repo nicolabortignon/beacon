@@ -2,9 +2,13 @@
 # Docker daemon and deploys them through /stack/beaconctl. See deploy/nas/compose.yaml.
 FROM alpine:3.25
 
+# GNU tools instead of BusyBox's (coreutils, diffutils, findutils, gawk, grep, gzip, sed), so
+# updater.sh and beaconctl run against the same userland here as on the NAS host (Debian).
+# util-linux brings flock.
 RUN apk add --no-cache \
       bash ca-certificates curl docker-cli docker-cli-buildx docker-cli-compose \
-      git jq openssh-client util-linux
+      git jq openssh-client util-linux \
+      coreutils diffutils findutils gawk grep gzip sed
 
 # Pin GitHub's published Ed25519 host key (fingerprint SHA256:+DiY3wvvV6TuJJhbpZisF/zLDA0zPMSvHdkr4UvCOqU),
 # so a first connection can't be intercepted. Other git hosts are trusted on first use and

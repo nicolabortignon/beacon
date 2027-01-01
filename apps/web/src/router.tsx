@@ -1,19 +1,80 @@
+import {normaliseHashtag} from '@beacon/core';
+import {ProgressCircle} from '@react-spectrum/s2';
+import {style} from '@react-spectrum/s2/style' with {type: 'macro'};
 import {type QueryClient, QueryClientProvider} from '@tanstack/react-query';
 import {
   createRootRouteWithContext,
   createRoute,
   createRouter,
+  lazyRouteComponent,
+  notFound,
+  redirect,
   type RouterHistory
 } from '@tanstack/react-router';
 import {AppRoot, AppShell} from './app/AppShell';
+import {groupQuery} from './lib/groups';
+import {profileQuery} from './lib/people';
+import {
+  loadSession,
+  safeReturnPath,
+  setupStatusQuery,
+  watchForSignIn,
+  watchForSignOut
+} from './lib/session';
 import {ComingSoon} from './routes/coming-soon';
 import {RouteError} from './routes/error';
-import {HomePage} from './routes/home';
 import {NotFoundPage} from './routes/not-found';
-import {SignInPage} from './routes/sign-in';
+
+/**
+ * Each page is its own chunk, loaded when it's first visited, so the first load carries only the
+ * app frame. The router waits for a page's chunk before showing it.
+ */
+const pages = {
+  home: lazyRouteComponent(() => import('./routes/home'), 'HomePage'),
+  post: lazyRouteComponent(() => import('./routes/post'), 'PostPage'),
+  hashtag: lazyRouteComponent(() => import('./routes/hashtag'), 'HashtagPage'),
+  groups: lazyRouteComponent(() => import('./routes/groups'), 'GroupsPage'),
+  group: lazyRouteComponent(() => import('./routes/group'), 'GroupPage'),
+  people: lazyRouteComponent(() => import('./routes/people'), 'PeoplePage'),
+  person: lazyRouteComponent(() => import('./routes/person'), 'PersonPage'),
+  settings: lazyRouteComponent(() => import('./routes/settings'), 'SettingsLayout'),
+  profileSettings: lazyRouteComponent(
+    () => import('./routes/settings-profile'),
+    'ProfileSettingsPage'
+  ),
+  securitySettings: lazyRouteComponent(
+    () => import('./routes/settings-security'),
+    'SecuritySettingsPage'
+  ),
+  admin: lazyRouteComponent(() => import('./routes/admin-people'), 'AdminLayout'),
+  adminPeople: lazyRouteComponent(() => import('./routes/admin-people'), 'AdminPeoplePage'),
+  signIn: lazyRouteComponent(() => import('./routes/sign-in'), 'SignInPage'),
+  setup: lazyRouteComponent(() => import('./routes/setup'), 'SetupPage'),
+  invite: lazyRouteComponent(() => import('./routes/invite'), 'InvitePage')
+};
+
+/** Loads every page's chunk now, e.g. so tests don't wait for them. */
+export async function preloadPages(): Promise<void> {
+  await Promise.all(Object.values(pages).map(page => page.preload?.()));
+}
+
+/** Shown in place of a page whose chunk (or data) takes more than a second to arrive. */
+function PagePending() {
+  return (
+    <div className={style({display: 'flex', flexGrow: 1, justifyContent: 'center', padding: 32})}>
+      <ProgressCircle isIndeterminate aria-label="Loading page" />
+    </div>
+  );
+}
 
 interface RouterContext {
   queryClient: QueryClient;
+}
+
+/** Sends every page to the setup wizard until the organisation has been created. */
+async function requireCompletedSetup(queryClient: QueryClient) {
+  const {needsSetup} = await queryClient.ensureQueryData(setupStatusQuery);
+  if (needsSetup) throw redirect({to: '/setup', replace: true});
 }
 
 const rootRoute = createRootRouteWithContext<RouterContext>()({
@@ -21,29 +82,75 @@ const rootRoute = createRootRouteWithContext<RouterContext>()({
   notFoundComponent: NotFoundPage
 });
 
-/** Pages inside the app frame (navigation, search, account menu). */
+/**
+ * Pages inside the app frame (navigation, search, account menu). They need a signed-in person:
+ * anyone else goes to the sign-in page, which brings them back here afterwards.
+ */
 const shellRoute = createRoute({
   getParentRoute: () => rootRoute,
   id: 'shell',
+  beforeLoad: async ({context: {queryClient}, location}) => {
+    await requireCompletedSetup(queryClient);
+    if (!(await loadSession(queryClient))) {
+      throw redirect({to: '/sign-in', search: {redirect: location.href}, replace: true});
+    }
+  },
   component: AppShell
 });
 
 const homeRoute = createRoute({
   getParentRoute: () => shellRoute,
   path: '/',
-  component: HomePage
+  component: pages.home
 });
+
+const postRoute = createRoute({
+  getParentRoute: () => shellRoute,
+  path: 'posts/$id',
+  component: pages.post
+});
+
+const hashtagRoute = createRoute({
+  getParentRoute: () => shellRoute,
+  path: 'hashtags/$tag',
+  // One address (and one cached feed) per hashtag: #Launch and #launch are the same. An address
+  // with no hashtag in it has no page.
+  beforeLoad: ({params}) => {
+    const tag = normaliseHashtag(params.tag);
+    if (tag === null) throw notFound();
+    if (tag !== params.tag) throw redirect({to: '/hashtags/$tag', params: {tag}, replace: true});
+  },
+  component: pages.hashtag,
+  notFoundComponent: NotFoundPage
+});
+
+/** Search text from the address, trimmed; empty means none. (Numbers arrive parsed as JSON.) */
+function searchText(value: unknown): string | undefined {
+  const text = value == null ? '' : String(value).trim();
+  return text === '' ? undefined : text;
+}
 
 const groupsRoute = createRoute({
   getParentRoute: () => shellRoute,
   path: 'groups',
-  component: () => (
-    <ComingSoon
-      title="Groups"
-      heading="Groups are on their way"
-      description="Teams, projects and communities will each have a space here."
-    />
-  )
+  // Every key is set explicitly: the router merges this over the raw parameters.
+  validateSearch: (search: Record<string, unknown>): {tab?: 'discover'; q?: string} => ({
+    tab: search.tab === 'discover' ? 'discover' : undefined,
+    q: searchText(search.q)
+  }),
+  component: pages.groups
+});
+
+const groupRoute = createRoute({
+  getParentRoute: () => shellRoute,
+  path: 'groups/$id',
+  validateSearch: (search: Record<string, unknown>): {tab?: 'about' | 'members'} => ({
+    tab: search.tab === 'about' || search.tab === 'members' ? search.tab : undefined
+  }),
+  // Loaded before the page shows, so its heading (the focus target) is there on arrival. Errors
+  // are left to the page, which explains them.
+  loader: ({context: {queryClient}, params: {id}}) => queryClient.prefetchQuery(groupQuery(id)),
+  component: pages.group
 });
 
 const chatRoute = createRoute({
@@ -61,25 +168,66 @@ const chatRoute = createRoute({
 const peopleRoute = createRoute({
   getParentRoute: () => shellRoute,
   path: 'people',
-  component: () => (
-    <ComingSoon
-      title="People"
-      heading="The people directory is on its way"
-      description="You'll be able to find anyone in your organisation here."
-    />
-  )
+  // The router merges what this returns over the raw parameters, so every key is set explicitly.
+  // (A search for "123" arrives as a number, since parameters are parsed as JSON.)
+  validateSearch: (search: Record<string, unknown>): {q?: string} => ({q: searchText(search.q)}),
+  component: pages.people
 });
 
+const personRoute = createRoute({
+  getParentRoute: () => shellRoute,
+  path: 'people/$id',
+  // Loaded before the page shows, so its heading (the focus target) is there on arrival. Errors
+  // are left to the page, which explains them.
+  loader: ({context: {queryClient}, params: {id}}) => queryClient.prefetchQuery(profileQuery(id)),
+  component: pages.person
+});
+
+const settingsRoute = createRoute({
+  getParentRoute: () => shellRoute,
+  path: 'settings',
+  component: pages.settings
+});
+
+const settingsIndexRoute = createRoute({
+  getParentRoute: () => settingsRoute,
+  path: '/',
+  beforeLoad: () => {
+    throw redirect({to: '/settings/profile', replace: true});
+  }
+});
+
+const profileSettingsRoute = createRoute({
+  getParentRoute: () => settingsRoute,
+  path: 'profile',
+  component: pages.profileSettings
+});
+
+const securitySettingsRoute = createRoute({
+  getParentRoute: () => settingsRoute,
+  path: 'security',
+  component: pages.securitySettings
+});
+
+/** Organisation admin, for owners and admins only. */
 const adminRoute = createRoute({
   getParentRoute: () => shellRoute,
   path: 'admin',
-  component: () => (
-    <ComingSoon
-      title="Admin"
-      heading="Admin tools are on their way"
-      description="People, groups and settings for your organisation will be managed here."
-    />
-  )
+  component: pages.admin
+});
+
+const adminIndexRoute = createRoute({
+  getParentRoute: () => adminRoute,
+  path: '/',
+  beforeLoad: () => {
+    throw redirect({to: '/admin/people', replace: true});
+  }
+});
+
+const adminPeopleRoute = createRoute({
+  getParentRoute: () => adminRoute,
+  path: 'people',
+  component: pages.adminPeople
 });
 
 /**
@@ -93,23 +241,59 @@ const unknownPageRoute = createRoute({
   component: NotFoundPage
 });
 
-/** Outside the app frame. */
+/** Outside the app frame. Someone already signed in goes straight on. */
 const signInRoute = createRoute({
   getParentRoute: () => rootRoute,
   path: 'sign-in',
-  component: SignInPage
+  // Set explicitly even when refused: the router merges this over the raw parameters.
+  validateSearch: (search: Record<string, unknown>): {redirect?: string} => ({
+    redirect: safeReturnPath(search.redirect)
+  }),
+  beforeLoad: async ({context: {queryClient}, search}) => {
+    await requireCompletedSetup(queryClient);
+    if (await loadSession(queryClient)) {
+      throw redirect({href: search.redirect ?? '/', replace: true});
+    }
+  },
+  component: pages.signIn
+});
+
+/** First-run setup, only while the instance has no organisation yet. */
+const setupRoute = createRoute({
+  getParentRoute: () => rootRoute,
+  path: 'setup',
+  beforeLoad: async ({context: {queryClient}}) => {
+    const {needsSetup} = await queryClient.ensureQueryData(setupStatusQuery);
+    if (!needsSetup) throw redirect({to: '/sign-in', replace: true});
+  },
+  component: pages.setup
+});
+
+/** Invites are public; someone already signed in is asked to sign out before accepting. */
+const inviteRoute = createRoute({
+  getParentRoute: () => rootRoute,
+  path: 'invite/$token',
+  loader: ({context: {queryClient}}) => loadSession(queryClient).catch(() => null),
+  component: pages.invite
 });
 
 const routeTree = rootRoute.addChildren([
   shellRoute.addChildren([
     homeRoute,
+    postRoute,
+    hashtagRoute,
     groupsRoute,
+    groupRoute,
     chatRoute,
     peopleRoute,
-    adminRoute,
+    personRoute,
+    settingsRoute.addChildren([settingsIndexRoute, profileSettingsRoute, securitySettingsRoute]),
+    adminRoute.addChildren([adminIndexRoute, adminPeopleRoute]),
     unknownPageRoute
   ]),
-  signInRoute
+  signInRoute,
+  setupRoute,
+  inviteRoute
 ]);
 
 export function createAppRouter({
@@ -119,14 +303,29 @@ export function createAppRouter({
   queryClient: QueryClient;
   history?: RouterHistory;
 }) {
-  return createRouter({
+  const router = createRouter({
     routeTree,
     history,
     context: {queryClient},
-    // Routes don't inherit a parent's errorComponent, so the default covers the root and every page.
+    // Routes don't inherit a parent's errorComponent, so the default covers the root and every
+    // page.
     defaultErrorComponent: RouteError,
+    defaultPendingComponent: PagePending,
     Wrap: ({children}) => <QueryClientProvider client={queryClient}>{children}</QueryClientProvider>
   });
+  // A session that expires or is revoked while the app is open: back to sign-in, then back here,
+  // with any posts that weren't published. Pages outside the app frame (sign-in, setup, invites)
+  // handle their own 401s.
+  watchForSignIn(queryClient);
+  watchForSignOut(queryClient, () => {
+    if (!router.state.matches.some(match => match.routeId === shellRoute.id)) return;
+    void router.navigate({
+      to: '/sign-in',
+      search: {redirect: router.state.location.href},
+      replace: true
+    });
+  });
+  return router;
 }
 
 declare module '@tanstack/react-router' {

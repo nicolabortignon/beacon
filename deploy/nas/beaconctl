@@ -13,6 +13,7 @@
 #   restore <file> --yes    replace the database with a dump, then restart the running version
 #   setup-token             print the one-time token for the first-run /setup page
 #   status                  running version, containers, last deploy, backups, updater
+#   resolve                 clear NEEDS_ATTENTION once a person has fixed what it describes
 #   logs [service] [args]   recent logs; extra arguments go to `docker compose logs` (e.g. -f)
 #   compose <args>          docker compose for this stack (e.g. `compose ps`)
 #
@@ -21,7 +22,14 @@
 #   until /api/health reports the image's commit and /api/ready answers 200.
 #   On failure: stop the new version, restore the dump into a fresh database, start the
 #   previous version and check it. Nothing writes between the dump and the restore (the old
-#   version is already stopped), so the rollback loses no data.
+#   version is already stopped), so the rollback loses no data. If beaconctl itself stops
+#   partway (an error, a full disk), an EXIT trap puts the previous version back the same way
+#   before it exits, and records it in deploy.log. (Not after kill -9 or a power cut: RESTORING
+#   and the empty database check below cover those.)
+#
+# deploy, rollback and restore run in the background under nohup, with their output in
+# logs/<command>-<time>-<pid>.log, which beaconctl shows until they finish: Ctrl-C or a dropped
+# SSH session stops only the showing. BEACONCTL_FOREGROUND=1 runs them in the foreground.
 #
 # Environment:
 #   DOCKER          Docker command, e.g. "sudo -n docker" (default: docker)
@@ -29,9 +37,28 @@
 #   LOCK_TIMEOUT    seconds to wait while another deploy holds the lock (default: 900)
 #   KEEP_BACKUPS    database dumps to keep (default: 14)
 #   KEEP_IMAGES     beacon images to keep, plus the running and previous ones (default: 5)
+#   BEACONCTL_FOREGROUND  1: run deploy, rollback and restore in the foreground (the updater does)
 #
-# Exit codes: 0 done, 1 failed (the previous version runs again), 2 needs a person to look,
+# Exit codes: 0 done, 1 failed (the previous version runs again), 2 needs a person to look
+# (written to NEEDS_ATTENTION, see below), 3 refused because NEEDS_ATTENTION or RESTORING exists,
 # 64 usage error, 75 another deploy held the lock for too long.
+#
+# NEEDS_ATTENTION: whenever beaconctl exits 2 (say the database couldn't be restored), it writes
+# what happened and what to do into NEEDS_ATTENTION in the stack directory. Until a person runs
+# `beaconctl resolve`, deploy and rollback refuse to run (exit 3) and the updater waits; backup,
+# restore, status and logs still work.
+#
+# RESTORING: written before a restore drops the database, removed once the dump is loaded (or
+# when the database couldn't be dropped). If it's still there, a restore was interrupted (a kill,
+# a reboot) and the database may be empty or gone:
+# deploys refuse to run, as with NEEDS_ATTENTION, and so does backup, until `beaconctl restore`
+# loads a dump.
+#
+# Empty database: when .env names a version that was deployed, its database can't be empty. If
+# it is, a deploy writes NEEDS_ATTENTION and refuses (exit 3) instead of starting Beacon afresh.
+# The exception is a change of database volume: db-volume records the volume PostgreSQL had
+# mounted at the last good deploy, and another one (say, the one compose.yaml names, which the
+# deploy just moved PostgreSQL to) starts empty. Without db-volume that's unknown: refused too.
 set -euo pipefail
 umask 077
 
@@ -40,13 +67,19 @@ COMPOSE_FILE="$STACK_DIR/compose.yaml"
 ENV_FILE="$STACK_DIR/.env"
 LOCK_FILE="$STACK_DIR/deploy.lock"
 BACKUP_DIR="$STACK_DIR/backups"
+LOG_DIR="$STACK_DIR/logs"
 DEPLOY_LOG="$STACK_DIR/deploy.log"
+ATTENTION_FILE="$STACK_DIR/NEEDS_ATTENTION"
+RESTORING_FILE="$STACK_DIR/RESTORING"
 HEALTH_TIMEOUT="${HEALTH_TIMEOUT:-120}"
 LOCK_TIMEOUT="${LOCK_TIMEOUT:-900}"
 KEEP_BACKUPS="${KEEP_BACKUPS:-14}"
 KEEP_IMAGES="${KEEP_IMAGES:-5}"
 REVISION_LABEL="org.opencontainers.image.revision"
 IMAGE_REPO="beacon-staging"
+PGDATA_VOLUME="beacon-staging_db"
+PGDATA_TARGET="/var/lib/postgresql"  # where compose.yaml mounts it in the postgres container
+DB_VOLUME_FILE="$STACK_DIR/db-volume"
 read -r -a DOCKER_CMD <<< "${DOCKER:-docker}"
 
 # ---------------------------------------------------------------- output
@@ -82,17 +115,24 @@ env_get() {
 }
 
 # Replace (or add) KEY=VALUE atomically, keeping the file private.
+# Every copy of the key is replaced, so the new file has as many lines as the old one (or one
+# more), which is what proves the write was complete. Every step is checked (callers may run it
+# where set -e is off): a failed write, say on a full disk, must leave the old file in place,
+# never a truncated one.
 env_set() {
   local key="$1" value="$2" tmp
-  tmp="$(mktemp "$STACK_DIR/.env.XXXXXX")"
-  awk -v k="$key" -v v="$value" '
-    index($0, k "=") == 1 { if (!done) print k "=" v; done = 1; next }
+  tmp="$(mktemp "$STACK_DIR/.env.XXXXXX" 2> /dev/null)" || return 1
+  if awk -v k="$key" -v v="$value" '
+    index($0, k "=") == 1 { print k "=" v; done = 1; next }
     { print }
     END { if (!done) print k "=" v }
-  ' "$ENV_FILE" > "$tmp"
-  chmod 600 "$tmp"
-  fix_owner "$tmp"
-  mv -f "$tmp" "$ENV_FILE"
+  ' "$ENV_FILE" > "$tmp" 2> /dev/null &&
+    [ "$(wc -l < "$tmp")" -ge "$(wc -l < "$ENV_FILE")" ] && chmod 600 "$tmp"; then
+    fix_owner "$tmp"
+    mv -f "$tmp" "$ENV_FILE" && return 0
+  fi
+  rm -f "$tmp" 2> /dev/null || true
+  return 1
 }
 
 host_port() { env_get BEACON_HOST_PORT; }
@@ -170,6 +210,46 @@ ensure_dirs() {
   # Dumps hold the whole database. UGOS's shared-folder ACLs ignore umask, so new files and
   # folders come out world-readable unless they are chmod-ed explicitly.
   chmod 700 "$BACKUP_DIR" 2> /dev/null || true
+  # A dump that was interrupted leaves a .partial file. The callers hold the deploy lock, so
+  # no dump is being written now.
+  rm -f "$BACKUP_DIR"/*.sql.gz.partial 2> /dev/null || true
+}
+
+# run_detached <command> [arguments]: deploy, rollback and restore mustn't stop halfway because
+# the SSH session that started them dropped or someone pressed Ctrl-C. A closed connection kills
+# whatever writes to it (SIGPIPE), docker compose included, so they run once more in the
+# background, under nohup, with their output in logs/<command>-<time>-<pid>.log, and this
+# process just shows that log until they finish, then exits with their exit code. With
+# BEACONCTL_FOREGROUND=1 it returns at once and the command runs here: in that background run,
+# in the updater, and under scripts/deploy-nas.sh, which runs beaconctl under nohup itself.
+run_detached() {
+  [ "${BEACONCTL_FOREGROUND:-}" != 1 ] || return 0
+  local cmd="$1" logfile pid rc=0
+  # Private, like the dumps: UGOS's shared-folder ACLs ignore umask.
+  { mkdir -p "$LOG_DIR" && chmod 700 "$LOG_DIR"; } || die "Can't create $LOG_DIR"
+  logfile="$LOG_DIR/$cmd-$(date -u +%Y%m%dT%H%M%SZ)-$$.log"
+  { : > "$logfile" && chmod 600 "$logfile"; } || die "Can't create $logfile"
+  fix_owner "$LOG_DIR" "$logfile"
+  BEACONCTL_FOREGROUND=1 nohup "$STACK_DIR/$(basename "${BASH_SOURCE[0]}")" "$@" > "$logfile" 2>&1 < /dev/null &
+  pid=$!
+  log "Running in the background (pid $pid), so neither Ctrl-C nor a dropped connection stops it halfway; output also in ${logfile#"$STACK_DIR"/}"
+  if tail --pid="$$" -n 0 /dev/null > /dev/null 2>&1; then
+    # GNU tail: shows the log as it grows and stops once the background run has ended.
+    tail -n +1 -F --pid="$pid" "$logfile" 2> /dev/null || true
+    wait "$pid" || rc=$?
+  else
+    wait "$pid" || rc=$?
+    cat "$logfile" || true
+  fi
+  prune_logs "$cmd"
+  exit "$rc"
+}
+
+# prune_logs <command>: keep that command's newest 20 logs in logs/.
+prune_logs() {
+  local old
+  { ls -1 "$LOG_DIR" 2> /dev/null | grep -- "^$1-[0-9]\{8\}T[0-9]\{6\}Z.*\.log\$" | sort -r | tail -n +21 || true; } |
+    while read -r old; do rm -f "$LOG_DIR/$old" "$LOG_DIR/$old.rc"; done
 }
 
 acquire_lock() {
@@ -197,17 +277,204 @@ record() {  # <kind> <from> <to> <result>
     log "Warning: couldn't write to $DEPLOY_LOG"
 }
 
+# compose.yaml declares the database volume external, so `compose down -v` can't delete it, and
+# it's made here with `docker volume create`, without Compose's labels, so even a project-wide
+# `docker compose -p beacon-staging down -v` (no compose file needed) leaves it alone. Compose
+# doesn't create external volumes: this does, on the first deploy.
+ensure_volume() {
+  docker_ volume inspect "$PGDATA_VOLUME" > /dev/null 2>&1 && return 0
+  if [ "$(cat "$DB_VOLUME_FILE" 2> /dev/null)" = "$PGDATA_VOLUME" ]; then
+    log "Warning: the database volume $PGDATA_VOLUME was missing, though Beacon's data lived there: creating an empty one"
+  else
+    log "Creating the database volume $PGDATA_VOLUME"
+  fi
+  docker_ volume create "$PGDATA_VOLUME" > /dev/null
+}
+
+# postgres_volume: the volume the postgres container has mounted for its data ("" if there's no
+# container).
+postgres_volume() {
+  local cid
+  cid="$(compose ps --all --quiet postgres 2> /dev/null | head -n 1)"
+  [ -n "$cid" ] || return 0
+  docker_ inspect --format "{{range .Mounts}}{{if eq .Destination \"$PGDATA_TARGET\"}}{{.Name}}{{end}}{{end}}" \
+    "$cid" 2> /dev/null || true
+}
+
+# record_volume: a version of Beacon started on the data in the volume PostgreSQL has mounted (see
+# guard_empty_database), as the container reports it rather than as compose.yaml names it.
+record_volume() {
+  local volume
+  volume="$(postgres_volume)"
+  if [ -z "$volume" ]; then
+    log "Warning: couldn't tell which volume PostgreSQL has mounted, so $DB_VOLUME_FILE wasn't updated"
+  elif { printf '%s\n' "$volume" > "$DB_VOLUME_FILE.tmp" && mv -f "$DB_VOLUME_FILE.tmp" "$DB_VOLUME_FILE"; } 2> /dev/null; then
+    fix_owner "$DB_VOLUME_FILE"
+  else
+    log "Warning: couldn't write $DB_VOLUME_FILE"
+  fi
+}
+
+# psql_value <database> <query>: the one value a query returns. Fails if PostgreSQL can't be asked.
+psql_value() {
+  compose exec -T postgres psql --username=beacon --dbname="$1" --quiet --tuples-only --no-align \
+    --command "$2" 2> /dev/null | tr -d '[:space:]'
+}
+
+# db_table_count: how many tables Beacon's database has, 0 if the database doesn't exist (asked
+# in the postgres database, which always does). Fails, printing nothing, if PostgreSQL can't be
+# asked: that says nothing about the data.
+db_table_count() {
+  local exists tables
+  exists="$(psql_value postgres "SELECT count(*) FROM pg_database WHERE datname = 'beacon'")" || return 1
+  case "$exists" in
+    0) echo 0; return 0 ;;
+    1) ;;
+    *) return 1 ;;
+  esac
+  tables="$(psql_value beacon "SELECT count(*) FROM pg_catalog.pg_tables WHERE schemaname NOT IN ('pg_catalog', 'information_schema')")" || return 1
+  case "$tables" in "" | *[!0-9]*) return 1 ;; esac
+  echo "$tables"
+}
+
+# guard_empty_database <deployed tag>: a version that was deployed left tables behind, so an empty
+# database means its data was lost (an interrupted restore, a removed volume...), and a deploy on
+# top would start Beacon afresh. Refuse, unless the data lives on another volume than the one
+# PostgreSQL has mounted now: start_postgres just moved it to a new one (PG_SWITCHED_FROM), or
+# db-volume names another. Without db-volume, where the data lived is unknown: refuse too.
+# Returns 1 if PostgreSQL can't be asked.
+guard_empty_database() {
+  local deployed="$1" tables recorded mounted
+  [ -n "$deployed" ] || return 0
+  tables="$(db_table_count)" || return 1
+  [ "$tables" = 0 ] || return 0
+  mounted="$(postgres_volume)"
+  recorded="$(cat "$DB_VOLUME_FILE" 2> /dev/null || true)"
+  if [ -n "$PG_SWITCHED_FROM" ]; then
+    log "The database is empty, as expected after a change of database volume ($PG_SWITCHED_FROM -> $mounted): going ahead"
+    return 0
+  fi
+  if [ -n "$recorded" ] && [ "$recorded" != "$mounted" ]; then
+    log "The database is empty, as expected after a change of database volume ($recorded -> $mounted): going ahead"
+    return 0
+  fi
+  err "The database is empty, but $IMAGE_REPO:$deployed was deployed on it: not deploying on top"
+  if [ -n "$recorded" ]; then
+    needs_attention "The database is empty, but $IMAGE_REPO:$deployed was deployed on it, so its data was lost (an interrupted restore, or the volume $mounted removed or recreated)." \
+      "Nothing was deployed. Load the newest good dump (beaconctl status lists them): beaconctl restore backups/<dump> --yes" \
+      "To start over on the empty database on purpose instead, empty BEACON_IMAGE_TAG in .env." \
+      "Then: beaconctl resolve"
+  else
+    needs_attention "The database is empty, but $IMAGE_REPO:$deployed was deployed, and db-volume, which says which volume its data lived on, is missing: the data may have been lost." \
+      "Nothing was deployed. Load the newest good dump (beaconctl status lists them): beaconctl restore backups/<dump> --yes" \
+      "To start over on the empty database on purpose instead, empty BEACON_IMAGE_TAG in .env." \
+      "Then: beaconctl resolve"
+  fi
+  exit 3
+}
+
+# needs_attention <what happened> [what to do, one line each...]: beaconctl is about to exit 2.
+# Write NEEDS_ATTENTION, so deploys stop until a person has looked and run `beaconctl resolve`.
+# write_marker <file> <first line> [more lines...]: write a marker file atomically, with the time.
+write_marker() {
+  local file="$1" tmp="$1.tmp" line
+  shift
+  if {
+    printf '%s %s\n' "$(utc_now)" "$1"
+    shift
+    for line in "$@"; do printf '  %s\n' "$line"; done
+  } > "$tmp" 2> /dev/null && mv -f "$tmp" "$file" 2> /dev/null; then
+    fix_owner "$file"
+    return 0
+  fi
+  rm -f "$tmp" 2> /dev/null || true
+  return 1
+}
+
+needs_attention() {
+  if write_marker "$ATTENTION_FILE" "$@"; then
+    err "Deploys are stopped until a person has fixed this and run: beaconctl resolve"
+  else
+    err "Couldn't write $ATTENTION_FILE (is the disk full?): don't deploy until this is fixed"
+  fi
+}
+
+# Deploy and rollback refuse to run while RESTORING or NEEDS_ATTENTION exists.
+refuse_if_attention() {
+  local file refused=0
+  for file in "$RESTORING_FILE" "$ATTENTION_FILE"; do
+    [ -e "$file" ] || continue
+    refused=1
+    err "Not going ahead: $(basename "$file") is there, so an earlier failure needs a person first. It says:"
+    sed 's/^/  /' "$file" >&2
+    if [ "$file" = "$RESTORING_FILE" ]; then
+      err "A restore that finishes removes it."
+    else
+      err "Once it's fixed, run: beaconctl resolve"
+    fi
+  done
+  [ "$refused" = 0 ] || exit 3
+}
+
+# start_postgres [--no-recreate]: PostgreSQL running and healthy on PGDATA_VOLUME. If its container
+# has another volume mounted (compose.yaml names a new one), Beacon is stopped first and the
+# container recreated on purpose: renaming an external volume doesn't change the service's
+# configuration, so Compose before 2.32 keeps the container on the old volume, and 2.32 and later
+# recreate it while Beacon still runs on it. PG_SWITCHED_FROM then names the volume it left.
+# With --no-recreate (backup), a container on another volume is left as it is.
+PG_SWITCHED_FROM=""
 start_postgres() {
-  log "Starting PostgreSQL (if needed) and waiting until it's healthy"
-  compose up --detach --wait --wait-timeout 180 postgres
+  local mounted
+  ensure_volume || return 1
+  mounted="$(postgres_volume)"
+  if [ -n "$mounted" ] && [ "$mounted" != "$PGDATA_VOLUME" ]; then
+    if [ "${1:-}" = --no-recreate ]; then
+      log "PostgreSQL still runs on the volume $mounted (compose.yaml names $PGDATA_VOLUME: the next deploy moves it there)"
+      compose up --detach --wait --wait-timeout 180 --no-recreate postgres
+      return
+    fi
+    log "PostgreSQL runs on the volume $mounted, but compose.yaml names $PGDATA_VOLUME: stopping Beacon, then recreating PostgreSQL on $PGDATA_VOLUME"
+    if beacon_running; then compose stop beacon; fi
+    compose up --detach --wait --wait-timeout 180 --force-recreate postgres || return 1
+    PG_SWITCHED_FROM="$mounted"
+  else
+    log "Starting PostgreSQL (if needed) and waiting until it's healthy"
+    compose up --detach --wait --wait-timeout 180 postgres || return 1
+  fi
+  mounted="$(postgres_volume)"
+  [ "$mounted" = "$PGDATA_VOLUME" ] && return 0
+  err "PostgreSQL has ${mounted:-no volume} mounted for its data, not $PGDATA_VOLUME"
+  return 1
 }
 
 # ---------------------------------------------------------------- database
+
+# dump_complete <file>: pg_dump writes "PostgreSQL database dump complete" at the very end, so
+# its presence proves the dump is whole. Only a few lines (\unrestrict, blank lines) follow it.
+# awk reads to the end: a reader that stops at the first match (grep -q) can leave tail writing
+# into a closed pipe, and with pipefail a whole dump would then look damaged now and then.
+dump_complete() {
+  gzip -dc "$1" 2> /dev/null | tail -n 20 |
+    awk '/PostgreSQL database dump complete/ { found = 1 } END { exit !found }'
+}
+
+# check_dump <file>: a whole gzip file holding a complete dump. Checked before anything is dropped.
+check_dump() {
+  if gzip -t "$1" 2> /dev/null && dump_complete "$1"; then return 0; fi
+  err "$(basename "$1") isn't a complete database dump (it's damaged or was cut short)"
+  return 1
+}
 
 # backup_db <label>: dump into backups/ and print the file's path.
 backup_db() {
   local label="$1" file tmp
   file="$BACKUP_DIR/beacon-$(date -u +%Y%m%dT%H%M%SZ)-$label.sql.gz"
+  # Never overwrite a dump: another one taken in the same second with the same label waits for
+  # the next second.
+  while [ -e "$file" ] || [ -e "$file.partial" ]; do
+    sleep 1
+    file="$BACKUP_DIR/beacon-$(date -u +%Y%m%dT%H%M%SZ)-$label.sql.gz"
+  done
   tmp="$file.partial"
   # Private before any data goes in (see ensure_dirs: umask alone isn't enough on UGOS).
   if ! { : > "$tmp" && chmod 600 "$tmp"; }; then
@@ -219,39 +486,64 @@ backup_db() {
     err "pg_dump failed"
     return 1
   fi
-  # pg_dump writes this line last, so its presence proves the dump is complete.
-  if ! gzip -dc "$tmp" | tail -n 5 | grep -q 'PostgreSQL database dump complete'; then
+  if ! dump_complete "$tmp"; then
     rm -f "$tmp"
     err "The dump is incomplete"
     return 1
   fi
   mv -f "$tmp" "$file"
   fix_owner "$file"
-  prune_backups
   printf '%s\n' "$file"
 }
 
+# prune_backups [file to keep...]: keep the newest KEEP_BACKUPS dumps, and the files named.
+# backup_db doesn't prune by itself: a restore's safety dump mustn't prune the dump being restored.
 prune_backups() {
-  local n=0 name
+  local n=0 name keep
   for name in $(ls -1 "$BACKUP_DIR" | grep -E '^beacon-[0-9]{8}T[0-9]{6}Z-.*\.sql\.gz$' | sort -r); do
     n=$((n + 1))
-    if [ "$n" -gt "$KEEP_BACKUPS" ]; then
-      rm -f "$BACKUP_DIR/$name"
-      log "Removed old backup $name"
-    fi
+    [ "$n" -gt "$KEEP_BACKUPS" ] || continue
+    for keep in "$@"; do [ "$(basename "$keep")" != "$name" ] || continue 2; done
+    rm -f "$BACKUP_DIR/$name"
+    log "Removed old backup $name"
   done
 }
 
 # restore_db <file>: replace the database with a dump, in a fresh database (so tables created
-# by newer migrations don't linger). Beacon must be stopped.
+# by newer migrations don't linger). Beacon must be stopped. Returns 3 if it failed before the
+# database was touched (this restore didn't change it), 1 if it failed after it was dropped.
 restore_db() {
-  local file="$1"
+  local file="$1" dump="${1#"$STACK_DIR"/}" tag had_marker=0
+  check_dump "$file" || return 3
+  tag="$(env_get BEACON_IMAGE_TAG)"
+  [ ! -e "$RESTORING_FILE" ] || had_marker=1
+  # Before anything is dropped. If beaconctl is killed or the NAS restarts before the load ends,
+  # the database is gone or empty, and this keeps deploys and the updater from going on top of it.
+  if ! write_marker "$RESTORING_FILE" "A restore of $dump started and hasn't finished." \
+    "If beaconctl isn't running any more, it was interrupted, and the database may be empty or gone. Load the dump again:" \
+    "  beaconctl restore $dump --yes" \
+    "(afterwards it starts the version .env names: ${tag:+$IMAGE_REPO:}${tag:-none})"; then
+    err "Couldn't write $RESTORING_FILE (is the disk full?): not touching the database"
+    return 3
+  fi
+  if ! compose exec -T postgres psql --username=beacon --dbname=postgres --quiet --set ON_ERROR_STOP=1 \
+    --command 'DROP DATABASE IF EXISTS beacon WITH (FORCE)' > /dev/null; then
+    # Nothing was dropped, so RESTORING goes again (unless an earlier, interrupted restore left it).
+    [ "$had_marker" = 1 ] || rm -f "$RESTORING_FILE" 2> /dev/null || true
+    err "Couldn't drop the database to load $dump, so this restore didn't change it"
+    return 3
+  fi
   compose exec -T postgres psql --username=beacon --dbname=postgres --quiet --set ON_ERROR_STOP=1 \
-    --command 'DROP DATABASE IF EXISTS beacon WITH (FORCE)' \
     --command 'CREATE DATABASE beacon OWNER beacon' > /dev/null || return 1
-  gzip -dc "$file" |
+  # One explicit transaction, not --single-transaction: psql commits a --single-transaction
+  # load when its input ends, even if the stream was cut short (the client feeding it died). A
+  # BEGIN without its COMMIT is rolled back, so a cut stream leaves an empty database, never a
+  # partial one. COMMIT is only sent once the whole dump went through.
+  { printf 'BEGIN;\n' && gzip -dc "$file" && printf 'COMMIT;\n'; } |
     compose exec -T postgres psql --username=beacon --dbname=beacon --quiet --set ON_ERROR_STOP=1 \
-      --single-transaction > /dev/null || return 1
+      > /dev/null || return 1
+  rm -f "$RESTORING_FILE" 2> /dev/null ||
+    err "The restore finished, but $RESTORING_FILE couldn't be removed (is the disk full?): remove it by hand once that's fixed"
 }
 
 # ---------------------------------------------------------------- deploy
@@ -288,6 +580,25 @@ wait_healthy() {
   done
 }
 
+# keep_previous_image <tag>: a rollback starts the running version by its tag, so make sure the
+# tag still exists before that version is stopped. If someone removed it, it's put back from the
+# beacon container's image (what really runs), or else from :current.
+keep_previous_image() {
+  local tag="$1" cid id
+  [ -n "$tag" ] || return 0
+  docker_ image inspect "$IMAGE_REPO:$tag" > /dev/null 2>&1 && return 0
+  cid="$(compose ps --all --quiet beacon 2> /dev/null | head -n 1)"
+  id="$( [ -n "$cid" ] && docker_ inspect --format '{{.Image}}' "$cid" 2> /dev/null || true)"
+  if [ -n "$id" ] && docker_ tag "$id" "$IMAGE_REPO:$tag" > /dev/null 2>&1; then
+    log "$IMAGE_REPO:$tag was missing: tagged the beacon container's image again, so a rollback can start it"
+  elif docker_ image inspect "$IMAGE_REPO:current" > /dev/null 2>&1 &&
+    docker_ tag "$IMAGE_REPO:current" "$IMAGE_REPO:$tag" > /dev/null 2>&1; then
+    log "$IMAGE_REPO:$tag was missing: tagged $IMAGE_REPO:current again, so a rollback can start it"
+  else
+    log "Warning: $IMAGE_REPO:$tag is gone, so if this deploy fails nothing can be started again"
+  fi
+}
+
 already_running() {  # <tag> <revision>
   local cid
   [ "$(env_get BEACON_IMAGE_TAG)" = "$1" ] || return 1
@@ -299,7 +610,9 @@ already_running() {  # <tag> <revision>
 }
 
 # Remove old deploy images (beacon-staging:0.0.1-abc1234 and so on), newest KEEP_IMAGES kept.
-# Other tags (current, previous...) and other repositories are never touched.
+# Other tags (current, previous...) and other repositories are never touched. Removing an image's
+# last tag deletes it, so nothing is left dangling: there is no `docker image prune`, which would
+# reach other stacks' images too.
 prune_images() {
   local cur prev n=0 tag
   cur="$(env_get BEACON_IMAGE_TAG)"
@@ -310,13 +623,138 @@ prune_images() {
     if [ "$n" -le "$KEEP_IMAGES" ] || [ "$tag" = "$cur" ] || [ "$tag" = "$prev" ]; then continue; fi
     if docker_ image rm "$IMAGE_REPO:$tag" > /dev/null 2>&1; then log "Removed old image $IMAGE_REPO:$tag"; fi
   done
-  docker_ image prune --force --filter "label=org.opencontainers.image.title=beacon-server" > /dev/null 2>&1 || true
 }
+
+# The deploy in progress, for the recovery that runs if beaconctl stops unexpectedly (set -e, a
+# full disk, a bug) between stopping the old version and finishing. D_PHASE is "" when there is
+# nothing to undo, "stopped" while the old version is stopped and the database untouched, and
+# "started" once the new version has started (it may have migrated the database).
+D_PHASE=""
+D_KIND=""
+D_FROM=""
+D_TO=""
+D_OLD_RUNNING=0
+D_BACKUP=""
+
+# start_tag <tag>: start beacon-staging:<tag> and wait until it's healthy. The tag goes to
+# Compose directly, so this works even when .env can't be written.
+start_tag() {
+  BEACON_IMAGE_TAG="$1" compose up --detach --no-deps beacon &&
+    wait_healthy "$(image_label "$IMAGE_REPO:$1" "$REVISION_LABEL")"
+}
+
+# bring_back <why>: the new version never started, so the database is as the old version left
+# it. Start the old version again, if it was running. Returns 1, or 2 if a person is needed.
+bring_back() {
+  local why="$1"
+  if [ "$D_OLD_RUNNING" != 1 ] || [ -z "$D_FROM" ]; then
+    record "$D_KIND" "$D_FROM" "$D_TO" "failed ($why)"
+    err "Deploy of $IMAGE_REPO:$D_TO failed ($why)"
+    return 1
+  fi
+  log "Starting the previous version $IMAGE_REPO:$D_FROM again"
+  if start_tag "$D_FROM"; then
+    record_volume
+    record "$D_KIND" "$D_FROM" "$D_TO" "failed ($why; $D_FROM runs again)"
+    err "Deploy of $IMAGE_REPO:$D_TO failed ($why); $IMAGE_REPO:$D_FROM runs again"
+    return 1
+  fi
+  record "$D_KIND" "$D_FROM" "$D_TO" "failed ($why; $D_FROM didn't start again)"
+  needs_attention "Deploy of $IMAGE_REPO:$D_TO failed ($why) and $IMAGE_REPO:$D_FROM didn't start again. The database wasn't changed." \
+    "See beaconctl logs beacon, then start it: beaconctl compose up -d beacon" \
+    "Then: beaconctl resolve"
+  return 2
+}
+
+# roll_back <why>: the new version ran and may have migrated the database. Remove it, restore
+# the dump taken before it started, and start the old version. Returns 1, or 2 if a person is
+# needed.
+roll_back() {
+  local why="$1" dump="${D_BACKUP#"$STACK_DIR"/}" env_ok=1
+  # Removed, not just stopped: with restart: always, a reboot would bring a stopped container
+  # back, and if the restore below fails it would start on an empty database.
+  compose rm --stop --force beacon > /dev/null 2>&1 || compose stop beacon > /dev/null 2>&1 || true
+  # From here on .env names the version the dump goes with, so a restore that's interrupted and
+  # loaded again (as RESTORING says) starts that version, not the one that failed.
+  env_set BEACON_IMAGE_TAG "$D_FROM" || env_ok=0
+  log "Restoring the database from $dump"
+  local rrc=0 state
+  restore_db "$D_BACKUP" || rrc=$?
+  if [ "$rrc" != 0 ]; then
+    record "$D_KIND" "$D_FROM" "$D_TO" "failed ($why); DATABASE RESTORE FAILED"
+    if [ "$rrc" = 3 ] && [ ! -e "$RESTORING_FILE" ]; then
+      err "The dump couldn't be loaded, so Beacon stays stopped (the database wasn't touched)."
+      state="Deploy of $IMAGE_REPO:$D_TO failed, and the dump taken before it couldn't be loaded. The database wasn't touched, so it still holds what $IMAGE_REPO:$D_TO left (it may have migrated it). Beacon is stopped."
+    else
+      err "The database couldn't be restored, so Beacon stays stopped."
+      state="Deploy of $IMAGE_REPO:$D_TO failed and the database couldn't be restored, so Beacon is stopped."
+    fi
+    if [ "$env_ok" = 1 ]; then
+      needs_attention "$state" \
+        "Fix the cause (see: beaconctl logs postgres), then load the dump taken before the deploy:" \
+        "  beaconctl restore $dump --yes" \
+        "It starts ${D_FROM:+$IMAGE_REPO:}${D_FROM:-nothing (no version ran before)} again. Then: beaconctl resolve"
+    else
+      needs_attention "$state .env couldn't be updated either: it still names $IMAGE_REPO:$D_TO, the version that failed." \
+        "Fix the cause (see: beaconctl logs postgres), then set BEACON_IMAGE_TAG=$D_FROM in .env (otherwise the restore starts the failed version), and load the dump taken before the deploy:" \
+        "  beaconctl restore $dump --yes" \
+        "Then: beaconctl resolve"
+    fi
+    return 2
+  fi
+  log "Database restored"
+
+  if [ -z "$D_FROM" ]; then
+    record "$D_KIND" "$D_FROM" "$D_TO" "failed ($why; no previous version to start)"
+    err "Deploy failed and there's no previous version, so Beacon stays stopped. See: beaconctl logs beacon"
+    [ "$env_ok" = 1 ] || err "Couldn't write $ENV_FILE: empty BEACON_IMAGE_TAG in it by hand"
+    return 1
+  fi
+
+  log "Starting the previous version $IMAGE_REPO:$D_FROM"
+  if start_tag "$D_FROM"; then
+    record_volume
+    if [ "$env_ok" = 1 ]; then
+      record "$D_KIND" "$D_FROM" "$D_TO" "failed ($why; rolled back to $D_FROM)"
+    else
+      record "$D_KIND" "$D_FROM" "$D_TO" "failed ($why; rolled back to $D_FROM, but .env still names $D_TO)"
+      err "Couldn't write $ENV_FILE: set BEACON_IMAGE_TAG=$D_FROM in it by hand"
+    fi
+    err "Deploy of $IMAGE_REPO:$D_TO failed; $IMAGE_REPO:$D_FROM is running again with the database as it was."
+    return 1
+  fi
+  record "$D_KIND" "$D_FROM" "$D_TO" "failed ($why; previous version unhealthy too)"
+  err "$IMAGE_REPO:$D_FROM didn't become healthy either. See: beaconctl logs beacon"
+  local fix_env=""
+  [ "$env_ok" = 1 ] ||
+    fix_env=".env couldn't be updated and still names $IMAGE_REPO:$D_TO: set BEACON_IMAGE_TAG=$D_FROM in it."
+  needs_attention "Deploy of $IMAGE_REPO:$D_TO failed; the database was restored, but the previous version $IMAGE_REPO:$D_FROM isn't healthy either." \
+    "It's left running in case it recovers by itself: check beaconctl status and beaconctl logs beacon." \
+    ${fix_env:+"$fix_env"} \
+    "Once Beacon is healthy again: beaconctl resolve"
+  return 2
+}
+
+# EXIT trap while a deploy is in progress: beaconctl is stopping before the deploy finished.
+# Put the old version back (restoring the dump if the new one had started) and record it.
+on_deploy_exit() {
+  local rc=$? result=1
+  trap - EXIT
+  [ -n "$D_PHASE" ] || exit "$rc"
+  set +e
+  err "beaconctl stopped unexpectedly (exit $rc) while deploying $IMAGE_REPO:$D_TO: recovering"
+  case "$D_PHASE" in
+    stopped) bring_back "beaconctl stopped unexpectedly"; result=$? ;;
+    started) roll_back "beaconctl stopped unexpectedly"; result=$? ;;
+  esac
+  exit "$result"
+}
+
+deploy_finished() { D_PHASE=""; trap - EXIT; }
 
 # deploy_tag <tag> <kind>: the shared deploy sequence. The caller holds the lock.
 deploy_tag() {
-  local tag="$1" kind="$2" image="$IMAGE_REPO:$1" revision from_tag from_revision backup_file
-  local arch host_arch old_running=0
+  local tag="$1" kind="$2" image="$IMAGE_REPO:$1" revision from_tag backup_file arch host_arch rc=0
 
   docker_ image inspect "$image" > /dev/null 2>&1 ||
     die "$image isn't on this machine. Build or load it first (scripts/deploy-nas.sh does both)."
@@ -328,11 +766,16 @@ deploy_tag() {
 
   from_tag="$(env_get BEACON_IMAGE_TAG)"
   log "== $kind $image (commit $revision); running now: ${from_tag:-nothing}"
-  # From here on, a dropped SSH session or Ctrl-C must not leave the stack half-deployed.
-  trap '' HUP INT TERM
+  # From here on, a dropped SSH session or Ctrl-C must not leave the stack half-deployed (in the
+  # foreground too: see run_detached).
+  trap '' HUP INT TERM PIPE
 
   ensure_dirs
   start_postgres || { record "$kind" "$from_tag" "$tag" "failed (PostgreSQL not healthy)"; die "PostgreSQL didn't become healthy"; }
+  guard_empty_database "$from_tag" || {
+    record "$kind" "$from_tag" "$tag" "failed (couldn't query PostgreSQL)"
+    die "Couldn't ask PostgreSQL whether Beacon's database has data, so nothing was changed. See: beaconctl logs postgres"
+  }
 
   if already_running "$tag" "$revision"; then
     log "$image is already running and healthy: nothing to do"
@@ -340,8 +783,11 @@ deploy_tag() {
     return 0
   fi
 
+  keep_previous_image "$from_tag"
+  D_KIND="$kind" D_FROM="$from_tag" D_TO="$tag" D_OLD_RUNNING=0 D_BACKUP="" D_PHASE=stopped
+  trap on_deploy_exit EXIT
   if beacon_running; then
-    old_running=1
+    D_OLD_RUNNING=1
     log "Stopping the running version"
     compose stop beacon
   fi
@@ -349,27 +795,38 @@ deploy_tag() {
   log "Backing up the database"
   if ! backup_file="$(backup_db "${from_tag:-none}")"; then
     err "Backup failed: the deploy is cancelled"
-    if [ "$old_running" = 1 ]; then
-      log "Starting the previous version again"
-      compose up --detach --no-deps beacon || err "Couldn't restart $IMAGE_REPO:$from_tag"
-    fi
-    record "$kind" "$from_tag" "$tag" "failed (backup)"
-    return 1
+    bring_back "backup failed" || rc=$?
+    deploy_finished
+    return "$rc"
   fi
+  D_BACKUP="$backup_file"
   log "Backup saved: ${backup_file#"$STACK_DIR"/}"
+  prune_backups "$backup_file"
 
-  env_set BEACON_IMAGE_TAG "$tag"
+  if ! env_set BEACON_IMAGE_TAG "$tag"; then
+    err "Couldn't write $ENV_FILE (is the disk full?): the deploy is cancelled"
+    bring_back "couldn't write .env" || rc=$?
+    deploy_finished
+    return "$rc"
+  fi
+  D_PHASE=started
   log "Starting $image (it migrates the database on startup)"
-  if compose up --detach --no-deps beacon && wait_healthy "$revision"; then
-    docker_ tag "$image" "$IMAGE_REPO:current"
+  if start_tag "$tag"; then
+    deploy_finished
+    # Bookkeeping. The new version is healthy, so a failure here (a full disk...) is a warning.
+    docker_ tag "$image" "$IMAGE_REPO:current" > /dev/null 2>&1 ||
+      log "Warning: couldn't tag $image as $IMAGE_REPO:current"
     if [ -n "$from_tag" ] && [ "$from_tag" != "$tag" ]; then
-      env_set BEACON_PREVIOUS_TAG "$from_tag"
+      env_set BEACON_PREVIOUS_TAG "$from_tag" ||
+        log "Warning: couldn't write BEACON_PREVIOUS_TAG=$from_tag to $ENV_FILE"
       if docker_ image inspect "$IMAGE_REPO:$from_tag" > /dev/null 2>&1; then
-        docker_ tag "$IMAGE_REPO:$from_tag" "$IMAGE_REPO:previous"
+        docker_ tag "$IMAGE_REPO:$from_tag" "$IMAGE_REPO:previous" > /dev/null 2>&1 ||
+          log "Warning: couldn't tag $IMAGE_REPO:$from_tag as $IMAGE_REPO:previous"
       fi
     fi
     record "$kind" "$from_tag" "$tag" "ok"
-    prune_images
+    record_volume
+    prune_images || true
     log "== Deployed $image (commit $revision)"
     return 0
   fi
@@ -377,35 +834,9 @@ deploy_tag() {
   err "$image didn't become healthy: rolling back"
   log "Last log lines from the failed version:"
   compose logs --no-color --tail 40 beacon >&2 2>&1 || true
-  compose stop beacon || true
-
-  log "Restoring the database from ${backup_file#"$STACK_DIR"/}"
-  if ! restore_db "$backup_file"; then
-    record "$kind" "$from_tag" "$tag" "failed; DATABASE RESTORE FAILED"
-    err "The database couldn't be restored, so Beacon stays stopped."
-    err "Fix the cause, then run: beaconctl restore ${backup_file#"$STACK_DIR"/} --yes"
-    return 2
-  fi
-  log "Database restored"
-
-  if [ -z "$from_tag" ]; then
-    env_set BEACON_IMAGE_TAG ""
-    record "$kind" "$from_tag" "$tag" "failed (no previous version to start)"
-    err "Deploy failed and there's no previous version, so Beacon stays stopped. See: beaconctl logs beacon"
-    return 1
-  fi
-
-  env_set BEACON_IMAGE_TAG "$from_tag"
-  from_revision="$(image_label "$IMAGE_REPO:$from_tag" "$REVISION_LABEL")"
-  log "Starting the previous version $IMAGE_REPO:$from_tag"
-  if compose up --detach --no-deps beacon && wait_healthy "$from_revision"; then
-    record "$kind" "$from_tag" "$tag" "failed (rolled back to $from_tag)"
-    err "Deploy of $image failed; $IMAGE_REPO:$from_tag is running again with the database as it was."
-    return 1
-  fi
-  record "$kind" "$from_tag" "$tag" "failed (previous version unhealthy too)"
-  err "$IMAGE_REPO:$from_tag didn't become healthy either. See: beaconctl logs beacon"
-  return 2
+  roll_back "not healthy" || rc=$?
+  deploy_finished
+  return "$rc"
 }
 
 # ---------------------------------------------------------------- commands
@@ -415,14 +846,18 @@ cmd_deploy() {
   local tag
   tag="$(parse_tag "$1")"
   require_stack
+  run_detached deploy "$1"
   acquire_lock
+  refuse_if_attention
   deploy_tag "$tag" deploy
 }
 
 cmd_rollback() {
   [ $# -eq 0 ] || usage_error "rollback takes no arguments"
   require_stack
+  run_detached rollback
   acquire_lock
+  refuse_if_attention
   local prev
   prev="$(env_get BEACON_PREVIOUS_TAG)"
   [ -n "$prev" ] || die "No previous version is recorded in $ENV_FILE"
@@ -436,16 +871,25 @@ cmd_backup() {
   [ $# -eq 0 ] || usage_error "backup takes no arguments"
   require_stack
   acquire_lock
+  # The database is empty or incomplete then: a dump of it would only push good dumps out,
+  # perhaps the one RESTORING says to load.
+  if [ -e "$RESTORING_FILE" ]; then
+    err "Not backing up: a restore didn't finish (RESTORING), so the database is empty or incomplete. It says:"
+    sed 's/^/  /' "$RESTORING_FILE" >&2
+    err "Load that dump first: a restore that finishes removes RESTORING."
+    exit 3
+  fi
   ensure_dirs
-  start_postgres
+  start_postgres --no-recreate
   local file tag
   tag="$(env_get BEACON_IMAGE_TAG)"
   file="$(backup_db "${tag:-none}")"
+  prune_backups "$file"
   log "Backup saved: $file ($(du -h "$file" | cut -f1))"
 }
 
 cmd_restore() {
-  local file="" yes=0 arg tag safety
+  local file="" yes=0 arg tag safety rrc=0
   for arg in "$@"; do
     case "$arg" in
       --yes) yes=1 ;;
@@ -458,27 +902,57 @@ cmd_restore() {
   [ -f "$file" ] || [ -f "$BACKUP_DIR/$(basename "$file")" ] || die "No such dump: $file"
   [ -f "$file" ] || file="$BACKUP_DIR/$(basename "$file")"
   [ "$yes" = 1 ] || die "This replaces the whole database with $(basename "$file"). Run it again with --yes to confirm."
+  check_dump "$file" || die "Nothing was changed."
   require_stack
+  run_detached restore "$file" --yes
   acquire_lock
-  trap '' HUP INT TERM
+  trap '' HUP INT TERM PIPE
   ensure_dirs
   start_postgres
   tag="$(env_get BEACON_IMAGE_TAG)"
   log "Taking a safety backup of the current database first"
-  safety="$(backup_db "${tag:-none}-pre-restore")" || die "The safety backup failed; nothing was changed"
-  log "Safety backup: ${safety#"$STACK_DIR"/}"
-  if beacon_running; then
-    log "Stopping Beacon"
-    compose stop beacon
+  if safety="$(backup_db "${tag:-none}-pre-restore")"; then
+    log "Safety backup: ${safety#"$STACK_DIR"/}"
+  elif [ -e "$RESTORING_FILE" ]; then
+    # An earlier restore was interrupted and may have dropped the database: nothing to save then.
+    # (RESTORING alone doesn't skip the safety dump: it may be stale, over a live database.)
+    log "No safety backup: an earlier restore didn't finish (RESTORING), so there's no database to save"
+    safety=""
+  else
+    die "The safety backup failed; nothing was changed"
   fi
+  # Once more, now: if the dump changed or vanished meanwhile, stop while Beacon still runs.
+  check_dump "$file" || die "Nothing was changed: Beacon keeps running (the safety dump stays in backups/)."
+  log "Stopping Beacon"
+  # Removed, not just stopped: if the restore fails, a reboot mustn't bring it back (restart:
+  # always) on a half-empty database.
+  compose rm --stop --force beacon > /dev/null
   log "Restoring $(basename "$file")"
-  if ! restore_db "$file"; then
+  restore_db "$file" || rrc=$?
+  if [ "$rrc" != 0 ]; then
     record restore "$tag" "$(basename "$file")" "failed"
-    err "The restore failed and Beacon is stopped. To put the previous state back:"
-    err "  beaconctl restore ${safety#"$STACK_DIR"/} --yes"
+    err "The restore failed and Beacon is stopped."
+    if [ "$rrc" = 3 ] && [ ! -e "$RESTORING_FILE" ]; then
+      needs_attention "Restore of $(basename "$file") failed before the database was touched: it's unchanged, but Beacon is stopped." \
+        "Fix the cause (see the errors above and beaconctl logs postgres), then restore again, or start Beacon as it was: beaconctl compose up -d beacon" \
+        "Then: beaconctl resolve"
+    elif [ -n "$safety" ]; then
+      needs_attention "Restore of $(basename "$file") failed, so Beacon is stopped (the database may be empty)." \
+        "To put the database back as it was before the restore:" \
+        "  beaconctl restore ${safety#"$STACK_DIR"/} --yes" \
+        "Then: beaconctl resolve"
+    else
+      needs_attention "Restore of $(basename "$file") failed, so Beacon is stopped (the database is empty)." \
+        "Fix the cause (see: beaconctl logs postgres), then load a dump: beaconctl restore backups/<dump> --yes" \
+        "Then: beaconctl resolve"
+    fi
     return 2
   fi
   log "Database restored"
+  prune_backups "$file" "$safety"
+  if [ -e "$ATTENTION_FILE" ]; then
+    log "NEEDS_ATTENTION is still there: once everything works, clear it with beaconctl resolve"
+  fi
   if [ -z "$tag" ]; then
     record restore none "$(basename "$file")" "ok (no version to start)"
     log "No version is deployed yet: run beaconctl deploy <image>"
@@ -487,12 +961,15 @@ cmd_restore() {
   log "Starting $IMAGE_REPO:$tag"
   if compose up --detach --no-deps beacon && wait_healthy "$(image_label "$IMAGE_REPO:$tag" "$REVISION_LABEL")"; then
     record restore "$tag" "$(basename "$file")" "ok"
+    record_volume
     log "Restored $(basename "$file") and $IMAGE_REPO:$tag is running"
     return 0
   fi
   record restore "$tag" "$(basename "$file")" "restored, but $IMAGE_REPO:$tag is unhealthy"
-  err "$IMAGE_REPO:$tag isn't healthy with this database. If the dump comes from another version,"
-  err "deploy that version (its tag is in the file name), or restore ${safety#"$STACK_DIR"/}."
+  err "$IMAGE_REPO:$tag isn't healthy with this database."
+  needs_attention "Restored $(basename "$file"), but $IMAGE_REPO:$tag isn't healthy with it." \
+    "If the dump comes from another version: beaconctl resolve, then deploy that version (its tag is in the file name)." \
+    "Or put the database back as it was before the restore: beaconctl restore ${safety#"$STACK_DIR"/} --yes"
   return 2
 }
 
@@ -524,6 +1001,16 @@ cmd_status() {
   prev="$(env_get BEACON_PREVIOUS_TAG)"
   port="$(host_port)"
   body="$(health_json)"
+  if [ -e "$RESTORING_FILE" ]; then
+    echo "RESTORING (a restore didn't finish: deploys are stopped until one does)"
+    sed 's/^/  /' "$RESTORING_FILE"
+    echo
+  fi
+  if [ -e "$ATTENTION_FILE" ]; then
+    echo "NEEDS ATTENTION (deploys are stopped until a person runs: beaconctl resolve)"
+    sed 's/^/  /' "$ATTENTION_FILE"
+    echo
+  fi
   echo "Stack      $(env_get BEACON_STACK_DIR) (Compose project beacon-staging)"
   echo "URL        http://<nas>:$port"
   echo "Image      $IMAGE_REPO:${tag:-none}  (previous: ${prev:+$IMAGE_REPO:}${prev:-none})"
@@ -549,6 +1036,32 @@ cmd_status() {
     --format 'table {{.Names}}\t{{.Image}}\t{{.Status}}' 2>/dev/null || echo "Docker isn't reachable with '${DOCKER:-docker}'"
 }
 
+# resolve: a person has dealt with what NEEDS_ATTENTION describes; let deploys run again.
+cmd_resolve() {
+  [ $# -eq 0 ] || usage_error "resolve takes no arguments"
+  if [ ! -e "$ATTENTION_FILE" ]; then
+    log "Nothing needs attention"
+    return 0
+  fi
+  local first tag
+  first="$(head -n 1 "$ATTENTION_FILE")"
+  tag="$(env_get BEACON_IMAGE_TAG)"
+  log "Clearing NEEDS_ATTENTION:"
+  sed 's/^/  /' "$ATTENTION_FILE" >&2
+  rm -f "$ATTENTION_FILE"
+  record resolve "$tag" "$tag" "NEEDS_ATTENTION cleared (it said: ${first#* })"
+  if [ -e "$RESTORING_FILE" ]; then
+    log "RESTORING is still there: deploys stay stopped until a restore finishes (beaconctl status shows which)"
+  fi
+  if ! beacon_running; then
+    log "Beacon isn't running: restore a dump (beaconctl restore) or deploy a version (beaconctl deploy)"
+  fi
+  if [ -s "$STACK_DIR/updater/failed" ]; then
+    log "The updater won't retry $(cut -c1-7 "$STACK_DIR/updater/failed") until main moves; to retry it now: rm updater/failed"
+  fi
+  log "Deploys can run again"
+}
+
 cmd_logs() {
   compose --profile updater logs --no-color --tail "${TAIL:-200}" "$@"
 }
@@ -563,6 +1076,7 @@ main() {
     restore) cmd_restore "$@" ;;
     setup-token) cmd_setup_token "$@" ;;
     status) cmd_status "$@" ;;
+    resolve) cmd_resolve "$@" ;;
     logs) cmd_logs "$@" ;;
     compose) compose "$@" ;;
     help | -h | --help) usage ;;

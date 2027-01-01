@@ -2,10 +2,20 @@ import {createMemoryHistory, RouterProvider} from '@tanstack/react-router';
 import {render} from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import {createQueryClient} from '../lib/queryClient';
-import {createAppRouter} from '../router';
+import {preloadComposer} from '../composer';
+import {createAppRouter, preloadPages} from '../router';
+import {type MockApiOptions, mockApi} from './mockApi';
 
-/** Renders the whole app (real route tree, in-memory history) at `path`. */
-export function renderApp(path = '/') {
+// Pages are loaded lazily. Loading them all once, before any test runs, keeps that time out of
+// each test's own timeouts.
+await Promise.all([preloadPages(), preloadComposer()]);
+
+/**
+ * Renders the whole app (real route tree, in-memory history) at `path`, against a mock Beacon
+ * server: by default setup is complete and the organisation's owner is signed in.
+ */
+export function renderApp(path = '/', options: MockApiOptions = {}) {
+  const api = mockApi(options);
   // No retries in tests: failures show at once, and nothing keeps running after the test.
   const queryClient = createQueryClient({maxRetries: 0});
   const router = createAppRouter({
@@ -13,5 +23,5 @@ export function renderApp(path = '/') {
     history: createMemoryHistory({initialEntries: [path]})
   });
   const user = userEvent.setup();
-  return {user, router, queryClient, ...render(<RouterProvider router={router} />)};
+  return {api, user, router, queryClient, ...render(<RouterProvider router={router} />)};
 }
