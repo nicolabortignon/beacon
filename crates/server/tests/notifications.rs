@@ -475,14 +475,15 @@ async fn each_person_hears_of_a_comment_once_in_its_most_specific_way(db: PgPool
     );
 
     // Someone answered and mentioned in the same reply hears once. (Bo follows the post since
-    // his first comment, so Ada's comment told him too; Cy's, while that's unread, doesn't.)
+    // his first comment, so Ada's comment told him too, and then Cy's reply to her replaced
+    // that, as it was still unread.)
     let bos = app.comment(&bo, &post, "Bo's").await;
     app.reply(&cy, &post, &bos, &format!("{} right", mention(&bo, "Bo")))
         .await;
     let for_bo = kinds_of(&app, &bo).await;
     assert_eq!(
         for_bo,
-        told(&[("comment_reply", "Cy"), ("followed_post_comment", "Ada")])
+        told(&[("comment_reply", "Cy"), ("followed_post_comment", "Cy")])
     );
 }
 

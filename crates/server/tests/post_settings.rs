@@ -727,12 +727,20 @@ async fn a_follower_has_one_unread_comment_notification_per_post(db: PgPool) {
     app.comment(&cy, &post, "Second").await;
     app.comment(&dee, &post, "Third").await;
     app.comment(&dee, &other, "Elsewhere").await;
-    // One for each post, the first comment since: it leads to the rest.
+    // One for each post, about its newest comment: each new one replaces the one before.
+    let page = app.read(&bo, NOTIFICATIONS).await;
+    let excerpts: Vec<&Value> = page["items"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|n| &n["excerpt"])
+        .collect();
+    assert_eq!(excerpts, [&json!("Elsewhere"), &json!("Third")]);
     assert_eq!(
         told(&app, &bo).await,
         kinds(&[
             ("followed_post_comment", "Dee"),
-            ("followed_post_comment", "Cy")
+            ("followed_post_comment", "Dee")
         ])
     );
     // The author still hears of each.
@@ -753,6 +761,55 @@ async fn a_follower_has_one_unread_comment_notification_per_post(db: PgPool) {
     assert_eq!(unread(&app, &bo).await, 1);
     let page = app.read(&bo, NOTIFICATIONS).await;
     assert_eq!(page["items"][0]["excerpt"], "Fifth");
+}
+
+#[sqlx::test(migrator = "beacon_server::db::MIGRATOR")]
+#[cfg_attr(not(db_tests), ignore = "needs Postgres: set DATABASE_URL")]
+async fn marking_all_read_up_to_an_older_one_leaves_a_newer_comment_unread(db: PgPool) {
+    let Engines {
+        app,
+        ada,
+        bo,
+        cy,
+        dee,
+        group,
+    } = engines(db).await;
+    let post = app.write(&ada, &group, "Plans").await;
+    app.comment(&bo, &post, "First").await;
+    app.comment(&cy, &post, "Second").await;
+    // Bo's list shows the notification about Cy's comment...
+    let shown = app.read(&bo, NOTIFICATIONS).await["items"][0]["id"].clone();
+    let events = |person: Uuid| {
+        sqlx::query_scalar::<_, i64>(
+            "select count(*) from realtime_outbox \
+             where user_id = $1 and kind = 'notification.created'",
+        )
+        .bind(person)
+        .fetch_one(&app.db)
+    };
+    let before = events(bo.id).await.unwrap();
+
+    // ...when Dee comments, and Bo marks all read up to the one he was shown.
+    let third = app.comment(&dee, &post, "Third").await;
+    assert_eq!(events(bo.id).await.unwrap(), before + 1, "one event for it");
+    send_ok(
+        &app,
+        bo.post(&format!("{NOTIFICATIONS}/read"))
+            .json(json!({"upTo": shown})),
+    )
+    .await;
+
+    // Dee's comment is still unread, in a notification newer than the one he was shown.
+    assert_eq!(unread(&app, &bo).await, 1);
+    let page = app.read(&bo, NOTIFICATIONS).await;
+    let list = page["items"].as_array().unwrap();
+    assert_eq!(list.len(), 1, "it replaced the one about Cy's: {list:?}");
+    assert_ne!(list[0]["id"], shown);
+    assert_eq!(list[0]["kind"], "followed_post_comment");
+    assert_eq!(list[0]["actor"]["id"], json!(dee.id));
+    assert_eq!(list[0]["commentId"], third["id"]);
+    assert_eq!(list[0]["excerpt"], "Third");
+    assert_eq!(list[0]["readAt"], Value::Null);
 }
 
 #[sqlx::test(migrator = "beacon_server::db::MIGRATOR")]

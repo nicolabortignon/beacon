@@ -213,9 +213,9 @@ enum Reach {
 /// Writes `kind` notifications from `actor` about `post` (and `comment`) for those of
 /// `recipients` that [`crate::policy::notify`] lets be told (never about a post they've muted)
 /// and `reach` reaches, skipping anyone who already has one it dedupes with: one per person per
-/// comment, whatever the kind, one per person per post for each post kind, and for
-/// `followed_post_comment` none while they have an unread one about the post that still shows. So
-/// writing the most specific kind first decides which one a person gets. People are locked
+/// comment, whatever the kind, and one per person per post for each post kind. So writing the
+/// most specific kind first decides which one a person gets. A `followed_post_comment` replaces
+/// the unread ones its recipient had about the post ([`replace_unread_followed`]). People are locked
 /// (`for key share`) in ID order, as every writer takes them, so anyone deleted meanwhile
 /// (removing sample data deletes people) is left out rather than failing the write. Returns what
 /// it wrote, after handing it to the realtime hook.
@@ -240,12 +240,6 @@ async fn write(
          where p.id = $3 and u.id = any($5) and ",
         sql_notify!("$2"),
         " and (not $6 or s.state = 'following') \
-         and ($1 <> 'followed_post_comment' or not exists ( \
-             select 1 from notifications o join comments oc on oc.id = o.comment_id \
-             left join comments opc on opc.id = oc.parent_id \
-             where o.recipient_id = u.id and o.post_id = p.id \
-               and o.kind = 'followed_post_comment' and o.read_at is null \
-               and oc.deleted_at is null and opc.deleted_at is null)) \
          order by u.id for key share of u \
          on conflict do nothing \
          returning id, recipient_id, kind"
@@ -258,8 +252,39 @@ async fn write(
     .bind(reach == Reach::Following)
     .fetch_all(&mut *conn)
     .await?;
+    if kind == NotificationKind::FollowedPostComment {
+        replace_unread_followed(conn, post, &created).await?;
+    }
     announce_created(conn, &created).await?;
     Ok(created)
+}
+
+/// Keeps one unread `followed_post_comment` per person per post: each one just written in
+/// `created` replaces the unread ones its recipient had about `post`, so it's about the newest
+/// comment, and, being newer than any notification already shown, marking all read "up to" one of
+/// those leaves it unread.
+async fn replace_unread_followed(
+    conn: &mut PgConnection,
+    post: Uuid,
+    created: &[Created],
+) -> Result<(), sqlx::Error> {
+    if created.is_empty() {
+        return Ok(());
+    }
+    let (ids, recipients): (Vec<Uuid>, Vec<Uuid>) = created
+        .iter()
+        .map(|created| (created.id, created.recipient_id))
+        .unzip();
+    sqlx::query(
+        "delete from notifications where post_id = $1 and recipient_id = any($2) \
+         and kind = 'followed_post_comment' and read_at is null and id <> all($3)",
+    )
+    .bind(post)
+    .bind(&recipients)
+    .bind(&ids)
+    .execute(conn)
+    .await
+    .map(drop)
 }
 
 /// The realtime hook (Aldebaran): called once per batch, in the transaction that wrote
