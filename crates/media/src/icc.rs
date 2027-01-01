@@ -145,7 +145,9 @@ pub(crate) fn sanitise(profile: &[u8], channels: usize) -> Option<Vec<u8>> {
         seen.push(signature);
         if let Some((_, types)) = COLOUR_TAGS.iter().find(|(tag, _)| *tag == signature) {
             let kind = types.iter().find(|kind| data.starts_with(&kind[..]))?;
-            kept.push((signature, offset, tag_size(kind, data)?));
+            // Every type starts with its signature and four reserved bytes.
+            let size = tag_size(kind, data).filter(|&size| size >= 8)?;
+            kept.push((signature, offset, size));
         }
     }
     let has = |tag: &[u8; 4]| kept.iter().any(|(signature, ..)| *signature == tag);
@@ -192,6 +194,8 @@ pub(crate) fn sanitise(profile: &[u8], channels: usize) -> Option<Vec<u8>> {
             Some(&(_, at)) => at,
             None => {
                 let at = append(&mut out, &profile[offset..offset + size]);
+                // Reserved, so zero, whatever the upload had there.
+                out[at + 4..at + 8].fill(0);
                 copied.push(((offset, size), at));
                 at
             }
@@ -545,6 +549,23 @@ mod tests {
             rest[*offset..offset + data.len()].fill(0);
         }
         assert!(rest.iter().all(|&b| b == 0));
+    }
+
+    #[test]
+    fn reserved_bytes_are_zeroed() {
+        // Every tag type's bytes 4 to 7 are reserved, and must be zero.
+        let mut red = xyz(0x6FA2, 0x38F5, 0x0390);
+        red[4..8].copy_from_slice(b"SEC!");
+        let kept = sanitise(&with_tag(b"rXYZ", red.clone()), 3).unwrap();
+        let kept_red = tags(&kept)
+            .into_iter()
+            .find(|(s, ..)| s == b"rXYZ")
+            .unwrap();
+        red[4..8].fill(0);
+        assert_eq!(kept_red.2, red);
+        assert!(!contains(&kept, b"SEC!"));
+        // A tag too short to have them drops the profile, whatever its type.
+        assert_eq!(sanitise(&with_tag(b"A2B0", b"mAB \0\0".to_vec()), 3), None);
     }
 
     #[test]
