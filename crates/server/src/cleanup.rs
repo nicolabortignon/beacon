@@ -96,9 +96,12 @@ async fn clean_up(db: &PgPool, media: &Media) -> anyhow::Result<Report> {
             .execute(db)
             .await?
             .rows_affected();
+    // Preview images are never attached: `attached_at is null` changes nothing but lets
+    // `media_unattached_idx` find them.
     let unused_images: Vec<String> = sqlx::query_scalar(
         "delete from media m \
-         where m.owner_id is null and m.created_at < now() - interval '1 hour' \
+         where m.owner_id is null and m.attached_at is null \
+           and m.created_at < now() - interval '1 hour' \
            and not exists (select 1 from link_previews lp where lp.image_media_id = m.id) \
          returning m.storage_key",
     )

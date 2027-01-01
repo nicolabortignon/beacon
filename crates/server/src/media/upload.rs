@@ -18,7 +18,7 @@ use super::multipart::{self, FRAMING_LIMIT, FileUpload, Refusal};
 use super::pipeline::{self, ProcessedImage, Sniffed, VariantName};
 use super::processing;
 use super::store::storage_key;
-use super::{Attachment, MIN_FREE_SPACE, Media, MediaRow};
+use super::{Attachment, Media, MediaRow};
 use crate::AppState;
 use crate::auth::rate_limit::{self, Limit};
 use crate::auth::session::AuthSession;
@@ -81,19 +81,18 @@ pub(crate) async fn create(
         .rate_limiter()
         .check(&[(Limit::Upload, rate_limit::user_key(auth.user.id))])?;
     let max = media.upload_max_bytes();
-    if content_length(request.headers()).is_some_and(|length| length > max + MULTIPART_OVERHEAD) {
+    let length = content_length(request.headers());
+    if length.is_some_and(|length| length > max + MULTIPART_OVERHEAD) {
         return Err(ApiError::UploadTooLarge);
     }
     let boundary = boundary(request.headers())?;
-    let free = media
-        .free_space()
-        .map_err(|error| anyhow::Error::new(error).context("can't measure the media volume"))?;
-    if free < MIN_FREE_SPACE {
-        tracing::warn!(free, "uploads refused: the media volume is nearly full");
-        return Err(ApiError::StorageFull);
-    }
+    // Room for the whole body (the largest one allowed when its length isn't declared), held
+    // until the upload is stored or given up.
+    let reservation = media.reserve_upload(length.unwrap_or(max + MULTIPART_OVERHEAD))?;
     let received = receive(&media, request, boundary, max).await?;
     let attachment = store(&auth, &media, received).await?;
+    // Stored: the volume's free space counts it now.
+    drop(reservation);
     Ok((StatusCode::CREATED, Json(attachment)))
 }
 

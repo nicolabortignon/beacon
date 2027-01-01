@@ -16,6 +16,7 @@ use std::collections::BTreeMap;
 use std::fmt;
 use std::io;
 use std::sync::Arc;
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::Duration;
 
 use axum::extract::FromRequestParts;
@@ -33,7 +34,8 @@ use crate::http::ApiError;
 use pipeline::{ProcessedImage, VariantName};
 use store::MediaStore;
 
-/// Uploads are refused (`storage_full`) when the media volume has less than this free.
+/// Uploads are refused (`storage_full`) when the media volume would have less than this free
+/// once they and the uploads in progress are stored.
 pub const MIN_FREE_SPACE: u64 = 2 * 1024 * 1024 * 1024;
 /// Bytes that images being processed may take in memory at once: each one's decoded size as
 /// `beacon-media` estimates it from the header, plus its file. It covers the worst single image:
@@ -59,6 +61,8 @@ struct Inner {
     store: Arc<dyn MediaStore>,
     upload_max_bytes: u64,
     free_space: Box<dyn Fn() -> io::Result<u64> + Send + Sync>,
+    /// Bytes of the media volume held for uploads in progress.
+    uploads_in_flight: AtomicU64,
     /// [`PROCESSING_BUDGET`], one permit a byte.
     budget: Arc<Semaphore>,
     /// [`IMAGES_AT_ONCE`].
@@ -77,6 +81,7 @@ impl Media {
                 store,
                 upload_max_bytes,
                 free_space: Box::new(move || measured.available_space()),
+                uploads_in_flight: AtomicU64::new(0),
                 budget: Arc::new(Semaphore::new(
                     usize::try_from(PROCESSING_BUDGET).expect("the budget fits in memory"),
                 )),
@@ -128,6 +133,43 @@ impl Media {
         (self.inner.free_space)()
     }
 
+    /// Holds `bytes` of the media volume for an upload until the returned reservation is
+    /// dropped, however the upload ends. Refused (`storage_full`) when the volume's free space
+    /// doesn't cover [`MIN_FREE_SPACE`], the uploads already in progress and this one, so
+    /// uploads running at once can't take it under the margin together.
+    pub(crate) fn reserve_upload(&self, bytes: u64) -> Result<UploadReservation, ApiError> {
+        // Added first, then compared: of uploads reserving at once, each counts every one that
+        // added before it, so together they can't go past the margin. A refused one backs out
+        // when its reservation is dropped.
+        let before = self
+            .inner
+            .uploads_in_flight
+            .fetch_add(bytes, Ordering::SeqCst);
+        let reservation = UploadReservation {
+            media: self.clone(),
+            bytes,
+        };
+        let free = self
+            .free_space()
+            .map_err(|error| anyhow::Error::new(error).context("can't measure the media volume"))?;
+        if free < MIN_FREE_SPACE.saturating_add(before).saturating_add(bytes) {
+            tracing::warn!(
+                free,
+                in_flight = before,
+                upload = bytes,
+                "uploads refused: the media volume is nearly full"
+            );
+            return Err(ApiError::StorageFull);
+        }
+        Ok(reservation)
+    }
+
+    /// Bytes of the media volume held for uploads in progress right now, for tests and
+    /// diagnostics.
+    pub fn uploads_in_flight(&self) -> u64 {
+        self.inner.uploads_in_flight.load(Ordering::SeqCst)
+    }
+
     /// Bytes of the processing budget not in use right now, for tests and diagnostics.
     pub fn budget_free(&self) -> u64 {
         self.inner.budget.available_permits() as u64
@@ -149,6 +191,23 @@ impl Media {
 
     pub(crate) fn max_image_file(&self) -> u64 {
         self.inner.max_image_file
+    }
+}
+
+/// Room on the media volume held for an upload in progress (see [`Media::reserve_upload`]),
+/// given back when dropped: once the upload is stored or fails, or its request is cancelled.
+#[must_use = "the room is given back as soon as this is dropped"]
+pub(crate) struct UploadReservation {
+    media: Media,
+    bytes: u64,
+}
+
+impl Drop for UploadReservation {
+    fn drop(&mut self) {
+        self.media
+            .inner
+            .uploads_in_flight
+            .fetch_sub(self.bytes, Ordering::SeqCst);
     }
 }
 
