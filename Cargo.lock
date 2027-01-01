@@ -219,6 +219,13 @@ dependencies = [
 ]
 
 [[package]]
+name = "beacon-linkpreview"
+version = "0.0.2"
+dependencies = [
+ "url",
+]
+
+[[package]]
 name = "beacon-server"
 version = "0.0.2"
 dependencies = [
