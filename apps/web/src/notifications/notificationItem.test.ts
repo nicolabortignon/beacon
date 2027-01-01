@@ -20,6 +20,10 @@ describe('notificationItem', () => {
     expect(sentence('poll_closed')).toBe('Theo Mensah closed a poll you voted in, in Design');
   });
 
+  it('still says who and where for a kind added to the server since this was built', () => {
+    expect(sentence('post_reaction' as NotificationKind)).toBe('Theo Mensah was active in Design');
+  });
+
   it('keeps the excerpt, the time and whether it’s been read', () => {
     const unread = notificationItem(notificationFixture(1, {excerpt: 'Launch on Friday?'}));
     const read = notificationItem(

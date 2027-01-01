@@ -15,6 +15,9 @@ const ACTIONS: Readonly<Record<NotificationKind, string>> = {
   poll_closed: 'closed a poll you voted in, in'
 };
 
+/** For a kind the server has added since this app was built: still who, and where. */
+const UNKNOWN_ACTION = 'was active in';
+
 /** Where a notification leads: its post, or its comment in place on the post's page. */
 function hrefOf({postId, commentId, commentParentId}: Notification): NotificationItem['href'] {
   if (commentId === null) return postHref(postId);
@@ -28,7 +31,8 @@ export function notificationItem(notification: Notification): NotificationItem {
   return {
     id: notification.id,
     actorName: notification.actor.displayName,
-    action: ACTIONS[notification.kind],
+    // Newer servers may send kinds this app doesn't know yet.
+    action: ACTIONS[notification.kind] ?? UNKNOWN_ACTION,
     target: notification.group.name,
     excerpt: notification.excerpt ?? undefined,
     createdAt: notification.createdAt,
