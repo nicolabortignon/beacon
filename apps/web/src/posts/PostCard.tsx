@@ -21,6 +21,7 @@ import {groupHref, personHref, postHref} from '../lib/links';
 import {forgetPost, postsApi, storePost} from '../lib/posts';
 import {toast} from '../lib/toast';
 import {BeaconMarkdown} from './BeaconMarkdown';
+import type {CommentTarget} from './engagement/comments/Comments';
 import {PostEngagement} from './engagement/PostEngagement';
 import {usePollMenu} from './engagement/poll/usePollMenu';
 import {useViewReport} from './engagement/useViewReport';
@@ -93,6 +94,8 @@ export interface PostCardProps {
   articleRef?: Ref<HTMLElement>;
   /** Show the comments from the start, as the post's own page does. */
   showComments?: boolean;
+  /** With `showComments`: a comment a link points to, shown in place and focused. */
+  commentTarget?: CommentTarget;
 }
 
 /**
@@ -108,7 +111,8 @@ export const PostCard = memo(function PostCard({
   isFirstNew = false,
   onDeleted,
   articleRef,
-  showComments = false
+  showComments = false,
+  commentTarget
 }: PostCardProps) {
   const titleId = useId();
   const bodyId = useId();
@@ -191,7 +195,12 @@ export const PostCard = memo(function PostCard({
           )}
         </div>
         {!isEditing && <PostMedia attachments={post.attachments} linkPreview={post.linkPreview} />}
-        <PostEngagement post={post} showComments={showComments} questionId={bodyId} />
+        <PostEngagement
+          post={post}
+          showComments={showComments}
+          commentTarget={commentTarget}
+          questionId={bodyId}
+        />
       </div>
     </article>
   );

@@ -121,9 +121,22 @@ const homeRoute = createRoute({
   component: pages.home
 });
 
+const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+
+/** A UUID from the address, or undefined for anything else. */
+function idParam(value: unknown): string | undefined {
+  return typeof value === 'string' && UUID.test(value) ? value.toLowerCase() : undefined;
+}
+
 const postRoute = createRoute({
   getParentRoute: () => shellRoute,
   path: 'posts/$id',
+  // A comment to show in place (a notification links to it): `comment`, and `reply` for a reply
+  // in its thread. Every key is set explicitly: the router merges this over the raw parameters.
+  validateSearch: (search: Record<string, unknown>): {comment?: string; reply?: string} => {
+    const comment = idParam(search.comment);
+    return {comment, reply: comment ? idParam(search.reply) : undefined};
+  },
   component: pages.post
 });
 

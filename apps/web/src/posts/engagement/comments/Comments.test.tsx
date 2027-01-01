@@ -30,7 +30,7 @@ import {
 import {json, type MockRequest, type MockRoutes, noContent, problem} from '../../../test/mockApi';
 import {renderComponent} from '../../../test/renderComponent';
 import {writeOverFetches} from '../cacheWrites';
-import {Comments} from './Comments';
+import {type CommentTarget, Comments, commentAnchorId} from './Comments';
 import {commentKeys} from './commentsCache';
 import {preloadCommentEditor} from './LazyCommentEditor';
 import {type UnsentComment, unsentCommentKey} from './unsentComments';
@@ -73,9 +73,9 @@ function Closable({post: shown}: {post: Post}) {
 function renderComments(
   routes: MockRoutes = {},
   shown: Post = post,
-  {closable = false}: {closable?: boolean} = {}
+  {closable = false, target}: {closable?: boolean; target?: CommentTarget} = {}
 ) {
-  const ui = closable ? <Closable post={shown} /> : <Comments post={shown} />;
+  const ui = closable ? <Closable post={shown} /> : <Comments post={shown} target={target} />;
   const rendered = renderComponent(ui, {
     routes: {
       [LIST]: () => json(commentsPageFixture([commentFixture(1), commentFixture(2)])),
@@ -893,5 +893,92 @@ describe('Comments', () => {
     await waitFor(() =>
       expect(api.calls('PUT /api/v1/comments/:id/reaction')[0]?.params.id).toBe(commentId(1))
     );
+  });
+});
+
+describe('a comment a link points to', () => {
+  /** Comments a page at a time: `comments[0]` is the latest page, each after it an earlier one. */
+  function pagesOf(comments: Comment[][]) {
+    return ({url}: MockRequest) => {
+      const page = Number(url.searchParams.get('before') ?? 0);
+      return json(
+        commentsPageFixture(comments[page] ?? [], {
+          olderCursor: page + 1 < comments.length ? String(page + 1) : null
+        })
+      );
+    };
+  }
+
+  it('loads earlier comments until it’s there, then brings it into view and focuses it', async () => {
+    const target = commentFixture(1);
+    const {api} = renderComments(
+      {[LIST]: pagesOf([[commentFixture(3), commentFixture(4)], [target, commentFixture(2)]])},
+      post,
+      {target: {commentId: target.id}}
+    );
+
+    await waitFor(() =>
+      expect(document.activeElement?.id).toBe(commentAnchorId(target.id))
+    );
+    expect(document.activeElement?.textContent).toContain('Comment number 1');
+    expect(api.calls(LIST)).toHaveLength(2);
+  });
+
+  it('opens the thread a reply is in, loading more of it until the reply is there', async () => {
+    const top = commentFixture(1, {replyCount: 3});
+    const reply = commentFixture(4, {parentId: top.id});
+    const {api} = renderComments(
+      {
+        [LIST]: () => json(commentsPageFixture([top])),
+        [REPLIES]: ({url}) =>
+          url.searchParams.get('cursor') === 'more'
+            ? json({items: [reply], nextCursor: null})
+            : json({
+                items: [commentFixture(2, {parentId: top.id}), commentFixture(3, {parentId: top.id})],
+                nextCursor: 'more'
+              })
+      },
+      post,
+      {target: {commentId: top.id, replyId: reply.id}}
+    );
+
+    await waitFor(() => expect(document.activeElement?.id).toBe(commentAnchorId(reply.id)));
+    expect(screen.getByRole('button', {name: 'Hide replies'}).getAttribute('aria-expanded')).toBe(
+      'true'
+    );
+    expect(api.calls(REPLIES)).toHaveLength(2);
+  });
+
+  it('stops looking after ten more pages', async () => {
+    const pages = Array.from({length: 15}, (_, page) => [commentFixture(100 - page)]);
+    const {api} = renderComments({[LIST]: pagesOf(pages)}, post, {
+      target: {commentId: commentId(1)}
+    });
+
+    await waitFor(() => expect(api.calls(LIST)).toHaveLength(11));
+    await new Promise(resolve => setTimeout(resolve, 50));
+    expect(api.calls(LIST)).toHaveLength(11);
+    expect(screen.getByRole('button', {name: 'View earlier comments'})).toBeDefined();
+  });
+
+  it('focuses it only once, however often the comments are refreshed', async () => {
+    vi.useFakeTimers({shouldAdvanceTime: true});
+    try {
+      const target = commentFixture(2);
+      const {api, user} = renderComments(
+        {[LIST]: () => json(commentsPageFixture([commentFixture(1), target]))},
+        post,
+        {target: {commentId: target.id}}
+      );
+      await waitFor(() => expect(document.activeElement?.id).toBe(commentAnchorId(target.id)));
+      await user.click(await screen.findByRole('textbox', {name: 'Write a comment'}, EDITOR_LOADS));
+
+      await act(() => vi.advanceTimersByTimeAsync(60_000));
+
+      await waitFor(() => expect(api.calls(LIST)).toHaveLength(2));
+      expect(document.activeElement?.getAttribute('role')).toBe('textbox');
+    } finally {
+      vi.useRealTimers();
+    }
   });
 });
