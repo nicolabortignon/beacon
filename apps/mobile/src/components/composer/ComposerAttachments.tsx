@@ -12,7 +12,7 @@ import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { MediaIcon } from '@/components/media/MediaIcon';
 import { useMediaSource } from '@/components/media/hooks';
 import { fileTypeFor, formatFileSize } from '@/lib/attachments/files';
-import { cleanAltText, type DraftAttachment } from '@/lib/attachments/state';
+import { attachmentsStatus, cleanAltText, type DraftAttachment } from '@/lib/attachments/state';
 import type { ComposerMedia } from '@/lib/composer/useComposerMedia';
 import { imagePathFor } from '@/lib/media/urls';
 
@@ -75,14 +75,7 @@ export function ComposerAttachments({ media, disabled = false }: ComposerAttachm
 
   if (items.length === 0) return null;
   const editing = describing === null ? null : (items.find((item) => item.key === describing) ?? null);
-  const status =
-    summary.failed > 0
-      ? summary.failed === 1
-        ? '1 attachment wasn’t uploaded. Retry or remove it to post.'
-        : `${summary.failed} attachments weren’t uploaded. Retry or remove them to post.`
-      : summary.pending > 0
-        ? `Uploading ${summary.pending} of ${summary.total}…`
-        : `${summary.total} of ${MEDIA_LIMITS.maxAttachments} attachments`;
+  const status = attachmentsStatus(summary);
 
   return (
     <View style={{ gap: spacing[100] }}>
@@ -174,7 +167,7 @@ function Tile({ item, name, disabled, onRemove, onRetry, onDescribe }: TileProps
             <Text variant="metaSmall" numberOfLines={2} style={{ color: colors.neutralContent }}>
               {file.name}
             </Text>
-            {file.size > 0 ? <Text variant="metaSmall">{formatFileSize(file.size)}</Text> : null}
+            {file.size > 0 ? <Text variant="meta">{formatFileSize(file.size)}</Text> : null}
           </View>
         )}
         {item.status === 'preparing' || item.status === 'queued' || uploading ? (
@@ -274,6 +267,8 @@ function AltTextEditor({ item, onCancel, onSave }: { item: DraftAttachment; onCa
             value={text}
             onChangeText={(value) => setText(cleanAltText(value))}
             autoFocus
+            // Wraps so a long description can be read back; Return still saves, as it stays one line.
+            multiline
             returnKeyType="done"
             onSubmitEditing={() => onSave(text)}
             submitBehavior="blurAndSubmit"

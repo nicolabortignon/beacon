@@ -6,6 +6,7 @@ import {
   attachmentInputs,
   attachmentsChanged,
   attachmentsReducer,
+  attachmentsStatus,
   cleanAltText,
   limitNotice,
   slotsFor,
@@ -164,6 +165,15 @@ describe('the limit', () => {
       items: Array.from({ length: 12 }, (_, index) => ({ key: `k${index}`, file: file(`${index}.jpg`), preparing: false })),
     });
     expect(state.items).toHaveLength(MEDIA_LIMITS.maxAttachments);
+  });
+});
+
+describe('the status line', () => {
+  it('says what’s still uploading, what failed, or how many are attached', () => {
+    expect(attachmentsStatus({ total: 5, pending: 2, uploading: 2, failed: 0, done: 3 })).toBe('2 of 5 still uploading…');
+    expect(attachmentsStatus({ total: 5, pending: 1, uploading: 1, failed: 1, done: 3 })).toBe('1 attachment wasn’t uploaded. Retry or remove it to post.');
+    expect(attachmentsStatus({ total: 5, pending: 0, uploading: 0, failed: 2, done: 3 })).toBe('2 attachments weren’t uploaded. Retry or remove them to post.');
+    expect(attachmentsStatus({ total: 3, pending: 0, uploading: 0, failed: 0, done: 3 })).toBe('3 of 10 attachments');
   });
 });
 

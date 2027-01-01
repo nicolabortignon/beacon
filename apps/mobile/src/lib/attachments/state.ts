@@ -148,6 +148,14 @@ export interface AttachmentsSummary {
   readonly done: number;
 }
 
+/** The line under the composer's attachments: what failed, what's still uploading, or how many there are. */
+export function attachmentsStatus(summary: AttachmentsSummary): string {
+  if (summary.failed === 1) return '1 attachment wasn’t uploaded. Retry or remove it to post.';
+  if (summary.failed > 1) return `${summary.failed} attachments weren’t uploaded. Retry or remove them to post.`;
+  if (summary.pending > 0) return `${summary.pending} of ${summary.total} still uploading…`;
+  return `${summary.total} of ${MEDIA_LIMITS.maxAttachments} attachments`;
+}
+
 export function summarise(items: readonly DraftAttachment[]): AttachmentsSummary {
   let pending = 0;
   let uploading = 0;
