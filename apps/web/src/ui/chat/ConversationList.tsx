@@ -169,7 +169,9 @@ export function ConversationList({
       renderEmptyState={() => (
         <IllustratedMessage>
           <Heading level={2}>No conversations yet</Heading>
-          <Content>Conversations you start or are added to appear here.</Content>
+          <Content>
+            Start one with New chat, or with Message on a colleague’s profile.
+          </Content>
         </IllustratedMessage>
       )}>
       {item => <ConversationListItem {...item} now={now} />}
