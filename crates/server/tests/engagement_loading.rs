@@ -206,6 +206,15 @@ async fn a_feed_page_of_50_posts_loads_its_engagement_in_as_many_queries_as_5(db
 
     assert_eq!(small["items"].as_array().unwrap().len(), 5);
     assert_eq!(full["items"].as_array().unwrap().len(), 50);
+    // Pages without polls skip the options query, so the small page has a poll too.
+    assert!(
+        small["items"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|post| post["poll"].is_object()),
+        "both pages load polls"
+    );
     assert!(small_statements > 0, "the recorder hears sqlx");
     assert_eq!(
         full_statements, small_statements,
