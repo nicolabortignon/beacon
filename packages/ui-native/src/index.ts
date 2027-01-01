@@ -1,4 +1,4 @@
-export { ActionButton, ProgressCircle, type ActionButtonProps, type ProgressCircleProps } from './ActionButton';
+export { ActionButton, type ActionButtonProps } from './ActionButton';
 export { ActionSheet, type ActionSheetAction, type ActionSheetProps } from './ActionSheet';
 export { AnnouncementBanner, type AnnouncementBannerProps } from './AnnouncementBanner';
 export { ANNOUNCEMENT_ACKNOWLEDGED_MESSAGE, ANNOUNCEMENT_DISMISSED_MESSAGE, announcementDoneMessage } from './announcementBannerModel';
@@ -19,6 +19,9 @@ export { Meter, type MeterProps } from './Meter';
 export type { MeterSize, MeterVariant } from './meterModel';
 export { NotificationBadge, type NotificationBadgeProps } from './NotificationBadge';
 export { NotificationListItem, type NotificationListItemProps } from './NotificationListItem';
+export { ProgressBar, type ProgressBarProps } from './ProgressBar';
+export { ProgressCircle, type ProgressCircleProps } from './ProgressCircle';
+export type { LegacyProgressCircleSize, ProgressBarSize, ProgressCircleSize, ProgressStaticColor } from './progressModel';
 export { RadioGroup, type RadioGroupOption, type RadioGroupProps } from './RadioGroup';
 export { SearchField, type SearchFieldProps } from './SearchField';
 export { SegmentedControl, type SegmentedControlOption, type SegmentedControlProps } from './SegmentedControl';

@@ -1,8 +1,8 @@
-// Spectrum 2 motion for the kit's components (playbook §2.6): the curves and durations, and whether
-// the person has asked for less motion. Tray, ProgressCircle and ProgressBar share these.
+// Spectrum 2 motion for the kit's components (playbook §2.6): the curves and durations, whether the
+// person has asked for less motion, and a looping value for progress indicators.
 
 import { useEffect, useState } from 'react';
-import { AccessibilityInfo, Easing, type EasingFunction } from 'react-native';
+import { AccessibilityInfo, Animated, Easing, type EasingFunction } from 'react-native';
 
 /** Entering: ease-out, about 220–250ms. */
 export const ENTER_MOTION: { readonly duration: number; readonly easing: EasingFunction } = {
@@ -38,4 +38,21 @@ export function useReduceMotion(): boolean {
     };
   }, []);
   return reduceMotion;
+}
+
+/**
+ * A value that goes from 0 to 1 every `durationMs` (linearly unless `easing` says otherwise) and
+ * starts again, on the native driver, so it keeps going while JavaScript is busy loading what the
+ * indicator is waiting for. Stopped while `running` is false and when the component goes.
+ */
+export function useAnimationLoop(durationMs: number, running = true, easing: EasingFunction = Easing.linear): Animated.Value {
+  const [value] = useState(() => new Animated.Value(0));
+  useEffect(() => {
+    if (!running) return;
+    value.setValue(0);
+    const loop = Animated.loop(Animated.timing(value, { toValue: 1, duration: durationMs, easing, useNativeDriver: true }));
+    loop.start();
+    return () => loop.stop();
+  }, [value, durationMs, running, easing]);
+  return value;
 }
