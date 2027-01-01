@@ -6,11 +6,14 @@ import {
   canRemoveMember,
   groupMenuActions,
   groupMeta,
+  joinFailureTitle,
   leaveGroupMessage,
+  lockedPostsMessage,
   memberActionLabel,
   memberActions,
   memberCountLabel,
   membershipAction,
+  pendingRequestNote,
   postMenuActions,
   postingBlockedReason,
   postsAccess,
@@ -66,6 +69,24 @@ describe('the group header', () => {
     expect(groupMenuActions(group({ canEdit: true, canArchive: true, canLeave: true }), true)).toEqual(['edit', 'archive', 'leave']);
     expect(groupMenuActions(group({ canArchive: true }, { archivedAt: '2026-12-31T00:00:00Z' }), true)).toEqual(['unarchive']);
   });
+
+  it('offers org owners and admins Join on a closed group, even beside a request they made before', () => {
+    // The server lets them join closed groups without asking: canJoin, never canRequest.
+    const outside = group({ canJoin: true });
+    const waiting = group({ canJoin: true, pendingRequest: true });
+    expect(membershipAction(outside)).toBe('join');
+    expect(membershipAction(waiting)).toBe('join');
+    expect(groupMenuActions(waiting, true)).toEqual(['cancel-request']);
+    expect(groupMenuActions(group({ pendingRequest: true }), true)).toEqual([]);
+    expect(joinFailureTitle(outside)).toBe('Couldn’t join the group');
+    expect(joinFailureTitle(group({ canRequest: true }))).toBe('Couldn’t ask to join');
+  });
+
+  it('notes a pending request, saying whether there’s any need to wait', () => {
+    expect(pendingRequestNote(group({ canRequest: true }))).toBeNull();
+    expect(pendingRequestNote(group({ pendingRequest: true }))).toBe('You’ve asked to join. A group admin or moderator will answer your request.');
+    expect(pendingRequestNote(group({ pendingRequest: true, canJoin: true }))).toBe('You’ve asked to join, but you needn’t wait: you can join now.');
+  });
 });
 
 describe('reading the group’s posts', () => {
@@ -87,6 +108,14 @@ describe('reading the group’s posts', () => {
     expect(postsNeedReload(postsAccess(member), member, false)).toBe(false);
     expect(postsNeedReload(postsAccess(member), left, false)).toBe(true);
     expect(postsNeedReload(postsAccess(member), left, true)).toBe(false);
+  });
+
+  it('says what it takes to read a closed group’s posts', () => {
+    expect(lockedPostsMessage(group({ canJoin: true }))).toBe('Join to read and write posts here.');
+    expect(lockedPostsMessage(group({ canJoin: true, pendingRequest: true }))).toBe('Join to read and write posts here.');
+    expect(lockedPostsMessage(group({ pendingRequest: true }))).toBe('You’ll see them once your request to join is accepted.');
+    expect(lockedPostsMessage(group({ canRequest: true }))).toBe('Ask to join to read and write posts here.');
+    expect(lockedPostsMessage(group())).toBe('Members of this group can read its posts.');
   });
 
   it('stays the same when only the group’s details change', () => {
@@ -166,8 +195,14 @@ describe('leaving the group', () => {
   });
 
   it('says what coming back takes, for the person leaving and for someone removed', () => {
-    expect(leaveGroupMessage('open')).toBe('Its posts will leave your feed. You can join again at any time.');
-    expect(leaveGroupMessage('secret')).toBe('Its posts will leave your feed, and you won’t be able to find it. To come back, someone will need to add you.');
+    expect(leaveGroupMessage('open', 'member')).toBe('Its posts will leave your feed. You can join again at any time.');
+    expect(leaveGroupMessage('closed', 'member')).toBe('Its posts will leave your feed. To come back, you’ll need to ask to join.');
+    expect(leaveGroupMessage('closed', undefined)).toBe('Its posts will leave your feed. To come back, you’ll need to ask to join.');
+    for (const orgRole of ['owner', 'admin'] as const) {
+      expect(leaveGroupMessage('closed', orgRole)).toBe('Its posts will leave your feed. You can join again at any time.');
+      expect(leaveGroupMessage('secret', orgRole)).toBe('Its posts will leave your feed, and you won’t be able to find it. To come back, someone will need to add you.');
+    }
+    expect(leaveGroupMessage('secret', 'member')).toBe('Its posts will leave your feed, and you won’t be able to find it. To come back, someone will need to add you.');
     expect(removeMemberMessage('open')).toBe('They can join again at any time.');
     expect(removeMemberMessage('closed')).toBe('To come back, they’ll need to ask to join or be added again.');
     expect(removeMemberMessage('secret')).toBe('To come back, someone will need to add them again.');

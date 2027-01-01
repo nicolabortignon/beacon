@@ -94,6 +94,23 @@ pub(super) async fn ask(
         .ok_or_else(|| anyhow::anyhow!("a pending request vanished"))?)
 }
 
+/// The ID of `user`'s pending request to join `group`, if any, locked until the transaction
+/// ends, so a cancel at the same moment waits and then finds nothing to cancel.
+pub(super) async fn lock_pending(
+    conn: &mut PgConnection,
+    group: Uuid,
+    user: Uuid,
+) -> Result<Option<Uuid>, sqlx::Error> {
+    sqlx::query_scalar(
+        "select id from group_join_requests \
+         where group_id = $1 and user_id = $2 and status = 'pending' for update",
+    )
+    .bind(group)
+    .bind(user)
+    .fetch_optional(conn)
+    .await
+}
+
 /// Cancel my request to join
 ///
 /// Withdraws the caller's pending request to join a group.

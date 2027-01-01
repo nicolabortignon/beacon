@@ -216,23 +216,37 @@ pub fn unarchive(group: &GroupFacts, actor: &Actor) -> Decision {
 }
 
 /// Joining straight away: anyone who isn't a member, when the group is open and not archived.
+/// Organisation owners and admins join closed groups straight away too ([`joins_as_org_admin`]).
 pub fn join(group: &GroupFacts, actor: &Actor) -> Decision {
     see_group(group, actor)?;
     allow_if(!actor.is_member(), "You're already a member.")?;
     allow_if(
-        group.privacy == GroupPrivacy::Open,
+        group.privacy == GroupPrivacy::Open || joins_as_org_admin(group, actor),
         "Ask to join instead: this group's admins approve new members.",
     )?;
     unless_archived(group)
 }
 
-/// Asking to join: anyone who isn't a member, when the group is closed and not archived.
+/// Whether `actor`, who isn't a member, gets into the closed `group` as an organisation owner or
+/// admin: by joining without asking, where everyone else asks, so a group's admins (away, or
+/// made up in sample data) never keep them out. It's audited. [`join`] still refuses archived
+/// groups, and secret groups stay hidden from them as from everyone.
+pub fn joins_as_org_admin(group: &GroupFacts, actor: &Actor) -> bool {
+    group.privacy == GroupPrivacy::Closed && actor.is_org_admin() && !actor.is_member()
+}
+
+/// Asking to join: anyone who isn't a member, when the group is closed and not archived. Not
+/// organisation owners and admins, who join closed groups instead.
 pub fn request_to_join(group: &GroupFacts, actor: &Actor) -> Decision {
     see_group(group, actor)?;
     allow_if(!actor.is_member(), "You're already a member.")?;
     allow_if(
         group.privacy == GroupPrivacy::Closed,
         "Only closed groups take requests to join.",
+    )?;
+    allow_if(
+        !joins_as_org_admin(group, actor),
+        "Join instead: organisation owners and admins don't need to ask.",
     )?;
     unless_archived(group)
 }
@@ -814,11 +828,11 @@ mod group_tests {
     }
 
     #[test]
-    fn non_members_join_open_groups_that_are_not_archived() {
+    fn non_members_join_open_groups_and_org_owners_and_admins_closed_ones() {
         check(
             join,
             &ANY_POSTING,
-            &EVERYONE,
+            &[OrgRole::Member],
             [
                 ("open", "F F F Y"),
                 ("open archived", "F F F A"),
@@ -830,14 +844,30 @@ mod group_tests {
                 ("company archived", "F F F A"),
             ],
         );
+        // Without asking, but secret groups stay hidden and archived ones shut.
+        check(
+            join,
+            &ANY_POSTING,
+            &ORG_ADMINS,
+            [
+                ("open", "F F F Y"),
+                ("open archived", "F F F A"),
+                ("closed", "F F F Y"),
+                ("closed archived", "F F F A"),
+                ("secret", "F F F N"),
+                ("secret archived", "F F F N"),
+                ("company", "F F F Y"),
+                ("company archived", "F F F A"),
+            ],
+        );
     }
 
     #[test]
-    fn non_members_ask_to_join_closed_groups_that_are_not_archived() {
+    fn non_members_ask_to_join_closed_groups_but_org_owners_and_admins_join_them() {
         check(
             request_to_join,
             &ANY_POSTING,
-            &EVERYONE,
+            &[OrgRole::Member],
             [
                 ("open", "F F F F"),
                 ("open archived", "F F F F"),
@@ -849,6 +879,84 @@ mod group_tests {
                 ("company archived", "F F F F"),
             ],
         );
+        check(
+            request_to_join,
+            &ANY_POSTING,
+            &ORG_ADMINS,
+            [
+                ("open", "F F F F"),
+                ("open archived", "F F F F"),
+                ("closed", "F F F F"),
+                ("closed archived", "F F F F"),
+                ("secret", "F F F N"),
+                ("secret archived", "F F F N"),
+                ("company", "F F F F"),
+                ("company archived", "F F F F"),
+            ],
+        );
+    }
+
+    #[test]
+    fn org_owners_and_admins_outside_closed_groups_join_them_as_org_admins() {
+        // Whether they may join at all is `join`'s answer: not when the group is archived.
+        let joins_as_org_admin = |g: &GroupFacts, a: &Actor| {
+            allow_if(
+                joins_as_org_admin(g, a),
+                "they'd join or ask as anyone does",
+            )
+        };
+        check(
+            joins_as_org_admin,
+            &ANY_POSTING,
+            &[OrgRole::Member],
+            [
+                ("open", "F F F F"),
+                ("open archived", "F F F F"),
+                ("closed", "F F F F"),
+                ("closed archived", "F F F F"),
+                ("secret", "F F F F"),
+                ("secret archived", "F F F F"),
+                ("company", "F F F F"),
+                ("company archived", "F F F F"),
+            ],
+        );
+        check(
+            joins_as_org_admin,
+            &ANY_POSTING,
+            &ORG_ADMINS,
+            [
+                ("open", "F F F F"),
+                ("open archived", "F F F F"),
+                ("closed", "F F F Y"),
+                ("closed archived", "F F F Y"),
+                ("secret", "F F F F"),
+                ("secret archived", "F F F F"),
+                ("company", "F F F F"),
+                ("company archived", "F F F F"),
+            ],
+        );
+    }
+
+    #[test]
+    fn nobody_is_offered_both_joining_and_asking() {
+        for kind in KINDS {
+            for posting in ANY_POSTING {
+                for org_role in EVERYONE {
+                    for group_role in GROUP_ROLES {
+                        let facts = group(kind, posting);
+                        let actor = Actor {
+                            org_role,
+                            group_role,
+                        };
+                        assert!(
+                            join(&facts, &actor).is_err()
+                                || request_to_join(&facts, &actor).is_err(),
+                            "{kind} group, posting {posting:?}, org {org_role:?}, {group_role:?}"
+                        );
+                    }
+                }
+            }
+        }
     }
 
     #[test]
