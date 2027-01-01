@@ -21,6 +21,9 @@ import {groupHref, personHref, postHref} from '../lib/links';
 import {forgetPost, postsApi, storePost} from '../lib/posts';
 import {toast} from '../lib/toast';
 import {BeaconMarkdown} from './BeaconMarkdown';
+import {PostEngagement} from './engagement/PostEngagement';
+import {usePollMenu} from './engagement/poll/usePollMenu';
+import {useViewReport} from './engagement/useViewReport';
 import {PostMedia} from './media/PostMedia';
 import {metadata, RelativeTime} from './RelativeTime';
 
@@ -88,6 +91,8 @@ export interface PostCardProps {
   onDeleted?: (postId: string) => void;
   /** The post's article element. */
   articleRef?: Ref<HTMLElement>;
+  /** Show the comments from the start, as the post's own page does. */
+  showComments?: boolean;
 }
 
 /**
@@ -102,7 +107,8 @@ export const PostCard = memo(function PostCard({
   setSize,
   isFirstNew = false,
   onDeleted,
-  articleRef
+  articleRef,
+  showComments = false
 }: PostCardProps) {
   const titleId = useId();
   const bodyId = useId();
@@ -110,9 +116,10 @@ export const PostCard = memo(function PostCard({
   const blocks = useMemo(() => parseBeaconMarkdown(post.body), [post.body]);
   const [isEditing, setEditing] = useState(false);
   const menuButton = useRef<{focus(): void} | null>(null);
+  const viewRef = useViewReport(post, articleRef);
   return (
     <article
-      ref={articleRef}
+      ref={viewRef}
       aria-labelledby={titleId}
       aria-describedby={
         [isFirstNew && dividerId, !isEditing && bodyId].filter(Boolean).join(' ') || undefined
@@ -184,6 +191,7 @@ export const PostCard = memo(function PostCard({
           )}
         </div>
         {!isEditing && <PostMedia attachments={post.attachments} linkPreview={post.linkPreview} />}
+        <PostEngagement post={post} showComments={showComments} questionId={bodyId} />
       </div>
     </article>
   );
@@ -232,6 +240,7 @@ function PostActions({
 }) {
   const queryClient = useQueryClient();
   const [confirmingDelete, setConfirmingDelete] = useState(false);
+  const pollMenu = usePollMenu(post);
 
   const pin = useMutation({
     mutationFn: (pinned: boolean) => (pinned ? postsApi.pin(post.id) : postsApi.unpin(post.id)),
@@ -266,7 +275,7 @@ function PostActions({
   });
 
   const {canEdit, canPin, canDelete} = post.viewer;
-  if (!canEdit && !canPin && !canDelete) return null;
+  if (!canEdit && !canPin && !canDelete && pollMenu.items.length === 0) return null;
   return (
     <>
       <ActionMenu
@@ -274,6 +283,7 @@ function PostActions({
         isQuiet
         aria-label={`Actions for the post by ${post.author.displayName}`}
         onAction={key => {
+          if (pollMenu.onAction(key)) return;
           if (key === 'edit') onEdit();
           else if (key === 'pin' || key === 'unpin') pin.mutate(key === 'pin');
           else if (key === 'delete') setConfirmingDelete(true);
@@ -297,6 +307,7 @@ function PostActions({
                 <Text slot="label">Pin</Text>
               </MenuItem>
             )),
+          ...pollMenu.items,
           canDelete && (
             <MenuItem key="delete" id="delete" textValue="Delete">
               <DeleteIcon />
@@ -317,6 +328,7 @@ function PostActions({
           </AlertDialog>
         )}
       </DialogContainer>
+      {pollMenu.dialog}
     </>
   );
 }

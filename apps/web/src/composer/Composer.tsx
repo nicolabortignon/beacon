@@ -6,7 +6,6 @@ import {
   type Post,
   type UpdatePostRequest
 } from '@beacon/core';
-import {$isAutoLinkNode, LinkNode} from '@lexical/link';
 import {AutoLinkPlugin} from '@lexical/react/LexicalAutoLinkPlugin';
 import {type InitialConfigType, LexicalComposer} from '@lexical/react/LexicalComposer';
 import {useLexicalComposerContext} from '@lexical/react/LexicalComposerContext';
@@ -23,20 +22,14 @@ import {RichTextPlugin} from '@lexical/react/LexicalRichTextPlugin';
 import {Button, Content, InlineAlert} from '@react-spectrum/s2';
 import {style} from '@react-spectrum/s2/style' with {type: 'macro'};
 import {useMutation, useQuery, useQueryClient} from '@tanstack/react-query';
-import {$createHeadingNode, HeadingNode} from '@lexical/rich-text';
 import {
   $createParagraphNode,
   $createTextNode,
   $getRoot,
-  COMMAND_PRIORITY_CRITICAL,
   COMMAND_PRIORITY_HIGH,
   type EditorState,
-  FORMAT_TEXT_COMMAND,
   KEY_DOWN_COMMAND,
-  type LexicalEditor,
-  mergeRegister,
-  type TextFormatType,
-  TextNode
+  type LexicalEditor
 } from 'lexical';
 import {type ReactNode, useEffect, useId, useMemo, useRef, useState} from 'react';
 import {errorMessage} from '../lib/errors';
@@ -65,27 +58,12 @@ import {
 import {$importBeaconAst} from './importAst';
 import {$countMentionsAndHashtags, $exportBody, BEACON_TRANSFORMERS} from './markdown';
 import {COMPOSER_NODES} from './nodes';
+import {FormatGuardPlugin, SafeLinksPlugin, URL_MATCHERS} from './plugins';
+import {usePollComposer} from './poll/PollBuilder';
+import type {UnsentPoll} from './poll/pollDraft';
 import {composerTheme} from './theme';
 import {isAllowedUrl, refocus, Toolbar} from './Toolbar';
 import {TypeaheadPlugin} from './TypeaheadPlugin';
-
-
-/** Bare URLs become links as they're typed, the way readers will see them. */
-const URL_MATCHERS = [
-  (text: string) => {
-    const match = /\bhttps?:\/\/[^\s<]+[^\s<.,:;"')\]!?]/i.exec(text);
-    return match
-      ? {index: match.index, length: match[0].length, text: match[0], url: match[0]}
-      : null;
-  }
-];
-
-
-
-
-
-
-
 
 /**
  * Why a body can't be sent as it is, or null. Mirrors the server's limits, and its words where it
@@ -181,8 +159,10 @@ export function NewPostFrame({group, initialText, autoFocus}: NewPostFrameProps)
   const editorRef = useRef<LexicalEditor | null>(null);
   const [empty, setEmpty] = useState(!initialText?.trim());
   const [error, setError] = useState<string | null>(null);
-  // B4a's poll builder: a post has a poll or attachments, never both (pass `poll !== null`).
-  const media = useComposerMedia({hasPoll: false});
+  // A post has a poll or attachments, never both: while there's a poll (`poll.draft !== null`) it
+  // takes no attachments, and "Add poll" is off while it has some.
+  const poll = usePollComposer();
+  const media = useComposerMedia({hasPoll: poll.draft !== null});
   const [waitingToPost, setWaitingToPost] = useState(false);
   const audienceId = useId();
   const hintId = useId();
@@ -208,6 +188,10 @@ export function NewPostFrame({group, initialText, autoFocus}: NewPostFrameProps)
       return;
     }
     setError(null);
+    if (!poll.check()) {
+      setWaitingToPost(false);
+      return;
+    }
     if (attachments.isUploading) {
       // It goes once the files are there (see below).
       if (!waitingToPost) media.announce('Your post will go once your files have uploaded.');
@@ -221,9 +205,11 @@ export function NewPostFrame({group, initialText, autoFocus}: NewPostFrameProps)
       author: userSummaryOf(me),
       body,
       attachments: attachments.attachments(),
-      ...media.linkPreview.field(body)
+      ...media.linkPreview.field(body),
+      poll: poll.input()
     });
     media.reset();
+    poll.reset();
   }
 
   // A post waiting for its files goes when the last one has uploaded, or says why it can't.
@@ -244,6 +230,7 @@ export function NewPostFrame({group, initialText, autoFocus}: NewPostFrameProps)
         media={media}
         onSubmit={submit}
         onEmptyChange={setEmpty}>
+        {poll.builder}
         <NewPostFooter
           group={group}
           orgName={orgName}
@@ -251,7 +238,12 @@ export function NewPostFrame({group, initialText, autoFocus}: NewPostFrameProps)
           hintId={hintId}
           isPostDisabled={empty && media.attachments.items.length === 0}
           isPostPending={waitingToPost}
-          actions={<AttachButton media={media} />}
+          actions={
+            <>
+              {poll.renderAddButton({isDisabled: media.attachments.items.length > 0})}
+              <AttachButton media={media} />
+            </>
+          }
           onPost={submit}
         />
       </EditorFrame>
@@ -417,8 +409,10 @@ export interface DraftEditorProps {
   body: string;
   /** It has attachments, so it may have no text. */
   allowsEmpty?: boolean;
-  /** Called with the edited text, to send it. */
-  onSubmit: (body: string) => void;
+  /** Its poll, if it has one, to change too. */
+  poll?: UnsentPoll | null;
+  /** Called with the edited text and poll, to send them. */
+  onSubmit: (body: string, poll: UnsentPoll | null) => void;
   onCancel: () => void;
 }
 
@@ -426,6 +420,7 @@ export interface DraftEditorProps {
 export function DraftEditor({
   body: initialBody,
   allowsEmpty = false,
+  poll: initialPoll = null,
   onSubmit,
   onCancel
 }: DraftEditorProps) {
@@ -433,6 +428,12 @@ export function DraftEditor({
   const [empty, setEmpty] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const hintId = useId();
+  // Only the poll it had, to change or remove: a post that wasn't published never gains one here.
+  const poll = usePollComposer(initialPoll, {
+    onRemoved: () => {
+      if (editorRef.current) refocus(editorRef.current);
+    }
+  });
 
   function submit() {
     const editor = editorRef.current;
@@ -443,7 +444,9 @@ export function DraftEditor({
       setError(problem);
       return;
     }
-    onSubmit(body);
+    setError(null);
+    if (!poll.check()) return;
+    onSubmit(body, poll.input());
   }
 
   return (
@@ -456,6 +459,7 @@ export function DraftEditor({
         autoFocus
         onSubmit={submit}
         onEmptyChange={setEmpty}>
+        {poll.builder}
         <div className={footer}>
           <span id={hintId} className={hint}>{`${shortcut('Enter')} to post`}</span>
           <div className={style({display: 'flex', gap: 8})}>
@@ -582,72 +586,6 @@ function EditorFrame({
       {onReady && <ReadyPlugin onReady={onReady} />}
     </LexicalComposer>
   );
-}
-
-/**
- * Keeps only links Beacon renders (http, https and mailto), however they arrive: typed as
- * Markdown, pasted, or in a post being edited. Any other link gives way to its text.
- */
-function SafeLinksPlugin() {
-  const [editor] = useLexicalComposerContext();
-  useEffect(
-    () =>
-      editor.registerNodeTransform(LinkNode, link => {
-        if ($isAutoLinkNode(link) || isAllowedUrl(link.getURL())) return;
-        for (const child of link.getChildren()) link.insertBefore(child);
-        link.remove();
-      }),
-    [editor]
-  );
-  return null;
-}
-
-/** The text formats Beacon Markdown can write. */
-const WRITABLE_FORMATS: ReadonlySet<TextFormatType> = new Set([
-  'bold',
-  'italic',
-  'strikethrough',
-  'code'
-]);
-const OTHER_FORMATS: readonly TextFormatType[] = [
-  'underline',
-  'highlight',
-  'subscript',
-  'superscript',
-  'lowercase',
-  'uppercase',
-  'capitalize'
-];
-
-/**
- * Keeps the editor to what a post can hold, so it never shows what won't be posted: Control+U
- * and the like do nothing, pasted underline, highlight, subscript and superscript go, and pasted
- * headings below level 3 become level 3.
- */
-function FormatGuardPlugin() {
-  const [editor] = useLexicalComposerContext();
-  useEffect(
-    () =>
-      mergeRegister(
-        editor.registerCommand(
-          FORMAT_TEXT_COMMAND,
-          format => !WRITABLE_FORMATS.has(format),
-          COMMAND_PRIORITY_CRITICAL
-        ),
-        editor.registerNodeTransform(TextNode, node => {
-          for (const format of OTHER_FORMATS) {
-            if (node.hasFormat(format)) node.toggleFormat(format);
-          }
-        }),
-        editor.registerNodeTransform(HeadingNode, heading => {
-          if (['h4', 'h5', 'h6'].includes(heading.getTag())) {
-            heading.replace($createHeadingNode('h3'), true);
-          }
-        })
-      ),
-    [editor]
-  );
-  return null;
 }
 
 /** Control+Enter, or ⌘Enter on a Mac, submits, even while suggestions are open. */
