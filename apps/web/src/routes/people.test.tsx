@@ -13,7 +13,21 @@ function renderPeople(path: string, routes: MockRoutes) {
   return renderApp(path, {routes});
 }
 
-/** Records IntersectionObservers so a test can report the list's end as scrolled into view. */
+/** Gives anything that would start loading on its own the time to do so. */
+const settle = () => new Promise(resolve => setTimeout(resolve, 20));
+
+/** The directory a page at a time: 25 people, 25 more, then the last 5. */
+function threePages({url}: {url: URL}) {
+  const cursor = url.searchParams.get('cursor');
+  if (cursor === 'page-2') return page(colleagues(25, 125), 'page-3');
+  if (cursor === 'page-3') return page(colleagues(5, 150));
+  return page(colleagues(25, 100), 'page-2');
+}
+
+/**
+ * Records IntersectionObservers so a test can report everything they watch as scrolled into view,
+ * as if the reader had scrolled to the end of the page.
+ */
 function watchScrolling() {
   const observers = new Set<{callback: IntersectionObserverCallback; targets: Set<Element>}>();
   vi.stubGlobal(
@@ -80,9 +94,8 @@ describe('people directory', () => {
     expect(router.state.location.pathname).toBe(`/people/${member.id}`);
   });
 
-  it('loads the next page when the end of the list scrolls into view', async () => {
-    const scrolling = watchScrolling();
-    const {api} = renderPeople('/people', {
+  it('shows the next page when asked, after the people already shown', async () => {
+    const {user, api} = renderPeople('/people', {
       'GET /api/v1/users': ({url}) =>
         url.searchParams.get('cursor') === 'page-2'
           ? page(colleagues(5, 125))
@@ -91,22 +104,110 @@ describe('people directory', () => {
     const grid = await directory();
     await within(grid).findByRole('row', {name: /Colleague 100/});
 
-    act(() => scrolling.scrollToEnd());
+    await user.click(screen.getByRole('button', {name: 'Show more people'}));
 
     expect(await within(grid).findByRole('row', {name: /Colleague 129/})).toBeDefined();
+    expect(within(grid).getAllByRole('row').map(row => row.getAttribute('data-key'))).toEqual(
+      [...colleagues(25, 100), ...colleagues(5, 125)].map(person => person.id)
+    );
     const requests = api.calls('GET /api/v1/users');
     expect(requests).toHaveLength(2);
     expect(requests[1]?.url.searchParams.get('cursor')).toBe('page-2');
   });
 
-  it('stops asking for more once the last page has arrived', async () => {
+  it('moves focus to the first person that each page adds', async () => {
+    const {user} = renderPeople('/people', {'GET /api/v1/users': threePages});
+    const grid = await directory();
+    await within(grid).findByRole('row', {name: /Colleague 124/});
+
+    await user.click(screen.getByRole('button', {name: 'Show more people'}));
+    const second = await within(grid).findByRole('row', {name: /Colleague 125/});
+    await waitFor(() => expect(document.activeElement).toBe(second));
+
+    // The last page takes the button with it; focus still goes to the first person it adds.
+    await user.tab();
+    expect(document.activeElement).toBe(screen.getByRole('button', {name: 'Show more people'}));
+    await user.keyboard('{Enter}');
+    const third = await within(grid).findByRole('row', {name: /Colleague 150/});
+    await waitFor(() => expect(document.activeElement).toBe(third));
+    expect(screen.queryByRole('button', {name: 'Show more people'})).toBeNull();
+  });
+
+  it('shows more of a search’s results, still searched', async () => {
+    const {user, api} = renderPeople('/people?q=finance', {'GET /api/v1/users': threePages});
+    const grid = await screen.findByRole('grid', {name: 'People matching “finance”'});
+    await within(grid).findByRole('row', {name: /Colleague 124/});
+
+    await user.click(screen.getByRole('button', {name: 'Show more people'}));
+
+    expect(await within(grid).findByRole('row', {name: /Colleague 149/})).toBeDefined();
+    const next = api.calls('GET /api/v1/users')[1]?.url.searchParams;
+    expect(next?.get('q')).toBe('finance');
+    expect(next?.get('cursor')).toBe('page-2');
+  });
+
+  it('offers no more once the last page has arrived', async () => {
     const scrolling = watchScrolling();
     const {api} = renderPeople('/people', {'GET /api/v1/users': () => page(colleagues(3))});
     await within(await directory()).findByRole('row', {name: /Colleague 102/});
 
     act(() => scrolling.scrollToEnd());
+    await settle();
 
+    expect(screen.queryByRole('button', {name: 'Show more people'})).toBeNull();
     expect(api.calls('GET /api/v1/users')).toHaveLength(1);
+  });
+
+  it('never loads more on its own; more come from a button under the list', async () => {
+    const scrolling = watchScrolling();
+    const {api} = renderPeople('/people', {'GET /api/v1/users': threePages});
+    const grid = await directory();
+    await within(grid).findByRole('row', {name: /Colleague 124/});
+
+    act(() => scrolling.scrollToEnd());
+    await settle();
+    act(() => scrolling.scrollToEnd());
+    await settle();
+
+    // Nothing in the list watches for its end: now that the list is as tall as its rows, the end
+    // would always count as in view, and every page would load, one after another.
+    expect(grid.querySelector('[data-testid="loadMoreSentinel"]')).toBeNull();
+    expect(api.calls('GET /api/v1/users')).toHaveLength(1);
+    // The button comes after the list, and the version at the bottom of the page after both.
+    const more = screen.getByRole('button', {name: 'Show more people'});
+    expect(grid.compareDocumentPosition(more) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+    const footer = await screen.findByRole('contentinfo');
+    expect(more.compareDocumentPosition(footer) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+  });
+
+  it('offers to try again when more people cannot be loaded, keeping focus on hand', async () => {
+    let attempts = 0;
+    const {user} = renderPeople('/people', {
+      'GET /api/v1/users': ({url}) => {
+        if (url.searchParams.get('cursor') !== 'page-2') return page(colleagues(25, 100), 'page-2');
+        return ++attempts === 1
+          ? new Response('Bad gateway', {status: 502})
+          : page(colleagues(5, 125));
+      }
+    });
+    const grid = await directory();
+    await within(grid).findByRole('row', {name: /Colleague 124/});
+
+    await user.click(screen.getByRole('button', {name: 'Show more people'}));
+
+    const alert = await screen.findByRole('alert');
+    expect(
+      within(alert).getByRole('heading', {name: 'More people couldn’t be loaded'})
+    ).toBeDefined();
+    const tryAgain = within(alert).getByRole('button', {name: 'Try again'});
+    await waitFor(() => expect(document.activeElement).toBe(tryAgain));
+    expect(screen.queryByRole('button', {name: 'Show more people'})).toBeNull();
+
+    await user.click(tryAgain);
+
+    const first = await within(grid).findByRole('row', {name: /Colleague 125/});
+    await waitFor(() => expect(document.activeElement).toBe(first));
+    expect(screen.queryByRole('alert')).toBeNull();
   });
 
   it('searches as you type, and keeps the search in the address', async () => {

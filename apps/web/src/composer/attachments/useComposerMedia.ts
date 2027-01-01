@@ -1,6 +1,6 @@
 import {type Attachment, type LinkPreview, MEDIA_LIMITS} from '@beacon/core';
 import {useCallback, useId} from 'react';
-import {useAnnouncer} from './announcer';
+import {announce} from '../../ui/announce';
 import {useDraftAttachments} from './useDraftAttachments';
 import {useFileDrop} from './useFileDrop';
 import {useLinkPreviewDraft} from './useLinkPreviewDraft';
@@ -23,7 +23,6 @@ export function useComposerMedia({
     linkPreviewOff: boolean;
   };
 } = {}) {
-  const {message, announce} = useAnnouncer();
   const attachments = useDraftAttachments({initial: edit?.attachments, announce});
   const linkPreview = useLinkPreviewDraft({
     isSuppressed: hasPoll || attachments.items.length > 0,
@@ -42,7 +41,7 @@ export function useComposerMedia({
     resetAttachments();
     resetLinkPreview();
   }, [resetAttachments, resetLinkPreview]);
-  return {attachments, linkPreview, drop, hasPoll, isFull, limitNoteId, message, announce, reset};
+  return {attachments, linkPreview, drop, hasPoll, isFull, limitNoteId, announce, reset};
 }
 
 export type ComposerMedia = ReturnType<typeof useComposerMedia>;

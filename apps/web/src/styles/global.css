@@ -36,3 +36,18 @@ pre {
   font-size: 12px;
   line-height: 1.5;
 }
+
+/*
+ * Keep the focused element clear of the sticky bars (WCAG 2.2 SC 2.4.11): the header along the
+ * top (56px) everywhere, and the tab bar along the bottom (up to 64px) below 768px. The browser
+ * scrolls a focused element or anchor target past this padding.
+ */
+html {
+  scroll-padding-top: 56px;
+}
+
+@media not all and (min-width: 48rem) {
+  html {
+    scroll-padding-bottom: 64px;
+  }
+}
