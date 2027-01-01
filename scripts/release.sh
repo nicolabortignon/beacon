@@ -214,9 +214,10 @@ git merge --quiet --no-ff develop -m "Release $TAG"
 
 STEP="tagging"
 notes="$(mktemp)"
-{ printf 'Beacon %s\n' "$NEW"; changelog_section CHANGELOG.md "$NEW"; } > "$notes"
-# Only whitespace is tidied: git's default clean-up takes lines starting with # for comments, and
-# would drop the changelog's "### Added" headings.
+# The blank line keeps "Beacon X.Y.Z" the subject even when a summary follows the heading directly.
+{ printf 'Beacon %s\n\n' "$NEW"; changelog_section CHANGELOG.md "$NEW"; } > "$notes"
+# Only whitespace is tidied (which also folds doubled blank lines): git's default clean-up takes
+# lines starting with # for comments, and would drop the changelog's "### Added" headings.
 git tag --annotate "$TAG" --cleanup=whitespace --file "$notes"
 rm -f "$notes"
 say "Merged develop into main and tagged $TAG"

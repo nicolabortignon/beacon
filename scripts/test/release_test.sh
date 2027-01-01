@@ -320,7 +320,9 @@ assert_eq "### Fixed|- A fix for the second release." "$(tag_notes v0.0.2)" \
   "a release without a summary starts its notes with its first section"
 
 git clone --quiet -b develop "$ORIGIN" "$TMP/other"
-printf '%s\n' '/^## \[Unreleased\]$/a' '' '### Added' '- Pushed from another clone.' '.' 'w' 'q' | ed -s "$TMP/other/CHANGELOG.md"
+SUMMARY_UNDER_HEADING="A summary with no blank line above it."
+# This release's summary is written straight under the heading, with no blank line between.
+printf '%s\n' '/^## \[Unreleased\]$/a' "$SUMMARY_UNDER_HEADING" '' '### Added' '- Pushed from another clone.' '.' 'w' 'q' | ed -s "$TMP/other/CHANGELOG.md"
 git -C "$TMP/other" commit --quiet -am "docs: from elsewhere"
 git -C "$TMP/other" push --quiet origin develop
 printf '%s\n' '/^## \[Unreleased\]$/a' '' '### Added' '- A local change.' '.' 'w' 'q' | ed -s "$REPO/CHANGELOG.md"
@@ -393,6 +395,10 @@ git -C "$REPO" fetch --quiet origin
 assert_eq 0.0.3 "$(git -C "$REPO" show origin/main:VERSION)" "...main on origin has VERSION 0.0.3"
 assert_eq "$(git -C "$REPO" rev-parse origin/main)" "$(git -C "$REPO" rev-parse 'v0.0.3^{commit}')" "...the tag points at main"
 assert_eq "$(git -C "$REPO" rev-parse origin/main)" "$(git -C "$REPO" rev-parse origin/develop)" "...and develop is main"
+assert_eq "Beacon 0.0.3" "$(git -C "$REPO" tag -l --format='%(contents:subject)' v0.0.3)" \
+  "a summary straight under the heading stays out of the tag's subject"
+assert_eq "$SUMMARY_UNDER_HEADING||### Added|- Pushed from another clone." "$(tag_notes v0.0.3)" \
+  "...and opens its notes"
 
 echo
 if [ "$FAIL" = 0 ]; then
