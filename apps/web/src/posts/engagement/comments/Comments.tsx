@@ -223,15 +223,16 @@ export function Comments({post, focusSignal = 0, target}: CommentsProps) {
             <ul ref={listRef} aria-label="Comments" className={list}>
               {items.map(comment => {
                 const isTarget = comment.id === target?.commentId;
-                const isShown = isTarget && target?.replyId === undefined;
+                // The element focused is the reply, when the link is to one.
+                const isAnchor = isTarget && target?.replyId === undefined;
                 return (
                   <li
                     key={comment.id}
                     id={commentAnchorId(comment.id)}
                     data-comment-id={comment.id}
-                    ref={isShown ? reveal : undefined}
-                    tabIndex={isShown ? -1 : undefined}
-                    className={isShown ? anchored : undefined}>
+                    ref={isAnchor ? reveal : undefined}
+                    tabIndex={isAnchor ? -1 : undefined}
+                    className={isAnchor ? anchored : undefined}>
                     <CommentThread
                       comment={comment}
                       post={post}
