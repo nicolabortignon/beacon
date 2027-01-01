@@ -184,7 +184,7 @@ function ChoosablePerson({ person, chosen, disabled, onPress }: { person: UserSu
     >
       {/* Disabled (the limit is reached): Spectrum's disabled colours, and its disabled opacity for the avatar. */}
       <View style={{ opacity: disabled ? theme.opacity.disabled : 1 }}>
-        <Avatar name={person.displayName} size={44} />
+        <Avatar name={person.displayName} id={person.id} size={44} />
       </View>
       <View style={{ flex: 1, gap: spacing[50] }}>
         <Text variant="titleSm" tone={disabled ? 'disabled' : 'default'}>
