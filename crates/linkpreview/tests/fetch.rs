@@ -1032,6 +1032,35 @@ async fn a_late_turn_means_busy_not_timeout() {
 }
 
 #[tokio::test]
+async fn ipv4_mapped_deny_entries_deny_the_ipv4_addresses_too() {
+    let server = Server::start(|_| Reply::html("<title>Reached</title>")).await;
+    let denying = |net: &str, len| {
+        let config = FetchConfig {
+            deny: vec![(net.parse().unwrap(), len)],
+            ..config()
+        };
+        Fetcher::with_test_seam(config, TestSeam::allowing(server.addr)).unwrap()
+    };
+
+    for (net, len) in [("::ffff:127.0.0.1", 128), ("::ffff:127.0.0.0", 104)] {
+        let error = denying(net, len)
+            .preview(&server.url("/"))
+            .await
+            .unwrap_err();
+        assert!(
+            matches!(error, PreviewError::AddressNotAllowed),
+            "{net}/{len}: {error:?}"
+        );
+    }
+    let preview = denying("::ffff:127.0.0.2", 128)
+        .preview(&server.url("/"))
+        .await
+        .unwrap();
+    assert_eq!(preview.title.as_deref(), Some("Reached"));
+    assert_eq!(server.paths(), ["/"]);
+}
+
+#[tokio::test]
 async fn a_slow_image_is_dropped_within_the_time_limit() {
     let server = Server::start(|request| match request.path.as_str() {
         "/" => Reply::html(r#"<meta property="og:title" content="Fast page"><meta property="og:image" content="/slow.png">"#),
