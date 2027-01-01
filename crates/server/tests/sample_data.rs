@@ -1026,6 +1026,15 @@ async fn removal_takes_everything_sample_and_leaves_every_real_row(db: PgPool) {
              where m.group_id = g.id and m.role = 'admin' and u.status = 'active') order by g.id";
     let administered_before = ids(&app.db, administered).await;
     let just_before = snapshot(&app.db).await;
+    let owners_chats: Vec<Uuid> = sqlx::query_scalar(
+        "select c.id from conversations c join conversation_members m on m.conversation_id = c.id \
+         where c.is_sample and m.user_id = $1 order by c.id",
+    )
+    .bind(owner.id)
+    .fetch_all(&app.db)
+    .await
+    .unwrap();
+    let outbox_before = scalar(&app.db, "select coalesce(max(id), 0) from realtime_outbox").await;
     let status = remove(&app, &owner).await;
     assert_eq!(status["canAdd"], true);
     assert_eq!(status["canRemove"], false);
@@ -1048,6 +1057,43 @@ async fn removal_takes_everything_sample_and_leaves_every_real_row(db: PgPool) {
             .await
             .unwrap();
     assert_eq!(mixed_people, [(bo.id, "admin".to_owned())]);
+    // Real people are told about their chats: those that went are dropped, the new admin hears
+    // of the role, and the group that stayed changed.
+    let events: Vec<(String, Option<Uuid>, Option<Uuid>, Value)> = sqlx::query_as(
+        "select kind, user_id, conversation_id, data from realtime_outbox where id > $1 order by id",
+    )
+    .bind(outbox_before)
+    .fetch_all(&app.db)
+    .await
+    .unwrap();
+    let mut told: Vec<(Uuid, Value, Value)> = events
+        .iter()
+        .filter(|(kind, ..)| kind == "conversation.membership.changed")
+        .map(|(_, user, _, data)| {
+            (
+                user.unwrap(),
+                data["conversationId"].clone(),
+                data["role"].clone(),
+            )
+        })
+        .collect();
+    told.sort_by_key(|(user, conversation, _)| (*user, conversation.to_string()));
+    let mut expected: Vec<(Uuid, Value, Value)> = owners_chats
+        .iter()
+        .map(|chat| (owner.id, json!(chat), Value::Null))
+        .chain([
+            (bo.id, with_sample["id"].clone(), Value::Null),
+            (bo.id, mixed["id"].clone(), json!("admin")),
+        ])
+        .collect();
+    expected.sort_by_key(|(user, conversation, _)| (*user, conversation.to_string()));
+    assert_eq!(told, expected);
+    let updated: Vec<Option<Uuid>> = events
+        .iter()
+        .filter(|(kind, ..)| kind == "conversation.updated")
+        .map(|(_, _, conversation, _)| *conversation)
+        .collect();
+    assert_eq!(updated, [Some(id_of(&mixed))]);
 
     // Every real row from before sample data arrived is still there, unchanged.
     assert_eq!(missing(&before, &after), BTreeMap::new());

@@ -9,7 +9,8 @@
 //! Chats: sample conversations go whole, and so do one-to-ones with a sample person (both
 //! people's messages); sample people's memberships and messages leave other group
 //! conversations, a group left with nobody real in it goes, and one whose admin went gets the
-//! person there longest as admin (the one real row removal changes).
+//! person there longest as admin (the one real row removal changes). Real people in chats that
+//! go or change are told over the realtime stream.
 
 use anyhow::Context;
 use serde::Serialize;
@@ -19,6 +20,8 @@ use uuid::Uuid;
 
 use super::{Progress, Requester, SampleDataCounts};
 use crate::audit::{self, Action};
+use crate::chat::ChatRole;
+use crate::realtime::{self, Change, Scope};
 
 /// Why removing stopped before deleting anything: something real the owner has to put right
 /// first. Its text is the status message.
@@ -436,12 +439,19 @@ async fn delete_chats(
     .fetch_one(&mut **tx)
     .await?;
     (sample.messages, real.messages) = (by_sample, by_real);
-    sqlx::query(
-        "delete from conversation_members where conversation_id = any($1) or user_id = any($2)",
+    // Real people whose conversations go are told, so their devices drop them.
+    let dropped: Vec<(Uuid, Uuid)> = sqlx::query_as(
+        "with gone as (delete from conversation_members \
+             where conversation_id = any($1) or user_id = any($2) \
+             returning conversation_id, user_id) \
+         select gone.conversation_id, gone.user_id from gone \
+         join users u on u.id = gone.user_id \
+         where not u.is_sample and gone.conversation_id = any($1) \
+         order by 1, 2",
     )
     .bind(&whole)
     .bind(&doomed.people)
-    .execute(&mut **tx)
+    .fetch_all(&mut **tx)
     .await?;
     let (sample_ones, real_ones): (i64, i64) = sqlx::query_as(
         "with gone as (delete from conversations where id = any($1) returning is_sample) \
@@ -451,20 +461,49 @@ async fn delete_chats(
     .fetch_one(&mut **tx)
     .await?;
     (sample.conversations, real.conversations) = (sample_ones, real_ones);
-    // The groups that stay, each with someone real in it, keep an admin.
-    sqlx::query(
+    // The groups that stay, each with someone real in it, keep an active admin (as leaving hands
+    // the role on): whoever has been there longest, active people first.
+    let promoted: Vec<(Uuid, Uuid)> = sqlx::query_as(
         "update conversation_members m set role = 'admin' \
-         from (select distinct on (conversation_id) conversation_id, user_id \
-               from conversation_members where conversation_id = any($1) \
-               order by conversation_id, joined_at, user_id) first \
+         from (select distinct on (x.conversation_id) x.conversation_id, x.user_id \
+               from conversation_members x join users u on u.id = x.user_id \
+               where x.conversation_id = any($1) \
+               order by x.conversation_id, u.status = 'active' desc, x.joined_at, x.user_id) first \
          where m.conversation_id = first.conversation_id and m.user_id = first.user_id \
-           and not exists (select 1 from conversation_members a \
-                           where a.conversation_id = m.conversation_id and a.role = 'admin')",
+           and not exists (select 1 from conversation_members a join users u on u.id = a.user_id \
+                           where a.conversation_id = m.conversation_id and a.role = 'admin' \
+                             and u.status = 'active') \
+         returning m.conversation_id, m.user_id",
     )
     .bind(&doomed.conversations)
-    .execute(&mut **tx)
+    .fetch_all(&mut **tx)
     .await?;
-    Ok(())
+    // The one place removal writes realtime events: a chat that vanished or changed without a word
+    // would stay on real people's screens. (Posts and groups are refetched over REST.)
+    let staying = doomed
+        .conversations
+        .iter()
+        .filter(|id| !whole.contains(id))
+        .map(|id| (Scope::Conversation(*id), Change::ConversationUpdated {}));
+    let told = dropped
+        .iter()
+        .map(|&(conversation, user)| (conversation, user, None))
+        .chain(
+            promoted
+                .iter()
+                .map(|&(conversation, user)| (conversation, user, Some(ChatRole::Admin))),
+        )
+        .map(|(conversation_id, user, role)| {
+            (
+                Scope::Person(user),
+                Change::ConversationMembershipChanged {
+                    conversation_id,
+                    role,
+                },
+            )
+        });
+    let events: Vec<(Scope, Change)> = told.chain(staying).collect();
+    realtime::emit(tx, events).await
 }
 
 /// How the hashtag counts of the groups that stay change as the posts going are taken out of
