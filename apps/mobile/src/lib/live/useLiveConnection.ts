@@ -39,7 +39,7 @@ export interface LiveConnectionOptions {
  * person may have. The token goes in an `Authorization` header (React Native's WebSocket takes
  * headers), never in the URL. If the server ends the stream for an ended session (4001), the session
  * is checked: if it has ended, the API client signs the person out; if it's fine, the stream starts
- * again, once.
+ * again, once each time the app comes to the foreground.
  */
 export function useLiveConnection({ api, readerId }: LiveConnectionOptions): LiveValue {
   const [live, setLive] = useState<LiveValue>(OFFLINE);
@@ -51,19 +51,36 @@ export function useLiveConnection({ api, readerId }: LiveConnectionOptions): Liv
       auth: { kind: 'bearer', token: () => sessionToken(api) },
     });
     let isGone = false;
-    let hasRetried = false;
+    // After the server ends the stream for an ended session (4001), the session is checked once each
+    // time the app is in the foreground; a fine one starts the stream again, but not in the background.
+    let checkedThisForeground = false;
+    let startInForeground = false;
+    const checkThenStart = () => {
+      if (checkedThisForeground) return;
+      checkedThisForeground = true;
+      // A 401 here signs the person out through the API client, which ends this connection.
+      void checkSession(api).then((outcome) => {
+        if (isGone || outcome.kind !== 'confirmed' || client.status !== 'signed-out') return;
+        if (AppState.currentState === 'background') startInForeground = true;
+        else client.start();
+      });
+    };
+    const foreground = AppState.addEventListener('change', (next) => {
+      if (next !== 'active') return;
+      checkedThisForeground = false;
+      if (client.status !== 'signed-out') return;
+      if (startInForeground) {
+        startInForeground = false;
+        client.start();
+      } else checkThenStart();
+    });
     const stops = [
       routeLiveEvents(client, { api, readerId, announcements: liveAnnouncements }),
       keepConnected(client, AppState),
+      () => foreground.remove(),
       client.onStatus((status) => {
         setLive({ client, status });
-        if (status !== 'signed-out') return;
-        // A 401 here signs the person out through the API client, which ends this connection.
-        void checkSession(api).then((outcome) => {
-          if (isGone || hasRetried || outcome.kind !== 'confirmed') return;
-          hasRetried = true;
-          client.start();
-        });
+        if (status === 'signed-out') checkThenStart();
       }),
     ];
     setLive({ client, status: client.status });

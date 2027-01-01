@@ -77,9 +77,19 @@ export default function AnnouncementScreen() {
   const title: TitleRef = useRef(null);
   const focusTitle = useFocusTitle(title);
 
+  // Only the latest load's answer is used (reloads can overlap), and none once the screen has gone.
+  const loads = useRef(0);
+  useEffect(
+    () => () => {
+      loads.current += 1;
+    },
+    [],
+  );
   const load = useCallback(
     async (signal?: AbortSignal) => {
+      const mine = ++loads.current;
       const result = await getAnnouncement(api, id, signal);
+      if (mine !== loads.current) return;
       if (result.ok) setState({ status: 'loaded', announcement: result.data });
       // A failed reload keeps the report on screen, unless the announcement has gone.
       else if (result.error.kind !== 'aborted') {

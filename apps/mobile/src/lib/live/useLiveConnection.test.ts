@@ -10,9 +10,26 @@ import { createApiClient, type ApiClient } from '../api';
 import { liveSignals, type LiveSignal } from './signals';
 import { sessionToken, useLiveConnection } from './useLiveConnection';
 
+const app = vi.hoisted(() => ({ state: 'active', listeners: new Set<(next: string) => void>() }));
+
 vi.mock('react-native', () => ({
-  AppState: { currentState: 'active', addEventListener: () => ({ remove: () => undefined }) },
+  AppState: {
+    get currentState() {
+      return app.state;
+    },
+    addEventListener: (_type: string, listener: (next: string) => void) => {
+      app.listeners.add(listener);
+      return { remove: () => app.listeners.delete(listener) };
+    },
+  },
 }));
+
+function moveApp(next: 'active' | 'background') {
+  app.state = next;
+  act(() => {
+    for (const listener of [...app.listeners]) listener(next);
+  });
+}
 
 const user = { id: 'u-1', email: 'ada@example.com', displayName: 'Ada Lovelace', jobTitle: null, department: null, orgRole: 'member', status: 'active', createdAt: '2027-01-01T09:00:00Z' };
 const session = { id: 's-1', client: 'mobile', userAgent: null, ip: null, createdAt: '2027-01-01T09:00:00Z', lastSeenAt: '2027-01-01T09:00:00Z', expiresAt: '2027-02-01T09:00:00Z', current: true };
@@ -27,6 +44,7 @@ async function render(initial: { api: ApiClient | null; readerId: string | null 
 }
 
 beforeEach(() => {
+  app.state = 'active';
   installFakeWebSocket();
 });
 
@@ -91,7 +109,7 @@ describe('useLiveConnection', () => {
     expect(received).toEqual([{ type: 'post-deleted', postId: 'p-1' }]);
   });
 
-  it('starts once more after 4001 when the session turns out to be fine', async () => {
+  it('starts once more after 4001 when the session turns out to be fine, once while in the foreground', async () => {
     const server = fakeServer();
     const hook = await render({ api: server.api, readerId: 'u-1' });
     act(() => latestSocket().ready());
@@ -102,11 +120,42 @@ describe('useLiveConnection', () => {
     expect(openedSockets()).toHaveLength(2);
     act(() => latestSocket().ready());
     act(() => latestSocket().serverCloses(4001));
-    // Fine again, but it has had its one more start.
+    // It has had its one more start in this visit to the foreground.
+    await settle();
+    expect(server.to('/auth/session')).toHaveLength(1);
+    expect(openedSockets()).toHaveLength(2);
+    expect(hook.result.current.status).toBe('signed-out');
+  });
+
+  it('checks the session again, and starts, when the app comes back to the foreground', async () => {
+    const server = fakeServer();
+    await render({ api: server.api, readerId: 'u-1' });
+    act(() => latestSocket().ready());
+    act(() => latestSocket().serverCloses(4001));
+    // Beacon couldn't be reached: nothing is known, so the stream stays off for now.
+    await server.to('/auth/session')[0]!.answer(503, {});
+    await settle();
+    expect(openedSockets()).toHaveLength(1);
+    moveApp('background');
+    moveApp('active');
     await server.to('/auth/session')[1]!.answer(200, { user, session });
     await settle();
     expect(openedSockets()).toHaveLength(2);
-    expect(hook.result.current.status).toBe('signed-out');
+  });
+
+  it('waits for the foreground to start again when the session is confirmed in the background', async () => {
+    const server = fakeServer();
+    await render({ api: server.api, readerId: 'u-1' });
+    act(() => latestSocket().ready());
+    act(() => latestSocket().serverCloses(4001));
+    moveApp('background');
+    await server.to('/auth/session')[0]!.answer(200, { user, session });
+    await settle();
+    expect(openedSockets()).toHaveLength(1);
+    moveApp('active');
+    await settle();
+    expect(openedSockets()).toHaveLength(2);
+    expect(server.to('/auth/session')).toHaveLength(1);
   });
 
   it('stays stopped after 4001 when the server no longer accepts the session', async () => {

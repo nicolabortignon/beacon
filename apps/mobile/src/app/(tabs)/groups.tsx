@@ -43,9 +43,13 @@ export default function GroupsScreen() {
   // Yours: up to 500 groups in one answer, filtered here as the person types.
   const [mine, setMine] = useState<MineState>({ status: 'loading' });
   const [refreshingMine, setRefreshingMine] = useState(false);
+  // Only the latest load's answer is used: reloads (focus, live membership changes) can overlap.
+  const mineLoads = useRef(0);
   const loadMine = useCallback(
     async (signal?: AbortSignal) => {
+      const load = ++mineLoads.current;
       const result = await listMyGroups(api, signal);
+      if (load !== mineLoads.current) return;
       if (result.ok) setMine({ status: 'loaded', groups: result.data.items });
       // A failed reload keeps the groups already shown.
       else if (result.error.kind !== 'aborted') setMine((current) => (current.status === 'loaded' ? current : { status: 'error', error: result.error }));
