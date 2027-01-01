@@ -5,6 +5,7 @@ import {userSummaryOf} from '../../../lib/people';
 import {newIdempotencyKey} from '../../../lib/posts';
 import {useCurrentUser} from '../../../lib/session';
 import {toast} from '../../../lib/toast';
+import {announce} from '../announcer';
 import type {CommentEditorHandle} from './CommentEditor';
 import {LazyCommentEditor} from './LazyCommentEditor';
 import {commentRefusal, sendComment} from './sendComment';
@@ -99,7 +100,10 @@ export function NewComment({postId, parentId, initialMention, autoFocus, handleR
       body,
       idempotencyKey: key
     }).then(result => {
-      if (result.ok) return;
+      if (result.ok) {
+        announce(parentId === null ? 'Comment posted.' : 'Reply posted.');
+        return;
+      }
       const unsent: UnsentComment = {
         body,
         error: `Your ${what} wasn’t posted. ${commentRefusal(result.error)}`,

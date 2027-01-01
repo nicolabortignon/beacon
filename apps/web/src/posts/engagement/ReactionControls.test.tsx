@@ -3,6 +3,7 @@ import {screen, waitFor, within} from '@testing-library/react';
 import {useState} from 'react';
 import {describe, expect, it} from 'vitest';
 import type {ReactionTarget} from '../../lib/engagementApi';
+import {lastAnnouncement} from '../../test/announcements';
 import {json, type MockHandler, problem} from '../../test/mockApi';
 import {renderComponent} from '../../test/renderComponent';
 import {ReactionControls} from './ReactionControls';
@@ -67,6 +68,8 @@ describe('ReactionControls', () => {
     expect(screen.getByRole('button', {name: 'Like'}).getAttribute('aria-pressed')).toBe('true');
     await waitFor(() => expect(api.calls('PUT /api/v1/posts/:id/reaction')).toHaveLength(1));
     expect(api.calls('PUT /api/v1/posts/:id/reaction')[0]?.body).toEqual({type: 'like'});
+    // Once the server has it, screen readers hear so, politely.
+    await waitFor(() => expect(lastAnnouncement()).toBe('Reacted with Like.'));
   });
 
   it('shows the reader’s reaction, and pressing it takes the reaction away', async () => {
@@ -82,6 +85,7 @@ describe('ReactionControls', () => {
     expect(shown()).toBe('none 2');
     expect(screen.getByRole('button', {name: 'Like'}).getAttribute('aria-pressed')).toBe('false');
     await waitFor(() => expect(api.calls('DELETE /api/v1/posts/:id/reaction')).toHaveLength(1));
+    await waitFor(() => expect(lastAnnouncement()).toBe('Reaction removed.'));
   });
 
   it('chooses another reaction from the picker', async () => {
@@ -103,6 +107,7 @@ describe('ReactionControls', () => {
     await waitFor(() =>
       expect(api.calls('PUT /api/v1/posts/:id/reaction')[0]?.body).toEqual({type: 'insightful'})
     );
+    await waitFor(() => expect(lastAnnouncement()).toBe('Reacted with Insightful.'));
   });
 
   it('puts the reaction back as it was when the server refuses, and says why', async () => {

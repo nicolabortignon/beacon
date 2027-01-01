@@ -4,7 +4,8 @@ import {useCallback, useEffect, useRef} from 'react';
 import {engagementApi, type ReactionTarget} from '../../lib/engagementApi';
 import {errorMessage} from '../../lib/errors';
 import {toast} from '../../lib/toast';
-import {withViewerReaction} from './reactions';
+import {announce} from './announcer';
+import {REACTION_LABELS, withViewerReaction} from './reactions';
 import {sendAsMutation} from './sendAsMutation';
 
 /**
@@ -85,6 +86,7 @@ export function useReaction(
           if (entry.latest !== attempt) return;
           map.delete(key);
           latest.current.write(answer);
+          announce(next === null ? 'Reaction removed.' : `Reacted with ${REACTION_LABELS[next]}.`);
         },
         (error: unknown) => {
           if (entry.latest !== attempt) return;

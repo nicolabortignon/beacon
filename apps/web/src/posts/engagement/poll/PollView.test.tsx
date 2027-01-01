@@ -5,6 +5,7 @@ import {describe, expect, it} from 'vitest';
 import {postKeys, postQuery} from '../../../lib/posts';
 import {pollFixture, pollOptionId, pollOptionsFixture} from '../../../test/engagementFixtures';
 import {admin, postFixture, summaryOf} from '../../../test/fixtures';
+import {lastAnnouncement} from '../../../test/announcements';
 import {json, type MockRoutes, problem} from '../../../test/mockApi';
 import {renderComponent} from '../../../test/renderComponent';
 import {PollView} from './PollView';
@@ -83,6 +84,7 @@ describe('PollView', () => {
       'Office0%0 votes'
     ]);
     expect(screen.getByText('4 votes · closes in 2 days')).toBeDefined();
+    await waitFor(() => expect(lastAnnouncement()).toBe('Vote saved.'));
     // Vote has gone with the form, so focus goes to Change vote.
     await waitFor(() =>
       expect(document.activeElement).toBe(screen.getByRole('button', {name: 'Change vote'}))
@@ -176,6 +178,7 @@ describe('PollView', () => {
     const group = await screen.findByRole('radiogroup');
     expect(api.calls(WITHDRAW)).toHaveLength(1);
     expect(screen.getByText('3 votes')).toBeDefined();
+    await waitFor(() => expect(lastAnnouncement()).toBe('Vote withdrawn.'));
     await waitFor(() =>
       expect(document.activeElement).toBe(within(group).getByRole('radio', {name: 'Park'}))
     );

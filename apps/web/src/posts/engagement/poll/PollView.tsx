@@ -23,6 +23,7 @@ import {errorMessage} from '../../../lib/errors';
 import {formatRelativeTime, plural} from '../../../lib/format';
 import {problemOf} from '../../../lib/http';
 import {PeopleList} from '../PeopleList';
+import {announce} from '../announcer';
 import {writeOverFetches} from '../cacheWrites';
 import {patchCachedPost, postFilters} from '../postCache';
 import {metadataButton, metadataText, visuallyHidden} from '../styles';
@@ -144,6 +145,7 @@ export function PollView({post, poll: current, questionId}: PollViewProps) {
       setChanging(false);
       setFocusTo('results');
       setError(null);
+      announce('Vote saved.');
     },
     onError: refused
   });
@@ -153,6 +155,7 @@ export function PollView({post, poll: current, questionId}: PollViewProps) {
       await store(next);
       setFocusTo('form');
       setError(null);
+      announce('Vote withdrawn.');
     },
     onError: refused
   });

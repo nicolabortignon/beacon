@@ -10,6 +10,7 @@ import {useState} from 'react';
 import {describe, expect, it, vi} from 'vitest';
 import {postKeys} from '../../../lib/posts';
 import {clearAccountData, sessionQueryKey, watchForSignOut} from '../../../lib/session';
+import {lastAnnouncement} from '../../../test/announcements';
 import {EDITOR_LOADS} from '../../../test/editorLoads';
 import {
   commentFixture,
@@ -174,6 +175,7 @@ describe('Comments', () => {
     expect(request?.body).toEqual({body: 'Congratulations!', parentId: null});
     expect(request?.headers.get(IDEMPOTENCY_KEY_HEADER)).toMatch(/^[0-9a-f]{32}$/);
 
+    expect(lastAnnouncement() ?? '').toBe('');
     answer(created(request!));
 
     await waitFor(() => expect(within(list).queryByText('Posting…')).toBeNull());
@@ -181,6 +183,7 @@ describe('Comments', () => {
     expect(
       within(list).getByRole('button', {name: 'Actions for the comment by Maya Lindqvist'})
     ).toBeDefined();
+    await waitFor(() => expect(lastAnnouncement()).toBe('Comment posted.'));
   });
 
   it('takes a refused comment away again, and gives its text back with the reason', async () => {
