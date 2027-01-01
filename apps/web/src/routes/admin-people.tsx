@@ -116,7 +116,10 @@ function AdminNav() {
   );
 }
 
-/** Admin is for owners and admins; anyone else is told so, rather than shown a broken page. */
+/**
+ * Admin is for owners and admins; anyone else is told so, rather than shown a broken page. Owners
+ * also get the navigation between Admin pages.
+ */
 export function AdminLayout() {
   const user = useCurrentUser();
   if (!user) return null;

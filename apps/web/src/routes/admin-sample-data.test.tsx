@@ -140,10 +140,11 @@ describe('admin: sample data', () => {
     expect(screen.queryByRole('radiogroup')).toBeNull();
   });
 
-  it('adds the size chosen', async () => {
+  it('adds the size chosen, showing it has started before any progress is known', async () => {
     const {user, api} = renderSampleData({
       [STATUS]: statusAnswers(noSampleData).handler,
-      [ADD]: () => json(addingSampleData(0, 'people', 3000), {status: 202})
+      [ADD]: () =>
+        json({...addingSampleData(0, 'people', 3000), progress: null, step: null}, {status: 202})
     });
 
     await user.click(await screen.findByRole('radio', {name: '3,000 people'}));
@@ -154,6 +155,8 @@ describe('admin: sample data', () => {
 
     await screen.findByRole('heading', {level: 2, name: 'Adding sample data'});
     expect(api.calls(ADD).map(request => request.body)).toEqual([{people: 3000}]);
+    const progress = screen.getByRole('progressbar', {name: 'Getting started'});
+    expect(progress.hasAttribute('aria-valuenow')).toBe(false);
   });
 
   it('follows the progress every second, announcing each step, until sample data is added', async () => {
