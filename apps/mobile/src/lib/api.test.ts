@@ -237,6 +237,55 @@ describe('createApiClient', () => {
   });
 });
 
+describe('transfers the client does not send itself (uploads, downloads, image loads)', () => {
+  const answer = (status: number, body = '', headers: Record<string, string> = {}) => ({
+    status,
+    headers: { get: (name: string) => headers[name.toLowerCase()] ?? null },
+    text: body,
+  });
+
+  it('offers the headers that authenticate and identify a request', () => {
+    const api = createApiClient({ baseUrl: BASE, token: 'tok_123', userAgent: 'Beacon/0.0.4 (iOS 18.2; iPhone)' });
+    expect(api.authHeaders).toEqual({ Authorization: 'Bearer tok_123', 'User-Agent': 'Beacon/0.0.4 (iOS 18.2; iPhone)' });
+    expect(createApiClient({ baseUrl: BASE }).authHeaders).toEqual({});
+  });
+
+  it('reads their answers as request does: JSON bodies, checked by parse', () => {
+    const api = createApiClient({ baseUrl: BASE, token: 't' });
+    const parse = (data: unknown) => (typeof data === 'object' && data !== null && 'id' in data ? (data as { id: string }) : undefined);
+    expect(api.readResponse(answer(201, '{"id":"m1"}'), parse)).toEqual({ ok: true, data: { id: 'm1' } });
+    expect(api.readResponse(answer(201, '{"nope":1}'), parse)).toEqual({ ok: false, error: { kind: 'invalid-response', status: 201 } });
+    expect(api.readResponse(answer(200, '<html>portal</html>'), parse)).toEqual({ ok: false, error: { kind: 'invalid-response', status: 200 } });
+    expect(api.readResponse(answer(204))).toEqual({ ok: true, data: undefined });
+  });
+
+  it('turns problem+json and Retry-After into a typed error', () => {
+    const api = createApiClient({ baseUrl: BASE, token: 't' });
+    const problem = JSON.stringify({ code: 'validation_failed', status: 422, errors: [{ field: 'file', message: 'This image couldn’t be read. Try another file.' }] });
+    expect(api.readResponse(answer(422, problem))).toEqual({
+      ok: false,
+      error: {
+        kind: 'http',
+        status: 422,
+        code: 'validation_failed',
+        title: null,
+        detail: null,
+        fieldErrors: [{ field: 'file', message: 'This image couldn’t be read. Try another file.' }],
+        retryAfterSeconds: null,
+      },
+    });
+    expect(api.readResponse(answer(429, '', { 'retry-after': '12' }))).toMatchObject({ ok: false, error: { status: 429, retryAfterSeconds: 12 } });
+    expect(api.readResponse(answer(413))).toMatchObject({ ok: false, error: { kind: 'http', status: 413, code: null } });
+  });
+
+  it('ends the session when the server rejects the token', () => {
+    const onUnauthorized = vi.fn();
+    const api = createApiClient({ baseUrl: BASE, token: 'old-token', onUnauthorized });
+    api.readResponse(answer(401, '{"code":"unauthorized","status":401}'));
+    expect(onUnauthorized).toHaveBeenCalledExactlyOnceWith('old-token');
+  });
+});
+
 describe('apiUrl', () => {
   it('joins the origin, version prefix, path and query, leaving out empty values', () => {
     expect(apiUrl('https://beacon.example.com/', '/users', { q: 'ada lovelace', cursor: null, limit: 25, extra: '' })).toBe(

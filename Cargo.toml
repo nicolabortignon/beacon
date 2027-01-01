@@ -53,7 +53,7 @@ tower-http = { version = "0.7.1", features = ["catch-panic", "compression-br", "
 tracing = "0.1.45"
 tracing-subscriber = { version = "0.3.24", features = ["env-filter", "json"] }
 unicode-normalization = "0.1.26"
-# WHATWG URL parsing: link-preview URLs are canonicalised and checked with it.
+# WHATWG URL parsing: link previews canonicalise and check URLs with it, and the content tests compare links with it.
 url = "2.5.9"
 utoipa = { version = "6.0.0", features = ["time", "uuid"] }
 utoipa-axum = "0.3.0"

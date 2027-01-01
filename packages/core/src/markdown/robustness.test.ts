@@ -210,11 +210,13 @@ function checkInvariants(source: string): void {
   const blocks = parseWithoutFallback(source);
   expect(parseBeaconMarkdown(source)).toStrictEqual(blocks);
   expect(inlineDepth(blocks)).toBeLessThanOrEqual(MAX_INLINE_DEPTH);
-  const { mentions, hashtags, plainText } = extractBeaconMarkdown(source);
+  const { mentions, hashtags, links, plainText } = extractBeaconMarkdown(source);
   for (const userId of mentions) expect(userId).toMatch(/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/);
   for (const tag of hashtags) expect(normaliseHashtag(tag)).toBe(tag);
+  for (const link of links) expect(link).toMatch(/^https?:/);
   expect(new Set(mentions).size).toBe(mentions.length);
   expect(new Set(hashtags).size).toBe(hashtags.length);
+  expect(new Set(links).size).toBe(links.length);
   // A regular expression such as /\s+$/ would take quadratic time on long runs of spaces.
   if (plainText !== '') {
     expect(isWhiteSpace(plainText.charAt(0))).toBe(false);

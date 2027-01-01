@@ -1,9 +1,19 @@
-// Parsing the media a post carries (v0.0.4): attachments and link previews. Strict, in the style of
-// groupsApi.ts: a part that is there must be well-formed, or it reads as malformed (undefined). Media
-// paths must stay on the Beacon server, because the app sends its session token with them.
+// The media a post carries (v0.0.4), and the calls that make it: attachments and link previews,
+// `POST /uploads`, `DELETE /uploads/{id}` and `POST /link-previews`.
+//
+// Parsing is strict, in the style of groupsApi.ts: a part that is there must be well-formed, or it
+// reads as malformed (undefined). Media paths must stay on the Beacon server, because the app sends
+// its session token with them.
+//
+// Uploads are multipart and go through the file system (attachments/native.ts), so they take an
+// injected transport; the client's own headers go with them, and their answers are read as every
+// other answer is (api.ts). The upload and link-preview paths aren't in the generated contract yet
+// (the media server track adds them), so they're written out here instead of going through
+// contractPath.
 
 import type { components } from '@beacon/api';
-import { isRecord } from './api';
+import type { LinkPreviewRequest, LinkPreviewResponse, Upload } from '@beacon/core';
+import { API_PREFIX, isRecord, type ApiClient, type ApiResult } from './api';
 import { nullableText, nullableWholeNumber, wholeNumber } from './parsing';
 
 type Schemas = components['schemas'];
@@ -84,4 +94,97 @@ export function parseLinkPreview(data: unknown): Schemas['LinkPreview'] | undefi
   const image = data.image === null || data.image === undefined ? null : parseLinkPreviewImage(data.image);
   if (url === undefined || title === undefined || description === undefined || siteName === undefined || image === undefined) return undefined;
   return { url, title, description, siteName, image };
+}
+
+/** The answer to `POST /link-previews`, where `preview: null` means the server has none to offer. */
+export function parseLinkPreviewResponse(data: unknown): LinkPreviewResponse | undefined {
+  if (!isRecord(data) || !('preview' in data)) return undefined;
+  if (data.preview === null) return { preview: null };
+  const preview = parseLinkPreview(data.preview);
+  return preview === undefined ? undefined : { preview };
+}
+
+// Uploads
+
+export const UPLOADS_PATH = '/uploads';
+export const LINK_PREVIEWS_PATH = '/link-previews';
+
+/** A file on the device, ready to send: the transport names the part after its file name. */
+export interface UploadSource {
+  readonly uri: string;
+  readonly mimeType: string;
+}
+
+/** What the transport sends: one multipart part named `file`, with these headers. */
+export interface UploadTransferRequest {
+  readonly url: string;
+  readonly fileUri: string;
+  readonly mimeType: string;
+  readonly headers: Readonly<Record<string, string>>;
+  /** Bytes sent so far and in total, multipart framing included. */
+  readonly onProgress: (sent: number, total: number) => void;
+  readonly signal: AbortSignal;
+}
+
+/** The answer to an upload, whatever its status. Rejects when no answer came (or it was cancelled). */
+export type UploadTransport = (request: UploadTransferRequest) => Promise<{
+  readonly status: number;
+  readonly headers: Readonly<Record<string, string>>;
+  readonly body: string;
+}>;
+
+export interface UploadOptions {
+  /** 0–1. */
+  readonly onProgress?: (fraction: number) => void;
+  readonly signal: AbortSignal;
+}
+
+/**
+ * `POST /uploads`: sends one file and answers with its unattached upload. Refusals keep their status
+ * (`413` too large, `507` storage full, `422` with the server's message on `file`, `429` with
+ * `Retry-After`).
+ */
+export async function uploadAttachment(api: ApiClient, transport: UploadTransport, source: UploadSource, options: UploadOptions): Promise<ApiResult<Upload>> {
+  const { signal, onProgress } = options;
+  if (signal.aborted) return { ok: false, error: { kind: 'aborted' } };
+  let answer: Awaited<ReturnType<UploadTransport>>;
+  try {
+    answer = await transport({
+      url: `${api.baseUrl.replace(/\/+$/, '')}${API_PREFIX}${UPLOADS_PATH}`,
+      fileUri: source.uri,
+      mimeType: source.mimeType,
+      headers: { Accept: 'application/json', ...api.authHeaders },
+      onProgress: (sent, total) => {
+        if (total > 0) onProgress?.(Math.min(1, Math.max(0, sent / total)));
+      },
+      signal,
+    });
+  } catch {
+    return { ok: false, error: signal.aborted ? { kind: 'aborted' } : { kind: 'network' } };
+  }
+  const headers = new Map(Object.entries(answer.headers).map(([name, value]) => [name.toLowerCase(), value]));
+  const read = () => api.readResponse({ status: answer.status, headers: { get: (name) => headers.get(name.toLowerCase()) ?? null }, text: answer.body }, parseAttachment);
+  // A caller that has moved on never receives data. If the server kept the file all the same, it's
+  // deleted now rather than at its daily clean-up.
+  if (signal.aborted) {
+    if (answer.status >= 200 && answer.status < 300) {
+      const late = read();
+      if (late.ok) void deleteUpload(api, late.data.id);
+    }
+    return { ok: false, error: { kind: 'aborted' } };
+  }
+  return read();
+}
+
+/** `DELETE /uploads/{id}`: removes one of the person's own unattached uploads straight away. */
+export function deleteUpload(api: ApiClient, uploadId: string): Promise<ApiResult<void>> {
+  return api.request('DELETE', `${UPLOADS_PATH}/${encodeURIComponent(uploadId)}`);
+}
+
+// Link previews
+
+/** `POST /link-previews`: the server's preview of a link, from its cache or fetched there and then. */
+export function requestLinkPreview(api: ApiClient, url: string, signal?: AbortSignal): Promise<ApiResult<LinkPreviewResponse>> {
+  const body: LinkPreviewRequest = { url };
+  return api.request('POST', LINK_PREVIEWS_PATH, { body, signal, parse: parseLinkPreviewResponse });
 }
