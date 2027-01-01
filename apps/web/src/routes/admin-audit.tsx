@@ -61,7 +61,9 @@ const mono = style({
   ...metaFont()
 });
 
-// The time opens the entry; it looks like the metadata it is, on a target at least 24 pixels tall.
+// The time opens the entry; it looks like the metadata it is. The table cell clips MetaButton's
+// wider hit area, so the button itself is at least 24 pixels tall (on touch screens the whole row,
+// at least 50 pixels tall, opens the entry too).
 const timeButton = style({minHeight: 24});
 
 // Filters sit side by side while they fit, then wrap.

@@ -1,6 +1,9 @@
+// The style macro's `css()`, called as a plain function, names the class a macro call would make.
+import {css} from '@react-spectrum/s2/style';
 import {screen} from '@testing-library/react';
 import {describe, expect, it, vi} from 'vitest';
 import {renderComponent} from '../test/renderComponent';
+import {hitArea} from './hitArea';
 import {MetaButton} from './MetaButton';
 
 describe('MetaButton', () => {
@@ -35,5 +38,13 @@ describe('MetaButton', () => {
     await user.keyboard(' ');
 
     expect(onPress).toHaveBeenCalledTimes(2);
+  });
+
+  it('can be pressed over at least 24px square, and 44px on touch screens', () => {
+    renderComponent(<MetaButton>Seen by 3</MetaButton>);
+
+    // hitArea()'s defaults are those minimums (hitArea.test.ts).
+    const classes = screen.getByRole('button', {name: 'Seen by 3'}).className.split(' ');
+    expect(classes).toContain(css(hitArea(24, 44)));
   });
 });
