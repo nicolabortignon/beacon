@@ -733,6 +733,32 @@ describe('leaving while files are on their way', () => {
     expect(api.calls(CREATE)).toHaveLength(0);
   });
 
+  it('asks about each thing waiting before signing out, and gives each up', async () => {
+    const {api, user} = renderHome([ownPost()]);
+    await editWaitingFor(user, localFile('reel.mov', 'video/quicktime'));
+    const photo = localFile('beach.jpg', 'image/jpeg');
+    await postWaitingFor(user, [photo, localFile('film.mov', 'video/quicktime')]);
+    answerUploads([photo], 2);
+    await screen.findByRole('button', {name: 'Add description to beach.jpg, 1 of 2'});
+    const answer = async (title: string) =>
+      user.click(
+        within(await screen.findByRole('alertdialog', {name: title})).getByRole('button', {
+          name: 'Sign out'
+        })
+      );
+
+    await signOut(user);
+    await answer('Sign out without saving?');
+    expect(api.calls(LOGOUT)).toHaveLength(0);
+    await answer('Sign out without posting?');
+
+    expect(await screen.findByRole('heading', {level: 1, name: 'Sign in'})).toBeDefined();
+    expect(api.calls(LOGOUT)).toHaveLength(1);
+    const stopped = xhr.requests.filter(request => request.aborted);
+    expect(stopped.map(request => request.file?.name).sort()).toEqual(['film.mov', 'reel.mov']);
+    expect(api.calls(DELETE).map(call => call.params.id)).toEqual([uploadOf(photo, 2).id]);
+  });
+
   it('signs out only when told to: the question closes if the post goes meanwhile', async () => {
     const {api, user, router} = renderHome();
     const photo = localFile('beach.jpg', 'image/jpeg');
