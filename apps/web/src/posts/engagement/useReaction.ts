@@ -4,7 +4,7 @@ import {useCallback, useEffect, useRef} from 'react';
 import {engagementApi, type ReactionTarget} from '../../lib/engagementApi';
 import {errorMessage} from '../../lib/errors';
 import {toast} from '../../lib/toast';
-import {announce} from './announcer';
+import {announce} from '../../ui/announce';
 import {REACTION_LABELS, withViewerReaction} from './reactions';
 import {sendAsMutation} from '../../lib/sendAsMutation';
 

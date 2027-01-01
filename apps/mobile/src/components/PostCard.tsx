@@ -190,7 +190,7 @@ export const PostCard = memo(function PostCard({ post, showGroup, now, onPressMo
             backgroundColor: pressed ? colors.gray[200] : 'transparent',
           })}
         >
-          <Avatar name={post.author.displayName} size={40} />
+          <Avatar name={post.author.displayName} id={post.author.id} size={40} />
           <View style={{ flex: 1, gap: spacing[25] }}>
             <Text variant="titleSm">{post.author.displayName}</Text>
             {timeText !== '' ? <Text variant="meta">{timeText}</Text> : null}
