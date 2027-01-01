@@ -44,4 +44,30 @@ describe("What's new page", () => {
     expect(within(first).getByRole('listitem').textContent).toBe(highlights(releases.at(-1)!)[0]);
     expect(within(first).getByRole('button', {name: 'All changes in 0.0.1'})).toBeDefined();
   });
+
+  it("is reached from the version in the app frame's footer", async () => {
+    const {user} = renderApp('/');
+    await screen.findByRole('heading', {level: 1, name: 'Home'});
+
+    // The footer appears once the server says which version it runs.
+    const footer = await screen.findByRole('contentinfo');
+    await user.click(
+      await within(footer).findByRole('link', {
+        name: `Beacon ${health.version}, build ${health.commit}, what's new`
+      })
+    );
+
+    const heading = await screen.findByRole('heading', {level: 1, name: "What's new"});
+    await waitFor(() => expect(document.activeElement).toBe(heading));
+  });
+
+  it('leaves the version as text on the sign-in screen, where nobody is signed in', async () => {
+    renderApp('/sign-in', {user: null});
+    await screen.findByRole('heading', {level: 1, name: 'Sign in'});
+
+    // The footer appears once the server says which version it runs.
+    const footer = await screen.findByRole('contentinfo');
+    expect(await within(footer).findByText(`Beacon ${health.version} · ${health.commit}`)).toBeDefined();
+    expect(within(footer).queryByRole('link')).toBeNull();
+  });
 });
