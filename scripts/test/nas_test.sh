@@ -568,6 +568,9 @@ for f in deploy/compose.yaml deploy/nas/compose.yaml; do
   done
 done
 assert_ok "deploy/.env.example documents BEACON_TRUSTED_PROXIES" grep -qx 'BEACON_TRUSTED_PROXIES=' "$ROOT/deploy/.env.example"
+assert_ok "the staging stack turns sample data on, unless .env says off" \
+  grep -qF 'BEACON_SAMPLE_DATA: ${BEACON_SAMPLE_DATA:-on}' "$ROOT/deploy/nas/compose.yaml"
+assert_fails "...and the self-hosting stack leaves it off" grep -q 'BEACON_SAMPLE_DATA' "$ROOT/deploy/compose.yaml"
 selfhost_beacon="$(sed -n '/^  beacon:/,/^[a-z]/p' "$ROOT/deploy/compose.yaml")"
 assert_ok "deploy/compose.yaml sets BEACON_MEDIA_DIR" grep -qx '      BEACON_MEDIA_DIR: /var/lib/beacon/media' <<< "$selfhost_beacon"
 assert_ok "...and mounts the media volume there" grep -qx '      - media:/var/lib/beacon/media' <<< "$selfhost_beacon"

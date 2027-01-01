@@ -17,6 +17,8 @@
 #   BEACON_TRUSTED_PROXIES
 #                        optional: reverse proxies whose X-Forwarded-For/-Proto headers count
 #                        (both read by Beacon 0.0.2 and later; see docs/ops/nas.md)
+#   BEACON_SAMPLE_DATA   optional: `off` stops owners adding sample data here (on by default on
+#                        this staging stack only; read by Beacon 0.0.4 and later)
 #   BEACON_SWITCH_DB_VOLUME
 #                        optional, for beaconctl: lets a deploy switch PostgreSQL to the volume
 #                        named here, where it starts empty (docs/ops/nas.md)
@@ -73,6 +75,9 @@ services:
       BEACON_LOG: ${BEACON_LOG:-info}
       BEACON_PUBLIC_URL: ${BEACON_PUBLIC_URL:-}
       BEACON_TRUSTED_PROXIES: ${BEACON_TRUSTED_PROXIES:-}
+      # Staging only: owners may add a made-up organisation from Admin > Sample data, and remove
+      # it again (Beacon 0.0.4 and later). Off everywhere else, as it is by default.
+      BEACON_SAMPLE_DATA: ${BEACON_SAMPLE_DATA:-on}
     ports:
       - "${BEACON_HOST_PORT:?missing in .env}:8080"
     volumes:
