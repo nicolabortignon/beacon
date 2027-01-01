@@ -75,10 +75,11 @@ pub async fn enqueue<'e>(
     Ok(added == 1)
 }
 
-/// Adds a job, due now, or replaces the one with the same `kind` and `key` that hasn't failed:
-/// it gets `payload`, and starts over as a new job with no attempts, though no sooner than the
-/// one it replaces was due. A run of the old payload still going on can't delete or reschedule
-/// the new one. Call [`JobSignal::wake`] once it's committed.
+/// Adds a job, due now, or replaces the one with the same `kind` and `key` that hasn't failed
+/// when its payload differs: it gets `payload`, and starts over as a new job with no attempts,
+/// though no sooner than the one it replaces was due. A run of the old payload still going on
+/// can't delete or reschedule the new one. The same payload again leaves the job as it is,
+/// running or not. Call [`JobSignal::wake`] once it's committed.
 pub async fn enqueue_replacing<'e>(
     db: impl PgExecutor<'e>,
     kind: &str,
@@ -90,7 +91,8 @@ pub async fn enqueue_replacing<'e>(
         "insert into jobs (id, kind, payload, dedupe_key) values ($1, $2, $3, $4) \
          on conflict (kind, dedupe_key) where failed_at is null do update set \
              id = excluded.id, payload = excluded.payload, attempts = 0, last_error = null, \
-             locked_until = null",
+             locked_until = null \
+         where jobs.payload is distinct from excluded.payload",
     )
     .bind(Uuid::now_v7())
     .bind(kind)

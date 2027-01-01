@@ -246,6 +246,37 @@ async fn a_newer_job_with_the_same_key_replaces_the_one_waiting(db: PgPool) {
 
 #[sqlx::test(migrator = "beacon_server::db::MIGRATOR")]
 #[cfg_attr(not(db_tests), ignore = "needs Postgres: set DATABASE_URL")]
+async fn the_same_job_again_leaves_the_running_one_alone(db: PgPool) {
+    let payload = json!({"url": "https://a.test/"});
+    jobs::enqueue_replacing(&db, "test.kind", &payload, "post:1")
+        .await
+        .unwrap();
+
+    let (replacing, same) = (db.clone(), payload.clone());
+    let ran = jobs::run_next(&db, move |_| async move {
+        // An edit that keeps the post's link, while its fetch runs.
+        jobs::enqueue_replacing(&replacing, "test.kind", &same, "post:1")
+            .await
+            .unwrap();
+        let locked: bool = sqlx::query_scalar("select locked_until is not null from jobs")
+            .fetch_one(&replacing)
+            .await
+            .unwrap();
+        assert!(locked, "still this run's, so no one else claims it");
+        Ok(Ran::Done)
+    })
+    .await
+    .unwrap();
+
+    assert!(ran);
+    assert!(
+        payloads(&db, "test.kind").await.is_empty(),
+        "the run's success finished it: nothing runs twice"
+    );
+}
+
+#[sqlx::test(migrator = "beacon_server::db::MIGRATOR")]
+#[cfg_attr(not(db_tests), ignore = "needs Postgres: set DATABASE_URL")]
 async fn a_job_replaced_while_it_runs_comes_back_with_its_new_payload(db: PgPool) {
     let first = json!({"url": "https://a.test/"});
     let newer = json!({"url": "https://b.test/"});
