@@ -26,6 +26,10 @@ html5ever = "0.40.1"
 mimalloc = "3.7.3"
 # Link previews: decodes file names in image URLs (the url crate already depends on it).
 percent-encoding = "2.3.2"
+# Link previews: HTTP/1.1 only, no proxies or cookies; beacon-linkpreview hands it a rustls config (ring + webpki roots).
+reqwest = { version = "0.13.6", default-features = false, features = ["rustls-no-provider"] }
+# The TLS config for reqwest: ring as the provider, as sqlx uses, so aws-lc-sys never builds.
+rustls = { version = "0.23.49", default-features = false, features = ["ring", "std", "tls12"] }
 serde = { version = "1.0.230", features = ["derive"] }
 serde_json = "1.0.158"
 # JSON request bodies: reports which field failed to deserialize.
@@ -48,6 +52,8 @@ url = "2.5.9"
 utoipa = { version = "6.0.0", features = ["time", "uuid"] }
 utoipa-axum = "0.3.0"
 uuid = { version = "1.30.0", features = ["serde", "v7"] }
+# Mozilla's root certificates, compiled in: the roots sqlx's rustls already trusts.
+webpki-roots = "1.0.12"
 
 [workspace.lints.rust]
 unsafe_code = "forbid"

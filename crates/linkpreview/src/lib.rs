@@ -1,15 +1,57 @@
-//! Link previews for Beacon.
+//! Link previews for Beacon. Only the server fetches a linked page, so clients never contact the
+//! linked site; Beacon stores and serves the preview image itself.
+//!
+//! - [`canonicalise`] turns a link into the canonical URL that keys the preview cache, or
+//!   refuses it.
+//! - [`Fetcher::preview`] fetches the page's title, description, site name and image, by the
+//!   v0.0.4 plan's rules:
+//!   - `http` and `https` only, on ports 80 and 443, with no credentials; system proxies are
+//!     ignored;
+//!   - every address must be public ([`is_public`]). IP addresses in URLs are checked before
+//!     connecting. Host names go through a resolver that drops every other address and fails when
+//!     none is left, and connections go only to the addresses it returned;
+//!   - redirects are followed by hand, at most 5, each checked again from scratch;
+//!   - 3 seconds to connect, and 6 for the whole preview, image included;
+//!   - HTML is read up to 1 MiB and no further than `</head>`: `og:*`, then `twitter:*`, then
+//!     `<title>` and `<meta name="description">`;
+//!   - an image is kept only if it's at most 5 MiB and its bytes say JPEG, PNG, GIF or WebP. A
+//!     link straight to such an image becomes a preview of it, titled with its file name;
+//!   - the only identifying header is `User-Agent: Mozilla/5.0 (compatible;
+//!     BeaconLinkPreview/<version>)`. No cookies, referrer or language are sent.
+//! - Text is cleaned for display: entities decoded; control characters, bidi overrides and
+//!   isolates removed; whitespace collapsed; shortened with "…" to 200 code points for the title,
+//!   300 for the description and 80 for the site name.
+//! - The image is still untrusted: hand [`FetchedImage::bytes`] to the media pipeline, which
+//!   decodes it and stores only what it re-encodes.
+//!
+//! TLS is rustls with ring and Mozilla's roots (webpki-roots), as sqlx uses: no OpenSSL, no
+//! aws-lc.
+//!
+//! # Tests
+//!
+//! Production code has no way to reach private addresses. Tests that need a server on 127.0.0.1
+//! enable this crate's `test-util` feature from `[dev-dependencies]`, never `[dependencies]`:
+//!
+//! ```toml
+//! [dev-dependencies]
+//! beacon-linkpreview = { path = "../linkpreview", features = ["test-util"] }
+//! ```
+//!
+//! They then build their fetcher with `Fetcher::with_test_seam(config, TestSeam::allowing(addr))`,
+//! from the `test_util` module, which also lets them give host names fixed addresses and shorten
+//! the time limits.
 
 mod address;
 mod canonical;
-// Until the fetcher calls them.
-#[cfg_attr(not(test), allow(dead_code))]
+mod fetch;
+mod guard;
 mod head;
-#[cfg_attr(not(test), allow(dead_code))]
 mod sniff;
-#[cfg_attr(not(test), allow(dead_code))]
+#[cfg(any(test, feature = "test-util"))]
+pub mod test_util;
 mod text;
 
 pub use address::is_public;
 pub use canonical::{MAX_URL_BYTES, canonicalise};
+pub use fetch::{ConfigError, FetchConfig, FetchedImage, Fetcher, PagePreview, PreviewError};
 pub use text::{MAX_DESCRIPTION_CHARS, MAX_SITE_NAME_CHARS, MAX_TITLE_CHARS};
