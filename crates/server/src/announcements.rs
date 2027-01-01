@@ -38,6 +38,7 @@ use crate::groups::{GroupPosting, GroupPrivacy, GroupRef, GroupRole};
 use crate::http::{ApiError, ApiJson, ApiQuery, Problem};
 use crate::page::{self, Cursor};
 use crate::policy::{self, Actor, GroupFacts, sql_can_read_posts};
+use crate::realtime::{self, AnnouncementEndReason, Change, Scope};
 use crate::users::{User, UserSummary};
 use crate::validate;
 
@@ -293,12 +294,55 @@ pub(crate) enum Event {
     Acknowledged { announcement: Uuid, user: Uuid },
 }
 
-/// The realtime hook: hands `event` to the realtime stream, inside the transaction that made it
-/// happen, so it's sent exactly when the change commits. It does nothing yet: when Aldebaran's
-/// event stream is on `develop`, this writes `event` to its outbox (TODO(Aldebaran)). Until then
-/// clients refetch the pending list on focus and every 60 seconds.
-fn emit(_conn: &mut PgConnection, event: Event) {
-    tracing::debug!(?event, "announcement event (no realtime stream yet)");
+impl EndReason {
+    fn for_realtime(self) -> AnnouncementEndReason {
+        match self {
+            Self::Ended => AnnouncementEndReason::Ended,
+            Self::Unpublished => AnnouncementEndReason::Unpublished,
+            Self::PostDeleted => AnnouncementEndReason::PostDeleted,
+        }
+    }
+}
+
+/// The realtime hook: adds `event` to the realtime stream's outbox, inside the transaction that
+/// made it happen, so it's sent exactly when the change commits. Published and ended go to
+/// whoever can read the announcement's post (its group's readers, decided on delivery);
+/// acknowledged to the person's own sockets. Call [`crate::realtime::Realtime::wake`] once
+/// committed.
+async fn emit(conn: &mut PgConnection, event: Event) -> Result<(), sqlx::Error> {
+    let change = match event {
+        Event::Acknowledged { announcement, user } => {
+            let acknowledged = Change::AnnouncementAcknowledged {
+                announcement_id: announcement,
+            };
+            return realtime::emit(conn, [(Scope::Person(user), acknowledged)]).await;
+        }
+        Event::Published { announcement } => (announcement, None),
+        Event::Ended {
+            announcement,
+            reason,
+        } => (announcement, Some(reason)),
+    };
+    let (announcement, ended) = change;
+    let (post_id, group_id): (Uuid, Uuid) = sqlx::query_as(
+        "select a.post_id, p.group_id from announcements a join posts p on p.id = a.post_id \
+         where a.id = $1",
+    )
+    .bind(announcement)
+    .fetch_one(&mut *conn)
+    .await?;
+    let change = match ended {
+        None => Change::AnnouncementPublished {
+            announcement_id: announcement,
+            post_id,
+        },
+        Some(reason) => Change::AnnouncementEnded {
+            announcement_id: announcement,
+            post_id,
+            reason: reason.for_realtime(),
+        },
+    };
+    realtime::emit(conn, [(Scope::Group(group_id), change)]).await
 }
 
 // Loading.
@@ -678,7 +722,8 @@ pub(crate) async fn end_with_post(
             announcement: id,
             reason: EndReason::PostDeleted,
         },
-    );
+    )
+    .await?;
     Ok(())
 }
 
@@ -777,12 +822,13 @@ pub(crate) async fn publish(
         },
     )
     .await?;
-    emit(&mut tx, Event::Published { announcement: id });
+    emit(&mut tx, Event::Published { announcement: id }).await?;
     let row = load(&mut *tx, id, &auth.user)
         .await?
         .ok_or_else(|| anyhow::anyhow!("a new announcement vanished"))?;
     let announcement = into_announcement(&mut tx, row, &auth.user).await?;
     tx.commit().await?;
+    state.realtime().wake();
     Ok((StatusCode::CREATED, Json(announcement)))
 }
 
@@ -962,12 +1008,14 @@ pub(crate) async fn acknowledge(
                     announcement: row.id,
                     user: auth.user.id,
                 },
-            );
+            )
+            .await?;
         }
     }
     let row = readable(&mut *tx, &id, &auth.user).await?;
     let announcement = into_announcement(&mut tx, row, &auth.user).await?;
     tx.commit().await?;
+    state.realtime().wake();
     Ok(Json(announcement))
 }
 
@@ -991,6 +1039,7 @@ pub(crate) async fn acknowledge(
     ),
 )]
 pub(crate) async fn end(
+    State(state): State<AppState>,
     auth: AuthSession,
     Path(id): Path<String>,
 ) -> Result<Json<Announcement>, ApiError> {
@@ -1041,7 +1090,8 @@ pub(crate) async fn end(
                     announcement: row.id,
                     reason: EndReason::Ended,
                 },
-            );
+            )
+            .await?;
         }
     }
     // Ended meanwhile, or before: as it is now. Un-published or deleted meanwhile: gone.
@@ -1049,6 +1099,7 @@ pub(crate) async fn end(
     may_manage(&row)?;
     let announcement = into_announcement(&mut tx, row, &auth.user).await?;
     tx.commit().await?;
+    state.realtime().wake();
     Ok(Json(announcement))
 }
 
@@ -1072,6 +1123,7 @@ pub(crate) async fn end(
     ),
 )]
 pub(crate) async fn unpublish(
+    State(state): State<AppState>,
     auth: AuthSession,
     Path(id): Path<String>,
 ) -> Result<StatusCode, ApiError> {
@@ -1122,8 +1174,10 @@ pub(crate) async fn unpublish(
             announcement: row.id,
             reason: EndReason::Unpublished,
         },
-    );
+    )
+    .await?;
     tx.commit().await?;
+    state.realtime().wake();
     Ok(StatusCode::NO_CONTENT)
 }
 

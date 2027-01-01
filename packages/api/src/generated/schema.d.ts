@@ -266,7 +266,8 @@ export interface paths {
         put?: never;
         /**
          * Sign out
-         * @description Ends the session making the request and removes the session cookie.
+         * @description Ends the session making the request and removes the session cookie. Its realtime sockets
+         *     close with `4001`.
          */
         post: operations["logout"];
         delete?: never;
@@ -1012,7 +1013,8 @@ export interface paths {
         put?: never;
         /**
          * Sign out other devices
-         * @description Ends every session of the caller's except the one making the request.
+         * @description Ends every session of the caller's except the one making the request. Their realtime sockets
+         *     close with `4001`.
          */
         post: operations["revokeMyOtherSessions"];
         delete?: never;
@@ -1033,7 +1035,8 @@ export interface paths {
         post?: never;
         /**
          * Sign out a device
-         * @description Ends one of the caller's sessions. Ending the current one signs the caller out.
+         * @description Ends one of the caller's sessions. Ending the current one signs the caller out. Its realtime
+         *     sockets close with `4001`.
          */
         delete: operations["revokeMySession"];
         options?: never;
@@ -1409,6 +1412,80 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/realtime": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Open the realtime stream
+         * @description Upgrades to a WebSocket that carries `RealtimeMessage`s, JSON text frames of
+         *     `{id, type, data, at}`: first `resync` if `cursor` can't be used, or the events missed since
+         *     it; then `ready`; then live events, with a `heartbeat` (and a ping) every 25 seconds. Events
+         *     about a group's content reach whoever can read its posts when each is delivered;
+         *     `membership.changed` only the person it's about. Resume by reconnecting with the `id` of the
+         *     last message, within 10 minutes. With the session cookie, the handshake must come from
+         *     Beacon's own pages (its `Origin`). Each person may have 5 sockets open, and open 30 a minute;
+         *     each IP address may have 1,000 open. Close codes: `1001` shutting down, `1009` a message over 1 KiB, `1011` server error,
+         *     `4001` the session ended (sign in again), `4008` too slow and `4010` idle (reconnect and
+         *     resume).
+         */
+        get: operations["connectRealtime"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/search": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Search
+         * @description Searches people, groups, posts and comments for `q`, finding only what the caller may see:
+         *     active people; open and closed groups, and secret groups they're in; posts and comments they
+         *     may read now, never deleted ones. Results carry plain-text snippets with highlight ranges in
+         *     UTF-16 code units, never HTML. `#hashtags` in `q` find posts with every one of them, newest
+         *     first. 60 searches a minute per person.
+         */
+        get: operations["search"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/search/typeahead": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Typeahead
+         * @description The people and groups whose names best match what's typed so far: active people, and groups
+         *     the caller can see. For search fields, as the person types; 300 requests a minute per person.
+         */
+        get: operations["searchTypeahead"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/setup": {
         parameters: {
             query?: never;
@@ -1636,6 +1713,26 @@ export interface components {
             title: string;
             viewer: components["schemas"]["AnnouncementViewer"];
         };
+        /** @description `announcement.acknowledged`. */
+        AnnouncementAcknowledgedData: {
+            /** Format: uuid */
+            announcementId: string;
+        };
+        /**
+         * @description Why an announcement stopped being pinned.
+         * @enum {string}
+         */
+        AnnouncementEndReason: "ended" | "unpublished" | "post_deleted";
+        /** @description `announcement.ended`. */
+        AnnouncementEndedData: {
+            /** Format: uuid */
+            announcementId: string;
+            /** Format: uuid */
+            groupId: string;
+            /** Format: uuid */
+            postId: string;
+            reason: components["schemas"]["AnnouncementEndReason"];
+        };
         /** @description A page of announcements. */
         AnnouncementPage: {
             /** @description Live and ended announcements the caller can read, newest published first. */
@@ -1644,6 +1741,15 @@ export interface components {
             nextCursor: string | null;
             /** @description As in `PendingAnnouncements`. */
             viewerCanPublish: boolean;
+        };
+        /** @description `announcement.published`. */
+        AnnouncementPublishedData: {
+            /** Format: uuid */
+            announcementId: string;
+            /** Format: uuid */
+            groupId: string;
+            /** Format: uuid */
+            postId: string;
         };
         /** @description How an announcement is doing: for its author and the organisation's owners and admins. */
         AnnouncementReport: {
@@ -1803,6 +1909,58 @@ export interface components {
             replyCount: number;
             viewer: components["schemas"]["CommentViewer"];
         };
+        /** @description `comment.updated`. */
+        CommentChangedData: {
+            /** Format: uuid */
+            commentId: string;
+            /** Format: uuid */
+            groupId: string;
+            /** Format: uuid */
+            postId: string;
+        };
+        /** @description `comment.created`. */
+        CommentCreatedData: {
+            /** Format: uuid */
+            authorId: string;
+            /**
+             * Format: int64
+             * @description The post's `commentCount` now.
+             */
+            commentCount: number;
+            /** Format: uuid */
+            commentId: string;
+            /** Format: uuid */
+            groupId: string;
+            /**
+             * Format: uuid
+             * @description The thread's top-level comment for a reply, or `null`.
+             */
+            parentId: string | null;
+            /** Format: uuid */
+            postId: string;
+        };
+        /** @description `comment.deleted`. */
+        CommentDeletedData: {
+            /**
+             * Format: int64
+             * @description The post's `commentCount` now.
+             */
+            commentCount: number;
+            /** Format: uuid */
+            commentId: string;
+            /** Format: uuid */
+            groupId: string;
+            /** Format: uuid */
+            postId: string;
+        };
+        /** @description A comment search found. */
+        CommentResult: {
+            comment: components["schemas"]["SearchComment"];
+            /** @description A snippet of what it says, as plain text, with matches highlighted. */
+            snippet: components["schemas"]["HighlightedText"];
+            /** @enum {string} */
+            type: "comment";
+        };
         /** @description What the caller may do with a comment. */
         CommentViewer: {
             canDelete: boolean;
@@ -1891,6 +2049,8 @@ export interface components {
             linkPreview?: boolean;
             poll?: components["schemas"]["PollInput"] | null;
         };
+        /** @description `resync` and `heartbeat` carry no data. */
+        EmptyData: Record<string, never>;
         /** @description A page of the home feed. */
         FeedPage: {
             /** @description Newest first. */
@@ -1978,6 +2138,15 @@ export interface components {
             /** @example Engineering */
             name: string;
             privacy: components["schemas"]["GroupPrivacy"];
+        };
+        /** @description A group search found. */
+        GroupResult: {
+            description: components["schemas"]["HighlightedText"] | null;
+            group: components["schemas"]["GroupSummary"];
+            /** @description Its name, with the query's words highlighted. */
+            name: components["schemas"]["HighlightedText"];
+            /** @enum {string} */
+            type: "group";
         };
         /**
          * @description A member's role in a group.
@@ -2107,6 +2276,13 @@ export interface components {
              */
             version: string;
         };
+        /** @description Plain text and the parts of it to highlight. Never HTML: render the ranges as text spans. */
+        HighlightedText: {
+            /** @description Sorted, not overlapping, never inside a surrogate pair. */
+            highlights: components["schemas"]["TextRange"][];
+            /** @example Thanks for the launch plan, @Ada Lovelace! */
+            text: string;
+        };
         /** @description A pending invite. */
         Invite: {
             /** Format: date-time */
@@ -2224,6 +2400,12 @@ export interface components {
             large: string | null;
             thumb: string | null;
         };
+        /** @description `membership.changed`. */
+        MembershipChangedData: {
+            /** Format: uuid */
+            groupId: string;
+            role: components["schemas"]["GroupRole"] | null;
+        };
         /** @description The server is running but can't serve requests yet. */
         NotReady: {
             /**
@@ -2274,6 +2456,12 @@ export interface components {
              * @description When the caller first marked it read; `null` while it's unread.
              */
             readAt: string | null;
+        };
+        /** @description `notification.created`: which notification, and its kind, but nothing of its content. */
+        NotificationCreatedData: {
+            kind: components["schemas"]["NotificationKind"];
+            /** Format: uuid */
+            notificationId: string;
         };
         /**
          * @description What a notification is about.
@@ -2337,6 +2525,14 @@ export interface components {
              */
             viewerCanPublish: boolean;
         };
+        /** @description A person search found. */
+        PersonResult: {
+            /** @description Their name, with the query's words highlighted. */
+            name: components["schemas"]["HighlightedText"];
+            person: components["schemas"]["UserSummary"];
+            /** @enum {string} */
+            type: "person";
+        };
         /**
          * @description A post's poll; the post's body is the question. Results and voters are visible to everyone
          *     who can read the post.
@@ -2361,6 +2557,22 @@ export interface components {
              * Format: int64
              * @description People who voted.
              */
+            voterCount: number;
+        };
+        /** @description `poll.changed`: the results now. */
+        PollChangedData: {
+            /**
+             * Format: date-time
+             * @description When it closed, or `null` while it's open.
+             */
+            closedAt: string | null;
+            /** Format: uuid */
+            groupId: string;
+            /** @description Every option, in display order. */
+            options: components["schemas"]["PollOptionCount"][];
+            /** Format: uuid */
+            postId: string;
+            /** Format: int64 */
             voterCount: number;
         };
         /** @description A poll to create with its post. It can't be added, changed or removed later. */
@@ -2388,6 +2600,13 @@ export interface components {
             /** Format: uuid */
             id: string;
             text: string;
+            /** Format: int64 */
+            voteCount: number;
+        };
+        /** @description One poll option's votes. */
+        PollOptionCount: {
+            /** Format: uuid */
+            id: string;
             /** Format: int64 */
             voteCount: number;
         };
@@ -2436,6 +2655,30 @@ export interface components {
              */
             seenCount: number;
             viewer: components["schemas"]["PostViewer"];
+        };
+        /** @description `post.updated` and `post.deleted`. */
+        PostChangedData: {
+            /** Format: uuid */
+            groupId: string;
+            /** Format: uuid */
+            postId: string;
+        };
+        /** @description `post.created`. */
+        PostCreatedData: {
+            /** Format: uuid */
+            authorId: string;
+            /** Format: uuid */
+            groupId: string;
+            /** Format: uuid */
+            postId: string;
+        };
+        /** @description A post search found. */
+        PostResult: {
+            post: components["schemas"]["SearchPost"];
+            /** @description A snippet of what it says, as plain text, with matches highlighted. */
+            snippet: components["schemas"]["HighlightedText"];
+            /** @enum {string} */
+            type: "post";
         };
         /** @description What the caller may do with a post. */
         PostViewer: {
@@ -2527,6 +2770,21 @@ export interface components {
          * @enum {string}
          */
         ReactionType: "like" | "love" | "celebrate" | "thanks" | "insightful" | "funny" | "sad";
+        /** @description `reactions.changed`: the reactions now, without anyone's own. */
+        ReactionsChangedData: {
+            /**
+             * Format: uuid
+             * @description The comment whose reactions changed, or `null` for the post's.
+             */
+            commentId: string | null;
+            counts: components["schemas"]["ReactionCounts"];
+            /** Format: uuid */
+            groupId: string;
+            /** Format: uuid */
+            postId: string;
+            /** Format: int64 */
+            total: number;
+        };
         /** @description Someone who reacted. */
         Reactor: {
             /**
@@ -2548,6 +2806,127 @@ export interface components {
         Ready: {
             /** @enum {string} */
             status: "ready";
+        };
+        /** @description `ready`. */
+        ReadyData: {
+            /**
+             * Format: int64
+             * @description How often the server sends `heartbeat`: a client that hears nothing for twice this long
+             *     should reconnect.
+             */
+            heartbeatSeconds: number;
+        };
+        /**
+         * @description What a message says, by `type`, with its `data`. Events about a group's content reach
+         *     whoever can read that group's posts when the event is delivered; `membership.changed`,
+         *     `announcement.acknowledged` and `notification.created` reach only the person they're about;
+         *     `resync`, `ready` and `heartbeat` belong to the socket.
+         */
+        RealtimeEvent: {
+            /** @description A post was written. */
+            data: components["schemas"]["PostCreatedData"];
+            /** @enum {string} */
+            type: "post.created";
+        } | {
+            /** @description A post was edited (body, attachments or link preview setting), pinned or unpinned. */
+            data: components["schemas"]["PostChangedData"];
+            /** @enum {string} */
+            type: "post.updated";
+        } | {
+            /** @description A post was deleted. */
+            data: components["schemas"]["PostChangedData"];
+            /** @enum {string} */
+            type: "post.deleted";
+        } | {
+            /** @description A comment or reply was written. */
+            data: components["schemas"]["CommentCreatedData"];
+            /** @enum {string} */
+            type: "comment.created";
+        } | {
+            /** @description A comment's body changed. */
+            data: components["schemas"]["CommentChangedData"];
+            /** @enum {string} */
+            type: "comment.updated";
+        } | {
+            /** @description A comment was deleted; deleting a top-level comment hides its replies too. */
+            data: components["schemas"]["CommentDeletedData"];
+            /** @enum {string} */
+            type: "comment.deleted";
+        } | {
+            /** @description The reactions to a post or comment changed. */
+            data: components["schemas"]["ReactionsChangedData"];
+            /** @enum {string} */
+            type: "reactions.changed";
+        } | {
+            /** @description Someone voted, changed or withdrew votes, or the poll was closed by hand. */
+            data: components["schemas"]["PollChangedData"];
+            /** @enum {string} */
+            type: "poll.changed";
+        } | {
+            /** @description Someone saw a post for the first time. */
+            data: components["schemas"]["SeenChangedData"];
+            /** @enum {string} */
+            type: "seen.changed";
+        } | {
+            /** @description The person's membership of a group, or their request to join it, changed. */
+            data: components["schemas"]["MembershipChangedData"];
+            /** @enum {string} */
+            type: "membership.changed";
+        } | {
+            /** @description A post was published as a company announcement: refetch the pending announcements. */
+            data: components["schemas"]["AnnouncementPublishedData"];
+            /** @enum {string} */
+            type: "announcement.published";
+        } | {
+            /** @description An announcement stopped being pinned: drop it. */
+            data: components["schemas"]["AnnouncementEndedData"];
+            /** @enum {string} */
+            type: "announcement.ended";
+        } | {
+            /**
+             * @description The person acknowledged (or dismissed) an announcement on one device: drop it on the
+             *     others.
+             */
+            data: components["schemas"]["AnnouncementAcknowledgedData"];
+            /** @enum {string} */
+            type: "announcement.acknowledged";
+        } | {
+            /**
+             * @description The person has a new notification: refetch the first page of notifications and the
+             *     unread counts. Sent only while the notification shows (see `GET /me/notifications`).
+             */
+            data: components["schemas"]["NotificationCreatedData"];
+            /** @enum {string} */
+            type: "notification.created";
+        } | {
+            /** @description What was missed can't be replayed: refetch whatever is on screen. */
+            data: components["schemas"]["EmptyData"];
+            /** @enum {string} */
+            type: "resync";
+        } | {
+            /** @description Replay is done: live from here. */
+            data: components["schemas"]["ReadyData"];
+            /** @enum {string} */
+            type: "ready";
+        } | {
+            /** @description Sent every `heartbeatSeconds`; its `id` moves the cursor on. */
+            data: components["schemas"]["EmptyData"];
+            /** @enum {string} */
+            type: "heartbeat";
+        };
+        /** @description One message on the realtime stream, a JSON text frame: `{id, type, data, at}`. */
+        RealtimeMessage: components["schemas"]["RealtimeEvent"] & {
+            /**
+             * Format: date-time
+             * @description When the change happened; for `ready`, `heartbeat` and `resync`, when it was sent.
+             */
+            at: string;
+            /**
+             * @description The cursor after this message: send the last one received as `cursor` to resume. It's
+             *     opaque (sealed by the server): don't parse or compare it.
+             * @example q1L2iqcC8mVfH0u1mxM1tQ1cFk0Lw3dOYqjSxZ1rBv2Xkz0Pp4fJ0k0f3sA
+             */
+            id: string;
         };
         /** @description A page of a comment's replies. */
         RepliesPage: {
@@ -2630,6 +3009,71 @@ export interface components {
          * @enum {string}
          */
         SampleDataStep: "people" | "groups" | "posts" | "engagement" | "views" | "finishing";
+        /** @description A comment or reply, as search results show it. */
+        SearchComment: {
+            author: components["schemas"]["UserSummary"];
+            /** Format: date-time */
+            createdAt: string;
+            /** Format: date-time */
+            editedAt: string | null;
+            /** @description The group of its post. */
+            group: components["schemas"]["GroupRef"];
+            /** Format: uuid */
+            id: string;
+            /**
+             * Format: uuid
+             * @description The comment it replies to, or `null` for a top-level comment.
+             */
+            parentId: string | null;
+            /**
+             * Format: uuid
+             * @description The post it's on: results link there.
+             */
+            postId: string;
+        };
+        /** @description A post, as search results show it. */
+        SearchPost: {
+            author: components["schemas"]["UserSummary"];
+            /** Format: date-time */
+            createdAt: string;
+            /** Format: date-time */
+            editedAt: string | null;
+            group: components["schemas"]["GroupRef"];
+            /** Format: uuid */
+            id: string;
+        };
+        /** @description Something search found: tell them apart by `type`. */
+        SearchResult: components["schemas"]["PersonResult"] | components["schemas"]["GroupResult"] | components["schemas"]["PostResult"] | components["schemas"]["CommentResult"];
+        /** @description A page of search results. */
+        SearchResults: {
+            /**
+             * @description The hashtags the query filtered posts by, normalised (NFC, lowercase, without `#`).
+             * @example [
+             *       "launch"
+             *     ]
+             */
+            hashtags: string[];
+            /**
+             * @description This page of results of the chosen `type`, best first. For `all`: posts and comments,
+             *     together.
+             */
+            items: components["schemas"]["SearchResult"][];
+            /** @description `all`, first page only: whether `type=groups` finds more groups than `topGroups`. */
+            moreGroups: boolean;
+            /** @description `all`, first page only: whether `type=people` finds more people than `topPeople`. */
+            morePeople: boolean;
+            /** @description Pass as `cursor`, with the same `q` and `type`, for the next page; `null` on the last. */
+            nextCursor: string | null;
+            /** @description `all`, first page only: the best 3 groups. Otherwise empty. */
+            topGroups: components["schemas"]["GroupResult"][];
+            /** @description `all`, first page only: the best 3 people. Otherwise empty. */
+            topPeople: components["schemas"]["PersonResult"][];
+        };
+        /**
+         * @description What to search.
+         * @enum {string}
+         */
+        SearchType: "all" | "people" | "groups" | "posts" | "comments";
         /** @description Someone who has seen a post. */
         SeenByEntry: {
             /**
@@ -2650,6 +3094,18 @@ export interface components {
              * @description Everyone who has seen the post.
              */
             total: number;
+        };
+        /** @description `seen.changed`. */
+        SeenChangedData: {
+            /** Format: uuid */
+            groupId: string;
+            /** Format: uuid */
+            postId: string;
+            /**
+             * Format: int64
+             * @description The post's `seenCount` now.
+             */
+            seenCount: number;
         };
         /** @description Posts the caller has seen. */
         SeenPostsRequest: {
@@ -2727,12 +3183,26 @@ export interface components {
              */
             orgName: string | null;
         };
+        /** @description A range of a text, in UTF-16 code units (JavaScript string indices), end exclusive. */
+        TextRange: {
+            /** Format: int32 */
+            end: number;
+            /** Format: int32 */
+            start: number;
+        };
         /**
          * @description The colour theme the apps use for this person: `system` (the default) follows the device's
          *     light or dark setting; `light` and `dark` override it.
          * @enum {string}
          */
         Theme: "system" | "light" | "dark";
+        /** @description Suggestions for what's typed so far. */
+        TypeaheadResults: {
+            /** @description The best matching groups the caller can see, by name. */
+            groups: components["schemas"]["GroupResult"][];
+            /** @description The best matching people, by name. */
+            people: components["schemas"]["PersonResult"][];
+        };
         /** @description How many notifications and chats the caller hasn't read yet, for badges. */
         UnreadCounts: {
             /**
@@ -7081,6 +7551,218 @@ export interface operations {
             };
             /** @description `validation_failed`: a bad `limit` or `cursor`. */
             422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ApiProblem"];
+                };
+            };
+        };
+    };
+    connectRealtime: {
+        parameters: {
+            query?: {
+                /**
+                 * @description The `id` of the last message received, to resume after it. One that can't be used (too
+                 *     old, from another server, altered) answers `resync`.
+                 */
+                cursor?: string;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Switched to a WebSocket carrying `RealtimeMessage`s. */
+            101: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description `unauthorized`. */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ApiProblem"];
+                };
+            };
+            /** @description `forbidden`: signed in with the cookie, but not from Beacon's own pages (another site's `Origin`, or none). */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ApiProblem"];
+                };
+            };
+            /** @description `validation_failed`: a `cursor` over 128 characters. */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ApiProblem"];
+                };
+            };
+            /** @description Not a WebSocket handshake. */
+            426: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ApiProblem"];
+                };
+            };
+            /** @description `rate_limited`: this person, or this address, has as many sockets open as allowed, or this person opened 30 in the last minute. */
+            429: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ApiProblem"];
+                };
+            };
+            /** @description `busy`: the stream is starting, shutting down or full; or the database isn't available yet. */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ApiProblem"];
+                };
+            };
+        };
+    };
+    search: {
+        parameters: {
+            query?: {
+                /**
+                 * @description What to look for, 1 to 200 characters: words (matched in any form, so `launches` finds
+                 *     `launch`), `"quoted phrases"`, `or`, `-word` to leave a word out, and `#hashtags`, which
+                 *     find posts with every one of them (at most 5).
+                 * @example launch plan
+                 */
+                q?: string;
+                /** @description `all` (the default), `people`, `groups`, `posts` or `comments`. */
+                type?: components["schemas"]["SearchType"];
+                /** @description The `nextCursor` of the previous page, with the same `q` and `type`. */
+                cursor?: string;
+                /** @description Page size, 1 to 50 (default 20). */
+                limit?: number;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description A page of results. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SearchResults"];
+                };
+            };
+            /** @description `unauthorized`. */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ApiProblem"];
+                };
+            };
+            /** @description `validation_failed`: a bad `q`, `type`, `limit` or `cursor`. */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ApiProblem"];
+                };
+            };
+            /** @description `rate_limited`. */
+            429: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ApiProblem"];
+                };
+            };
+            /** @description `busy`: the search took too long. */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ApiProblem"];
+                };
+            };
+        };
+    };
+    searchTypeahead: {
+        parameters: {
+            query?: {
+                /**
+                 * @description What's typed so far, up to 200 characters. Empty, or starting with `#`, suggests nothing.
+                 * @example ad
+                 */
+                q?: string;
+                /** @description Most suggestions of each kind, 1 to 10 (default 5). */
+                limit?: number;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Suggestions. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["TypeaheadResults"];
+                };
+            };
+            /** @description `unauthorized`. */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ApiProblem"];
+                };
+            };
+            /** @description `validation_failed`: a bad `q` or `limit`. */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ApiProblem"];
+                };
+            };
+            /** @description `rate_limited`. */
+            429: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ApiProblem"];
+                };
+            };
+            /** @description `busy`: the search took too long. */
+            503: {
                 headers: {
                     [name: string]: unknown;
                 };

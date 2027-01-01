@@ -15,6 +15,25 @@ Notifications arrive in the mobile app, with a badge on the tab.
 - Links to a comment in the mobile app: a post's screen can open at a comment, or at a reply in its thread, loading earlier comments if need be, and moves screen readers to it.
 - `@beacon/core` words each kind of notification (`notificationSummary`) and says where it leads (`notificationDestination`), for the web and mobile apps alike.
 
+## [0.0.19] - 2027-01-01
+
+A realtime event stream for the apps to come: signed-in clients hear within a second that something they can read has changed, and catch up after a dropped connection.
+
+### Added
+- For API clients: `GET /api/v1/realtime` upgrades to a WebSocket, signed in with the session cookie (from Beacon's own pages only) or a bearer token. It sends `{id, type, data, at}` messages when posts, comments, reactions, polls or seen-by counts change in groups the person can read (decided again as each is delivered), when company announcements are published or end, and when the person's own group memberships, requests to join or announcement acknowledgements change, or they get a notification (`notification.created`, with its ID and kind only, while it shows to them). Polls closing by themselves at their closing time send `poll.changed` too. Payloads carry IDs and small counts, so clients refetch only what they show. Reconnecting with `?cursor=` and the last message's `id` replays what was missed in the last 10 minutes (up to 1,000 events), or says `resync`. A `heartbeat` comes every 25 seconds, and every message type is in the OpenAPI document.
+- `@beacon/realtime`: a TypeScript client for the stream, for the web and mobile apps. It reconnects with backoff and jitter, resumes after the last message, notices a silent server, stops when the session ends, and delivers typed events; its types are checked against the server's at compile time.
+- For operators: migration `0012` adds the stream's tables, which keep events for 15 minutes. Each person may have 5 sockets open (and open 30 a minute), each IP address 1,000 and the server 10,000 (behind a reverse proxy, set `BEACON_TRUSTED_PROXIES`, or every client counts as the proxy, and let WebSocket upgrades through on `/api/v1/realtime`). Shutting down closes sockets with code `1001` and gives them 5 seconds.
+
+### Security
+- Signing out, or signing a device out, closes that session's sockets at once; deactivation closes them within 5 seconds. Sockets opened with the cookie from another site's page are refused. Cursors are sealed by the server, so they never show how much happened in groups a person can't read.
+
+## [0.0.18] - 2027-01-01
+
+Search: find people, groups, posts and comments, with suggestions as you type.
+
+### Added
+- Search, on web and mobile: people, groups, posts and comments, with matches highlighted. It finds only what you may see: active people, groups you can see (secret groups only if you're in them), and posts and comments in groups whose posts you can read now, never deleted ones. Words match in any form ("launches" finds "launch"), with "quoted phrases" and -word to leave a word out; #hashtags find posts that carry them. Suggestions of people and groups appear as you type. On web, search from the field at the top of every page; on mobile, the search button on Home.
+
 ## [0.0.17] - 2027-01-01
 
 An org chart under People: everyone arranged by reporting line, on web and mobile.

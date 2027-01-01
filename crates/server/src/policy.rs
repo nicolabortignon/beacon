@@ -177,6 +177,13 @@ pub fn read_posts(group: &GroupFacts, actor: &Actor) -> Decision {
     )
 }
 
+/// Receiving a group's realtime events (about its posts, comments, reactions, polls and views):
+/// whoever may read its posts, decided again for each event when it's delivered or replayed, so
+/// nobody who can't read a group learns anything from its events.
+pub fn receive_group_events(group: &GroupFacts, actor: &Actor) -> bool {
+    read_posts(group, actor).is_ok()
+}
+
 /// Changing a group's name, description, privacy or posting: its admins. (Privacy has more
 /// rules: [`change_privacy`].)
 pub fn edit_group(group: &GroupFacts, actor: &Actor) -> Decision {
@@ -641,6 +648,16 @@ macro_rules! sql_notification_visible {
 }
 pub(crate) use sql_notification_visible;
 
+/// SQL for [`see_group`], so search finds groups exactly as single groups are checked: whether
+/// the caller may see group `g`, where `vm` is the caller's membership row, left-joined (null
+/// when they aren't a member). A literal for `concat!`.
+macro_rules! sql_can_see_group {
+    () => {
+        "(g.privacy <> 'secret' or vm.user_id is not null)"
+    };
+}
+pub(crate) use sql_can_see_group;
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -899,6 +916,52 @@ mod group_tests {
                 ("company archived", "Y Y Y Y"),
             ],
         );
+    }
+
+    #[test]
+    fn realtime_events_reach_exactly_those_who_read_the_posts() {
+        // `N` here is "receives nothing", whatever REST would answer.
+        check(
+            |group, actor| {
+                if receive_group_events(group, actor) {
+                    Ok(())
+                } else {
+                    Err(Denied::NotFound)
+                }
+            },
+            &ANY_POSTING,
+            &EVERYONE,
+            [
+                ("open", "Y Y Y Y"),
+                ("open archived", "Y Y Y Y"),
+                ("closed", "Y Y Y N"),
+                ("closed archived", "Y Y Y N"),
+                ("secret", "Y Y Y N"),
+                ("secret archived", "Y Y Y N"),
+                ("company", "Y Y Y Y"),
+                ("company archived", "Y Y Y Y"),
+            ],
+        );
+        for kind in KINDS {
+            for posting in ANY_POSTING {
+                for org_role in EVERYONE {
+                    for group_role in GROUP_ROLES {
+                        let (group, actor) = (
+                            group(kind, posting),
+                            Actor {
+                                org_role,
+                                group_role,
+                            },
+                        );
+                        assert_eq!(
+                            receive_group_events(&group, &actor),
+                            read_posts(&group, &actor).is_ok(),
+                            "{kind}, {posting:?}, {org_role:?}, {group_role:?}"
+                        );
+                    }
+                }
+            }
+        }
     }
 
     #[test]
@@ -1919,12 +1982,50 @@ mod group_tests {
         }
     }
 
-    /// `sql_can_read_posts!`, which the feeds and hashtag counts filter by, agrees with
+    /// `sql_can_read_posts!`, which the feeds, hashtag counts and search filter by, agrees with
     /// [`read_posts`] for every kind of group that can be stored, posting mode, group role and
     /// organisation role.
     #[sqlx::test(migrator = "crate::db::MIGRATOR")]
     #[cfg_attr(not(db_tests), ignore = "needs Postgres: set DATABASE_URL")]
     async fn the_sql_for_reading_posts_agrees_with_the_rule(db: sqlx::PgPool) {
+        assert_sql_agrees(
+            db,
+            concat!(
+                "select ",
+                sql_can_read_posts!(),
+                " from groups g left join group_members vm \
+                 on vm.group_id = g.id and vm.user_id = $2 where g.id = $1"
+            ),
+            read_posts,
+        )
+        .await;
+    }
+
+    /// `sql_can_see_group!`, which search filters groups by, agrees with [`see_group`] in the
+    /// same way.
+    #[sqlx::test(migrator = "crate::db::MIGRATOR")]
+    #[cfg_attr(not(db_tests), ignore = "needs Postgres: set DATABASE_URL")]
+    async fn the_sql_for_seeing_groups_agrees_with_the_rule(db: sqlx::PgPool) {
+        assert_sql_agrees(
+            db,
+            concat!(
+                "select ",
+                sql_can_see_group!(),
+                " from groups g left join group_members vm \
+                 on vm.group_id = g.id and vm.user_id = $2 where g.id = $1"
+            ),
+            see_group,
+        )
+        .await;
+    }
+
+    /// Checks that `sql` (which answers for group `$1` and person `$2`) agrees with `rule` for
+    /// every kind of group that can be stored, posting mode, group role and organisation role.
+    async fn assert_sql_agrees(
+        db: sqlx::PgPool,
+        sql: &'static str,
+        rule: fn(&GroupFacts, &Actor) -> Decision,
+    ) {
         let mut people = Vec::new();
         for (n, org_role) in EVERYONE.into_iter().enumerate() {
             for (m, group_role) in GROUP_ROLES.into_iter().enumerate() {
@@ -1980,20 +2081,15 @@ mod group_tests {
                     }
                 }
                 for (person, actor) in &people {
-                    let readable: bool = sqlx::query_scalar(concat!(
-                        "select ",
-                        sql_can_read_posts!(),
-                        " from groups g left join group_members vm \
-                         on vm.group_id = g.id and vm.user_id = $2 where g.id = $1"
-                    ))
-                    .bind(group)
-                    .bind(person)
-                    .fetch_one(&mut *tx)
-                    .await
-                    .unwrap();
+                    let allowed: bool = sqlx::query_scalar(sql)
+                        .bind(group)
+                        .bind(person)
+                        .fetch_one(&mut *tx)
+                        .await
+                        .unwrap();
                     assert_eq!(
-                        readable,
-                        read_posts(&facts, actor).is_ok(),
+                        allowed,
+                        rule(&facts, actor).is_ok(),
                         "{kind} group, posting {posting:?}, {actor:?}"
                     );
                 }

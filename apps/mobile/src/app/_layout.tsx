@@ -103,6 +103,7 @@ function RootNavigator({ fontsSettled }: { fontsSettled: boolean }) {
           <Stack.Screen name="posts/[id]/voters" options={{ ...pushed, title: 'Voters' }} />
           <Stack.Screen name="comments/[id]/reactions" options={{ ...pushed, title: 'Reactions' }} />
           <Stack.Screen name="hashtags/[tag]" options={{ ...pushed, title: 'Hashtag' }} />
+          <Stack.Screen name="search" options={{ ...pushed, title: 'Search' }} />
           {/* Slides up and isn't swiped away, so a half-written post is only left through Cancel. */}
           <Stack.Screen name="compose" options={{ ...pushed, title: 'New post', presentation: 'fullScreenModal', gestureEnabled: false }} />
         </Stack.Protected>

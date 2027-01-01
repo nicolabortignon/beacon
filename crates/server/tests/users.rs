@@ -6,6 +6,8 @@
 mod common;
 
 use axum::http::StatusCode;
+use base64::Engine;
+use base64::engine::general_purpose::URL_SAFE_NO_PAD;
 use common::accounts::{Call, SignedIn, TestApp};
 use common::body_json;
 use serde_json::{Value, json};
@@ -326,6 +328,11 @@ async fn directory_parameters_are_validated(db: PgPool) {
     let (_, list_cursor) = names(&app, &owner.token, "/api/v1/users?limit=1").await;
     let list_cursor = list_cursor.unwrap();
     let long_query = "a".repeat(101);
+    // Made by hand: the fields of a directory cursor (a search's has a score), base64url JSON.
+    // Names can't hold control characters, and a NUL can't even reach Postgres.
+    let cursor = |name: &str, score: Option<f32>| {
+        URL_SAFE_NO_PAD.encode(json!({"v": 1, "s": score, "n": name, "i": Uuid::nil()}).to_string())
+    };
 
     let cases = [
         ("/api/v1/users?limit=0".to_owned(), "limit"),
@@ -336,9 +343,45 @@ async fn directory_parameters_are_validated(db: PgPool) {
             format!("/api/v1/users?q=ada&cursor={list_cursor}"),
             "cursor",
         ),
+        (
+            format!("/api/v1/users?cursor={}", cursor("nul\u{0}byte", None)),
+            "cursor",
+        ),
+        (
+            format!(
+                "/api/v1/users?q=ada&cursor={}",
+                cursor("nul\u{0}byte", Some(0.5))
+            ),
+            "cursor",
+        ),
+        (
+            format!("/api/v1/users?cursor={}", cursor("bell\u{7}", None)),
+            "cursor",
+        ),
+        (
+            format!("/api/v1/users?cursor={}", cursor(&"a".repeat(201), None)),
+            "cursor",
+        ),
         (format!("/api/v1/users?q={long_query}"), "q"),
         ("/api/v1/users?q=ada&q=alan".to_owned(), "q"),
     ];
+    // Well-formed, the same cursors work.
+    names(
+        &app,
+        &owner.token,
+        &format!("/api/v1/users?cursor={}", cursor("ada lovelace", None)),
+    )
+    .await;
+    names(
+        &app,
+        &owner.token,
+        &format!(
+            "/api/v1/users?q=ada&cursor={}",
+            cursor(&"a".repeat(200), Some(0.5))
+        ),
+    )
+    .await;
+    names(&app, &owner.token, "/api/v1/users?q=a%00b").await;
     for (uri, field) in cases {
         let response = app.send(Call::get(&uri).bearer(&owner.token)).await;
 
