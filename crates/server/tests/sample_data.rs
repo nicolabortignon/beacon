@@ -17,6 +17,8 @@ use common::engagement::comment_uri;
 use common::groups::{Person, answer, code, group_uri, id_of, post_uri};
 use serde_json::{Value, json};
 use sqlx::{AssertSqlSafe, Connection, PgConnection, PgPool};
+use time::OffsetDateTime;
+use time::format_description::well_known::Rfc3339;
 use uuid::Uuid;
 
 const URI: &str = "/api/v1/admin/sample-data";
@@ -228,7 +230,18 @@ async fn adding_builds_a_sample_organisation_nobody_can_sign_in_to(db: PgPool) {
     assert_eq!(status["people"], 50);
     assert_eq!(status["canAdd"], false);
     assert_eq!(status["canRemove"], true);
-    assert!(status["finishedAt"].is_string() && status["startedAt"].is_string());
+    let started = OffsetDateTime::parse(status["startedAt"].as_str().unwrap(), &Rfc3339).unwrap();
+    let finished = OffsetDateTime::parse(status["finishedAt"].as_str().unwrap(), &Rfc3339).unwrap();
+    let audited: OffsetDateTime =
+        sqlx::query_scalar("select created_at from audit_log where action = 'sample_data.added'")
+            .fetch_one(&app.db)
+            .await
+            .unwrap();
+    // The audit row is stamped when the run's transaction began; finishedAt is when it ended.
+    assert!(
+        started <= audited && audited < finished,
+        "finishedAt is when the run finished: {started} {audited} {finished}"
+    );
     let db = &app.db;
     for (kind, sql) in [
         ("people", "select count(*) from users where is_sample"),

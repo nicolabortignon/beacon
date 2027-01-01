@@ -40,9 +40,10 @@ pub(super) async fn add(
         .context("there's no company group to add sample people to")?;
     write(&mut tx, &org, company, progress).await?;
     let counts = org.counts();
+    // clock_timestamp(): now() would be when the transaction began, not when it finished.
     sqlx::query(
         "update sample_data set state = 'ready', counts = $1, progress = 100, step = null, \
-             message = null, finished_at = now(), updated_at = now()",
+             message = null, finished_at = clock_timestamp(), updated_at = clock_timestamp()",
     )
     .bind(Json(counts))
     .execute(&mut *tx)
