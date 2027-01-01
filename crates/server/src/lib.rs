@@ -23,6 +23,7 @@ mod page;
 pub mod policy;
 pub mod polls;
 pub mod posts;
+pub mod preferences;
 pub mod reactions;
 pub mod sample_data;
 mod server;

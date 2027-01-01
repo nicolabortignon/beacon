@@ -742,6 +742,31 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/me/preferences": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * My preferences
+         * @description The caller's own preferences. A theme that was never chosen is `system`.
+         */
+        get: operations["getMyPreferences"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        /**
+         * Update my preferences
+         * @description Changes the caller's own preferences and returns them all. Not audited: they change only
+         *     how the apps look to the caller.
+         */
+        patch: operations["updateMyPreferences"];
+        trace?: never;
+    };
     "/api/v1/me/sessions": {
         parameters: {
             query?: never;
@@ -1915,6 +1940,14 @@ export interface components {
             /** @description See who has seen the post: its author and the group's admins and moderators. */
             canSeeSeenBy: boolean;
         };
+        /** @description The caller's preferences. */
+        Preferences: {
+            theme: components["schemas"]["Theme"];
+        };
+        /** @description Changes to the caller's preferences. Fields left out stay as they are. */
+        PreferencesUpdate: {
+            theme?: components["schemas"]["Theme"];
+        };
         /**
          * @description Changes to the caller's profile. Fields left out stay as they are; `null` (or an empty
          *     string) clears an optional field.
@@ -2170,6 +2203,12 @@ export interface components {
              */
             orgName: string | null;
         };
+        /**
+         * @description The colour theme the apps use for this person: `system` (the default) follows the device's
+         *     light or dark setting; `light` and `dark` override it.
+         * @enum {string}
+         */
+        Theme: "system" | "light" | "dark";
         /** @description Change a comment's body. */
         UpdateCommentRequest: {
             /** @description Beacon Markdown, under the same rules as when it was written. */
@@ -4505,6 +4544,77 @@ export interface operations {
             };
             /** @description `rate_limited`. */
             429: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ApiProblem"];
+                };
+            };
+        };
+    };
+    getMyPreferences: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The caller's preferences. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Preferences"];
+                };
+            };
+            /** @description `unauthorized`. */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ApiProblem"];
+                };
+            };
+        };
+    };
+    updateMyPreferences: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["PreferencesUpdate"];
+            };
+        };
+        responses: {
+            /** @description The caller's preferences, updated. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Preferences"];
+                };
+            };
+            /** @description `unauthorized`. */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ApiProblem"];
+                };
+            };
+            /** @description `validation_failed`. */
+            422: {
                 headers: {
                     [name: string]: unknown;
                 };

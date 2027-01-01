@@ -24,6 +24,7 @@ use crate::http::{API_PREFIX, documented_api_routes};
         (name = "setup", description = "First-run setup: the organisation and its owner."),
         (name = "auth", description = "Signing in and out."),
         (name = "sessions", description = "The caller's signed-in devices."),
+        (name = "preferences", description = "The caller's own settings, such as the colour theme."),
         (name = "people", description = "Profiles and the people directory."),
         (name = "invites", description = "Inviting people by link."),
         (name = "groups", description = "Groups, their members and requests to join."),
