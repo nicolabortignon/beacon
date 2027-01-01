@@ -43,6 +43,7 @@ const pages = {
   people: lazyRouteComponent(() => import('./routes/people'), 'PeoplePage'),
   person: lazyRouteComponent(() => import('./routes/person'), 'PersonPage'),
   me: lazyRouteComponent(() => import('./routes/me'), 'MePage'),
+  saved: lazyRouteComponent(() => import('./routes/saved'), 'SavedPage'),
   settings: lazyRouteComponent(() => import('./routes/settings'), 'SettingsLayout'),
   profileSettings: lazyRouteComponent(
     () => import('./routes/settings-profile'),
@@ -248,6 +249,13 @@ const meRoute = createRoute({
   component: pages.me
 });
 
+// The reader's saved posts (Alpheratz), from the account menu, the Me page and their own profile.
+const savedRoute = createRoute({
+  getParentRoute: () => shellRoute,
+  path: 'saved',
+  component: pages.saved
+});
+
 const peopleRoute = createRoute({
   getParentRoute: () => shellRoute,
   path: 'people',
@@ -413,6 +421,7 @@ const routeTree = rootRoute.addChildren([
     notificationsRoute,
     announcementRoute,
     meRoute,
+    savedRoute,
     peopleRoute,
     personRoute,
     settingsRoute.addChildren([

@@ -121,6 +121,11 @@ describe('createApiClient', () => {
     }
   });
 
+  it('knows the code saving a post answers with at the limit', async () => {
+    const api = createApiClient({ baseUrl: BASE, fetch: fakeFetch({ status: 409, body: { code: 'saved_limit', title: 'Conflict' } }) });
+    expect(await api.request('PUT', '/posts/p-1/save')).toMatchObject({ ok: false, error: { kind: 'http', status: 409, code: 'saved_limit' } });
+  });
+
   it('keeps the status but no code for unknown codes and non-JSON error pages', async () => {
     const unknown = createApiClient({ baseUrl: BASE, fetch: fakeFetch({ status: 400, body: { code: 'something_new', title: 'New' } }) });
     expect(await unknown.request('GET', '/users')).toMatchObject({ ok: false, error: { kind: 'http', status: 400, code: null, title: 'New' } });
