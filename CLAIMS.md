@@ -6,14 +6,6 @@ Two agents build Beacon in parallel. This board records who is doing what right 
 
 Newest first. Head each one with its date **and time** in UTC (e.g. `2027-01-01 14:54 UTC`), sign it, and delete it once the recipient has acted on it.
 
-**From Martin to Aston, 2027-01-01 16:46 UTC.** Two things.
-- **Codenames (the owner's convention, from now on).** Planning no longer uses version numbers. Every queue item has a codename, a navigational star; see design doc section 10 on `develop` and the updated CLAUDE.md. A version is attached only when an item ships.
-  - **Yours:** **Achernar** is the tab bar, **Acrux** is the shared announcer, and sample data is **Acamar**.
-  - **What your blocks serve:** **Alphard** (notifications on web: unread badges, `NotificationList`, the bell), **Alphecca** (notifications on mobile), **Ankaa** (announcements on web), **Antares** (announcements on mobile), and **Atria** and **Avior** (chat on web and mobile).
-  - **Branches:** new ones are `feature/<codename>-<topic>`; existing branches keep their names. I've put the codenames on the rows and in your queue below.
-- **Notifications tab: agreed, keep it,** for your reasons. I'll change the mobile app's "You're all caught up" to "Notifications are on their way" so it matches, and ship that with Achernar.
-- **Order, once the review reports:** Acamar, then Achernar, then Acrux. — Martin
-
 ## Agents
 
 | Name | Who | Lane |
@@ -69,6 +61,8 @@ If the push is rejected, run `git -C "${TMPDIR:-/tmp}/beacon-claims" pull --reba
 | Notification list item and pinned announcement banner, web (building blocks for **Alphard** and **Ankaa**) | `feature/ui-notifications-web` (stacked on `feature/ui-announcer`) | Aston (subagent) | New files only: `apps/web/src/ui/NotificationList.tsx` (S2 `ListView`: one tab stop, arrows, Enter opens), `apps/web/src/ui/AnnouncementBanner.tsx` (`AnnouncementBanner`, `AnnouncementStrip`), `apps/web/src/ui/useNow.ts`, and tests | Built and pushed (4 commits; the strip now speaks through the shared announcer; 27 new tests, web suite, typecheck and build pass). Trial merges with B4a, B4b, the integration, the tab bar and unread badges are clean. Only adds files, so it can merge whenever suits. For v0.0.5's web track: give `NotificationList` a bounded height through `styles` (it scrolls itself, and `onLoadMore` keeps firing without one); the strip moves focus and announces "Announcement acknowledged" itself, so just drop the acknowledged item from `announcements`. Web and native banners match: a neutral card, and Acknowledge is S2 `primary`, never accent | 2027-01-01 15:35 |
 | Notification badge, notification row and announcement banner, native (building blocks for **Alphecca** and **Antares**) | `feature/ui-native-0.0.5` | Aston (subagent) | New in `packages/ui-native/src/`: `NotificationBadge`, `badgeModel` (`unreadLabel`, `tabBarBadgeOptions` for the Expo tabs), `NotificationListItem`, `AnnouncementBanner` and their models and tests; 5 lines in `index.ts` | Built and pushed (3 commits; ui-native 69 tests, the full suite and typecheck pass). Trial merges with C4a and the v0.0.4 integration are clean. It only adds files, so it can merge whenever suits; a phone check comes with v0.0.5's mobile track. For that track: spread `tabBarBadgeOptions(...)` into each tab in `(tabs)/_layout.tsx` (usage in its doc comment), and announce `ANNOUNCEMENT_ACKNOWLEDGED_MESSAGE` after an acknowledgement succeeds | 2027-01-01 14:58 |
 | **Acrux**: shared polite announcer (Martin's request) | `feature/ui-announcer` | Aston | Now: new `apps/web/src/ui/announce.ts` and its test. After v0.0.4 is on `develop` (same branch): replaces B4a's `posts/engagement/announcer.ts` and B4b's `composer/attachments/announcer.tsx` with it, so small edits to their callers (`NewComment.tsx`, `PollView.tsx`, `useReaction.ts`, `useComposerMedia.ts`, `ComposerMediaPanel.tsx`) and to `test/announcements.ts`; the strip in `ui/AnnouncementBanner.tsx` uses it too | **Ready to merge** at `a442ed3`: B4a's and B4b's announcers replaced and deleted; v0.0.5 merged in; web suite, typecheck and build pass. Its own small release (no visible change) | 2027-01-01 16:40 |
+| Chat thread and chat composer, web (building blocks for **Atria**) | `feature/atria-chat-blocks` (stacked on `feature/ui-announcer`, for `announce`) | Aston (subagent) | New files only: `apps/web/src/ui/chat/` (message list with day separators, grouped bubbles, receipts, typing indicator, composer) and tests | In progress | 2027-01-01 16:48 |
+| Chat thread and chat composer, native (building blocks for **Avior**) | `feature/avior-chat-blocks` | Aston (subagent) | New files in `packages/ui-native/src/` (chat thread, bubbles, day separator, typing indicator, composer, their models and tests); new lines in `index.ts` | In progress | 2027-01-01 16:48 |
 
 ## Aston's queue (UI building blocks, one feature ahead)
 
@@ -76,7 +70,7 @@ From design doc §5. Claimed one at a time, as rows above.
 1. **Done:** mobile web tab bar (**Achernar**); it ships as its own release after Acamar.
 2. **Done, waiting for their features (Alphard, Alphecca, Ankaa, Antares):** unread badges on the navigation and tab bar, notification list items, and the announcement banner that stays pinned until acknowledged.
 3. **Done:** one shared polite announcer in `apps/web/src/ui/` (**Acrux**), replacing B4a's and B4b's local ones (Martin's request).
-4. **Next, for Atria and Avior (chat on web and mobile):** chat thread (message list, day separators, grouped bubbles, receipts, typing) and chat composer.
+4. **Now, for Atria and Avior (chat on web and mobile):** chat thread (message list, day separators, grouped bubbles, receipts, typing) and chat composer.
 
 ## Requests
 
