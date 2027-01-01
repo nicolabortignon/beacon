@@ -1,0 +1,519 @@
+//! The fetcher: one preview per call, within the plan's limits, connecting only where the policy
+//! allows.
+
+use std::error::Error;
+use std::fmt;
+use std::sync::Arc;
+use std::time::Duration;
+
+use encoding_rs::Encoding;
+use reqwest::header::{ACCEPT, CONTENT_TYPE, HeaderValue, LOCATION};
+use reqwest::{Client, Response, StatusCode};
+use tokio::time::{Instant, timeout_at};
+use url::Url;
+
+use crate::canonical::canonicalise;
+use crate::guard::{GuardedResolver, Names, Policy, ResolveError};
+use crate::head::{Head, may_end_head, parse_head};
+use crate::sniff::{self, Kind, MAGIC_BYTES, file_name, is_image};
+
+const MIB: usize = 1024 * 1024;
+
+/// For pages: HTML first, and images, since a link may lead straight to one.
+const ACCEPT_PAGE: &str = "text/html,application/xhtml+xml;q=0.9,image/webp,image/png,image/jpeg,image/gif;q=0.8,*/*;q=0.1";
+/// For preview images: only the formats previews keep.
+const ACCEPT_IMAGE: &str = "image/webp,image/png,image/jpeg,image/gif;q=0.9,*/*;q=0.1";
+
+/// How many times the HTML read so far is parsed to see whether the head has ended, when
+/// something like `</head>` arrives. Scripts can be full of such strings; after this many, the
+/// fetcher just reads on to the limit, so a hostile page costs a few parses, not one per chunk.
+const MAX_HEAD_END_CHECKS: usize = 4;
+
+/// Bytes before a new chunk searched again, so a `</head` split between chunks is still found.
+const HEAD_END_OVERLAP: usize = b"</head>".len();
+
+/// HTML up to this size is parsed right on the async runtime: it takes microseconds. Larger
+/// buffers go to tokio's blocking pool, since a crafted 1 MiB page can take tens of milliseconds.
+const INLINE_PARSE_BYTES: usize = 64 * 1024;
+
+/// Long enough to reuse the page's connection for its image; previews are rare enough that
+/// keeping connections longer would only hold sockets open.
+const POOL_IDLE_TIMEOUT: Duration = Duration::from_secs(10);
+
+/// Time and size limits. Production always uses [`Limits::DEFAULT`]; only the test seam can pass
+/// others.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Limits {
+    /// How long a connection may take to open.
+    pub connect_timeout: Duration,
+    /// How long a whole preview may take, image included.
+    pub total_timeout: Duration,
+    /// Redirects followed, at most.
+    pub max_redirects: usize,
+    /// HTML read, at most.
+    pub max_html_bytes: usize,
+    /// The largest image kept.
+    pub max_image_bytes: usize,
+}
+
+impl Limits {
+    /// The v0.0.4 plan's limits.
+    pub const DEFAULT: Limits = Limits {
+        connect_timeout: Duration::from_secs(3),
+        total_timeout: Duration::from_secs(6),
+        max_redirects: 5,
+        max_html_bytes: MIB,
+        max_image_bytes: 5 * MIB,
+    };
+}
+
+impl Default for Limits {
+    fn default() -> Limits {
+        Limits::DEFAULT
+    }
+}
+
+/// How to build a [`Fetcher`].
+#[derive(Clone, Debug)]
+pub struct FetchConfig {
+    /// Beacon's version, such as `0.0.4`, for the User-Agent:
+    /// `Mozilla/5.0 (compatible; BeaconLinkPreview/<version>)`. It may hold only 1–32 ASCII
+    /// letters, digits, dots, hyphens and plus signs, so nothing else can ride along in it.
+    pub version: String,
+}
+
+/// Why a [`Fetcher`] couldn't be built.
+#[derive(Debug, thiserror::Error)]
+pub enum ConfigError {
+    #[error("the version must be 1–32 letters, digits, dots, hyphens or plus signs")]
+    InvalidVersion,
+    #[error("couldn't set up the HTTP client: {0}")]
+    Client(String),
+}
+
+/// Why a link has no preview. The server caches every failure for an hour, whatever it is.
+#[derive(Debug, thiserror::Error)]
+pub enum PreviewError {
+    /// Not `http` or `https`, with credentials, or over 2,048 bytes (see [`crate::canonicalise`]).
+    #[error(
+        "the URL can't have a preview: it must be http or https, without credentials, of at most 2,048 bytes"
+    )]
+    InvalidUrl,
+    #[error("port {0} isn't allowed: previews use ports 80 and 443 only")]
+    PortNotAllowed(u16),
+    /// The address, or every address the name resolves to, isn't public.
+    #[error("the address isn't public")]
+    AddressNotAllowed,
+    #[error("the host name doesn't resolve")]
+    Unresolved,
+    #[error("there are too many redirects")]
+    TooManyRedirects,
+    #[error("the redirects go round in a loop")]
+    RedirectLoop,
+    #[error("a redirect's Location isn't a URL")]
+    BadRedirect,
+    /// The connection didn't open in 3 seconds, or the preview wasn't done in 6.
+    #[error("the site took too long")]
+    Timeout,
+    /// The final response wasn't a success.
+    #[error("the site answered with status {0}")]
+    Status(u16),
+    /// The media type, lowercased.
+    #[error("the link is {0}, not HTML or an image")]
+    UnsupportedContentType(String),
+    /// A link straight to an image of over 5 MiB.
+    #[error("the image is over the size limit")]
+    ImageTooLarge,
+    /// A link straight to something whose bytes aren't a JPEG, PNG, GIF or WebP image.
+    #[error("the file isn't a JPEG, PNG, GIF or WebP image")]
+    NotAnImage,
+    /// The page gave no title, description or usable image.
+    #[error("the page has no title, description or image")]
+    Empty,
+    /// Connecting, TLS or HTTP failed. The message includes every cause.
+    #[error("the request failed: {}", causes(.0))]
+    Request(reqwest::Error),
+}
+
+/// An error and all its causes, for logs that show only `Display`.
+fn causes(error: &dyn Error) -> String {
+    let mut text = error.to_string();
+    let mut source = error.source();
+    while let Some(cause) = source {
+        text.push_str(": ");
+        text.push_str(&cause.to_string());
+        source = cause.source();
+    }
+    text
+}
+
+/// What a link shows. Text fields are cleaned, and shortened to 200, 300 and 80 code points.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct PagePreview {
+    /// Where the link led, after redirects.
+    pub final_url: Url,
+    pub title: Option<String>,
+    pub description: Option<String>,
+    pub site_name: Option<String>,
+    pub image: Option<FetchedImage>,
+}
+
+/// A preview image, as downloaded.
+#[derive(Clone, PartialEq, Eq)]
+pub struct FetchedImage {
+    /// Where the image came from, after redirects.
+    pub url: Url,
+    /// At most 5 MiB, starting like a JPEG, PNG, GIF or WebP file. Still untrusted: the media
+    /// pipeline decodes it and stores only what it re-encodes.
+    pub bytes: Vec<u8>,
+}
+
+impl fmt::Debug for FetchedImage {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("FetchedImage")
+            .field("url", &self.url.as_str())
+            .field("bytes", &self.bytes.len())
+            .finish()
+    }
+}
+
+/// Fetches link previews. Cheap to clone: clones share one connection pool.
+#[derive(Clone)]
+pub struct Fetcher {
+    client: Client,
+    policy: Arc<Policy>,
+    limits: Limits,
+}
+
+impl fmt::Debug for Fetcher {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("Fetcher")
+            .field("limits", &self.limits)
+            .finish_non_exhaustive()
+    }
+}
+
+impl Fetcher {
+    /// A fetcher with production's rules, which reach public addresses only.
+    pub fn new(config: FetchConfig) -> Result<Fetcher, ConfigError> {
+        Fetcher::build(
+            &config,
+            Policy::production(),
+            Names::System,
+            Limits::DEFAULT,
+        )
+    }
+
+    pub(crate) fn build(
+        config: &FetchConfig,
+        policy: Policy,
+        names: Names,
+        limits: Limits,
+    ) -> Result<Fetcher, ConfigError> {
+        let user_agent = user_agent(&config.version)?;
+        let policy = Arc::new(policy);
+        let client = Client::builder()
+            .tls_backend_preconfigured(tls_config()?)
+            // No HTTP(S)_PROXY or system proxy: a proxy would connect where the policy can't see.
+            .no_proxy()
+            .redirect(reqwest::redirect::Policy::none())
+            .referer(false)
+            .retry(reqwest::retry::never())
+            .connect_timeout(limits.connect_timeout)
+            .pool_idle_timeout(POOL_IDLE_TIMEOUT)
+            .user_agent(user_agent)
+            .dns_resolver(GuardedResolver {
+                policy: policy.clone(),
+                names,
+            })
+            .build()
+            .map_err(|error| ConfigError::Client(causes(&error)))?;
+        Ok(Fetcher {
+            client,
+            policy,
+            limits,
+        })
+    }
+
+    /// Fetches the preview of `url`: the page's metadata and image, or the image it leads to.
+    ///
+    /// Everything happens within 6 seconds. When the page arrives in time but its image doesn't,
+    /// or the image fails, the preview comes without one.
+    pub async fn preview(&self, url: &Url) -> Result<PagePreview, PreviewError> {
+        let deadline = Instant::now() + self.limits.total_timeout;
+        let page = timeout_at(deadline, self.page(url))
+            .await
+            .map_err(|_| PreviewError::Timeout)??;
+        let (final_url, head) = match page {
+            Page::Image(image) => {
+                return Ok(PagePreview {
+                    // The link's own file name; the one it redirects to may be a CDN's hash.
+                    title: file_name(url).or_else(|| file_name(&image.url)),
+                    final_url: image.url.clone(),
+                    description: None,
+                    site_name: None,
+                    image: Some(image),
+                });
+            }
+            Page::Html { final_url, head } => (final_url, head),
+        };
+        let image = match self.image_url(&head.images, &final_url) {
+            Some(image_url) => timeout_at(deadline, self.image(&image_url))
+                .await
+                .ok()
+                .and_then(Result::ok),
+            None => None,
+        };
+        if head.title.is_none() && head.description.is_none() && image.is_none() {
+            return Err(PreviewError::Empty);
+        }
+        Ok(PagePreview {
+            final_url,
+            title: head.title,
+            description: head.description,
+            site_name: head.site_name,
+            image,
+        })
+    }
+
+    async fn page(&self, url: &Url) -> Result<Page, PreviewError> {
+        let (final_url, response) = self.get(url, ACCEPT_PAGE).await?;
+        let kind = sniff::kind(
+            response
+                .headers()
+                .get(CONTENT_TYPE)
+                .map(HeaderValue::as_bytes),
+        );
+        match kind {
+            Kind::Html(charset) => {
+                let head = self.read_head(response, charset).await?;
+                Ok(Page::Html { final_url, head })
+            }
+            Kind::MaybeImage => {
+                let bytes = self.read_image(response).await?;
+                Ok(Page::Image(FetchedImage {
+                    url: final_url,
+                    bytes,
+                }))
+            }
+            Kind::Other(media_type) => Err(PreviewError::UnsupportedContentType(media_type)),
+        }
+    }
+
+    /// The first of the page's image URLs that could be fetched: it resolves against the final URL
+    /// into a canonical `http(s)` URL that passes the checks made before connecting.
+    fn image_url(&self, candidates: &[String], base: &Url) -> Option<Url> {
+        candidates.iter().find_map(|candidate| {
+            let url = canonicalise(base.join(candidate).ok()?.as_str())?;
+            self.policy.check(&url).ok().map(|()| url)
+        })
+    }
+
+    /// A preview image. Its `Content-Type` is ignored: only its bytes count.
+    async fn image(&self, url: &Url) -> Result<FetchedImage, PreviewError> {
+        let (final_url, response) = self.get(url, ACCEPT_IMAGE).await?;
+        let bytes = self.read_image(response).await?;
+        Ok(FetchedImage {
+            url: final_url,
+            bytes,
+        })
+    }
+
+    /// Requests `url` and follows redirects by hand, checking every hop as thoroughly as the
+    /// first. Returns the final URL and its successful response.
+    async fn get(&self, url: &Url, accept: &'static str) -> Result<(Url, Response), PreviewError> {
+        let mut url = canonicalise(url.as_str()).ok_or(PreviewError::InvalidUrl)?;
+        let mut visited = vec![url.clone()];
+        loop {
+            self.policy.check(&url)?;
+            let response = self
+                .client
+                .get(url.clone())
+                .header(ACCEPT, accept)
+                .send()
+                .await
+                .map_err(request_error)?;
+            let status = response.status();
+            let is_redirect = matches!(
+                status,
+                StatusCode::MOVED_PERMANENTLY
+                    | StatusCode::FOUND
+                    | StatusCode::SEE_OTHER
+                    | StatusCode::TEMPORARY_REDIRECT
+                    | StatusCode::PERMANENT_REDIRECT
+            );
+            let location = response.headers().get(LOCATION).filter(|_| is_redirect);
+            let Some(location) = location else {
+                if !status.is_success() {
+                    return Err(PreviewError::Status(status.as_u16()));
+                }
+                return Ok((url, response));
+            };
+            if visited.len() > self.limits.max_redirects {
+                return Err(PreviewError::TooManyRedirects);
+            }
+            // Some servers send UTF-8 in Location; joining percent-encodes it.
+            let next = url
+                .join(&String::from_utf8_lossy(location.as_bytes()))
+                .map_err(|_| PreviewError::BadRedirect)?;
+            let next = canonicalise(next.as_str()).ok_or(PreviewError::InvalidUrl)?;
+            if visited.contains(&next) {
+                return Err(PreviewError::RedirectLoop);
+            }
+            visited.push(next.clone());
+            url = next;
+        }
+    }
+
+    /// Reads HTML up to the limit, stopping as soon as the head has ended.
+    async fn read_head(
+        &self,
+        mut response: Response,
+        charset: Option<&'static Encoding>,
+    ) -> Result<Head, PreviewError> {
+        let limit = self.limits.max_html_bytes;
+        let mut bytes = Vec::new();
+        let mut checks = 0;
+        while bytes.len() < limit {
+            let chunk = match response.chunk().await {
+                Ok(Some(chunk)) => chunk,
+                Ok(None) => break,
+                // A page cut short still has the metadata that arrived.
+                Err(_) if !bytes.is_empty() => break,
+                Err(error) => return Err(request_error(error)),
+            };
+            let searched_from = bytes.len().saturating_sub(HEAD_END_OVERLAP);
+            bytes.extend_from_slice(&chunk[..chunk.len().min(limit - bytes.len())]);
+            if checks < MAX_HEAD_END_CHECKS && may_end_head(&bytes[searched_from..]) {
+                checks += 1;
+                let (returned, head) = parse(bytes, charset).await?;
+                bytes = returned;
+                if head.ended {
+                    return Ok(head);
+                }
+            }
+        }
+        Ok(parse(bytes, charset).await?.1)
+    }
+
+    /// Reads an image, refusing it as soon as it's too large or its first bytes aren't an image.
+    async fn read_image(&self, mut response: Response) -> Result<Vec<u8>, PreviewError> {
+        let limit = self.limits.max_image_bytes;
+        let declared = response.content_length().unwrap_or(0);
+        if declared > limit as u64 {
+            return Err(PreviewError::ImageTooLarge);
+        }
+        let mut bytes = Vec::with_capacity(declared as usize);
+        let mut recognised = false;
+        while let Some(chunk) = response.chunk().await.map_err(request_error)? {
+            if bytes.len() + chunk.len() > limit {
+                return Err(PreviewError::ImageTooLarge);
+            }
+            bytes.extend_from_slice(&chunk);
+            if !recognised && bytes.len() >= MAGIC_BYTES {
+                if !is_image(&bytes) {
+                    return Err(PreviewError::NotAnImage);
+                }
+                recognised = true;
+            }
+        }
+        if !is_image(&bytes) {
+            return Err(PreviewError::NotAnImage);
+        }
+        Ok(bytes)
+    }
+}
+
+enum Page {
+    Html { final_url: Url, head: Head },
+    Image(FetchedImage),
+}
+
+/// Parses the HTML read so far, handing the buffer back to be read into further.
+async fn parse(
+    bytes: Vec<u8>,
+    charset: Option<&'static Encoding>,
+) -> Result<(Vec<u8>, Head), PreviewError> {
+    if bytes.len() <= INLINE_PARSE_BYTES {
+        let head = parse_head(&bytes, charset);
+        return Ok((bytes, head));
+    }
+    let parsed = tokio::task::spawn_blocking(move || {
+        let head = parse_head(&bytes, charset);
+        (bytes, head)
+    });
+    match parsed.await {
+        Ok(parsed) => Ok(parsed),
+        // A panic while parsing is a bug: it surfaces just as it would have inline.
+        Err(error) if error.is_panic() => std::panic::resume_unwind(error.into_panic()),
+        // Only a runtime that's shutting down cancels a blocking task.
+        Err(_) => Err(PreviewError::Timeout),
+    }
+}
+
+/// Maps reqwest's errors, finding the resolver's refusals among their causes.
+fn request_error(error: reqwest::Error) -> PreviewError {
+    let mut cause: Option<&(dyn Error + 'static)> = Some(&error);
+    while let Some(current) = cause {
+        match current.downcast_ref::<ResolveError>() {
+            Some(ResolveError::Blocked) => return PreviewError::AddressNotAllowed,
+            Some(ResolveError::Unresolved(_)) => return PreviewError::Unresolved,
+            None => cause = current.source(),
+        }
+    }
+    if error.is_timeout() {
+        PreviewError::Timeout
+    } else {
+        PreviewError::Request(error)
+    }
+}
+
+fn user_agent(version: &str) -> Result<String, ConfigError> {
+    let allowed = |byte: u8| byte.is_ascii_alphanumeric() || matches!(byte, b'.' | b'-' | b'+');
+    if !(1..=32).contains(&version.len()) || !version.bytes().all(allowed) {
+        return Err(ConfigError::InvalidVersion);
+    }
+    Ok(format!(
+        "Mozilla/5.0 (compatible; BeaconLinkPreview/{version})"
+    ))
+}
+
+/// rustls with ring and Mozilla's roots, as sqlx uses, and HTTP/1.1 only. Handing reqwest a
+/// finished config also means its platform verifier, which reqwest 0.13 always compiles in, is
+/// never used.
+fn tls_config() -> Result<rustls::ClientConfig, ConfigError> {
+    #[expect(
+        deprecated,
+        reason = "rustls 0.23.48 deprecated ring's provider for lacking post-quantum key exchange, \
+                  but the workspace keeps ring, as sqlx does, so aws-lc-sys and its CMake build \
+                  stay out of the cross-compiled musl image; these fetches are of public pages"
+    )]
+    let provider = Arc::new(rustls::crypto::ring::default_provider());
+    let roots = rustls::RootCertStore::from_iter(webpki_roots::TLS_SERVER_ROOTS.iter().cloned());
+    let mut config = rustls::ClientConfig::builder_with_provider(provider)
+        .with_safe_default_protocol_versions()
+        .map_err(|error| ConfigError::Client(error.to_string()))?
+        .with_root_certificates(roots)
+        .with_no_client_auth();
+    config.alpn_protocols = vec![b"http/1.1".to_vec()];
+    Ok(config)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[tokio::test]
+    async fn big_pages_parse_off_the_runtime_with_the_same_result() {
+        let small = br#"<head><meta property="og:title" content="Big"></head>"#.to_vec();
+        let mut big = small.clone();
+        big.resize(INLINE_PARSE_BYTES * 4, b' ');
+        for bytes in [small, big] {
+            let expected = parse_head(&bytes, None);
+            let (returned, head) = parse(bytes.clone(), None).await.unwrap();
+            assert_eq!(returned, bytes);
+            assert_eq!(head.title.as_deref(), Some("Big"));
+            assert_eq!(head, expected);
+        }
+    }
+}
