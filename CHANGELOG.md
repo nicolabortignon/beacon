@@ -3,9 +3,13 @@
 All notable changes to Beacon are documented here.
 The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and the project uses [Semantic Versioning](https://semver.org/).
 
+Each release opens with a one-line summary: a sentence under its heading, before its first section, which the web app's "What's new" page shows as the release's highlight. Write it under "Unreleased" with the entries; `scripts/release.sh` moves it to the new version with them. Leave web addresses out: the web app builds this whole file in, and its build refuses addresses of other sites.
+
 ## [Unreleased]
 
 ## [0.0.3] - 2026-12-31
+
+Groups, posts in Beacon Markdown and feeds, on web and mobile.
 
 ### Added
 - Groups: open groups anyone can join, closed groups people ask to join, and secret groups that only their members can find. Anyone can create a group and becomes its admin. Admins and moderators add people, answer requests and remove members; admins change roles and settings and archive groups. A group always keeps an admin.
@@ -26,6 +30,8 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 ## [0.0.2] - 2026-12-31
 
+First-run setup, sign-in, invites, profiles and the people directory.
+
 ### Added
 - First-run setup: whoever opens a fresh Beacon with the one-time setup token (printed in the server log, or by `beacon-server setup-token`) creates the organisation and becomes its owner.
 - Sign-in with email and password on web (HttpOnly session cookie) and mobile (bearer token kept in the device's secure storage), sign-out, and a list of signed-in devices where you can sign out of any of them.
@@ -41,6 +47,8 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 - Names reject invisible and text-direction control characters; request bodies reject unknown fields.
 
 ## [0.0.1] - 2026-12-31
+
+The walking skeleton: the server, the web shell, the mobile app and NAS deployment.
 
 ### Added
 - Research notes (feature priorities and roles, Spectrum 2 implementation, client stack), system design and the v0.0.1 plan.

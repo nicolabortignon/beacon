@@ -1,9 +1,11 @@
 // @vitest-environment node
-import {mkdirSync, mkdtempSync, rmSync, writeFileSync} from 'node:fs';
+import {mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync} from 'node:fs';
 import {tmpdir} from 'node:os';
 import path from 'node:path';
+import {fileURLToPath} from 'node:url';
 import {afterEach, beforeEach, describe, expect, it} from 'vitest';
 import {
+  externalUrlsIn,
   findDnsPrefetchingPages,
   findExternalUrls,
   findTypekitReferences
@@ -94,10 +96,47 @@ describe('findExternalUrls', () => {
     ]);
   });
 
+  it("allows the changelog introduction's two links, but nothing else on those hosts", () => {
+    writeFileSync(
+      path.join(dir, 'assets', 'changelog.js'),
+      'a="The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and the ' +
+        'project uses [Semantic Versioning](https://semver.org/)."'
+    );
+    expect(findExternalUrls(dir)).toEqual([]);
+
+    writeFileSync(
+      path.join(dir, 'assets', 'app.js'),
+      'fetch("https://semver.org/collect");b="https://keepachangelog.com/en/1.1.0/x"'
+    );
+    expect(findExternalUrls(dir).map(({url}) => url)).toEqual([
+      'https://semver.org/collect',
+      'https://keepachangelog.com/en/1.1.0/x'
+    ]);
+  });
+
   it('skips binary files such as fonts, whose metadata can hold licence URLs', () => {
     writeFileSync(path.join(dir, 'fonts', 'Font.woff2'), 'wOF2 https://scripts.sil.org/OFL');
 
     expect(findExternalUrls(dir)).toEqual([]);
+  });
+});
+
+// The What's new page builds the whole of CHANGELOG.md in as text, so an address written in it
+// would fail the build, and with it the release's image on the NAS. This catches it in npm test.
+describe('CHANGELOG.md', () => {
+  it('holds no address the check would refuse', () => {
+    const changelog = readFileSync(
+      fileURLToPath(new URL('../../../CHANGELOG.md', import.meta.url)),
+      'utf8'
+    );
+
+    expect(externalUrlsIn(changelog)).toEqual([]);
+  });
+
+  it('would report an address written in an entry', () => {
+    expect(externalUrlsIn('- Link previews, as on https://example.com/page.\n')).toEqual([
+      'https://example.com/page.'
+    ]);
   });
 });
 
