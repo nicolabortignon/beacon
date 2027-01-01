@@ -1,9 +1,9 @@
 // The composer's link preview, as the plan describes it: the preview of the body's first link,
 // asked for once typing pauses, shown as a card the person can remove. Removing it sends
 // `linkPreview: false`; a different first link brings previews back. No card while the post has
-// attachments or a poll. Editing starts from the post's own setting, and sends `linkPreview` when
-// what the person sees would otherwise differ from what the saved post gets. Pure, so it can be
-// unit-tested in Node.
+// attachments or a poll. Editing starts from the author's setting (`linkPreviewOff`), and sends
+// `linkPreview` when what the person sees would otherwise differ from what the saved post gets. Pure,
+// so it can be unit-tested in Node.
 
 import { extractBeaconMarkdown, type LinkPreview, type Post } from '@beacon/core';
 
@@ -12,20 +12,16 @@ export function firstLink(source: string): string | null {
   return extractBeaconMarkdown(source).links[0] ?? null;
 }
 
-/**
- * Whether a post's preview was on when the composer opened it. `unknown` when the post can't say:
- * one with attachments or a poll has no preview either way.
- */
-export type PreviewSetting = 'on' | 'off' | 'unknown';
+/** Whether a post's preview was on when the composer opened it. */
+export type PreviewSetting = 'on' | 'off';
 
 /**
- * A post's setting, read from the post. Posts don't carry it yet, so a preview means on, none means
- * off (it may also be a site with nothing to show), and none on a post with attachments or a poll
- * can't tell. Once posts say whether their preview is off, this reads that instead.
+ * A post's setting: off when its author turned the preview off, which sticks through edits until
+ * one turns it back on. It says nothing about whether the post shows a preview now: one that's on
+ * may not be fetched yet, or the post may have attachments or a poll.
  */
-export function previewSettingOf(post: Pick<Post, 'linkPreview' | 'attachments' | 'poll'>): PreviewSetting {
-  if (post.linkPreview !== null) return 'on';
-  return post.attachments.length > 0 || post.poll !== null ? 'unknown' : 'off';
+export function previewSettingOf(post: Pick<Post, 'linkPreviewOff'>): PreviewSetting {
+  return post.linkPreviewOff ? 'off' : 'on';
 }
 
 export interface LinkPreviewState {
@@ -52,7 +48,7 @@ export type LinkPreviewAction =
   | { readonly type: 'failed'; readonly link: string }
   | { readonly type: 'removed' }
   /** Editing: the post as it was. */
-  | { readonly type: 'post-loaded'; readonly post: Pick<Post, 'body' | 'linkPreview' | 'attachments' | 'poll'> };
+  | { readonly type: 'post-loaded'; readonly post: Pick<Post, 'body' | 'linkPreview' | 'linkPreviewOff'> };
 
 export function linkPreviewReducer(state: LinkPreviewState, action: LinkPreviewAction): LinkPreviewState {
   switch (action.type) {
@@ -104,16 +100,15 @@ export function linkToFetch(state: LinkPreviewState, suppressed: boolean): strin
 
 /**
  * The post's `linkPreview`, or undefined to leave it out. A new post, or one whose preview was on,
- * sends false once the person removes the card. One whose preview was off (or couldn't say) sends
- * true for a new first link the person hasn't removed, as the plan resets a removal then, whether
- * or not its preview has arrived, and whenever a card is showing; one that couldn't say also sends
- * false once the card is removed.
+ * sends false once the person removes the card. One whose preview was off sends true for a new first
+ * link the person hasn't removed, as the plan resets a removal then, whether or not its preview has
+ * arrived, and whenever a card is showing.
  */
 export function linkPreviewField(state: LinkPreviewState, suppressed: boolean): boolean | undefined {
   const { link, initial } = state;
   const removed = link !== null && state.removedFor === link;
   if (initial === null || initial.setting === 'on') return removed ? false : undefined;
-  if (removed) return initial.setting === 'unknown' ? false : undefined;
+  if (removed) return undefined;
   if (link === null) return undefined;
   return link !== initial.link || linkPreviewCard(state, suppressed).kind !== 'none' ? true : undefined;
 }
