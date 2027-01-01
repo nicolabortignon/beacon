@@ -23,9 +23,9 @@ use crate::auth::{csrf, handlers as auth, session};
 use crate::groups::{self, members, requests};
 use crate::media::{serve as media, upload as uploads};
 use crate::{
-    AppState, announcements, comments, feed, hashtags, invites, link_previews, notifications,
-    openapi, org_chart, polls, posts, preferences, reactions, realtime, sample_data, search, setup,
-    users, views,
+    AppState, announcements, audit_log, comments, feed, hashtags, invites, link_previews,
+    notifications, openapi, org_chart, polls, posts, preferences, reactions, realtime, sample_data,
+    search, setup, users, views,
 };
 
 /// Where the JSON API is mounted.
@@ -135,6 +135,7 @@ pub(crate) fn documented_api_routes() -> OpenApiRouter<AppState> {
         .routes(routes!(announcements::acknowledge))
         .routes(routes!(announcements::end))
         .routes(routes!(announcements::acknowledgements))
+        .routes(routes!(audit_log::list))
 }
 
 async fn openapi_json() -> impl IntoResponse {

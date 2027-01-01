@@ -33,6 +33,12 @@ pub fn can_manage_sample_data(actor: OrgRole) -> bool {
     actor == OrgRole::Owner
 }
 
+/// Whether `actor` may read the audit log: owners and admins, who answer for the organisation.
+/// Entries about a secret group they aren't in leave out its name (see [`see_group`]).
+pub fn can_read_audit_log(actor: OrgRole) -> bool {
+    matches!(actor, OrgRole::Owner | OrgRole::Admin)
+}
+
 /// Whether `actor` may see the org chart: everyone signed in, like the directory and the
 /// profiles it's built from. (Guests, when they arrive, may be narrowed here.)
 pub fn can_see_org_chart(actor: OrgRole) -> bool {
@@ -648,7 +654,8 @@ macro_rules! sql_notification_visible {
 }
 pub(crate) use sql_notification_visible;
 
-/// SQL for [`see_group`], so search finds groups exactly as single groups are checked: whether
+/// SQL for [`see_group`], so search finds groups, and the audit log names them, exactly as single
+/// groups are checked: whether
 /// the caller may see group `g`, where `vm` is the caller's membership row, left-joined (null
 /// when they aren't a member). A literal for `concat!`.
 macro_rules! sql_can_see_group {
@@ -729,6 +736,16 @@ mod tests {
             .collect();
 
         assert_eq!(allowed, [OrgRole::Owner]);
+    }
+
+    #[test]
+    fn owners_and_admins_read_the_audit_log() {
+        let allowed: Vec<OrgRole> = ROLES
+            .into_iter()
+            .filter(|role| can_read_audit_log(*role))
+            .collect();
+
+        assert_eq!(allowed, [OrgRole::Owner, OrgRole::Admin]);
     }
 
     #[test]

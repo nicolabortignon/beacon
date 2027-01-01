@@ -41,7 +41,7 @@ use crate::realtime::RealtimeMessage;
         (name = "notifications", description = "The caller's notifications, and their unread counts."),
         (name = "announcements", description = "Company announcements, pinned until acknowledged, and who has acknowledged them."),
         (name = "realtime", description = "The realtime event stream: a WebSocket telling clients what changed, with resume."),
-        (name = "admin", description = "Running the organisation: sample data, for owners."),
+        (name = "admin", description = "Running the organisation: sample data, for owners, and the audit log, for owners and admins."),
     ),
     // Schemas only query parameters refer to, which utoipa doesn't collect by itself, and the
     // messages of the realtime stream, which a WebSocket carries outside any response.
