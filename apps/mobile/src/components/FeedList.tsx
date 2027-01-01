@@ -35,6 +35,8 @@ export interface FeedListProps {
   loadingLabel: string;
   /** Space below the last post: tab screens sit above the tab bar, pushed screens above the home indicator. */
   bottomInset?: boolean;
+  /** Above the posts, scrolling with them: Home's pinned announcements. */
+  header?: ReactElement | null;
 }
 
 /**
@@ -49,7 +51,7 @@ export function feedRowPost(row: FeedRow): { id: string; authorId: string } | nu
   return row.kind === 'post' ? { id: row.post.id, authorId: row.post.author.id } : null;
 }
 
-export function FeedList({ feed, showGroup, empty, loadingLabel, bottomInset = false }: FeedListProps) {
+export function FeedList({ feed, showGroup, empty, loadingLabel, bottomInset = false, header }: FeedListProps) {
   const { spacing } = useTheme();
   const insets = useSafeAreaInsets();
   const now = useNow();
@@ -84,6 +86,7 @@ export function FeedList({ feed, showGroup, empty, loadingLabel, bottomInset = f
         extraData={now}
         keyExtractor={(row) => row.key}
         renderItem={({ item }) => <FeedRowView row={item} showGroup={showGroup} now={now} onPressMore={openMenu} />}
+        ListHeaderComponent={header ?? undefined}
         ListEmptyComponent={feedEmpty(feed, { empty, loadingLabel, spacing })}
         ListFooterComponent={feedFooter(feed, spacing)}
         onEndReached={feed.loadMore}

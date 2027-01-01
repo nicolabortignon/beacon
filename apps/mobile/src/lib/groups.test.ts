@@ -142,6 +142,13 @@ describe('post actions', () => {
     expect(postMenuActions(post({ canEdit: false, canDelete: true, canPin: true }))).toEqual(['pin', 'delete']);
     expect(postMenuActions(post({ canEdit: false, canDelete: false, canPin: true }, true))).toEqual(['unpin']);
   });
+
+  it('offer making it an announcement, before deleting, when the reader may publish it', () => {
+    const own = post({ canEdit: true, canDelete: true, canPin: true });
+    expect(postMenuActions(own, { mayAnnounce: true })).toEqual(['edit', 'pin', 'announce', 'delete']);
+    expect(postMenuActions(own, { mayAnnounce: false })).toEqual(['edit', 'pin', 'delete']);
+    expect(postMenuActions(post({}), { mayAnnounce: true })).toEqual(['announce']);
+  });
 });
 
 describe('removing members (the plan’s rules table)', () => {
