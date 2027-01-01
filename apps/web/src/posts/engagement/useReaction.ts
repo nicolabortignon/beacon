@@ -32,6 +32,14 @@ function chainsOf(queryClient: QueryClient): Map<string, Chain> {
   return map;
 }
 
+/**
+ * Whether a change the reader made to this reaction is still on its way. Its answer brings the
+ * counts as the server has them then, so realtime counts meanwhile can wait for it.
+ */
+export function isReactionPending(queryClient: QueryClient, {kind, id}: ReactionTarget): boolean {
+  return chains.get(queryClient)?.has(`${kind}:${id}`) ?? false;
+}
+
 function refusal(error: unknown): string {
   return errorMessage(error, {
     group_archived: 'The group has been archived, so nobody can react in it.',

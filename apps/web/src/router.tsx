@@ -21,6 +21,7 @@ import {
   watchForSignIn,
   watchForSignOut
 } from './lib/session';
+import {LiveUpdates} from './live';
 import {LiveUnreadCounts} from './notifications/LiveUnreadCounts';
 import {ComingSoon} from './routes/coming-soon';
 import {RouteError} from './routes/error';
@@ -95,12 +96,17 @@ const rootRoute = createRootRouteWithContext<RouterContext>()({
   notFoundComponent: NotFoundPage
 });
 
-/** The app frame, with the signed-in person's unread counts for its badges. */
+/**
+ * The app frame, with the tab's connection to the realtime stream (live updates) and the
+ * signed-in person's unread counts for its badges.
+ */
 function SignedInShell() {
   return (
-    <LiveUnreadCounts>
-      <AppShell />
-    </LiveUnreadCounts>
+    <LiveUpdates>
+      <LiveUnreadCounts>
+        <AppShell />
+      </LiveUnreadCounts>
+    </LiveUpdates>
   );
 }
 

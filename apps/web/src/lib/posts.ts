@@ -14,7 +14,10 @@ type Schemas = components['schemas'];
 /** Posts asked for at a time: the server's default page size. */
 export const FEED_PAGE_SIZE = 20;
 
-/** Background checks for new posts happen this often (realtime comes in 0.0.5). */
+/**
+ * Background checks for new posts happen this often while the realtime stream isn't live; while it
+ * is, its events prompt them and this becomes a fallback (see live/).
+ */
 export const FEED_POLL_MS = 60_000;
 
 /**
@@ -98,6 +101,7 @@ export interface FeedPageData {
 export type FeedData = InfiniteData<FeedPageData, string | null>;
 
 export const postKeys = {
+  all: ['posts'] as const,
   detail: (id: string) => ['posts', id] as const
 };
 
@@ -112,10 +116,19 @@ export function feedKey(source: FeedSource): QueryKey {
   }
 }
 
+/** The feed a key from `feedKey` names, or null for any other key. */
+export function feedSourceOf(key: QueryKey): FeedSource | null {
+  if (key[0] !== 'feed') return null;
+  if (key[1] === 'home' && key.length === 2) return {kind: 'home'};
+  if (key[1] === 'group' && typeof key[2] === 'string') return {kind: 'group', groupId: key[2]};
+  if (key[1] === 'hashtag' && typeof key[2] === 'string') return {kind: 'hashtag', tag: key[2]};
+  return null;
+}
+
 function fetchFeedPage(
   source: FeedSource,
   cursor: string | null,
-  signal: AbortSignal
+  signal?: AbortSignal
 ): Promise<FeedPageData> {
   switch (source.kind) {
     case 'home':
@@ -170,24 +183,33 @@ export function isNewer(id: string, than: string): boolean {
 }
 
 /**
- * Whether `latest` (the newest page, just fetched) has posts that the feed's first page doesn't
- * show (pinned or not) and that are newer than its oldest post. Posts that were deleted, or that
- * only moved onto the newest page because others were deleted, don't count; nor do the reader's
- * own (`readerId`), which aren't news to them.
+ * The posts in `latest` (the newest page, just fetched) that the feed's first page doesn't show
+ * (pinned or not) and that are newer than its oldest post, newest first. Posts that were deleted,
+ * or that only moved onto the newest page because others were deleted, don't count; nor do the
+ * reader's own (`readerId`), which aren't news to them.
  */
-export function hasUnseenPosts(
+export function unseenPosts(
   firstPage: Pick<FeedPageData, 'items' | 'pinned'>,
   latest: readonly Post[],
   readerId?: string
-): boolean {
+): Post[] {
   const shown = new Set([...(firstPage.pinned ?? []), ...firstPage.items].map(post => post.id));
   const oldest = firstPage.items.at(-1)?.id;
-  return latest.some(
+  return latest.filter(
     post =>
       !shown.has(post.id) &&
       post.author.id !== readerId &&
       (oldest === undefined || isNewer(post.id, oldest))
   );
+}
+
+/** Whether `latest` has posts the feed doesn't show yet (see `unseenPosts`). */
+export function hasUnseenPosts(
+  firstPage: Pick<FeedPageData, 'items' | 'pinned'>,
+  latest: readonly Post[],
+  readerId?: string
+): boolean {
+  return unseenPosts(firstPage, latest, readerId).length > 0;
 }
 
 // --- Keeping cached feeds in step with what the reader just did ---------------------------------
@@ -286,12 +308,49 @@ function placeById(data: FeedData, post: Post): FeedData {
   });
 }
 
-/** Takes a deleted post out of every cached feed. */
-export function forgetPost(queryClient: QueryClient, postId: string): void {
+/**
+ * Takes a deleted post out of every cached feed, and forgets it. With `refetchShown`, a page that
+ * shows the post by itself asks for it again instead, and so finds out it has gone (someone else
+ * deleted it).
+ */
+export function forgetPost(
+  queryClient: QueryClient,
+  postId: string,
+  {refetchShown = false}: {refetchShown?: boolean} = {}
+): void {
   const without = (posts: Post[]) => posts.filter(post => post.id !== postId);
   updateFeeds(queryClient, data => mapPages(data, page => mapPosts(page, without)));
   updateLatest(queryClient, page => mapPosts(page, without));
-  queryClient.removeQueries({queryKey: postKeys.detail(postId), exact: true});
+  const filters = {queryKey: postKeys.detail(postId), exact: true};
+  const isShown = (queryClient.getQueryCache().find(filters)?.getObserversCount() ?? 0) > 0;
+  if (refetchShown && isShown) void queryClient.invalidateQueries(filters);
+  else queryClient.removeQueries(filters);
+}
+
+/**
+ * Brings the posts a cached feed lists up to date: asks for each page it has loaded again (from the
+ * same cursors) and puts each post's fresh copy in its place. Posts are neither added, moved nor
+ * taken away, so nothing shifts under the reader; new posts are for the "New posts" button. For
+ * catching up after realtime events were missed. Failures leave the feed as it was.
+ */
+export async function refreshShownPosts(queryClient: QueryClient, key: QueryKey): Promise<void> {
+  const source = feedSourceOf(key);
+  const data = queryClient.getQueryData<FeedData>(key);
+  if (!source || !data) return;
+  let pages: FeedPageData[];
+  try {
+    pages = await Promise.all(data.pageParams.map(cursor => fetchFeedPage(source, cursor)));
+  } catch {
+    return;
+  }
+  const fresh = new Map(
+    pages.flatMap(page => [...(page.pinned ?? []), ...page.items]).map(post => [post.id, post])
+  );
+  const update = (posts: Post[]) => posts.map(post => fresh.get(post.id) ?? post);
+  queryClient.setQueryData<FeedData>(
+    key,
+    current => current && mapPages(current, page => mapPosts(page, update))
+  );
 }
 
 /**
