@@ -7,6 +7,8 @@ Each release opens with a one-line summary: a sentence under its heading, before
 
 ## [Unreleased]
 
+## [0.0.17] - 2027-01-01
+
 An org chart under People: everyone arranged by reporting line, on web and mobile.
 
 ### Added
