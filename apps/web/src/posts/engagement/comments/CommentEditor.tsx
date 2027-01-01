@@ -27,7 +27,7 @@ import {
   type LexicalEditor
 } from 'lexical';
 import {type Ref, useEffect, useId, useImperativeHandle, useMemo, useRef, useState} from 'react';
-import {FormatGuardPlugin, SafeLinksPlugin, URL_MATCHERS} from '../../../composer/Composer';
+import {FormatGuardPlugin, SafeLinksPlugin, URL_MATCHERS} from '../../../composer/plugins';
 import {$importBeaconAst} from '../../../composer/importAst';
 import {
   $countMentionsAndHashtags,

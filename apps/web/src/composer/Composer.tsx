@@ -5,7 +5,6 @@ import {
   POST_LIMITS,
   type Post
 } from '@beacon/core';
-import {$isAutoLinkNode, LinkNode} from '@lexical/link';
 import {AutoLinkPlugin} from '@lexical/react/LexicalAutoLinkPlugin';
 import {type InitialConfigType, LexicalComposer} from '@lexical/react/LexicalComposer';
 import {useLexicalComposerContext} from '@lexical/react/LexicalComposerContext';
@@ -22,20 +21,14 @@ import {RichTextPlugin} from '@lexical/react/LexicalRichTextPlugin';
 import {Button, Content, InlineAlert} from '@react-spectrum/s2';
 import {style} from '@react-spectrum/s2/style' with {type: 'macro'};
 import {useMutation, useQuery, useQueryClient} from '@tanstack/react-query';
-import {$createHeadingNode, HeadingNode} from '@lexical/rich-text';
 import {
   $createParagraphNode,
   $createTextNode,
   $getRoot,
-  COMMAND_PRIORITY_CRITICAL,
   COMMAND_PRIORITY_HIGH,
   type EditorState,
-  FORMAT_TEXT_COMMAND,
   KEY_DOWN_COMMAND,
-  type LexicalEditor,
-  mergeRegister,
-  type TextFormatType,
-  TextNode
+  type LexicalEditor
 } from 'lexical';
 import {type ReactNode, useEffect, useId, useMemo, useRef, useState} from 'react';
 import {errorMessage} from '../lib/errors';
@@ -59,28 +52,11 @@ import {
 import {$importBeaconAst} from './importAst';
 import {$countMentionsAndHashtags, $exportBody, BEACON_TRANSFORMERS} from './markdown';
 import {COMPOSER_NODES} from './nodes';
+import {FormatGuardPlugin, SafeLinksPlugin, URL_MATCHERS} from './plugins';
 import {AddPollRow, usePollComposer} from './poll/PollBuilder';
 import {composerTheme} from './theme';
 import {isAllowedUrl, refocus, Toolbar} from './Toolbar';
 import {TypeaheadPlugin} from './TypeaheadPlugin';
-
-
-/** Bare URLs become links as they're typed, the way readers will see them. */
-export const URL_MATCHERS = [
-  (text: string) => {
-    const match = /\bhttps?:\/\/[^\s<]+[^\s<.,:;"')\]!?]/i.exec(text);
-    return match
-      ? {index: match.index, length: match[0].length, text: match[0], url: match[0]}
-      : null;
-  }
-];
-
-
-
-
-
-
-
 
 /**
  * Why a body can't be sent as it is, or null. Mirrors the server's limits, and its words where it
@@ -463,72 +439,6 @@ function EditorFrame({
       {onReady && <ReadyPlugin onReady={onReady} />}
     </LexicalComposer>
   );
-}
-
-/**
- * Keeps only links Beacon renders (http, https and mailto), however they arrive: typed as
- * Markdown, pasted, or in a post being edited. Any other link gives way to its text.
- */
-export function SafeLinksPlugin() {
-  const [editor] = useLexicalComposerContext();
-  useEffect(
-    () =>
-      editor.registerNodeTransform(LinkNode, link => {
-        if ($isAutoLinkNode(link) || isAllowedUrl(link.getURL())) return;
-        for (const child of link.getChildren()) link.insertBefore(child);
-        link.remove();
-      }),
-    [editor]
-  );
-  return null;
-}
-
-/** The text formats Beacon Markdown can write. */
-const WRITABLE_FORMATS: ReadonlySet<TextFormatType> = new Set([
-  'bold',
-  'italic',
-  'strikethrough',
-  'code'
-]);
-const OTHER_FORMATS: readonly TextFormatType[] = [
-  'underline',
-  'highlight',
-  'subscript',
-  'superscript',
-  'lowercase',
-  'uppercase',
-  'capitalize'
-];
-
-/**
- * Keeps the editor to what a post can hold, so it never shows what won't be posted: Control+U
- * and the like do nothing, pasted underline, highlight, subscript and superscript go, and pasted
- * headings below level 3 become level 3.
- */
-export function FormatGuardPlugin() {
-  const [editor] = useLexicalComposerContext();
-  useEffect(
-    () =>
-      mergeRegister(
-        editor.registerCommand(
-          FORMAT_TEXT_COMMAND,
-          format => !WRITABLE_FORMATS.has(format),
-          COMMAND_PRIORITY_CRITICAL
-        ),
-        editor.registerNodeTransform(TextNode, node => {
-          for (const format of OTHER_FORMATS) {
-            if (node.hasFormat(format)) node.toggleFormat(format);
-          }
-        }),
-        editor.registerNodeTransform(HeadingNode, heading => {
-          if (['h4', 'h5', 'h6'].includes(heading.getTag())) {
-            heading.replace($createHeadingNode('h3'), true);
-          }
-        })
-      ),
-    [editor]
-  );
-  return null;
 }
 
 /** Control+Enter, or ⌘Enter on a Mac, submits, even while suggestions are open. */
