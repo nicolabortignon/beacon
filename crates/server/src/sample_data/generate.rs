@@ -184,7 +184,7 @@ pub struct Group {
 }
 
 /// Where a post is.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum Place {
     /// The real company group, "Everyone", which every sample person joins.
     Company,
@@ -1459,19 +1459,29 @@ mod tests {
     }
 
     /// Who is a member of where each post is.
-    fn members(org: &SampleOrg, post: &Post) -> HashSet<usize> {
-        members_of(org, post.place).into_iter().collect()
+    fn members(org: &SampleOrg) -> Vec<HashSet<usize>> {
+        let mut by_place: HashMap<Place, HashSet<usize>> = HashMap::new();
+        org.posts
+            .iter()
+            .map(|post| {
+                by_place
+                    .entry(post.place)
+                    .or_insert_with(|| members_of(org, post.place).into_iter().collect())
+                    .clone()
+            })
+            .collect()
     }
 
     #[test]
     fn engagement_follows_the_rules() {
         let org = org(3000);
+        let members = members(&org);
         let mut seen: HashMap<(usize, usize), OffsetDateTime> = HashMap::new();
         for view in &org.views {
             let post = &org.posts[view.post];
             assert_ne!(view.person, post.author, "authors don't count as views");
             assert!(
-                members(&org, post).contains(&view.person),
+                members[view.post].contains(&view.person),
                 "only members see it"
             );
             assert!(view.at > post.created_at && view.at < NOW());
