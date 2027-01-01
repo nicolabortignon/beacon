@@ -131,14 +131,19 @@ const MAX_DESCRIPTION = MEDIA_LIMITS.altTextMaxLength.toLocaleString('en-GB');
 /**
  * The files being attached, as tiles: a preview (the image, or an icon for the kind of file), a
  * progress ring while uploading with Cancel, then Remove; why an upload failed, with Try again
- * when that could help; and "Add description" for images. After an item goes, focus moves to the
- * next (or `onEmptied` when none is left).
+ * when that could help; and "Add description" for images. With more than one, each control names
+ * its file's place ("Remove image.png, 2 of 3"), as files can share a name. When a button goes
+ * (Remove, Cancel, Try again), focus moves to the item's own button, or the next one (or
+ * `onEmptied` when none is left).
  */
 export function AttachmentTray({
   attachments,
+  limitNoteId,
   onEmptied
 }: {
   attachments: DraftAttachments;
+  /** The ID for what's said when no more files can be added, which the attach button cites. */
+  limitNoteId: string;
   /** Where focus goes when the last item has been taken out. */
   onEmptied: () => void;
 }) {
@@ -158,6 +163,7 @@ export function AttachmentTray({
   }, [refocusAt, items, onEmptied]);
 
   if (items.length === 0 && !notice) return null;
+  const placeOf = (index: number) => (items.length > 1 ? `, ${index + 1} of ${items.length}` : '');
 
   const takeOut = (item: DraftAttachment, index: number) => {
     if (item.status === 'uploading') attachments.cancel(item.key);
@@ -165,6 +171,12 @@ export function AttachmentTray({
     setRefocusAt(index);
   };
 
+  const isFull = items.length >= MEDIA_LIMITS.maxAttachments;
+  const limitNote =
+    notice ??
+    (isFull
+      ? `You’ve attached ${MEDIA_LIMITS.maxAttachments} files, the most a post can have.`
+      : null);
   const describedItem = items.find(item => item.key === describing) ?? null;
   const tooLong = [...cleanAltText(draft).trim()].length > MEDIA_LIMITS.altTextMaxLength;
 
@@ -178,87 +190,96 @@ export function AttachmentTray({
     <div className={tray}>
       {items.length > 0 && (
         <ul aria-label="Attachments" className={list}>
-          {items.map((item, index) => (
-            <li key={item.key} className={tile}>
-              <div className={preview}>
-                {item.kind === 'image' && item.previewUrl && isLocalSource(item.previewUrl) ? (
-                  <img src={item.previewUrl} alt="" className={previewImage} draggable={false} />
-                ) : (
-                  <FileKindIcon
-                    file={{contentType: item.attachment?.contentType ?? '', name: item.name}}
-                  />
-                )}
-                {item.status === 'uploading' && (
-                  <span className={scrim}>
-                    <ProgressCircle
-                      aria-label={`Uploading ${item.name}`}
-                      value={percent(item.progress)}
+          {items.map((item, index) => {
+            const name = `${item.name}${placeOf(index)}`;
+            return (
+              <li key={item.key} className={tile}>
+                <div className={preview}>
+                  {item.kind === 'image' && item.previewUrl && isLocalSource(item.previewUrl) ? (
+                    <img src={item.previewUrl} alt="" className={previewImage} draggable={false} />
+                  ) : (
+                    <FileKindIcon
+                      file={{contentType: item.attachment?.contentType ?? '', name: item.name}}
                     />
+                  )}
+                  {item.status === 'uploading' && (
+                    <span className={scrim}>
+                      <ProgressCircle
+                        aria-label={`Uploading ${name}`}
+                        value={percent(item.progress)}
+                      />
+                    </span>
+                  )}
+                  {item.status === 'failed' && (
+                    <span className={scrim}>
+                      <AlertTriangleIcon
+                        aria-hidden="true"
+                        styles={iconStyle({size: 'L', color: 'negative'})}
+                      />
+                    </span>
+                  )}
+                  <span className={corner}>
+                    <ActionButton
+                      ref={button => {
+                        if (button) corners.current.set(item.key, button);
+                        else corners.current.delete(item.key);
+                      }}
+                      size="S"
+                      aria-label={
+                        item.status === 'uploading' ? `Cancel upload of ${name}` : `Remove ${name}`
+                      }
+                      onPress={() => takeOut(item, index)}>
+                      <CloseIcon />
+                    </ActionButton>
                   </span>
-                )}
-                {item.status === 'failed' && (
-                  <span className={scrim}>
-                    <AlertTriangleIcon
-                      aria-hidden="true"
-                      styles={iconStyle({size: 'L', color: 'negative'})}
-                    />
-                  </span>
-                )}
-                <span className={corner}>
-                  <ActionButton
-                    ref={button => {
-                      if (button) corners.current.set(item.key, button);
-                      else corners.current.delete(item.key);
-                    }}
-                    size="S"
-                    aria-label={
-                      item.status === 'uploading'
-                        ? `Cancel upload of ${item.name}`
-                        : `Remove ${item.name}`
-                    }
-                    onPress={() => takeOut(item, index)}>
-                    <CloseIcon />
-                  </ActionButton>
+                </div>
+                <span className={tileName} title={item.name}>
+                  {item.name}
                 </span>
-              </div>
-              <span className={tileName} title={item.name}>
-                {item.name}
-              </span>
-              {item.status === 'uploading' && (
-                <span className={small}>{`Uploading… ${percent(item.progress)}%`}</span>
-              )}
-              {item.status === 'uploaded' && (
-                <span className={small}>{formatFileSize(item.size)}</span>
-              )}
-              {item.status === 'failed' && <p className={failure}>{item.error}</p>}
-              {item.status === 'failed' && item.canRetry && (
-                <AriaButton
-                  aria-label={`Try again to upload ${item.name}`}
-                  className={renderProps => textButton(renderProps)}
-                  onPress={() => attachments.retry(item.key)}>
-                  Try again
-                </AriaButton>
-              )}
-              {item.kind === 'image' && item.status !== 'failed' && (
-                <AriaButton
-                  aria-label={
-                    item.altText.trim()
-                      ? `Edit description of ${item.name}`
-                      : `Add description to ${item.name}`
-                  }
-                  className={renderProps => textButton(renderProps)}
-                  onPress={() => {
-                    setDraft(item.altText);
-                    setDescribing(item.key);
-                  }}>
-                  {item.altText.trim() ? 'Edit description' : 'Add description'}
-                </AriaButton>
-              )}
-            </li>
-          ))}
+                {item.status === 'uploading' && (
+                  <span className={small}>{`Uploading… ${percent(item.progress)}%`}</span>
+                )}
+                {item.status === 'uploaded' && (
+                  <span className={small}>{formatFileSize(item.size)}</span>
+                )}
+                {item.status === 'failed' && <p className={failure}>{item.error}</p>}
+                {item.status === 'failed' && item.canRetry && (
+                  <AriaButton
+                    aria-label={`Try again to upload ${name}`}
+                    className={renderProps => textButton(renderProps)}
+                    onPress={() => {
+                      attachments.retry(item.key);
+                      // This button goes: focus moves to the item's own (now Cancel).
+                      setRefocusAt(index);
+                    }}>
+                    Try again
+                  </AriaButton>
+                )}
+                {item.kind === 'image' && item.status !== 'failed' && (
+                  <AriaButton
+                    aria-label={
+                      item.altText.trim()
+                        ? `Edit description of ${name}`
+                        : `Add description to ${name}`
+                    }
+                    className={renderProps => textButton(renderProps)}
+                    onPress={() => {
+                      setDraft(item.altText);
+                      setDescribing(item.key);
+                    }}>
+                    {item.altText.trim() ? 'Edit description' : 'Add description'}
+                  </AriaButton>
+                )}
+              </li>
+            );
+          })}
         </ul>
       )}
-      {notice && <p className={small}>{notice}</p>}
+      {limitNote && (
+        <p id={limitNoteId} className={small}>
+          {limitNote}
+        </p>
+      )}
       <DialogContainer onDismiss={() => setDescribing(null)}>
         {describedItem && (
           <Dialog size="M">

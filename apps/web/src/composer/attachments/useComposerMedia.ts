@@ -1,5 +1,5 @@
-import type {Attachment, LinkPreview} from '@beacon/core';
-import {useCallback} from 'react';
+import {type Attachment, type LinkPreview, MEDIA_LIMITS} from '@beacon/core';
+import {useCallback, useId} from 'react';
 import {useAnnouncer} from './announcer';
 import {useDraftAttachments} from './useDraftAttachments';
 import {useFileDrop} from './useFileDrop';
@@ -25,13 +25,15 @@ export function useComposerMedia({
     edit: edit && {body: edit.body, linkPreview: edit.linkPreview}
   });
   const drop = useFileDrop({onFiles: attachments.add, isDisabled: hasPoll});
+  const isFull = attachments.items.length >= MEDIA_LIMITS.maxAttachments;
+  const limitNoteId = useId();
   const {reset: resetAttachments} = attachments;
   const {reset: resetLinkPreview} = linkPreview;
   const reset = useCallback(() => {
     resetAttachments();
     resetLinkPreview();
   }, [resetAttachments, resetLinkPreview]);
-  return {attachments, linkPreview, drop, hasPoll, message, announce, reset};
+  return {attachments, linkPreview, drop, hasPoll, isFull, limitNoteId, message, announce, reset};
 }
 
 export type ComposerMedia = ReturnType<typeof useComposerMedia>;

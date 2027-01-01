@@ -246,7 +246,7 @@ export function NewPostFrame({group, initialText, autoFocus}: NewPostFrameProps)
           hintId={hintId}
           isPostDisabled={empty && media.attachments.items.length === 0}
           isPostPending={waitingToPost}
-          actions={<AttachButton onFiles={media.attachments.add} isDisabled={media.hasPoll} />}
+          actions={<AttachButton media={media} />}
           onPost={submit}
         />
       </EditorFrame>
@@ -345,7 +345,7 @@ export function PostEditor({post, onDone}: PostEditorProps) {
         <div className={footer}>
           <span id={hintId} className={hint}>{`${shortcut('Enter')} to save`}</span>
           <div className={style({display: 'flex', alignItems: 'center', gap: 8})}>
-            <AttachButton onFiles={media.attachments.add} isDisabled={media.hasPoll} />
+            <AttachButton media={media} />
             <Button variant="secondary" onPress={onDone}>
               Cancel
             </Button>

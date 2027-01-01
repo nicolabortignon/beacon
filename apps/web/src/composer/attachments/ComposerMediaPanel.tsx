@@ -18,7 +18,11 @@ export function ComposerMediaPanel({media}: {media: ComposerMedia}) {
     <>
       <PasteFilesPlugin onFiles={media.attachments.add} isDisabled={media.hasPoll} />
       <FirstLinkPlugin onChange={media.linkPreview.setLink} />
-      <AttachmentTray attachments={media.attachments} onEmptied={backToText} />
+      <AttachmentTray
+        attachments={media.attachments}
+        limitNoteId={media.limitNoteId}
+        onEmptied={backToText}
+      />
       <DraftLinkPreview draft={media.linkPreview} onRemoved={backToText} />
       <LiveRegion message={media.message} />
     </>

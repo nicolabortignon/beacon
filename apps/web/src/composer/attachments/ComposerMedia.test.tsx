@@ -110,17 +110,24 @@ describe('attaching files to a new post', () => {
     xhr.requests[0]!.progress(2000, 4000);
     await waitFor(() =>
       expect(
-        screen.getByRole('progressbar', {name: 'Uploading beach.jpg'}).getAttribute('aria-valuenow')
+        screen
+          .getByRole('progressbar', {name: 'Uploading beach.jpg, 1 of 2'})
+          .getAttribute('aria-valuenow')
       ).toBe('50')
     );
     expect(liveRegion()).toBe('beach.jpg: 50% uploaded.');
 
+    // The image shows straight away, from the reader's own copy.
+    expect(within(tray()).getAllByRole('presentation')[0]!.getAttribute('src')).toMatch(/^blob:/);
+
     answerUploads([photo, agenda]);
     await waitFor(() =>
-      expect(screen.getByRole('button', {name: 'Add description to beach.jpg'})).toBeDefined()
+      expect(
+        screen.getByRole('button', {name: 'Add description to beach.jpg, 1 of 2'})
+      ).toBeDefined()
     );
     expect(screen.queryByRole('progressbar')).toBeNull();
-    expect(screen.getByRole('button', {name: 'Remove agenda.pdf'})).toBeDefined();
+    expect(screen.getByRole('button', {name: 'Remove agenda.pdf, 2 of 2'})).toBeDefined();
 
     await user.click(await editor());
     await user.keyboard(`Offsite plans${sendShortcut}`);
@@ -142,10 +149,10 @@ describe('attaching files to a new post', () => {
     await user.upload(filePicker(), [first, second]);
     answerUploads([second], 2);
     await waitFor(() =>
-      expect(screen.getByRole('button', {name: 'Remove second.jpg'})).toBeDefined()
+      expect(screen.getByRole('button', {name: 'Remove second.jpg, 2 of 2'})).toBeDefined()
     );
 
-    await user.click(screen.getByRole('button', {name: 'Cancel upload of first.jpg'}));
+    await user.click(screen.getByRole('button', {name: 'Cancel upload of first.jpg, 1 of 2'}));
 
     expect(xhr.requests[0]!.aborted).toBe(true);
     expect(liveRegion()).toBe('Upload of first.jpg cancelled.');
@@ -182,6 +189,12 @@ describe('attaching files to a new post', () => {
 
     await user.click(screen.getByRole('button', {name: 'Try again to upload beach.jpg'}));
     expect(xhr.requests).toHaveLength(2);
+    // The button went with the failure: focus moves to the item's own button.
+    await waitFor(() =>
+      expect(document.activeElement).toBe(
+        screen.getByRole('button', {name: 'Cancel upload of beach.jpg'})
+      )
+    );
     answerUploads([photo]);
     await waitFor(() =>
       expect(screen.getByRole('button', {name: 'Add description to beach.jpg'})).toBeDefined()
@@ -287,6 +300,46 @@ describe('attaching files to a new post', () => {
     expect(within(tray()).getAllByRole('listitem')).toHaveLength(10);
     expect(xhr.requests).toHaveLength(10);
     expect(screen.getByText('You can attach up to 10 files. 2 weren’t added.')).toBeDefined();
+  });
+
+  it('tells files with the same name apart by their place', async () => {
+    const {user, editor} = renderComposer();
+    await editor();
+    const pasted = [1, 2, 3].map(() => localFile('image.png', 'image/png'));
+
+    await user.upload(filePicker(), pasted);
+
+    expect(
+      within(tray())
+        .getAllByRole('button')
+        .map(button => button.getAttribute('aria-label'))
+    ).toEqual([
+      'Cancel upload of image.png, 1 of 3',
+      'Add description to image.png, 1 of 3',
+      'Cancel upload of image.png, 2 of 3',
+      'Add description to image.png, 2 of 3',
+      'Cancel upload of image.png, 3 of 3',
+      'Add description to image.png, 3 of 3'
+    ]);
+    expect(screen.getByRole('progressbar', {name: 'Uploading image.png, 2 of 3'})).toBeDefined();
+  });
+
+  it('turns the attach button off at 10 files, and says why', async () => {
+    const {user, editor} = renderComposer();
+    await editor();
+    const attach = () => screen.getByRole('button', {name: 'Attach images or files'});
+    const files = Array.from({length: 10}, (_, index) => localFile(`p${index}.jpg`, 'image/jpeg'));
+
+    await user.upload(filePicker(), files);
+
+    expect(attach().hasAttribute('disabled')).toBe(true);
+    const reason = document.getElementById(attach().getAttribute('aria-describedby') ?? '');
+    expect(reason?.textContent).toBe('You’ve attached 10 files, the most a post can have.');
+
+    await user.click(screen.getByRole('button', {name: 'Cancel upload of p0.jpg, 1 of 10'}));
+
+    expect(attach().hasAttribute('disabled')).toBe(false);
+    expect(attach().hasAttribute('aria-describedby')).toBe(false);
   });
 
   it('takes files dropped anywhere on the composer', async () => {
@@ -426,14 +479,18 @@ describe('editing a post’s attachments', () => {
     const {api, user, onDone, editor} = renderEditor();
     await editor();
     expect(within(tray()).getAllByRole('listitem')).toHaveLength(2);
-    expect(screen.getByRole('button', {name: 'Edit description of photo-1.jpg'})).toBeDefined();
+    expect(
+      screen.getByRole('button', {name: 'Edit description of photo-1.jpg, 1 of 2'})
+    ).toBeDefined();
 
-    await user.click(screen.getByRole('button', {name: 'Remove agenda.pdf'}));
+    await user.click(screen.getByRole('button', {name: 'Remove agenda.pdf, 2 of 2'}));
     const added = localFile('terrace.jpg', 'image/jpeg');
     await user.upload(filePicker(), [added]);
     answerUploads([added], 7);
     await waitFor(() =>
-      expect(screen.getByRole('button', {name: 'Add description to terrace.jpg'})).toBeDefined()
+      expect(
+        screen.getByRole('button', {name: 'Add description to terrace.jpg, 2 of 2'})
+      ).toBeDefined()
     );
     await user.click(screen.getByRole('button', {name: 'Save'}));
 
