@@ -18,9 +18,18 @@ import {
   commentsPageFixture,
   reactionsFixture
 } from '../../../test/engagementFixtures';
-import {admin, design, member, owner, postFixture, summaryOf} from '../../../test/fixtures';
+import {
+  admin,
+  design,
+  member,
+  owner,
+  postFixture,
+  sessionFor,
+  summaryOf
+} from '../../../test/fixtures';
 import {json, type MockRequest, type MockRoutes, noContent, problem} from '../../../test/mockApi';
 import {renderComponent} from '../../../test/renderComponent';
+import {writeOverFetches} from '../cacheWrites';
 import {Comments} from './Comments';
 import {commentKeys} from './commentsCache';
 import {preloadCommentEditor} from './LazyCommentEditor';
@@ -298,9 +307,11 @@ describe('Comments', () => {
     await user.click(screen.getByRole('button', {name: 'Hide comments'}));
     clearAccountData(queryClient);
     answer(new Response(null, {status: 503}));
+    await waitFor(() => expect(api.calls(CREATE)).toHaveLength(1));
+    await new Promise(resolve => setTimeout(resolve, 50));
 
-    expect(await screen.findByText(/^Your comment wasn’t posted\./)).toBeDefined();
-    expect(screen.queryByText(/Its text will be back/)).toBeNull();
+    // Nothing of it is said or kept: whoever comes next mustn't see it.
+    expect(screen.queryByText(/wasn’t posted/)).toBeNull();
     expect(queryClient.getQueryData(unsentCommentKey(post.id, null))).toBeUndefined();
   });
 
@@ -362,6 +373,96 @@ describe('Comments', () => {
     );
     expect(second).not.toBe(first);
     expect(third).toBe(second);
+  });
+
+  it('keeps a key that may have posted, though a try with it is refused since', async () => {
+    const answers = [() => new Response(null, {status: 503}), () => problem(429, 'rate_limited')];
+    const {api, user, composer} = renderComments({
+      [CREATE]: request => (answers[api.calls(CREATE).length - 1] ?? (() => created(request)))()
+    });
+    const box = await composer();
+
+    await user.click(box);
+    await user.keyboard('Congratulations!{Enter}');
+    await waitFor(() => expect(api.calls(CREATE)).toHaveLength(1));
+    await screen.findByText(/^Your comment wasn’t posted\./);
+    await user.keyboard('{Enter}');
+    await waitFor(() => expect(api.calls(CREATE)).toHaveLength(2));
+    await screen.findByText(/^Your comment wasn’t posted\. You’re commenting quickly/);
+    await user.keyboard('{Enter}');
+
+    await waitFor(() => expect(api.calls(CREATE)).toHaveLength(3));
+    const keys = api.calls(CREATE).map(call => call.headers.get(IDEMPOTENCY_KEY_HEADER));
+    expect(new Set(keys).size).toBe(1);
+  });
+
+  it('gives text that came back unsent to nobody else signed in since, even with the composer open', async () => {
+    let answer: (response: Response) => void = () => {};
+    const {api, user, composer, queryClient} = renderComments(
+      {
+        [CREATE]: () =>
+          new Promise<Response>(resolve => {
+            answer = resolve;
+          })
+      },
+      post,
+      {closable: true}
+    );
+    await user.click(await composer());
+    await user.keyboard('Not for anyone else{Enter}');
+    await waitFor(() => expect(api.calls(CREATE)).toHaveLength(1));
+    await user.click(screen.getByRole('button', {name: 'Hide comments'}));
+
+    // Someone else signs in on this browser, and opens the same post's comments.
+    queryClient.setQueryData(sessionQueryKey, sessionFor(admin));
+    await user.click(screen.getByRole('button', {name: 'Show comments'}));
+    const box = await composer();
+    answer(new Response(null, {status: 503}));
+    await new Promise(resolve => setTimeout(resolve, 50));
+
+    expect(box.textContent).toBe('');
+    expect(screen.queryByText(/wasn’t posted/)).toBeNull();
+    expect(queryClient.getQueryData(unsentCommentKey(post.id, null))).toBeUndefined();
+  });
+
+  it('takes a refused comment away for good, though earlier comments were loading', async () => {
+    let answerCreate: (response: Response) => void = () => {};
+    let answerEarlier: (response: Response) => void = () => {};
+    let earlierCalls = 0;
+    const {api, user, composer} = renderComments({
+      [LIST]: ({url}) => {
+        if (url.searchParams.get('before') !== 'older') {
+          return json(commentsPageFixture([commentFixture(2), commentFixture(3)], {olderCursor: 'older', total: 3}));
+        }
+        earlierCalls += 1;
+        const page = () => json(commentsPageFixture([commentFixture(1)], {total: 3}));
+        if (earlierCalls > 1) return page();
+        return new Promise<Response>(resolve => {
+          answerEarlier = () => resolve(page());
+        });
+      },
+      [CREATE]: () =>
+        new Promise<Response>(resolve => {
+          answerCreate = resolve;
+        })
+    });
+    const list = await commentList();
+    await user.click(await composer());
+    await user.keyboard('Congratulations!{Enter}');
+    await waitFor(() => expect(api.calls(CREATE)).toHaveLength(1));
+    // Earlier comments are asked for while the new one is shown: that page load starts from it.
+    await user.click(screen.getByRole('button', {name: 'View earlier comments'}));
+    await waitFor(() => expect(earlierCalls).toBe(1));
+
+    answerCreate(problem(409, 'group_archived'));
+    await screen.findByText(/^Your comment wasn’t posted\./);
+    answerEarlier(new Response(null));
+
+    await waitFor(() =>
+      expect(bodies(list)).toEqual(['Comment number 1', 'Comment number 2', 'Comment number 3'])
+    );
+    await new Promise(resolve => setTimeout(resolve, 20));
+    expect(within(list).queryByText('Posting…')).toBeNull();
   });
 
   it('sends the same text again with the same key when the last try may have been posted', async () => {

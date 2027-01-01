@@ -91,7 +91,9 @@ export function NewComment({postId, parentId, initialMention, autoFocus, handleR
   function submit(body: string) {
     if (!me) return;
     setError(null);
-    const key = uncertain.current?.body === body ? uncertain.current.key : newIdempotencyKey();
+    // The key of an earlier try with this text that may have been posted: it goes again with it.
+    const reused = uncertain.current?.body === body ? uncertain.current.key : null;
+    const key = reused ?? newIdempotencyKey();
     uncertain.current = null;
     void sendComment(queryClient, {
       postId,
@@ -104,16 +106,20 @@ export function NewComment({postId, parentId, initialMention, autoFocus, handleR
         announce(parentId === null ? 'Comment posted.' : 'Reply posted.');
         return;
       }
+      // Unclear while any try with the key may have been posted: this one, or an earlier one (a
+      // refusal since only says this try wasn't).
+      const unclear =
+        result.mayHaveBeenPosted || (reused !== null && result.idempotencyKey === reused);
       const unsent: UnsentComment = {
         body,
         error: `Your ${what} wasn’t posted. ${commentRefusal(result.error)}`,
-        idempotencyKey: result.mayHaveBeenPosted ? result.idempotencyKey : null,
+        idempotencyKey: unclear ? result.idempotencyKey : null,
         userId: me.id
       };
-      const returned = returnUnsentComment(queryClient, postId, parentId, unsent);
-      if (returned === 'kept') toast('negative', `${unsent.error} ${KEPT_FOR_LATER[what]}`);
-      // They've signed out: the text goes with their session.
-      else if (returned === 'dropped') toast('negative', unsent.error);
+      // Dropped when they're no longer the one signed in: then nothing is said, to anyone.
+      if (returnUnsentComment(queryClient, postId, parentId, unsent) === 'kept') {
+        toast('negative', `${unsent.error} ${KEPT_FOR_LATER[what]}`);
+      }
     });
   }
 
