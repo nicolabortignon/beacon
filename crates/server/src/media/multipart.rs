@@ -4,11 +4,12 @@
 //! Everything that isn't the file's content (the preamble, the part's headers, the boundaries
 //! and the epilogue) may take [`FRAMING_LIMIT`] bytes in all, and nothing past that is ever held
 //! in memory: a body with more, or with a second part, is refused as soon as that's clear,
-//! without reading further. General multipart parsers buffer a part's headers, however long,
-//! before looking at them, which let one request pin hundreds of megabytes.
+//! without waiting for more of it. General multipart parsers buffer a part's headers, however
+//! long, before looking at them, which let one request pin hundreds of megabytes.
 
 use std::future::poll_fn;
 use std::pin::Pin;
+use std::task::Poll;
 use std::time::Duration;
 
 use bytes::{Buf, Bytes, BytesMut};
@@ -17,6 +18,11 @@ use memchr::memmem::Finder;
 
 /// Bytes of everything around the file's content together.
 pub(crate) const FRAMING_LIMIT: usize = 64 * 1024;
+
+/// How much of the body is gathered from pieces that have already arrived before it's looked
+/// at, so a body sent in tiny pieces is handled in large ones. With the framing limit, this
+/// keeps what's held to about 64 KiB and a piece.
+const READ_AHEAD: usize = 64 * 1024;
 
 /// Why a body isn't one `file` part.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -75,7 +81,7 @@ pub(crate) fn boundary(content_type: &str) -> Option<String> {
 
 /// An upload's body, read as one `file` part: [`open`](Self::open), then
 /// [`chunk`](Self::chunk) until it returns `None`, then [`close`](Self::close).
-pub(crate) struct FileUpload<S> {
+pub(crate) struct FileUpload<S, E> {
     body: S,
     idle: Duration,
     /// What has arrived and not been used yet. It starts with a line break, so the first
@@ -87,9 +93,12 @@ pub(crate) struct FileUpload<S> {
     framing: usize,
     /// The body has ended.
     ended: bool,
+    /// A read error that arrived right after pieces already taken in: it's reported once
+    /// they're used, as it would be had they come one at a time.
+    failed: Option<E>,
 }
 
-impl<S, E> FileUpload<S>
+impl<S, E> FileUpload<S, E>
 where
     S: Stream<Item = Result<Bytes, E>> + Unpin,
 {
@@ -102,6 +111,7 @@ where
             delimiter: Finder::new(delimiter.as_bytes()).into_owned(),
             framing: 0,
             ended: false,
+            failed: None,
         }
     }
 
@@ -232,8 +242,12 @@ where
         Ok(())
     }
 
-    /// Adds the next piece of the body. Returns whether there was one.
+    /// Adds the next piece of the body, then the pieces that have already arrived after it, up
+    /// to [`READ_AHEAD`] bytes held. Returns whether there was a piece.
     async fn fill(&mut self) -> Result<bool, Error<E>> {
+        if let Some(error) = self.failed.take() {
+            return Err(Error::Read(error));
+        }
         if self.ended {
             return Ok(false);
         }
@@ -243,16 +257,35 @@ where
                 .await
                 .map_err(|_| Error::Stalled)?;
         match next {
-            Some(Ok(piece)) => {
-                self.buf.extend_from_slice(&piece);
-                Ok(true)
-            }
-            Some(Err(error)) => Err(Error::Read(error)),
+            Some(Ok(piece)) => self.buf.extend_from_slice(&piece),
+            Some(Err(error)) => return Err(Error::Read(error)),
             None => {
                 self.ended = true;
-                Ok(false)
+                return Ok(false);
             }
         }
+        // Then the pieces that have already arrived, without waiting, so a body sent in tiny
+        // pieces costs a timer and a search per batch rather than per piece. An error or the
+        // end is kept for the next call, once what came before it is used.
+        poll_fn(|cx| {
+            while self.buf.len() < READ_AHEAD {
+                match Pin::new(&mut self.body).poll_next(cx) {
+                    Poll::Ready(Some(Ok(piece))) => self.buf.extend_from_slice(&piece),
+                    Poll::Ready(Some(Err(error))) => {
+                        self.failed = Some(error);
+                        break;
+                    }
+                    Poll::Ready(None) => {
+                        self.ended = true;
+                        break;
+                    }
+                    Poll::Pending => break,
+                }
+            }
+            Poll::Ready(())
+        })
+        .await;
+        Ok(true)
     }
 }
 
@@ -329,23 +362,65 @@ mod tests {
 
     use super::*;
 
-    /// A body that arrives in the given pieces.
-    struct Pieces(VecDeque<Result<Bytes, &'static str>>);
+    /// A body that arrives in the given pieces, all of them at once, so the parser takes in as
+    /// many as it likes at a time. Reading it after its end panics, as it may for any stream.
+    #[derive(Clone)]
+    struct Pieces {
+        left: VecDeque<Result<Bytes, &'static str>>,
+        ended: bool,
+    }
 
     impl Stream for Pieces {
         type Item = Result<Bytes, &'static str>;
 
         fn poll_next(mut self: Pin<&mut Self>, _: &mut Context<'_>) -> Poll<Option<Self::Item>> {
-            Poll::Ready(self.0.pop_front())
+            assert!(!self.ended, "read after its end");
+            let next = self.left.pop_front();
+            self.ended = next.is_none();
+            Poll::Ready(next)
         }
     }
 
     fn split(body: &[u8], size: usize) -> Pieces {
-        Pieces(
-            body.chunks(size.max(1))
+        Pieces {
+            left: body
+                .chunks(size.max(1))
                 .map(|piece| Ok(Bytes::copy_from_slice(piece)))
                 .collect(),
-        )
+            ended: false,
+        }
+    }
+
+    /// The same pieces, each arriving only once the parser waits for it, so it takes them in one
+    /// at a time, as from a body that comes in slowly.
+    struct OneByOne {
+        pieces: Pieces,
+        /// The next piece has arrived.
+        arrived: bool,
+    }
+
+    impl OneByOne {
+        fn new(pieces: Pieces) -> Self {
+            Self {
+                pieces,
+                arrived: false,
+            }
+        }
+    }
+
+    impl Stream for OneByOne {
+        type Item = Result<Bytes, &'static str>;
+
+        fn poll_next(mut self: Pin<&mut Self>, cx: &mut Context<'_>) -> Poll<Option<Self::Item>> {
+            if !self.arrived {
+                // Not yet: it arrives as soon as the parser waits.
+                self.arrived = true;
+                cx.waker().wake_by_ref();
+                return Poll::Pending;
+            }
+            self.arrived = false;
+            Pin::new(&mut self.pieces).poll_next(cx)
+        }
     }
 
     const BOUNDARY: &str = "XyZ-boundary";
@@ -363,8 +438,12 @@ mod tests {
         content: Vec<u8>,
     }
 
-    async fn read(pieces: Pieces) -> Result<Read, Error<&'static str>> {
-        let mut upload = FileUpload::new(pieces, BOUNDARY, Duration::from_secs(5));
+    /// Reads `body` as the server does.
+    async fn parse<S>(body: S) -> Result<Read, Error<&'static str>>
+    where
+        S: Stream<Item = Result<Bytes, &'static str>> + Unpin,
+    {
+        let mut upload = FileUpload::new(body, BOUNDARY, Duration::from_secs(5));
         let name = upload.open().await?;
         let mut content = Vec::new();
         while let Some(piece) = upload.chunk().await? {
@@ -372,6 +451,29 @@ mod tests {
         }
         upload.close().await?;
         Ok(Read { name, content })
+    }
+
+    /// Reads `pieces` taking in as many as have arrived at a time, and again one at a time, and
+    /// checks that both come to the same.
+    async fn read(pieces: Pieces) -> Result<Read, Error<&'static str>> {
+        let together = parse(pieces.clone()).await;
+        let one_by_one = parse(OneByOne::new(pieces)).await;
+        let (a, b) = (format!("{together:?}"), format!("{one_by_one:?}"));
+        assert!(a == b, "together: {a:.300}\none by one: {b:.300}");
+        together
+    }
+
+    /// A body with one byte of content whose framing, with the line break the parser starts
+    /// with, comes to `framing` bytes.
+    fn framed(framing: usize) -> Vec<u8> {
+        let named = |name: &str| {
+            body(&format!(
+                "--{{b}}\nContent-Disposition: form-data; name=\"file\"; filename=\"{name}\"\n\n\
+                 x\n--{{b}}--\n"
+            ))
+        };
+        let bare = 2 + named("").len() - 1;
+        named(&"n".repeat(framing - bare))
     }
 
     fn refusal(result: Result<Read, Error<&'static str>>) -> Refusal {
@@ -455,29 +557,35 @@ mod tests {
 
     #[tokio::test]
     async fn a_second_part_is_refused_without_reading_its_headers() {
-        let mut body = body(
+        async fn refuse<S>(body: S) -> (S, usize)
+        where
+            S: Stream<Item = Result<Bytes, &'static str>> + Unpin,
+        {
+            let mut upload = FileUpload::new(body, BOUNDARY, Duration::from_secs(5));
+            upload.open().await.unwrap();
+            while upload.chunk().await.unwrap().is_some() {}
+            let refused = upload.close().await;
+            assert!(matches!(refused, Err(Error::Refused(Refusal::NotOneFile))));
+            (upload.body, upload.buf.len())
+        }
+        let head = body(
             "--{b}\nContent-Disposition: form-data; name=\"file\"; filename=\"a\"\n\nx\n--{b}\n\
              Content-Disposition: form-data; name=\"more\"; filename=\"",
         );
-        // A header that never ends, far past the limit: it's never read.
-        let mut pieces = split(&body, 64);
-        body.clear();
-        for _ in 0..100_000 {
-            pieces.0.push_back(Ok(Bytes::from_static(&[b'a'; 1024])));
-        }
-        let remaining = pieces.0.len();
-        let mut upload = FileUpload::new(pieces, BOUNDARY, Duration::from_secs(5));
+        // A header that never ends, far past the limit.
+        let mut pieces = split(&head, 64);
+        let endless = std::iter::repeat_n(Ok(Bytes::from_static(&[b'a'; 1024])), 100_000);
+        pieces.left.extend(endless);
 
-        upload.open().await.unwrap();
-        while upload.chunk().await.unwrap().is_some() {}
-        let refused = upload.close().await;
-
-        assert!(matches!(refused, Err(Error::Refused(Refusal::NotOneFile))));
-        assert!(
-            upload.body.0.len() > remaining - 10,
-            "the rest is left unread"
-        );
-        assert!(upload.buf.len() < 1024);
+        // Taken in as it arrives, at most 64 KiB and a piece of it is read, and none searched.
+        let (body, held) = refuse(pieces.clone()).await;
+        let read = 100_000_usize.saturating_sub(body.left.len()) * 1024;
+        assert!(read <= FRAMING_LIMIT + 1024, "read {read} bytes of it");
+        assert!(held <= FRAMING_LIMIT + 1024, "held {held} bytes");
+        // Nothing more is waited for.
+        let (body, held) = refuse(OneByOne::new(pieces)).await;
+        assert!(body.pieces.left.len() >= 100_000, "none of it is read");
+        assert!(held < 1024, "held {held} bytes");
     }
 
     #[tokio::test]
@@ -485,7 +593,7 @@ mod tests {
         let head = body("--{b}\nContent-Disposition: form-data; name=\"file\"; filename=\"");
         let mut pieces = split(&head, 1024);
         for _ in 0..1_000 {
-            pieces.0.push_back(Ok(Bytes::from_static(&[b'a'; 1024])));
+            pieces.left.push_back(Ok(Bytes::from_static(&[b'a'; 1024])));
         }
         let mut upload = FileUpload::new(pieces, BOUNDARY, Duration::from_secs(5));
 
@@ -499,7 +607,7 @@ mod tests {
             upload.buf.len() <= FRAMING_LIMIT + 1024,
             "held at most a piece past it"
         );
-        assert!(upload.body.0.len() > 900, "the rest is left unread");
+        assert!(upload.body.left.len() > 900, "the rest is left unread");
     }
 
     #[tokio::test]
@@ -526,7 +634,7 @@ mod tests {
     async fn an_epilogue_over_the_limit_is_refused() {
         let mut pieces = split(&body(SIMPLE), 64);
         for _ in 0..100 {
-            pieces.0.push_back(Ok(Bytes::from_static(&[b'e'; 1024])));
+            pieces.left.push_back(Ok(Bytes::from_static(&[b'e'; 1024])));
         }
 
         assert_eq!(refusal(read(pieces).await), Refusal::TooMuchFraming);
@@ -547,7 +655,7 @@ mod tests {
     #[tokio::test]
     async fn read_errors_and_stalls_say_so() {
         let mut pieces = split(&body(SIMPLE)[..20], 10);
-        pieces.0.push_back(Err("connection reset"));
+        pieces.left.push_back(Err("connection reset"));
         assert!(matches!(
             read(pieces).await,
             Err(Error::Read("connection reset"))
@@ -562,6 +670,77 @@ mod tests {
         }
         let mut upload = FileUpload::new(Never, BOUNDARY, Duration::from_millis(10));
         assert!(matches!(upload.open().await, Err(Error::Stalled)));
+    }
+
+    #[tokio::test]
+    async fn what_arrived_before_a_read_error_is_used_first() {
+        // A second part is refused before the error after it is reached, as it is when the
+        // pieces come one at a time.
+        let mut two_parts = split(
+            &body(
+                "--{b}\nContent-Disposition: form-data; name=\"file\"; filename=\"a\"\n\nx\n\
+                 --{b}\nContent-Disposition: form-data; name=\"more\"\n\ny\n--{b}--\n",
+            ),
+            7,
+        );
+        two_parts.left.push_back(Err("connection reset"));
+        assert_eq!(refusal(read(two_parts).await), Refusal::NotOneFile);
+
+        // A whole body followed by an error, not its end, isn't read as whole.
+        let mut whole = split(&body(SIMPLE), 7);
+        whole.left.push_back(Err("connection reset"));
+        assert!(matches!(
+            read(whole).await,
+            Err(Error::Read("connection reset"))
+        ));
+    }
+
+    #[tokio::test]
+    async fn a_body_in_tiny_pieces_is_handed_over_in_large_ones() {
+        let content: Vec<u8> = (0..256 * 1024).map(|at| (at % 251) as u8).collect();
+        let sent = [
+            body("--{b}\nContent-Disposition: form-data; name=\"file\"; filename=\"big.bin\"\n\n"),
+            content.clone(),
+            body("\n--{b}--\n"),
+        ]
+        .concat();
+        let mut upload = FileUpload::new(split(&sent, 1), BOUNDARY, Duration::from_secs(5));
+
+        upload.open().await.unwrap();
+        let mut pieces = Vec::new();
+        while let Some(piece) = upload.chunk().await.unwrap() {
+            pieces.push(piece);
+        }
+        upload.close().await.unwrap();
+
+        assert!(pieces.len() <= 8, "handed over in {} pieces", pieces.len());
+        assert_eq!(pieces.concat(), content);
+    }
+
+    #[tokio::test]
+    async fn the_framing_limit_holds_when_pieces_are_taken_in_together() {
+        // All in one-byte pieces that have all arrived: exactly the limit, and a byte over it.
+        let at_the_limit = parse(split(&framed(FRAMING_LIMIT), 1)).await;
+        assert_eq!(at_the_limit.unwrap().content, b"x");
+        let over = parse(split(&framed(FRAMING_LIMIT + 1), 1)).await;
+        assert_eq!(refusal(over), Refusal::TooMuchFraming);
+
+        // A header that never ends is refused with no more than the limit held.
+        let head = body("--{b}\nContent-Disposition: form-data; name=\"file\"; filename=\"");
+        let mut pieces = split(&head, 1);
+        let endless = std::iter::repeat_n(Ok(Bytes::from_static(b"a")), 200_000);
+        pieces.left.extend(endless);
+        let mut upload = FileUpload::new(pieces, BOUNDARY, Duration::from_secs(5));
+
+        let refused = upload.open().await;
+
+        assert!(matches!(
+            refused,
+            Err(Error::Refused(Refusal::TooMuchFraming))
+        ));
+        let held = upload.buf.len();
+        assert!(held <= FRAMING_LIMIT, "held {held} bytes");
+        assert!(upload.body.left.len() > 100_000, "the rest is left unread");
     }
 
     #[test]
