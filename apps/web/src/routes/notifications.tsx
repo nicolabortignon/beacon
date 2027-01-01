@@ -4,8 +4,7 @@ import {
   Content,
   Heading,
   IllustratedMessage,
-  InlineAlert,
-  ListViewContext
+  InlineAlert
 } from '@react-spectrum/s2';
 import {style} from '@react-spectrum/s2/style' with {type: 'macro'};
 import {useInfiniteQuery, useQuery, useQueryClient} from '@tanstack/react-query';
@@ -73,7 +72,7 @@ export function NotificationsPage() {
       <div ref={area} className={listArea}>
         {notifications.isError && shown.length === 0 ? (
           <IllustratedMessage styles={style({marginY: 32})}>
-            <Heading>Your notifications couldn’t be loaded</Heading>
+            <Heading level={2}>Your notifications couldn’t be loaded</Heading>
             <Content>{errorMessage(notifications.error)}</Content>
             <ButtonGroup>
               <Button variant="secondary" onPress={() => void notifications.refetch()}>
@@ -82,14 +81,11 @@ export function NotificationsPage() {
             </ButtonGroup>
           </IllustratedMessage>
         ) : (
-          // NotificationList has no onAction of its own yet, so the S2 ListView inside it takes
-          // one from its context. No `onLoadMore`: see useShowMore.
-          <ListViewContext value={{onAction: key => open(String(key))}}>
-            <NotificationList
-              items={shown.map(notificationItem)}
-              loadingState={notifications.isPending ? 'loading' : 'idle'}
-            />
-          </ListViewContext>
+          <NotificationList
+            items={shown.map(notificationItem)}
+            onAction={open}
+            loadingState={notifications.isPending ? 'loading' : 'idle'}
+          />
         )}
         {notifications.hasNextPage && (
           <div ref={controls}>
@@ -122,12 +118,14 @@ export function NotificationsPage() {
 }
 
 /**
- * Loads the list afresh when the server's unread count (checked every minute) rises: more have
- * arrived. Not when the first count arrives; the list is loading then anyway.
+ * Loads the list afresh when the server's unread count rises: more have arrived. Not when the first
+ * count arrives; the list is loading then anyway. It only watches the cached counts, which the app
+ * frame's LiveUnreadCounts keeps up to date: switched off, this never asks for them itself, not
+ * every minute, nor when it mounts or the window regains focus.
  */
 function useRefreshWhenMoreArrive() {
   const queryClient = useQueryClient();
-  const unread = useQuery(unreadCountsQuery).data?.notifications;
+  const unread = useQuery({...unreadCountsQuery, enabled: false}).data?.notifications;
   const previous = useRef(unread);
   useEffect(() => {
     if (unread !== undefined && previous.current !== undefined && unread > previous.current) {
