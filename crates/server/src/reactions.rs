@@ -110,13 +110,32 @@ pub struct ReactorsPage {
 pub struct ReactorsQuery {
     /// Only people who reacted with this.
     #[serde(rename = "type")]
-    #[param(inline)]
-    pub kind: Option<ReactionType>,
+    #[param(value_type = Option<ReactionType>, inline)]
+    pub kind: Option<String>,
     /// The `nextCursor` of the previous page.
     pub cursor: Option<String>,
     /// Page size, 1 to 50 (default 20).
     #[param(value_type = Option<u32>, minimum = 1, maximum = 50)]
     pub limit: Option<String>,
+}
+
+impl ReactorsQuery {
+    /// The reaction asked for, if any; an empty `type` asks for none. Read as text, and checked
+    /// only once the caller may read the target, so only readers hear what's wrong with it.
+    fn kind(&self) -> Result<Option<ReactionType>, ApiError> {
+        match self.kind.as_deref() {
+            None | Some("") => Ok(None),
+            Some(name) => ReactionType::try_from(name.to_owned())
+                .map(Some)
+                .map_err(|_| {
+                    let names: Vec<&str> = ReactionType::ALL
+                        .into_iter()
+                        .map(ReactionType::as_str)
+                        .collect();
+                    ApiError::invalid("type", format!("Choose one of {}.", names.join(", ")))
+                }),
+        }
+    }
 }
 
 /// Where a page of reactors ends: the last one's reaction time and ID.
@@ -296,18 +315,19 @@ async fn change(
         .unwrap_or_default())
 }
 
-/// Who reacted to `target`, a page as `query` asks.
+/// Who reacted to `target`, which the caller may read, a page as `query` asks.
 async fn reactors<'e>(
     db: impl PgExecutor<'e>,
     on: On,
     target: Uuid,
     query: &ReactorsQuery,
 ) -> Result<ReactorsPage, ApiError> {
+    let kind = query.kind()?;
     let limit = page::limit(query.limit.as_deref(), page::DEFAULT_LIMIT, page::MAX_LIMIT)?;
     let cursor = ReactorCursor::decode(query.cursor.as_deref())?;
     let rows: Vec<ReactorRow> = sqlx::query_as(on.reactors())
         .bind(target)
-        .bind(query.kind.map(ReactionType::as_str))
+        .bind(kind.map(ReactionType::as_str))
         .bind(cursor.as_ref().map(|cursor| cursor.reacted_at))
         .bind(cursor.as_ref().map(|cursor| cursor.user))
         .bind(limit + 1)

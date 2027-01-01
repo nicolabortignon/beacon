@@ -156,6 +156,8 @@ async fn who_reacted_is_newest_first_filtered_by_type_and_paged(db: PgPool) {
             .read(&owner, &format!("{uri}/reactions?type=like"))
             .await;
         assert_eq!(names(&likes), named(&[("Cy", "like"), ("Ada", "like")]));
+        let unfiltered = app.read(&owner, &format!("{uri}/reactions?type=")).await;
+        assert_eq!(names(&unfiltered), names(&all), "an empty type is no type");
         let first = app.read(&owner, &format!("{uri}/reactions?limit=2")).await;
         assert_eq!(names(&first), named(&[("Cy", "like"), ("Bea", "love")]));
         let cursor = first["nextCursor"].as_str().unwrap();

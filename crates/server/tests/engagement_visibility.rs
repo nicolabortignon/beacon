@@ -187,10 +187,21 @@ async fn outsiders_get_404_for_everything_attached_to_secret_and_closed_posts(db
         for person in [&owner, &org_admin, &outsider] {
             let mut calls = thread.reads(person);
             calls.extend(thread.writes(person));
-            calls.push((
-                "GET seen-by",
-                person.get(&post_uri(&thread.post, "/seen-by")),
-            ));
+            calls.extend([
+                (
+                    "GET seen-by",
+                    person.get(&post_uri(&thread.post, "/seen-by")),
+                ),
+                // Whether a parameter is valid is only told to those who may read.
+                (
+                    "GET post reactions of a type that doesn't exist",
+                    person.get(&post_uri(&thread.post, "/reactions?type=angry")),
+                ),
+                (
+                    "GET comment reactions of a type that doesn't exist",
+                    person.get(&comment_uri(&thread.comment, "/reactions?type=angry")),
+                ),
+            ]);
             for (label, call) in calls {
                 let (status, problem) = answer(app.send(call).await).await;
                 assert_eq!(
