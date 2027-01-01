@@ -1,0 +1,204 @@
+import type {Block, Inline} from '@beacon/core';
+import {Link} from '@react-spectrum/s2';
+import {style} from '@react-spectrum/s2/style' with {type: 'macro'};
+import type {ReactNode} from 'react';
+import {VisuallyHidden} from 'react-aria-components';
+import {type ExternalHref, hashtagHref, personHref} from '../lib/links';
+
+// Posts are read a lot, so their text is set for reading: Switzer at body size, with room
+// between blocks. Code is Geist Mono at 12px (global.css).
+
+const blocks = style({
+  display: 'flex',
+  flexDirection: 'column',
+  gap: 12,
+  minWidth: 0,
+  font: 'body',
+  color: 'body',
+  overflowWrap: 'anywhere'
+});
+
+const paragraph = style({margin: 0});
+
+const heading = style<{level: 1 | 2 | 3}>({
+  margin: 0,
+  color: 'heading',
+  font: {
+    level: {
+      1: 'title-xl',
+      2: 'title-lg',
+      3: 'title'
+    }
+  }
+});
+
+const quote = style({
+  display: 'flex',
+  flexDirection: 'column',
+  gap: 12,
+  margin: 0,
+  paddingStart: 12,
+  borderStartWidth: 4,
+  borderStyle: 'solid',
+  borderColor: 'gray-300',
+  borderTopWidth: 0,
+  borderBottomWidth: 0,
+  borderEndWidth: 0,
+  color: 'gray-800'
+});
+
+const list = style({
+  display: 'flex',
+  flexDirection: 'column',
+  gap: 4,
+  margin: 0,
+  paddingStart: 24
+});
+
+const listItem = style({
+  display: 'flex',
+  flexDirection: 'column',
+  gap: 8,
+  // Keeps the marker: display: flex alone would drop it.
+  listStyleType: 'inherit'
+});
+
+const codeBlock = style({
+  margin: 0,
+  padding: 12,
+  borderRadius: 'default',
+  backgroundColor: 'gray-100',
+  color: 'gray-900',
+  // Long lines wrap, so the block never needs scrolling sideways (which a keyboard can't reach).
+  whiteSpace: 'pre-wrap'
+});
+
+const inlineCode = style({
+  paddingX: 4,
+  borderRadius: 'sm',
+  backgroundColor: 'gray-100',
+  color: 'gray-900'
+});
+
+const divider = style({
+  width: 'full',
+  height: 1,
+  margin: 0,
+  borderStyle: 'none',
+  backgroundColor: 'gray-300'
+});
+
+/** Destinations the renderer will link to. Anything else is shown as its text. */
+const LINKABLE = /^(?:https?:|mailto:)/i;
+const OPENS_NEW_TAB = /^https?:/i;
+
+/**
+ * Beacon Markdown, rendered from its AST to React elements (never to an HTML string, so nothing
+ * a writer types can become markup). Each block sets `dir="auto"`, so right-to-left text reads
+ * the right way round. Headings in a post start at level 3: posts sit under a page's level-1
+ * heading and its level-2 sections.
+ */
+export function BeaconMarkdown({blocks: content}: {blocks: readonly Block[]}) {
+  return <div className={blocks}>{content.map(renderBlock)}</div>;
+}
+
+function renderBlock(block: Block, index: number): ReactNode {
+  switch (block.type) {
+    case 'paragraph':
+      return (
+        <p key={index} dir="auto" className={paragraph}>
+          {block.children.map(renderInline)}
+        </p>
+      );
+    case 'heading': {
+      const Tag = (['h3', 'h4', 'h5'] as const)[block.level - 1] ?? 'h5';
+      return (
+        <Tag key={index} dir="auto" className={heading({level: block.level})}>
+          {block.children.map(renderInline)}
+        </Tag>
+      );
+    }
+    case 'quote':
+      return (
+        <blockquote key={index} dir="auto" className={quote}>
+          {block.children.map(renderBlock)}
+        </blockquote>
+      );
+    case 'list': {
+      const items = block.items.map((item, itemIndex) => (
+        <li key={itemIndex} dir="auto" className={listItem}>
+          {item.map(renderBlock)}
+        </li>
+      ));
+      return block.ordered ? (
+        <ol key={index} dir="auto" start={block.start ?? undefined} className={list}>
+          {items}
+        </ol>
+      ) : (
+        <ul key={index} dir="auto" className={list}>
+          {items}
+        </ul>
+      );
+    }
+    case 'code':
+      return (
+        <pre key={index} dir="auto" className={codeBlock} data-lang={block.lang ?? undefined}>
+          <code>{block.text}</code>
+        </pre>
+      );
+    case 'divider':
+      return <hr key={index} className={divider} />;
+  }
+}
+
+function renderInline(node: Inline, index: number): ReactNode {
+  switch (node.type) {
+    case 'text':
+      return node.text;
+    case 'strong':
+      return <strong key={index}>{node.children.map(renderInline)}</strong>;
+    case 'em':
+      return <em key={index}>{node.children.map(renderInline)}</em>;
+    case 'del':
+      return <del key={index}>{node.children.map(renderInline)}</del>;
+    case 'code':
+      return (
+        <code key={index} className={inlineCode}>
+          {node.text}
+        </code>
+      );
+    case 'link':
+      return <PostLink key={index} href={node.href} content={node.children.map(renderInline)} />;
+    case 'mention':
+      return (
+        <Link key={index} href={personHref(node.userId)}>
+          {`@${node.name}`}
+        </Link>
+      );
+    case 'hashtag':
+      return (
+        <Link key={index} href={hashtagHref(node.tag)}>
+          {`#${node.text}`}
+        </Link>
+      );
+    case 'break':
+      return <br key={index} />;
+  }
+}
+
+/**
+ * A link a writer added. Links to other sites open in a new tab, without telling that site where
+ * the reader came from or giving it a handle on this page.
+ */
+function PostLink({href, content}: {href: string; content: ReactNode}) {
+  if (!LINKABLE.test(href)) return <>{content}</>;
+  if (!OPENS_NEW_TAB.test(href)) {
+    return <Link href={href as `mailto:${string}`}>{content}</Link>;
+  }
+  return (
+    <Link href={href as ExternalHref} target="_blank" rel="noopener noreferrer">
+      {content}
+      <VisuallyHidden> (opens in a new tab)</VisuallyHidden>
+    </Link>
+  );
+}

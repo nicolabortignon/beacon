@@ -1,5 +1,5 @@
 //! First-run setup: the first person to open a fresh Beacon names the organisation and becomes
-//! its owner.
+//! its owner, and the company group everyone belongs to is created.
 //!
 //! A one-time setup token guards this, so nobody else on the network can claim the instance.
 //! While setup is incomplete, the server makes a new token at startup and logs it once, and
@@ -22,7 +22,7 @@ use crate::auth::token::{self, SetupToken};
 use crate::auth::{Secret, password};
 use crate::http::{ApiError, ApiJson, Db, FieldError, Problem, RequestMeta};
 use crate::users::{self, CreateUserError, NewLocalUser, OrgRole};
-use crate::{AppState, validate};
+use crate::{AppState, groups, validate};
 
 /// Whether this Beacon still needs first-run setup.
 #[derive(Debug, Serialize, ToSchema)]
@@ -194,6 +194,7 @@ pub(crate) async fn complete(
         }
         CreateUserError::Database(error) => error.into(),
     })?;
+    groups::create_company_group(&mut tx, owner.id, meta.ip).await?;
     sqlx::query(
         "update instance set name = $1, setup_completed_at = now(), setup_token_hash = null",
     )

@@ -13,25 +13,17 @@ import {
 } from '@react-spectrum/s2';
 import EditIcon from '@react-spectrum/s2/icons/Edit';
 import {style} from '@react-spectrum/s2/style' with {type: 'macro'};
-import {queryOptions, useQuery} from '@tanstack/react-query';
+import {useQuery} from '@tanstack/react-query';
 import {useParams} from '@tanstack/react-router';
 import {Initials} from '../app/Initials';
 import {PageHeading} from '../app/PageHeading';
 import {PageLayout, PageSection} from '../app/PageLayout';
-import {accountsApi} from '../lib/accounts';
 import {errorMessage} from '../lib/errors';
 import {formatDate, formatLocalTime} from '../lib/format';
 import {problemOf} from '../lib/http';
 import {personHref} from '../lib/links';
+import {profileQuery, roleLine} from '../lib/people';
 import {useCurrentUser} from '../lib/session';
-import {roleLine} from './people';
-
-export function profileQuery(id: string) {
-  return queryOptions({
-    queryKey: ['users', 'profile', id],
-    queryFn: ({signal}) => accountsApi.profile(id, signal)
-  });
-}
 
 const ROLE_LABELS = {owner: 'Owner', admin: 'Admin'} as const;
 

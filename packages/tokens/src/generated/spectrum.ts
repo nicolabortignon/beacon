@@ -279,6 +279,29 @@ export const baseHeight = {
   },
 } as const;
 
+export const controlSize = {
+  desktop: {
+    extraSmall: 12,
+    small: 14,
+    medium: 16,
+    large: 18,
+    extraLarge: 20,
+  },
+  mobile: {
+    extraSmall: 12,
+    small: 18,
+    medium: 20,
+    large: 23,
+    extraLarge: 25,
+  },
+} as const;
+
+export const radioSelectionIndicator = 4 as const;
+
+export const opacity = {
+  disabled: 0.3,
+} as const;
+
 export const fontSize = {
   desktop: {
     25: 10,

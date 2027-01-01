@@ -2,6 +2,7 @@ import type {OrgRole, SessionResponse, User} from '@beacon/core';
 import {type QueryClient, queryOptions, useQuery} from '@tanstack/react-query';
 import {accountsApi} from './accounts';
 import {isUnauthorized} from './http';
+import {keepUnsentPosts, restoreKeptUnsentPosts} from './unsent';
 
 export const sessionQueryKey = ['session'] as const;
 export const setupQueryKey = ['setup'] as const;
@@ -45,16 +46,22 @@ export function clearAccountData(queryClient: QueryClient): void {
   queryClient.removeQueries({predicate: query => !SHARED_QUERIES.has(query.queryKey[0])});
 }
 
+/** Mutation `meta` for signing out on purpose: a 401 then keeps nothing for later. */
+export const SIGNS_OUT = {signsOut: true} as const;
+
 /**
  * When the server answers 401 to any query or mutation while someone is signed in (their session
- * expired or was revoked), clears the account data and calls `onSignedOut`, once. 401s while
- * signed out, such as a failed sign-in, are left to the page that made the request.
+ * expired or was revoked), clears the account data and calls `onSignedOut`, once. The reader's
+ * unsent posts are kept for this tab first (see lib/unsent.ts), unless they were signing out. 401s
+ * while signed out, such as a failed sign-in, are left to the page that made the request.
  *
  * Returns a function that stops watching.
  */
 export function watchForSignOut(queryClient: QueryClient, onSignedOut: () => void): () => void {
-  function handle(error: unknown) {
-    if (!isUnauthorized(error) || queryClient.getQueryData(sessionQueryKey) === undefined) return;
+  function handle(error: unknown, signingOut = false) {
+    const session = queryClient.getQueryData<SessionResponse>(sessionQueryKey);
+    if (!isUnauthorized(error) || session === undefined) return;
+    if (!signingOut) keepUnsentPosts(queryClient, session.user.id);
     clearAccountData(queryClient);
     onSignedOut();
   }
@@ -62,12 +69,28 @@ export function watchForSignOut(queryClient: QueryClient, onSignedOut: () => voi
     if (event.type === 'updated' && event.action.type === 'error') handle(event.action.error);
   });
   const stopMutations = queryClient.getMutationCache().subscribe(event => {
-    if (event.type === 'updated' && event.action.type === 'error') handle(event.action.error);
+    if (event.type === 'updated' && event.action.type === 'error') {
+      handle(event.action.error, event.mutation.options.meta?.signsOut === true);
+    }
   });
   return () => {
     stopQueries();
     stopMutations();
   };
+}
+
+/**
+ * When a session begins (the session query succeeds), gives its person back the unsent posts kept
+ * when their last session ended; anyone else's are dropped. Returns a function that stops
+ * watching.
+ */
+export function watchForSignIn(queryClient: QueryClient): () => void {
+  return queryClient.getQueryCache().subscribe(event => {
+    if (event.type !== 'updated' || event.action.type !== 'success') return;
+    if (event.query.queryKey[0] !== sessionQueryKey[0]) return;
+    const session = event.action.data as SessionResponse | undefined;
+    if (session) restoreKeptUnsentPosts(queryClient, session.user.id);
+  });
 }
 
 /** The signed-in person's session. Pages inside the app frame always have one. */

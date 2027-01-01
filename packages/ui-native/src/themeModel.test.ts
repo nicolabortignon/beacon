@@ -1,4 +1,4 @@
-import { TYPE_WEIGHTS, colors, typeRamp, type TypeStyleName } from '@beacon/tokens';
+import { TYPE_WEIGHTS, colors, controlSize, shadows, typeRamp, type TypeStyleName } from '@beacon/tokens';
 import { describe, expect, it } from 'vitest';
 import { buildTheme } from './themeModel';
 
@@ -11,6 +11,14 @@ describe('buildTheme', () => {
     expect(theme.colorScheme).toBe('dark');
     expect(theme.colors).toBe(colors.dark);
     expect(theme.minTouchTarget).toBe(48);
+  });
+
+  it('serves the mobile control sizes, the disabled opacity and the scheme’s shadows', () => {
+    const theme = buildTheme('dark', {}, ios);
+    expect(theme.controlSize).toBe(controlSize.mobile);
+    expect(theme.radioSelectionIndicator).toBe(4);
+    expect(theme.opacity.disabled).toBe(0.3);
+    expect(theme.shadows).toBe(shadows.dark);
   });
 
   it('builds text styles from the mobile type ramp and the loaded fonts', () => {
