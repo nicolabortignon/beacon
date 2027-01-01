@@ -13,15 +13,24 @@
 //! Everything is pure Rust, and this crate has no `unsafe` code. [`process_image`] is CPU-bound
 //! and single-threaded: call it from a blocking thread.
 
+mod animation;
+mod decode;
+mod encode;
 mod error;
+mod exif;
 mod file_name;
+mod icc;
+mod pixels;
+mod placeholder;
 mod probe;
+mod process;
 mod resize;
 mod sniff;
 
 pub use error::MediaError;
 pub use file_name::sanitise_file_name;
 pub use probe::{Dimensions, probe};
+pub use process::process_image;
 pub use sniff::{Sniffed, sniff};
 
 /// The image formats Beacon decodes and cleans. Every other upload is a file.
