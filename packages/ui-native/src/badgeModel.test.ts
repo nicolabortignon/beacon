@@ -123,8 +123,9 @@ describe('unreadLabel', () => {
     expect(unreadLabel('Notifications', 1)).toBe('Notifications, 1 unread');
   });
 
-  it('says the exact count above 99, though the badge shows "99+"', () => {
-    expect(unreadLabel('Notifications', 120)).toBe('Notifications, 120 unread');
+  it('says "99+" from 100, where the server stops counting, as the badge does', () => {
+    expect(unreadLabel('Notifications', 99)).toBe('Notifications, 99 unread');
+    expect(unreadLabel('Notifications', 100)).toBe('Notifications, 99+ unread');
   });
 
   it('is just the label when there is nothing unread', () => {
@@ -160,11 +161,11 @@ describe('tabBarBadgeOptions', () => {
     expect(style.backgroundColor).toBe(withFonts.colors.accentBackground);
   });
 
-  it('shows "99+" in a pill above 99 but says the exact count', () => {
-    const options = tabBarBadgeOptions(theme, 'Notifications', 120);
+  it('shows "99+" in a pill at the server’s cap, and says it too', () => {
+    const options = tabBarBadgeOptions(theme, 'Notifications', 100);
     expect(options.tabBarBadge).toBe('99+');
     expect(options.tabBarBadgeStyle.paddingHorizontal).toBe(6);
-    expect(options.tabBarAccessibilityLabel).toBe('Notifications, 120 unread');
+    expect(options.tabBarAccessibilityLabel).toBe('Notifications, 99+ unread');
   });
 
   it('shows no badge, and leaves the tab bar its own label, when nothing is unread', () => {

@@ -76,13 +76,13 @@ export function badgeColors(c: ColorPalette): BadgeColors {
 }
 
 /**
- * A label with its unread count, for the element the badge belongs to: "Chat, 3 unread". The count
- * is exact even above 99: the badge shortens it only to save space. Just `label` when nothing is
- * unread.
+ * A label with its unread count, for the element the badge belongs to: "Chat, 3 unread", and
+ * "Notifications, 99+ unread" above 99, as the badge shows it. The server stops counting at 100,
+ * which means "more than 99". Just `label` when nothing is unread.
  */
 export function unreadLabel(label: string, count: number): string {
-  if (!Number.isInteger(count) || count <= 0) return label;
-  return `${label}, ${count} unread`;
+  const shown = formatBadgeCount(count);
+  return shown === null ? label : `${label}, ${shown} unread`;
 }
 
 /** Where a tab sits in the tab bar, and the platform (`Platform.OS`). */
