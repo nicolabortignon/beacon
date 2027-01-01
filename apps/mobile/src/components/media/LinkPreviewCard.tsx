@@ -8,7 +8,7 @@ import { ActionButton, ProgressCircle, Text, useTheme } from '@beacon/ui-native'
 import { Image } from 'expo-image';
 import type { ReactNode } from 'react';
 import { Alert, Linking, Pressable, View } from 'react-native';
-import { safeLinkHref } from '@/lib/markdown/renderModel';
+import { siteHost, webHref } from '@/lib/linkPreview/display';
 import { useMediaSource, useReduceMotion } from './hooks';
 import { MediaIcon } from './MediaIcon';
 
@@ -16,17 +16,6 @@ import { MediaIcon } from './MediaIcon';
 const WIDE = 1.5;
 const WIDE_IMAGE_MAX_HEIGHT = 200;
 const SIDE_IMAGE = 88;
-
-/** The address to open, or null unless it's plain http(s). */
-function webHref(url: string): string | null {
-  const href = safeLinkHref(url);
-  return href !== null && /^https?:/.test(href) ? href : null;
-}
-
-/** "example.org", for naming the card when the site gave no name or title. */
-function hostOf(url: string): string {
-  return /^https?:\/\/([^/?#:]+)/i.exec(url)?.[1] ?? url;
-}
 
 export interface LinkPreviewCardProps {
   preview: LinkPreview;
@@ -41,8 +30,8 @@ export function LinkPreviewCard({ preview, onRemove }: LinkPreviewCardProps) {
   const source = useMediaSource(preview.image?.url ?? null);
   const image = preview.image;
   const wide = image !== null && image.width / image.height >= WIDE;
-  const title = preview.title ?? (preview.siteName === null ? hostOf(preview.url) : null);
-  const name = [preview.title, preview.siteName ?? hostOf(preview.url)].filter((part) => part !== null).join(', ');
+  const title = preview.title ?? (preview.siteName === null ? siteHost(preview.url) : null);
+  const name = [preview.title, preview.siteName ?? siteHost(preview.url)].filter((part) => part !== null).join(', ');
 
   const picture =
     image !== null && source !== null ? (
