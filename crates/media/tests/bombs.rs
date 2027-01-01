@@ -134,6 +134,35 @@ fn anmf(width: u32, height: u32, chunks: &[Vec<u8>]) -> Vec<u8> {
     riff_chunk(b"ANMF", &data)
 }
 
+/// A VP8 chunk holding a flat key frame: zeroed partitions, large enough for every macroblock.
+fn vp8_flat(width: u16, height: u16) -> Vec<u8> {
+    let partition = 16 + usize::from(width) * usize::from(height) / 256;
+    let tag = (1_u32 << 4) | ((partition as u32) << 5);
+    let mut data = tag.to_le_bytes()[..3].to_vec();
+    data.extend_from_slice(&[0x9D, 0x01, 0x2A]);
+    data.extend_from_slice(&width.to_le_bytes());
+    data.extend_from_slice(&height.to_le_bytes());
+    data.resize(data.len() + 2 * partition, 0);
+    riff_chunk(b"VP8 ", &data)
+}
+
+/// A lossless WebP of `stream`, a bitstream for `width` × `height` without its header.
+fn webp_lossless(width: u16, height: u16, stream: &[u8]) -> Vec<u8> {
+    let header = u32::from(width - 1) | u32::from(height - 1) << 14;
+    let data = [&[0x2F][..], &header.to_le_bytes(), stream].concat();
+    webp_file(&[riff_chunk(b"VP8L", &data)])
+}
+
+/// A lossy WebP whose alpha is `stream`, losslessly compressed.
+fn webp_alpha(width: u16, height: u16, stream: &[u8]) -> Vec<u8> {
+    let alpha = [&[0x01][..], stream].concat();
+    webp_file(&[
+        vp8x(0x10, width.into(), height.into()),
+        riff_chunk(b"ALPH", &alpha),
+        vp8_flat(width, height),
+    ])
+}
+
 fn webp_lossless_header(width: u32, height: u32) -> Vec<u8> {
     let bits = (width - 1) | (height - 1) << 14;
     let mut data = vec![0x2F];
@@ -257,6 +286,51 @@ fn headers_the_decoder_reads_another_way_are_checked_its_way() {
         assert!(bytes.len() < 200, "a tiny file");
         let error = refuse(&bytes, ImageFormat::WebP);
         assert!(matches!(error, MediaError::Unreadable { .. }), "{error:?}");
+    }
+}
+
+#[test]
+fn lossless_webps_with_too_many_prefix_code_groups_are_refused() {
+    // image-webp builds every group a stream asks for, up to 65,536 of them, before decoding a
+    // pixel; encoders write at most 2,600.
+    for groups in [65_536, 4097] {
+        let stream = lossless_groups(4, 4, (groups - 1) as u16, false);
+        for (what, bytes) in [
+            ("image", webp_lossless(4, 4, &stream)),
+            ("alpha", webp_alpha(4, 4, &stream)),
+        ] {
+            let error = refuse(&bytes, ImageFormat::WebP);
+            assert!(
+                matches!(error, MediaError::Unreadable { .. }),
+                "{groups} groups in the {what}: {error:?}"
+            );
+        }
+    }
+}
+
+#[test]
+fn lossless_webps_at_the_group_limit_stay_under_their_estimate() {
+    // 4,096 groups, each with the largest tables the decoder builds.
+    let stream = lossless_groups(4, 4, 4095, true);
+    for (what, bytes) in [
+        ("image", webp_lossless(4, 4, &stream)),
+        ("alpha", webp_alpha(4, 4, &stream)),
+    ] {
+        let _turn = TURN.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
+        let estimate = beacon_media::probe(&bytes, ImageFormat::WebP)
+            .unwrap()
+            .memory_estimate as usize;
+        let before = ALLOCATOR.allocated();
+        ALLOCATOR.set_limit(before + estimate).unwrap();
+        let result = process_image(&bytes, ImageFormat::WebP, &ImageLimits::default());
+        ALLOCATOR.set_limit(usize::MAX).unwrap();
+        println!(
+            "{what}: peak {} KiB over {} KiB before, estimate {} KiB",
+            (ALLOCATOR.max_allocated() - before) / 1024,
+            before / 1024,
+            estimate / 1024
+        );
+        assert!(result.is_ok(), "the {what}: {result:?}");
     }
 }
 

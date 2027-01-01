@@ -288,10 +288,11 @@ fn probe_webp(bytes: &[u8]) -> Result<Dimensions, MediaError> {
         return Err(bad("no RIFF WebP signature"));
     }
     let data = bytes.get(20..).unwrap_or_default();
-    let (width, height, animated) = match bytes.get(12..16) {
+    // Whether lossless data may be decoded: a lossless image, or alpha, or frames of either.
+    let (width, height, animated, lossless) = match bytes.get(12..16) {
         Some(b"VP8 ") => {
             let (width, height) = vp8_size(data)?;
-            (width, height, false)
+            (width, height, false, false)
         }
         Some(b"VP8L") => {
             let header = data.get(..5).ok_or_else(|| bad("too short"))?;
@@ -299,15 +300,21 @@ fn probe_webp(bytes: &[u8]) -> Result<Dimensions, MediaError> {
             if header[0] != 0x2F || bits >> 29 != 0 {
                 return Err(bad("unknown lossless signature or version"));
             }
-            ((bits & 0x3FFF) + 1, ((bits >> 14) & 0x3FFF) + 1, false)
+            (
+                (bits & 0x3FFF) + 1,
+                ((bits >> 14) & 0x3FFF) + 1,
+                false,
+                true,
+            )
         }
         Some(b"VP8X") => {
             let header = data.get(..10).ok_or_else(|| bad("too short"))?;
             let width = le24(header, 4).unwrap_or_default() + 1;
             let height = le24(header, 7).unwrap_or_default() + 1;
             let animated = header[0] & 0x02 != 0;
-            check_lossy_size(bytes, (width, height), animated)?;
-            (width, height, animated)
+            let alpha = header[0] & 0x10 != 0;
+            let lossy = check_lossy_size(bytes, (width, height), animated)?;
+            (width, height, animated, animated || alpha || !lossy)
         }
         _ => return Err(bad("unknown first chunk")),
     };
@@ -317,7 +324,8 @@ fn probe_webp(bytes: &[u8]) -> Result<Dimensions, MediaError> {
     // RGBA output and the decoder's own buffers (a second RGBA image for lossless images without
     // alpha, YUV planes for lossy ones); an animation's first frame also needs its canvas.
     let pixels = u64::from(width) * u64::from(height);
-    let decoding = pixels * if animated { 12 } else { 8 };
+    let decoding =
+        pixels * if animated { 12 } else { 8 } + if lossless { LOSSLESS_PREFIX_CODES } else { 0 };
     Ok(Dimensions {
         width,
         height,
@@ -328,6 +336,11 @@ fn probe_webp(bytes: &[u8]) -> Result<Dimensions, MediaError> {
         data_len: bytes.len() as u64,
     })
 }
+
+/// Memory for the prefix codes of a lossless WebP stream at their worst: the 4,096 groups the
+/// patched image-webp allows (vendor/image-webp/BEACON-PATCH.md), each with the largest tables
+/// its decoder builds, measured at about 24 KiB.
+const LOSSLESS_PREFIX_CODES: u64 = 4096 * (24 << 10);
 
 /// The size in a VP8 key frame's header.
 fn vp8_size(frame: &[u8]) -> Result<(u32, u32), MediaError> {
@@ -369,7 +382,10 @@ fn riff_chunk(bytes: &[u8], at: usize) -> Option<RiffChunk<'_>> {
 /// its own header and compares only afterwards; its lossless decoder compares first. The
 /// bitstream is found as image-webp finds it: the first VP8 chunk among the top-level chunks, or
 /// the first frame's first chunk, where whatever follows an ALPH chunk is read as VP8.
-fn check_lossy_size(bytes: &[u8], canvas: (u32, u32), animated: bool) -> Result<(), MediaError> {
+///
+/// For a still, it tells whether the image is lossy: a top-level VP8 chunk, and no frames the
+/// decoder could take another bitstream from.
+fn check_lossy_size(bytes: &[u8], canvas: (u32, u32), animated: bool) -> Result<bool, MediaError> {
     let bad = |reason: String| MediaError::unreadable(format!("WebP: {reason}"));
     let check = |data: &[u8], expected: (u32, u32)| {
         let found = vp8_size(data)?;
@@ -401,11 +417,14 @@ fn check_lossy_size(bytes: &[u8], canvas: (u32, u32), animated: bool) -> Result<
         at = chunk.next;
     }
     if !animated {
-        return lossy.map_or(Ok(()), |data| check(data, canvas));
+        return match lossy {
+            Some(data) => check(data, canvas).map(|()| frame.is_none()),
+            None => Ok(false),
+        };
     }
     // An animation without frames is refused by the decoder.
     let Some(frame) = frame else {
-        return Ok(());
+        return Ok(false);
     };
     let (Some(width), Some(height)) = (le24(bytes, frame + 6), le24(bytes, frame + 9)) else {
         return Err(bad("animation frame too short".to_owned()));
@@ -414,11 +433,11 @@ fn check_lossy_size(bytes: &[u8], canvas: (u32, u32), animated: bool) -> Result<
         return Err(bad("animation frame without image data".to_owned()));
     };
     let lossy = match first.name {
-        b"VP8L" => return Ok(()),
+        b"VP8L" => return Ok(false),
         b"ALPH" => riff_chunk(bytes, first.next).map_or(&[][..], |after| after.data),
         _ => first.data,
     };
-    check(lossy, (width + 1, height + 1))
+    check(lossy, (width + 1, height + 1)).map(|()| false)
 }
 
 /// What walking a GIF's blocks found.

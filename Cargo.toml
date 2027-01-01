@@ -1,5 +1,7 @@
 [workspace]
 members = ["crates/*"]
+# Third-party code patched for Beacon: built as a dependency, not linted or tested as ours.
+exclude = ["vendor/image-webp"]
 resolver = "3"
 
 [workspace.package]
@@ -69,3 +71,7 @@ zune-jpeg = "0.5.19"
 
 [workspace.lints.rust]
 unsafe_code = "forbid"
+
+[patch.crates-io]
+# image-webp 0.2.5 with a cap on lossless prefix code groups: vendor/image-webp/BEACON-PATCH.md.
+image-webp = { path = "vendor/image-webp" }
