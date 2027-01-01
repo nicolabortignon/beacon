@@ -13,15 +13,24 @@
 //! Everything is pure Rust, and this crate has no `unsafe` code. [`process_image`] is CPU-bound
 //! and single-threaded: call it from a blocking thread.
 
+mod animation;
+mod decode;
+mod encode;
 mod error;
+mod exif;
 mod file_name;
+mod icc;
+mod pixels;
+mod placeholder;
 mod probe;
+mod process;
 mod resize;
 mod sniff;
 
 pub use error::MediaError;
 pub use file_name::sanitise_file_name;
 pub use probe::{Dimensions, probe};
+pub use process::process_image;
 pub use sniff::{Sniffed, sniff};
 
 /// The image formats Beacon decodes and cleans. Every other upload is a file.
@@ -93,7 +102,9 @@ impl ImageLimits {
                 max_frames: self.max_frames,
             });
         }
-        let animation_pixels = dimensions.pixels() * u64::from(dimensions.frames);
+        let animation_pixels = dimensions
+            .pixels()
+            .saturating_mul(u64::from(dimensions.frames));
         if animation_pixels > self.max_animation_pixels {
             return Err(MediaError::AnimationTooLarge {
                 megapixels: animation_pixels / 1_000_000,
@@ -149,8 +160,9 @@ impl VariantName {
 #[derive(Clone, PartialEq, Eq)]
 pub struct Variant {
     pub name: VariantName,
-    /// `image/jpeg` or `image/png`, or `image/gif` for an animation. The variants of one image can
-    /// differ: an animated GIF's `large` and `thumb` are stills of its first frame.
+    /// `image/jpeg` for an opaque image, `image/webp` (lossless) for one with transparency, or
+    /// `image/gif` for an animation. The variants of one image can differ: an animated GIF's
+    /// `large` and `thumb` are stills of its first frame.
     pub content_type: &'static str,
     pub width: u32,
     pub height: u32,

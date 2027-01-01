@@ -1,0 +1,197 @@
+//! Decoding JPEG, PNG and WebP into 8-bit pixels, keeping only the ICC profile and the EXIF
+//! orientation. GIFs are handled by `animation`.
+
+use std::io::Cursor;
+
+use zune_jpeg::JpegDecoder;
+use zune_jpeg::zune_core::bytestream::ZCursor;
+use zune_jpeg::zune_core::colorspace::ColorSpace;
+use zune_jpeg::zune_core::options::DecoderOptions;
+
+use crate::pixels::{Orientation, Pixels};
+use crate::{Dimensions, ImageFormat, ImageLimits, MediaError, exif, icc, probe};
+
+/// What decoding keeps.
+pub(crate) struct Decoded {
+    pub pixels: Pixels,
+    pub icc: Option<Vec<u8>>,
+    pub orientation: Orientation,
+}
+
+/// Memory the PNG decoder may use for itself (chunks such as iCCP, and its row buffers); the
+/// image buffer is sized from the checked header.
+const PNG_DECODER_LIMIT: usize = 8 << 20;
+
+/// Largest metadata chunk the WebP decoder may read (the ICC profile and EXIF).
+const WEBP_CHUNK_LIMIT: usize = icc::MAX_BYTES;
+
+fn unreadable(format: &str, error: impl std::fmt::Display) -> MediaError {
+    MediaError::unreadable(format!("{format}: {error}"))
+}
+
+/// Decodes a JPEG, PNG or WebP whose header gave `dimensions`, already checked against `limits`.
+pub(crate) fn decode(
+    bytes: &[u8],
+    format: ImageFormat,
+    dimensions: &Dimensions,
+    limits: &ImageLimits,
+) -> Result<Decoded, MediaError> {
+    let decoded = match format {
+        ImageFormat::Jpeg => jpeg(bytes, limits)?,
+        ImageFormat::Png => png(bytes)?,
+        ImageFormat::WebP => webp(bytes)?,
+        ImageFormat::Gif => {
+            return Err(MediaError::Internal {
+                reason: "GIFs aren't decoded as stills here".to_owned(),
+            });
+        }
+    };
+    let size = (decoded.pixels.width, decoded.pixels.height);
+    if size != (dimensions.width, dimensions.height) {
+        return Err(MediaError::unreadable(format!(
+            "the decoder found {size:?}, the header {}×{}",
+            dimensions.width, dimensions.height
+        )));
+    }
+    Ok(Decoded {
+        icc: decoded
+            .icc
+            .and_then(|profile| icc::usable(profile, decoded.pixels.channels)),
+        ..decoded
+    })
+}
+
+fn jpeg(bytes: &[u8], limits: &ImageLimits) -> Result<Decoded, MediaError> {
+    let max_side = limits.max_side as usize;
+    let options = DecoderOptions::default()
+        .set_max_width(max_side)
+        .set_max_height(max_side)
+        .jpeg_set_max_metadata_size(icc::MAX_BYTES);
+    let mut decoder = JpegDecoder::new_with_options(ZCursor::new(bytes), options);
+    decoder
+        .decode_headers()
+        .map_err(|e| unreadable("JPEG", e))?;
+    let (width, height) = decoder
+        .dimensions()
+        .ok_or_else(|| MediaError::unreadable("JPEG without dimensions"))?;
+    let grey = matches!(
+        decoder.input_colorspace(),
+        Some(ColorSpace::Luma | ColorSpace::LumaA)
+    );
+    let (colorspace, channels) = if grey {
+        (ColorSpace::Luma, 1)
+    } else {
+        (ColorSpace::RGB, 3)
+    };
+    decoder.set_options(options.jpeg_set_out_colorspace(colorspace));
+    let len = width * height * channels;
+    if decoder.output_buffer_size() != Some(len) {
+        return Err(MediaError::unreadable(
+            "JPEG output size disagrees with its header",
+        ));
+    }
+    let mut data = vec![0; len];
+    // Left to itself, the decoder fills whatever a truncated file lacks with grey and calls it a
+    // success, so the file's structure is checked first. (Its incremental mode would report the
+    // truncation instead, but keeps a second copy of a progressive JPEG's coefficients.)
+    if probe::jpeg_reaches_end(bytes) {
+        decoder
+            .decode_into(&mut data)
+            .map_err(|e| unreadable("JPEG", e))?;
+    } else if decoder.decoded_scans().is_none() {
+        // A baseline JPEG that stops before its end-of-image marker: some encoders leave the
+        // marker out after a complete scan. Decoded strictly with the marker added, such a file
+        // reads, while a scan that was really cut short fails.
+        let mut completed = Vec::with_capacity(bytes.len() + 2);
+        completed.extend_from_slice(bytes);
+        completed.extend_from_slice(&[0xFF, 0xD9]);
+        let strict = options
+            .set_strict_mode(true)
+            .jpeg_set_out_colorspace(colorspace);
+        let mut retry = JpegDecoder::new_with_options(ZCursor::new(&completed[..]), strict);
+        retry
+            .decode_into(&mut data)
+            .map_err(|e| unreadable("JPEG", e))?;
+    } else {
+        // A progressive JPEG cut short, even between two scans, would pass for a whole one with
+        // less detail, so it needs its marker.
+        return Err(MediaError::unreadable("progressive JPEG cut short"));
+    }
+    let orientation = decoder
+        .exif()
+        .map_or(Orientation::Normal, |e| exif::orientation(e));
+    Ok(Decoded {
+        pixels: Pixels::new(width as u32, height as u32, channels, data),
+        icc: decoder.icc_profile(),
+        orientation,
+    })
+}
+
+fn png(bytes: &[u8]) -> Result<Decoded, MediaError> {
+    let limits = png::Limits {
+        bytes: PNG_DECODER_LIMIT,
+    };
+    let mut decoder = png::Decoder::new_with_limits(Cursor::new(bytes), limits);
+    // 8 bits per channel, palettes expanded to RGB, and tRNS chunks turned into alpha.
+    decoder.set_transformations(png::Transformations::normalize_to_color8());
+    decoder.set_ignore_text_chunk(true);
+    let mut reader = decoder.read_info().map_err(|e| unreadable("PNG", e))?;
+    let (color, depth) = reader.output_color_type();
+    if depth != png::BitDepth::Eight {
+        return Err(MediaError::unreadable("PNG not decoded to 8 bits"));
+    }
+    let channels = color.samples();
+    let len = reader
+        .output_buffer_size()
+        .ok_or_else(|| MediaError::unreadable("PNG too large"))?;
+    let mut data = vec![0; len];
+    let frame = reader
+        .next_frame(&mut data)
+        .map_err(|e| unreadable("PNG", e))?;
+    if frame.line_size != frame.width as usize * channels {
+        return Err(MediaError::unreadable("PNG rows of an unexpected size"));
+    }
+    data.truncate(frame.buffer_size());
+    // Chunks after the image data, such as a late eXIf, are read too; damage there doesn't matter
+    // once the pixels are in.
+    let _ = reader.finish();
+    let info = reader.info();
+    let orientation = info
+        .exif_metadata
+        .as_deref()
+        .map_or(Orientation::Normal, exif::orientation);
+    Ok(Decoded {
+        pixels: Pixels::new(frame.width, frame.height, channels, data),
+        icc: info.icc_profile.as_deref().map(<[u8]>::to_vec),
+        orientation,
+    })
+}
+
+fn webp(bytes: &[u8]) -> Result<Decoded, MediaError> {
+    let mut decoder =
+        image_webp::WebPDecoder::new(Cursor::new(bytes)).map_err(|e| unreadable("WebP", e))?;
+    decoder.set_memory_limit(WEBP_CHUNK_LIMIT);
+    let (width, height) = decoder.dimensions();
+    let channels = if decoder.has_alpha() { 4 } else { 3 };
+    let len = decoder
+        .output_buffer_size()
+        .filter(|&len| len == width as usize * height as usize * channels)
+        .ok_or_else(|| MediaError::unreadable("WebP output size disagrees with its header"))?;
+    let mut data = vec![0; len];
+    // For an animated WebP this is the first frame: only GIFs stay animated.
+    decoder
+        .read_image(&mut data)
+        .map_err(|e| unreadable("WebP", e))?;
+    // A damaged or oversized metadata chunk costs the metadata, not the image.
+    let icc = decoder.icc_profile().ok().flatten();
+    let orientation = decoder
+        .exif_metadata()
+        .ok()
+        .flatten()
+        .map_or(Orientation::Normal, |e| exif::orientation(&e));
+    Ok(Decoded {
+        pixels: Pixels::new(width, height, channels, data),
+        icc,
+        orientation,
+    })
+}

@@ -1,0 +1,280 @@
+//! GIFs. An animation is rebuilt frame by frame: each frame's palette indices are decoded and
+//! encoded again with their timing, disposal and transparency, under a new header with nothing
+//! but the looping extension. Comments, plain text and application extensions such as XMP never
+//! reach the output, and neither do bytes hidden after the image data.
+
+use std::borrow::Cow;
+use std::num::NonZeroU64;
+
+use crate::pixels::{Orientation, Pixels};
+use crate::probe::GifScan;
+use crate::process::still_variants;
+use crate::resize::fit;
+use crate::{MediaError, ProcessedImage, Variant, VariantName};
+
+fn unreadable(error: impl std::fmt::Display) -> MediaError {
+    MediaError::unreadable(format!("GIF: {error}"))
+}
+
+fn internal(error: impl std::fmt::Display) -> MediaError {
+    MediaError::Internal {
+        reason: format!("GIF encoding: {error}"),
+    }
+}
+
+/// Cleans a GIF whose blocks `scan` walked, already checked against the limits.
+pub(crate) fn process(bytes: &[u8], scan: &GifScan) -> Result<ProcessedImage, MediaError> {
+    if scan.truncated {
+        return Err(MediaError::unreadable("GIF cut short inside a block"));
+    }
+    if scan.frames == 1 {
+        let still = first_frame(bytes, scan)?;
+        let (variants, placeholder) =
+            still_variants(still, None, Orientation::Normal, &VariantName::ALL)?;
+        return Ok(ProcessedImage {
+            width: variants[0].width,
+            height: variants[0].height,
+            animated: false,
+            placeholder,
+            variants,
+        });
+    }
+    let (width, height) = fit(scan.width, scan.height, VariantName::Full.max_side());
+    let animation = rebuild(bytes, scan, (width, height))?;
+    let still = first_frame(bytes, scan)?;
+    let (stills, placeholder) = still_variants(
+        still,
+        None,
+        Orientation::Normal,
+        &[VariantName::Large, VariantName::Thumb],
+    )?;
+    let mut variants = vec![Variant {
+        name: VariantName::Full,
+        content_type: "image/gif",
+        width,
+        height,
+        bytes: animation,
+    }];
+    variants.extend(stills);
+    Ok(ProcessedImage {
+        width,
+        height,
+        animated: true,
+        placeholder,
+        variants,
+    })
+}
+
+/// A decoder that yields palette indices, with memory for one canvas-sized frame (or an
+/// oversized XMP or ICC block, up to 16 MiB).
+fn decoder<'a>(bytes: &'a [u8], scan: &GifScan) -> Result<gif::Decoder<&'a [u8]>, MediaError> {
+    let canvas = u64::from(scan.width) * u64::from(scan.height);
+    let limit = NonZeroU64::new(canvas.max(16 << 20)).unwrap_or(NonZeroU64::MIN);
+    let mut options = gif::DecodeOptions::new();
+    options.set_color_output(gif::ColorOutput::Indexed);
+    options.set_memory_limit(gif::MemoryLimit::Bytes(limit));
+    options.read_info(bytes).map_err(unreadable)
+}
+
+/// The animation, rebuilt at `target` size: the canvas itself, or smaller when the canvas is
+/// longer than `full` allows.
+fn rebuild(bytes: &[u8], scan: &GifScan, target: (u32, u32)) -> Result<Vec<u8>, MediaError> {
+    let mut decoder = decoder(bytes, scan)?;
+    let global_palette = decoder.global_palette().map(<[u8]>::to_vec);
+    let (width, height) = (
+        u16::try_from(target.0).map_err(internal)?,
+        u16::try_from(target.1).map_err(internal)?,
+    );
+    let mut out = Vec::with_capacity(bytes.len());
+    let mut encoder = gif::Encoder::new(
+        &mut out,
+        width,
+        height,
+        global_palette.as_deref().unwrap_or_default(),
+    )
+    .map_err(internal)?;
+    // A GIF without a looping extension plays once; `Finite(0)` writes none.
+    encoder.set_repeat(decoder.repeat()).map_err(internal)?;
+    let canvas = (scan.width, scan.height);
+    // Exactly the frames the scan counted: anything after them, including a missing trailer, is
+    // of no interest.
+    for _ in 0..scan.frames {
+        let frame = decoder
+            .read_next_frame()
+            .map_err(unreadable)?
+            .ok_or_else(|| MediaError::unreadable("GIF with fewer frames than blocks"))?;
+        let rebuilt = if target == canvas {
+            copy_frame(frame)
+        } else {
+            scale_frame(frame, canvas, target)
+        };
+        encoder.write_frame(&rebuilt).map_err(internal)?;
+    }
+    drop(encoder);
+    Ok(out)
+}
+
+/// A frame with what it looks like and when, and nothing else.
+fn copy_frame<'a>(frame: &'a gif::Frame<'_>) -> gif::Frame<'a> {
+    if frame.width == 0 || frame.height == 0 {
+        return empty_frame(frame.delay);
+    }
+    gif::Frame {
+        delay: frame.delay,
+        dispose: frame.dispose,
+        transparent: frame.transparent,
+        needs_user_input: false,
+        top: frame.top,
+        left: frame.left,
+        width: frame.width,
+        height: frame.height,
+        // The decoder hands over rows in display order.
+        interlaced: false,
+        palette: frame.palette.clone(),
+        buffer: Cow::Borrowed(&frame.buffer),
+    }
+}
+
+/// A frame that draws nothing for `delay`: one transparent pixel, with its own palette in case
+/// the GIF has no global one.
+fn empty_frame(delay: u16) -> gif::Frame<'static> {
+    gif::Frame {
+        delay,
+        dispose: gif::DisposalMethod::Keep,
+        transparent: Some(0),
+        width: 1,
+        height: 1,
+        palette: Some(vec![0; 6]),
+        buffer: Cow::Owned(vec![0]),
+        ..gif::Frame::default()
+    }
+}
+
+/// The source coordinate a target pixel samples: the one under its centre.
+fn source_of(target: u32, source_len: u32, target_len: u32) -> u32 {
+    ((2 * u64::from(target) + 1) * u64::from(source_len) / (2 * u64::from(target_len))) as u32
+}
+
+/// The first target pixel whose centre falls at or after source coordinate `source`, so frames
+/// that tile the source tile the target too.
+fn first_target(source: u32, source_len: u32, target_len: u32) -> u32 {
+    let numerator = 2 * u64::from(source) * u64::from(target_len);
+    let numerator = numerator.saturating_sub(u64::from(source_len));
+    numerator.div_ceil(2 * u64::from(source_len)) as u32
+}
+
+/// A frame scaled down by picking the nearest pixel. Palette indices can't be blended without
+/// quantising every frame again, and animations this large are rare enough not to deserve it.
+fn scale_frame(
+    frame: &gif::Frame<'_>,
+    canvas: (u32, u32),
+    target: (u32, u32),
+) -> gif::Frame<'static> {
+    let (left, top) = (u32::from(frame.left), u32::from(frame.top));
+    let (width, height) = (u32::from(frame.width), u32::from(frame.height));
+    let x0 = first_target(left, canvas.0, target.0);
+    let x1 = first_target(left + width, canvas.0, target.0).min(target.0);
+    let y0 = first_target(top, canvas.1, target.1);
+    let y1 = first_target(top + height, canvas.1, target.1).min(target.1);
+    if x1 <= x0 || y1 <= y0 {
+        return empty_frame(frame.delay);
+    }
+    let mut buffer = Vec::with_capacity(((x1 - x0) * (y1 - y0)) as usize);
+    for y in y0..y1 {
+        // Never below the frame's corner, by how `first_target` chose the range.
+        let row = source_of(y, canvas.1, target.1).saturating_sub(top) as usize
+            * usize::from(frame.width);
+        for x in x0..x1 {
+            let column = source_of(x, canvas.0, target.0).saturating_sub(left) as usize;
+            buffer.push(frame.buffer.get(row + column).copied().unwrap_or(0));
+        }
+    }
+    gif::Frame {
+        delay: frame.delay,
+        dispose: frame.dispose,
+        transparent: frame.transparent,
+        needs_user_input: false,
+        // Both fit: the target is at most 4,096 pixels on a side.
+        left: x0 as u16,
+        top: y0 as u16,
+        width: (x1 - x0) as u16,
+        height: (y1 - y0) as u16,
+        interlaced: false,
+        palette: frame.palette.clone(),
+        buffer: Cow::Owned(buffer),
+    }
+}
+
+/// The first frame drawn on a transparent canvas, as RGBA.
+fn first_frame(bytes: &[u8], scan: &GifScan) -> Result<Pixels, MediaError> {
+    let mut decoder = decoder(bytes, scan)?;
+    let global_palette = decoder.global_palette().map(<[u8]>::to_vec);
+    let frame = decoder
+        .read_next_frame()
+        .map_err(unreadable)?
+        .ok_or_else(|| MediaError::unreadable("GIF without frames"))?;
+    let palette = frame
+        .palette
+        .as_deref()
+        .or(global_palette.as_deref())
+        .ok_or_else(|| MediaError::unreadable("GIF frame without a palette"))?;
+    let (canvas_width, canvas_height) = (scan.width as usize, scan.height as usize);
+    let mut data = vec![0; canvas_width * canvas_height * 4];
+    let (left, top, width) = (
+        usize::from(frame.left),
+        usize::from(frame.top),
+        usize::from(frame.width),
+    );
+    for (y, row) in frame.buffer.chunks_exact(width.max(1)).enumerate() {
+        let canvas_y = top + y;
+        if canvas_y >= canvas_height {
+            break;
+        }
+        for (x, &index) in row.iter().enumerate() {
+            let canvas_x = left + x;
+            if canvas_x >= canvas_width || Some(index) == frame.transparent {
+                continue;
+            }
+            // Indices past the palette show as black, as browsers draw them.
+            let colour = palette
+                .get(usize::from(index) * 3..usize::from(index) * 3 + 3)
+                .unwrap_or(&[0, 0, 0]);
+            let at = (canvas_y * canvas_width + canvas_x) * 4;
+            data[at..at + 3].copy_from_slice(colour);
+            data[at + 3] = 255;
+        }
+    }
+    Ok(Pixels::new(scan.width, scan.height, 4, data))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn scaled_frames_tile_the_target_as_they_tiled_the_source() {
+        for (source_len, target_len) in [(5000, 4096), (20, 16), (16_384, 4096), (4097, 4096)] {
+            // Every target pixel samples a source pixel inside the canvas.
+            assert!(source_of(target_len - 1, source_len, target_len) < source_len);
+            // Cutting the source anywhere cuts the target where the samples change sides.
+            for cut in [
+                0,
+                1,
+                source_len / 3,
+                source_len / 2,
+                source_len - 1,
+                source_len,
+            ] {
+                let start = first_target(cut, source_len, target_len);
+                if start < target_len {
+                    assert!(source_of(start, source_len, target_len) >= cut);
+                }
+                if start > 0 {
+                    assert!(source_of(start - 1, source_len, target_len) < cut);
+                }
+            }
+            assert_eq!(first_target(0, source_len, target_len), 0);
+            assert_eq!(first_target(source_len, source_len, target_len), target_len);
+        }
+    }
+}

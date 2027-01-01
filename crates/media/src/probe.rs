@@ -17,6 +17,10 @@ pub struct Dimensions {
     /// its peak for this image, not counting the uploaded bytes themselves. It's the image's
     /// weight in the server's memory budget.
     pub memory_estimate: u64,
+    /// The fewest bytes a file with this header can have: JPEG spends at least a bit on every
+    /// block of every component, and deflate expands PNG data at most 1,032 times. A shorter file
+    /// is refused before a buffer is allocated for the image it claims.
+    pub(crate) min_len: u64,
 }
 
 impl Dimensions {
@@ -37,13 +41,14 @@ pub fn probe(bytes: &[u8], format: ImageFormat) -> Result<Dimensions, MediaError
     }
 }
 
-/// Memory every image needs beyond its pixel buffers: decoder state, encoders' output, tables.
-const OVERHEAD: u64 = 16 << 20;
+/// Memory every image needs beyond its pixel buffers (decoder state, encoders' output, tables),
+/// with room to spare: the estimate must not fall short.
+const OVERHEAD: u64 = 32 << 20;
 
 /// Peak memory for the common part of the pipeline, given the bytes decoding takes. The decoded
 /// image, the resizer's intermediate buffer and `full` coexist while `full` is made; after that
-/// the decoded image is gone, and `full`, its rotated copy, the encoder's coefficients and its
-/// output stay under four times `full`.
+/// the decoded image is gone, and `full`, its upright copy, `large` and the resizer's buffer for
+/// it stay under two and a half times `full`.
 fn pipeline_estimate(width: u32, height: u32, channels: u64, decoding: u64) -> u64 {
     let (full_width, full_height) = fit(width, height, VariantName::Full.max_side());
     let source = u64::from(width) * u64::from(height) * channels;
@@ -54,7 +59,7 @@ fn pipeline_estimate(width: u32, height: u32, channels: u64, decoding: u64) -> u
         (u64::from(full_width) * u64::from(height)).max(u64::from(width) * u64::from(full_height))
             * channels
     };
-    decoding.max(source + resizing + full).max(4 * full) + OVERHEAD
+    decoding.max(source + resizing + full).max(5 * full / 2) + OVERHEAD
 }
 
 fn be16(bytes: &[u8], at: usize) -> Option<u16> {
@@ -123,7 +128,7 @@ fn probe_jpeg(bytes: &[u8]) -> Result<Dimensions, MediaError> {
                         MediaError::unreadable("JPEG scan before its frame header")
                     })?;
                     let scan_components = *segment.first().ok_or_else(truncated)?;
-                    return Ok(jpeg_dimensions(&frame, scan_components));
+                    return Ok(jpeg_dimensions(&frame, scan_components, bytes.len()));
                 }
                 if matches!(marker, 0xC0..=0xC3 | 0xC5..=0xC7 | 0xC9..=0xCB | 0xCD..=0xCF) {
                     if frame.is_some() {
@@ -176,32 +181,100 @@ fn parse_jpeg_frame(marker: u8, segment: &[u8]) -> Result<JpegFrame, MediaError>
     })
 }
 
-fn jpeg_dimensions(frame: &JpegFrame, scan_components: u8) -> Dimensions {
+fn jpeg_dimensions(frame: &JpegFrame, scan_components: u8, input_len: usize) -> Dimensions {
     let (width, height) = (u32::from(frame.width), u32::from(frame.height));
     let channels = if frame.sampling.len() == 1 { 1 } else { 3 };
     let source = u64::from(width) * u64::from(height) * channels;
-    // A progressive or non-interleaved JPEG keeps every DCT coefficient (two bytes) of every
-    // component until its last scan.
+    let h_max = u32::from(frame.sampling.iter().map(|s| s.0).max().unwrap_or(1));
+    let v_max = u32::from(frame.sampling.iter().map(|s| s.1).max().unwrap_or(1));
+    let mcu_columns = u64::from(width.div_ceil(8 * h_max));
+    let mcu_rows = u64::from(height.div_ceil(8 * v_max));
+    let blocks: u64 = frame
+        .sampling
+        .iter()
+        .map(|&(h, v)| mcu_columns * u64::from(h) * mcu_rows * u64::from(v))
+        .sum();
+    // A progressive or non-interleaved JPEG keeps every DCT coefficient of every component until
+    // its last scan: 64 of them per block, two bytes each, plus a byte of bookkeeping per block.
     let buffers_coefficients =
         frame.progressive || usize::from(scan_components) != frame.sampling.len();
     let coefficients = if buffers_coefficients {
-        let h_max = u32::from(frame.sampling.iter().map(|s| s.0).max().unwrap_or(1));
-        let v_max = u32::from(frame.sampling.iter().map(|s| s.1).max().unwrap_or(1));
-        let mcu_columns = u64::from(width.div_ceil(8 * h_max));
-        let mcu_rows = u64::from(height.div_ceil(8 * v_max));
-        frame
-            .sampling
-            .iter()
-            .map(|&(h, v)| mcu_columns * u64::from(h) * 8 * mcu_rows * u64::from(v) * 8 * 2)
-            .sum()
+        blocks * 129
     } else {
         0
+    };
+    // A baseline JPEG missing its end marker is decoded again from a copy of the file.
+    let retry = if frame.progressive {
+        0
+    } else {
+        input_len as u64
     };
     Dimensions {
         width,
         height,
         frames: 1,
-        memory_estimate: pipeline_estimate(width, height, channels, source + coefficients),
+        memory_estimate: pipeline_estimate(width, height, channels, source + coefficients + retry),
+        min_len: blocks / 8,
+    }
+}
+
+/// Whether a JPEG's scans run all the way to its end-of-image marker, rather than stopping at the
+/// end of the file. Entropy-coded data can't contain a marker (a 0xFF byte there is followed by
+/// a stuffed 0x00 or a restart marker), so walking from marker to marker finds where each scan
+/// ends; the segments between progressive scans are skipped by their lengths.
+pub(crate) fn jpeg_reaches_end(bytes: &[u8]) -> bool {
+    // Past the segments before the first scan.
+    let mut at = 2;
+    loop {
+        while bytes.get(at).is_some_and(|&b| b != 0xFF) {
+            at += 1;
+        }
+        while bytes.get(at) == Some(&0xFF) {
+            at += 1;
+        }
+        let Some(&marker) = bytes.get(at) else {
+            return false;
+        };
+        at += 1;
+        match marker {
+            0x00 | 0x01 | 0xD0..=0xD8 => {}
+            0xD9 => return false,
+            _ => {
+                let Some(length) = be16(bytes, at) else {
+                    return false;
+                };
+                at += usize::from(length);
+                if marker == 0xDA {
+                    break;
+                }
+            }
+        }
+    }
+    // From the first scan on: entropy-coded data, segments between scans, and finally EOI.
+    loop {
+        let Some(offset) = bytes
+            .get(at..)
+            .and_then(|rest| rest.iter().position(|&b| b == 0xFF))
+        else {
+            return false;
+        };
+        at += offset + 1;
+        let Some(&marker) = bytes.get(at) else {
+            return false;
+        };
+        match marker {
+            // A stuffed zero, a restart marker, or a fill byte: still inside the scan.
+            0x00 | 0xD0..=0xD7 | 0xFF => {}
+            0xD9 => return true,
+            _ => {
+                let Some(length) = be16(bytes, at + 1) else {
+                    return false;
+                };
+                at += 1 + usize::from(length);
+                continue;
+            }
+        }
+        at += usize::from(marker != 0xFF);
     }
 }
 
@@ -211,9 +284,12 @@ fn probe_png(bytes: &[u8]) -> Result<Dimensions, MediaError> {
         && be32(bytes, 8) == Some(13)
         && bytes.get(12..16) == Some(b"IHDR")
         && bytes.len() >= 29;
-    let (Some(width), Some(height), Some(&color_type)) =
-        (be32(bytes, 16), be32(bytes, 20), bytes.get(25))
-    else {
+    let (Some(width), Some(height), Some(&depth), Some(&color_type)) = (
+        be32(bytes, 16),
+        be32(bytes, 20),
+        bytes.get(24),
+        bytes.get(25),
+    ) else {
         return Err(MediaError::unreadable("no PNG header"));
     };
     if !header_ok {
@@ -223,17 +299,26 @@ fn probe_png(bytes: &[u8]) -> Result<Dimensions, MediaError> {
         return Err(MediaError::unreadable("PNG size out of range"));
     }
     // Decoded to 8 bits, with palettes expanded and any tRNS chunk turned into alpha.
-    let channels = match color_type {
-        0 | 4 => 2,
-        2 | 3 | 6 => 4,
+    let (channels, samples) = match color_type {
+        0 => (2, 1),
+        2 => (4, 3),
+        3 => (4, 1),
+        4 => (2, 2),
+        6 => (4, 4),
         _ => return Err(MediaError::unreadable("unknown PNG colour type")),
     };
+    if !matches!(depth, 1 | 2 | 4 | 8 | 16) {
+        return Err(MediaError::unreadable("unknown PNG bit depth"));
+    }
     let decoding = u64::from(width) * u64::from(height) * channels + (2 << 20);
+    // The filtered rows deflate compresses: a filter byte, then the packed samples.
+    let row = (u64::from(width) * u64::from(depth) * samples).div_ceil(8) + 1;
     Ok(Dimensions {
         width,
         height,
         frames: 1,
         memory_estimate: pipeline_estimate(width, height, channels, decoding),
+        min_len: row * u64::from(height) / 1032,
     })
 }
 
@@ -284,6 +369,8 @@ fn probe_webp(bytes: &[u8]) -> Result<Dimensions, MediaError> {
         height,
         frames: 1,
         memory_estimate: pipeline_estimate(width, height, 4, decoding),
+        // Lossless WebP can describe a whole image of one colour in a few bytes.
+        min_len: 0,
     })
 }
 
@@ -294,10 +381,12 @@ pub(crate) struct GifScan {
     pub width: u32,
     pub height: u32,
     pub frames: u32,
+    /// Whether the file ends inside a block, rather than between blocks or at the trailer.
+    pub truncated: bool,
 }
 
 impl GifScan {
-    fn dimensions(self, input_len: usize) -> Dimensions {
+    pub(crate) fn dimensions(self, input_len: usize) -> Dimensions {
         let canvas = u64::from(self.width) * u64::from(self.height);
         // Rebuilding holds one frame's indices and the new file; the first-frame still is an RGBA
         // canvas, made into `large` and `thumb`.
@@ -312,13 +401,14 @@ impl GifScan {
             height: self.height,
             frames: self.frames,
             memory_estimate: 5 * canvas + input_len as u64 + resizing + 4 * large + OVERHEAD,
+            min_len: 0,
         }
     }
 }
 
 /// Walks a GIF's blocks, counting frames and growing the canvas to cover them, without decoding
-/// anything. It stops once it has counted more than `stop_after` frames. Like browsers, it
-/// accepts a missing trailer and stops at a truncated frame or an unknown block.
+/// anything. It stops once it has counted more than `stop_after` frames, at the trailer, at a
+/// block decoders don't know, or at the end of the data, noting whether that cut a block short.
 pub(crate) fn scan_gif(bytes: &[u8], stop_after: u32) -> Result<GifScan, MediaError> {
     if !(bytes.starts_with(b"GIF87a") || bytes.starts_with(b"GIF89a")) {
         return Err(MediaError::unreadable("no GIF signature"));
@@ -331,11 +421,13 @@ pub(crate) fn scan_gif(bytes: &[u8], stop_after: u32) -> Result<GifScan, MediaEr
     let mut at = 13 + color_table_len(flags);
     let (mut width, mut height) = (u32::from(screen_width), u32::from(screen_height));
     let mut frames = 0_u32;
+    let mut truncated = false;
     while let Some(&block) = bytes.get(at) {
         at += 1;
         match block {
             0x2C => {
                 let Some(descriptor) = bytes.get(at..at + 9) else {
+                    truncated = true;
                     break;
                 };
                 let [left, top, frame_width, frame_height] =
@@ -349,12 +441,18 @@ pub(crate) fn scan_gif(bytes: &[u8], stop_after: u32) -> Result<GifScan, MediaEr
                 }
                 match skip_sub_blocks(bytes, at) {
                     Some(next) => at = next,
-                    None => break,
+                    None => {
+                        truncated = true;
+                        break;
+                    }
                 }
             }
             0x21 => match skip_sub_blocks(bytes, at + 1) {
                 Some(next) => at = next,
-                None => break,
+                None => {
+                    truncated = true;
+                    break;
+                }
             },
             // The trailer, or a block decoders don't know and stop at.
             _ => break,
@@ -367,6 +465,7 @@ pub(crate) fn scan_gif(bytes: &[u8], stop_after: u32) -> Result<GifScan, MediaEr
         width,
         height,
         frames,
+        truncated,
     })
 }
 
@@ -534,6 +633,30 @@ pub(crate) mod tests {
     }
 
     #[test]
+    fn a_jpeg_reaches_its_end_only_with_every_scan_whole() {
+        let header = jpeg_header(0xC2, 16, 16, 1);
+        let with = |tail: &[u8]| [header.as_slice(), tail].concat();
+        // Entropy data with a stuffed 0xFF and a restart marker, then the end.
+        let whole = with(&[0x12, 0xFF, 0x00, 0x34, 0xFF, 0xD0, 0x56, 0xFF, 0xD9]);
+        assert!(jpeg_reaches_end(&whole));
+        // Anything after the end, such as appended HTML, doesn't matter.
+        assert!(jpeg_reaches_end(&[whole.as_slice(), b"<html>"].concat()));
+        // A second scan after a table segment.
+        let mut second = vec![0x12, 0xFF, 0xC4, 0x00, 0x04, 0xFF, 0xD9];
+        second.extend_from_slice(&[0xFF, 0xDA, 0x00, 0x08, 1, 1, 0, 0, 63, 0, 0x78, 0xFF, 0xD9]);
+        assert!(jpeg_reaches_end(&with(&second)));
+        // Cut anywhere, or missing its end marker, it doesn't.
+        for end in header.len()..whole.len() {
+            assert!(!jpeg_reaches_end(&whole[..end]), "cut at {end}");
+        }
+        // An end marker's bytes inside a segment between scans aren't the end.
+        let hidden = with(&[0x12, 0xFF, 0xFE, 0x00, 0x06, b'x', 0xFF, 0xD9, b'y', 0x9A]);
+        assert!(!jpeg_reaches_end(&hidden));
+        // No scan at all.
+        assert!(!jpeg_reaches_end(&[0xFF, 0xD8, 0xFF, 0xD9]));
+    }
+
+    #[test]
     fn png_dimensions_come_from_ihdr() {
         assert_eq!(size(&png_header(1, 1, 6), ImageFormat::Png), (1, 1, 1));
         assert_eq!(
@@ -628,6 +751,21 @@ pub(crate) mod tests {
             b"GIF90a\x01\0\x01\0\0\0\0".to_vec(),
         ] {
             assert!(probe(&bytes, ImageFormat::Gif).is_err(), "{bytes:?}");
+        }
+    }
+
+    #[test]
+    fn gif_scans_tell_a_missing_trailer_from_a_cut_block() {
+        let whole = gif_blocks((4, 4), &[(0, 0, 4, 4), (0, 0, 4, 4)]);
+        assert!(!scan_gif(&whole, u32::MAX).unwrap().truncated);
+        assert!(
+            !scan_gif(&whole[..whole.len() - 1], u32::MAX)
+                .unwrap()
+                .truncated
+        );
+        for cut in [whole.len() - 2, whole.len() - 4, whole.len() - 12] {
+            let scan = scan_gif(&whole[..cut], u32::MAX).unwrap();
+            assert!(scan.truncated, "cut at {cut}");
         }
     }
 
