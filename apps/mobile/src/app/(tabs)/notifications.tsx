@@ -60,11 +60,13 @@ export default function NotificationsScreen() {
     empty = <ErrorNotice error={state.error} onRetry={list.retry} style={{ marginTop: spacing[300], marginHorizontal: spacing[300] }} />;
   } else if (loaded) {
     empty = (
-      <EmptyState
-        icon="notifications"
-        title="No notifications yet"
-        description="You’ll see here when someone mentions you, comments on your post, replies to your comment or closes a poll you voted in."
-      />
+      <View style={{ minHeight: 320 }}>
+        <EmptyState
+          icon="notifications"
+          title="No notifications yet"
+          description="You’ll see here when someone mentions you, comments on your post, replies to your comment or closes a poll you voted in."
+        />
+      </View>
     );
   }
 
@@ -104,7 +106,7 @@ export default function NotificationsScreen() {
         }}
         // The rows pad themselves: their text lines up with the title.
         style={{ marginHorizontal: -spacing[300] }}
-        contentContainerStyle={{ flexGrow: 1, paddingTop: spacing[200], paddingBottom: spacing[500] }}
+        contentContainerStyle={{ paddingTop: spacing[200], paddingBottom: spacing[500] }}
       />
     </Screen>
   );
