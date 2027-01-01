@@ -12,7 +12,7 @@
     "icon": "./assets/images/icon.png",
     "userInterfaceStyle": "automatic",
     "ios": {
-      "bundleIdentifier": "com.beacon.app",
+      "bundleIdentifier": "com.w1t.beacon",
       "supportsTablet": true,
       "infoPlist": {
         "NSAppTransportSecurity": {

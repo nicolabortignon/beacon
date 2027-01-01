@@ -7,6 +7,9 @@ Each release opens with a one-line summary: a sentence under its heading, before
 
 ## [Unreleased]
 
+### Changed
+- The iOS app's bundle ID is now `com.w1t.beacon`: `com.beacon.app` belongs to another developer on the App Store.
+
 ## [0.0.26] - 2027-01-01
 
 Live updates in the mobile app: new posts, comments, reactions and seen-by counts show up as they happen.
