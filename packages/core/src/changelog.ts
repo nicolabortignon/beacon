@@ -119,6 +119,8 @@ export function parseChangelog(markdown: string): Release[] {
     }
     afterBlank = false;
   }
+  // A summary on the file's last line, with no line break after it.
+  endSummary();
 
   return releases.sort((a, b) => compareVersions(b.version, a.version));
 }

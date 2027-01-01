@@ -85,6 +85,10 @@ describe('parseChangelog', () => {
       expect(first?.summary).toBe('Reactions, polls and photos.');
     });
 
+    it('is kept when it ends the file, without a final line break', () => {
+      expect(parseChangelog('## [0.1.0] - 2027-01-15\n\nA summary.')[0]?.summary).toBe('A summary.');
+    });
+
     it('is null when the release starts with a section or has nothing before it', () => {
       expect(parseChangelog('## [0.2.0] - 2027-02-01\n### Added\n- Reactions.\n')[0]?.summary).toBeNull();
       expect(parseChangelog('## [0.2.0] - 2027-02-01\n')[0]?.summary).toBeNull();
