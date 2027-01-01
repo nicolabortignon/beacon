@@ -21,6 +21,7 @@ import {groupHref, personHref, postHref} from '../lib/links';
 import {forgetPost, postsApi, storePost} from '../lib/posts';
 import {toast} from '../lib/toast';
 import {BeaconMarkdown} from './BeaconMarkdown';
+import {PostMedia} from './media/PostMedia';
 import {metadata, RelativeTime} from './RelativeTime';
 
 export const card = style({
@@ -182,6 +183,7 @@ export const PostCard = memo(function PostCard({
             <BeaconMarkdown blocks={blocks} />
           )}
         </div>
+        {!isEditing && <PostMedia attachments={post.attachments} linkPreview={post.linkPreview} />}
       </div>
     </article>
   );
