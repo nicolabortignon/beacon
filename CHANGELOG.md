@@ -15,6 +15,28 @@ Save posts to come back to, follow the ones you care about, and mute the ones th
 - Muting posts: "Mute post" stops every notification about a post, even mentions and replies, and hides the ones it already gave you until you unmute it. The post stays in your feeds. Unmuting follows it again if you wrote it or commented on it.
 - Each change shows at once, and screen readers hear it once Beacon has it ("Post saved."); if it couldn't be made, it goes back, with a message saying why. Menu items say what they'll do from the post's current state, such as "Save post" or "Remove from saved".
 
+## [0.0.27] - 2027-01-01
+
+Chat arrives on the server: one-to-one and group conversations, live over the event stream, ready for the web and mobile apps.
+
+### Added
+- Chat on the server (not yet in the apps): one-to-one conversations (one per pair of people, whoever starts it) and group conversations of up to 250 people, with messages in Beacon Markdown of up to 4,000 characters, loaded in pages. Only the people in a conversation can read it or learn that it exists; organisation owners and admins get no exception. Someone added to a group sees what's said from then on, not before. A group's admins (its creator first) rename it, add and remove people and make others admins; anyone can leave, and when the last admin leaves, the person there longest takes over. Nobody can start a new one-to-one with a deactivated person, or write to one they already have. Sending is limited to 60 messages a minute, and repeating a send with the same `Idempotency-Key` sends it once.
+- Unread chats: each person's "last read" marker in each conversation, moved by marking it read or by replying, gives each conversation an unread count, and `GET /me/unread-counts` now counts the conversations with unread messages ("99+" above 99) instead of 0.
+- Three realtime events for chat: `message.created`, with the message, for everyone in the conversation (and only those who were there when it was sent, even when replaying); `conversation.updated` when a group is renamed or its people change; and `conversation.membership.changed` to someone added, made admin or removed, who hears nothing more of it from then on.
+- Sample data includes chats: one-to-ones and team groups between sample people, and three one-to-ones and a group with the owner who adds it, with unread messages, so chat has something to show on staging. Removing sample data removes them, and a group whose sample admin goes gets a real admin.
+- `@beacon/core` has the chat types, their limits, a conversation's title when it has no name ("Ada Lovelace, Bo Diddley and 3 others") and why a conversation can't take messages; `@beacon/realtime` has the chat events.
+
+### Changed
+- The iOS app's bundle ID is now `com.w1t.beacon`: `com.beacon.app` belongs to another developer on the App Store.
+
+## [0.0.26] - 2027-01-01
+
+Live updates in the mobile app: new posts, comments, reactions and seen-by counts show up as they happen.
+
+### Added
+- Live updates in the mobile app, over the realtime stream: comments, reactions, poll votes and seen-by counts change in place on the posts you're looking at, new comments appear at the end of an open post and its open threads, and others' edits and deletions show straight away. A post someone else deletes while you're reading it says so, rather than closing under you. Nothing new is slipped in under you: new posts wait behind a button at the top of the feed that says how many ("3 new posts", or "20+"), which shows them and takes screen readers to the first. Screen readers hear about new posts once, when the button appears.
+- New notifications reach the Notifications tab's badge at once, company announcements are pinned on Home as soon as they're published (and go when they end, or when you acknowledge them on another device), and the Groups tab and a group's page update when you're added, removed or approved elsewhere. While live updates are on, the checks for new posts, comments, notifications and announcements slow from every minute to every five minutes, and pick up again if the connection drops. The app keeps one connection, to your own Beacon server, signed in with your session, picks up where it left off after a dropped connection, and lets it go 30 seconds after you leave the app, taking it up again when you come back.
+
 ## [0.0.25] - 2027-01-01
 
 Company announcements in the mobile app: pinned at the top of Home until you acknowledge them, with a report of who has.

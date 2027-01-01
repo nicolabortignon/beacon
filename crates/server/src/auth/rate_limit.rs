@@ -1,8 +1,8 @@
 //! In-memory rate limits for the public endpoints that check secrets (sign-in, setup and invite
 //! acceptance), for creating posts, comments and groups, for editing posts, for reactions, votes
 //! and acknowledgements, for view reports, for uploads and link previews, for publishing
-//! announcements, for marking notifications read, for searches and typeahead, and for opening
-//! realtime sockets. An attempt counts against every (limit, key) it carries, each over its own
+//! announcements, for marking notifications read, for searches and typeahead, for opening
+//! realtime sockets, and for sending chat messages and marking conversations read. An attempt counts against every (limit, key) it carries, each over its own
 //! sliding window. Limits are per server process, which is fine for one replica.
 //!
 //! Sign-in counts failures only (a successful attempt is forgiven). Each address gets 10
@@ -42,7 +42,8 @@ pub enum Limit {
     React,
     /// Requests reporting which posts one person has seen: 60 a minute.
     ViewReport,
-    /// Edits one person makes to posts: 30 a minute.
+    /// Edits one person makes to posts, and to chat conversations (renaming them, adding and
+    /// removing people, changing roles): 30 a minute.
     Edit,
     /// Files one person uploads: 30 a minute.
     Upload,
@@ -59,6 +60,11 @@ pub enum Limit {
     /// Realtime sockets one person opens: 30 a minute, so a client reconnecting in a loop
     /// can't make the server replay for it over and over.
     RealtimeConnect,
+    /// Chat messages one person sends: 60 a minute.
+    ChatMessage,
+    /// Requests marking one person's conversations read: 300 a minute, since clients mark read
+    /// as messages arrive in an open conversation.
+    ChatRead,
 }
 
 impl Limit {
@@ -71,8 +77,8 @@ impl Limit {
             Self::Create => 20,
             Self::RealtimeConnect => 30,
             Self::React | Self::MarkRead => 120,
-            Self::ViewReport | Self::Search => 60,
-            Self::Typeahead => 300,
+            Self::ViewReport | Self::Search | Self::ChatMessage => 60,
+            Self::Typeahead | Self::ChatRead => 300,
             Self::Edit | Self::Upload | Self::LinkPreview => 30,
             Self::Announce => 10,
         }

@@ -22,3 +22,4 @@ export * from './notifications';
 export * from './postSettings';
 export * from './announcements';
 export * from './search';
+export * from './chat';

@@ -1,6 +1,7 @@
 /**
  * The messages of Beacon's realtime stream (`GET /api/v1/realtime`), as the server sends them:
- * JSON text frames of `{id, type, data, at}`. See docs/plans/2027-01-01-aldebaran-realtime.md.
+ * JSON text frames of `{id, type, data, at}`. See docs/plans/2027-01-01-aldebaran-realtime.md, and
+ * docs/plans/2027-01-01-arcturus-chat-server.md for the chat events.
  *
  * Hand-written for readability; `events.contract.ts` checks at compile time that they are exactly
  * the server's OpenAPI schemas (generated into @beacon/api). IDs are UUIDv7 strings, times RFC 3339.
@@ -139,6 +140,49 @@ export interface NotificationCreatedData {
   kind: NotificationKind;
 }
 
+/** A person, as messages name their authors. */
+export interface UserSummary {
+  id: string;
+  displayName: string;
+  jobTitle: string | null;
+  department: string | null;
+}
+
+export type ChatRole = 'admin' | 'member';
+
+/** A chat message, as `GET /conversations/{id}/messages` lists it. `body` is Beacon Markdown. */
+export interface ConversationMessage {
+  id: string;
+  conversationId: string;
+  author: UserSummary;
+  body: string;
+  createdAt: string;
+}
+
+/**
+ * `message.created`: a chat message was sent, here whole. Reaches whoever is in the conversation
+ * when it's delivered and was there when it was sent, the sender's other devices included (match
+ * your own sends by `message.id`).
+ */
+export interface MessageCreatedData {
+  conversationId: string;
+  message: ConversationMessage;
+}
+
+/** `conversation.updated`: a group was renamed, or its people or their roles changed; refetch it. */
+export interface ConversationUpdatedData {
+  conversationId: string;
+}
+
+/**
+ * `conversation.membership.changed`: you started or were added to a conversation, were made admin or
+ * member, or left or were removed (`role: null`): add, refetch or drop it.
+ */
+export interface ConversationMembershipChangedData {
+  conversationId: string;
+  role: ChatRole | null;
+}
+
 /** `ready`: replay is done; live from here. */
 export interface ReadyData {
   /** How often `heartbeat` comes; hearing nothing for twice as long means the socket is dead. */
@@ -164,6 +208,9 @@ export interface RealtimeEventMap {
   'announcement.ended': AnnouncementEndedData;
   'announcement.acknowledged': AnnouncementAcknowledgedData;
   'notification.created': NotificationCreatedData;
+  'message.created': MessageCreatedData;
+  'conversation.updated': ConversationUpdatedData;
+  'conversation.membership.changed': ConversationMembershipChangedData;
 }
 
 /** Every message type, the socket's own included (`resync`, `ready`, `heartbeat`). */
@@ -203,6 +250,9 @@ export const REALTIME_EVENT_TYPES = [
   'announcement.ended',
   'announcement.acknowledged',
   'notification.created',
+  'message.created',
+  'conversation.updated',
+  'conversation.membership.changed',
 ] as const satisfies readonly RealtimeEventType[];
 
 /** The close codes the server uses. */

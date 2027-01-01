@@ -5,6 +5,7 @@ pub mod announcements;
 pub mod audit;
 pub mod audit_log;
 pub mod auth;
+pub mod chat;
 pub mod cleanup;
 pub mod comments;
 pub mod config;

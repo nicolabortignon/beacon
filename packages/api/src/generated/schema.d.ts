@@ -413,6 +413,203 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/conversations": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Conversations
+         * @description The caller's conversations, latest activity first (the last message they can see, or when
+         *     they joined), paginated with `cursor` and `limit`. A one-to-one shows from its first message on;
+         *     a group from the moment it's started. A conversation that gets a message while pages are read
+         *     moves to the top, so refresh the first page on `message.created`.
+         */
+        get: operations["listConversations"];
+        put?: never;
+        /**
+         * Start a group conversation
+         * @description A new group conversation with the people named, the caller as its admin. It's always new,
+         *     even with the same people as another. Everyone in it gets `conversation.membership.changed`.
+         *     Starting conversations shares the limit on creating posts, comments and groups: 20 a minute
+         *     per person.
+         */
+        post: operations["createConversation"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/conversations/direct": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Start a one-to-one conversation
+         * @description The caller's one-to-one conversation with someone: the one they already have (`200`), or a
+         *     new one (`201`). There is only ever one per pair, whoever starts it. It shows in their lists
+         *     from its first message, and nobody is told until then: one opened before and left empty is
+         *     answered as new (`201`), and its times read as now until its first message, so neither person
+         *     learns that the other opened it first, or when. A new one (or an empty one) needs the other
+         *     person to be active; one with messages is returned whatever their state. Starting one shares the limit on creating
+         *     posts, comments and groups: 20 a minute per person.
+         */
+        post: operations["startDirectConversation"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/conversations/{id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * A conversation
+         * @description One of the caller's conversations. Anyone who isn't in it gets `not_found`, whatever their
+         *     role in the organisation.
+         */
+        get: operations["getConversation"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        /**
+         * Rename a group conversation
+         * @description Gives a group conversation a name, or takes it away (`null` or blank). For its admins.
+         *     Its members get `conversation.updated`. Renaming shares the limit on editing: 30 a minute per
+         *     person.
+         */
+        patch: operations["updateConversation"];
+        trace?: never;
+    };
+    "/api/v1/conversations/{id}/members": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * A conversation's people
+         * @description Everyone in one of the caller's conversations, admins first, then by name, with who is
+         *     deactivated (`active: false`).
+         */
+        get: operations["listConversationMembers"];
+        put?: never;
+        /**
+         * Add people to a group conversation
+         * @description Adds active people to a group conversation, as members. For its admins. Those already in it
+         *     are skipped. Newcomers see the messages sent from now on, not the ones before. Each newcomer
+         *     gets `conversation.membership.changed`, and the members `conversation.updated`. Shares the
+         *     limit on editing: 30 a minute per person.
+         */
+        post: operations["addConversationMembers"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/conversations/{id}/members/{userId}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post?: never;
+        /**
+         * Leave a group conversation, or remove someone
+         * @description With the caller's own ID: leaves a group conversation, which anyone in it can do. When the
+         *     last admin leaves, the person there longest becomes admin; when the last person leaves, the
+         *     conversation is deleted with its messages. With someone else's: removes them, for its
+         *     admins. Either way they get `conversation.membership.changed` (with `role: null`) and hear
+         *     nothing more of it; the others get `conversation.updated`. Nobody leaves a one-to-one.
+         *     Removing shares the limit on editing (30 a minute per person); leaving isn't limited.
+         */
+        delete: operations["removeConversationMember"];
+        options?: never;
+        head?: never;
+        /**
+         * Change someone's role in a group conversation
+         * @description Makes someone in a group conversation an admin or a member. For its admins. The last admin
+         *     can't make themselves a member (`last_admin`). The person gets
+         *     `conversation.membership.changed`, and the members `conversation.updated`. Shares the limit
+         *     on editing: 30 a minute per person.
+         */
+        patch: operations["changeConversationRole"];
+        trace?: never;
+    };
+    "/api/v1/conversations/{id}/messages": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * A conversation's messages
+         * @description The messages of one of the caller's conversations that they can see (those sent since they
+         *     joined): the newest page first, oldest first within each page. `olderCursor` loads the page
+         *     before.
+         */
+        get: operations["listConversationMessages"];
+        put?: never;
+        /**
+         * Send a message
+         * @description Sends a message to one of the caller's conversations, and marks the conversation read up to
+         *     it. Its members get `message.created`, with the message. Not to a one-to-one with someone
+         *     whose account is deactivated (`forbidden`). With an `Idempotency-Key`, repeating the request
+         *     (same conversation, same body) returns the message already sent with `200` instead of sending
+         *     it again; reusing the key in the same conversation for a different message is
+         *     `validation_failed` on `Idempotency-Key`. Keys are per conversation. 60 messages a minute per
+         *     person.
+         */
+        post: operations["sendMessage"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/conversations/{id}/read": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Mark a conversation read
+         * @description Moves the caller's "last read" marker in one of their conversations up to the newest message,
+         *     or up to `upTo`, and answers with their unread counts. The marker never moves back, so marking
+         *     an older message read changes nothing. 300 a minute per person.
+         */
+        post: operations["markConversationRead"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/feed": {
         parameters: {
             query?: never;
@@ -1098,9 +1295,9 @@ export interface paths {
         };
         /**
          * Unread counts
-         * @description How many notifications (and, once chat arrives, chats) the caller hasn't read, for the badges
-         *     in the navigation. Notifications that don't show (see `GET /me/notifications`) aren't
-         *     counted, and the count stops at 100, which stands for "99+". `chat` is 0 for now.
+         * @description How many notifications the caller hasn't read, and how many of their conversations have
+         *     unread messages, for the badges in the navigation. Notifications that don't show (see
+         *     `GET /me/notifications`) aren't counted. Each count stops at 100, which stands for "99+".
          */
         get: operations["getUnreadCounts"];
         put?: never;
@@ -1787,6 +1984,11 @@ export interface components {
              */
             total: number;
         };
+        /** @description Add people to a group conversation. */
+        AddConversationMembersRequest: {
+            /** @description Active people; those already in it are skipped. At most 250 people in all. */
+            userIds: string[];
+        };
         /** @description Add people to a group. */
         AddMembersRequest: {
             /** @description 1 to 50 active people. */
@@ -2042,10 +2244,19 @@ export interface components {
             token?: string;
             user: components["schemas"]["User"];
         };
+        /** @description Change someone's role in a group conversation. */
+        ChangeConversationRoleRequest: {
+            role: components["schemas"]["ChatRole"];
+        };
         /** @description Change a member's role. */
         ChangeRoleRequest: {
             role: components["schemas"]["GroupRole"];
         };
+        /**
+         * @description Someone's role in a conversation. Both people in a one-to-one are members.
+         * @enum {string}
+         */
+        ChatRole: "admin" | "member";
         /**
          * @description The kind of app a session belongs to.
          * @enum {string}
@@ -2156,6 +2367,136 @@ export interface components {
              */
             total: number;
         };
+        /** @description A conversation the caller is in. */
+        Conversation: {
+            /** Format: date-time */
+            createdAt: string;
+            /** Format: uuid */
+            id: string;
+            kind: components["schemas"]["ConversationKind"];
+            /**
+             * Format: date-time
+             * @description When the last message the caller can see was sent, or when they joined: the list's order.
+             *     (Nothing from before they joined shows, not even when it was said.)
+             */
+            lastActivityAt: string;
+            lastMessage: components["schemas"]["ConversationMessagePreview"] | null;
+            /**
+             * Format: uuid
+             * @description The newest message the caller has read, or `null` when none: "New messages" come after it.
+             */
+            lastReadMessageId: string | null;
+            /**
+             * Format: int64
+             * @description Everyone in it, the caller included.
+             */
+            memberCount: number;
+            /**
+             * @description Up to 5 of the other people (never the caller), those there longest first: for a
+             *     one-to-one, the other person.
+             */
+            members: components["schemas"]["ConversationMember"][];
+            /**
+             * @description A group's name, or `null` when it has none (clients name it after its members); always
+             *     `null` for a one-to-one.
+             * @example Launch crew
+             */
+            name: string | null;
+            /**
+             * Format: int64
+             * @description Messages from others after the caller's last read one, up to 100: 100 stands for "99+".
+             */
+            unreadCount: number;
+            viewer: components["schemas"]["ConversationViewer"];
+        };
+        /**
+         * @description A one-to-one conversation, or a group one.
+         * @enum {string}
+         */
+        ConversationKind: "direct" | "group";
+        /** @description Someone in a conversation. */
+        ConversationMember: {
+            /** @description `false` once their account is deactivated: they receive nothing until it's reactivated. */
+            active: boolean;
+            /**
+             * Format: date-time
+             * @description When they joined (for a one-to-one, when it was started).
+             */
+            joinedAt: string;
+            role: components["schemas"]["ChatRole"];
+            user: components["schemas"]["UserSummary"];
+        };
+        /** @description Everyone in a conversation. */
+        ConversationMembers: {
+            /** @description Admins first, then everyone by name. */
+            items: components["schemas"]["ConversationMember"][];
+        };
+        /** @description `conversation.membership.changed`. */
+        ConversationMembershipChangedData: {
+            /** Format: uuid */
+            conversationId: string;
+            role: components["schemas"]["ChatRole"] | null;
+        };
+        /** @description A message in a conversation. */
+        ConversationMessage: {
+            author: components["schemas"]["UserSummary"];
+            /**
+             * @description Beacon Markdown source. Parse it with `parseBeaconMarkdown`; never render it as HTML.
+             * @example Lunch at 12:30, @[Ada Lovelace](user:0190f5a4-1c2d-7e3f-8a9b-0c1d2e3f4a5b)?
+             */
+            body: string;
+            /** Format: uuid */
+            conversationId: string;
+            /** Format: date-time */
+            createdAt: string;
+            /** Format: uuid */
+            id: string;
+        };
+        /** @description The last message of a conversation, for the list. */
+        ConversationMessagePreview: {
+            author: components["schemas"]["UserSummary"];
+            /** Format: date-time */
+            createdAt: string;
+            /**
+             * @description Its plain text, at most 140 characters, never Markdown or HTML (the rules of notification
+             *     excerpts); `null` when there's no text.
+             * @example Lunch at 12:30, @Ada Lovelace?
+             */
+            excerpt: string | null;
+            /** Format: uuid */
+            id: string;
+        };
+        /** @description A page of a conversation's messages. */
+        ConversationMessagesPage: {
+            /** @description Oldest first within the page; the first page holds the newest messages. */
+            items: components["schemas"]["ConversationMessage"][];
+            /**
+             * @description Pass as `before` for the page of older messages; `null` on the oldest page the caller
+             *     can see.
+             */
+            olderCursor: string | null;
+        };
+        /** @description `conversation.updated`. */
+        ConversationUpdatedData: {
+            /** Format: uuid */
+            conversationId: string;
+        };
+        /** @description What the caller may do in a conversation. */
+        ConversationViewer: {
+            canLeave: boolean;
+            /** @description Add people, remove others and change roles. */
+            canManageMembers: boolean;
+            canRename: boolean;
+            /** @description `false` in a one-to-one with someone whose account is deactivated. */
+            canSend: boolean;
+        };
+        /** @description A page of the caller's conversations. */
+        ConversationsPage: {
+            /** @description Latest activity first. */
+            items: components["schemas"]["Conversation"][];
+            /** @description Pass as `cursor` for the next page; `null` on the last page. */
+            nextCursor: string | null;
+        };
         /** @description Write a comment. */
         CreateCommentRequest: {
             /**
@@ -2171,6 +2512,19 @@ export interface components {
              *     thread, under its top-level comment.
              */
             parentId?: string | null;
+        };
+        /** @description Start a group conversation. */
+        CreateConversationRequest: {
+            /**
+             * @description The people to talk with, besides the caller (who is added as its admin, and may be left
+             *     out here): 1 to 249 active people.
+             */
+            memberIds: string[];
+            /**
+             * @description One line of up to 80 characters; left out, `null` or blank for none.
+             * @example Launch crew
+             */
+            name?: string | null;
         };
         /** @description Create a group. */
         CreateGroupRequest: {
@@ -2556,6 +2910,15 @@ export interface components {
             /** Format: password */
             password: string;
         };
+        /** @description Mark a conversation read. */
+        MarkConversationReadRequest: {
+            /**
+             * Format: uuid
+             * @description Read up to and including this message: pass the newest one shown, so any that arrived
+             *     since stay unread. Left out: up to the newest message.
+             */
+            upTo?: string;
+        };
         /** @description Mark the caller's notifications read. */
         MarkNotificationsReadRequest: {
             /**
@@ -2580,6 +2943,12 @@ export interface components {
             /** Format: uuid */
             groupId: string;
             role: components["schemas"]["GroupRole"] | null;
+        };
+        /** @description `message.created`: the message, read when it's delivered. */
+        MessageCreatedData: {
+            /** Format: uuid */
+            conversationId: string;
+            message: components["schemas"]["ConversationMessage"];
         };
         /** @description The server is running but can't serve requests yet. */
         NotReady: {
@@ -3011,9 +3380,11 @@ export interface components {
         };
         /**
          * @description What a message says, by `type`, with its `data`. Events about a group's content reach
-         *     whoever can read that group's posts when the event is delivered; `membership.changed`,
-         *     `announcement.acknowledged` and `notification.created` reach only the person they're about;
-         *     `resync`, `ready` and `heartbeat` belong to the socket.
+         *     whoever can read that group's posts when the event is delivered; `message.created` and
+         *     `conversation.updated` reach whoever is in the conversation then (a message only those who
+         *     were there when it was sent); `membership.changed`, `announcement.acknowledged`,
+         *     `notification.created` and `conversation.membership.changed` reach only the person they're
+         *     about; `resync`, `ready` and `heartbeat` belong to the socket.
          */
         RealtimeEvent: {
             /** @description A post was written. */
@@ -3092,6 +3463,24 @@ export interface components {
             /** @enum {string} */
             type: "notification.created";
         } | {
+            /** @description A chat message was sent: here it is, as `GET /conversations/{id}/messages` lists it. */
+            data: components["schemas"]["MessageCreatedData"];
+            /** @enum {string} */
+            type: "message.created";
+        } | {
+            /** @description A group conversation was renamed, or its people or their roles changed: refetch it. */
+            data: components["schemas"]["ConversationUpdatedData"];
+            /** @enum {string} */
+            type: "conversation.updated";
+        } | {
+            /**
+             * @description The person started or was added to a conversation, was made admin or member, or left or
+             *     was removed: add, refetch or drop it.
+             */
+            data: components["schemas"]["ConversationMembershipChangedData"];
+            /** @enum {string} */
+            type: "conversation.membership.changed";
+        } | {
             /** @description What was missed can't be replayed: refetch whatever is on screen. */
             data: components["schemas"]["EmptyData"];
             /** @enum {string} */
@@ -3140,8 +3529,18 @@ export interface components {
              * @description Comments and replies.
              */
             comments: number;
+            /**
+             * Format: int64
+             * @description Chat conversations, one-to-one and group. (Counts stored before chat have none.)
+             */
+            conversations: number;
             /** Format: int64 */
             groups: number;
+            /**
+             * Format: int64
+             * @description Chat messages.
+             */
+            messages: number;
             /** Format: int64 */
             people: number;
             /** Format: int64 */
@@ -3312,6 +3711,15 @@ export interface components {
             /** @description 1 to 50 post IDs. Posts the caller can't read, and their own, are ignored. */
             postIds: string[];
         };
+        /** @description Send a message. */
+        SendMessageRequest: {
+            /**
+             * @description Beacon Markdown: 1 to 4,000 characters after trimming, at least one of them visible,
+             *     mentioning at most 50 people and using at most 30 hashtags.
+             * @example Lunch at 12:30, @[Ada Lovelace](user:0190f5a4-1c2d-7e3f-8a9b-0c1d2e3f4a5b)?
+             */
+            body: string;
+        };
         /** @description A signed-in device. */
         Session: {
             client: components["schemas"]["ClientKind"];
@@ -3383,6 +3791,14 @@ export interface components {
              */
             orgName: string | null;
         };
+        /** @description Start, or open, a one-to-one conversation. */
+        StartDirectConversationRequest: {
+            /**
+             * Format: uuid
+             * @description The other person: anyone but the caller, active to start a new conversation.
+             */
+            userId: string;
+        };
         /** @description A range of a text, in UTF-16 code units (JavaScript string indices), end exclusive. */
         TextRange: {
             /** Format: int32 */
@@ -3407,7 +3823,8 @@ export interface components {
         UnreadCounts: {
             /**
              * Format: int64
-             * @description Unread chats: 0 until chat arrives.
+             * @description Conversations with messages the caller hasn't read, up to 100: 100 stands for "99+", or
+             *     more.
              */
             chat: number;
             /**
@@ -3420,6 +3837,14 @@ export interface components {
         UpdateCommentRequest: {
             /** @description Beacon Markdown, under the same rules as when it was written. */
             body: string;
+        };
+        /** @description Rename a group conversation. */
+        UpdateConversationRequest: {
+            /**
+             * @description One line of up to 80 characters; `null` or blank takes the name away.
+             * @example Launch crew
+             */
+            name: string | null;
         };
         /**
          * @description Changes to a post: at least one field. Fields left out stay as they are; a poll can't be
@@ -4758,6 +5183,730 @@ export interface operations {
             };
             /** @description `validation_failed`: a bad `limit` or `cursor`. */
             422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ApiProblem"];
+                };
+            };
+        };
+    };
+    listConversations: {
+        parameters: {
+            query?: {
+                /** @description The `nextCursor` of the previous page. */
+                cursor?: string;
+                /** @description Page size, 1 to 50 (default 20). */
+                limit?: number;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description A page of conversations. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ConversationsPage"];
+                };
+            };
+            /** @description `unauthorized`. */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ApiProblem"];
+                };
+            };
+            /** @description `validation_failed`: a bad `limit` or `cursor`. */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ApiProblem"];
+                };
+            };
+        };
+    };
+    createConversation: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["CreateConversationRequest"];
+            };
+        };
+        responses: {
+            /** @description Started. */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Conversation"];
+                };
+            };
+            /** @description `unauthorized`. */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ApiProblem"];
+                };
+            };
+            /** @description `validation_failed`: `memberIds` empty, naming someone who isn't an active person, or more than 250 people in all; or a bad `name`. */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ApiProblem"];
+                };
+            };
+            /** @description `rate_limited`. */
+            429: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ApiProblem"];
+                };
+            };
+        };
+    };
+    startDirectConversation: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["StartDirectConversationRequest"];
+            };
+        };
+        responses: {
+            /** @description The one the two of them already have, with messages in it. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Conversation"];
+                };
+            };
+            /** @description Started. */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Conversation"];
+                };
+            };
+            /** @description `unauthorized`. */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ApiProblem"];
+                };
+            };
+            /** @description `validation_failed`: `userId` is the caller, nobody, or (for a new conversation) someone deactivated. */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ApiProblem"];
+                };
+            };
+            /** @description `rate_limited`. */
+            429: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ApiProblem"];
+                };
+            };
+        };
+    };
+    getConversation: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The conversation's ID. */
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The conversation. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Conversation"];
+                };
+            };
+            /** @description `unauthorized`. */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ApiProblem"];
+                };
+            };
+            /** @description `not_found`: no such conversation the caller is in. */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ApiProblem"];
+                };
+            };
+        };
+    };
+    updateConversation: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The conversation's ID. */
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["UpdateConversationRequest"];
+            };
+        };
+        responses: {
+            /** @description The conversation. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Conversation"];
+                };
+            };
+            /** @description `unauthorized`. */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ApiProblem"];
+                };
+            };
+            /** @description `forbidden`: not an admin, or a one-to-one. */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ApiProblem"];
+                };
+            };
+            /** @description `not_found`: no such conversation the caller is in. */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ApiProblem"];
+                };
+            };
+            /** @description `validation_failed`: a bad `name`. */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ApiProblem"];
+                };
+            };
+            /** @description `rate_limited`. */
+            429: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ApiProblem"];
+                };
+            };
+        };
+    };
+    listConversationMembers: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The conversation's ID. */
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Everyone in it. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ConversationMembers"];
+                };
+            };
+            /** @description `unauthorized`. */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ApiProblem"];
+                };
+            };
+            /** @description `not_found`: no such conversation the caller is in. */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ApiProblem"];
+                };
+            };
+        };
+    };
+    addConversationMembers: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The conversation's ID. */
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["AddConversationMembersRequest"];
+            };
+        };
+        responses: {
+            /** @description Everyone in it now. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ConversationMembers"];
+                };
+            };
+            /** @description `unauthorized`. */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ApiProblem"];
+                };
+            };
+            /** @description `forbidden`: not an admin, or a one-to-one. */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ApiProblem"];
+                };
+            };
+            /** @description `not_found`: no such conversation the caller is in. */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ApiProblem"];
+                };
+            };
+            /** @description `validation_failed`: `userIds` empty, naming someone who isn't an active person, or past 250 people in all. */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ApiProblem"];
+                };
+            };
+            /** @description `rate_limited`. */
+            429: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ApiProblem"];
+                };
+            };
+        };
+    };
+    removeConversationMember: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The conversation's ID. */
+                id: string;
+                /** @description The member's user ID: the caller's own to leave. */
+                userId: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Left, or removed. */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description `unauthorized`. */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ApiProblem"];
+                };
+            };
+            /** @description `forbidden`: removing someone without being an admin, or a one-to-one. */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ApiProblem"];
+                };
+            };
+            /** @description `not_found`: no such conversation the caller is in, or nobody with this ID in it. */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ApiProblem"];
+                };
+            };
+            /** @description `rate_limited`. */
+            429: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ApiProblem"];
+                };
+            };
+        };
+    };
+    changeConversationRole: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The conversation's ID. */
+                id: string;
+                /** @description The member's user ID. */
+                userId: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ChangeConversationRoleRequest"];
+            };
+        };
+        responses: {
+            /** @description The member, with their role now. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ConversationMember"];
+                };
+            };
+            /** @description `unauthorized`. */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ApiProblem"];
+                };
+            };
+            /** @description `forbidden`: not an admin, or a one-to-one. */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ApiProblem"];
+                };
+            };
+            /** @description `not_found`: no such conversation the caller is in, or nobody with this ID in it. */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ApiProblem"];
+                };
+            };
+            /** @description `last_admin`. */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ApiProblem"];
+                };
+            };
+            /** @description `validation_failed`: not a role. */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ApiProblem"];
+                };
+            };
+            /** @description `rate_limited`. */
+            429: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ApiProblem"];
+                };
+            };
+        };
+    };
+    listConversationMessages: {
+        parameters: {
+            query?: {
+                /** @description The `olderCursor` of the page after this one: loads the messages before it. */
+                before?: string;
+                /** @description Page size, 1 to 50 (default 20). */
+                limit?: number;
+            };
+            header?: never;
+            path: {
+                /** @description The conversation's ID. */
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description A page of messages. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ConversationMessagesPage"];
+                };
+            };
+            /** @description `unauthorized`. */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ApiProblem"];
+                };
+            };
+            /** @description `not_found`: no such conversation the caller is in. */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ApiProblem"];
+                };
+            };
+            /** @description `validation_failed`: a bad `limit` or `before`. */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ApiProblem"];
+                };
+            };
+        };
+    };
+    sendMessage: {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description 1 to 64 visible ASCII characters, unique per message in the conversation: repeating it returns the message it sent. */
+                "Idempotency-Key"?: string | null;
+            };
+            path: {
+                /** @description The conversation's ID. */
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["SendMessageRequest"];
+            };
+        };
+        responses: {
+            /** @description Already sent with this `Idempotency-Key`: that message. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ConversationMessage"];
+                };
+            };
+            /** @description Sent. */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ConversationMessage"];
+                };
+            };
+            /** @description `unauthorized`. */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ApiProblem"];
+                };
+            };
+            /** @description `forbidden`: a one-to-one with someone whose account is deactivated. */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ApiProblem"];
+                };
+            };
+            /** @description `not_found`: no such conversation the caller is in. */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ApiProblem"];
+                };
+            };
+            /** @description `validation_failed`: the body, or an `Idempotency-Key` that's malformed or was used for a different message. */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ApiProblem"];
+                };
+            };
+            /** @description `rate_limited`. */
+            429: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ApiProblem"];
+                };
+            };
+        };
+    };
+    markConversationRead: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The conversation's ID. */
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["MarkConversationReadRequest"];
+            };
+        };
+        responses: {
+            /** @description Marked read: the caller's unread counts now. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["UnreadCounts"];
+                };
+            };
+            /** @description `unauthorized`. */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ApiProblem"];
+                };
+            };
+            /** @description `not_found`: no such conversation the caller is in. */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ApiProblem"];
+                };
+            };
+            /** @description `validation_failed`: `upTo` isn't a message of this conversation the caller can see. */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ApiProblem"];
+                };
+            };
+            /** @description `rate_limited`. */
+            429: {
                 headers: {
                     [name: string]: unknown;
                 };

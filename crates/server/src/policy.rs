@@ -1,6 +1,7 @@
 //! Who may do what. Every permission check is a pure function here, tested exhaustively, so
 //! the rules can be read (and reviewed) in one place.
 
+use crate::chat::{ChatRole, ConversationKind};
 use crate::groups::{GroupPosting, GroupPrivacy, GroupRole};
 use crate::http::ApiError;
 use crate::invites::InviteRole;
@@ -653,6 +654,109 @@ pub fn acknowledge_announcement(
     }
 }
 
+// Chat (Arcturus).
+//
+// Each rule answers for one person and one conversation: its kind, and the person's role in it
+// (`None` when they aren't a member). The organisation role is never asked, so no owner or admin
+// reads a conversation they aren't in, or learns that it exists: someone who isn't a member
+// always gets `NotFound`, whatever they ask. (Reading private chats is for the audited
+// compliance flow, F66, when it comes.)
+
+/// Reading a conversation, its members and its messages, and marking it read: its members.
+pub fn read_conversation(member: Option<ChatRole>) -> Decision {
+    if member.is_some() {
+        Ok(())
+    } else {
+        Err(Denied::NotFound)
+    }
+}
+
+/// Sending a message: its members; in a one-to-one, only while the other person is active
+/// (`others_active`), since nobody would ever read it.
+pub fn send_message(
+    kind: ConversationKind,
+    member: Option<ChatRole>,
+    others_active: bool,
+) -> Decision {
+    read_conversation(member)?;
+    allow_if(
+        kind == ConversationKind::Group || others_active,
+        "This person's account is deactivated, so they can't receive messages.",
+    )
+}
+
+/// Renaming a conversation: a group's admins. One-to-ones have no name.
+pub fn rename_conversation(kind: ConversationKind, member: Option<ChatRole>) -> Decision {
+    read_conversation(member)?;
+    allow_if(
+        kind == ConversationKind::Group,
+        "One-to-one conversations have no name.",
+    )?;
+    allow_if(
+        member == Some(ChatRole::Admin),
+        "Only the conversation's admins can rename it.",
+    )
+}
+
+/// Adding people, removing others and changing roles: a group's admins. Nobody joins or leaves a
+/// one-to-one.
+pub fn manage_conversation_members(kind: ConversationKind, member: Option<ChatRole>) -> Decision {
+    read_conversation(member)?;
+    allow_if(
+        kind == ConversationKind::Group,
+        "A one-to-one conversation is always between its two people.",
+    )?;
+    allow_if(
+        member == Some(ChatRole::Admin),
+        "Only the conversation's admins can add and remove people.",
+    )
+}
+
+/// Leaving: any member of a group. When the last admin leaves, the member there longest becomes
+/// admin; when the last member leaves, the conversation is deleted.
+pub fn leave_conversation(kind: ConversationKind, member: Option<ChatRole>) -> Decision {
+    read_conversation(member)?;
+    allow_if(
+        kind == ConversationKind::Group,
+        "One-to-one conversations can't be left.",
+    )
+}
+
+/// Changing someone's role in a conversation `from` one `to` another when the conversation has
+/// `other_admins` besides them: the last admin can't make themselves a member. (Leaving hands
+/// the role on instead; see [`leave_conversation`].)
+pub fn keep_a_conversation_admin(from: ChatRole, to: ChatRole, other_admins: i64) -> Decision {
+    if from == ChatRole::Admin && to == ChatRole::Member && other_admins == 0 {
+        Err(Denied::LastAdmin)
+    } else {
+        Ok(())
+    }
+}
+
+/// Starting a one-to-one conversation with someone: anyone but yourself, while they're active.
+/// The reason is for the `userId` field.
+pub fn start_direct(is_self: bool, other_active: bool) -> Result<(), &'static str> {
+    if is_self {
+        Err("Choose someone other than yourself.")
+    } else if !other_active {
+        Err("This person's account is deactivated, so they can't receive messages.")
+    } else {
+        Ok(())
+    }
+}
+
+/// Receiving a conversation's realtime events: its members, decided again for each event when
+/// it's delivered or replayed, so someone who leaves or is removed hears nothing more.
+pub fn receive_conversation_events(member: Option<ChatRole>) -> bool {
+    read_conversation(member).is_ok()
+}
+
+/// Whether a member whose history starts after message `history_from` sees message `seq`: only
+/// messages sent since they joined, in lists, previews, counts and events alike.
+pub fn see_message(history_from: i64, seq: i64) -> bool {
+    seq > history_from
+}
+
 /// SQL for [`read_posts`], so lists and feeds filter exactly as single posts are checked:
 /// whether the caller may read posts in group `g`, where `vm` is the caller's membership row,
 /// left-joined (null when they aren't a member). A literal for `concat!`.
@@ -707,6 +811,17 @@ macro_rules! sql_can_see_group {
     };
 }
 pub(crate) use sql_can_see_group;
+
+/// SQL for [`read_conversation`] and [`see_message`] together, so every list, page, preview and
+/// count shows exactly the messages a member sees: whether the caller sees message `msg`, where
+/// `m` is the caller's membership row of its conversation, left-joined (null when they aren't a
+/// member). A literal for `concat!`.
+macro_rules! sql_sees_message {
+    () => {
+        "(m.user_id is not null and msg.seq > m.history_from)"
+    };
+}
+pub(crate) use sql_sees_message;
 
 #[cfg(test)]
 mod tests {
@@ -2056,6 +2171,105 @@ mod group_tests {
         assert_eq!(answers, ['Y', 'Y', 'Y', 'M', 'M']);
     }
 
+    // Chat.
+
+    /// The rows of a chat table, in order, and its columns: an admin, a member, not a member.
+    const CONVERSATION_KINDS: [(&str, ConversationKind); 2] = [
+        ("direct", ConversationKind::Direct),
+        ("group", ConversationKind::Group),
+    ];
+    const CHAT_ROLES: [Option<ChatRole>; 3] = [Some(ChatRole::Admin), Some(ChatRole::Member), None];
+
+    /// Checks a chat rule against `table`: for each kind of conversation, the letters for an
+    /// admin, a member and someone who isn't a member. (No organisation role is asked.)
+    fn check_chat(
+        rule: impl Fn(ConversationKind, Option<ChatRole>) -> Decision,
+        table: [(&str, &str); 2],
+    ) {
+        for ((name, kind), (row, expected)) in CONVERSATION_KINDS.iter().zip(table) {
+            assert_eq!(*name, row, "the table covers both kinds, in order");
+            let expected: String = expected.split_whitespace().collect();
+            let actual: String = CHAT_ROLES
+                .iter()
+                .map(|&member| letter(rule(*kind, member)))
+                .collect();
+            assert_eq!(actual, expected, "{name}: admin, member, not a member");
+        }
+    }
+
+    #[test]
+    fn only_members_read_a_conversation_or_learn_it_exists() {
+        check_chat(
+            |_, member| read_conversation(member),
+            [("direct", "Y Y N"), ("group", "Y Y N")],
+        );
+        check_chat(
+            |_, member| yes_or_no(receive_conversation_events(member)),
+            [("direct", "Y Y N"), ("group", "Y Y N")],
+        );
+    }
+
+    #[test]
+    fn members_send_but_not_to_a_deactivated_person() {
+        check_chat(
+            |kind, member| send_message(kind, member, true),
+            [("direct", "Y Y N"), ("group", "Y Y N")],
+        );
+        check_chat(
+            |kind, member| send_message(kind, member, false),
+            [("direct", "F F N"), ("group", "Y Y N")],
+        );
+    }
+
+    #[test]
+    fn group_admins_rename_and_manage_people() {
+        check_chat(
+            rename_conversation,
+            [("direct", "F F N"), ("group", "Y F N")],
+        );
+        check_chat(
+            manage_conversation_members,
+            [("direct", "F F N"), ("group", "Y F N")],
+        );
+    }
+
+    #[test]
+    fn anyone_leaves_a_group_and_nobody_a_one_to_one() {
+        check_chat(
+            leave_conversation,
+            [("direct", "F F N"), ("group", "Y Y N")],
+        );
+    }
+
+    #[test]
+    fn the_last_admin_cannot_make_themselves_a_member() {
+        use ChatRole::{Admin, Member};
+        assert_eq!(
+            keep_a_conversation_admin(Admin, Member, 0),
+            Err(Denied::LastAdmin)
+        );
+        assert_eq!(keep_a_conversation_admin(Admin, Member, 1), Ok(()));
+        assert_eq!(keep_a_conversation_admin(Admin, Admin, 0), Ok(()));
+        assert_eq!(keep_a_conversation_admin(Member, Admin, 0), Ok(()));
+        assert_eq!(keep_a_conversation_admin(Member, Member, 0), Ok(()));
+    }
+
+    #[test]
+    fn one_to_ones_start_with_someone_else_who_is_active() {
+        assert_eq!(start_direct(false, true), Ok(()));
+        assert!(start_direct(true, true).is_err());
+        assert!(start_direct(false, false).is_err());
+        assert!(start_direct(true, false).is_err());
+    }
+
+    #[test]
+    fn members_see_the_messages_sent_since_they_joined() {
+        assert!(see_message(0, 1));
+        assert!(see_message(5, 6));
+        assert!(!see_message(5, 5));
+        assert!(!see_message(5, 1));
+    }
+
     #[test]
     fn denials_answer_with_their_problem() {
         use axum::http::StatusCode;
@@ -2457,6 +2671,87 @@ mod group_tests {
                 }
             }
             tx.rollback().await.unwrap();
+        }
+    }
+
+    /// `sql_sees_message!`, which every chat list, page, preview and count filters by, agrees
+    /// with [`read_conversation`] and [`see_message`] for members whose history starts before,
+    /// at and after a message, and for someone who isn't a member.
+    #[sqlx::test(migrator = "crate::db::MIGRATOR")]
+    #[cfg_attr(not(db_tests), ignore = "needs Postgres: set DATABASE_URL")]
+    async fn the_sql_for_seeing_messages_agrees_with_the_rules(db: sqlx::PgPool) {
+        let author: uuid::Uuid = sqlx::query_scalar(
+            "insert into users (id, email, display_name, org_role) \
+             values (uuidv7(), 'author@example.com', 'Author', 'member') returning id",
+        )
+        .fetch_one(&db)
+        .await
+        .unwrap();
+        let conversation = uuid::Uuid::now_v7();
+        sqlx::query("insert into conversations (id, kind, last_seq) values ($1, 'group', 3)")
+            .bind(conversation)
+            .execute(&db)
+            .await
+            .unwrap();
+        let mut messages = Vec::new();
+        for seq in 1..=3_i64 {
+            let id = uuid::Uuid::now_v7();
+            sqlx::query(
+                "insert into chat_messages (id, conversation_id, seq, author_id, body) \
+                 values ($1, $2, $3, $4, 'Hi')",
+            )
+            .bind(id)
+            .bind(conversation)
+            .bind(seq)
+            .bind(author)
+            .execute(&db)
+            .await
+            .unwrap();
+            messages.push((id, seq));
+        }
+        for history_from in [None, Some(0_i64), Some(1), Some(2), Some(3)] {
+            let reader: uuid::Uuid = sqlx::query_scalar(
+                "insert into users (id, email, display_name, org_role) \
+                 values (uuidv7(), uuidv7() || '@example.com', 'Reader', 'member') returning id",
+            )
+            .fetch_one(&db)
+            .await
+            .unwrap();
+            if let Some(from) = history_from {
+                sqlx::query(
+                    "insert into conversation_members \
+                         (conversation_id, user_id, role, history_from, last_read_seq) \
+                     values ($1, $2, 'member', $3, $3)",
+                )
+                .bind(conversation)
+                .bind(reader)
+                .bind(from)
+                .execute(&db)
+                .await
+                .unwrap();
+            }
+            for &(message, seq) in &messages {
+                let seen: bool = sqlx::query_scalar(concat!(
+                    "select ",
+                    sql_sees_message!(),
+                    " from chat_messages msg \
+                     left join conversation_members m \
+                         on m.conversation_id = msg.conversation_id and m.user_id = $2 \
+                     where msg.id = $1"
+                ))
+                .bind(message)
+                .bind(reader)
+                .fetch_one(&db)
+                .await
+                .unwrap();
+                let member = history_from.map(|_| ChatRole::Member);
+                let expected = read_conversation(member).is_ok()
+                    && see_message(history_from.unwrap_or(i64::MAX), seq);
+                assert_eq!(
+                    seen, expected,
+                    "history from {history_from:?}, message {seq}"
+                );
+            }
         }
     }
 }

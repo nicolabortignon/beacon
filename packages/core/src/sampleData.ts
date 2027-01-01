@@ -31,6 +31,10 @@ export interface SampleDataCounts {
   reactions: number;
   votes: number;
   views: number;
+  /** Chat conversations, one-to-one and group. */
+  conversations: number;
+  /** Chat messages. */
+  messages: number;
 }
 
 /** `GET`, `POST` and `DELETE /admin/sample-data` */

@@ -150,7 +150,7 @@ export type NotificationsPage = Page<Notification>;
 export interface UnreadCounts {
   /** Up to 100, which stands for "99+": badges show "99+", and labels say "99+ unread". */
   notifications: number;
-  /** 0 until chat arrives. */
+  /** Conversations with unread messages, up to 100, which stands for "99+" (see `CHAT_LIMITS`). */
   chat: number;
 }
 

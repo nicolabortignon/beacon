@@ -7,6 +7,7 @@ import { useEffect, useMemo } from 'react';
 import { SafeAreaProvider } from 'react-native-safe-area-context';
 import { ActionSheetHost } from '@/components/ActionSheetHost';
 import { usePushedScreenOptions } from '@/components/navigation';
+import { LiveUpdates } from '@/lib/live/LiveUpdates';
 import { SessionProvider, useSession } from '@/lib/session';
 import { statusBarStyleFor } from '@/lib/themePreference';
 import { ThemePreferenceProvider, useThemePreference } from '@/lib/useThemePreference';
@@ -25,9 +26,12 @@ export default function RootLayout() {
   return (
     <SafeAreaProvider>
       <SessionProvider>
-        <ThemePreferenceProvider>
-          <ThemedRoot fonts={fonts} fontsSettled={fontsLoaded || fontError !== null} />
-        </ThemePreferenceProvider>
+        {/* The realtime stream, while signed in: screens below take others' changes as they happen. */}
+        <LiveUpdates>
+          <ThemePreferenceProvider>
+            <ThemedRoot fonts={fonts} fontsSettled={fontsLoaded || fontError !== null} />
+          </ThemePreferenceProvider>
+        </LiveUpdates>
       </SessionProvider>
     </SafeAreaProvider>
   );

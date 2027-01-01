@@ -11,7 +11,7 @@ use sqlx::{Connection, PgConnection, Postgres, Transaction};
 use time::OffsetDateTime;
 use uuid::Uuid;
 
-use super::generate::{self, Place, SampleOrg};
+use super::generate::{self, Place, SampleOrg, Talker};
 use super::{Progress, Requester, SEED, SampleDataSize, SampleDataStep};
 use crate::audit::{self, Action};
 
@@ -38,7 +38,7 @@ pub(super) async fn add(
         .fetch_optional(&mut *tx)
         .await?
         .context("there's no company group to add sample people to")?;
-    write(&mut tx, &org, company, progress).await?;
+    write(&mut tx, &org, company, requester.user, progress).await?;
     let counts = org.counts();
     // clock_timestamp(): now() would be when the transaction began, not when it finished.
     sqlx::query(
@@ -99,11 +99,13 @@ impl<'a> Stage<'a> {
     }
 }
 
-/// Writes every row of `org`; `company` is the company group's ID.
+/// Writes every row of `org`; `company` is the company group's ID, and `owner` the person adding
+/// it (in a few chats).
 async fn write(
     tx: &mut Transaction<'_, Postgres>,
     org: &SampleOrg,
     company: Uuid,
+    owner: Uuid,
     progress: &mut Progress,
 ) -> anyhow::Result<()> {
     let person = |index: usize| org.people[index].id;
@@ -297,7 +299,7 @@ async fn write(
     let mut stage = Stage::start(
         progress,
         SampleDataStep::Engagement,
-        (28, 55),
+        (28, 50),
         org.polls.len()
             + org.votes.len()
             + org.comments.len()
@@ -413,6 +415,8 @@ async fn write(
         stage.wrote(batch.len()).await;
     }
 
+    write_chats(tx, org, owner, progress).await?;
+
     // Who has seen what.
     let mut stage = Stage::start(progress, SampleDataStep::Views, (55, 95), org.views.len()).await;
     for batch in org.views.chunks(BATCH) {
@@ -455,6 +459,137 @@ async fn follow(
     .bind(people)
     .execute(&mut **tx)
     .await?;
+    Ok(())
+}
+
+/// Writes `org`'s chats, their people and their messages; `owner` stands in for
+/// [`Talker::Owner`].
+async fn write_chats(
+    tx: &mut Transaction<'_, Postgres>,
+    org: &SampleOrg,
+    owner: Uuid,
+    progress: &mut Progress,
+) -> anyhow::Result<()> {
+    let talker = |talker: Talker| match talker {
+        Talker::Person(index) => org.people[index].id,
+        Talker::Owner => owner,
+    };
+    let members: usize = org.chats.iter().map(|chat| chat.members.len()).sum();
+    let mut stage = Stage::start(
+        progress,
+        SampleDataStep::Engagement,
+        (50, 55),
+        org.chats.len() + members + org.chat_messages.len(),
+    )
+    .await;
+    let mut last = vec![0_i64; org.chats.len()];
+    for message in &org.chat_messages {
+        last[message.chat] = message.seq;
+    }
+    for (n, batch) in org.chats.chunks(BATCH).enumerate() {
+        let first = n * BATCH;
+        let ids: Vec<Uuid> = batch.iter().map(|c| c.id).collect();
+        let kinds: Vec<&str> = batch
+            .iter()
+            .map(|c| if c.direct { "direct" } else { "group" })
+            .collect();
+        let names: Vec<Option<&str>> = batch.iter().map(|c| c.name.as_deref()).collect();
+        let (lows, highs): (Vec<Option<Uuid>>, Vec<Option<Uuid>>) = batch
+            .iter()
+            .map(|c| {
+                if c.direct {
+                    let (a, b) = (talker(c.members[0]), talker(c.members[1]));
+                    (Some(a.min(b)), Some(a.max(b)))
+                } else {
+                    (None, None)
+                }
+            })
+            .unzip();
+        let seqs: Vec<i64> = last[first..first + batch.len()].to_vec();
+        let created: Vec<OffsetDateTime> = batch.iter().map(|c| c.created_at).collect();
+        sqlx::query(
+            "insert into conversations (id, kind, name, direct_low, direct_high, last_seq, \
+                 created_at, is_sample) \
+             select c.id, c.kind, c.name, c.direct_low, c.direct_high, c.last_seq, c.created_at, \
+                 true \
+             from unnest($1::uuid[], $2::text[], $3::text[], $4::uuid[], $5::uuid[], $6::int8[], \
+                 $7::timestamptz[]) \
+                 as c (id, kind, name, direct_low, direct_high, last_seq, created_at)",
+        )
+        .bind(&ids)
+        .bind(&kinds)
+        .bind(&names)
+        .bind(&lows)
+        .bind(&highs)
+        .bind(&seqs)
+        .bind(&created)
+        .execute(&mut **tx)
+        .await?;
+        stage.wrote(batch.len()).await;
+    }
+    // A group's first member is its admin; one-to-ones have no roles.
+    let rows: Vec<(Uuid, Uuid, &str, OffsetDateTime, i64)> = org
+        .chats
+        .iter()
+        .flat_map(|chat| {
+            chat.members
+                .iter()
+                .zip(&chat.read)
+                .enumerate()
+                .map(move |(i, (member, read))| {
+                    let role = if !chat.direct && i == 0 {
+                        "admin"
+                    } else {
+                        "member"
+                    };
+                    (chat.id, talker(*member), role, chat.created_at, *read)
+                })
+        })
+        .collect();
+    for batch in rows.chunks(BATCH) {
+        let conversations: Vec<Uuid> = batch.iter().map(|r| r.0).collect();
+        let users: Vec<Uuid> = batch.iter().map(|r| r.1).collect();
+        let roles: Vec<&str> = batch.iter().map(|r| r.2).collect();
+        let joined: Vec<OffsetDateTime> = batch.iter().map(|r| r.3).collect();
+        let read: Vec<i64> = batch.iter().map(|r| r.4).collect();
+        sqlx::query(
+            "insert into conversation_members (conversation_id, user_id, role, joined_at, \
+                 history_from, last_read_seq) \
+             select m.conversation_id, m.user_id, m.role, m.joined_at, 0, m.last_read_seq \
+             from unnest($1::uuid[], $2::uuid[], $3::text[], $4::timestamptz[], $5::int8[]) \
+                 as m (conversation_id, user_id, role, joined_at, last_read_seq)",
+        )
+        .bind(&conversations)
+        .bind(&users)
+        .bind(&roles)
+        .bind(&joined)
+        .bind(&read)
+        .execute(&mut **tx)
+        .await?;
+        stage.wrote(batch.len()).await;
+    }
+    for batch in org.chat_messages.chunks(BATCH) {
+        let ids: Vec<Uuid> = batch.iter().map(|m| m.id).collect();
+        let conversations: Vec<Uuid> = batch.iter().map(|m| org.chats[m.chat].id).collect();
+        let seqs: Vec<i64> = batch.iter().map(|m| m.seq).collect();
+        let authors: Vec<Uuid> = batch.iter().map(|m| talker(m.author)).collect();
+        let bodies: Vec<&str> = batch.iter().map(|m| m.body.as_str()).collect();
+        let created: Vec<OffsetDateTime> = batch.iter().map(|m| m.created_at).collect();
+        sqlx::query(
+            "insert into chat_messages (id, conversation_id, seq, author_id, body, created_at) \
+             select * from unnest($1::uuid[], $2::uuid[], $3::int8[], $4::uuid[], $5::text[], \
+                 $6::timestamptz[])",
+        )
+        .bind(&ids)
+        .bind(&conversations)
+        .bind(&seqs)
+        .bind(&authors)
+        .bind(&bodies)
+        .bind(&created)
+        .execute(&mut **tx)
+        .await?;
+        stage.wrote(batch.len()).await;
+    }
     Ok(())
 }
 
