@@ -9,7 +9,7 @@ use std::sync::Arc;
 use reqwest::dns::{Addrs, Name, Resolve, Resolving};
 use url::{Host, Url};
 
-use crate::address::is_public;
+use crate::address::{carried_ipv4, in_network, is_public};
 use crate::fetch::PreviewError;
 
 /// The addresses and ports the fetcher may connect to.
@@ -20,6 +20,8 @@ use crate::fetch::PreviewError;
 pub(crate) struct Policy {
     ip: IpRule,
     port: PortRule,
+    /// Networks refused whatever the rule says.
+    deny: Vec<(IpAddr, u8)>,
 }
 
 #[derive(Clone)]
@@ -43,6 +45,7 @@ impl Policy {
         Policy {
             ip: IpRule::Public,
             port: PortRule::Web,
+            deny: Vec::new(),
         }
     }
 
@@ -54,15 +57,34 @@ impl Policy {
         Policy {
             ip: IpRule::Custom(ip),
             port: PortRule::Custom(port),
+            deny: Vec::new(),
         }
     }
 
+    /// Narrows the policy: addresses in `networks` are refused too, and so are IPv6 addresses
+    /// that deliver to an IPv4 address in them.
+    pub(crate) fn denying(mut self, networks: Vec<(IpAddr, u8)>) -> Policy {
+        self.deny = networks;
+        self
+    }
+
     pub(crate) fn allows_ip(&self, ip: IpAddr) -> bool {
-        match &self.ip {
+        let allowed = match &self.ip {
             IpRule::Public => is_public(ip),
             #[cfg(any(test, feature = "test-util"))]
             IpRule::Custom(rule) => rule(ip),
-        }
+        };
+        allowed && !self.denies(ip)
+    }
+
+    fn denies(&self, ip: IpAddr) -> bool {
+        let carried = match ip {
+            IpAddr::V6(ip) => carried_ipv4(ip).map(IpAddr::V4),
+            IpAddr::V4(_) => None,
+        };
+        self.deny.iter().any(|&(net, len)| {
+            in_network(ip, net, len) || carried.is_some_and(|ipv4| in_network(ipv4, net, len))
+        })
     }
 
     fn allows_port(&self, port: u16) -> bool {
@@ -232,6 +254,53 @@ mod tests {
             policy: Arc::new(Policy::production()),
             names: Names::Fixed(Arc::new(hosts)),
         }
+    }
+
+    fn denying(networks: &[(&str, u8)]) -> Policy {
+        Policy::production().denying(networks.iter().map(|&(net, len)| (ip(net), len)).collect())
+    }
+
+    #[test]
+    fn a_deny_list_narrows_the_policy_in_every_spelling() {
+        let policy = denying(&[("93.184.215.14", 32), ("2606:4700::", 32)]);
+        let check = |url: &str| policy.check(&Url::parse(url).unwrap());
+        for url in [
+            "http://93.184.215.14/",
+            "http://1572394766/",
+            "http://[::ffff:93.184.215.14]/",
+            "http://[::93.184.215.14]/",
+            "http://[64:ff9b::5db8:d70e]/",
+            "http://[2002:5db8:d70e::1]/",
+            "http://[2606:4700:4700::1111]/",
+        ] {
+            assert!(
+                matches!(check(url), Err(PreviewError::AddressNotAllowed)),
+                "{url}"
+            );
+        }
+        for url in [
+            "http://93.184.215.15/",
+            "http://[2606:4701::1]/",
+            "http://[::ffff:1.1.1.1]/",
+        ] {
+            assert!(check(url).is_ok(), "{url}");
+        }
+    }
+
+    #[tokio::test]
+    async fn the_resolver_drops_denied_addresses() {
+        let hosts = [(
+            "site.test".to_owned(),
+            vec![ip("93.184.215.14"), ip("1.1.1.1")],
+        )];
+        let resolver = GuardedResolver {
+            policy: Arc::new(denying(&[("93.184.215.0", 24)])),
+            names: Names::Fixed(Arc::new(std::collections::HashMap::from(hosts))),
+        };
+        assert_eq!(
+            resolve(&resolver, "site.test").await,
+            Ok(vec!["1.1.1.1:0".parse().unwrap()])
+        );
     }
 
     async fn resolve(resolver: &GuardedResolver, name: &str) -> Result<Vec<SocketAddr>, String> {

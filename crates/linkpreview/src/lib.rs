@@ -7,9 +7,11 @@
 //!   v0.0.4 plan's rules:
 //!   - `http` and `https` only, on ports 80 and 443, with no credentials; system proxies are
 //!     ignored;
-//!   - every address must be public ([`is_public`]). IP addresses in URLs are checked before
-//!     connecting. Host names go through a resolver that drops every other address and fails when
-//!     none is left, and connections go only to the addresses it returned;
+//!   - every address must be public ([`is_public`]) and outside the owner's deny list
+//!     ([`FetchConfig::deny`], which the server reads from `BEACON_LINK_PREVIEW_DENY`). IP
+//!     addresses in URLs are checked before connecting. Host names go through a resolver that
+//!     drops every other address and fails when none is left, and connections go only to the
+//!     addresses it returned;
 //!   - redirects are followed by hand, at most 5, each checked again from scratch;
 //!   - 3 seconds to connect, and 6 for the whole preview, image included;
 //!   - HTML is read up to 1 MiB and no further than `</head>`: `og:*`, then `twitter:*`, then

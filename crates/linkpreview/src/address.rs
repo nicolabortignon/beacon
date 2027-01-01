@@ -80,16 +80,34 @@ fn is_public_v6(ip: Ipv6Addr) -> bool {
     if BLOCKED_V6.iter().any(|&net| in_v6(ip, net)) {
         return false;
     }
+    match carried_ipv4(ip) {
+        Some(ipv4) => is_public_v4(ipv4),
+        None => in_v6(ip, GLOBAL_UNICAST),
+    }
+}
+
+/// The IPv4 address an IPv6 address delivers to, for the forms that carry one: IPv4-mapped,
+/// IPv4-compatible, NAT64's well-known prefix and 6to4.
+pub(crate) fn carried_ipv4(ip: Ipv6Addr) -> Option<Ipv4Addr> {
     let bits = ip.to_bits();
-    let last_32_bits = Ipv4Addr::from_bits(bits as u32);
     if in_v6(ip, IPV4_MAPPED) || in_v6(ip, IPV4_COMPATIBLE) || in_v6(ip, NAT64) {
-        return is_public_v4(last_32_bits);
-    }
-    if in_v6(ip, SIX_TO_FOUR) {
+        Some(Ipv4Addr::from_bits(bits as u32))
+    } else if in_v6(ip, SIX_TO_FOUR) {
         // 2002:AABB:CCDD::/48 belongs to AA.BB.CC.DD.
-        return is_public_v4(Ipv4Addr::from_bits((bits >> 80) as u32));
+        Some(Ipv4Addr::from_bits((bits >> 80) as u32))
+    } else {
+        None
     }
-    in_v6(ip, GLOBAL_UNICAST)
+}
+
+/// Whether `ip` is in the network `net`/`len`. Addresses of the other family never are, and
+/// `len` must fit the family (`Fetcher::new` checks).
+pub(crate) fn in_network(ip: IpAddr, net: IpAddr, len: u8) -> bool {
+    match (ip, net) {
+        (IpAddr::V4(ip), IpAddr::V4(net)) => len <= 32 && in_v4(ip, (net, len)),
+        (IpAddr::V6(ip), IpAddr::V6(net)) => len <= 128 && in_v6(ip, (net, len)),
+        _ => false,
+    }
 }
 
 fn in_v4(ip: Ipv4Addr, (net, len): (Ipv4Addr, u8)) -> bool {

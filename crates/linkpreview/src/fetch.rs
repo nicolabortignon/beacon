@@ -3,6 +3,7 @@
 
 use std::error::Error;
 use std::fmt;
+use std::net::IpAddr;
 use std::sync::Arc;
 use std::time::Duration;
 
@@ -78,12 +79,22 @@ impl Default for Limits {
 }
 
 /// How to build a [`Fetcher`].
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, Default)]
 pub struct FetchConfig {
     /// Beacon's version, such as `0.0.4`, for the User-Agent:
     /// `Mozilla/5.0 (compatible; BeaconLinkPreview/<version>)`. It may hold only 1–32 ASCII
     /// letters, digits, dots, hyphens and plus signs, so nothing else can ride along in it.
     pub version: String,
+    /// Networks to refuse on top of everything [`crate::is_public`] refuses, as an address and a
+    /// prefix length (32 for a single IPv4 address). It can only narrow what's allowed, and it
+    /// covers IPv6 addresses that deliver to a denied IPv4 address (IPv4-mapped, IPv4-compatible,
+    /// NAT64 and 6to4).
+    ///
+    /// A link to the server's own public address can reach its router, whose admin page many
+    /// routers serve to their own network; the same goes for machines on a network whose IPv6
+    /// addresses are public. The server reads this list from `BEACON_LINK_PREVIEW_DENY`, and its
+    /// owner should list the server's public IPv4 address and its network's IPv6 prefix there.
+    pub deny: Vec<(IpAddr, u8)>,
 }
 
 /// Why a [`Fetcher`] couldn't be built.
@@ -91,6 +102,8 @@ pub struct FetchConfig {
 pub enum ConfigError {
     #[error("the version must be 1–32 letters, digits, dots, hyphens or plus signs")]
     InvalidVersion,
+    #[error("{0}/{1} isn't a network: prefix lengths go up to 32 for IPv4 and 128 for IPv6")]
+    InvalidDeny(IpAddr, u8),
     #[error("couldn't set up the HTTP client: {0}")]
     Client(String),
 }
@@ -215,7 +228,12 @@ impl Fetcher {
         limits: Limits,
     ) -> Result<Fetcher, ConfigError> {
         let user_agent = user_agent(&config.version)?;
-        let policy = Arc::new(policy);
+        for &(net, len) in &config.deny {
+            if len > if net.is_ipv4() { 32 } else { 128 } {
+                return Err(ConfigError::InvalidDeny(net, len));
+            }
+        }
+        let policy = Arc::new(policy.denying(config.deny.clone()));
         let client = Client::builder()
             .tls_backend_preconfigured(tls_config()?)
             // Stated outright, so another crate enabling reqwest's features can't change them:

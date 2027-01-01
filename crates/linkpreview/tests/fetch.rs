@@ -14,6 +14,7 @@ use url::Url;
 fn config() -> FetchConfig {
     FetchConfig {
         version: "0.0.4".into(),
+        ..FetchConfig::default()
     }
 }
 
@@ -148,6 +149,7 @@ async fn versions_that_could_say_more_are_refused() {
     ] {
         let error = Fetcher::new(FetchConfig {
             version: version.into(),
+            ..config()
         })
         .unwrap_err();
         assert!(
@@ -157,7 +159,8 @@ async fn versions_that_could_say_more_are_refused() {
     }
     assert!(
         Fetcher::new(FetchConfig {
-            version: "0.0.4-rc.1+abc123".into()
+            version: "0.0.4-rc.1+abc123".into(),
+            ..config()
         })
         .is_ok()
     );
@@ -399,6 +402,47 @@ async fn production_refuses_private_ip_literals_however_spelt() {
             "{spelling}: {error:?}"
         );
     }
+}
+
+#[tokio::test]
+async fn the_deny_list_narrows_even_the_test_seam() {
+    let server = Server::start(|_| Reply::html("<title>Reached</title>")).await;
+    let config = FetchConfig {
+        deny: vec![(server.addr.ip(), 32)],
+        ..config()
+    };
+    let fetcher = Fetcher::with_test_seam(config, TestSeam::allowing(server.addr)).unwrap();
+
+    let error = fetcher.preview(&server.url("/")).await.unwrap_err();
+
+    assert!(
+        matches!(error, PreviewError::AddressNotAllowed),
+        "{error:?}"
+    );
+    assert!(server.requests().is_empty());
+}
+
+#[tokio::test]
+async fn deny_lists_hold_only_networks() {
+    for (net, len) in [("1.2.3.4", 33), ("2001:db8::", 129)] {
+        let config = FetchConfig {
+            deny: vec![(net.parse().unwrap(), len)],
+            ..config()
+        };
+        let error = Fetcher::new(config).unwrap_err();
+        assert!(
+            matches!(error, ConfigError::InvalidDeny(..)),
+            "{net}/{len}: {error:?}"
+        );
+    }
+    let config = FetchConfig {
+        deny: vec![
+            ("1.2.3.4".parse().unwrap(), 32),
+            ("2001:db8::".parse().unwrap(), 128),
+        ],
+        ..config()
+    };
+    assert!(Fetcher::new(config).is_ok());
 }
 
 #[tokio::test]
