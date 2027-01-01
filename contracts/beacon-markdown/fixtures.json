@@ -7823,6 +7823,75 @@
     "plainText": "logo home"
   },
   {
+    "name": "a linked image whose alt text holds a mention or link links to the outer destination",
+    "input": "[![shot @[V](user:0190a1b2-c3d4-7e5f-8a9b-0c1d2e3f4a5b)](https://img.test/a.png)](https://site.test) and [![[a](https://a.test) b](https://img.test/b.png)](https://site.test/b)",
+    "ast": [
+      {
+        "type": "paragraph",
+        "children": [
+          {
+            "type": "link",
+            "href": "https://site.test",
+            "children": [
+              {
+                "type": "text",
+                "text": "shot @V"
+              }
+            ]
+          },
+          {
+            "type": "text",
+            "text": " and "
+          },
+          {
+            "type": "link",
+            "href": "https://site.test/b",
+            "children": [
+              {
+                "type": "text",
+                "text": "a b"
+              }
+            ]
+          }
+        ]
+      }
+    ],
+    "mentions": [],
+    "hashtags": [],
+    "links": [
+      "https://site.test",
+      "https://site.test/b"
+    ],
+    "plainText": "shot @V and a b"
+  },
+  {
+    "name": "a link in an image description is the image alt text, its text alone",
+    "input": "![shot [a](https://a.test) and [b][r]](https://img.test/a.png)\n\n[r]: https://r.test",
+    "ast": [
+      {
+        "type": "paragraph",
+        "children": [
+          {
+            "type": "link",
+            "href": "https://img.test/a.png",
+            "children": [
+              {
+                "type": "text",
+                "text": "shot a and b"
+              }
+            ]
+          }
+        ]
+      }
+    ],
+    "mentions": [],
+    "hashtags": [],
+    "links": [
+      "https://img.test/a.png"
+    ],
+    "plainText": "shot a and b"
+  },
+  {
     "name": "an image with an empty alt text",
     "input": "![](https://example.com/a.png)",
     "ast": [
