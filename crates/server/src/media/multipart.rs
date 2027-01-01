@@ -293,9 +293,12 @@ where
 }
 
 /// The file name of a part whose headers are `headers` (the lines between the boundary's line
-/// and the empty line), when it's `form-data` named `file` with a file name.
+/// and the empty line), when it's `form-data` named `file` with a file name: `filename*` when
+/// it can be decoded, as RFC 6266 prefers, otherwise `filename`. Bytes that aren't UTF-8, as in
+/// a name some clients send in Latin-1, are replaced rather than refused; the name is cleaned
+/// before it's kept anyway.
 fn file_name(headers: &[u8]) -> Option<String> {
-    let headers = std::str::from_utf8(headers).ok()?;
+    let headers = String::from_utf8_lossy(headers);
     let disposition = headers.split("\r\n").find_map(|line| {
         let (name, value) = line.split_once(':')?;
         name.trim()
@@ -314,7 +317,32 @@ fn file_name(headers: &[u8]) -> Option<String> {
             .map(|(_, value)| value.clone())
     };
     (value("name")? == "file").then_some(())?;
-    value("filename")
+    value("filename*")
+        .and_then(|encoded| extended_value(&encoded))
+        .or_else(|| value("filename"))
+}
+
+/// An RFC 8187 extended value in UTF-8, such as `UTF-8'fr'caf%C3%A9.pdf`, decoded: `None` for
+/// any other character set, characters that aren't ASCII, a `%` without two hex digits after
+/// it, or bytes that don't make UTF-8.
+fn extended_value(value: &str) -> Option<String> {
+    let mut parts = value.splitn(3, '\'');
+    let (charset, _language, encoded) = (parts.next()?, parts.next()?, parts.next()?);
+    if !charset.eq_ignore_ascii_case("utf-8") || !encoded.is_ascii() {
+        return None;
+    }
+    let hex = |digit: Option<u8>| Some(char::from(digit?).to_digit(16)? as u8);
+    let mut bytes = encoded.bytes();
+    let mut decoded = Vec::with_capacity(encoded.len());
+    while let Some(byte) = bytes.next() {
+        if byte == b'%' {
+            let (high, low) = (hex(bytes.next())?, hex(bytes.next())?);
+            decoded.push(high * 16 + low);
+        } else {
+            decoded.push(byte);
+        }
+    }
+    String::from_utf8(decoded).ok()
 }
 
 /// `name="file"; filename="a.pdf"` as pairs. Quoted values end at the first unescaped quote,
@@ -813,17 +841,76 @@ mod tests {
             Some(String::new())
         );
         assert_eq!(
-            name("form-data; name=\"file\"; filename*=UTF-8''a.txt"),
-            None
-        );
-        assert_eq!(
             file_name(b"content-disposition:form-data;name=file;filename=x"),
             Some("x".to_owned())
         );
+    }
+
+    #[test]
+    fn an_encoded_file_name_wins_when_it_can_be_decoded() {
+        let name = |parameters: &str| {
+            let headers = format!("Content-Disposition: form-data; name=\"file\"; {parameters}");
+            file_name(headers.as_bytes())
+        };
+        let cafe = Some("café.pdf".to_owned());
+
+        // With both, filename* wins, whichever comes first.
         assert_eq!(
-            file_name(b"Content-Disposition: form-data; name=\"file\"; filename=\"\xff\""),
-            None
+            name("filename=\"cafe.pdf\"; filename*=UTF-8''caf%C3%A9.pdf"),
+            cafe
         );
+        assert_eq!(
+            name("FILENAME*=utf-8'fr'caf%c3%a9.pdf; filename=\"cafe.pdf\""),
+            cafe
+        );
+        // Alone.
+        assert_eq!(name("filename*=UTF-8''caf%C3%A9.pdf"), cafe);
+        assert_eq!(name("filename*=UTF-8''a.txt"), Some("a.txt".to_owned()));
+        assert_eq!(
+            name("filename*=UTF-8''%E2%82%AC%201%2C000.pdf"),
+            Some("€ 1,000.pdf".to_owned())
+        );
+
+        // One that can't be decoded gives way to filename, when there is one.
+        for undecodable in [
+            "ISO-8859-1''caf%E9.pdf",
+            "UTF-8''caf%E9.pdf",
+            "UTF-8''caf%C3%A.pdf",
+            "UTF-8''caf%+9.pdf",
+            "UTF-8''cafe.pdf%",
+            "UTF-8''café.pdf",
+            "UTF-8'caf%C3%A9.pdf",
+            "caf%C3%A9.pdf",
+        ] {
+            assert_eq!(
+                name(&format!(
+                    "filename=\"say \\\"hi\\\".pdf\"; filename*={undecodable}"
+                )),
+                Some("say \"hi\".pdf".to_owned()),
+                "{undecodable}"
+            );
+            assert_eq!(
+                name(&format!("filename*={undecodable}")),
+                None,
+                "{undecodable}"
+            );
+        }
+    }
+
+    #[tokio::test]
+    async fn a_latin_1_file_name_is_read_lossily_rather_than_refused() {
+        let sent = [
+            body("--{b}\n"),
+            b"Content-Disposition: form-data; name=\"file\"; filename=\"caf\xe9.pdf\"\r\n\
+              Content-Type: text/plain; charset=\xff\r\n\r\n"
+                .to_vec(),
+            body("x\n--{b}--\n"),
+        ]
+        .concat();
+
+        let read = read(split(&sent, 5)).await.unwrap();
+
+        assert_eq!(read.name, "caf\u{FFFD}.pdf");
     }
 
     #[test]
