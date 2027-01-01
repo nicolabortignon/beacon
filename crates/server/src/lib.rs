@@ -1,6 +1,7 @@
 //! Beacon's server: the HTTP API, database access and web app hosting behind the
 //! `beacon-server` binary.
 
+pub mod announcements;
 pub mod audit;
 pub mod auth;
 pub mod cleanup;

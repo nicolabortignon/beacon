@@ -7,6 +7,15 @@ Each release opens with a one-line summary: a sentence under its heading, before
 
 ## [Unreleased]
 
+Company announcements reach the server: owners and admins pin a post for everyone until it's acknowledged, and see who has (the screens come next).
+
+### Added
+- Company announcements, in the API only for now: organisation owners and admins publish one of their own posts in the company group as an announcement (`POST /api/v1/announcements`), with a title and, unless they say otherwise, a request to acknowledge it. At most 3 announcements are live at once, and each person publishes at most 10 an hour.
+- Pinned until acknowledged: `GET /api/v1/announcements/pending` gives each person the live announcements they haven't acknowledged yet, newest first, with what the announcement banners show (title, excerpt, author, group, time, whether acknowledgement is asked for). `POST /api/v1/announcements/{id}/acknowledge` acknowledges one, or dismisses it when acknowledgement isn't asked for; repeating it changes nothing, and who and when are recorded.
+- Acknowledgement tracking, for an announcement's author and the organisation's owners and admins: how many of its audience have acknowledged it, and who has and who hasn't (`GET /api/v1/announcements/{id}/acknowledgements`). The audience is everyone in the company group who can sign in, but the author: now while it's live, and as it was when it ended.
+- Ending an announcement (`POST /api/v1/announcements/{id}/end`) unpins it for everyone and keeps its report; un-publishing it (`DELETE /api/v1/announcements/{id}`) takes it back. The post stays either way; deleting the post ends its announcement too. Publishing, ending and un-publishing are audited. `GET /api/v1/announcements` lists live and ended announcements.
+- New problem codes: `announcement_exists`, `announcement_limit` and `announcement_ended`.
+
 ## [0.0.12] - 2027-01-01
 
 Your account button is back in the top-right corner.
