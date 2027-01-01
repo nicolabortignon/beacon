@@ -39,9 +39,18 @@ import {ChatComposer, ChatThread} from '../ui/chat';
 
 const centred = style({display: 'flex', flexGrow: 1, justifyContent: 'center', padding: 32});
 
-// S2 gap: S2 has no layout for a page that fills the window. The route asks the app frame for the
-// window's height (staticData.fillsWindow, see AppShell), and this column shares it out: the
-// header and composer take what they need, and the thread, which scrolls inside itself, the rest.
+/*
+ * The conversation page's column.
+ * - S2 gap (S2 1.9.0): S2 has no layout for a page that fills the window (its guidance, and
+ *   Beacon's layout rule 1, have pages scroll as one unit; a chat is the one exception).
+ * - Composes: `ConversationHeader`, Aston's `ChatThread` and `ChatComposer` blocks, S2
+ *   `InlineAlert`, `ProgressCircle`, `IllustratedMessage`.
+ * - Tokens: gap 12, padding 16 (32 from md), a 720px reading column.
+ * - Behaviour: the route asks the app frame for the window's height (`staticData.fillsWindow`,
+ *   see AppShell); the header and composer take what they need and the thread, which scrolls
+ *   inside itself, the rest. Keyboard order: breadcrumbs, menu, thread, composer.
+ * - Exit: an S2 full-height page layout.
+ */
 const page = style({
   display: 'flex',
   flexDirection: 'column',
@@ -158,9 +167,10 @@ function OpenConversation({conversation}: {conversation: Conversation}) {
             </Content>
           </InlineAlert>
         )}
-        {messages.isSuccess ? (
+        {messages.data ? (
           // Drawn once the newest messages are here, so it opens at the unread line (or the
-          // latest message) and doesn't announce what was already there.
+          // latest message) and doesn't announce what was already there. It stays when older
+          // messages fail to load.
           <ChatThread
             messages={content.messages}
             aria-label={`Messages in ${title}`}

@@ -1,4 +1,5 @@
 import {type Conversation, type ConversationMessage, IDEMPOTENCY_KEY_HEADER} from '@beacon/core';
+import {initialsHueFor} from '@beacon/tokens';
 import {act, screen, waitFor, within} from '@testing-library/react';
 import {describe, expect, it} from 'vitest';
 import {
@@ -76,6 +77,51 @@ describe('a conversation', () => {
     expect(within(items[0]!).getByText('this').tagName).toBe('STRONG');
     expect(region.querySelector('b')).toBeNull();
     expect(document.title).toBe('Theo Mensah · Beacon');
+  });
+
+  it('shows people’s initials in their own colour', async () => {
+    renderConversation(directFixture(), [messageFixture(1)]);
+
+    const region = await screen.findByRole('region', {name: 'Messages in Theo Mensah'});
+    expect(within(region).getByText('TM').dataset.hue).toBe(initialsHueFor(member.id));
+    const heading = screen.getByRole('heading', {level: 1, name: 'Theo Mensah'});
+    const header = heading.closest('div')?.parentElement as HTMLElement;
+    expect(within(header).getByText('TM').dataset.hue).toBe(initialsHueFor(member.id));
+  });
+
+  it('explains when its messages can’t be loaded, and tries again', async () => {
+    const {user, api} = renderConversation(directFixture(), [], {
+      [MESSAGES]: () => problem(503, 'busy')
+    });
+
+    expect(await screen.findByText('Messages couldn’t be loaded')).toBeDefined();
+    api.on(MESSAGES, () => json(messagesPageFixture([messageFixture(1)])));
+    await user.click(screen.getByRole('button', {name: 'Try again'}));
+
+    expect(await within(thread()).findByText('Message number 1')).toBeDefined();
+  });
+
+  it('explains when older messages can’t be loaded, and tries again', async () => {
+    const {user, api} = renderConversation(directFixture(), [], {
+      [MESSAGES]: ({url}) =>
+        url.searchParams.get('before')
+          ? problem(503, 'busy')
+          : json(messagesPageFixture(messagesFixture(2, 3), messageId(3)))
+    });
+
+    expect(await screen.findByText('Older messages couldn’t be loaded')).toBeDefined();
+    // The messages already loaded stay.
+    expect(within(thread()).getAllByRole('listitem')).toHaveLength(2);
+    api.on(MESSAGES, ({url}) =>
+      url.searchParams.get('before')
+        ? json(messagesPageFixture(messagesFixture(2)))
+        : json(messagesPageFixture(messagesFixture(2, 3), messageId(3)))
+    );
+    await user.click(screen.getByRole('button', {name: 'Try again'}));
+
+    await waitFor(() => expect(within(thread()).getAllByRole('listitem')).toHaveLength(4));
+    expect(screen.queryByText('Older messages couldn’t be loaded')).toBeNull();
+    expect(screen.queryByText('Messages couldn’t be loaded')).toBeNull();
   });
 
   it('marks where unread messages start, and marks them read', async () => {
@@ -227,7 +273,11 @@ describe('a conversation', () => {
       'GET /api/v1/conversations': () => json(conversationsPageFixture([directFixture()]))
     });
 
-    await user.click(await screen.findByRole('link', {name: 'All conversations'}));
+    const breadcrumbs = await screen.findByRole('navigation', {name: 'Breadcrumbs'});
+    expect(within(breadcrumbs).getAllByText('Theo Mensah').length).toBeGreaterThan(0);
+    // S2 draws the crumbs twice, once to measure them.
+    const [chat] = within(breadcrumbs).getAllByRole('link', {name: 'Chat'});
+    await user.click(chat!);
 
     await waitFor(() => expect(router.state.location.pathname).toBe('/chat'));
     expect(document.querySelector('[data-fills-window]')).toBeNull();
@@ -279,6 +329,36 @@ describe('a group conversation', () => {
       userId: owner.id
     });
     expect(await screen.findByText('You left Design team.')).toBeDefined();
+  });
+
+  it('says so when its people can’t be loaded', async () => {
+    const {user} = renderConversation(group, [], {[MEMBERS]: () => problem(503, 'busy')});
+
+    await user.click(await screen.findByRole('button', {name: 'More actions'}));
+    await user.click(await screen.findByRole('menuitem', {name: 'People'}));
+
+    const dialog = await screen.findByRole('dialog', {name: 'People (3)'});
+    expect(
+      await within(dialog).findByText('The people in this conversation couldn’t be loaded')
+    ).toBeDefined();
+  });
+
+  it('stays open, and says why, when leaving fails', async () => {
+    const {user, router} = renderConversation(group, [], {
+      'DELETE /api/v1/conversations/:id/members/:userId': () => problem(503, 'busy')
+    });
+
+    await user.click(await screen.findByRole('button', {name: 'More actions'}));
+    await user.click(await screen.findByRole('menuitem', {name: /^Leave conversation/}));
+    const dialog = await screen.findByRole('alertdialog', {name: 'Leave Design team?'});
+    await user.click(within(dialog).getByRole('button', {name: 'Leave'}));
+
+    expect(
+      await screen.findByText(
+        'You couldn’t leave Design team. Beacon ran into a problem. Try again in a moment.'
+      )
+    ).toBeDefined();
+    expect(router.state.location.pathname).toBe(`/chat/${group.id}`);
   });
 
   it('offers a one-to-one’s profile instead', async () => {

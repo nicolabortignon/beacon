@@ -2,6 +2,8 @@ import {type Conversation, conversationTitle} from '@beacon/core';
 import {
   ActionMenu,
   AlertDialog,
+  Breadcrumb,
+  Breadcrumbs,
   Button,
   ButtonGroup,
   Content,
@@ -9,15 +11,11 @@ import {
   DialogContainer,
   Heading,
   InlineAlert,
-  LinkButton,
   ListView,
   ListViewItem,
   MenuItem,
-  Text,
-  Tooltip,
-  TooltipTrigger
+  Text
 } from '@react-spectrum/s2';
-import ChevronLeftIcon from '@react-spectrum/s2/icons/ChevronLeft';
 import LeaveIcon from '@react-spectrum/s2/icons/Leave';
 import UserIcon from '@react-spectrum/s2/icons/User';
 import UserGroupIcon from '@react-spectrum/s2/icons/UserGroup';
@@ -37,9 +35,21 @@ import {toast} from '../lib/toast';
 import {forgetConversation} from './chatCache';
 import {conversationSubtitle, otherPerson} from './conversationItem';
 
-// S2 gap: S2 has no page header for a conversation. This lays out S2 parts (LinkButton,
-// Heading, ActionMenu) and Beacon's Initials (the person avatar, until photos arrive) in one row
-// with the style macro.
+/*
+ * The top of a conversation's page.
+ * - S2 gap (S2 1.9.0): no page header pattern to take whole; composed of S2 parts instead.
+ * - Composes: S2 `Breadcrumbs` (Chat › the conversation, the way back up, as the playbook's §4.5
+ *   has for pages below a section root), Beacon's `PageHeading` (S2 `Heading`), `Initials` (the
+ *   person avatar until Canopus's shared one replaces it), S2 `ActionMenu`, `Dialog`,
+ *   `AlertDialog` and `ListView`.
+ * - Tokens: `title-lg` for the title, Geist Mono 12/16 in `gray-700` for the line under it, gaps
+ *   of 4 and 12.
+ * - Behaviour: the title is the page's h1, focused after navigating; More actions is S2's menu
+ *   button (arrow keys, Escape); dialogs trap and return focus (S2).
+ * - Exit: an S2 page header or `PersonAvatar` in its slot.
+ */
+const header = style({display: 'flex', flexDirection: 'column', gap: 4, minWidth: 0});
+
 const row = style({display: 'flex', alignItems: 'center', gap: 12, minWidth: 0});
 
 const titles = style({display: 'flex', flexDirection: 'column', flexGrow: 1, minWidth: 0});
@@ -58,8 +68,8 @@ const subtitle = style({
 type OpenDialog = 'people' | 'leave' | null;
 
 /**
- * The top of a conversation's page: back to the list, who it's with (the page's heading), a line
- * about them, and More actions: View profile (one-to-ones), People and Leave conversation
+ * The top of a conversation's page: the way back to Chat, who it's with (the page's heading), a
+ * line about them, and More actions: View profile (one-to-ones), People and Leave conversation
  * (groups).
  */
 export function ConversationHeader({conversation}: {conversation: Conversation}) {
@@ -68,48 +78,47 @@ export function ConversationHeader({conversation}: {conversation: Conversation})
   const line = conversationSubtitle(conversation);
   const [dialog, setDialog] = useState<OpenDialog>(null);
   return (
-    <div className={row}>
-      {/* Icon-only, as a back control at the start of the row: named, with a tooltip. */}
-      <TooltipTrigger>
-        <LinkButton
-          href="/chat"
-          variant="secondary"
-          fillStyle="outline"
-          aria-label="All conversations">
-          <ChevronLeftIcon />
-        </LinkButton>
-        <Tooltip>All conversations</Tooltip>
-      </TooltipTrigger>
-      <Initials name={title} id={other?.user.id} />
-      <div className={titles}>
-        <PageHeading styles={heading}>{title}</PageHeading>
-        {line && <p className={subtitle}>{line}</p>}
+    <div className={header}>
+      <nav aria-label="Breadcrumbs">
+        <Breadcrumbs size="M">
+          <Breadcrumb id="chat" href="/chat">
+            Chat
+          </Breadcrumb>
+          <Breadcrumb id="conversation">{title}</Breadcrumb>
+        </Breadcrumbs>
+      </nav>
+      <div className={row}>
+        <Initials name={title} id={other?.user.id} />
+        <div className={titles}>
+          <PageHeading styles={heading}>{title}</PageHeading>
+          {line && <p className={subtitle}>{line}</p>}
+        </div>
+        <ActionMenu
+          aria-label="More actions"
+          align="end"
+          onAction={key => {
+            if (key === 'people' || key === 'leave') setDialog(key);
+          }}>
+          {other ? (
+            <MenuItem id="profile" href={personHref(other.user.id)} textValue="View profile">
+              <UserIcon />
+              <Text slot="label">View profile</Text>
+            </MenuItem>
+          ) : null}
+          {conversation.kind === 'group' ? (
+            <MenuItem id="people" textValue="People">
+              <UserGroupIcon />
+              <Text slot="label">People</Text>
+            </MenuItem>
+          ) : null}
+          {conversation.viewer.canLeave ? (
+            <MenuItem id="leave" textValue="Leave conversation">
+              <LeaveIcon />
+              <Text slot="label">Leave conversation…</Text>
+            </MenuItem>
+          ) : null}
+        </ActionMenu>
       </div>
-      <ActionMenu
-        aria-label="More actions"
-        align="end"
-        onAction={key => {
-          if (key === 'people' || key === 'leave') setDialog(key);
-        }}>
-        {other ? (
-          <MenuItem id="profile" href={personHref(other.user.id)} textValue="View profile">
-            <UserIcon />
-            <Text slot="label">View profile</Text>
-          </MenuItem>
-        ) : null}
-        {conversation.kind === 'group' ? (
-          <MenuItem id="people" textValue="People">
-            <UserGroupIcon />
-            <Text slot="label">People</Text>
-          </MenuItem>
-        ) : null}
-        {conversation.viewer.canLeave ? (
-          <MenuItem id="leave" textValue="Leave conversation">
-            <LeaveIcon />
-            <Text slot="label">Leave conversation…</Text>
-          </MenuItem>
-        ) : null}
-      </ActionMenu>
       <DialogContainer onDismiss={() => setDialog(null)}>
         {dialog === 'people' && (
           <PeopleDialog conversation={conversation} close={() => setDialog(null)} />

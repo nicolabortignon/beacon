@@ -120,8 +120,10 @@ const separator = style({
   color: 'neutral-subdued'
 });
 
-// The unread line: its words between two rules, in the accent colour so it stands out from the day
-// separators. Metadata, so Geist Mono at a fixed 12px.
+// The unread line: its words between two rules, neutral (accent is for the one primary action,
+// Send; the playbook's A19). Metadata, so Geist Mono at a fixed 12px in neutral-subdued; the rules
+// are S2's medium Divider (2px, gray-200). Not S2's Divider itself: it draws an <hr>, which can't
+// go inside the heading that lets screen readers jump to the line.
 const unreadLine = style({
   display: 'flex',
   alignItems: 'center',
@@ -131,13 +133,14 @@ const unreadLine = style({
   fontSize: '[12px]',
   lineHeight: '[16px]',
   fontWeight: 'normal',
-  color: {default: 'accent', forcedColors: 'ButtonText'}
+  color: {default: 'neutral-subdued', forcedColors: 'ButtonText'}
 });
 
 const unreadRule = style({
   flexGrow: 1,
-  height: '[1px]',
-  backgroundColor: {default: 'accent', forcedColors: 'ButtonText'}
+  height: '[2px]',
+  borderRadius: 'full',
+  backgroundColor: {default: 'gray-200', forcedColors: 'ButtonBorder'}
 });
 
 /** A day's groups, split where the unread line goes: it comes before the second part. */
@@ -505,7 +508,7 @@ function MessageItem({
     return (
       <li className={className}>
         <div className={groupStart}>
-          <Initials name={message.authorName} />
+          <Initials name={message.authorName} id={message.authorId} />
           <div className={groupColumn}>
             {visibleHeader}
             {body}

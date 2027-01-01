@@ -63,14 +63,21 @@ export function startRefusal(error: unknown): string {
 }
 
 /**
- * Choosing who to chat with, composed of S2 parts: a SearchField finds people in the directory
- * (the reader left out), matches are listed in a ListView, and each one chosen (pressing a match,
- * or Enter in the field for the first) joins a TagGroup, where they can be removed. One person
- * starts (or opens) the one-to-one with them; two or more start a group, which can be named.
+ * Choosing who to chat with. One person starts (or opens) the one-to-one with them; two or more
+ * start a group, which can be named.
+ * - S2 gap (S2 1.9.0): no multi-person picker. `ComboBox` picks one value and always allows an
+ *   empty collection, so clearing it after each choice reopens an empty "No results" list, which
+ *   hides the rest of the dialog from screen readers; `Picker` can't search.
+ * - Composes (all S2): `SearchField` (Enter chooses the first match), a `ListView` of matches
+ *   (pressing one chooses it; the reader and anyone chosen are left out), a `TagGroup` of the
+ *   people chosen (removable), a `TextField` for the group's name, in a `Dialog`.
+ * - Tokens: a 16 gap; S2's own inside each part.
+ * - Behaviour: Tab moves field → matches (arrow keys, Enter) → chosen tags (Delete removes) →
+ *   name → buttons; refusals show in an `InlineAlert` that takes focus.
+ * - Exit: an S2 people picker (a multi-select `ComboBox` with tags).
  *
- * Not S2's ComboBox: it picks one value, and reopens its (empty) list whenever its text changes,
- * which hides the dialog from screen readers after each choice. S2's Dialog renders its children
- * more than once, so the state lives here, in the component that renders it.
+ * S2's Dialog renders its children more than once, so the state lives here, in the component
+ * that renders it.
  */
 function NewChatDialog({close}: {close: () => void}) {
   const queryClient = useQueryClient();

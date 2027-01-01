@@ -23,7 +23,7 @@
 | `/chat` | `routes/chat.tsx`, `ChatPage` (replaces Coming soon) | A normal page (`PageLayout`, narrow column): heading "Chat", a **New chat** button beside it, the `ConversationList`, then **Show more conversations** (`useShowMore`). It grows with its rows and the window scrolls (layout rule 1). |
 | `/chat/$id` | `routes/chat-conversation.tsx`, `ConversationPage` | **Fills the window below the header** (and above the tab bar on narrow screens): a header row, then `ChatThread`, which scrolls inside itself, then `ChatComposer` at the foot. |
 
-- **Separate pages at every width.** On narrow and wide screens alike, the list and a conversation are two pages; a conversation's header has a back link to the list ("All conversations", a chevron). The side navigation and tab bar mark Chat on both.
+- **Separate pages at every width.** On narrow and wide screens alike, the list and a conversation are two pages; a conversation's breadcrumbs lead back to the list. The side navigation and tab bar mark Chat on both.
 - **The conversation page is the one exception to layout rule 1.** The route says so with `staticData: {fillsWindow: true}`; `AppShell` (Aston's shell) reads it from the matched routes and then sizes its grid to the window (`height: 100dvh`, main row `minmax(0, 1fr)`) instead of `minHeight: 100vh`. Nothing else in the shell changes: the footer stays after the content (under the composer), the header and tab bar stay where they are, and no new sticky bar is added. `docs/ui/layout-rules.md` gets a line naming the exception.
 - `/chat/$id` with an ID that isn't a UUID is the not-found page (no request). Its loader prefetches the conversation, so the heading (the focus target after navigating) is there on arrival; errors are left to the page.
 - Links: `chatHref(id)` → `/chat/{id}` (`lib/links.ts`, type `ChatHref`, added to `RouterConfig`'s `href` union in `AppShell.tsx`).
@@ -39,7 +39,7 @@
 
 ### The conversation page
 
-- **Header row:** a back link (icon only, named "All conversations", with a tooltip), the conversation's initials through Beacon's `Initials` (a one-to-one's person in their colour, a group grey; Canopus's shared person avatar replaces it in one place), the title as the page's `h1` (`conversationTitle` from `@beacon/core`), and under it, in Geist Mono: a one-to-one's job line (`roleLine`) or "Account deactivated"; a group's "N people". A **More actions** menu (S2 `ActionMenu`): **View profile** (one-to-ones), **People** (groups: a dialog, "People (N)", listing everyone from `GET /conversations/{id}/members` in an S2 `ListView`, each linking to their profile, with "Admin", "Deactivated" and their job line) and **Leave conversation…** (groups, `viewer.canLeave`).
+- **Header:** S2 `Breadcrumbs` (Chat › the conversation, in a "Breadcrumbs" landmark: the way back up, as the playbook's §4.5 has for pages below a section root), then a row: the conversation's initials through Beacon's `Initials` (a one-to-one's person in their colour, a group grey; Canopus's shared person avatar replaces it in one place), the title as the page's `h1` (`conversationTitle` from `@beacon/core`), and under it, in Geist Mono: a one-to-one's job line (`roleLine`) or "Account deactivated"; a group's "N people". A **More actions** menu (S2 `ActionMenu`): **View profile** (one-to-ones), **People** (groups: a dialog, "People (N)", listing everyone from `GET /conversations/{id}/members` in an S2 `ListView`, each linking to their profile, with "Admin", "Deactivated" and their job line) and **Leave conversation…** (groups, `viewer.canLeave`).
 - **Leaving:** an S2 `AlertDialog` ("Leave {title}?" / "You'll stop getting its messages, and you can only come back if someone adds you again." / Leave, Cancel), as groups ask → `DELETE /conversations/{id}/members/{me}` → the list opens, the conversation leaves every cache, the badge is checked, and a toast says "You left {title}."
 - **Thread:** `ChatThread`, keyed by conversation, `aria-label` "Messages in {title}", `headingLevel` 2; `lastReadMessageId` as below; `onLoadOlder` while the oldest page's `olderCursor` isn't null; `onRetry` for failed messages.
 - **Composer:** `ChatComposer`, `aria-label` "Message {title}", `maxLength` `CHAT_LIMITS.messageMaxLength`, `isDisabled` `!viewer.canSend`, `disabledReason` `cannotSendReason(conversation)` from `@beacon/core` (today: a one-to-one whose other person is deactivated: "{Name}'s account is deactivated, so they can't receive messages.").
@@ -102,7 +102,7 @@ The Chat tab and side navigation item already show `UnreadCounts.chat` (Aston's 
 
 - The list is an S2 `ListView`: one tab stop, arrow keys between rows, Enter opens; each row reads "Design team, 3 unread, 5 minutes ago. Ben Carter: …" (the block).
 - The conversation's title is the page's `h1`, focused after navigating (as every page). The thread is a labelled, focusable region that keyboard users can scroll; day separators and "Unread messages" are headings; others' new messages are announced once through the shared announcer (the block). The composer is labelled "Message {title}", Enter sends and Shift+Enter adds a line; a disabled composer says why, tied to the field.
-- The back link, the menu and every dialog control have names; dialogs trap and return focus (S2). A failed message's **Try again** is described by the message it retries.
+- The breadcrumbs (a "Breadcrumbs" landmark), the menu and every dialog control have names; dialogs trap and return focus (S2). A failed message's **Try again** is described by the message it retries.
 - Sizes and fonts as everywhere: metadata in Geist Mono at 12px, targets at least 24 px.
 
 ### Copy (shared with Avior where it applies)
@@ -111,17 +111,20 @@ Every user-facing string is listed in the branch's report, so Aston can reconcil
 
 ### Spectrum (S2 first)
 
-**S2 components used:** `Button` (New chat, Message, Show more, Try again), `LinkButton` (back, Go to Chat), `Tooltip`/`TooltipTrigger` (the back link), `ActionMenu` and `MenuItem` (More actions), `Dialog`, `DialogContainer`, `AlertDialog` (leaving), `SearchField`, `ListView`/`ListViewItem` (matching people; a group's people), `TagGroup`/`Tag` (people chosen), `TextField` (group name), `InlineAlert`, `IllustratedMessage`, `ProgressCircle`, `Toast` (through `lib/toast.ts`), `Heading`, `Text`; S2 workflow icons (`New`, `Chat`, `ChevronLeft`, `User`, `UserGroup`, `Leave`). The list is Aston's `ConversationList`, on S2's `ListView`.
+**S2 components used:** `Button` (New chat, Message, Show more, Try again), `LinkButton` (Go to Chat), `Breadcrumbs`/`Breadcrumb` (the way back to Chat), `ActionMenu` and `MenuItem` (More actions), `Dialog`, `DialogContainer`, `AlertDialog` (leaving), `SearchField`, `ListView`/`ListViewItem` (matching people; a group's people), `TagGroup`/`Tag` (people chosen), `TextField` (group name), `InlineAlert`, `IllustratedMessage`, `ProgressCircle`, `Toast` (through `lib/toast.ts`), `Heading`, `Text`; S2 workflow icons (`New`, `Chat`, `User`, `UserGroup`, `Leave`). The list is Aston's `ConversationList`, on S2's `ListView`.
 
 **Custom pieces, and the S2 they don't fit:**
 
 | Piece | S2 considered | Why it doesn't fit |
 |---|---|---|
-| The conversation page's column (`routes/chat-conversation.tsx`) | `PageLayout`-style pages, S2 `page` styles | S2 has no layout for a page that fills the window; it's a flex column (style macro) sharing the window's height between the header, the thread and the composer. |
-| The conversation header row (`chat/ConversationHeader.tsx`) | `Breadcrumbs`, `Header` | Breadcrumbs would repeat the title that the `h1` already is; it's a row of S2 parts (`LinkButton`, `Heading`, `ActionMenu`) and `Initials`, laid out with the macro. |
-| The people picker (`chat/NewChatDialog.tsx`) | `ComboBox`, `Picker` | Both pick one value; `ComboBox` also reopens its (empty) list whenever its text changes, which hides the dialog from screen readers after each choice. Composed instead of `SearchField` + `ListView` + `TagGroup`, all S2. |
+| The conversation page's column (`routes/chat-conversation.tsx`) | `PageLayout`-style pages | S2 has no layout for a page that fills the window (its guidance has pages scroll as one unit; a chat is the exception). A flex column (style macro) shares the window's height between the header, the thread and the composer. |
+| The conversation header (`chat/ConversationHeader.tsx`) | A page header to take whole | None in S2; composed of S2 `Breadcrumbs`, `Heading`, `ActionMenu`, `Dialog`, `AlertDialog`, `ListView`, with `Initials`, laid out with the macro. |
+| The people picker (`chat/NewChatDialog.tsx`) | `ComboBox` (the playbook's A12 suggestion), `Picker` | `ComboBox` picks one value and always allows an empty collection (S2 1.9.0 sets `allowsEmptyCollection`), so clearing it after each choice reopens an empty "No results" list that hides the rest of the dialog from screen readers; `Picker` can't search. Composed of `SearchField` + `ListView` + `TagGroup`, all S2. |
+| The unread line in `ChatThread` (Aston's block) | `Divider` | S2's `Divider` draws an `<hr>`, which can't go inside the heading screen readers jump to; the same rule in S2's Divider tokens (2px, `gray-200`), words in Geist Mono `neutral-subdued` (neutral, per the playbook's A19). |
 | The thread and composer | (Aston's blocks) | Their S2 gaps are documented in `apps/web/src/ui/chat/`: no chat message list or growing message field in S2. |
 | Message bodies | — | The posts' `BeaconMarkdown` renderer (S2 `Link` for links and mentions). |
+
+Each custom piece starts with a comment naming its S2 gap, what it composes, its tokens, its behaviour and its exit (the playbook's §5.2).
 
 Avatars: every initials circle goes through `Initials` (the header) or the blocks (`ConversationList`, `ChatThread`), so Canopus's shared person avatar can replace them at once.
 

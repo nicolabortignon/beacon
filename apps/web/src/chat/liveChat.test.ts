@@ -118,6 +118,17 @@ describe('message.created', () => {
     await vi.waitFor(() => expect(countsAsked()).toBe(1));
   });
 
+  it('counts up to 100 from 99', async () => {
+    const {queryClient, socket} = await setUp([directFixture(1, {unreadCount: 99})]);
+
+    socket.send('message.created', {
+      conversationId: direct,
+      message: messageFixture(5, {conversationId: direct})
+    });
+
+    await vi.waitFor(() => expect(listed(queryClient)[0]?.unreadCount).toBe(100));
+  });
+
   it('stops counting at 100, which stands for "99+"', async () => {
     const {queryClient, socket} = await setUp([directFixture(1, {unreadCount: 100})]);
 
