@@ -915,8 +915,9 @@ async fn the_pieces_a_preview_reads_are_counted_across_its_images() {
 }
 
 #[tokio::test]
-async fn endless_interim_responses_time_out_early() {
-    // The HTTP client skips 1xx responses, however many come, without a word to the fetcher.
+async fn endless_interim_responses_are_cut_off() {
+    // hyper skips 1xx responses, however many come; the fetcher counts them and stops after 8,
+    // where reqwest went on for as long as the wait for headers lasted.
     let server = Server::start_on_own_thread(|_| Reply::EarlyHints);
     let limits = Limits {
         headers_timeout: Duration::from_secs(1),
@@ -928,12 +929,12 @@ async fn endless_interim_responses_time_out_early() {
     let (preview, cpu, wall) = measure(fetcher.preview(&server.url("/"))).await;
 
     let error = preview.unwrap_err();
-    assert!(matches!(error, PreviewError::Timeout), "{error:?}");
-    // About a second of each in a release build. In a debug build, parsing is slow enough that
-    // the runtime's one thread looks at its timers only 2 or 3 seconds later; a fetcher without
-    // the limit would go on for all 30.
-    assert!(wall < Duration::from_secs(15), "took {wall:?}");
-    assert!(cpu < Duration::from_secs(10), "used {cpu:?} of CPU");
+    assert!(
+        matches!(error, PreviewError::TooManyInterimResponses),
+        "{error:?}"
+    );
+    assert!(wall < Duration::from_millis(500), "took {wall:?}");
+    assert!(cpu < Duration::from_millis(500), "used {cpu:?} of CPU");
 }
 
 #[tokio::test]
@@ -1140,6 +1141,12 @@ async fn the_production_limits_are_the_plans() {
             max_body_frames: 16 * 1024,
             headers_timeout: Duration::from_secs(3),
             max_concurrent: 2,
+            max_bytes: 8 * MIB,
+            max_reads: 8 * 1024,
+            max_tls_records: 16 * 1024,
+            max_header_bytes: 64 * 1024,
+            max_headers: 100,
+            max_interim_responses: 8,
         }
     );
 }

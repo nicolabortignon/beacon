@@ -1,12 +1,10 @@
 //! Where the fetcher may connect: the address and port policy, and the resolver that applies it
 //! to every host name before a connection opens.
 
-use std::error::Error;
 use std::io;
-use std::net::{IpAddr, SocketAddr};
+use std::net::IpAddr;
 use std::sync::Arc;
 
-use reqwest::dns::{Addrs, Name, Resolve, Resolving};
 use url::{Host, Url};
 
 use crate::address::{carried_ipv4, in_network, is_public};
@@ -97,8 +95,8 @@ impl Policy {
 
     /// Everything about `url` that can be checked before connecting: `http` or `https` without
     /// credentials, an allowed port, and an allowed address when the host is an IP address.
-    /// reqwest connects to IP addresses without asking the resolver, so this is their only check;
-    /// host names are checked as they resolve.
+    /// IP addresses never go through the resolver, so this is their check (the client checks
+    /// again before connecting); host names are checked as they resolve.
     pub(crate) fn check(&self, url: &Url) -> Result<(), PreviewError> {
         if !matches!(url.scheme(), "http" | "https")
             || !url.username().is_empty()
@@ -164,8 +162,8 @@ pub(crate) enum ResolveError {
 /// Addresses a name may give, at most: each may cost a connection attempt.
 const MAX_ADDRESSES: usize = 8;
 
-/// reqwest's resolver: it keeps only the first 8 addresses the policy allows, and fails when none
-/// are left. reqwest connects only to the addresses it returns, so a name is resolved once per
+/// The resolver: it keeps only the first 8 addresses the policy allows, and fails when none are
+/// left. The client connects only to the addresses it returns, so a name is resolved once per
 /// connection and the addresses checked are the addresses used.
 ///
 /// The fetcher's time limits cover resolving, which is part of connecting. The system resolver's
@@ -175,36 +173,27 @@ pub(crate) struct GuardedResolver {
     pub(crate) names: Names,
 }
 
-impl Resolve for GuardedResolver {
-    fn resolve(&self, name: Name) -> Resolving {
-        let policy = self.policy.clone();
-        let names = self.names.clone();
-        let name = name.as_str().to_owned();
-        Box::pin(async move {
-            let found = names
-                .lookup(&name)
-                .await
-                .map_err(ResolveError::Unresolved)?;
-            let allowed: Vec<SocketAddr> = found
-                .iter()
-                .filter(|&&ip| policy.allows_ip(ip))
-                .take(MAX_ADDRESSES)
-                // Port 0 makes reqwest use the URL's port.
-                .map(|&ip| SocketAddr::new(ip, 0))
-                .collect();
-            if allowed.is_empty() {
-                let error = if found.is_empty() {
-                    ResolveError::Unresolved(io::Error::new(
-                        io::ErrorKind::NotFound,
-                        "no addresses",
-                    ))
-                } else {
-                    ResolveError::Blocked
-                };
-                return Err(Box::new(error) as Box<dyn Error + Send + Sync>);
-            }
-            Ok(Box::new(allowed.into_iter()) as Addrs)
-        })
+impl GuardedResolver {
+    pub(crate) async fn resolve(&self, name: &str) -> Result<Vec<IpAddr>, ResolveError> {
+        let found = self
+            .names
+            .lookup(name)
+            .await
+            .map_err(ResolveError::Unresolved)?;
+        let allowed: Vec<IpAddr> = found
+            .iter()
+            .copied()
+            .filter(|&ip| self.policy.allows_ip(ip))
+            .take(MAX_ADDRESSES)
+            .collect();
+        if allowed.is_empty() {
+            return Err(if found.is_empty() {
+                ResolveError::Unresolved(io::Error::new(io::ErrorKind::NotFound, "no addresses"))
+            } else {
+                ResolveError::Blocked
+            });
+        }
+        Ok(allowed)
     }
 }
 
@@ -306,7 +295,7 @@ mod tests {
         };
         assert_eq!(
             resolve(&resolver, "site.test").await,
-            Ok(vec!["1.1.1.1:0".parse().unwrap()])
+            Ok(vec![ip("1.1.1.1")])
         );
     }
 
@@ -317,17 +306,15 @@ mod tests {
             .collect();
         let addresses: Vec<&str> = addresses.iter().map(String::as_str).collect();
         let resolver = resolver(&[("many.test", &addresses)]);
-        let first_8: Vec<SocketAddr> = (1..=8)
-            .map(|n| format!("93.184.215.{n}:0").parse().unwrap())
-            .collect();
+        let first_8: Vec<IpAddr> = (1..=8).map(|n| ip(&format!("93.184.215.{n}"))).collect();
         assert_eq!(resolve(&resolver, "many.test").await, Ok(first_8));
     }
 
-    async fn resolve(resolver: &GuardedResolver, name: &str) -> Result<Vec<SocketAddr>, String> {
-        match resolver.resolve(name.parse().unwrap()).await {
-            Ok(addresses) => Ok(addresses.collect()),
-            Err(error) => Err(error.to_string()),
-        }
+    async fn resolve(resolver: &GuardedResolver, name: &str) -> Result<Vec<IpAddr>, String> {
+        resolver
+            .resolve(name)
+            .await
+            .map_err(|error| error.to_string())
     }
 
     #[tokio::test]
@@ -344,10 +331,7 @@ mod tests {
         )]);
         assert_eq!(
             resolve(&resolver, "mixed.test").await,
-            Ok(vec![
-                "93.184.215.14:0".parse().unwrap(),
-                "[2606:4700:4700::1111]:0".parse().unwrap()
-            ])
+            Ok(vec![ip("93.184.215.14"), ip("2606:4700:4700::1111")])
         );
     }
 
@@ -357,33 +341,12 @@ mod tests {
             ("private.test", &["10.0.0.1", "fd00::1"]),
             ("empty.test", &[]),
         ]);
-        let blocked = resolver
-            .resolve("private.test".parse().unwrap())
-            .await
-            .err()
-            .unwrap();
-        assert!(matches!(
-            blocked.downcast_ref(),
-            Some(ResolveError::Blocked)
-        ));
-        let empty = resolver
-            .resolve("empty.test".parse().unwrap())
-            .await
-            .err()
-            .unwrap();
-        assert!(matches!(
-            empty.downcast_ref(),
-            Some(ResolveError::Unresolved(_))
-        ));
-        let missing = resolver
-            .resolve("missing.test".parse().unwrap())
-            .await
-            .err()
-            .unwrap();
-        assert!(matches!(
-            missing.downcast_ref(),
-            Some(ResolveError::Unresolved(_))
-        ));
+        let blocked = resolver.resolve("private.test").await.err().unwrap();
+        assert!(matches!(blocked, ResolveError::Blocked));
+        let empty = resolver.resolve("empty.test").await.err().unwrap();
+        assert!(matches!(empty, ResolveError::Unresolved(_)));
+        let missing = resolver.resolve("missing.test").await.err().unwrap();
+        assert!(matches!(missing, ResolveError::Unresolved(_)));
     }
 
     #[tokio::test]
@@ -392,14 +355,7 @@ mod tests {
             policy: Arc::new(Policy::production()),
             names: Names::System,
         };
-        let error = resolver
-            .resolve("localhost".parse().unwrap())
-            .await
-            .err()
-            .unwrap();
-        assert!(
-            matches!(error.downcast_ref(), Some(ResolveError::Blocked)),
-            "{error}"
-        );
+        let error = resolver.resolve("localhost").await.err().unwrap();
+        assert!(matches!(error, ResolveError::Blocked), "{error}");
     }
 }

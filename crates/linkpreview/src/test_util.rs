@@ -17,18 +17,21 @@ use std::collections::HashMap;
 use std::net::{IpAddr, SocketAddr};
 use std::sync::Arc;
 
+use rustls::pki_types::CertificateDer;
+
 use crate::address::is_public;
 pub use crate::fetch::Limits;
 use crate::fetch::{ConfigError, FetchConfig, Fetcher};
 use crate::guard::{Names, Policy};
 
 /// What a test fetcher does differently from production: which addresses and ports it may reach,
-/// how names resolve, and its limits.
+/// how names resolve, its limits, and which certificates it trusts.
 pub struct TestSeam {
     allow_ip: Arc<dyn Fn(IpAddr) -> bool + Send + Sync>,
     allow_port: Arc<dyn Fn(u16) -> bool + Send + Sync>,
     hosts: HashMap<String, Vec<IpAddr>>,
     limits: Limits,
+    roots: Vec<CertificateDer<'static>>,
 }
 
 impl TestSeam {
@@ -41,6 +44,7 @@ impl TestSeam {
             allow_port: Arc::new(move |port| matches!(port, 80 | 443) || port == server.port()),
             hosts: HashMap::new(),
             limits: Limits::DEFAULT,
+            roots: Vec::new(),
         }
     }
 
@@ -56,6 +60,12 @@ impl TestSeam {
         self.limits = limits;
         self
     }
+
+    /// Trusts `certificate` (DER) as a root, besides Mozilla's, for a local TLS server.
+    pub fn trusting(mut self, certificate: &[u8]) -> TestSeam {
+        self.roots.push(CertificateDer::from(certificate.to_vec()));
+        self
+    }
 }
 
 impl Fetcher {
@@ -67,6 +77,7 @@ impl Fetcher {
             policy,
             Names::Fixed(Arc::new(seam.hosts)),
             seam.limits,
+            seam.roots,
         )
     }
 }

@@ -7,6 +7,14 @@ Each release opens with a one-line summary: a sentence under its heading, before
 
 ## [Unreleased]
 
+## [0.0.15] - 2027-01-01
+
+Link previews read no more than 8 MiB from a site, headers and all.
+
+### Security
+- Link previews count everything they read from a site, across redirects and the preview's image: at most 8 MiB in 8,192 reads, TLS, headers, interim responses and chunked framing included. Each response's headers may take 64 KiB and 100 fields, and a site may send 8 interim responses before its answer; past any limit, the fetch stops, keeping what a page had already shown. Responses compressed although Beacon asked for no compression are never unpacked, so compression bombs cost nothing. The server's own HTTP client replaces the library it used before, which couldn't count headers or interim responses.
+- Link previews also count the encrypted records a site sends, at most 16,384, so a flood of tiny records, such as a key update before every byte, can't make Beacon spend CPU time the 8 MiB would still allow.
+
 ## [0.0.14] - 2027-01-01
 
 Notifications arrive on the server: mentions, comments on your posts, replies and closed polls, with unread counts, ready for the apps to show.
