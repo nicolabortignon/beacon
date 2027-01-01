@@ -7,7 +7,7 @@ Each release opens with a one-line summary: a sentence under its heading, before
 
 ## [Unreleased]
 
-Comments, reactions, polls and seen-by; photos, files and link previews; a What's new page; and sample data for trying Beacon out.
+Comments, reactions, polls and seen-by; photos, files and link previews; and a What's new page.
 
 ### Added
 - Comments on posts, on web and mobile, in Beacon Markdown with @mentions, and one level of replies: a reply to a reply joins the same thread. Members of the post's group comment; authors edit their comments, and earlier versions are kept; authors, group admins and moderators delete them, which hides a comment's replies too. Archived groups take no new comments.
@@ -17,8 +17,7 @@ Comments, reactions, polls and seen-by; photos, files and link previews; a What'
 - Photos and files on posts, up to 10 on each in place of a poll. Photos can have descriptions, edits can add, remove and reorder attachments, and a post with some needs no text. Photos (JPEG, PNG, GIF and WebP) are cleaned on the server: turned upright, stripped of their metadata (location and camera details included; only the colour profile's colour data stays) and stored in three sizes, with GIFs still animated. They show in a grid and open full size in a viewer. Other files are kept as uploaded and only ever downloaded. Uploads that never make it into a post are deleted after 24 hours, and files an edit removes, after 30 days.
 - Link previews: a post's first link gets a card with the page's title, description, site name and image. The server fetches and stores them, so readers' devices never contact the linked site. Composers show the preview before posting, and authors can turn it off for a post; posts with photos, files or a poll have none.
 - A What's new page in the web app, with each release's highlights and changes, newest first. The version in the app's footer links to it.
-- Sample data: owners can fill a staging server with a made-up company of 50, 300 or 3,000 people and remove it again (Admin › Sample data); it's on only on the NAS staging server.
-- Server settings: `BEACON_MEDIA_DIR`, where uploads are kept; `BEACON_UPLOAD_MAX_MB`, the largest upload in MiB (1 to 2048, 100 unless set); `BEACON_LINK_PREVIEWS`, `on` or `off`; `BEACON_LINK_PREVIEW_DENY`, addresses link previews never fetch from; and `BEACON_SAMPLE_DATA`, `on` to let owners add sample data (`off` unless set; the NAS staging stack turns it on). The Compose files set `BEACON_MEDIA_DIR` to their media volume and pass the upload and link preview settings on from `.env`.
+- Server settings: `BEACON_MEDIA_DIR`, where uploads are kept; `BEACON_UPLOAD_MAX_MB`, the largest upload in MiB (1 to 2048, 100 unless set); `BEACON_LINK_PREVIEWS`, `on` or `off`; and `BEACON_LINK_PREVIEW_DENY`, addresses link previews never fetch from. The Compose files set `BEACON_MEDIA_DIR` to their media volume and pass the others on from `.env`.
 - NAS: uploads live in a second Docker volume, `beacon-staging_media`, which deploys create when it's missing; the database dumps don't include it. The stack files now carry a version, 2 with this release, and the auto-updater doesn't deploy a release that needs newer stack files than the NAS has: it asks for `scripts/deploy-nas.sh` instead. Updaters installed before this release don't check, so run `scripts/deploy-nas.sh` before releasing 0.0.4 or straight after (see `docs/ops/nas.md`). For self-hosting, `deploy/compose.yaml` keeps uploads in a `media` volume.
 
 ### Changed
