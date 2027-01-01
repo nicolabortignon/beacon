@@ -36,6 +36,7 @@ use crate::realtime::RealtimeMessage;
         (name = "views", description = "Who has seen posts."),
         (name = "polls", description = "Voting in polls, closing them, and who voted."),
         (name = "media", description = "Uploads, the images and files attached to posts, and link previews."),
+        (name = "notifications", description = "The caller's notifications, and their unread counts."),
         (name = "announcements", description = "Company announcements, pinned until acknowledged, and who has acknowledged them."),
         (name = "realtime", description = "The realtime event stream: a WebSocket telling clients what changed, with resume."),
         (name = "admin", description = "Running the organisation: sample data, for owners."),

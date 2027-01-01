@@ -495,6 +495,24 @@ pub fn view_counts(group: &GroupFacts, actor: &Actor, is_author: bool) -> bool {
     !is_author && read_posts(group, actor).is_ok()
 }
 
+// Notifications.
+
+/// Whether `recipient` is told about something done in a post of `group` (a mention, a comment,
+/// a reply, a poll closing): never about their own actions (`is_actor`), only while they're
+/// active, and only if they may read the group's posts. Someone who can't read the post when it
+/// happens is never told, even if they join the group later.
+pub fn notify(group: &GroupFacts, recipient: &Actor, is_actor: bool, active: bool) -> bool {
+    !is_actor && active && read_posts(group, recipient).is_ok()
+}
+
+/// Whether a notification is listed and counted for its recipient: while what it's about is
+/// still there (`content_visible`: the post undeleted, and for a comment, the comment and its
+/// thread undeleted) and they may read the group's posts. Otherwise it's hidden, never shown as
+/// removed, so nothing of it (who did what, where) reaches someone who can't read the group.
+pub fn show_notification(group: &GroupFacts, recipient: &Actor, content_visible: bool) -> bool {
+    content_visible && read_posts(group, recipient).is_ok()
+}
+
 // Company announcements.
 //
 // An announcement is a post in the company group that its author, an organisation owner or
@@ -590,6 +608,37 @@ macro_rules! sql_can_read_posts {
     };
 }
 pub(crate) use sql_can_read_posts;
+
+/// SQL for [`notify`], so notifications are written exactly as the rule says: whether person `u`
+/// is told about what the person `$actor` (a parameter, such as `"$2"`) did in a post of group
+/// `g`, where `vm` is `u`'s membership row, left-joined. A literal for `concat!`.
+macro_rules! sql_notify {
+    ($actor:literal) => {
+        concat!(
+            "(u.id <> ",
+            $actor,
+            " and u.status = 'active' and ",
+            $crate::policy::sql_can_read_posts!(),
+            ")"
+        )
+    };
+}
+pub(crate) use sql_notify;
+
+/// SQL for [`show_notification`], so the list and the unread count hide exactly what the rule
+/// hides: whether a notification about post `p` in group `g` shows to its recipient, where `vm`
+/// is the recipient's membership row and `c` the comment it's about with `pc` that comment's
+/// top-level comment, each left-joined (null when there's none). A literal for `concat!`.
+macro_rules! sql_notification_visible {
+    () => {
+        concat!(
+            "(p.deleted_at is null and c.deleted_at is null and pc.deleted_at is null and ",
+            $crate::policy::sql_can_read_posts!(),
+            ")"
+        )
+    };
+}
+pub(crate) use sql_notification_visible;
 
 #[cfg(test)]
 mod tests {
@@ -1687,6 +1736,53 @@ mod group_tests {
         );
     }
 
+    /// A boolean rule as a table letter: `Y` when it holds, `N` when it doesn't.
+    fn yes_or_no(holds: bool) -> Decision {
+        if holds { Ok(()) } else { Err(Denied::NotFound) }
+    }
+
+    const NOBODY: Table<'static> = [
+        ("open", "N N N N"),
+        ("open archived", "N N N N"),
+        ("closed", "N N N N"),
+        ("closed archived", "N N N N"),
+        ("secret", "N N N N"),
+        ("secret archived", "N N N N"),
+        ("company", "N N N N"),
+        ("company archived", "N N N N"),
+    ];
+
+    const POST_READERS: Table<'static> = [
+        ("open", "Y Y Y Y"),
+        ("open archived", "Y Y Y Y"),
+        ("closed", "Y Y Y N"),
+        ("closed archived", "Y Y Y N"),
+        ("secret", "Y Y Y N"),
+        ("secret archived", "Y Y Y N"),
+        ("company", "Y Y Y Y"),
+        ("company archived", "Y Y Y Y"),
+    ];
+
+    #[test]
+    fn people_are_notified_only_of_what_others_do_where_they_can_read_while_active() {
+        let rule = |is_actor, active| {
+            move |g: &GroupFacts, a: &Actor| yes_or_no(notify(g, a, is_actor, active))
+        };
+        check(rule(false, true), &ANY_POSTING, &EVERYONE, POST_READERS);
+        check(rule(true, true), &ANY_POSTING, &EVERYONE, NOBODY);
+        check(rule(false, false), &ANY_POSTING, &EVERYONE, NOBODY);
+        check(rule(true, false), &ANY_POSTING, &EVERYONE, NOBODY);
+    }
+
+    #[test]
+    fn notifications_show_while_their_content_is_there_and_readable() {
+        let rule = |content_visible| {
+            move |g: &GroupFacts, a: &Actor| yes_or_no(show_notification(g, a, content_visible))
+        };
+        check(rule(true), &ANY_POSTING, &EVERYONE, POST_READERS);
+        check(rule(false), &ANY_POSTING, &EVERYONE, NOBODY);
+    }
+
     // Company announcements.
 
     /// A table where every group answers `readers`, and everyone who can't read its posts `N`:
@@ -1938,6 +2034,209 @@ mod group_tests {
                 }
                 tx.rollback().await.unwrap();
             }
+        }
+    }
+
+    /// One person for each organisation role, group role and status (active or not).
+    async fn everyone_in_every_role(db: &sqlx::PgPool) -> Vec<(uuid::Uuid, Actor, bool)> {
+        let mut people = Vec::new();
+        for (n, org_role) in EVERYONE.into_iter().enumerate() {
+            for (m, group_role) in GROUP_ROLES.into_iter().enumerate() {
+                for active in [true, false] {
+                    let id: uuid::Uuid = sqlx::query_scalar(
+                        "insert into users (email, display_name, org_role, status, deactivated_at) \
+                         values ($1, $2, $3, $4, case when $5 then null else now() end) \
+                         returning id",
+                    )
+                    .bind(format!("person-{n}-{m}-{active}@example.test"))
+                    .bind(format!("Person {n} {m}"))
+                    .bind(org_role.as_str())
+                    .bind(if active { "active" } else { "deactivated" })
+                    .bind(active)
+                    .fetch_one(db)
+                    .await
+                    .unwrap();
+                    let actor = Actor {
+                        org_role,
+                        group_role,
+                    };
+                    people.push((id, actor, active));
+                }
+            }
+        }
+        people
+    }
+
+    /// A group of `kind` with `people` in their roles, in `tx`.
+    async fn stored_group(
+        tx: &mut sqlx::PgConnection,
+        kind: &str,
+        facts: &GroupFacts,
+        people: &[(uuid::Uuid, Actor, bool)],
+    ) -> uuid::Uuid {
+        let group: uuid::Uuid = sqlx::query_scalar(
+            "insert into groups (name, privacy, posting, is_company, created_by, archived_at) \
+             values ($1, $2, $3, $4, $5, case when $6 then now() end) returning id",
+        )
+        .bind(kind)
+        .bind(facts.privacy.as_str())
+        .bind(facts.posting.as_str())
+        .bind(facts.is_company)
+        .bind(people[0].0)
+        .bind(facts.archived)
+        .fetch_one(&mut *tx)
+        .await
+        .unwrap();
+        for (person, actor, _) in people {
+            if let Some(role) = actor.group_role {
+                sqlx::query(
+                    "insert into group_members (group_id, user_id, role) values ($1, $2, $3)",
+                )
+                .bind(group)
+                .bind(person)
+                .bind(role.as_str())
+                .execute(&mut *tx)
+                .await
+                .unwrap();
+            }
+        }
+        group
+    }
+
+    /// `sql_notify!`, which decides who notifications are written for, agrees with [`notify`] for
+    /// every kind of group that can be stored, group role, organisation role and status, for
+    /// the actor and for everyone else.
+    #[sqlx::test(migrator = "crate::db::MIGRATOR")]
+    #[cfg_attr(not(db_tests), ignore = "needs Postgres: set DATABASE_URL")]
+    async fn the_sql_for_notifying_agrees_with_the_rule(db: sqlx::PgPool) {
+        let people = everyone_in_every_role(&db).await;
+        for kind in KINDS.into_iter().filter(|kind| *kind != "company archived") {
+            let facts = group(kind, GroupPosting::Members);
+            let mut tx = db.begin().await.unwrap();
+            let group = stored_group(&mut tx, kind, &facts, &people).await;
+            for (person, actor, active) in &people {
+                for is_actor in [true, false] {
+                    let acting = if is_actor { *person } else { people[0].0 };
+                    let told: bool = sqlx::query_scalar(concat!(
+                        "select ",
+                        sql_notify!("$3"),
+                        " from users u cross join groups g left join group_members vm \
+                         on vm.group_id = g.id and vm.user_id = u.id \
+                         where g.id = $1 and u.id = $2"
+                    ))
+                    .bind(group)
+                    .bind(person)
+                    .bind(acting)
+                    .fetch_one(&mut *tx)
+                    .await
+                    .unwrap();
+                    // The first person is the actor whenever someone else is asked about.
+                    let is_actor = is_actor || *person == people[0].0;
+                    assert_eq!(
+                        told,
+                        notify(&facts, actor, is_actor, *active),
+                        "{kind} group, {actor:?}, active {active}, actor {is_actor}"
+                    );
+                }
+            }
+            tx.rollback().await.unwrap();
+        }
+    }
+
+    /// `sql_notification_visible!`, which the notification list and unread counts filter by,
+    /// agrees with [`show_notification`] for every kind of group that can be stored, group role
+    /// and organisation role, and for posts, comments and replies deleted or not.
+    #[sqlx::test(migrator = "crate::db::MIGRATOR")]
+    #[cfg_attr(not(db_tests), ignore = "needs Postgres: set DATABASE_URL")]
+    async fn the_sql_for_showing_notifications_agrees_with_the_rule(db: sqlx::PgPool) {
+        let people = everyone_in_every_role(&db).await;
+        let author = people[0].0;
+        for kind in KINDS.into_iter().filter(|kind| *kind != "company archived") {
+            let facts = group(kind, GroupPosting::Members);
+            let mut tx = db.begin().await.unwrap();
+            let group = stored_group(&mut tx, kind, &facts, &people).await;
+            // What a notification can be about, and whether it's still there: (post deleted,
+            // comment deleted, the reply's top-level comment deleted); `None` for no comment
+            // or no parent.
+            let contents: [(bool, Option<bool>, Option<bool>); 7] = [
+                (false, None, None),
+                (true, None, None),
+                (false, Some(false), None),
+                (false, Some(true), None),
+                (false, Some(false), Some(false)),
+                (false, Some(false), Some(true)),
+                (true, Some(false), Some(false)),
+            ];
+            for (post_deleted, comment, parent) in contents {
+                let post: uuid::Uuid = sqlx::query_scalar(
+                    "insert into posts (group_id, author_id, body, deleted_at) \
+                     values ($1, $2, 'Post', case when $3 then now() end) returning id",
+                )
+                .bind(group)
+                .bind(author)
+                .bind(post_deleted)
+                .fetch_one(&mut *tx)
+                .await
+                .unwrap();
+                let parent_id: Option<uuid::Uuid> = match parent {
+                    None => None,
+                    Some(deleted) => Some(
+                        sqlx::query_scalar(
+                            "insert into comments (post_id, author_id, body, deleted_at) \
+                             values ($1, $2, 'Top', case when $3 then now() end) returning id",
+                        )
+                        .bind(post)
+                        .bind(author)
+                        .bind(deleted)
+                        .fetch_one(&mut *tx)
+                        .await
+                        .unwrap(),
+                    ),
+                };
+                let comment_id: Option<uuid::Uuid> = match comment {
+                    None => None,
+                    Some(deleted) => Some(
+                        sqlx::query_scalar(
+                            "insert into comments (post_id, parent_id, author_id, body, deleted_at) \
+                             values ($1, $2, $3, 'Comment', case when $4 then now() end) \
+                             returning id",
+                        )
+                        .bind(post)
+                        .bind(parent_id)
+                        .bind(author)
+                        .bind(deleted)
+                        .fetch_one(&mut *tx)
+                        .await
+                        .unwrap(),
+                    ),
+                };
+                let content_visible =
+                    !post_deleted && comment != Some(true) && parent != Some(true);
+                for (person, actor, _) in &people {
+                    let shown: bool = sqlx::query_scalar(concat!(
+                        "select ",
+                        sql_notification_visible!(),
+                        " from posts p join groups g on g.id = p.group_id \
+                         left join group_members vm on vm.group_id = g.id and vm.user_id = $2 \
+                         left join comments c on c.id = $3 \
+                         left join comments pc on pc.id = c.parent_id \
+                         where p.id = $1"
+                    ))
+                    .bind(post)
+                    .bind(person)
+                    .bind(comment_id)
+                    .fetch_one(&mut *tx)
+                    .await
+                    .unwrap();
+                    assert_eq!(
+                        shown,
+                        show_notification(&facts, actor, content_visible),
+                        "{kind} group, {actor:?}, post deleted {post_deleted}, comment \
+                         {comment:?}, parent {parent:?}"
+                    );
+                }
+            }
+            tx.rollback().await.unwrap();
         }
     }
 }
