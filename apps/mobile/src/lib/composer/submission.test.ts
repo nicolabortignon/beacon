@@ -4,7 +4,18 @@ import type { ApiError, ApiResult } from '../api';
 import { apiErrorMessage } from '../messages';
 import { postPlaceholders, postViewer } from '../../test/fixtures';
 import { NESTING_PROBLEM, ambiguousIndentProblem } from './limits';
-import { changedSinceUnclear, composerStatus, earlierTryWarning, postedDifferently, sendFailure, sendPost, type Attempt, type Draft } from './submission';
+import {
+  changedSinceUnclear,
+  composerStatus,
+  createRequest,
+  earlierTryWarning,
+  editRequest,
+  postedDifferently,
+  sendFailure,
+  sendPost,
+  type Attempt,
+  type Draft,
+} from './submission';
 
 const http = (status: number, extra: Partial<Extract<ApiError, { kind: 'http' }>> = {}): ApiError => ({
   kind: 'http',
@@ -141,6 +152,31 @@ describe('sendPost with attachments and the link preview', () => {
       await sendPost(other.create, changed, failed.unclear, () => 'fresh');
       expect(other.keys).toEqual(['fresh']);
     }
+  });
+});
+
+describe('the requests the composer sends', () => {
+  it('creates a post with attachments and the link preview setting only when there are some', () => {
+    expect(createRequest(draft)).toEqual({ body: 'Hello' });
+    expect(createRequest({ ...draft, attachments: [] })).toEqual({ body: 'Hello' });
+    expect(createRequest({ ...draft, body: '', attachments: [{ id: 'm-1', altText: 'Whiteboard' }, { id: 'm-2' }], linkPreview: false })).toEqual({
+      body: '',
+      attachments: [{ id: 'm-1', altText: 'Whiteboard' }, { id: 'm-2' }],
+      linkPreview: false,
+    });
+  });
+
+  it('edits only what changed: the body, the whole attachment list, the link preview', () => {
+    const unchanged = { body: 'Hello', initialBody: 'Hello\n', attachments: [{ id: 'm-1', altText: '' }], attachmentsChanged: false };
+    expect(editRequest({ ...unchanged, body: 'Hello there' })).toEqual({ body: 'Hello there' });
+    expect(editRequest({ ...unchanged, attachments: [], attachmentsChanged: true })).toEqual({ attachments: [] });
+    expect(editRequest({ ...unchanged, linkPreview: true })).toEqual({ linkPreview: true });
+    expect(editRequest({ ...unchanged, body: '', attachments: [{ id: 'm-1', altText: 'Described' }], attachmentsChanged: true, linkPreview: false })).toEqual({
+      body: '',
+      attachments: [{ id: 'm-1', altText: 'Described' }],
+      linkPreview: false,
+    });
+    expect(editRequest(unchanged)).toEqual({});
   });
 });
 

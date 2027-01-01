@@ -3,7 +3,7 @@
 // posting it twice, so a key is reused only to retry the very same post to the same group, after a
 // failure that leaves it unclear whether the post was created. Pure, so it can be unit-tested in Node.
 
-import { IDEMPOTENCY_KEY_HEADER, type AttachmentInput, type Post } from '@beacon/core';
+import { IDEMPOTENCY_KEY_HEADER, type AttachmentInput, type CreatePostRequest, type Post, type UpdatePostRequest } from '@beacon/core';
 import type { ApiError, ApiResult } from '../api';
 import { formFailure } from '../forms';
 import type { ErrorMessage } from '../messages';
@@ -71,6 +71,37 @@ export interface Draft {
   readonly attachments?: readonly AttachmentInput[];
   /** `false` when the person removed the link preview. */
   readonly linkPreview?: boolean;
+}
+
+/**
+ * `POST /groups/{id}/posts` for a draft. Attachments and the link preview setting go only when there
+ * are some and it's set: the server refuses null for either.
+ */
+export function createRequest(draft: Draft): CreatePostRequest {
+  const request: CreatePostRequest = { body: draft.body };
+  if (draft.attachments !== undefined && draft.attachments.length > 0) request.attachments = draft.attachments.map((input) => ({ ...input }));
+  if (draft.linkPreview !== undefined) request.linkPreview = draft.linkPreview;
+  return request;
+}
+
+export interface EditDraft {
+  /** The body as it would be sent. */
+  readonly body: string;
+  /** The post's body when it was opened. */
+  readonly initialBody: string;
+  readonly attachments: readonly AttachmentInput[];
+  /** True when the list differs from the post's (see attachments/state.ts). */
+  readonly attachmentsChanged: boolean;
+  readonly linkPreview?: boolean;
+}
+
+/** `PATCH /posts/{id}` with only what changed; `attachments` is always the whole list. */
+export function editRequest(edit: EditDraft): UpdatePostRequest {
+  const request: UpdatePostRequest = {};
+  if (edit.body !== prepareBody(edit.initialBody)) request.body = edit.body;
+  if (edit.attachmentsChanged) request.attachments = edit.attachments.map((input) => ({ ...input }));
+  if (edit.linkPreview !== undefined) request.linkPreview = edit.linkPreview;
+  return request;
 }
 
 const sameAttachments = (a: readonly AttachmentInput[] = [], b: readonly AttachmentInput[] = []) =>
