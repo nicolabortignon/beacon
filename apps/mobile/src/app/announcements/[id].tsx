@@ -95,6 +95,9 @@ export default function AnnouncementScreen() {
     void load(controller.signal);
     return () => controller.abort();
   }, [load]);
+  // Announcements changed (the realtime stream says one was published, ended or acknowledged, or the
+  // reader changed one): the report loads again, so it says when it has ended.
+  useEffect(() => announcementsStore.onInvalidate(() => void load()), [load]);
 
   const refresh = async () => {
     setRefreshing(true);

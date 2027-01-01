@@ -25,15 +25,9 @@ import {
   type FeedRow,
   type FeedState,
 } from './feed';
-import { useLivePollInterval, useLiveSignal } from './live/context';
+import { RESYNC_FRESH_MS, useLivePollInterval, useLiveSignal } from './live/context';
 import { feedLiveStep } from './live/screens';
 import { postHolders } from './live/signals';
-
-/**
- * After `resync`, a feed that began fetching this recently isn't fetched again: coming back to the
- * foreground checks at once, and the stream, reconnecting, resyncs a moment later.
- */
-export const RESYNC_FRESH_MS = 5_000;
 
 export interface UseFeedOptions {
   readonly scope: FeedScope;

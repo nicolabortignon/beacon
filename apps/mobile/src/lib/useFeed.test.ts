@@ -9,9 +9,9 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 import type { ApiResult } from './api';
 import { appEvents, type FeedScope } from './events';
 import { FEED_CHECK_INTERVAL_MS, type FeedPageData } from './feed';
-import { LIVE_FALLBACK_POLL_MS, LiveContext } from './live/context';
+import { LIVE_FALLBACK_POLL_MS, LiveContext, RESYNC_FRESH_MS } from './live/context';
 import { liveSignals, postHolders } from './live/signals';
-import { RESYNC_FRESH_MS, useFeed, type UseFeedOptions } from './useFeed';
+import { useFeed, type UseFeedOptions } from './useFeed';
 import { postPlaceholders, postViewer } from '../test/fixtures';
 
 /** Screens the hook is focused on; `refocus()` blurs and focuses them again, as navigating back does. */

@@ -12,6 +12,12 @@ import { liveSignals, type LiveSignal, type LiveSignals } from './signals';
  */
 export const LIVE_FALLBACK_POLL_MS = 5 * 60_000;
 
+/**
+ * After `resync`, what began fetching this recently isn't fetched again: coming back to the
+ * foreground checks at once, and the stream, reconnecting, resyncs a moment later.
+ */
+export const RESYNC_FRESH_MS = 5_000;
+
 export interface LiveValue {
   /** The signed-in app's connection to the stream; null while signed out. */
   readonly client: RealtimeClient | null;
