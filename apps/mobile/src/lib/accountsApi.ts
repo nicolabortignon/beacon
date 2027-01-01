@@ -7,6 +7,7 @@ import type { components } from '@beacon/api';
 import { isRecord, type ApiClient, type ApiResult } from './api';
 import { contractPath, type QueryParams, type RequestJson, type ResponseJson } from './contract';
 import { nullableText, parseEvery, parseList } from './parsing';
+import { parseThemePreference } from './themePreference';
 
 type Schemas = components['schemas'];
 type OrgRole = Schemas['OrgRole'];
@@ -80,6 +81,19 @@ export function revokeOtherSessions(api: ApiClient): Promise<ApiResult<ResponseJ
 /** `PATCH /users/me` with only the fields that changed. */
 export function updateProfile(api: ApiClient, update: RequestJson<'/users/me', 'patch'>): Promise<ApiResult<ResponseJson<'/users/me', 'patch'>>> {
   return api.request('PATCH', contractPath('/users/me'), { body: update, parse: parseUser });
+}
+
+/** `GET /me/preferences`: the signed-in person's own preferences, such as their theme. */
+export function getPreferences(api: ApiClient, signal?: AbortSignal): Promise<ApiResult<ResponseJson<'/me/preferences', 'get'>>> {
+  return api.request('GET', contractPath('/me/preferences'), { signal, parse: parsePreferences });
+}
+
+/** `PATCH /me/preferences` with only the fields that changed; the answer is all of them, as saved. */
+export function updatePreferences(
+  api: ApiClient,
+  update: RequestJson<'/me/preferences', 'patch'>,
+): Promise<ApiResult<ResponseJson<'/me/preferences', 'patch'>>> {
+  return api.request('PATCH', contractPath('/me/preferences'), { body: update, parse: parsePreferences });
 }
 
 type UsersQuery = QueryParams<'/users', 'get'>;
@@ -156,6 +170,16 @@ export function parseUserProfile(data: unknown): Schemas['UserProfile'] | undefi
   const manager = data.manager === null || data.manager === undefined ? null : parseUserSummary(data.manager);
   if (manager === undefined) return undefined;
   return { ...user, manager, reports: parseList(data.reports, parseUserSummary) ?? [] };
+}
+
+/**
+ * The person's preferences. A theme this app doesn't know (from a newer server) makes the answer
+ * malformed, rather than guessing at one: the device's cached choice stays until a known one arrives.
+ */
+export function parsePreferences(data: unknown): Schemas['Preferences'] | undefined {
+  if (!isRecord(data)) return undefined;
+  const theme = parseThemePreference(data.theme);
+  return theme === undefined ? undefined : { theme };
 }
 
 /**
