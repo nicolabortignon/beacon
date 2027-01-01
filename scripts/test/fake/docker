@@ -13,7 +13,9 @@
 #                       differs from the compose file's. Otherwise, as before 2.32, renaming an
 #                       external volume doesn't change the configuration hash, so no recreate.
 #   db                  the database's content, one line; each version that starts adds "+<rev>".
-#                       Empty means no tables; "<missing>" means the database doesn't exist.
+#                       Empty means no tables; "<missing>" means the database doesn't exist;
+#                       "<invalid>" means a DROP was interrupted: the row is still in pg_database
+#                       (datconnlimit = -2), but nothing can connect to it.
 #   volumes/<name>      Docker volumes; each holds its labels (Compose labels the ones it makes).
 #                       `up postgres` needs the pgdata volume, `up beacon` the media volume.
 #   builder             the updater's BuildKit container: "<memory bytes> <cpu shares>"
@@ -23,6 +25,7 @@
 #                       `up postgres` fail before it changes anything, fail-postgres-after-recreate
 #                       after it recreated the container on another volume
 #   lose-drop-reply     DROP DATABASE goes through, but psql fails anyway (its reply was lost)
+#   interrupt-drop      DROP DATABASE is interrupted halfway: the database is left invalid
 #   fail-inspect-postgres
 #                       `docker inspect` of the postgres container fails (Docker briefly busy)
 #   fail-inspect-after-query
@@ -284,6 +287,10 @@ fake_pg_dump() {
     echo 'pg_dump: error: connection to server failed: FATAL:  database "beacon" does not exist' >&2
     return 1
   fi
+  if [ "$(cat "$F/db")" = "<invalid>" ]; then
+    echo 'pg_dump: error: connection to server failed: FATAL:  cannot connect to invalid database "beacon"' >&2
+    return 1
+  fi
   local extra
   printf '%s\n' '--' '-- PostgreSQL database dump' '--' '' '\restrict fakekey' '' "DB:$(cat "$F/db")" '' \
     '--' '-- PostgreSQL database dump complete' '--' '' '\unrestrict fakekey' ''
@@ -314,6 +321,10 @@ fake_psql() {
     echo 'psql: error: FATAL:  database "beacon" does not exist' >&2
     return 2
   fi
+  if [ "$dbname" = beacon ] && [ "$(cat "$F/db")" = "<invalid>" ]; then
+    echo 'psql: error: FATAL:  cannot connect to invalid database "beacon"' >&2
+    return 2
+  fi
   case "$commands" in
     *"SELECT count(*) FROM pg_catalog.pg_tables"*)  # how many tables Beacon's database has
       fail_query
@@ -323,13 +334,23 @@ fake_psql() {
       ;;
     *"FROM pg_database WHERE datname = 'beacon'"*)  # whether Beacon's database exists
       fail_query
-      if [ "$(cat "$F/db")" = "<missing>" ]; then echo 0; else echo 1; fi
+      case "$(cat "$F/db")" in
+        "<missing>") echo 0 ;;
+        "<invalid>") case "$commands" in *"datconnlimit <> -2"*) echo 0 ;; *) echo 1 ;; esac ;;
+        *) echo 1 ;;
+      esac
       return 0
       ;;
     *DROP\ DATABASE* | *CREATE\ DATABASE*)  # in one call or two: DROP leaves no database, CREATE an empty one
       case "$commands" in
         *DROP\ DATABASE*)
           fail_if drop
+          if [ -e "$F/interrupt-drop" ]; then
+            echo "<invalid>" > "$F/db"
+            echo "drop interrupted" >> "$F/events"
+            echo "psql: error: server closed the connection unexpectedly" >&2
+            exit 2
+          fi
           echo "<missing>" > "$F/db"
           echo "dropped" >> "$F/events"
           if [ -e "$F/lose-drop-reply" ]; then

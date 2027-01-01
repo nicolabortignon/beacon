@@ -402,6 +402,31 @@ assert_fails "...and NEEDS_ATTENTION doesn't say the database is unchanged" grep
 if ctl restore "backups/$dump" --yes; then pass; else fail "...and loading the dump again works"; show_output; fi
 rm -f "$ATTENTION"
 
+section "a DROP interrupted halfway"
+# PostgreSQL marks a database whose DROP was interrupted invalid (datconnlimit = -2): its row stays
+# in pg_database, but nothing can connect to it. That isn't a database that's still there.
+new_stack
+ATTENTION="$STACK/NEEDS_ATTENTION"
+image 0.0.1-1111111 "$R1"
+image 0.0.2-2222222 "$R2"
+ctl deploy beacon-staging:0.0.1-1111111 || { fail "set-up deploy"; show_output; }
+dump="$(ls -1 "$STACK/backups" | grep '\.sql\.gz$' | tail -n 1)"
+touch "$FAKE/interrupt-drop"
+assert_eq 2 "$(rc restore "backups/$dump" --yes)" "a restore whose DROP was interrupted halfway exits 2"
+rm -f "$FAKE/interrupt-drop"
+assert_eq "<invalid>" "$(db)" "(the database is left invalid)"
+assert_ok "...keeping RESTORING" test -f "$STACK/RESTORING"
+assert_fails "...and NEEDS_ATTENTION doesn't say the database is unchanged" grep -q "unchanged" "$ATTENTION"
+if ctl restore "backups/$dump" --yes; then pass; else fail "loading the dump again repairs it"; show_output; fi
+assert_eq "data+$R1" "$(db)" "...with the data back"
+assert_eq "sha256:$R1" "$(running)" "...and Beacon running"
+rm -f "$ATTENTION"
+echo "<invalid>" > "$FAKE/db"  # a DROP run by hand was interrupted
+assert_eq 3 "$(rc deploy beacon-staging:0.0.2-2222222)" "a deploy onto a half-dropped database is refused, as onto a missing one"
+assert_ok "...with NEEDS_ATTENTION" grep -q "database is empty" "$ATTENTION"
+rm -f "$ATTENTION"
+assert_eq 3 "$(rc start)" "...and so is starting Beacon on it"
+
 section "beaconctl deploy: recovery when beaconctl stops halfway"
 new_stack
 image 0.0.1-1111111 "$R1"

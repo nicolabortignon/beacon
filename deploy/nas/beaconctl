@@ -341,12 +341,19 @@ psql_value() {
     --command "$2" 2> /dev/null | tr -d '[:space:]'
 }
 
-# db_table_count: how many tables Beacon's database has, 0 if the database doesn't exist (asked
-# in the postgres database, which always does). Fails, printing nothing, if PostgreSQL can't be
-# asked: that says nothing about the data.
+# beacon_db_count: 1 if Beacon's database exists and can be used, 0 if not (asked in the postgres
+# database, which always exists). A DROP that was interrupted leaves the database's row in
+# pg_database, marked invalid (datconnlimit = -2): nothing can connect to it, so it doesn't count.
+beacon_db_count() {
+  psql_value postgres "SELECT count(*) FROM pg_database WHERE datname = 'beacon' AND datconnlimit <> -2"
+}
+
+# db_table_count: how many tables Beacon's database has, 0 if the database doesn't exist (or is
+# half-dropped). Fails, printing nothing, if PostgreSQL can't be asked: that says nothing about
+# the data.
 db_table_count() {
   local exists tables
-  exists="$(psql_value postgres "SELECT count(*) FROM pg_database WHERE datname = 'beacon'")" || return 1
+  exists="$(beacon_db_count)" || return 1
   case "$exists" in
     0) echo 0; return 0 ;;
     1) ;;
@@ -626,10 +633,11 @@ restore_db() {
   fi
   if ! compose exec -T postgres psql --username=beacon --dbname=postgres --quiet --set ON_ERROR_STOP=1 \
     --command 'DROP DATABASE IF EXISTS beacon WITH (FORCE)' > /dev/null; then
-    # psql also fails when the server dropped the database but its reply was lost: only a
-    # database that's still there proves nothing was dropped. Then RESTORING goes again (unless an
-    # earlier, interrupted restore left it). If it's gone, or PostgreSQL can't say, it stays.
-    if [ "$(psql_value postgres "SELECT count(*) FROM pg_database WHERE datname = 'beacon'")" = 1 ]; then
+    # psql also fails when the server dropped the database but its reply was lost, or when the DROP
+    # was interrupted halfway (the database is then invalid): only a database that's still there,
+    # and usable, proves nothing was dropped. Then RESTORING goes again (unless an earlier,
+    # interrupted restore left it). If it's gone or invalid, or PostgreSQL can't say, it stays.
+    if [ "$(beacon_db_count)" = 1 ]; then
       [ "$had_marker" = 1 ] || rm -f "$RESTORING_FILE" 2> /dev/null || true
       err "Couldn't drop the database to load $dump, so this restore didn't change it"
       return 3
