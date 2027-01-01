@@ -7,6 +7,8 @@ Each release opens with a one-line summary: a sentence under its heading, before
 
 ## [Unreleased]
 
+## [0.0.8] - 2027-01-01
+
 The Groups and People pages grow with their lists and the whole page scrolls, so the version number stays at the bottom instead of being covered.
 
 ### Fixed
