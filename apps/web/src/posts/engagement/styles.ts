@@ -1,21 +1,8 @@
-import {focusRing, style} from '@react-spectrum/s2/style' with {type: 'macro'};
+import {style} from '@react-spectrum/s2/style' with {type: 'macro'};
 import {metaFont} from '../../ui/meta' with {type: 'macro'};
 
 // Styles the engagement pieces share. Counts, times and other metadata are Geist Mono at a fixed
 // 12px; everything people read or press as words is Switzer at 14px and up.
-
-/** A button that reads as metadata ("5 comments", "Seen by 3"): Geist Mono, underlined on hover. */
-export const metadataButton = style({
-  ...focusRing(),
-  padding: 0,
-  borderStyle: 'none',
-  borderRadius: 'sm',
-  backgroundColor: 'transparent',
-  cursor: 'default',
-  ...metaFont(),
-  color: {default: 'gray-700', isHovered: 'gray-900', forcedColors: 'ButtonText'},
-  textDecoration: {default: 'none', isHovered: 'underline', isFocusVisible: 'underline'}
-});
 
 /** Metadata text: Geist Mono at 12px. */
 export const metadataText = style({

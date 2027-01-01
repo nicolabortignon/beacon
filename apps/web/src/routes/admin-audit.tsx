@@ -27,11 +27,10 @@ import {
   Tooltip,
   TooltipTrigger
 } from '@react-spectrum/s2';
-import {focusRing, style} from '@react-spectrum/s2/style' with {type: 'macro'};
+import {style} from '@react-spectrum/s2/style' with {type: 'macro'};
 import {queryOptions, useInfiniteQuery, useQuery} from '@tanstack/react-query';
 import {useNavigate, useSearch} from '@tanstack/react-router';
 import {type ReactNode, useEffect, useRef, useState} from 'react';
-import {Button as AriaButton} from 'react-aria-components';
 import {PageLayout} from '../app/PageLayout';
 import {accountsApi} from '../lib/accounts';
 import {
@@ -48,6 +47,7 @@ import {formatDateTime, formatFullDateTime} from '../lib/format';
 import {groupHref, personHref, postHref} from '../lib/links';
 import {profileQuery, roleLine} from '../lib/people';
 import {useShowMore} from '../lib/useShowMore';
+import {MetaButton} from '../ui/MetaButton';
 import {metaFont} from '../ui/meta' with {type: 'macro'};
 
 /** Typing pauses this long before people are searched for the Person filter. */
@@ -61,21 +61,8 @@ const mono = style({
   ...metaFont()
 });
 
-// The time opens the entry; it looks like the metadata it is.
-const timeButton = style({
-  ...focusRing(),
-  ...metaFont(),
-  color: {default: 'gray-700', isHovered: 'gray-900', forcedColors: 'ButtonText'},
-  textDecoration: {default: 'none', isHovered: 'underline', isFocusVisible: 'underline'},
-  backgroundColor: 'transparent',
-  borderStyle: 'none',
-  borderRadius: 'sm',
-  padding: 0,
-  minHeight: 24,
-  textAlign: 'start',
-  cursor: 'default',
-  disableTapHighlight: true
-});
+// The time opens the entry; it looks like the metadata it is, on a target at least 24 pixels tall.
+const timeButton = style({minHeight: 24});
 
 // Filters sit side by side while they fit, then wrap.
 const filterBar = style({
@@ -395,12 +382,9 @@ function EntryTime({entry, onOpen}: {entry: AuditEntry; onOpen: () => void}) {
   const short = formatDateTime(entry.createdAt);
   return (
     <TooltipTrigger placement="bottom">
-      <AriaButton
-        className={renderProps => timeButton(renderProps)}
-        aria-label={`${short}, show details`}
-        onPress={onOpen}>
+      <MetaButton styles={timeButton} aria-label={`${short}, show details`} onPress={onOpen}>
         <time dateTime={entry.createdAt}>{short}</time>
-      </AriaButton>
+      </MetaButton>
       <Tooltip>{formatFullDateTime(entry.createdAt)}</Tooltip>
     </TooltipTrigger>
   );
