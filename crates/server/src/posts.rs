@@ -911,7 +911,7 @@ pub(crate) async fn get(
 /// `attachments` replaces the whole list: the post's own attachments and the author's
 /// unattached uploads, in display order; those left out are detached. The body may be empty
 /// while the post has attachments. `linkPreview: false` turns the link preview off until it's
-/// turned on again with `true`.
+/// turned on again with `true`. 30 edits a minute per person.
 #[utoipa::path(
     patch,
     path = "/v1/posts/{id}",
@@ -927,6 +927,7 @@ pub(crate) async fn get(
         (status = 404, description = "`not_found`.", body = Problem, content_type = "application/problem+json"),
         (status = 409, description = "`group_archived`.", body = Problem, content_type = "application/problem+json"),
         (status = 422, description = "`validation_failed`: the body, attachments, a `poll`, or no field at all.", body = Problem, content_type = "application/problem+json"),
+        (status = 429, description = "`rate_limited`.", body = Problem, content_type = "application/problem+json"),
     ),
 )]
 pub(crate) async fn update(
@@ -947,18 +948,30 @@ pub(crate) async fn update(
         Some(body) => Some(check_body_in_background(body, true).await?),
         None => None,
     };
-    let mut tx = auth.db.begin().await?;
-    let current = lock_post(&mut tx, &auth, &id, false, |post| {
+    let may_edit = |post: &PostRow| -> Result<(), ApiError> {
         let is_author = post.author_id == auth.user.id;
         Ok(policy::edit_post(
             &post.facts(),
             &post.actor(&auth.user)?,
             is_author,
         )?)
-    })
-    .await?;
+    };
+    // Whatever is refused is refused before the post's lock, in the usual order (who may edit,
+    // then what's wrong with the request, then the rate limit), so only edits that should go
+    // through queue for it. The lock's holder decides again on the post as it is then.
+    let post_id: Uuid = id.parse().map_err(|_| ApiError::NotFound)?;
+    let post = load(&auth.db, post_id, auth.user.id)
+        .await?
+        .filter(|post| !post.deleted)
+        .ok_or(ApiError::NotFound)?;
+    may_edit(&post)?;
     let checked = checked.transpose()?;
     let wanted = wanted.transpose()?;
+    state
+        .rate_limiter()
+        .check(&[(Limit::Edit, rate_limit::user_key(auth.user.id))])?;
+    let mut tx = auth.db.begin().await?;
+    let current = lock_post(&mut tx, &auth, &id, false, may_edit).await?;
     if let Some(wanted) = &wanted {
         check_new_attachments(&mut tx, &auth, current.id, wanted).await?;
     }

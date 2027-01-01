@@ -2804,7 +2804,7 @@
           "posts"
         ],
         "summary": "Edit a post",
-        "description": "Changes a post's body, attachments or link preview setting; the earlier body is kept. For its\nauthor, unless the group is archived (`group_archived`). Send at least one field.\n`attachments` replaces the whole list: the post's own attachments and the author's\nunattached uploads, in display order; those left out are detached. The body may be empty\nwhile the post has attachments. `linkPreview: false` turns the link preview off until it's\nturned on again with `true`.",
+        "description": "Changes a post's body, attachments or link preview setting; the earlier body is kept. For its\nauthor, unless the group is archived (`group_archived`). Send at least one field.\n`attachments` replaces the whole list: the post's own attachments and the author's\nunattached uploads, in display order; those left out are detached. The body may be empty\nwhile the post has attachments. `linkPreview: false` turns the link preview off until it's\nturned on again with `true`. 30 edits a minute per person.",
         "operationId": "updatePost",
         "parameters": [
           {
@@ -2881,6 +2881,16 @@
           },
           "422": {
             "description": "`validation_failed`: the body, attachments, a `poll`, or no field at all.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiProblem"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "`rate_limited`.",
             "content": {
               "application/problem+json": {
                 "schema": {

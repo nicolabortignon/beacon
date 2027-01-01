@@ -719,7 +719,7 @@ export interface paths {
          *     `attachments` replaces the whole list: the post's own attachments and the author's
          *     unattached uploads, in display order; those left out are detached. The body may be empty
          *     while the post has attachments. `linkPreview: false` turns the link preview off until it's
-         *     turned on again with `true`.
+         *     turned on again with `true`. 30 edits a minute per person.
          */
         patch: operations["updatePost"];
         trace?: never;
@@ -3728,6 +3728,15 @@ export interface operations {
             };
             /** @description `validation_failed`: the body, attachments, a `poll`, or no field at all. */
             422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ApiProblem"];
+                };
+            };
+            /** @description `rate_limited`. */
+            429: {
                 headers: {
                     [name: string]: unknown;
                 };

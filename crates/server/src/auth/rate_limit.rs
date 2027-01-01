@@ -36,6 +36,8 @@ pub enum Limit {
     InviteAccept,
     /// Posts and groups created by one person, together: 20 a minute.
     Create,
+    /// Edits one person makes to posts: 30 a minute.
+    Edit,
     /// Files one person uploads: 30 a minute.
     Upload,
     /// Link previews one person asks for: 30 a minute.
@@ -50,7 +52,7 @@ impl Limit {
             Self::LoginFailedHere => usize::MAX,
             Self::Setup => 5,
             Self::Create => 20,
-            Self::Upload | Self::LinkPreview => 30,
+            Self::Edit | Self::Upload | Self::LinkPreview => 30,
         }
     }
 

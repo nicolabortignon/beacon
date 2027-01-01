@@ -747,6 +747,55 @@ async fn creating_posts_and_groups_shares_a_limit_of_20_a_minute(db: PgPool) {
     );
 }
 
+#[sqlx::test(migrator = "beacon_server::db::MIGRATOR")]
+#[cfg_attr(not(db_tests), ignore = "needs Postgres: set DATABASE_URL")]
+async fn editing_posts_is_limited_to_30_a_minute(db: PgPool) {
+    let app = TestApp::new(db);
+    let _owner = app.organisation().await;
+    let ada = app.person("Ada", "member").await;
+    let grace = app.person("Grace", "member").await;
+    let group = app.group(&ada, "Engines", "open").await;
+    app.make_member(&group, &grace, "member").await;
+    let post = app.write(&ada, &group, "Draft").await;
+    let hers = app.write(&grace, &group, "Mine").await;
+    let (uri, her_uri) = (post_uri(&post, ""), post_uri(&hers, ""));
+    for n in 0..30 {
+        let edit = ada.patch(&uri, json!({"body": format!("Draft {n}")}));
+        assert_eq!(app.send(edit).await.status(), StatusCode::OK, "edit {n}");
+    }
+
+    let response = app
+        .send(ada.patch(&uri, json!({"body": "One too many"})))
+        .await;
+    let retry_after = response.headers().get(header::RETRY_AFTER).cloned();
+    let (status, problem) = answer(response).await;
+    let invalid = app
+        .send(ada.patch(&uri, json!({"body": "A bell \u{0007}"})))
+        .await
+        .status();
+    let not_hers = app
+        .send(ada.patch(&her_uri, json!({"body": "Not mine"})))
+        .await
+        .status();
+    let graces = app
+        .send(grace.patch(&her_uri, json!({"body": "Still mine"})))
+        .await
+        .status();
+
+    assert_eq!(
+        (status, &problem["code"]),
+        (StatusCode::TOO_MANY_REQUESTS, &json!("rate_limited"))
+    );
+    assert!(retry_after.is_some());
+    assert_eq!(
+        invalid,
+        StatusCode::UNPROCESSABLE_ENTITY,
+        "what's wrong is said first"
+    );
+    assert_eq!(not_hers, StatusCode::FORBIDDEN, "and who may edit");
+    assert_eq!(graces, StatusCode::OK, "everyone has a limit of their own");
+}
+
 /// The probe from the review: every connection of a small pool is a keyed post queued for one
 /// group's lock. Each post, once the lock is its own, finishes on its own connection.
 #[sqlx::test(migrator = "beacon_server::db::MIGRATOR")]
