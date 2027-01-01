@@ -135,7 +135,7 @@ describe('AppShell', () => {
     );
   });
 
-  it("opens the account menu with the person's name, Profile, Settings and Sign out", async () => {
+  it("opens the account menu with the person's name, then Profile, Saved, Settings and Sign out", async () => {
     const {user} = renderApp('/');
 
     await user.click(await screen.findByRole('button', {name: 'Account'}));
@@ -143,13 +143,25 @@ describe('AppShell', () => {
     const menu = await screen.findByRole('menu');
     expect(within(menu).getByText('Maya Lindqvist')).toBeDefined();
     expect(within(menu).getByText('maya@northwind.example')).toBeDefined();
-    expect(within(menu).getByRole('menuitem', {name: 'Profile'}).getAttribute('href')).toBe(
-      `/people/${owner.id}`
-    );
-    expect(within(menu).getByRole('menuitem', {name: 'Settings'}).getAttribute('href')).toBe(
-      '/settings/profile'
-    );
-    expect(within(menu).getByRole('menuitem', {name: 'Sign out'})).toBeDefined();
+    const items = within(menu).getAllByRole('menuitem');
+    expect(items.map(item => [item.textContent, item.getAttribute('href')])).toEqual([
+      ['Profile', `/people/${owner.id}`],
+      ['Saved', '/saved'],
+      ['Settings', '/settings/profile'],
+      ['Sign out', null]
+    ]);
+  });
+
+  it('opens the Saved page from the account menu', async () => {
+    const {user, router} = renderApp('/', {
+      routes: {'GET /api/v1/me/saved-posts': () => json({items: [], nextCursor: null})}
+    });
+
+    await user.click(await screen.findByRole('button', {name: 'Account'}));
+    await user.click(await screen.findByRole('menuitem', {name: 'Saved'}));
+
+    expect(await screen.findByRole('heading', {level: 1, name: 'Saved'})).toBeDefined();
+    expect(router.state.location.pathname).toBe('/saved');
   });
 
   it('signs out from the account menu and lands on the sign-in page', async () => {

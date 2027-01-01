@@ -249,7 +249,7 @@ const meRoute = createRoute({
   component: pages.me
 });
 
-// The reader's saved posts (Alpheratz), from the Me page and their own profile.
+// The reader's saved posts (Alpheratz), from the account menu, the Me page and their own profile.
 const savedRoute = createRoute({
   getParentRoute: () => shellRoute,
   path: 'saved',
