@@ -275,7 +275,7 @@ Details are finalised with `docs/research/deployment-release.md`.
 | 0.0.1 | Walking skeleton: workspace scaffold; server with health/version, config, migrations, OpenAPI; web shell (S2, fonts, app shell, sign-in screen); mobile shell (tokens, kit start, sign-in screen); Docker image, compose, push deploy, NAS updater, release script; running on the NAS |
 | 0.0.2 | First-run setup and owner, local sign-in, sessions, invites, profiles, people list; accounts keyed on provider + tenant + subject so external identities slot in later |
 | 0.0.3 | Groups (privacy, membership, roles), posts in Beacon Markdown, mentions and hashtags, group and home feeds |
-| 0.0.4 | Comments, reactions, seen-by, image and file attachments, link previews, polls; the What's new page; sample data for staging. The last milestone built this way |
+| 0.0.4 | Comments, reactions, seen-by, image and file attachments, link previews, polls; the What's new page. The last milestone built this way |
 
 **From 0.0.5: one feature per release** (the owner, 2027-01-01).
 - Each feature ships on its own as soon as it's reviewed and green, as a patch bump, and the NAS picks it up. No release waits for another feature.
@@ -288,34 +288,35 @@ Details are finalised with `docs/research/deployment-release.md`.
 
 | # | Feature | Slice | Building blocks (Aston) | F |
 |---|---|---|---|---|
-| 1 | Mobile web tab bar and the Me page | web | `TabBar` | F31 |
-| 2 | Realtime event stream: a WebSocket with resume, synced across a person's devices | server, dark | — | F27 |
-| 3 | Live updates on web: a new-posts notice; comments, reactions and seen-by counts update live | web | — | F27 |
-| 4 | Live updates on mobile | mobile | — | F27 |
-| 5 | Notifications: mentions, comments on your posts, replies, closed polls; unread counts; mark as read | server, dark | — | F21 |
-| 6 | Notifications on web: the header bell, the notification list, unread badges | web | `NotificationsLink`, `NotificationList`, unread badges | F21 |
-| 7 | Notifications on mobile | mobile | `NotificationBadge`, `NotificationListItem` | F21 |
-| 8 | Save posts; follow, unfollow and mute a post | server, web, mobile | — | F20 |
-| 9 | Company announcements: comms admins mark a post; it's pinned atop every feed until acknowledged; acknowledgements are tracked | server, dark | — | F18 |
-| 10 | Announcements on web, with the acknowledgement report | web | `AnnouncementBanner`, `AnnouncementStrip` | F18 |
-| 11 | Announcements on mobile | mobile | native `AnnouncementBanner` | F18 |
-| 12 | Chat: 1:1 and group conversations, messages in Beacon Markdown, over the event stream | server, dark | — | F23 |
-| 13 | Chat on web | web | chat thread, chat composer | F23 |
-| 14 | Chat on mobile | mobile | native chat thread and composer | F23 |
-| 15 | Chat: attachments, reactions, replies, edit and delete | server, web, mobile | — | F23 |
-| 16 | Chat: typing, read receipts, presence, unread counts across devices | server, web, mobile | — | F24 |
-| 17 | Profile photos; directory filters by department and location; the full manager chain on profiles | server, web, mobile | — | F05, F06 |
-| 18 | Search: people, groups, posts and comments, permission-aware, with typeahead (chats follow) | server, web, mobile | — | F22 |
-| 19 | Essential email, when SMTP is set up: invites, password reset, a missed-activity summary | server | — | F26 |
-| 20 | Mobile push, sent straight to APNs and FCM (needs the owner's Apple and Firebase credentials) | server, mobile | — | F25 |
-| 21 | Microsoft Entra ID sign-in (OIDC + PKCE) on web and mobile, against a mock provider | server, web, mobile | — | F03 |
-| 22 | Entra directory sync from Microsoft Graph (users, attributes, managers, photos, leavers, group scope), against recorded responses | server | — | F77 |
-| 23 | Audit log viewer | web | — | F30 |
-| 24 | Report content; the moderation queue | server, web, mobile | — | F28 |
-| 25 | Admin console: people (invite, CSV import, deactivate, roles) | server, web | — | F29 |
-| 26 | Admin console: groups oversight and org settings (name, logo, SMTP, Entra) | server, web | — | F29 |
-| 27 | Required groups: admins make a group mandatory for everyone or for chosen people | server, web | — | F09 |
-| 28 | Hardening: security baseline, backups and a restore drill, accessibility pass, 3,000-user load test, mobile polish | all | — | F33–F35 |
-| 29 | End-to-end Entra test with the owner's tenant (needs an app registration and an HTTPS hostname) | — | — | F03, F77 |
+| 1 | Sample data for staging: owners add a made-up company of 50, 300 or 3,000 people, and remove it again | server, web | — | — |
+| 2 | Mobile web tab bar and the Me page | web | `TabBar` | F31 |
+| 3 | Realtime event stream: a WebSocket with resume, synced across a person's devices | server, dark | — | F27 |
+| 4 | Live updates on web: a new-posts notice; comments, reactions and seen-by counts update live | web | — | F27 |
+| 5 | Live updates on mobile | mobile | — | F27 |
+| 6 | Notifications: mentions, comments on your posts, replies, closed polls; unread counts; mark as read | server, dark | — | F21 |
+| 7 | Notifications on web: the header bell, the notification list, unread badges | web | `NotificationsLink`, `NotificationList`, unread badges | F21 |
+| 8 | Notifications on mobile | mobile | `NotificationBadge`, `NotificationListItem` | F21 |
+| 9 | Save posts; follow, unfollow and mute a post | server, web, mobile | — | F20 |
+| 10 | Company announcements: comms admins mark a post; it's pinned atop every feed until acknowledged; acknowledgements are tracked | server, dark | — | F18 |
+| 11 | Announcements on web, with the acknowledgement report | web | `AnnouncementBanner`, `AnnouncementStrip` | F18 |
+| 12 | Announcements on mobile | mobile | native `AnnouncementBanner` | F18 |
+| 13 | Chat: 1:1 and group conversations, messages in Beacon Markdown, over the event stream | server, dark | — | F23 |
+| 14 | Chat on web | web | chat thread, chat composer | F23 |
+| 15 | Chat on mobile | mobile | native chat thread and composer | F23 |
+| 16 | Chat: attachments, reactions, replies, edit and delete | server, web, mobile | — | F23 |
+| 17 | Chat: typing, read receipts, presence, unread counts across devices | server, web, mobile | — | F24 |
+| 18 | Profile photos; directory filters by department and location; the full manager chain on profiles | server, web, mobile | — | F05, F06 |
+| 19 | Search: people, groups, posts and comments, permission-aware, with typeahead (chats follow) | server, web, mobile | — | F22 |
+| 20 | Essential email, when SMTP is set up: invites, password reset, a missed-activity summary | server | — | F26 |
+| 21 | Mobile push, sent straight to APNs and FCM (needs the owner's Apple and Firebase credentials) | server, mobile | — | F25 |
+| 22 | Microsoft Entra ID sign-in (OIDC + PKCE) on web and mobile, against a mock provider | server, web, mobile | — | F03 |
+| 23 | Entra directory sync from Microsoft Graph (users, attributes, managers, photos, leavers, group scope), against recorded responses | server | — | F77 |
+| 24 | Audit log viewer | web | — | F30 |
+| 25 | Report content; the moderation queue | server, web, mobile | — | F28 |
+| 26 | Admin console: people (invite, CSV import, deactivate, roles) | server, web | — | F29 |
+| 27 | Admin console: groups oversight and org settings (name, logo, SMTP, Entra) | server, web | — | F29 |
+| 28 | Required groups: admins make a group mandatory for everyone or for chosen people | server, web | — | F09 |
+| 29 | Hardening: security baseline, backups and a restore drill, accessibility pass, 3,000-user load test, mobile polish | all | — | F33–F35 |
+| 30 | End-to-end Entra test with the owner's tenant (needs an app registration and an HTTPS hostname) | — | — | F03, F77 |
 
 When the queue is done, the next release is **0.1.0, the MVP**.
