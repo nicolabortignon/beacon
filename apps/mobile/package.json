@@ -20,6 +20,7 @@
   },
   "dependencies": {
     "@beacon/core": "*",
+    "@beacon/realtime": "*",
     "@beacon/tokens": "*",
     "@beacon/ui-native": "*",
     "@react-native-community/datetimepicker": "9.2.1",
