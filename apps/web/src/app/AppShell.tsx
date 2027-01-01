@@ -42,6 +42,7 @@ import {
   personHref
 } from '../lib/links';
 import {isAdminRole, useCurrentUser} from '../lib/session';
+import {useColorSchemePreference, useThemeFromAccount} from '../lib/themePreference';
 import {useSignOut} from '../lib/useSignOut';
 import {TabBar, type TabBarItem} from '../ui/TabBar';
 import {useMediaQuery} from '../ui/useMediaQuery';
@@ -129,6 +130,7 @@ const WIDE_SCREEN = '(min-width: 48rem)';
 export function AppRoot() {
   const router = useRouter();
   const isWide = useMediaQuery(WIDE_SCREEN, true);
+  const colorScheme = useColorSchemePreference();
   useEffect(
     () =>
       router.subscribe('onResolved', ({fromLocation, pathChanged}) => {
@@ -138,7 +140,8 @@ export function AppRoot() {
   );
   return (
     <RouterProvider navigate={(href, options) => router.navigate({...options, href})}>
-      <Provider locale="en-GB">
+      {/* The person's theme choice; none for System, which follows the device. */}
+      <Provider locale="en-GB" colorScheme={colorScheme}>
         <Outlet />
         {/* On phones, toasts (errors stay until dismissed) would cover the tab bar. */}
         <ToastContainer placement={isWide ? 'bottom' : 'top'} />
@@ -264,6 +267,7 @@ export function AppShell() {
   const section = sectionOf(pathname);
   const isWide = useMediaQuery(WIDE_SCREEN, true);
   const ownId = useCurrentUser()?.id;
+  useThemeFromAccount();
   return (
     <div className={shell}>
       <a href={`#${PAGE_HEADING_ID}`} className={skipLink}>

@@ -60,6 +60,14 @@ export interface PlatformMetrics {
   readonly systemMono: string;
 }
 
+/**
+ * The colour scheme to use: the person's chosen theme (Light or Dark, in Options), or the device's
+ * when they haven't chosen one (System). Light when the device doesn't say.
+ */
+export function resolveColorScheme(preference: ColorScheme | undefined, system: string | null | undefined): ColorScheme {
+  return preference ?? (system === 'dark' ? 'dark' : 'light');
+}
+
 export function buildTheme(colorScheme: ColorScheme, fonts: FontFamilies, platform: PlatformMetrics): Theme {
   const type = typeRamp.mobile;
   const makeStyle = (style: TypeStyle, weight: TypeWeight): TextStyle =>

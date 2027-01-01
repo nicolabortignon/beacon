@@ -7,6 +7,12 @@ Each release opens with a one-line summary: a sentence under its heading, before
 
 ## [Unreleased]
 
+Choose a light or dark theme, or let Beacon follow your device.
+
+### Added
+- Theme: a new Options page in settings, on the web and in the mobile app, lets you pick System, Light or Dark. System, the default, follows your device's setting. Your choice is saved with your account, so it follows you to every device you sign in on, and only you can see or change it. It takes effect at once, with no flash of the other theme when a page loads.
+- `GET /api/v1/me/preferences` answers the caller's own preferences, for now just the `theme` (`system`, where everyone starts, `light` or `dark`), and `PATCH /api/v1/me/preferences` changes them. They aren't part of the profile, so they never show in the directory or on a profile. `@beacon/core` has the `Theme`, `Preferences` and `PreferencesUpdate` types, checked against the API contract.
+
 ## [0.0.15] - 2027-01-01
 
 Link previews read no more than 8 MiB from a site, headers and all.
