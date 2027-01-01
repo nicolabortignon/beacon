@@ -68,7 +68,7 @@ pub struct UploadRequest {
         (status = 415, description = "Not `multipart/form-data`.", body = Problem, content_type = "application/problem+json"),
         (status = 422, description = "`validation_failed` on `file`: not one part named `file` with a file name, more than 64 KiB of form data around the file (the preamble, the part's headers, the boundaries and the epilogue together), an empty file, or an image that's too large, can't be read, takes over 15 seconds to process, or whose file is over 128 MiB.", body = Problem, content_type = "application/problem+json"),
         (status = 429, description = "`rate_limited`.", body = Problem, content_type = "application/problem+json"),
-        (status = 507, description = "`storage_full`: the server has less than 2 GiB free.", body = Problem, content_type = "application/problem+json"),
+        (status = 507, description = "`storage_full`: the server would have less than 2 GiB free, counting the uploads in progress.", body = Problem, content_type = "application/problem+json"),
     ),
 )]
 pub(crate) async fn create(

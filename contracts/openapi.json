@@ -3264,7 +3264,7 @@
             }
           },
           "507": {
-            "description": "`storage_full`: the server has less than 2 GiB free.",
+            "description": "`storage_full`: the server would have less than 2 GiB free, counting the uploads in progress.",
             "content": {
               "application/problem+json": {
                 "schema": {

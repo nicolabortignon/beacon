@@ -4029,7 +4029,7 @@ export interface operations {
                     "application/problem+json": components["schemas"]["ApiProblem"];
                 };
             };
-            /** @description `storage_full`: the server has less than 2 GiB free. */
+            /** @description `storage_full`: the server would have less than 2 GiB free, counting the uploads in progress. */
             507: {
                 headers: {
                     [name: string]: unknown;
