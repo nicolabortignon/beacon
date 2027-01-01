@@ -1,4 +1,4 @@
-import { memo, useCallback, useLayoutEffect, useMemo, useRef, type ReactNode } from 'react';
+import { memo, useCallback, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import {
   AccessibilityInfo,
   FlatList,
@@ -15,6 +15,7 @@ import {
 } from 'react-native';
 import { ProgressCircle } from './ActionButton';
 import { Avatar } from './Avatar';
+import { Button } from './Button';
 import {
   RETRY_LABEL,
   appendsOwnMessage,
@@ -22,6 +23,7 @@ import {
   isNearEnd,
   newMessageAnnouncement,
   shouldLoadOlder,
+  showsNewMessages,
   threadColors,
   threadRows,
   typingText,
@@ -69,7 +71,8 @@ const INITIAL_ROWS = 50;
  * Instead the list follows the latest message while the person is at it (and when they send one),
  * and `maintainVisibleContentPosition` holds their place when older messages load above.
  *
- * New messages from other people are announced to screen readers as they arrive.
+ * New messages from other people are announced to screen readers as they arrive. If the person has
+ * scrolled up when one arrives, a "New messages" button takes them to the latest, as on the web.
  */
 export function ChatThread({
   messages,
@@ -100,12 +103,15 @@ export function ChatThread({
   const viewportHeight = useRef(0);
   const contentHeight = useRef(0);
   const shown = useRef<readonly ChatMessage[] | null>(null);
+  // Someone else's message arrived while the reader had scrolled up (the web thread has the same).
+  const [newMessages, setNewMessages] = useState(false);
 
   // Before the new rows are laid out, so the size change that follows already knows to follow.
   useLayoutEffect(() => {
     const previous = shown.current;
     shown.current = messages;
     if (appendsOwnMessage(previous, messages)) following.current = true;
+    setNewMessages((wasShowing) => showsNewMessages(wasShowing, previous, messages, following.current));
     const announcement = newMessageAnnouncement(previous, messages);
     // Queued, so it doesn't cut off whatever the screen reader is saying.
     if (announcement !== null) AccessibilityInfo.announceForAccessibilityWithOptions(announcement, { queue: true });
@@ -131,7 +137,14 @@ export function ChatThread({
 
   const handleScroll = (event: NativeSyntheticEvent<NativeScrollEvent>) => {
     following.current = isNearEnd(event.nativeEvent);
+    if (following.current) setNewMessages(false);
     if (jumped.current) hasScrolled.current = true;
+  };
+
+  const jumpToLatest = () => {
+    following.current = true;
+    setNewMessages(false);
+    list.current?.scrollToEnd({ animated: true });
   };
 
   const handleStartReached = () => {
@@ -186,6 +199,14 @@ export function ChatThread({
         keyboardShouldPersistTaps="handled"
         keyboardDismissMode={Platform.OS === 'ios' ? 'interactive' : 'on-drag'}
       />
+      {newMessages ? (
+        // Neutral, not accent: the Send button is the view's one accent element.
+        <View style={{ position: 'absolute', bottom: spacing[200], left: 0, right: 0, alignItems: 'center' }}>
+          <Button variant="primary" onPress={jumpToLatest} accessibilityHint="Goes to the latest message">
+            New messages
+          </Button>
+        </View>
+      ) : null}
       {isLoadingOlder ? (
         // Over the list rather than in it, so it doesn't move the messages the person is reading.
         <View style={{ position: 'absolute', top: spacing[200], left: 0, right: 0, alignItems: 'center', pointerEvents: 'none' }}>

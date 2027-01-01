@@ -317,6 +317,24 @@ export function appendsOwnMessage(previous: readonly ChatMessage[] | null, next:
   return previous !== null && appendedMessages(previous, next).some((message) => message.isOwn);
 }
 
+/**
+ * Whether the thread shows its "New messages" button after the messages change: someone else's message
+ * arrived at the end while the reader had scrolled up, or the button was showing already and they
+ * haven't come back to the latest message. Never for the reader's own messages (sending one brings
+ * them to it), older messages loaded at the top, or the first render (`previous` is null). The web
+ * thread has the same button.
+ */
+export function showsNewMessages(
+  wasShowing: boolean,
+  previous: readonly ChatMessage[] | null,
+  next: readonly ChatMessage[],
+  isFollowing: boolean,
+): boolean {
+  if (isFollowing) return false;
+  if (wasShowing) return true;
+  return previous !== null && appendedMessages(previous, next).some((message) => !message.isOwn);
+}
+
 export interface ChatBubbleColors {
   readonly background: string;
   readonly text: string;

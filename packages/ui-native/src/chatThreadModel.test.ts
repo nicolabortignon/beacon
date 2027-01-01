@@ -13,6 +13,7 @@ import {
   newMessageAnnouncement,
   receiptText,
   shouldLoadOlder,
+  showsNewMessages,
   threadColors,
   threadRows,
   typingText,
@@ -448,5 +449,33 @@ describe('shouldLoadOlder', () => {
   it('ignores the top before the thread has jumped to the latest message, unless the messages fit on screen', () => {
     expect(shouldLoadOlder({ ...ready, hasScrolled: false })).toBe(false);
     expect(shouldLoadOlder({ ...ready, hasScrolled: false, fitsViewport: true })).toBe(true);
+  });
+});
+
+describe('showsNewMessages', () => {
+  const ada = (id: string, sentAt: string) => msg(id, sentAt, { authorId: 'ada', authorName: 'Ada Lovelace', isOwn: false });
+  const mine = (id: string, sentAt: string) => msg(id, sentAt, { authorId: 'me', authorName: 'Maya Lindqvist', isOwn: true });
+  const before = [ada('1', '2027-01-01T10:00:00Z')];
+
+  it('shows when someone else\'s message arrives while the reader has scrolled up', () => {
+    expect(showsNewMessages(false, before, [...before, ada('2', '2027-01-01T10:01:00Z')], false)).toBe(true);
+  });
+
+  it('stays hidden while the reader is at the latest message, which they can see arrive', () => {
+    expect(showsNewMessages(false, before, [...before, ada('2', '2027-01-01T10:01:00Z')], true)).toBe(false);
+  });
+
+  it('isn\'t shown for the reader\'s own messages', () => {
+    expect(showsNewMessages(false, before, [...before, mine('2', '2027-01-01T10:01:00Z')], false)).toBe(false);
+  });
+
+  it('isn\'t shown for older messages loaded at the top, or on the first render', () => {
+    expect(showsNewMessages(false, before, [ada('0', '2027-01-01T09:00:00Z'), ...before], false)).toBe(false);
+    expect(showsNewMessages(false, null, before, false)).toBe(false);
+  });
+
+  it('stays until the reader is back at the latest message', () => {
+    expect(showsNewMessages(true, before, before, false)).toBe(true);
+    expect(showsNewMessages(true, before, before, true)).toBe(false);
   });
 });
