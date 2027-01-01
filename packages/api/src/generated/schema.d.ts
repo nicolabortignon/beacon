@@ -457,8 +457,9 @@ export interface paths {
          * @description The caller's one-to-one conversation with someone: the one they already have (`200`), or a
          *     new one (`201`). There is only ever one per pair, whoever starts it. It shows in their lists
          *     from its first message, and nobody is told until then: one opened before and left empty is
-         *     answered as new (`201`), starting afresh. A new one needs the other person to be active; one
-         *     with messages is returned whatever their state. Starting one shares the limit on creating
+         *     answered as new (`201`), and its times read as now until its first message, so neither person
+         *     learns that the other opened it first, or when. A new one (or an empty one) needs the other
+         *     person to be active; one with messages is returned whatever their state. Starting one shares the limit on creating
          *     posts, comments and groups: 20 a minute per person.
          */
         post: operations["startDirectConversation"];
@@ -576,8 +577,9 @@ export interface paths {
          *     it. Its members get `message.created`, with the message. Not to a one-to-one with someone
          *     whose account is deactivated (`forbidden`). With an `Idempotency-Key`, repeating the request
          *     (same conversation, same body) returns the message already sent with `200` instead of sending
-         *     it again; reusing the key for a different message is `validation_failed` on
-         *     `Idempotency-Key`. 60 messages a minute per person.
+         *     it again; reusing the key in the same conversation for a different message is
+         *     `validation_failed` on `Idempotency-Key`. Keys are per conversation. 60 messages a minute per
+         *     person.
          */
         post: operations["sendMessage"];
         delete?: never;
@@ -5642,7 +5644,7 @@ export interface operations {
         parameters: {
             query?: never;
             header?: {
-                /** @description 1 to 64 visible ASCII characters, unique per message: repeating it returns the message it sent. */
+                /** @description 1 to 64 visible ASCII characters, unique per message in the conversation: repeating it returns the message it sent. */
                 "Idempotency-Key"?: string | null;
             };
             path: {

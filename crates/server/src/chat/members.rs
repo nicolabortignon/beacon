@@ -50,10 +50,15 @@ pub struct ChangeConversationRoleRequest {
 /// literal for `concat!`.
 macro_rules! select_members {
     () => {
-        "select x.conversation_id, u.id, u.display_name, u.job_title, u.department, x.role, \
-                x.joined_at, u.status = 'active' as active \
-         from conversation_members x join users u on u.id = x.user_id \
-         where x.conversation_id = $1 "
+        concat!(
+            "select x.conversation_id, u.id, u.display_name, u.job_title, u.department, x.role, \
+                    case when ",
+            super::sql_unsaid_direct!(),
+            " then now() else x.joined_at end as joined_at, u.status = 'active' as active \
+             from conversation_members x join users u on u.id = x.user_id \
+             join conversations c on c.id = x.conversation_id \
+             where x.conversation_id = $1 "
+        )
     };
 }
 
@@ -262,9 +267,12 @@ pub(crate) async fn change_role(
     let from = role_of(&mut tx, member.conversation, user)
         .await?
         .ok_or(ApiError::NotFound)?;
+    // Only active admins count: a group whose other admins are all deactivated would be left
+    // with nobody to run it.
     let other_admins: i64 = sqlx::query_scalar(
-        "select count(*) from conversation_members \
-         where conversation_id = $1 and role = 'admin' and user_id <> $2",
+        "select count(*) from conversation_members x join users u on u.id = x.user_id \
+         where x.conversation_id = $1 and x.role = 'admin' and x.user_id <> $2 \
+           and u.status = 'active'",
     )
     .bind(member.conversation)
     .bind(user)
@@ -387,8 +395,9 @@ async fn leave(conn: &mut PgConnection, member: &Membership, user: Uuid) -> Resu
     Ok(())
 }
 
-/// Makes the person who has been in `conversation` longest its admin, if it has none, returning
-/// who that is.
+/// Makes the person who has been in `conversation` longest its admin, preferring active people,
+/// if it has no active admin, returning who that is. (Someone deactivated gets it only when
+/// nobody in it is active; Enif's deactivation flow should hand the role on too.)
 pub(crate) async fn hand_on_admin(
     conn: &mut PgConnection,
     conversation: Uuid,
@@ -396,10 +405,14 @@ pub(crate) async fn hand_on_admin(
     sqlx::query_scalar(
         "update conversation_members set role = 'admin' \
          where conversation_id = $1 \
-           and user_id = (select user_id from conversation_members \
-                          where conversation_id = $1 order by joined_at, user_id limit 1) \
-           and not exists (select 1 from conversation_members \
-                           where conversation_id = $1 and role = 'admin') \
+           and user_id = (select x.user_id from conversation_members x \
+                          join users u on u.id = x.user_id \
+                          where x.conversation_id = $1 \
+                          order by u.status = 'active' desc, x.joined_at, x.user_id limit 1) \
+           and not exists (select 1 from conversation_members x \
+                           join users u on u.id = x.user_id \
+                           where x.conversation_id = $1 and x.role = 'admin' \
+                             and u.status = 'active') \
          returning user_id",
     )
     .bind(conversation)

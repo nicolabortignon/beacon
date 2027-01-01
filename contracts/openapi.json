@@ -1906,7 +1906,7 @@
           "chat"
         ],
         "summary": "Start a one-to-one conversation",
-        "description": "The caller's one-to-one conversation with someone: the one they already have (`200`), or a\nnew one (`201`). There is only ever one per pair, whoever starts it. It shows in their lists\nfrom its first message, and nobody is told until then: one opened before and left empty is\nanswered as new (`201`), starting afresh. A new one needs the other person to be active; one\nwith messages is returned whatever their state. Starting one shares the limit on creating\nposts, comments and groups: 20 a minute per person.",
+        "description": "The caller's one-to-one conversation with someone: the one they already have (`200`), or a\nnew one (`201`). There is only ever one per pair, whoever starts it. It shows in their lists\nfrom its first message, and nobody is told until then: one opened before and left empty is\nanswered as new (`201`), and its times read as now until its first message, so neither person\nlearns that the other opened it first, or when. A new one (or an empty one) needs the other\nperson to be active; one with messages is returned whatever their state. Starting one shares the limit on creating\nposts, comments and groups: 20 a minute per person.",
         "operationId": "startDirectConversation",
         "requestBody": {
           "content": {
@@ -2606,7 +2606,7 @@
           "chat"
         ],
         "summary": "Send a message",
-        "description": "Sends a message to one of the caller's conversations, and marks the conversation read up to\nit. Its members get `message.created`, with the message. Not to a one-to-one with someone\nwhose account is deactivated (`forbidden`). With an `Idempotency-Key`, repeating the request\n(same conversation, same body) returns the message already sent with `200` instead of sending\nit again; reusing the key for a different message is `validation_failed` on\n`Idempotency-Key`. 60 messages a minute per person.",
+        "description": "Sends a message to one of the caller's conversations, and marks the conversation read up to\nit. Its members get `message.created`, with the message. Not to a one-to-one with someone\nwhose account is deactivated (`forbidden`). With an `Idempotency-Key`, repeating the request\n(same conversation, same body) returns the message already sent with `200` instead of sending\nit again; reusing the key in the same conversation for a different message is\n`validation_failed` on `Idempotency-Key`. Keys are per conversation. 60 messages a minute per\nperson.",
         "operationId": "sendMessage",
         "parameters": [
           {
@@ -2622,7 +2622,7 @@
           {
             "name": "Idempotency-Key",
             "in": "header",
-            "description": "1 to 64 visible ASCII characters, unique per message: repeating it returns the message it sent.",
+            "description": "1 to 64 visible ASCII characters, unique per message in the conversation: repeating it returns the message it sent.",
             "required": false,
             "schema": {
               "type": [

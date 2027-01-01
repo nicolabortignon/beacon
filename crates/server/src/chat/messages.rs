@@ -17,7 +17,7 @@ use time::OffsetDateTime;
 use utoipa::{IntoParams, ToSchema};
 use uuid::Uuid;
 
-use super::{ConversationMessage, Membership, lock, membership};
+use super::{ConversationKind, ConversationMessage, Membership, lock, membership};
 use crate::AppState;
 use crate::auth::rate_limit::{self, Limit};
 use crate::auth::session::AuthSession;
@@ -178,17 +178,19 @@ async fn check_body_in_background(
         .map_err(|error| ApiError::Internal(anyhow::Error::new(error)))
 }
 
-/// What a person already sent with an `Idempotency-Key`.
+/// What a person already sent to a conversation with an `Idempotency-Key`. Keys are per
+/// conversation: one used elsewhere says nothing here, so a key never tells anyone whether a
+/// conversation they left still exists.
 enum Earlier {
     Nothing,
-    /// The same message: in the same conversation, with the same body (once line endings and the
-    /// surrounding whitespace are normalised).
+    /// The same message: the same body (once line endings and the surrounding whitespace are
+    /// normalised).
     Same(Box<ConversationMessage>),
     /// A different message: the key was reused by mistake.
     Different,
 }
 
-/// What `author` sent with `key`, compared with sending `body` to `conversation`.
+/// What `author` sent to `conversation` with `key`, compared with sending `body`.
 async fn sent_with<'e>(
     db: impl PgExecutor<'e>,
     author: Uuid,
@@ -198,17 +200,16 @@ async fn sent_with<'e>(
 ) -> Result<Earlier, ApiError> {
     let earlier: Option<MessageRow> = sqlx::query_as(concat!(
         select_messages!(),
-        "where msg.author_id = $1 and msg.idempotency_key = $2"
+        "where msg.conversation_id = $3 and msg.author_id = $1 and msg.idempotency_key = $2"
     ))
     .bind(author)
     .bind(key)
+    .bind(conversation)
     .fetch_optional(db)
     .await?;
     Ok(match earlier {
         None => Earlier::Nothing,
-        Some(row)
-            if row.conversation_id == conversation && row.body == posts::normalise_body(body) =>
-        {
+        Some(row) if row.body == posts::normalise_body(body) => {
             Earlier::Same(Box::new(row.into_message()))
         }
         Some(_) => Earlier::Different,
@@ -290,8 +291,9 @@ pub(crate) async fn list(
 /// it. Its members get `message.created`, with the message. Not to a one-to-one with someone
 /// whose account is deactivated (`forbidden`). With an `Idempotency-Key`, repeating the request
 /// (same conversation, same body) returns the message already sent with `200` instead of sending
-/// it again; reusing the key for a different message is `validation_failed` on
-/// `Idempotency-Key`. 60 messages a minute per person.
+/// it again; reusing the key in the same conversation for a different message is
+/// `validation_failed` on `Idempotency-Key`. Keys are per conversation. 60 messages a minute per
+/// person.
 #[utoipa::path(
     post,
     path = "/v1/conversations/{id}/messages",
@@ -300,7 +302,7 @@ pub(crate) async fn list(
     security(("session" = []), ("bearer" = [])),
     params(
         ("id" = Uuid, Path, description = "The conversation's ID."),
-        ("Idempotency-Key" = Option<String>, Header, description = "1 to 64 visible ASCII characters, unique per message: repeating it returns the message it sent."),
+        ("Idempotency-Key" = Option<String>, Header, description = "1 to 64 visible ASCII characters, unique per message in the conversation: repeating it returns the message it sent."),
     ),
     request_body = SendMessageRequest,
     responses(
@@ -357,7 +359,7 @@ pub(crate) async fn send(
     .await?;
     let inserted: Option<Uuid> = sqlx::query_scalar(
         "insert into chat_messages (id, conversation_id, seq, author_id, body, idempotency_key) \
-         values ($1, $2, $3, $4, $5, $6) on conflict (author_id, idempotency_key) do nothing \
+         values ($1, $2, $3, $4, $5, $6) on conflict (conversation_id, author_id, idempotency_key) do nothing \
          returning id",
     )
     .bind(Uuid::now_v7())
@@ -369,8 +371,7 @@ pub(crate) async fn send(
     .fetch_optional(&mut *tx)
     .await?;
     let Some(message_id) = inserted else {
-        // A request with the same key got there first (to another conversation, or this one
-        // before the lock): nothing of this one is kept.
+        // A request with the same key got there first: nothing of this one is kept.
         drop(tx);
         let key = key.as_deref().unwrap_or_default();
         return match sent_with(&auth.db, auth.user.id, key, member.conversation, &body).await? {
@@ -379,6 +380,18 @@ pub(crate) async fn send(
             Earlier::Nothing => Err(anyhow::anyhow!("the message with this key vanished").into()),
         };
     };
+    // A one-to-one starts with its first message: until then its times read as now, so that's
+    // when it was started, and when both people joined.
+    if seq == 1 && member.kind == ConversationKind::Direct {
+        sqlx::query("update conversations set created_at = now() where id = $1")
+            .bind(member.conversation)
+            .execute(&mut *tx)
+            .await?;
+        sqlx::query("update conversation_members set joined_at = now() where conversation_id = $1")
+            .bind(member.conversation)
+            .execute(&mut *tx)
+            .await?;
+    }
     // Sending a message means having read what came before it.
     sqlx::query(
         "update conversation_members set last_read_seq = $3 \

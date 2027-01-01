@@ -53,13 +53,16 @@ create table chat_messages (
     author_id uuid not null references users (id),
     -- Beacon Markdown.
     body text not null,
-    -- Repeating a send with the same key returns the message already sent.
-    idempotency_key text,
+    -- Repeating a send with the same key, to the same conversation, returns the message already
+    -- sent. Keys are per conversation, so a key says nothing about conversations elsewhere.
+    idempotency_key text check (idempotency_key ~ '^[!-~]{1,64}$'),
     created_at timestamptz not null default now(),
     unique (conversation_id, seq),
-    -- Also what Postgres checks when a person is deleted.
-    unique (author_id, idempotency_key)
+    unique (conversation_id, author_id, idempotency_key)
 );
+
+-- What Postgres checks when a person is deleted (removing sample data deletes its people).
+create index chat_messages_author_idx on chat_messages (author_id);
 
 -- The realtime stream gets a third kind of event: about a conversation, delivered to whoever is
 -- a member when it's delivered. Exactly one of the three is set.

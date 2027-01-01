@@ -18,6 +18,15 @@ use uuid::Uuid;
 
 const DIRECT: &str = "/api/v1/conversations/direct";
 
+/// A time from an answer.
+fn at(value: &Value) -> time::OffsetDateTime {
+    time::OffsetDateTime::parse(
+        value.as_str().expect("a time"),
+        &time::format_description::well_known::Rfc3339,
+    )
+    .expect("an RFC 3339 time")
+}
+
 async fn org(db: PgPool) -> (TestApp, Person) {
     let app = TestApp::new(db);
     let owner = app.organisation().await;
@@ -456,7 +465,7 @@ async fn opening_a_one_to_one_and_saying_nothing_tells_the_other_person_nothing(
     assert_eq!(status, StatusCode::CREATED);
     assert_eq!(theirs["id"], opened["id"]);
     assert!(
-        theirs["createdAt"].as_str() > opened["createdAt"].as_str(),
+        at(&theirs["createdAt"]) > at(&opened["createdAt"]),
         "{theirs}"
     );
     assert_eq!(theirs["lastActivityAt"], theirs["createdAt"]);
@@ -465,6 +474,94 @@ async fn opening_a_one_to_one_and_saying_nothing_tells_the_other_person_nothing(
     app.say(&bo, &theirs, "Hi Ada").await;
     let (status, _) = answer(app.send(start_direct(&ada, bo.id)).await).await;
     assert_eq!(status, StatusCode::OK);
+}
+
+#[sqlx::test(migrator = "beacon_server::db::MIGRATOR")]
+#[cfg_attr(not(db_tests), ignore = "needs Postgres: set DATABASE_URL")]
+async fn an_empty_one_to_one_never_tells_the_first_person_when_the_other_opened_it(db: PgPool) {
+    let (app, _) = org(db.clone()).await;
+    let ada = app.person("Ada Lovelace", "member").await;
+    let bo = app.person("Bo Diddley", "member").await;
+    let opened = app.direct(&ada, &bo).await;
+    let times = |conversation: &Value| {
+        [
+            at(&conversation["createdAt"]),
+            at(&conversation["lastActivityAt"]),
+            at(&conversation["members"][0]["joinedAt"]),
+        ]
+    };
+    let stored = || async {
+        sqlx::query_as::<_, (time::OffsetDateTime, Vec<time::OffsetDateTime>)>(
+            "select c.created_at, array_agg(m.joined_at order by m.user_id) \
+             from conversations c join conversation_members m on m.conversation_id = c.id \
+             where c.id = $1 group by c.created_at",
+        )
+        .bind(id_of(&opened))
+        .fetch_one(&db)
+        .await
+        .unwrap()
+    };
+
+    // Before Bo opens it, Ada's view of it reads as now, every time she looks.
+    let asked = time::OffsetDateTime::now_utc();
+    let before = app.conversation(&ada, &opened).await;
+    assert!(
+        times(&before)
+            .iter()
+            .all(|t| *t >= asked - time::Duration::seconds(1))
+    );
+    let saved = stored().await;
+    tokio::time::sleep(std::time::Duration::from_millis(50)).await;
+    let (status, _) = answer(app.send(start_direct(&bo, ada.id)).await).await;
+    assert_eq!(status, StatusCode::CREATED);
+    tokio::time::sleep(std::time::Duration::from_millis(50)).await;
+
+    // After he has, it still does: nothing was saved when he opened it.
+    assert_eq!(stored().await, saved, "reopening writes nothing");
+    let asked = time::OffsetDateTime::now_utc();
+    let after = app.conversation(&ada, &opened).await;
+    assert!(
+        times(&after)
+            .iter()
+            .all(|t| *t >= asked - time::Duration::seconds(1))
+    );
+    let [created, activity, joined] = times(&after);
+    assert!(created == activity && activity == joined, "{after}");
+
+    // The first message starts it: that's when it began, and when both of them joined.
+    let first = app.say(&bo, &opened, "Hi Ada").await;
+    let sent = at(&first["createdAt"]);
+    let started = app.conversation(&ada, &opened).await;
+    assert_eq!(times(&started), [sent, sent, sent], "{started}");
+    let (_, members) = answer(
+        app.send(bo.get(&conversation_uri(&opened, "/members")))
+            .await,
+    )
+    .await;
+    assert!(
+        members["items"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .all(|m| at(&m["joinedAt"]) == sent),
+        "{members}"
+    );
+}
+
+#[sqlx::test(migrator = "beacon_server::db::MIGRATOR")]
+#[cfg_attr(not(db_tests), ignore = "needs Postgres: set DATABASE_URL")]
+async fn nobody_reopens_an_empty_one_to_one_with_someone_deactivated(db: PgPool) {
+    let (app, _) = org(db).await;
+    let ada = app.person("Ada Lovelace", "member").await;
+    let bo = app.person("Bo Diddley", "member").await;
+    app.direct(&ada, &bo).await;
+    app.deactivate(&bo).await;
+
+    let (status, problem) = answer(app.send(start_direct(&ada, bo.id)).await).await;
+
+    // As if it had never been opened: nothing says that it was.
+    assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY, "{problem}");
+    assert_eq!(problem["errors"][0]["field"], "userId");
 }
 
 #[sqlx::test(migrator = "beacon_server::db::MIGRATOR")]
@@ -669,6 +766,51 @@ async fn an_idempotency_key_sends_a_message_once(db: PgPool) {
     assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY);
     assert_eq!(problem["errors"][0]["field"], "Idempotency-Key");
     assert_eq!(bodies(&app.messages(&bo, &chat).await), ["On my way"]);
+}
+
+#[sqlx::test(migrator = "beacon_server::db::MIGRATOR")]
+#[cfg_attr(not(db_tests), ignore = "needs Postgres: set DATABASE_URL")]
+async fn idempotency_keys_belong_to_their_conversation(db: PgPool) {
+    let (app, _) = org(db.clone()).await;
+    let ada = app.person("Ada Lovelace", "member").await;
+    let bo = app.person("Bo Diddley", "member").await;
+    let group = app.group_chat(&ada, &[&bo], None).await;
+    let direct = app.direct(&ada, &bo).await;
+    let keyed = |to: &Value, body: &str| {
+        send(&bo, to, body).header(HeaderName::from_static("idempotency-key"), "k1")
+    };
+    assert_eq!(
+        answer(app.send(keyed(&group, "In the group")).await)
+            .await
+            .0,
+        StatusCode::CREATED
+    );
+    app.send(bo.delete(&conversation_uri(&group, &format!("/members/{}", bo.id))))
+        .await;
+
+    // The key says nothing about the group Bo left, which is still there...
+    let (status, message) = answer(app.send(keyed(&direct, "To Ada")).await).await;
+    assert_eq!(status, StatusCode::CREATED, "{message}");
+    // ...nor about one that's gone.
+    app.send(ada.delete(&conversation_uri(&group, &format!("/members/{}", ada.id))))
+        .await;
+    let other = app.group_chat(&ada, &[&bo], None).await;
+    let (status, _) = answer(app.send(keyed(&other, "Elsewhere")).await).await;
+    assert_eq!(status, StatusCode::CREATED);
+
+    // Keys are stored only as the header allows them.
+    let stored = sqlx::query(
+        "insert into chat_messages (id, conversation_id, seq, author_id, body, idempotency_key) \
+         values (uuidv7(), $1, 99, $2, 'x', 'has a space')",
+    )
+    .bind(id_of(&direct))
+    .bind(bo.id)
+    .execute(&db)
+    .await;
+    assert!(
+        stored.is_err(),
+        "the database refuses a key the header wouldn't take"
+    );
 }
 
 #[sqlx::test(migrator = "beacon_server::db::MIGRATOR")]
@@ -918,6 +1060,58 @@ async fn the_last_admin_leaving_hands_on_the_role_and_the_last_person_deletes_th
     .await
     .unwrap();
     assert_eq!(left, (0, 0));
+}
+
+#[sqlx::test(migrator = "beacon_server::db::MIGRATOR")]
+#[cfg_attr(not(db_tests), ignore = "needs Postgres: set DATABASE_URL")]
+async fn the_admin_role_goes_to_active_people(db: PgPool) {
+    let (app, _) = org(db).await;
+    let ada = app.person("Ada Lovelace", "member").await;
+    let bo = app.person("Bo Diddley", "member").await;
+    let cy = app.person("Cy Twombly", "member").await;
+    let group = app.group_chat(&ada, &[&bo], None).await;
+    app.send(
+        ada.post(&conversation_uri(&group, "/members"))
+            .json(json!({"userIds": [cy.id]})),
+    )
+    .await;
+    app.deactivate(&bo).await;
+
+    // Bo has been there longer, but he's deactivated: Cy takes over when Ada leaves.
+    app.send(ada.delete(&conversation_uri(&group, &format!("/members/{}", ada.id))))
+        .await;
+    let members = members_of(&app, &cy, &group).await;
+    assert_eq!(
+        members,
+        [
+            member("Cy Twombly", "admin"),
+            ("Bo Diddley".to_owned(), "member".to_owned(), false)
+        ]
+    );
+}
+
+#[sqlx::test(migrator = "beacon_server::db::MIGRATOR")]
+#[cfg_attr(not(db_tests), ignore = "needs Postgres: set DATABASE_URL")]
+async fn a_deactivated_admin_doesnt_count_as_another_admin(db: PgPool) {
+    let (app, _) = org(db).await;
+    let ada = app.person("Ada Lovelace", "member").await;
+    let bo = app.person("Bo Diddley", "member").await;
+    let group = app.group_chat(&ada, &[&bo], None).await;
+    app.send(ada.patch(
+        &conversation_uri(&group, &format!("/members/{}", bo.id)),
+        json!({"role": "admin"}),
+    ))
+    .await;
+    app.deactivate(&bo).await;
+
+    let demote = ada.patch(
+        &conversation_uri(&group, &format!("/members/{}", ada.id)),
+        json!({"role": "member"}),
+    );
+    assert_eq!(
+        code(app.send(demote).await).await,
+        (StatusCode::CONFLICT, json!("last_admin"))
+    );
 }
 
 #[sqlx::test(migrator = "beacon_server::db::MIGRATOR")]

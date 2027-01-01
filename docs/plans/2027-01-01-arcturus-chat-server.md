@@ -28,10 +28,10 @@
 | **Name** | None. Clients show the other person's name. | Optional, up to 80 characters (the rules of group names). Without one, clients name it after its members. |
 | **Roles** | None (both are `member`). | `admin` and `member`. The creator is its first admin. |
 | **Changing** | Nobody joins, leaves or is removed; it can't be renamed. | Admins rename it, add people, remove people and change roles. Anyone leaves. |
-| **Listed** | From its first message on: opening a conversation and saying nothing tells the other person nothing. Until then, whoever opens it gets it as new (`201`, its times starting afresh), so neither learns the other opened it first. | From the moment it's made. |
+| **Listed** | From its first message on: opening a conversation and saying nothing tells the other person nothing. Until then, whoever opens it gets it as new (`201`), and its times (`createdAt`, `lastActivityAt`, both `joinedAt`) read as now whenever either person looks; nothing is saved when it's opened again. Its first message sets them all to that message's time. So neither person learns that the other opened it first, or when. | From the moment it's made. |
 
 - **One per pair.** The two people are stored in ID order (`direct_low < direct_high`) under a unique index, and starting inserts with `on conflict do nothing`, then reads the winner. Two people starting the same conversation at once get the same one, both as new.
-- **Group admins** (the research's "group-chat admin": rename, add and remove people). Admins may make members admins and admins members. The last admin can't make themselves a member (`409 last_admin`). When the last admin **leaves**, the member who has been there longest becomes admin, so a group is never left without one while it has members; removing someone can't leave it without an admin either, since only admins remove. When the **last member leaves**, the conversation is deleted with its messages: nobody could ever read them again.
+- **Group admins** (the research's "group-chat admin": rename, add and remove people). Admins may make members admins and admins members. The last admin can't make themselves a member (`409 last_admin`). When the last active admin **leaves**, the member who has been there longest becomes admin, active people first (someone deactivated only when nobody is active), so a group is never left without one while it has members; removing someone can't leave it without an admin either, since only admins remove. Only active admins count as "another admin" for the last-admin rule. When the **last member leaves**, the conversation is deleted with its messages: nobody could ever read them again.
 - **Everyone else's view.** Organisation owners and admins get no exception anywhere in chat: they can't list, open or read conversations they aren't in, nor learn that they exist. The design doc (§6) and the research (§4, safeguard 4) say admins can't read private chats "except through an audited compliance flow"; that flow is F66's, not this release's, and when it comes it will be its own audited endpoint for the compliance role, not a widening of these rules.
 
 ### History: from when you joined
@@ -42,7 +42,7 @@ Someone added to a group sees the messages sent from then on, not the ones befor
 
 - **Body:** Beacon Markdown, 1 to **4,000** characters after trimming, at least one visible, at most 50 mentions and 30 hashtags: the checks posts and comments use (`posts::check_markdown`). Long text belongs in a post. Never raw HTML; clients render with `parseBeaconMarkdown`, and take the plain text for the blocks' `text` with `beaconMarkdownPlainText`.
 - **Order:** each message gets the next **number in its conversation** (`seq`), under the conversation's row lock, so numbers follow commit order with no gaps: a client that has message 41 and then sees 43 arriving knows nothing about 42 was left out by a race. Numbers stay on the server (they'd tell a newcomer how much was said before them); clients see IDs (UUIDv7) and times, and order by the order the server gives.
-- **`Idempotency-Key`** on sending, as for comments (the mobile outbox, F63): repeating the request with the same key, conversation and body returns the message already sent (`200`); the same key with anything else is `422 validation_failed` on `Idempotency-Key`.
+- **`Idempotency-Key`** on sending, as for comments (the mobile outbox, F63): repeating the request with the same key, conversation and body returns the message already sent (`200`); the same key in the same conversation with another body is `422 validation_failed` on `Idempotency-Key`. Keys are per conversation: a key used elsewhere says nothing here, so it can't tell anyone whether a conversation they left still exists.
 - **Sending marks the conversation read** up to the message sent: replying means you've read what came before.
 - **Mentions** render as mentions and tell nobody anything (see Notifications). Mentioning someone outside the conversation doesn't add them or show them anything. Hashtags render as links to hashtag feeds; messages are in no hashtag feed.
 
@@ -57,10 +57,10 @@ Someone added to a group sees the messages sent from then on, not the ones befor
 ### Deactivated people
 
 - Their conversations, memberships and messages stay. They receive nothing (they can't sign in, and delivery checks that each recipient is active).
-- **One-to-one:** the other person still reads the history, but can't send (`403 forbidden`; `viewer.canSend` is `false`). Nobody can start a new one-to-one with a deactivated person (`422` on `userId`); an existing one is returned as it is.
+- **One-to-one:** the other person still reads the history, but can't send (`403 forbidden`; `viewer.canSend` is `false`). Nobody can start a new one-to-one with a deactivated person (`422` on `userId`), nor open an empty one (it answers as if it had never been opened); one with messages is returned as it is.
 - **Groups:** they stay members (and in `memberCount`), marked `active: false`, until an admin removes them. Nobody can add a deactivated person.
 - If they're reactivated, everything is as it was, with what was sent meanwhile unread.
-- A group whose admins are all deactivated can't be renamed or have its people changed until one is reactivated; its members can still talk and leave. (Enif's deactivation flow may hand admin over; a follow-up.)
+- A group whose admins are all deactivated can't be renamed or have its people changed until one is reactivated or someone leaves (leaving hands the role to the active member there longest); its members can still talk. **Enif's deactivation flow should hand the role on** when it deactivates a group's last active admin.
 
 ### API (`/api/v1`, JSON, camelCase; in the OpenAPI contract, tag `chat`)
 
@@ -83,7 +83,7 @@ Someone added to a group sees the messages sent from then on, not the ones befor
 **Answers.**
 - **Not a member** (or no such conversation, or an ID that isn't a UUID): `404 not_found`, for every endpoint, so nobody learns a conversation exists. A removed or departed member gets `404` from then on.
 - **Members who may not:** `403 forbidden` with the reason (renaming, changing people or roles as a member; leaving, renaming or changing a one-to-one; sending to a deactivated person).
-- **`validation_failed` (422):** a bad body; `name` too long or with control or invisible formatting characters; `userId` that is the caller, nobody, or deactivated (for a new one-to-one); `memberIds`/`userIds` empty, naming nobody, someone deactivated, or past 250 people in all; `role` not a role; `upTo` not a message of this conversation the caller can see; `limit`, `cursor` or `before` malformed; a reused `Idempotency-Key`.
+- **`validation_failed` (422):** a bad body; `name` too long or with control or invisible formatting characters; `userId` that is the caller, nobody, or deactivated (for a new or empty one-to-one); `memberIds`/`userIds` empty, naming nobody, someone deactivated, or past 250 people in all; `role` not a role; `upTo` not a message of this conversation the caller can see; `limit`, `cursor` or `before` malformed; a reused `Idempotency-Key`.
 - **`409 last_admin`:** the last admin making themselves a member.
 - **Removing someone who isn't a member:** `404` (to admins; members get their `403` first, as groups do).
 - **Adding people already in it** skips them: adding is idempotent. **Changing a role to the one someone has** changes nothing.
@@ -171,6 +171,7 @@ Chat adds a third kind of scope to Aldebaran's stream: **`C` events are about a 
 - **Why `message.created` carries the message** (Aldebaran's events carry only IDs and counts): a chat message is the one event whose whole point is its content, and every member would fetch it at once, which for a busy group doubles the requests for nothing. It's read when it's delivered, as counts are, so the stored event holds only `{messageId}`, nothing of the content sits in the stream's tables, and a message removed before delivery isn't sent. The message has no per-viewer fields, so it's prepared once per batch for every recipient.
 - **One-to-one conversations** need no membership event: their first `message.created` reaches both people, and a client that doesn't know the conversation fetches it.
 - **Leaving and removal** delete the membership in the same transaction, so the person receives nothing of the conversation delivered after it commits; the `conversation.membership.changed` with `role: null` tells their devices to drop it.
+- **Joining:** nothing about a conversation from before someone joined reaches them, live or replayed: conversation events that happened before their `joined_at` (a rename, say) are dropped for them, as messages before their history are.
 - Events are stored once per conversation, not per member: a message to 250 people is one row.
 - No counts ride on the events: the client adds one to `unreadCount` for a message from someone else in a conversation it isn't showing, and refetches `GET /me/unread-counts` for the badge.
 
@@ -227,7 +228,8 @@ Capella's search leaves chats out. When chat search comes: a `plain_text` column
 ### Sample data
 
 - **Adding** (`BEACON_SAMPLE_DATA=on`) also writes, for the made-up organisation: one-to-one conversations between colleagues (mostly within a team) and small group conversations per team, with a handful of messages each over the last two weeks, and read markers partway, so the tables have a realistic shape for the people asked for. Because nobody real is in those, it also starts three one-to-ones and one group between the **owner who added it** and sample colleagues, with unread messages, so Atria and Avior have something to show on staging.
-- **Removing** deletes, exactly: one-to-ones with a sample person (both people's messages); sample people's memberships of and messages in other groups; then groups left with no members; and, where a sample admin went, the longest-standing remaining member becomes admin (the one real row removal changes, named here). The audit entry counts conversations and messages like everything else, sample and real apart.
+- **Removing** deletes, exactly: one-to-ones with a sample person (both people's messages); sample people's memberships of and messages in other groups; then groups left with no members; and, where a sample admin went, the longest-standing remaining member becomes admin, active people first (the one real row removal changes, named here). The audit entry counts conversations and messages like everything else, sample and real apart.
+- **Events on removal.** Sample data writes no realtime events, and removal sends none for posts and groups (clients refetch them). Chats are the exception, because a conversation that vanished without a word would stay on real people's screens: real people whose conversations go get `conversation.membership.changed` with `role: null`, a real member made admin gets it with `admin`, and the groups that stay get `conversation.updated`.
 - `SampleDataCounts` gains `conversations` and `messages`. No new step: chats are written with the engagement step.
 - Sample people can be messaged like anyone (they're active); they never answer.
 
@@ -245,10 +247,10 @@ Capella's search leaves chats out. When chat search comes: a `plain_text` column
 |---|---|
 | `conversations` | `id uuid` PK (UUIDv7), `kind` (`direct`, `group`), `name` (groups only), `direct_low`, `direct_high` (→ users; one-to-ones only, lower ID first, unique together), `last_seq bigint` (the last message's number), `created_at`, `is_sample` (written by sample data, removed with it whole) |
 | `conversation_members` | PK (`conversation_id` → conversations on delete cascade, `user_id` → users), `role` (`admin`, `member`), `joined_at`, `history_from bigint` (sees messages numbered above it), `last_read_seq bigint` (read up to; never below `history_from`) |
-| `chat_messages` | `id uuid` PK (UUIDv7), `conversation_id` → conversations on delete cascade, `seq bigint` (unique per conversation), `author_id` → users, `body`, `idempotency_key` (unique per author), `created_at` |
+| `chat_messages` | `id uuid` PK (UUIDv7), `conversation_id` → conversations on delete cascade, `seq bigint` (unique per conversation), `author_id` → users, `body`, `idempotency_key` (unique per author and conversation; 1 to 64 visible ASCII characters, as for posts and comments), `created_at` |
 
-- **Indexes:** `conversation_members (user_id)` for the list; `chat_messages (conversation_id, seq)` unique, for pages, previews and counts; `(author_id, idempotency_key)` unique, which also serves deleting a person; `conversations (direct_high)` for the same.
-- **Locks:** every chat write takes its conversation's row and the caller's membership first (`for update`), so a membership removed or changed while it waited is read as it is now (a send queued behind a removal is `404`); then people (through foreign keys). Removing sample data locks conversations before people, as it locks groups and posts before people, and locks every conversation it deletes before deleting anything.
+- **Indexes:** `conversation_members (user_id)` for the list; `chat_messages (conversation_id, seq)` unique, for pages, previews and counts; `(conversation_id, author_id, idempotency_key)` unique; `chat_messages (author_id)` and `conversations (direct_high)` for deleting a person.
+- **Locks:** every chat write takes its conversation's row and the caller's membership first (`for update`), so a membership removed or changed while it waited is read as it is now (a send queued behind a removal is `404`); then people (through foreign keys). Starting a one-to-one locks the existing conversation, if there is one, before the other person (`for key share`). Removing sample data locks conversations before people, as it locks groups and posts before people, and locks every conversation it deletes before deleting anything.
 - **Realtime:** the `conversation_id` columns and checks above.
 
 ---
@@ -272,5 +274,5 @@ Capella's search leaves chats out. When chat search comes: a `plain_text` column
 - Betelgeuse: typing and presence (client messages on the socket, kept in memory), read receipts from the members' markers, `conversation.read` for a person's other devices.
 - Bellatrix: `edited_at`, `deleted_at`, reply and attachment columns on `chat_messages`; `message.updated` and `message.deleted` events; unread counts leave deleted messages out.
 - A "share history with new members" option for groups; an `after` cursor for jumping to the first unread message.
-- Handing a group's admin role on when its admins are deactivated (with Enif).
+- Enif: hand a group's admin role on when its last active admin is deactivated.
 - Chat search, push (Denebola), retention policies (F51) and the compliance flow (F66).

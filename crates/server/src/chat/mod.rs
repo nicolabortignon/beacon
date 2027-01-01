@@ -369,6 +369,16 @@ pub(crate) async fn lock(
     }
 }
 
+/// Whether conversation `c` is a one-to-one nobody has said anything in yet, as a literal for
+/// `concat!`. Its times are read as now, whoever opened it and whenever: nothing tells either
+/// person that the other opened it first, or when. Its first message sets them.
+macro_rules! sql_unsaid_direct {
+    () => {
+        "(c.kind = 'direct' and c.last_seq = 0)"
+    };
+}
+pub(crate) use sql_unsaid_direct;
+
 /// A conversation as the list reads it, from the caller's side.
 #[derive(sqlx::FromRow)]
 struct ConversationRow {
@@ -399,8 +409,14 @@ struct ConversationRow {
 macro_rules! select_conversations {
     () => {
         concat!(
-            "select c.id, c.kind, c.name, c.created_at, \
-                    coalesce(lm.created_at, m.joined_at) as activity_at, m.role, \
+            "select c.id, c.kind, c.name, \
+                    case when ",
+            sql_unsaid_direct!(),
+            " then now() else c.created_at end as created_at, \
+                    case when ",
+            sql_unsaid_direct!(),
+            " then now() else coalesce(lm.created_at, m.joined_at) end as activity_at, \
+                    m.role, \
                     (select count(*) from conversation_members x \
                      where x.conversation_id = c.id) as member_count, \
                     (select count(*) from (select 1 from chat_messages u \
@@ -519,17 +535,20 @@ async fn present<'e>(
     viewer: Uuid,
 ) -> Result<Vec<Conversation>, ApiError> {
     let ids: Vec<Uuid> = rows.iter().map(|row| row.id).collect();
-    let members: Vec<MemberRow> = sqlx::query_as(
+    let members: Vec<MemberRow> = sqlx::query_as(concat!(
         "select p.conversation_id, u.id, u.display_name, u.job_title, u.department, p.role, \
-                p.joined_at, u.status = 'active' as active \
-         from unnest($1::uuid[]) as c (id) \
+                case when ",
+        sql_unsaid_direct!(),
+        " then now() else p.joined_at end as joined_at, u.status = 'active' as active \
+         from unnest($1::uuid[]) as w (id) \
+         join conversations c on c.id = w.id \
          cross join lateral ( \
              select x.conversation_id, x.user_id, x.role, x.joined_at from conversation_members x \
              where x.conversation_id = c.id and x.user_id <> $2 \
              order by x.joined_at, x.user_id limit $3) p \
          join users u on u.id = p.user_id \
-         order by p.conversation_id, p.joined_at, p.user_id",
-    )
+         order by p.conversation_id, p.joined_at, p.user_id"
+    ))
     .bind(&ids)
     .bind(viewer)
     .bind(PREVIEW_MEMBERS)
@@ -799,8 +818,9 @@ fn not_all_active(field: &str) -> ApiError {
 /// The caller's one-to-one conversation with someone: the one they already have (`200`), or a
 /// new one (`201`). There is only ever one per pair, whoever starts it. It shows in their lists
 /// from its first message, and nobody is told until then: one opened before and left empty is
-/// answered as new (`201`), starting afresh. A new one needs the other person to be active; one
-/// with messages is returned whatever their state. Starting one shares the limit on creating
+/// answered as new (`201`), and its times read as now until its first message, so neither person
+/// learns that the other opened it first, or when. A new one (or an empty one) needs the other
+/// person to be active; one with messages is returned whatever their state. Starting one shares the limit on creating
 /// posts, comments and groups: 20 a minute per person.
 #[utoipa::path(
     post,
@@ -833,14 +853,7 @@ pub(crate) async fn start_direct(
         (other, auth.user.id)
     };
     let mut tx = auth.db.begin().await?;
-    let status: Option<String> =
-        sqlx::query_scalar("select status from users where id = $1 for key share")
-            .bind(other)
-            .fetch_optional(&mut *tx)
-            .await?;
-    let Some(status) = status else {
-        return Err(ApiError::invalid("userId", "There's no such person."));
-    };
+    // The conversation first, then the person: the order removing sample data locks them in.
     let existing: Option<(Uuid, i64)> = sqlx::query_as(
         "select id, last_seq from conversations where direct_low = $1 and direct_high = $2 \
          for update",
@@ -849,38 +862,31 @@ pub(crate) async fn start_direct(
     .bind(high)
     .fetch_optional(&mut *tx)
     .await?;
-    match existing {
-        Some((id, last_seq)) if last_seq > 0 => {
-            let conversation = load(&mut tx, id, auth.user.id).await?;
-            return Ok((StatusCode::OK, Json(conversation)).into_response());
-        }
-        Some((id, _)) => {
-            // Opened before and left empty: it starts afresh, so nothing tells the caller that
-            // the other person opened it, or when.
-            state
-                .rate_limiter()
-                .check(&[(Limit::Create, rate_limit::user_key(auth.user.id))])?;
-            sqlx::query("update conversations set created_at = now() where id = $1")
-                .bind(id)
-                .execute(&mut *tx)
-                .await?;
-            sqlx::query(
-                "update conversation_members set joined_at = now() where conversation_id = $1",
-            )
-            .bind(id)
-            .execute(&mut *tx)
+    let status: Option<String> =
+        sqlx::query_scalar("select status from users where id = $1 for key share")
+            .bind(other)
+            .fetch_optional(&mut *tx)
             .await?;
-            let conversation = load(&mut tx, id, auth.user.id).await?;
-            tx.commit().await?;
-            return Ok((StatusCode::CREATED, Json(conversation)).into_response());
-        }
-        None => {}
+    let Some(status) = status else {
+        return Err(ApiError::invalid("userId", "There's no such person."));
+    };
+    if let Some((id, last_seq)) = existing
+        && last_seq > 0
+    {
+        let conversation = load(&mut tx, id, auth.user.id).await?;
+        return Ok((StatusCode::OK, Json(conversation)).into_response());
     }
+    // A new one, or one opened before and left empty, which is as good as new: either way, only
+    // with someone active.
     policy::start_direct(false, status == "active")
         .map_err(|why| ApiError::invalid("userId", why))?;
     state
         .rate_limiter()
         .check(&[(Limit::Create, rate_limit::user_key(auth.user.id))])?;
+    if let Some((id, _)) = existing {
+        let conversation = load(&mut tx, id, auth.user.id).await?;
+        return Ok((StatusCode::CREATED, Json(conversation)).into_response());
+    }
     let inserted: Option<Uuid> = sqlx::query_scalar(
         "insert into conversations (id, kind, direct_low, direct_high) \
          values ($1, 'direct', $2, $3) on conflict (direct_low, direct_high) do nothing \
@@ -944,11 +950,12 @@ pub(crate) async fn get(
     auth: AuthSession,
     Path(id): Path<String>,
 ) -> Result<Json<Conversation>, ApiError> {
-    let mut conn = auth.db.acquire().await?;
-    let member = membership(&mut *conn, &id, auth.user.id).await?;
-    Ok(Json(
-        load(&mut conn, member.conversation, auth.user.id).await?,
-    ))
+    // One transaction, so the times of an empty one-to-one (read as now) agree.
+    let mut tx = auth.db.begin().await?;
+    let member = membership(&mut *tx, &id, auth.user.id).await?;
+    let conversation = load(&mut tx, member.conversation, auth.user.id).await?;
+    tx.commit().await?;
+    Ok(Json(conversation))
 }
 
 /// Rename a group conversation
