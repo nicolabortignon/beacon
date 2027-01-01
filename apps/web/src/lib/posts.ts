@@ -331,9 +331,14 @@ export function forgetPost(
  * Brings the posts a cached feed lists up to date: asks for each page it has loaded again (from the
  * same cursors) and puts each post's fresh copy in its place. Posts are neither added, moved nor
  * taken away, so nothing shifts under the reader; new posts are for the "New posts" button. For
- * catching up after realtime events were missed. Failures leave the feed as it was.
+ * catching up after realtime events were missed. Failures leave the feed as it was. `write` puts
+ * the fresh posts in the cache (at once by default), e.g. over fetches already on their way.
  */
-export async function refreshShownPosts(queryClient: QueryClient, key: QueryKey): Promise<void> {
+export async function refreshShownPosts(
+  queryClient: QueryClient,
+  key: QueryKey,
+  {write = apply => apply()}: {write?: (apply: () => void) => unknown} = {}
+): Promise<void> {
   const source = feedSourceOf(key);
   const data = queryClient.getQueryData<FeedData>(key);
   if (!source || !data) return;
@@ -347,9 +352,11 @@ export async function refreshShownPosts(queryClient: QueryClient, key: QueryKey)
     pages.flatMap(page => [...(page.pinned ?? []), ...page.items]).map(post => [post.id, post])
   );
   const update = (posts: Post[]) => posts.map(post => fresh.get(post.id) ?? post);
-  queryClient.setQueryData<FeedData>(
-    key,
-    current => current && mapPages(current, page => mapPosts(page, update))
+  await write(() =>
+    queryClient.setQueryData<FeedData>(
+      key,
+      current => current && mapPages(current, page => mapPosts(page, update))
+    )
   );
 }
 
