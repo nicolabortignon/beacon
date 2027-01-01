@@ -94,7 +94,10 @@ ARG CARGO_PROFILE_RELEASE_LTO=""
 # Compile-time checked queries use the committed .sqlx data; the build never needs a database.
 ENV SQLX_OFFLINE=true
 COPY --from=planner /src/recipe.json recipe.json
-# Dependencies only: this layer stays cached until Cargo.toml or Cargo.lock change.
+# The recipe holds only the workspace's own manifests. The crates that [patch.crates-io] points at
+# (vendor/) come in whole, or cargo chef cook can't resolve the patch.
+COPY vendor vendor
+# Dependencies only: this layer stays cached until Cargo.toml, Cargo.lock or vendor/ change.
 RUN --mount=type=cache,target=/usr/local/cargo/registry,sharing=locked \
     --mount=type=cache,target=/usr/local/cargo/git,sharing=locked \
     set -eu; \
