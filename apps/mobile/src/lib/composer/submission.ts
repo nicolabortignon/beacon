@@ -150,9 +150,19 @@ export function isKeyRejected(error: ApiError): boolean {
 }
 
 /**
+ * Whether a refusal answers for an earlier try sent with the same key: only a refusal of the post
+ * itself (`validation_failed`) does, since the server looks the key up before it checks the post.
+ * Anything else (429, 403, 404, 409) says nothing about whether that try, which may still be on its
+ * way, created the post. The same rule as for comments (engagement/commentSubmission.ts).
+ */
+const settlesEarlierTry = (error: ApiError) => error.kind === 'http' && error.code === 'validation_failed';
+
+/**
  * Creates the post: with the unclear attempt's key when this is the same post to the same group,
- * otherwise with a new key. A key the server turns down gets one more try with a new key. `create`
- * also gets the whole draft, for the parts of the request beyond the body.
+ * otherwise with a new key. A key the server turns down gets one more try with a new key. When the
+ * unclear attempt's key was reused and the answer doesn't settle whether it created the post, it's
+ * kept, so the next try reuses the key again. `create` also gets the whole draft, for the parts of
+ * the request beyond the body.
  */
 export async function sendPost(
   create: (groupId: string, body: string, key: string, draft: Draft) => Promise<ApiResult<Post>>,
@@ -160,14 +170,16 @@ export async function sendPost(
   unclear: Attempt | null,
   newKey: () => string,
 ): Promise<SendOutcome> {
-  let key = unclear !== null && sameDraft(unclear, draft) ? unclear.key : newKey();
+  const reused = unclear !== null && sameDraft(unclear, draft) ? unclear : null;
+  let key = reused?.key ?? newKey();
   let result = await create(draft.groupId, draft.body, key, draft);
   if (!result.ok && isKeyRejected(result.error)) {
     key = newKey();
     result = await create(draft.groupId, draft.body, key, draft);
   }
-  const maybeCreated = !result.ok && mayHaveBeenCreated(result.error);
-  return { result, unclear: maybeCreated ? { ...draft, key } : null };
+  if (result.ok) return { result, unclear: null };
+  if (mayHaveBeenCreated(result.error)) return { result, unclear: { ...draft, key } };
+  return { result, unclear: reused !== null && !settlesEarlierTry(result.error) ? reused : null };
 }
 
 /**

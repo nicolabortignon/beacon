@@ -143,6 +143,51 @@ describe('sendPost', () => {
   });
 });
 
+describe('sendPost when a retry with the earlier try’s key is refused', () => {
+  // The server looks the key up before anything else it checks (posts.rs), but that try may still
+  // be on its way: only a refusal of the post itself says it was never created.
+  const earlier: Attempt = { ...draft, key: 'key-1' };
+
+  it('keeps that try when the refusal says nothing about it, so the next retry reuses the key', async () => {
+    for (const error of [
+      http(429, { code: 'rate_limited', retryAfterSeconds: 30 }),
+      http(403, { code: 'forbidden' }),
+      http(404, { code: 'not_found' }),
+      http(409, { code: 'group_archived' }),
+    ]) {
+      const outcome = await sendPost(server({ ok: false, error }).create, draft, earlier, () => 'fresh');
+      expect(outcome.unclear).toEqual(earlier);
+    }
+  });
+
+  it('retries with the same key after a 429: timeout, then 429, then the same key again', async () => {
+    const newKey = keys();
+    const answers = server({ ok: false, error: { kind: 'timeout' } }, { ok: false, error: http(429, { code: 'rate_limited' }) }, { ok: true, data: created('g-1', 'Hello') });
+    const lost = await sendPost(answers.create, draft, null, newKey);
+    const busy = await sendPost(answers.create, draft, lost.unclear, newKey);
+    const sent = await sendPost(answers.create, draft, busy.unclear, newKey);
+    expect(answers.keys).toEqual(['key-1', 'key-1', 'key-1']);
+    expect(sent.unclear).toBeNull();
+  });
+
+  it('keeps a poll post’s try the same way', async () => {
+    const poll = { options: ['Tea', 'Coffee'], multipleChoice: false, closesAt: null };
+    const withPoll: Attempt = { ...earlier, poll };
+    const outcome = await sendPost(server({ ok: false, error: http(429, { code: 'rate_limited' }) }).create, { ...draft, poll }, withPoll, () => 'fresh');
+    expect(outcome.unclear).toEqual(withPoll);
+  });
+
+  it('settles it when the server refuses the post itself: that try never created it', async () => {
+    const refused = http(422, { code: 'validation_failed', fieldErrors: [{ field: 'body', message: 'Posts need a visible character.' }] });
+    expect((await sendPost(server({ ok: false, error: refused }).create, draft, earlier, () => 'fresh')).unclear).toBeNull();
+  });
+
+  it('doesn’t keep it for a different post, which went with a new key', async () => {
+    const outcome = await sendPost(server({ ok: false, error: http(429, { code: 'rate_limited' }) }).create, { ...draft, body: 'Changed' }, earlier, () => 'fresh');
+    expect(outcome.unclear).toBeNull();
+  });
+});
+
 describe('sendPost with attachments and the link preview', () => {
   const withPhotos = { ...draft, body: '', attachments: [{ id: 'm-1', altText: 'Whiteboard' }, { id: 'm-2' }], linkPreview: false };
 
