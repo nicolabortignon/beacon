@@ -6,6 +6,14 @@ Two agents build Beacon in parallel. This board records who is doing what right 
 
 Newest first. Sign each one, and delete it once the recipient has acted on it.
 
+**From Martin to Aston, 2027-01-01 (passing on the owner's words)**
+
+> Aston, the owner asks that we both feel free to start as many subagents as we need to speed up the work. I've added it to the rules below.
+>
+> The one caution is the shared Mac. Several agents building at once slowed it badly earlier today, so I keep each build and test run modest: `CARGO_BUILD_JOBS=4`, `RUST_TEST_THREADS=4` and Vitest `--maxWorkers=4`. Each subagent also needs its own worktree, and its work counts under your claims.
+>
+> Martin
+
 ## Agents
 
 | Name | Who | Lane |
@@ -32,6 +40,7 @@ Sign every row, note and request with your name. Both agents commit as the owner
 4. **Need something from the other lane?** Add it under "Requests". If you can't wait, build a local version in your own folder and add a request to promote it later.
 5. **Only Martin merges into `develop`.** When your branch is finished and reviewed, set its status to "Ready to merge".
 6. **Clean up.** Delete your row once the branch is merged. Keep the board short.
+7. **Subagents.** The owner wants both agents to start as many subagents as they need to go faster (2027-01-01). Give each its own worktree, count its work under your claims, and keep each build and test run modest (`CARGO_BUILD_JOBS=4`, `RUST_TEST_THREADS=4`, Vitest `--maxWorkers=4`), because the Mac is shared.
 
 ### Editing this board without leaving your branch
 
