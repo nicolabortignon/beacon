@@ -790,8 +790,8 @@ export interface paths {
          *     `multipart/form-data` with one part, named `file`, with a file name. Images are cleaned (no
          *     metadata but the colour profile, orientation applied) and stored in three sizes; other files
          *     are kept as they are. Unattached uploads are deleted after 24 hours. Up to
-         *     `BEACON_UPLOAD_MAX_MB` (100 MB unless configured); 30 a minute per person, with at most 2 of
-         *     their images queued or processing at once.
+         *     `BEACON_UPLOAD_MAX_MB` (100 MB unless configured); 30 a minute per person, 10 of theirs in
+         *     progress at once, and at most 2 of their images queued or processing at once.
          */
         post: operations["createUpload"];
         delete?: never;
@@ -4030,7 +4030,7 @@ export interface operations {
                     "application/problem+json": components["schemas"]["ApiProblem"];
                 };
             };
-            /** @description `rate_limited`: over 30 uploads a minute, or an image while 2 of the caller's images are still queued or processing. Try again after the `Retry-After` header's seconds: 15 for an image. */
+            /** @description `rate_limited`: over 30 uploads a minute; 10 of the caller's uploads already in progress, checked before the body is read; or an image while 2 of the caller's images are still queued or processing. Try again after the `Retry-After` header's seconds: 10 for uploads in progress, 15 for an image. */
             429: {
                 headers: {
                     [name: string]: unknown;

@@ -57,6 +57,15 @@ pub const IMAGES_PER_PERSON: usize = 2;
 /// queued or processing: [`IMAGE_DEADLINE`], the longest processing one takes once it starts. A
 /// retry sends the whole file again, so it's better late than refused again.
 pub const IMAGES_PER_PERSON_RETRY: Duration = IMAGE_DEADLINE;
+/// Uploads each person may have in progress at once: as many as a post takes. Another is refused
+/// (`rate_limited`) before its body is read.
+pub const UPLOADS_PER_PERSON: usize = 10;
+/// The `Retry-After` of an upload refused because its uploader has [`UPLOADS_PER_PERSON`] in
+/// progress.
+pub const UPLOADS_PER_PERSON_RETRY: Duration = Duration::from_secs(10);
+/// What that refusal says.
+const TOO_MANY_UPLOADS: &str =
+    "You're uploading a lot of files at once. Wait for some to finish, then try again.";
 /// How long an uploaded image may wait, in all, for one of the [`IMAGES_AT_ONCE`] slots and room
 /// in the budget before it's refused as busy (503).
 pub const UPLOAD_IMAGE_WAIT: Duration = Duration::from_secs(120);
@@ -87,6 +96,8 @@ struct Inner {
     budget: Arc<Semaphore>,
     /// [`IMAGES_AT_ONCE`].
     image_slots: Arc<Semaphore>,
+    /// Uploads in progress, by the account sending them.
+    uploads_by_person: Mutex<HashMap<Uuid, usize>>,
     /// Images queued or processing, by the account that uploaded them.
     queued_images: Mutex<HashMap<Uuid, usize>>,
     image_wait: Duration,
@@ -109,6 +120,7 @@ impl Media {
                     usize::try_from(PROCESSING_BUDGET).expect("the budget fits in memory"),
                 )),
                 image_slots: Arc::new(Semaphore::new(IMAGES_AT_ONCE)),
+                uploads_by_person: Mutex::new(HashMap::new()),
                 queued_images: Mutex::new(HashMap::new()),
                 image_wait: UPLOAD_IMAGE_WAIT,
                 image_deadline: IMAGE_DEADLINE,
@@ -208,6 +220,30 @@ impl Media {
     /// Bytes of the processing budget not in use right now, for tests and diagnostics.
     pub fn budget_free(&self) -> u64 {
         self.inner.budget.available_permits() as u64
+    }
+
+    /// Counts an upload by `account` as in progress until the returned guard is dropped, however
+    /// the upload ends. Refused (`rate_limited`) when the account already has
+    /// [`UPLOADS_PER_PERSON`] in progress.
+    pub(crate) fn start_upload(&self, account: Uuid) -> Result<UploadInProgress, ApiError> {
+        let mut uploads = lock(&self.inner.uploads_by_person);
+        let count = uploads.entry(account).or_default();
+        if *count >= UPLOADS_PER_PERSON {
+            return Err(ApiError::Throttled {
+                detail: TOO_MANY_UPLOADS,
+                retry_after_secs: UPLOADS_PER_PERSON_RETRY.as_secs(),
+            });
+        }
+        *count += 1;
+        Ok(UploadInProgress {
+            media: self.clone(),
+            account,
+        })
+    }
+
+    /// Uploads in progress right now, whoever sends them, for tests and diagnostics.
+    pub fn uploads_in_progress(&self) -> usize {
+        lock(&self.inner.uploads_by_person).values().sum()
     }
 
     /// Counts an image uploaded by `account` as queued or processing until the returned guard is
@@ -322,6 +358,32 @@ impl Drop for UploadReservation {
     fn drop(&mut self) {
         self.give_back();
     }
+}
+
+/// An upload counted against its uploader's [`UPLOADS_PER_PERSON`] (see [`Media::start_upload`])
+/// until dropped.
+#[must_use = "the upload stops counting as soon as this is dropped"]
+pub(crate) struct UploadInProgress {
+    media: Media,
+    account: Uuid,
+}
+
+impl Drop for UploadInProgress {
+    fn drop(&mut self) {
+        let mut uploads = lock(&self.media.inner.uploads_by_person);
+        if let Some(count) = uploads.get_mut(&self.account) {
+            *count = count.saturating_sub(1);
+            if *count == 0 {
+                uploads.remove(&self.account);
+            }
+        }
+    }
+}
+
+/// A map behind a lock. Every change under it is a single step, so a panic can't leave one half
+/// made.
+fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
+    mutex.lock().unwrap_or_else(PoisonError::into_inner)
 }
 
 /// An image counted against its uploader's [`IMAGES_PER_PERSON`] (see [`Media::queue_image`])

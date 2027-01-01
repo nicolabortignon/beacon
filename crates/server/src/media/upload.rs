@@ -53,8 +53,8 @@ pub struct UploadRequest {
 /// `multipart/form-data` with one part, named `file`, with a file name. Images are cleaned (no
 /// metadata but the colour profile, orientation applied) and stored in three sizes; other files
 /// are kept as they are. Unattached uploads are deleted after 24 hours. Up to
-/// `BEACON_UPLOAD_MAX_MB` (100 MB unless configured); 30 a minute per person, with at most 2 of
-/// their images queued or processing at once.
+/// `BEACON_UPLOAD_MAX_MB` (100 MB unless configured); 30 a minute per person, 10 of theirs in
+/// progress at once, and at most 2 of their images queued or processing at once.
 #[utoipa::path(
     post,
     path = "/v1/uploads",
@@ -71,7 +71,7 @@ pub struct UploadRequest {
         (status = 413, description = "`upload_too_large`: over `BEACON_UPLOAD_MAX_MB`.", body = Problem, content_type = "application/problem+json"),
         (status = 415, description = "Not `multipart/form-data`.", body = Problem, content_type = "application/problem+json"),
         (status = 422, description = "`validation_failed` on `file`: not one part named `file` with a file name, more than 64 KiB of form data around the file (the preamble, the part's headers, the boundaries and the epilogue together), an empty file, or an image that's too large, needs more memory to process than the server allows, can't be read, takes over 15 seconds to process, or whose file is over 128 MiB.", body = Problem, content_type = "application/problem+json"),
-        (status = 429, description = "`rate_limited`: over 30 uploads a minute, or an image while 2 of the caller's images are still queued or processing. Try again after the `Retry-After` header's seconds: 15 for an image.", body = Problem, content_type = "application/problem+json"),
+        (status = 429, description = "`rate_limited`: over 30 uploads a minute; 10 of the caller's uploads already in progress, checked before the body is read; or an image while 2 of the caller's images are still queued or processing. Try again after the `Retry-After` header's seconds: 10 for uploads in progress, 15 for an image.", body = Problem, content_type = "application/problem+json"),
         (status = 503, description = "The server is busy with other images: this one waited 2 minutes for its turn to be processed. Try again after the `Retry-After` header's seconds (30).", body = Problem, content_type = "application/problem+json"),
         (status = 507, description = "`storage_full`: the server would have less than 2 GiB free, counting the uploads in progress. Checked before the body is read, and again as the file arrives.", body = Problem, content_type = "application/problem+json"),
     ),
@@ -85,6 +85,8 @@ pub(crate) async fn create(
     state
         .rate_limiter()
         .check(&[(Limit::Upload, rate_limit::user_key(auth.user.id))])?;
+    // Counted until this request ends, however it ends.
+    let _in_progress = media.start_upload(auth.user.id)?;
     let max = media.upload_max_bytes();
     let length = content_length(request.headers());
     if length.is_some_and(|length| length > max + MULTIPART_OVERHEAD) {
