@@ -1,0 +1,77 @@
+import {type Post, SEEN_LIMITS} from '@beacon/core';
+import {type QueryClient, useQueryClient} from '@tanstack/react-query';
+import {type Ref, useCallback, useEffect} from 'react';
+import {useCurrentUser} from '../../lib/session';
+import {useInView} from '../useInView';
+import {ViewReporter} from './views';
+
+/** One reporter per signed-in person (and per query client, so each test has its own). */
+const reporters = new WeakMap<
+  QueryClient,
+  {userId: string; reporter: ViewReporter; stop: () => void}
+>();
+
+function reporterFor(queryClient: QueryClient, userId: string): ViewReporter {
+  let entry = reporters.get(queryClient);
+  if (entry?.userId !== userId) {
+    // Someone else signed in: nothing of the last session's goes with theirs.
+    entry?.stop();
+    const reporter = new ViewReporter();
+    const stopFlushing = reporter.flushWhenHidden();
+    entry = {
+      userId,
+      reporter,
+      stop: () => {
+        stopFlushing();
+        reporter.stop();
+      }
+    };
+    reporters.set(queryClient, entry);
+  }
+  return entry.reporter;
+}
+
+type Author = Pick<Post, 'id' | 'author'>;
+
+/**
+ * A ref for a post's article that reports the post as seen once at least half of it has been on
+ * screen for a second (see SEEN_LIMITS). Never the reader's own posts. `articleRef` is kept too.
+ */
+export function useViewReport(
+  post: Author,
+  articleRef?: Ref<HTMLElement>
+): (element: HTMLElement | null) => void {
+  const queryClient = useQueryClient();
+  const readerId = useCurrentUser()?.id;
+  const postId = post.id;
+  const watch = useInView(
+    () => {
+      if (readerId) reporterFor(queryClient, readerId).report(postId);
+    },
+    {
+      enabled: readerId !== undefined && readerId !== post.author.id,
+      visibleFraction: SEEN_LIMITS.visibleFraction,
+      visibleMs: SEEN_LIMITS.visibleMs
+    }
+  );
+  return useCallback(
+    (element: HTMLElement | null) => {
+      watch(element);
+      if (typeof articleRef === 'function') articleRef(element);
+      else if (articleRef) articleRef.current = element;
+    },
+    [watch, articleRef]
+  );
+}
+
+/** Reports a post as seen when its own page opens (not the reader's own). */
+export function useReportViewOnOpen(post: Author | undefined): void {
+  const queryClient = useQueryClient();
+  const readerId = useCurrentUser()?.id;
+  const postId = post?.id;
+  const authorId = post?.author.id;
+  useEffect(() => {
+    if (!readerId || !postId || authorId === readerId) return;
+    reporterFor(queryClient, readerId).report(postId);
+  }, [queryClient, readerId, postId, authorId]);
+}
