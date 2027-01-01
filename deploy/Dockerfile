@@ -83,7 +83,8 @@ RUN printf '%s\n' '#!/bin/sh' \
 WORKDIR /src
 
 FROM chef AS planner
-COPY --exclude=apps --exclude=packages --exclude=fonts . .
+# The changelog is only for the web app: editing it doesn't rebuild the server.
+COPY --exclude=apps --exclude=packages --exclude=fonts --exclude=CHANGELOG.md . .
 RUN cargo chef prepare --recipe-path recipe.json
 
 FROM chef AS builder
@@ -101,7 +102,7 @@ RUN --mount=type=cache,target=/usr/local/cargo/registry,sharing=locked \
     if [ -z "$CARGO_BUILD_JOBS" ]; then unset CARGO_BUILD_JOBS; fi; \
     if [ -z "$CARGO_PROFILE_RELEASE_LTO" ]; then unset CARGO_PROFILE_RELEASE_LTO; fi; \
     cargo chef cook --release --zigbuild --target "$target" --recipe-path recipe.json
-COPY --exclude=apps --exclude=packages --exclude=fonts . .
+COPY --exclude=apps --exclude=packages --exclude=fonts --exclude=CHANGELOG.md . .
 RUN --mount=type=cache,target=/usr/local/cargo/registry,sharing=locked \
     --mount=type=cache,target=/usr/local/cargo/git,sharing=locked \
     set -eu; \
