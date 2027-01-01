@@ -48,15 +48,16 @@ pub struct Extracted {
     /// The clients' markdown-it hides content in such a post, so the server rejects it. The other
     /// fields then describe the post as written, including what markdown-it would hide.
     pub too_deep: bool,
-    /// The 1-based number of the first line that continues a paragraph or heading inside a block
-    /// quote or list item, or starts one there right after a link definition, with 4 or more
-    /// columns of whitespace after its quote markers before what starts a list item, block quote,
-    /// fence, ATX heading or thematic break. In a paragraph inside quotes only, the line must miss
-    /// at least two of them. CommonMark, and this crate, read it as text of the paragraph;
-    /// markdown-it, in the clients, can end the paragraph there and show the line as code, then
-    /// hide what follows or nest it differently. The server rejects such a post. This finds every
-    /// line `extractBeaconMarkdown` reports as `ambiguousIndentLine`, and some in list items, or
-    /// starting with `>`, that markdown-it reads correctly.
+    /// The 1-based number of the first line, inside a block quote or list item, of a paragraph or
+    /// heading (or a later line of a link definition) whose text, after its quote markers and 4
+    /// or more columns of whitespace, starts like a list item, block quote, fence, ATX heading or
+    /// thematic break. A paragraph's first line counts only when nothing but quote markers and
+    /// whitespace comes before its text, as after a link definition. Without a list item around,
+    /// the line must miss at least two of the quotes. CommonMark, and this crate, read the line as
+    /// text of the paragraph; markdown-it, in the clients, can end the paragraph there and show
+    /// the line as code, then hide what follows or nest it differently. Either way the writer most
+    /// likely meant a new block, so the server rejects such a post. `extractBeaconMarkdown` reports
+    /// the same line as `ambiguousIndentLine`.
     pub ambiguous_indent_line: Option<u32>,
 }
 
@@ -82,8 +83,16 @@ pub fn extract(source: &str) -> Extracted {
         normalised.matches('\n').count(),
         "preparing keeps every line"
     );
-    let mut extractor = Extractor::new(&prepared, &normalised);
-    for (event, range) in Parser::new_ext(&prepared.source, options()).into_offset_iter() {
+    let parser = Parser::new_ext(&prepared.source, options());
+    // pulldown-cmark keeps the first definition of each label.
+    let mut definitions: Vec<Range<usize>> = parser
+        .reference_definitions()
+        .iter()
+        .map(|(_, definition)| definition.span.clone())
+        .collect();
+    definitions.sort_unstable_by_key(|span| span.start);
+    let mut extractor = Extractor::new(&prepared, &normalised, definitions);
+    for (event, range) in parser.into_offset_iter() {
         extractor.event(event, range);
     }
     extractor.finish()
@@ -349,6 +358,9 @@ struct Extractor<'a> {
     newlines_before: (usize, usize),
     /// The bytes of the prepared source spanned by inline events since the last block event.
     inline_span: Option<Range<usize>>,
+    /// The spans of link definitions, sorted, and the first not checked yet.
+    definitions: Vec<Range<usize>>,
+    next_definition: usize,
     ambiguous_indent_line: Option<u32>,
     parts: Vec<String>,
     mentions: Vec<Uuid>,
@@ -360,7 +372,7 @@ struct Extractor<'a> {
 }
 
 impl<'a> Extractor<'a> {
-    fn new(prepared: &'a Prepared, normalised: &'a str) -> Self {
+    fn new(prepared: &'a Prepared, normalised: &'a str, definitions: Vec<Range<usize>>) -> Self {
         Extractor {
             source: &prepared.source,
             urls: &prepared.urls,
@@ -377,6 +389,8 @@ impl<'a> Extractor<'a> {
             lines: normalised.split('\n').collect(),
             newlines_before: (0, 0),
             inline_span: None,
+            definitions,
+            next_definition: 0,
             ambiguous_indent_line: None,
             parts: Vec::new(),
             mentions: Vec::new(),
@@ -401,6 +415,13 @@ impl<'a> Extractor<'a> {
         } else {
             self.check_inline_span();
         }
+        // Link definitions come before the event, or inside the block it ends, so the blocks
+        // around them are the ones open now.
+        self.check_definitions(if matches!(event, Event::End(_)) {
+            range.end
+        } else {
+            range.start
+        });
         match event {
             Event::Start(Tag::BlockQuote(_) | Tag::List(_) | Tag::Item) => {
                 self.depth += 1;
@@ -475,10 +496,7 @@ impl<'a> Extractor<'a> {
     /// Checks the lines of the paragraph or heading whose inline content just ended: every line
     /// that starts inside its span (see [`Extracted::ambiguous_indent_line`]), and its first line
     /// when its text, not a marker, is what starts like a block. That happens after a link
-    /// definition, which CommonMark reads as part of the paragraph. Without a list item around,
-    /// markdown-it reads a line correctly when it matches every quote around the paragraph or
-    /// misses only the innermost: only a quote inside the one that takes the line as lazy goes
-    /// wrong.
+    /// definition, which CommonMark reads as part of the paragraph.
     fn check_inline_span(&mut self) {
         let Some(span) = self.inline_span.take() else {
             return;
@@ -493,21 +511,14 @@ impl<'a> Extractor<'a> {
             .rposition(|&byte| byte == b'\n')
             .map_or(0, |newline| newline + 1);
         let mut line_start = first_start;
-        let mut line = if first_start == 0 {
-            0
-        } else {
-            self.line_after(first_start - 1)
-        };
+        let mut line = self.line_of(first_start);
         loop {
             let Some(text) = self.lines.get(line) else {
                 return;
             };
             let read = read_continuation_line(text.as_bytes());
             let counts = line_start > first_start || line_start + read.text_start == span.start;
-            if counts
-                && read.indented_block_start
-                && (self.items > 0 || read.quote_markers + 2 <= self.quotes)
-            {
+            if counts && read.is_ambiguous(self.quotes, self.items) {
                 self.ambiguous_indent_line = Some(u32::try_from(line + 1).unwrap_or(u32::MAX));
                 return;
             }
@@ -515,13 +526,44 @@ impl<'a> Extractor<'a> {
             else {
                 return;
             };
-            line = self.line_after(newline);
+            line += 1;
             line_start = newline + 1;
         }
     }
 
-    /// The 0-based number of the line after the newline at `offset` of the prepared source.
-    fn line_after(&mut self, offset: usize) -> usize {
+    /// Checks the lines after the first of each link definition that starts before `before`, in
+    /// the blocks open now (see [`Extracted::ambiguous_indent_line`]). CommonMark reads a
+    /// definition as part of a paragraph while it parses blocks, so a destination or title on a
+    /// later line continues that paragraph, and markdown-it can refuse it and show it as code.
+    fn check_definitions(&mut self, before: usize) {
+        while let Some(span) = self.definitions.get(self.next_definition).cloned()
+            && span.start < before
+        {
+            self.next_definition += 1;
+            if self.ambiguous_indent_line.is_some() || self.quotes + self.items == 0 {
+                continue;
+            }
+            let mut line = self.line_of(span.start);
+            let end = span.end.min(self.source.len());
+            for offset in span.start..end {
+                if self.source.as_bytes()[offset] != b'\n' || offset + 1 >= end {
+                    continue;
+                }
+                line += 1;
+                let Some(text) = self.lines.get(line) else {
+                    break;
+                };
+                if read_continuation_line(text.as_bytes()).is_ambiguous(self.quotes, self.items) {
+                    self.ambiguous_indent_line = Some(u32::try_from(line + 1).unwrap_or(u32::MAX));
+                    return;
+                }
+            }
+        }
+    }
+
+    /// The 0-based number of the line that holds `offset` of the prepared source. Offsets mostly
+    /// grow from one call to the next, so the count goes on from the last one.
+    fn line_of(&mut self, offset: usize) -> usize {
         let (mut from, mut newlines) = self.newlines_before;
         if offset < from {
             (from, newlines) = (0, 0);
@@ -530,8 +572,8 @@ impl<'a> Extractor<'a> {
             .iter()
             .filter(|&&byte| byte == b'\n')
             .count();
-        self.newlines_before = (offset + 1, newlines + 1);
-        newlines + 1
+        self.newlines_before = (offset, newlines);
+        newlines
     }
 
     fn start(&mut self, tag: Tag<'_>) {
@@ -881,6 +923,7 @@ impl<'a> Extractor<'a> {
 
     fn finish(mut self) -> Extracted {
         self.check_inline_span();
+        self.check_definitions(usize::MAX);
         self.flush();
         if let Some(code) = self.code.take() {
             self.parts.push(code);

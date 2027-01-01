@@ -384,7 +384,7 @@ fn random_posts_with_tabs_next_to_quote_markers_are_too_deep_as_in_typescript() 
 
 /// Lines indented 4 columns after a paragraph, which markdown-it can read as code where
 /// CommonMark continues the paragraph (see `Extracted::ambiguous_indent_line`). `@beacon/core`'s
-/// robustness suite checks the same posts.
+/// robustness suite checks the same posts and expects the same lines.
 fn indents() -> Vec<(&'static str, &'static str, Option<u32>)> {
     vec![
         (
@@ -479,8 +479,8 @@ fn indents() -> Vec<(&'static str, &'static str, Option<u32>)> {
             "- # h\n    code",
             None,
         ),
-        // markdown-it reads these correctly, so `@beacon/core` expects null; flagging them is the
-        // price of not tracking list items' columns.
+        // markdown-it reads these as CommonMark does, as text of the paragraph; the writer most
+        // likely meant a new block.
         (
             "a quote marker after a paragraph in two quotes",
             ">> Hello\n    > x",
@@ -499,6 +499,39 @@ fn indents() -> Vec<(&'static str, &'static str, Option<u32>)> {
         (
             "an ordered list marker after a paragraph in a list item",
             "  1. x\n    3. y",
+            Some(2),
+        ),
+        (
+            "a list item indented under one with a two-digit number",
+            "10. Tenth\n    11. Eleventh",
+            Some(2),
+        ),
+        // A link definition's destination on the next line continues the definition's paragraph.
+        (
+            "a heading as a link destination in a list item",
+            "- [r]:\n      #",
+            Some(2),
+        ),
+        (
+            "a heading as a link destination, less indented than the list item",
+            "123.   [r]:\n     #\n       \\- escaped",
+            Some(2),
+        ),
+        (
+            "a heading as a link destination in a list item in a quote",
+            ">    2) [r]:\n>     #\n  \t# heading\n>  \t***",
+            Some(2),
+        ),
+        (
+            "a link destination on the next line outside any block",
+            "[r]:\n    #",
+            None,
+        ),
+        // Known false positive: the quote marker that the list item indents 4 columns reads as
+        // text.
+        (
+            "a quote continued inside a list item with a two-digit number",
+            "10. > quoted\n    > more",
             Some(2),
         ),
     ]
@@ -560,9 +593,9 @@ fn indent_posts() -> Vec<String> {
 /// Which of those posts `extractBeaconMarkdown` flags, and in which it shows the mention: bit
 /// `index % 4` of hex digit `index / 4`. `@beacon/core`'s suite checks the same values.
 const INDENT_FLAGGED: &str = concat!(
-    "f3ef3e7cf7cf8ff0000000000000000cf8ff8f1ff1f3ef30000000000000000f3ef3e7cf7cf8ff000000",
-    "f3ef30000000000000000000000000000000000000000000000000000000000000000000000fff00eff1",
-    "0000000000000000000000000000000000000000000000000000cf8ff8f1ff1f3ef30000000000000000",
+    "ffff3efff7cffff0000000000000000cffff8ffff1ffff30000000000000000ffff3efff7cffff000000",
+    "ffff300000cffff8ffff1ffff3000000e0000000000c10008300007000000000000000000cffff8ffff1",
+    "8300000000000000000000000000000000000000000000000000cffff8ffff1ffff30000000000000000",
 );
 const INDENT_SHOWN: &str = concat!(
     "08108103003060069c00c6bd6b523103060060c00c0810852300bd6bd69c40c080080010010200294004",
@@ -579,16 +612,15 @@ fn bit(bitmap: &str, index: usize) -> bool {
 }
 
 #[test]
-fn flags_every_post_typescript_flags_and_rejects_every_mention_it_hides() {
-    let (mut flagged, mut missed, mut hidden) = (0, Vec::new(), Vec::new());
+fn flags_the_posts_typescript_flags_and_rejects_every_mention_it_hides() {
+    let (mut wrong, mut hidden) = (Vec::new(), Vec::new());
     let posts = indent_posts();
     assert_eq!(posts.len(), 1008);
     for (index, source) in posts.iter().enumerate() {
         let extracted = extract(source);
         let flags = extracted.ambiguous_indent_line.is_some();
-        flagged += usize::from(flags);
-        if bit(INDENT_FLAGGED, index) && !flags {
-            missed.push(source);
+        if flags != bit(INDENT_FLAGGED, index) {
+            wrong.push(source);
         }
         let keeps = extracted
             .mentions
@@ -598,12 +630,11 @@ fn flags_every_post_typescript_flags_and_rejects_every_mention_it_hides() {
             hidden.push(source);
         }
     }
-    assert!(missed.is_empty(), "not flagged: {missed:?}");
+    assert!(wrong.is_empty(), "flagged differently: {wrong:?}");
     assert!(
         hidden.is_empty(),
         "accepted with a mention TypeScript hides: {hidden:?}"
     );
-    assert_eq!(flagged, 339);
 }
 
 #[test]

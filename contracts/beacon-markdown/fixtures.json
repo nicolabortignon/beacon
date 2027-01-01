@@ -3230,6 +3230,73 @@
     "ambiguousIndentLine": 2
   },
   {
+    "name": "a heading as a link destination on the next line in a list item",
+    "input": "- [r]:\n      #\n- #tag",
+    "ast": [
+      {
+        "type": "list",
+        "ordered": false,
+        "start": null,
+        "items": [
+          [],
+          [
+            {
+              "type": "paragraph",
+              "children": [
+                {
+                  "type": "hashtag",
+                  "tag": "tag",
+                  "text": "tag"
+                }
+              ]
+            }
+          ]
+        ]
+      }
+    ],
+    "mentions": [],
+    "hashtags": [
+      "tag"
+    ],
+    "links": [],
+    "plainText": "#tag",
+    "ambiguousIndentLine": 2
+  },
+  {
+    "name": "a heading as a link destination less indented than its list item, which markdown-it shows as code",
+    "input": "123.   [r]:\n     #\n       \\- @[V](user:0190a1b2-c3d4-7e5f-8a9b-0c1d2e3f4a5b)",
+    "ast": [
+      {
+        "type": "list",
+        "ordered": true,
+        "start": 123,
+        "items": [
+          [
+            {
+              "type": "paragraph",
+              "children": [
+                {
+                  "type": "text",
+                  "text": "[r]:"
+                }
+              ]
+            }
+          ]
+        ]
+      },
+      {
+        "type": "code",
+        "lang": null,
+        "text": " #\n   \\- @[V](user:0190a1b2-c3d4-7e5f-8a9b-0c1d2e3f4a5b)"
+      }
+    ],
+    "mentions": [],
+    "hashtags": [],
+    "links": [],
+    "plainText": "[r]:\n #\n   \\- @[V](user:0190a1b2-c3d4-7e5f-8a9b-0c1d2e3f4a5b)",
+    "ambiguousIndentLine": 2
+  },
+  {
     "name": "a list nested four columns in is not an ambiguous indent",
     "input": "- a\n    - b",
     "ast": [
