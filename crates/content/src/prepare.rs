@@ -197,7 +197,8 @@ fn untab_fences(text: &str) -> String {
 }
 
 pub(crate) fn prepare(original: &str) -> Prepared {
-    // Offsets in `original` of the `<` characters that get a marker and of the tildes that get a
+    // Offsets in `original` of the characters that get a marker after them (`<` read as HTML, and
+    // the `[` of references markdown-it doesn't take, see Scan::html) and of the tildes that get a
     // backslash, and the bare URLs found so far. All stay sorted, and URLs never overlap.
     let mut html: Vec<usize> = Vec::new();
     let mut tildes: Vec<usize> = Vec::new();
@@ -484,7 +485,9 @@ fn token_end(escapes: &[usize], start: usize, limit: usize) -> usize {
 
 /// What a parse of the rewritten source shows. Offsets are in the original text.
 struct Scan {
-    /// `<` characters that pulldown-cmark read as HTML.
+    /// `<` characters that pulldown-cmark read as HTML, and the `[` of each shortcut reference
+    /// that a blank label follows (see [`blank_label_follows`]): a marker after it keeps the label
+    /// from matching its definition, so the reference is text, as in markdown-it.
     html: Vec<usize>,
     /// Runs of text where a bare URL may start.
     text: Vec<Run>,
@@ -574,6 +577,12 @@ fn scan(source: &str, inserted: &[(usize, char)]) -> Scan {
                         | LinkType::Shortcut
                 );
                 let collapsed = link_type == LinkType::Collapsed;
+                if link_type == LinkType::Shortcut
+                    && source.as_bytes().get(range.start) == Some(&b'[')
+                    && blank_label_follows(&source[range.end..])
+                {
+                    html.push(range.start);
+                }
                 links.push((
                     range.start,
                     range.start + 1,
@@ -582,7 +591,13 @@ fn scan(source: &str, inserted: &[(usize, char)]) -> Scan {
                 ));
                 containers.push(false);
             }
-            Event::Start(Tag::Image { .. }) => {
+            Event::Start(Tag::Image { link_type, .. }) => {
+                if link_type == LinkType::Shortcut
+                    && source.as_bytes().get(range.start + 1) == Some(&b'[')
+                    && blank_label_follows(&source[range.end..])
+                {
+                    html.push(range.start + 1);
+                }
                 containers.push(true);
                 open_images.push(descriptions.len());
                 descriptions.push(range.start);
@@ -706,6 +721,26 @@ fn scan(source: &str, inserted: &[(usize, char)]) -> Scan {
         tildes,
         quiet,
     }
+}
+
+/// Whether `rest` starts with a label of spaces and tabs alone, with at most one line ending. After
+/// `[text]`, markdown-it takes it as the label of a full reference, which no definition matches
+/// (`[b][ ]` isn't a link), while CommonMark doesn't count it as a label and links `[b]` as a
+/// shortcut reference.
+fn blank_label_follows(rest: &str) -> bool {
+    let Some(inside) = rest.strip_prefix('[') else {
+        return false;
+    };
+    let mut line_endings = 0;
+    for (index, c) in inside.char_indices() {
+        match c {
+            ']' => return index > 0,
+            ' ' | '\t' => {}
+            '\n' if line_endings == 0 => line_endings += 1,
+            _ => return false,
+        }
+    }
+    false
 }
 
 /// Runs of two and three tildes, found once per parse, for [`TildeRuns::find_escapes`].

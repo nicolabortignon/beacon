@@ -8335,6 +8335,85 @@
     "plainText": "a b d"
   },
   {
+    "name": "a reference followed by a blank label is text, as markdown-it reads it",
+    "input": "[b][ ] and [b][\n] and ![b][\t] but [b][] and [b]\n\n[b]: https://x.test/",
+    "ast": [
+      {
+        "type": "paragraph",
+        "children": [
+          {
+            "type": "text",
+            "text": "[b][ ] and [b]["
+          },
+          {
+            "type": "break"
+          },
+          {
+            "type": "text",
+            "text": "] and ![b][\t] but "
+          },
+          {
+            "type": "link",
+            "href": "https://x.test/",
+            "children": [
+              {
+                "type": "text",
+                "text": "b"
+              }
+            ]
+          },
+          {
+            "type": "text",
+            "text": " and "
+          },
+          {
+            "type": "link",
+            "href": "https://x.test/",
+            "children": [
+              {
+                "type": "text",
+                "text": "b"
+              }
+            ]
+          }
+        ]
+      }
+    ],
+    "mentions": [],
+    "hashtags": [],
+    "links": [
+      "https://x.test/"
+    ],
+    "plainText": "[b][ ] and [b][\n] and ![b][\t] but b and b"
+  },
+  {
+    "name": "a reference followed by a blank label in the description of a linked image",
+    "input": "[![a [b][\n] d](https://img.test/x.png)](https://site.test/)\n\n[b]: https://c.test/",
+    "ast": [
+      {
+        "type": "paragraph",
+        "children": [
+          {
+            "type": "link",
+            "href": "https://site.test/",
+            "children": [
+              {
+                "type": "text",
+                "text": "a [b][ ] d"
+              }
+            ]
+          }
+        ]
+      }
+    ],
+    "mentions": [],
+    "hashtags": [],
+    "links": [
+      "https://site.test/"
+    ],
+    "plainText": "a [b][ ] d"
+  },
+  {
     "name": "an image with an empty alt text",
     "input": "![](https://example.com/a.png)",
     "ast": [
