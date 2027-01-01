@@ -114,7 +114,8 @@ export default function PostScreen() {
         });
         return;
       case 'replace':
-        setState({ status: 'loaded', post: step.post });
+        // An edit fetched just before the deletion doesn't bring it back.
+        setState((current) => (current.status === 'deleted' ? current : { status: 'loaded', post: step.post }));
         return;
       case 'deleted':
         setState({ status: 'deleted' });
