@@ -95,11 +95,12 @@ vi.mock('expo-image-picker', () => ({ ...picker, UIImagePickerPreferredAssetRepr
 const documents = vi.hoisted(() => ({ getDocumentAsync: vi.fn() }));
 vi.mock('expo-document-picker', () => documents);
 
-const manipulator = vi.hoisted(() => ({ resized: [] as unknown[], saved: [] as unknown[] }));
+const manipulator = vi.hoisted(() => ({ loaded: [] as unknown[], resized: [] as unknown[], saved: [] as unknown[] }));
 vi.mock('expo-image-manipulator', () => ({
   SaveFormat: { JPEG: 'jpeg', PNG: 'png' },
   ImageManipulator: {
-    manipulate: (uri: string) => {
+    manipulate: (uri: string, options?: unknown) => {
+      manipulator.loaded.push({ uri, options });
       const context = {
         resize: (size: unknown) => {
           manipulator.resized.push(size);
@@ -127,6 +128,7 @@ beforeEach(() => {
   fakes.operations.length = 0;
   fakes.uploadTasks.length = 0;
   fakes.moveFails = false;
+  manipulator.loaded.length = 0;
   manipulator.resized.length = 0;
   manipulator.saved.length = 0;
   vi.clearAllMocks();
@@ -225,7 +227,9 @@ describe('preparing a file for upload', () => {
   it('turns HEIC into a JPEG no larger than the server’s biggest variant, named .jpg, in its own folder', async () => {
     fakes.disk.set(heic.uri, 3000);
     const ready = await nativeAttachmentDeps.prepare({ file: heic, convert: true }, 'new:abc:1');
-    expect(manipulator.resized).toEqual([{ width: 4096 }]);
+    // Decoded at that size, so a 50-megapixel photo never sits in memory whole.
+    expect(manipulator.loaded).toEqual([{ uri: heic.uri, options: { maxWidth: 4096, maxHeight: 4096 } }]);
+    expect(manipulator.resized).toEqual([]);
     expect(manipulator.saved).toEqual([{ uri: heic.uri, options: { format: 'jpeg', compress: 0.9 } }]);
     expect(ready).toMatchObject({ uri: 'file:///cache/beacon-uploads/new-abc-1/IMG_0002.jpg', name: 'IMG_0002.jpg', mimeType: 'image/jpeg', width: 4096, height: 3072 });
     expect(fakes.disk.has(heic.uri)).toBe(false);

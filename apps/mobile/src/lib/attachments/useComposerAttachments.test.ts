@@ -201,6 +201,77 @@ describe('useComposerAttachments', () => {
     });
   });
 
+  it('prepares one file at a time, in the order they were picked', async () => {
+    const started: string[] = [];
+    const finish = new Map<string, () => void>();
+    const { hook } = setup({
+      prepare: ({ file }, key) =>
+        new Promise<LocalFile>((resolve) => {
+          started.push(file.name);
+          finish.set(file.name, () => resolve({ ...file, uri: `file:///staged/${key}/${file.name}` }));
+        }),
+    });
+    act(() => {
+      hook.result.current.add([picked('1.heic', true), picked('2.heic', true), picked('3.heic', true)]);
+    });
+    await settle();
+    expect(started).toEqual(['1.heic']);
+
+    finish.get('1.heic')!();
+    await settle();
+    expect(started).toEqual(['1.heic', '2.heic']);
+    expect(hook.result.current.items.map((item) => item.status)).toEqual(['uploading', 'preparing', 'preparing']);
+  });
+
+  it('skips a file removed while it waited to be prepared, and discards one removed while it was', async () => {
+    const started: string[] = [];
+    const finish = new Map<string, () => void>();
+    const { hook, discarded } = setup({
+      prepare: ({ file }, key) =>
+        new Promise<LocalFile>((resolve) => {
+          started.push(file.name);
+          finish.set(file.name, () => resolve({ ...file, uri: `file:///staged/${key}/${file.name}` }));
+        }),
+    });
+    act(() => {
+      hook.result.current.add([picked('a.heic', true), picked('b.heic', true)]);
+    });
+    await settle();
+    const [first, second] = hook.result.current.items;
+    act(() => hook.result.current.remove(second!.key));
+    act(() => hook.result.current.remove(first!.key));
+
+    finish.get('a.heic')!();
+    await settle();
+    expect(started).toEqual(['a.heic']);
+    expect(hook.result.current.items).toEqual([]);
+    expect(discarded).toContain(`file:///staged/${first!.key}/a.heic`);
+  });
+
+  it('stops preparing when the composer closes, and discards what it was preparing', async () => {
+    const started: string[] = [];
+    const finish = new Map<string, () => void>();
+    const { hook, server, discarded } = setup({
+      prepare: ({ file }, key) =>
+        new Promise<LocalFile>((resolve) => {
+          started.push(file.name);
+          finish.set(file.name, () => resolve({ ...file, uri: `file:///staged/${key}/${file.name}` }));
+        }),
+    });
+    act(() => {
+      hook.result.current.add([picked('a.heic', true), picked('b.heic', true)]);
+    });
+    await settle();
+    const { key } = hook.result.current.items[0]!;
+
+    hook.unmount();
+    finish.get('a.heic')!();
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    expect(started).toEqual(['a.heic']);
+    expect(server.pending).toHaveLength(0);
+    expect(discarded).toContain(`file:///staged/${key}/a.heic`);
+  });
+
   it('keeps descriptions with their items', async () => {
     const { hook, server } = setup();
     act(() => {

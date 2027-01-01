@@ -96,14 +96,13 @@ export async function pickFiles(): Promise<PickedFile[] | null> {
   });
 }
 
-/** Re-encodes a photo as JPEG, no larger than the server's biggest variant, and drops the original copy. */
+/**
+ * Re-encodes a photo as JPEG, no larger than the server's biggest variant, and drops the original
+ * copy. The photo is decoded at that size, so a 50-megapixel one never sits in memory whole.
+ */
 async function convertToJpeg(file: LocalFile): Promise<LocalFile> {
-  const context = ImageManipulator.manipulate(file.uri);
+  const context = ImageManipulator.manipulate(file.uri, { maxWidth: MAX_CONVERTED_SIDE, maxHeight: MAX_CONVERTED_SIDE });
   try {
-    const { width, height } = file;
-    if (width !== null && height !== null && Math.max(width, height) > MAX_CONVERTED_SIDE) {
-      context.resize(width >= height ? { width: MAX_CONVERTED_SIDE } : { height: MAX_CONVERTED_SIDE });
-    }
     const image = await context.renderAsync();
     try {
       const saved = await image.saveAsync({ format: SaveFormat.JPEG, compress: JPEG_QUALITY });

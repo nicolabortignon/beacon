@@ -1,6 +1,6 @@
 // Runs the composer's attachments (state.ts) against the device and the server: prepares each
-// picked file (HEIC to JPEG, a copy under its own name), uploads two at a time with progress, and
-// cancels, retries and removes on request. A finished upload that's removed, or left behind when the
+// picked file (HEIC to JPEG, a copy under its own name) one at a time, since decoding a photo takes
+// a lot of memory, uploads two at a time with progress, and cancels, retries and removes on request. A finished upload that's removed, or left behind when the
 // composer closes without posting, is deleted from the server straight away instead of waiting for
 // its 24-hour clean-up. The device-facing parts are injected (native.ts in the app, fakes in tests).
 
@@ -73,25 +73,36 @@ export function useComposerAttachments(api: ApiClient, deps: AttachmentDeps): Co
   const uploads = useRef(new Map<string, AbortController>());
   const keep = useRef(false);
   const unmounted = useRef(false);
+  // Preparations run one after another: the last one queued.
+  const preparing = useRef<Promise<void>>(Promise.resolve());
 
-  const add = useCallback((files: readonly PickedFile[]): number => {
-    const { accepted, dropped } = slotsFor(latest.current.items, files.length);
-    const added = files.slice(0, accepted).map((picked) => ({ key: newKey(), picked }));
-    if (added.length === 0) return dropped;
-    // Counted now, so a second pick before this render can't go over the limit.
-    latest.current = { ...latest.current, items: [...latest.current.items, ...added.map(({ key, picked }) => ({ key, altText: '', status: 'preparing' as const, file: picked.file }))] };
-    dispatch({ type: 'added', items: added.map(({ key, picked }) => ({ key, file: picked.file, preparing: true })) });
-    for (const { key, picked } of added) {
-      latest.current.deps.prepare(picked, key).then(
-        (file) => {
-          if (unmounted.current || !latest.current.items.some((item) => item.key === key)) latest.current.deps.discard(file);
-          else dispatch({ type: 'prepared', key, file });
-        },
-        () => dispatch({ type: 'failed', key, error: { message: picked.convert ? PREPARE_FAILED_PHOTO : PREPARE_FAILED_FILE, retryable: false } }),
-      );
+  const prepare = useCallback(async (key: string, picked: PickedFile) => {
+    /** Still in the composer: not removed, and the composer is open. */
+    const wanted = () => !unmounted.current && latest.current.items.some((item) => item.key === key);
+    // Removed while it waited, or the composer closed: never prepared.
+    if (!wanted()) return;
+    try {
+      const file = await latest.current.deps.prepare(picked, key);
+      if (wanted()) dispatch({ type: 'prepared', key, file });
+      else latest.current.deps.discard(file);
+    } catch {
+      dispatch({ type: 'failed', key, error: { message: picked.convert ? PREPARE_FAILED_PHOTO : PREPARE_FAILED_FILE, retryable: false } });
     }
-    return dropped;
   }, []);
+
+  const add = useCallback(
+    (files: readonly PickedFile[]): number => {
+      const { accepted, dropped } = slotsFor(latest.current.items, files.length);
+      const added = files.slice(0, accepted).map((picked) => ({ key: newKey(), picked }));
+      if (added.length === 0) return dropped;
+      // Counted now, so a second pick before this render can't go over the limit.
+      latest.current = { ...latest.current, items: [...latest.current.items, ...added.map(({ key, picked }) => ({ key, altText: '', status: 'preparing' as const, file: picked.file }))] };
+      dispatch({ type: 'added', items: added.map(({ key, picked }) => ({ key, file: picked.file, preparing: true })) });
+      for (const { key, picked } of added) preparing.current = preparing.current.then(() => prepare(key, picked));
+      return dropped;
+    },
+    [prepare],
+  );
 
   // Start queued uploads whenever a slot is free.
   useEffect(() => {
@@ -116,6 +127,8 @@ export function useComposerAttachments(api: ApiClient, deps: AttachmentDeps): Co
 
   const remove = useCallback((key: string) => {
     const item = latest.current.items.find((candidate) => candidate.key === key);
+    // Gone now, so a preparation finishing before the next render knows.
+    latest.current = { ...latest.current, items: latest.current.items.filter((candidate) => candidate.key !== key) };
     uploads.current.get(key)?.abort();
     uploads.current.delete(key);
     if (item?.status === 'done' && !item.existing) deleteUpload(latest.current.api, item.attachment.id).catch(() => undefined);
