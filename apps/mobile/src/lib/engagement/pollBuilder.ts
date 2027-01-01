@@ -129,3 +129,18 @@ export function defaultCustomClosing(now: number): number {
   if (date.getMinutes() > 0 || date.getSeconds() > 0 || date.getMilliseconds() > 0) date.setHours(date.getHours() + 1, 0, 0, 0);
   return date.getTime();
 }
+
+/** A poll as it was sent: what the builder held, and the request it made. */
+export interface SentPoll {
+  readonly draft: PollDraft;
+  readonly input: PollInput;
+}
+
+/**
+ * The poll to send. While the builder is as it was for an earlier try, that try's poll goes again,
+ * closing time included, so a retry is the same post and can reuse its Idempotency-Key.
+ */
+export function pollToSend(draft: PollDraft, earlier: SentPoll | null, now: number): SentPoll {
+  if (earlier !== null && JSON.stringify(earlier.draft) === JSON.stringify(draft)) return earlier;
+  return { draft, input: pollInput(draft, now) };
+}

@@ -3,7 +3,7 @@
 // posting it twice, so a key is reused only to retry the very same post to the same group, after a
 // failure that leaves it unclear whether the post was created. Pure, so it can be unit-tested in Node.
 
-import { IDEMPOTENCY_KEY_HEADER, type Post } from '@beacon/core';
+import { IDEMPOTENCY_KEY_HEADER, type PollInput, type Post } from '@beacon/core';
 import type { ApiError, ApiResult } from '../api';
 import { formFailure } from '../forms';
 import type { ErrorMessage } from '../messages';
@@ -55,7 +55,14 @@ export interface Draft {
   /** For telling the person where an earlier try may have gone. */
   readonly groupName: string;
   readonly body: string;
+  /** A poll created with the post (v0.0.4). A retry is the same post only with the same poll. */
+  readonly poll?: PollInput | null;
 }
+
+const samePoll = (a: PollInput | null | undefined, b: PollInput | null | undefined) => JSON.stringify(a ?? null) === JSON.stringify(b ?? null);
+
+/** The same post to the same group: what a retry must be to reuse the earlier try's key. */
+const samePost = (attempt: Draft, draft: Draft) => attempt.groupId === draft.groupId && attempt.body === draft.body && samePoll(attempt.poll, draft.poll);
 
 /** A send that may have created the post although no success came back. */
 export interface Attempt extends Draft {
@@ -97,14 +104,15 @@ export async function sendPost(
   unclear: Attempt | null,
   newKey: () => string,
 ): Promise<SendOutcome> {
-  let key = unclear !== null && unclear.groupId === draft.groupId && unclear.body === draft.body ? unclear.key : newKey();
+  let key = unclear !== null && samePost(unclear, draft) ? unclear.key : newKey();
   let result = await create(draft.groupId, draft.body, key);
   if (!result.ok && isKeyRejected(result.error)) {
     key = newKey();
     result = await create(draft.groupId, draft.body, key);
   }
   const maybeCreated = !result.ok && mayHaveBeenCreated(result.error);
-  return { result, unclear: maybeCreated ? { key, groupId: draft.groupId, groupName: draft.groupName, body: draft.body } : null };
+  const attempt: Attempt = { key, groupId: draft.groupId, groupName: draft.groupName, body: draft.body, ...(draft.poll === undefined ? {} : { poll: draft.poll }) };
+  return { result, unclear: maybeCreated ? attempt : null };
 }
 
 /**
@@ -113,7 +121,7 @@ export async function sendPost(
  */
 export function changedSinceUnclear(unclear: Attempt | null, draft: Draft): Attempt | null {
   if (unclear === null) return null;
-  return unclear.groupId === draft.groupId && unclear.body === draft.body ? null : unclear;
+  return samePost(unclear, draft) ? null : unclear;
 }
 
 export function earlierTryWarning(unclear: Attempt): string {

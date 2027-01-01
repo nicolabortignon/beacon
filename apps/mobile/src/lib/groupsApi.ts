@@ -183,15 +183,17 @@ export function listGroupPosts(
 
 /**
  * `POST /groups/{id}/posts`. Sending the composer's `Idempotency-Key` again (a retry after a lost
- * answer) returns the original post instead of a duplicate.
+ * answer) returns the original post instead of a duplicate. `extras` carries the rest of a new post,
+ * such as its poll.
  */
 export function createPost(
   api: ApiClient,
   groupId: string,
   body: string,
   idempotencyKey?: string,
+  extras: Omit<RequestJson<'/groups/{id}/posts', 'post'>, 'body'> = {},
 ): Promise<ApiResult<ResponseJson<'/groups/{id}/posts', 'post', 201>>> {
-  const request: RequestJson<'/groups/{id}/posts', 'post'> = { body };
+  const request: RequestJson<'/groups/{id}/posts', 'post'> = { ...extras, body };
   return api.request('POST', contractPath('/groups/{id}/posts', { id: groupId }), {
     body: request,
     headers: idempotencyKey === undefined ? undefined : { [IDEMPOTENCY_KEY_HEADER]: idempotencyKey },

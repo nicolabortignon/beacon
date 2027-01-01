@@ -168,6 +168,13 @@ describe('requests', () => {
     await createPost(second.api, 'g-1', 'Hello');
     expect(second.fetch.mock.calls[0]![1].headers).not.toHaveProperty('Idempotency-Key');
   });
+
+  it('sends the rest of a new post, such as its poll, with the body', async () => {
+    const { fetch, api } = answering(201, post('p-3'));
+    const poll = { options: ['Tea', 'Coffee'], multipleChoice: true, closesAt: null };
+    await createPost(api, 'g-1', 'Which?', 'key-9', { poll });
+    expect(sent(fetch)).toEqual({ method: 'POST', url: '/groups/g-1/posts', body: { body: 'Which?', poll } });
+  });
 });
 
 describe('parsing', () => {

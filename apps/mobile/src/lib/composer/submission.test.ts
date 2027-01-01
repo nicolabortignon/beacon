@@ -84,6 +84,26 @@ describe('sendPost', () => {
     expect(moved.keys).toEqual(['key-1']);
   });
 
+  it('reuses the key for the same poll, and uses a new one once the poll has changed', async () => {
+    const poll = { options: ['Tea', 'Coffee'], multipleChoice: false, closesAt: '2027-01-02T12:00:00.000Z' };
+    const unclear: Attempt = { key: 'old', groupId: 'g-1', groupName: 'Design', body: 'Hello', poll };
+    const same = server({ ok: true, data: created('g-1', 'Hello') });
+    await sendPost(same.create, { ...draft, poll: { ...poll } }, unclear, keys());
+    expect(same.keys).toEqual(['old']);
+    const changed = server({ ok: true, data: created('g-1', 'Hello') });
+    await sendPost(changed.create, { ...draft, poll: { ...poll, multipleChoice: true } }, unclear, keys());
+    expect(changed.keys).toEqual(['key-1']);
+    const dropped = server({ ok: true, data: created('g-1', 'Hello') });
+    await sendPost(dropped.create, draft, unclear, keys());
+    expect(dropped.keys).toEqual(['key-1']);
+  });
+
+  it('keeps the poll with an attempt whose outcome is unclear', async () => {
+    const poll = { options: ['Tea', 'Coffee'], multipleChoice: false, closesAt: null };
+    const outcome = await sendPost(server({ ok: false, error: { kind: 'network' } }).create, { ...draft, poll }, null, keys());
+    expect(outcome.unclear).toEqual({ key: 'key-1', groupId: 'g-1', groupName: 'Design', body: 'Hello', poll });
+  });
+
   it('tries once more with a new key when the server turns the key down', async () => {
     const unclear: Attempt = { key: 'old', groupId: 'g-1', groupName: 'Design', body: 'Hello' };
     const retried = server({ ok: false, error: keyRejected }, { ok: true, data: created('g-1', 'Hello') });
@@ -172,6 +192,7 @@ describe('warning before a changed retry', () => {
     expect(changedSinceUnclear(unclear, draft)).toBeNull();
     expect(changedSinceUnclear(unclear, { ...draft, body: 'Hello there' })).toBe(unclear);
     expect(changedSinceUnclear(unclear, { ...draft, groupId: 'g-2', groupName: 'Research' })).toBe(unclear);
+    expect(changedSinceUnclear(unclear, { ...draft, poll: { options: ['Tea', 'Coffee'], multipleChoice: false, closesAt: null } })).toBe(unclear);
   });
 
   it('says where the earlier try may have been posted', () => {

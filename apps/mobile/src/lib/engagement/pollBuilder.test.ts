@@ -9,6 +9,7 @@ import {
   pollDraftHasContent,
   pollDraftReducer,
   pollInput,
+  pollToSend,
   type PollDraft,
   type PollDraftAction,
 } from './pollBuilder';
@@ -99,5 +100,24 @@ describe('closing choices', () => {
   it('suggests tomorrow at the next full hour for a date and time', () => {
     const now = new Date(2027, 0, 1, 9, 20).getTime();
     expect(defaultCustomClosing(now)).toBe(new Date(2027, 0, 2, 10, 0).getTime());
+  });
+});
+
+describe('pollToSend', () => {
+  const draft = { ...withOptions('Tea', 'Coffee'), closing: { kind: 'after' as const, days: 1 as const } };
+
+  it('works the poll out from the builder for a first try', () => {
+    expect(pollToSend(draft, null, NOW)).toEqual({ draft, input: pollInput(draft, NOW) });
+  });
+
+  it('sends exactly the earlier try’s poll again while the builder is unchanged, so a retry is the same post', () => {
+    const earlier = pollToSend(draft, null, NOW);
+    expect(pollToSend({ ...draft, options: ['Tea', 'Coffee'] }, earlier, NOW + 60_000)).toBe(earlier);
+  });
+
+  it('works it out again once the builder has changed', () => {
+    const earlier = pollToSend(draft, null, NOW);
+    const changed = { ...draft, multipleChoice: true };
+    expect(pollToSend(changed, earlier, NOW + 60_000)).toEqual({ draft: changed, input: pollInput(changed, NOW + 60_000) });
   });
 });
