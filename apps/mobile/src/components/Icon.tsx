@@ -12,6 +12,7 @@ export type IconName =
   | 'me'
   | 'check'
   | 'people'
+  | 'search'
   | 'devices'
   | 'computer'
   | 'edit'
@@ -122,6 +123,13 @@ export function Icon({ name, color, size = 24, filled = false }: IconProps) {
         <>
           <Path d="M3.75 4.75h12.5a1 1 0 0 1 1 1v8.5a1 1 0 0 1-1 1H3.75a1 1 0 0 1-1-1v-8.5a1 1 0 0 1 1-1Z" />
           <Path d="m3.25 5.5 6.75 5.25 6.75-5.25" />
+        </>
+      )}
+      {name === 'search' && (
+        // A magnifier: search Beacon.
+        <>
+          <Circle cx={8.75} cy={8.75} r={5} />
+          <Path d="m12.5 12.5 4 4" />
         </>
       )}
       {name === 'compose' && (

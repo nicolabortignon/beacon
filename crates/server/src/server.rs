@@ -57,6 +57,7 @@ pub async fn run(config: Config) -> anyhow::Result<()> {
                 setup::announce_setup_token(&pool).await;
                 // Each in a task of its own, so one that fails can't stop the others. They run
                 // until shutdown; a job cut off mid-run is claimed again once its lock expires.
+                // The clean-up's first run, at once, also indexes posts and comments for search.
                 vec![
                     tokio::spawn(session::prune_periodically(pool.clone())),
                     tokio::spawn(jobs::work(state.clone(), pool.clone())),
