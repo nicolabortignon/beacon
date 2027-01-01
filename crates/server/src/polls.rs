@@ -82,7 +82,7 @@ pub struct VotersQuery {
 #[derive(Debug, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 struct VoterCursor {
-    #[serde(rename = "v", with = "time::serde::rfc3339")]
+    #[serde(rename = "v", with = "page::moment")]
     voted_at: OffsetDateTime,
     #[serde(rename = "u")]
     user: Uuid,

@@ -142,7 +142,7 @@ impl ReactorsQuery {
 #[derive(Debug, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 struct ReactorCursor {
-    #[serde(rename = "r", with = "time::serde::rfc3339")]
+    #[serde(rename = "r", with = "page::moment")]
     reacted_at: OffsetDateTime,
     #[serde(rename = "u")]
     user: Uuid,

@@ -73,7 +73,7 @@ pub struct SeenByQuery {
 #[derive(Debug, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 struct SeenCursor {
-    #[serde(rename = "s", with = "time::serde::rfc3339")]
+    #[serde(rename = "s", with = "page::moment")]
     seen_at: OffsetDateTime,
     #[serde(rename = "u")]
     user: Uuid,

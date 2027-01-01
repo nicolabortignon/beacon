@@ -471,6 +471,9 @@ async fn filters_by_time_from_inclusive_to_exclusive(db: PgPool) {
 
     let cases = [
         ("?from=yesterday", vec!["from"]),
+        // Valid RFC 3339, but the year 10000 in UTC: past what the server can ask Postgres about.
+        ("?to=9999-12-31T23:59:59-23:59", vec!["to"]),
+        ("?from=9999-12-31T23:59:59-23:59", vec!["from"]),
         ("?to=2026-12-01", vec!["to"]),
         (
             "?from=2026-12-02T00:00:00Z&to=2026-12-02T00:00:00Z",

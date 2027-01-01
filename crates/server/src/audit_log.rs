@@ -16,7 +16,6 @@ use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use sqlx::{Postgres, QueryBuilder};
 use time::OffsetDateTime;
-use time::format_description::well_known::Rfc3339;
 use utoipa::openapi::RefOr;
 use utoipa::openapi::schema::{AdditionalProperties, ObjectBuilder, Schema, Type};
 use utoipa::{IntoParams, PartialSchema, ToSchema};
@@ -94,7 +93,7 @@ struct Filters {
 #[derive(Debug, Clone, Copy, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 struct AuditCursor {
-    #[serde(rename = "t", with = "time::serde::rfc3339")]
+    #[serde(rename = "t", with = "page::moment")]
     created_at: OffsetDateTime,
     #[serde(rename = "a")]
     id: Uuid,
@@ -150,8 +149,8 @@ fn parse_actions(text: &str) -> Result<Vec<&'static str>, String> {
 }
 
 fn parse_time(text: &str) -> Result<OffsetDateTime, String> {
-    OffsetDateTime::parse(text, &Rfc3339)
-        .map_err(|_| "Give a date and time such as 2027-01-01T09:00:00Z.".to_owned())
+    page::parse_moment(text)
+        .ok_or_else(|| "Give a date and time such as 2027-01-01T09:00:00Z.".to_owned())
 }
 
 /// Adds a rejected parameter's errors to `errors`.

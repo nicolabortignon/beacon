@@ -223,7 +223,7 @@ pub struct AcknowledgementsQuery {
 #[derive(Debug, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 struct AnnouncementCursor {
-    #[serde(rename = "p", with = "time::serde::rfc3339")]
+    #[serde(rename = "p", with = "page::moment")]
     published_at: OffsetDateTime,
     #[serde(rename = "a")]
     id: Uuid,
@@ -235,7 +235,7 @@ impl Cursor for AnnouncementCursor {}
 #[derive(Debug, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 struct AcknowledgedCursor {
-    #[serde(rename = "k", with = "time::serde::rfc3339")]
+    #[serde(rename = "k", with = "page::moment")]
     acknowledged_at: OffsetDateTime,
     #[serde(rename = "u")]
     user: Uuid,
