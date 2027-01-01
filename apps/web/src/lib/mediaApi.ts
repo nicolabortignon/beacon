@@ -3,39 +3,23 @@ import {
   type Attachment,
   CLIENT_HEADER,
   type LinkPreview,
-  type LinkPreviewRequest,
-  type LinkPreviewResponse,
   type Upload
 } from '@beacon/core';
+import {api, contractData} from './api';
 import {OFFLINE_MESSAGE, errorMessage} from './errors';
 import {formatWait} from './format';
 import {ApiProblemError, parseRetryAfter, problemOf} from './http';
 import type {MediaHref} from './links';
 
-// Beacon's uploads and link previews (v0.0.4), until the server's OpenAPI contract has them and
-// @beacon/api can type these calls. They follow lib/api.ts: same origin, so the session cookie goes
-// along; writes name the client (the server's CSRF guard); errors are ApiProblemErrors.
+// Beacon's uploads and link previews (v0.0.4). Deleting an upload and asking for a link preview go
+// through the generated client (lib/api.ts), typed from the server's OpenAPI contract. Uploading goes
+// through XMLHttpRequest, because fetch can't report an upload's progress; it follows lib/api.ts all
+// the same: same origin, so the session cookie goes along; it names the client (the server's CSRF
+// guard); and its errors are ApiProblemErrors.
 
-function apiUrl(path: string): string {
-  return `${window.location.origin}/api/v1${path}`;
-}
+const UPLOAD_URL = `${window.location.origin}/api/v1/uploads`;
 
 const WRITE_HEADERS = {Accept: 'application/json', [CLIENT_HEADER]: 'web'} as const;
-
-async function problemFrom(response: Response): Promise<ApiProblemError> {
-  let problem: ApiProblem | undefined;
-  try {
-    const body: unknown = await response.json();
-    if (typeof body === 'object' && body !== null) problem = body as ApiProblem;
-  } catch {
-    // No problem details: the status says enough.
-  }
-  return new ApiProblemError(
-    response.status,
-    problem,
-    response.status === 429 ? parseRetryAfter(response.headers.get('Retry-After')) : undefined
-  );
-}
 
 function problemFromXhr(xhr: XMLHttpRequest): ApiProblemError {
   let problem: ApiProblem | undefined;
@@ -43,7 +27,7 @@ function problemFromXhr(xhr: XMLHttpRequest): ApiProblemError {
     const body: unknown = JSON.parse(xhr.responseText);
     if (typeof body === 'object' && body !== null) problem = body as ApiProblem;
   } catch {
-    // As above.
+    // No problem details: the status says enough.
   }
   return new ApiProblemError(
     xhr.status,
@@ -75,7 +59,7 @@ export function isUploadAborted(error: unknown): boolean {
 export function uploadFile(file: File, onProgress?: (fraction: number) => void): UploadHandle {
   const xhr = new XMLHttpRequest();
   const result = new Promise<Upload>((resolve, reject) => {
-    xhr.open('POST', apiUrl('/uploads'));
+    xhr.open('POST', UPLOAD_URL);
     for (const [name, value] of Object.entries(WRITE_HEADERS)) xhr.setRequestHeader(name, value);
     xhr.upload.onprogress = event => {
       if (event.lengthComputable && event.total > 0) {
@@ -134,11 +118,11 @@ export function uploadFailure(error: unknown): {message: string; canRetry: boole
  * gone counts as deleted.
  */
 export async function deleteUpload(id: string): Promise<void> {
-  const response = await fetch(apiUrl(`/uploads/${encodeURIComponent(id)}`), {
-    method: 'DELETE',
-    headers: WRITE_HEADERS
-  });
-  if (!response.ok && response.status !== 404) throw await problemFrom(response);
+  try {
+    await contractData(api.DELETE('/api/v1/uploads/{id}', {params: {path: {id}}}));
+  } catch (error) {
+    if (!(error instanceof ApiProblemError && error.status === 404)) throw error;
+  }
 }
 
 /**
@@ -149,15 +133,7 @@ export async function fetchLinkPreview(
   url: string,
   signal?: AbortSignal
 ): Promise<LinkPreview | null> {
-  const request: LinkPreviewRequest = {url};
-  const response = await fetch(apiUrl('/link-previews'), {
-    method: 'POST',
-    headers: {...WRITE_HEADERS, 'Content-Type': 'application/json'},
-    body: JSON.stringify(request),
-    signal
-  });
-  if (!response.ok) throw await problemFrom(response);
-  const answer = (await response.json()) as LinkPreviewResponse;
+  const answer = await contractData(api.POST('/api/v1/link-previews', {body: {url}, signal}));
   return answer.preview ?? null;
 }
 
