@@ -99,4 +99,25 @@ describe('ViewReporter', () => {
     await vi.advanceTimersByTimeAsync(60_000);
     expect(send).toHaveBeenCalledTimes(2);
   });
+
+  it('waits longer once for each failed send, however many reports it took', async () => {
+    const offline = new TypeError('Failed to fetch');
+    const send = vi.fn<Send>();
+    for (let call = 0; call < 6; call++) send.mockRejectedValueOnce(offline);
+    send.mockResolvedValue(undefined);
+    const {views} = reporter(send);
+    // 120 posts: three reports to each send.
+    for (let n = 1; n <= 120; n++) views.report(id(n));
+
+    await vi.advanceTimersByTimeAsync(5000);
+    expect(send).toHaveBeenCalledTimes(3);
+    // Twice the usual wait after one failed send.
+    await vi.advanceTimersByTimeAsync(10_000);
+    expect(send).toHaveBeenCalledTimes(6);
+    // Four times after two: not more because each send took three reports.
+    await vi.advanceTimersByTimeAsync(19_999);
+    expect(send).toHaveBeenCalledTimes(6);
+    await vi.advanceTimersByTimeAsync(1);
+    expect(send).toHaveBeenCalledTimes(9);
+  });
 });

@@ -16,7 +16,10 @@ export class ViewReporter {
   private readonly reported = new Set<string>();
   private readonly waiting = new Set<string>();
   private timer: ReturnType<typeof setTimeout> | undefined;
+  /** Sends in a row that didn't arrive: each waits twice as long as the last. */
   private failures = 0;
+  private sends = 0;
+  private lastFailedSend = 0;
   private readonly send: Send;
 
   constructor(send: Send = (postIds, options) => engagementApi.reportViews(postIds, options)) {
@@ -42,13 +45,14 @@ export class ViewReporter {
     if (this.waiting.size === 0) return;
     const postIds = [...this.waiting];
     this.waiting.clear();
+    const send = ++this.sends;
     for (let start = 0; start < postIds.length; start += SEEN_LIMITS.maxPostIds) {
       const batch = postIds.slice(start, start + SEEN_LIMITS.maxPostIds);
       this.send(batch, {keepalive}).then(
         () => {
           this.failures = 0;
         },
-        (error: unknown) => this.retry(batch, error)
+        (error: unknown) => this.retry(batch, error, send)
       );
     }
   }
@@ -80,10 +84,14 @@ export class ViewReporter {
     this.timer = setTimeout(() => this.flush(), delay);
   }
 
-  private retry(batch: string[], error: unknown): void {
+  private retry(batch: string[], error: unknown, send: number): void {
     // A refusal won't change; no answer, a rate limit or a server error may.
     if (error instanceof ApiError && error.status < 500 && error.status !== 429) return;
-    this.failures += 1;
+    // Once for each send, however many reports it took.
+    if (this.lastFailedSend !== send) {
+      this.lastFailedSend = send;
+      this.failures += 1;
+    }
     for (const postId of batch) this.waiting.add(postId);
     this.schedule();
   }
