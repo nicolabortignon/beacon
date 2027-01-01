@@ -100,7 +100,7 @@ https://spectrum.adobe.com/foundations/color/colors, …/grays, …/background-l
 | Notice (orange) | `'notice'`, `'notice-subtle'` | Warnings ("Only admins can post"). Needs dark text: S2 components handle it. |
 | Negative (red) | `'negative'`, `'negative-subtle'`; `color: 'negative'` | Errors, destructive actions (`variant="negative"` or `AlertDialog variant="destructive"`). |
 | Categorical hues | `gray`, `red`, `orange`, `yellow`, `chartreuse`, `celery`, `green`, `seafoam`, `cyan`, `blue`, `indigo`, `purple`, `fuchsia`, `magenta`, `pink`, `turquoise`, `cinnamon`, `brown`, `silver` (+ `-subtle`) | Categories with no semantic meaning: person hues for initials (Menkar), group colours, tags. Never red/green/orange where it could be read as status. |
-| Text roles | `color: 'heading' | 'title' | 'body' | 'detail' | 'code' | 'disabled'` | Use these, not raw greys, for text. |
+| Text roles | `color: 'heading' \| 'title' \| 'body' \| 'detail' \| 'code' \| 'disabled'` | Use these, not raw greys, for text. |
 
 **Backgrounds and layers.** `backgroundColor: 'base' | 'layer-1' | 'layer-2' | 'elevated' | 'pasteboard'`, and the S2 `Provider background` prop (`'base' | 'layer-1' | 'layer-2'`).
 
@@ -393,7 +393,7 @@ All 91 capitalised `.tsx` files in `node_modules/@react-spectrum/s2/src/`, group
 **Picker** (`Picker.tsx`; `PickerItem`, `PickerSection`)
 - For: choosing from a short list (about 6 to 15) without typing. Fewer than 6: `RadioGroup`. Long or searchable: `ComboBox` *[site]*.
 - Props: `size`, `isQuiet`, `direction`, `align`, `menuWidth`, `loadingState`, `renderValue`, `onLoadMore`, RAC `selectionMode` (single or multiple), `selectedKey(s)`, `items`, `placeholder` ("Select a role…").
-- A11y: a button opening a listbox popover, with typeahead. Beacon: member role, group privacy, audit action filter.
+- A11y: a button opening a listbox popover, with typeahead. Beacon: the composer's group choice, invite role, poll closing choice, audit action filter (used).
 
 **ComboBox** (`ComboBox.tsx`; `ComboBoxItem`, `ComboBoxSection`) *[site]*
 - For: a long list people search or filter, with autocomplete. Not for: short lists (`Picker`, `RadioGroup`).
@@ -404,10 +404,10 @@ All 91 capitalised `.tsx` files in `node_modules/@react-spectrum/s2/src/`, group
 - For: independent on/off options; multiple selection from a list. Props: `size`, `isEmphasized`, RAC `isSelected`, `isIndeterminate`, `value`; group `orientation`, `label`, `description`, `errorMessage`, `isRequired`. Beacon: multi-answer polls (used), notification settings lists, terms.
 
 **RadioGroup / Radio** (`RadioGroup.tsx`)
-- For: one choice from 2 to 5 visible options. Props: `size`, `orientation`, `isEmphasized`, label and help props; `Radio` takes `description`. Beacon: single-answer polls, group privacy in the create dialog (used), theme choice.
+- For: one choice from 2 to 5 visible options. Props: `size`, `orientation`, `isEmphasized`, label and help props; `Radio` takes `description`. Beacon: single-answer polls, group privacy and who can post, theme choice (all used).
 
 **Switch** (`Switch.tsx`)
-- For: a setting that takes effect immediately. Props: `size`, `isEmphasized`, RAC `isSelected`, `onChange`, `description`. Beacon: notification settings, "Require acknowledgement" (used). Label says what's on ("Email me about mentions"), not "Enable…".
+- For: a setting that takes effect immediately. Props: `size`, `isEmphasized`, RAC `isSelected`, `onChange`, `description`. Beacon: "Allow multiple answers" on polls and "Ask everyone to acknowledge" on announcements (used), notification settings. Label says what's on ("Email me about mentions"), not "Enable…".
 
 **TagGroup / Tag** (`TagGroup.tsx`)
 - For: a set of removable or selectable keywords or people. Props: `size`, `isEmphasized`, `maxRows` (with a show-all button), `groupActionLabel`, `onGroupAction`, `renderEmptyState`, `isInvalid`, `errorMessage`, RAC `onRemove`, `selectionMode`; tags take `Avatar` and `Icon`. A11y: grid with Delete/Backspace to remove.
@@ -548,7 +548,7 @@ All 91 capitalised `.tsx` files in `node_modules/@react-spectrum/s2/src/`, group
 **ContextualHelp** (`ContextualHelp.tsx`; `ContextualHelpPopover`) *[site]*
 - For: extra explanation of a view, a setting, or why something is disabled. Not for: a few words (tooltip) or essential information (help text).
 - Props: `variant` `'help' | 'info'`, `placement` (default `'bottom start'`), `size` `'XS' | 'S'`, `isOpen`/`onOpenChange`; children `Heading`, `Content`, `Footer` (a link to more help). Most fields take it through their `contextualHelp` prop.
-- A11y: a quiet icon-only button named "Help"/"Information", opening a popover dialog. Beacon: "Who can post", group privacy, "Require acknowledgement", audit retention, admin roles (§6, A26).
+- A11y: a quiet icon-only button named "Help"/"Information", opening a popover dialog. Beacon: "Who can post", group privacy, "Ask everyone to acknowledge", audit retention, admin roles (§6, A26).
 
 **Tooltip / TooltipTrigger** (`Tooltip.tsx`)
 - For: a short label or hint for a focusable element (icon-only buttons, truncated text, absolute times). Not for: essential information or interactive content. Props: trigger `placement` (default `top`), RAC `delay`, `trigger`, `shouldFlip`, `isDisabled`.
@@ -569,3 +569,192 @@ All 91 capitalised `.tsx` files in `node_modules/@react-spectrum/s2/src/`, group
 Also exported and useful: `pressScale` (the press-in effect for custom controls), `FileTrigger` (file picker behind any button: `AttachButton`), `Autocomplete` (React Aria's, for search-over-a-list), `useListData`, `useTreeData`, `useAsyncList`, `useDragAndDrop`, `useLocale`.
 
 ---
+
+## 4. Patterns Beacon needs
+
+Each pattern names the S2 pieces and the rules. Native screens follow the same structure with `packages/ui-native`.
+
+### 4.1 Forms and validation
+- **Structure:** S2 `Form` (shared `size`, `labelPosition="top"`, `necessityIndicator`) around `TextField`, `TextArea`, `Picker`, `ComboBox`, `RadioGroup`, `CheckboxGroup`, `Switch`, `DatePicker`; a `ButtonGroup` at the end with the accent submit last.
+- **Labels** always visible, sentence case, no colon. Mark the minority: "(optional)" when most fields are required, or the required indicator when most are optional *[site, combo box guidance]*.
+- **Help text** (`description`) says what's expected; it shares its requirements with the error text. **Error text** (`errorMessage`, `validate`) is a hint in one or two short sentences ending with a full stop: "Enter a name of 80 characters or fewer." No exclamation marks.
+- **When to validate:** on submit, then live on fields already shown as invalid. Server errors map to fields through `Form validationErrors`; anything not field-specific goes in an `InlineAlert variant="negative" autoFocus` above the fields. After a failed submit, focus the first invalid field (`app/focusFirstInvalid.ts`).
+- **Submitting:** `Button isPending` on the submit; don't disable the form. Success: a positive toast ("Profile saved") or navigation, not both.
+- **Don't:** placeholders as instructions, clear/reset buttons, disabling submit to signal errors (say what's wrong instead).
+
+### 4.2 Empty, loading and error states
+| State | Use | Rules |
+|---|---|---|
+| First load of a page with known layout (feed, profile, group, post) | `Skeleton isLoading` around the real components; `SkeletonCollection` inside `ListView`/`CardView` | Announce "Loading …" once in a `role="status"` line; placeholders are inert |
+| Short or unknown wait in a region ("more posts", a thread, a dialog list) | `ProgressCircle isIndeterminate` with `aria-label` | Centre it where the content will appear; stop after a timeout and show an error |
+| Operation with progress (upload, import) | `ProgressBar` with `label` and value | "Uploading… 40%"; cancel next to it |
+| Nothing there yet | `IllustratedMessage`: `Heading` + `Content` + one `Button`/`LinkButton` | Say why it's empty and the one next step ("No posts yet" → "Write the first post") |
+| No results | `IllustratedMessage` via the collection's `renderEmptyState` | Repeat the query; suggest what to change ("Check the spelling…") |
+| Section or page failed | `IllustratedMessage` (whole area) or `InlineAlert variant="negative"` (part of a page) with "Try again" | What failed, in plain words ("Posts couldn't be loaded"), then `errorMessage(error)`, then retry |
+| Background action failed | `Toast` negative with one action | "The post wasn't pinned" + action "Try again"; stays until dismissed |
+| Action succeeded | `Toast` positive, short phrase, no full stop | "Post deleted"; add "Undo" as the action when reversible |
+
+### 4.3 Confirmation dialogs
+- Use `AlertDialog` (through `DialogContainer` when opened from a menu) only for destructive or hard-to-undo actions: delete, leave, revoke, end, remove, discard. Prefer undo for reversible ones.
+- `variant="destructive"` for deletions (red primary), `"confirmation"` for neutral commitments ("Send this version?"), `"warning"` when proceeding has a risk, `"error"` for blocking failures, `"information"` for acknowledgements.
+- Title: a question with the object ("Leave Design team?"). Body: the consequence and whether it can be undone ("You'll stop seeing its posts. You can ask to rejoin."). Primary label: the verb from the title ("Leave"). Cancel: "Cancel" or the safe alternative ("Keep", "Stay").
+- Never chain alert dialogs; never confirm low-consequence actions.
+
+### 4.4 Lists and pagination
+- **Flat lists of objects** (people, groups, notifications, conversations, search results): `ListView` with `href` items, `Text` + `Text slot="description"`, `renderEmptyState`, `loadingState`. **Tabular data with several attributes** (admin): `TableView`. **Hierarchies:** `TreeView`, or a documented gap (the org chart).
+- **Pagination:** no fixed height and no `onLoadMore` (layout rule 1); a secondary "Show more …" `Button` under the list (`lib/useShowMore.ts`, `useListShowMore.ts`) that keeps focus sensibly and shows `isPending`. Failed pages get an `InlineAlert` with "Try again" in place of the button.
+- **Selection and bulk actions:** `selectionMode="multiple"`, `selectionStyle="checkbox"`, and `renderActionBar` (§4.9).
+- **Feeds of posts** are a different pattern (§4.8).
+
+### 4.5 Navigation
+- **App level:** `SideNav` in the side column from 768px (icons on first-level items, one-word labels, unread counts inside the link text); below 768px Beacon's `TabBar` (documented gap, §6 A22). Header: brand, `SearchField` (max 480px), then the bell and the account menu at the far end; skip link first.
+- **Within a page:** `Tabs` for sections of equal importance (group Posts/About/Members; people Directory/Org chart). Keep labels short; never truncate; icons on all tabs or none. Tabs whose content has its own URL use `Tab href` (routed tabs) so the back button and links work.
+- **Where am I:** `Breadcrumbs` on pages below a section root (post, announcement report, admin subpages, group settings). The page heading still names the page.
+- **View switches:** `SegmentedControl` (chart/list). **Filters:** `Picker`, `ComboBox`, `TagGroup`, `SearchField`, not tabs.
+- After navigation, focus goes to the page's `PageHeading` (done in `AppRoot`).
+
+### 4.6 Person display
+- **Photo:** S2 `Avatar src={photoUrl} alt=""` when the name is shown next to it; `alt={name}` when it stands alone. Sizes from Avatar's list: 24 (dense rows, comments), 32 (post headers, list rows), 40–48 (member lists), 80–96 (profile header).
+- **No photo (fallback):** Beacon's coloured initials (`app/Initials.tsx`, Menkar), a documented gap: S2's `Avatar` has no initials or error fallback in 1.9.0. Follow Spectrum's avatar guidance *[site]*: initials only for names in Latin script; otherwise a generic avatar (neutral circle with the S2 `User` icon). One or two characters, from the first and last names.
+- **One component:** wrap both in a single `PersonAvatar({person, size})` in `apps/web/src/ui/` (Canopus) that picks `Avatar` or the fallback, so no screen chooses by itself. Same API in `packages/ui-native`.
+- **Inside S2 components**, use their avatar slots: `ActionButton` (sized to one line), `TagGroup` tags, `ComboBox`/`Picker` items, `UserCard`. The account menu trigger stays a 32px button (§6 A23) with the avatar inside.
+- **Groups of people:** `AvatarGroup` with a `label` ("+12") and an accessible name listing the first names ("Seen by Maya, Ben and 12 others"); the full list opens in a `Dialog`.
+- **Names** are `Link isStandalone isQuiet` to the profile; job and department in Geist Mono meta text.
+
+### 4.7 Notifications and badges
+- **Unread counts:** `NotificationBadge` (numbers; "99+" from 100; a dot for "something new" with no count), placed by the control; the control's accessible name carries the count ("Chat, 3 unread"), the badge itself is hidden (`ui/unread.tsx`).
+- **Status of an object:** `StatusLight` with a label ("Active", "Ended", "Suspended"). **Category or role:** `Badge` with a label ("Admin", "Announcement"), one per item, neutral or a categorical hue, not blue or yellow.
+- **The notifications list:** `ListView` with `href` items, the actor's avatar, a title line and the relative time in meta text; unread rows bold or marked with a dot plus hidden text, never colour alone (`ui/NotificationList.tsx`).
+- **Transient news:** `Toast` (one at a time, one action). **System-wide state** (offline, reconnecting): an alert banner, not a toast; Beacon has none yet (custom gap when needed, built from `InlineAlert` styling).
+
+### 4.8 Feeds of posts
+- **Not S2 `Card`.** Spectrum's card is a preview ("don't overload cards"); a standalone S2 Card is 112–400px wide, and a linked card must not contain interactive elements. A post is full content with reactions, comments and an inline editor.
+- **So:** Beacon's `PostCard` is a documented gap: an `article` in a WAI-ARIA `feed` (`aria-posinset`/`aria-setsize`, Page Up/Down handled in `Feed.tsx`) styled with S2 tokens: 16px padding, `lg` radius, one separation method, `layer-2`.
+- **Inside it, S2 everything:** `Link` for names, `ActionMenu` for post actions, `AlertDialog` for delete, `ActionButton`/`ToggleButton` for reactions, `Tooltip` on times, `Image` for attachments, S2 `Card href` for link previews, `Skeleton` while loading, `IllustratedMessage` when empty.
+- **Cards are right for previews of posts** elsewhere: saved posts, search results, "pinned" summaries.
+
+### 4.9 Bulk actions
+- Collections that support selection (`ListView`, `TableView`, `TreeView`, `CardView`) take `renderActionBar={keys => <ActionBar …>}`; S2 places the bar over the collection, announces the count and clears on Escape.
+- Actions are `ActionButton`s with icon and label ("Remove", "Change role"); destructive ones confirm with an `AlertDialog` that states the count ("Remove 4 people from Design team?").
+- Don't offer bulk actions without a real selection model; don't make the bar draggable *[site]*. Admin consoles (Enif, Fomalhaut, Eltanin) use this from the start.
+
+### 4.10 Uploads
+- **Pick files:** `FileTrigger` around an `ActionButton` ("Attach", with a tooltip) (`AttachButton`, used).
+- **Dedicated drop areas** (profile photo, group cover, CSV import): S2 `DropZone` containing an `IllustratedMessage` ("Drag and drop your photo") and a `FileTrigger` button; `isFilled` once a file is in; `replaceMessage` for replacing.
+- **Dropping onto a larger surface** (the composer): React Aria `useDrop` so keyboard and screen-reader users get the paste path and announcements; outline the surface with `focus-ring` while dragging.
+- **Progress and failure:** `ProgressBar` per file with "Uploading… 40%", a Cancel `ActionButton`, and on failure an inline message plus "Try again" (`ActionButton isQuiet size="S"`).
+- Images need a description: prompt with a `Dialog` holding a `TextArea` ("Describe this image").
+
+### 4.11 Help
+- **Tooltip** for a few words on a focusable element (icon-only buttons, absolute time on relative times).
+- **Help text** (`description`) for what every user needs to fill in a field.
+- **ContextualHelp** (via a field's `contextualHelp` prop, or beside a heading) for explanations people may want but don't need: what "Who can post" means, why acknowledgement is required, who can see the audit log. `variant="info"` for information, `"help"` for guidance; `Heading`, one or two sentences of `Content`, an optional `Footer` link to more help.
+- **Unavailable actions:** `UnavailableMenuItemTrigger` in menus to explain why an item can't be used, instead of hiding or silently disabling it.
+- Never put essential information only in a tooltip or contextual help.
+
+---
+
+## 5. "S2 first" decision rules
+
+### 5.1 The ladder
+
+Go down only when the rung above can't do the job. Write down why (§5.2).
+
+1. **An S2 component as it is.** Search §3 by job, not by name (a "user circle" is `Avatar`; "more options" is `ActionMenu`; "which view" is `SegmentedControl`). Check its props and slots in the source: S2 components take children through slots (`Text slot="description"`, `Avatar`, `NotificationBadge`, `ActionMenu`) that cover most "I need a variant" cases.
+2. **Compose S2 components.** A new Beacon block made of S2 parts: `PersonAvatar` (Avatar or initials), an empty state (`IllustratedMessage` + `ButtonGroup`), a post header (`Avatar` + `Link`s + meta + `ActionMenu`). Composition keeps S2's accessibility and theming intact. Style the layout around them with the macro (`styles` on S2 components takes layout properties only).
+3. **React Aria Components styled with the S2 style macro.** When S2 has no component for the interaction, or an S2 component can't be made to fit: build on RAC (`Link`, `Button`, `Toolbar`, `GridList`, `Tree`, `Popover`, `ModalOverlay`, `useDrop`…) and style with `style()` tokens, `focusRing()`, `baseColor()`, `pressScale`. The keyboard and screen-reader model stays React Aria's.
+4. **Fully custom.** Only when React Aria has no primitive either (Lexical's editor and its typeahead). Follow the WAI-ARIA pattern exactly, test with a keyboard and VoiceOver/NVDA, and keep it small.
+
+**Signs you've skipped a rung:** `<div onClick>`, `<button className=…>` copying an S2 look, a hand-drawn badge, circle, divider or spinner, a colour outside the token names, `'[13px]'`-style arbitrary values, `UNSAFE_className`, re-implementing Escape or focus return.
+
+**Legitimate reasons to go down a rung:** S2 gives the wrong semantics (a button where Beacon needs a link: `NotificationsLink`); S2's layout can't hold Beacon's content (the org chart's two-line person rows; TreeView rows are a fixed single line); a Beacon rule S2 doesn't follow (Geist Mono at 12px); a pattern S2 doesn't have (bottom tab bar, reaction picker, chat bubbles, lightbox, mention typeahead). "It looks slightly different from the design" is not a reason: change the design.
+
+### 5.2 What a custom piece must document
+
+A comment block at the top of the component (and a line in its plan's Contracts table):
+
+1. **The S2 gap:** the S2 component(s) considered and why each didn't fit, with the S2 version ("S2 1.9.0 `TreeView` rows are a fixed 40px single line and have no `Avatar` slot").
+2. **What it composes:** the S2 components and RAC primitives inside it.
+3. **Its tokens:** the style-macro tokens it uses for colour, type, spacing, radius and shadow, and any Beacon rule it applies (Geist Mono meta).
+4. **Its behaviour:** the keyboard model and ARIA pattern it follows, focus handling, and what screen readers hear.
+5. **Its exit:** what would let Beacon replace it with S2 (a future S2 component, a prop).
+
+Shared custom pieces live in `apps/web/src/ui/` (web) or `packages/ui-native` (native), owned by Aston's lane; feature folders don't grow their own look-alikes. Review checks the comment exists.
+
+---
+
+## 6. Audit of the web app (2027-01-01)
+
+Scope: `apps/web/src` on `develop` at `6d298b2` (v0.0.27). Chat (Atria) wasn't on develop yet. Effort: **S** under an hour, **M** up to a day, **L** more. "Justified" means a documented gap that should stay, with its reason.
+
+**Overall:** Beacon is already mostly S2. About 50 S2 components are in use (`Button` in 38 files, `InlineAlert` in 27, `IllustratedMessage` in 22, `SideNav`, `TableView`, `ListView`, `TagGroup`, `Tabs`, `LabeledValue`, `ToastQueue`…). React Aria Components are imported in about 25 files, many only for `VisuallyHidden`, `Link` or `RouterProvider`; most direct uses are justified gaps, a few should move to S2. The biggest gaps are people (no `Avatar`), missing wayfinding (`Breadcrumbs`, `ContextualHelp`), loading states and small copy rules.
+
+| # | Where | What's custom or off-guideline | Use instead | Effort |
+|---|---|---|---|---|
+| A1 | `apps/web/src/app/Initials.tsx:94` (13 call sites) | No `Avatar`/`AvatarGroup` anywhere; every person is a hand-styled initials circle | `PersonAvatar` wrapping S2 `Avatar` (photos, Canopus) with `Initials` as the documented fallback (§4.6) | M |
+| A2 | `apps/web/src/app/Initials.tsx:74` | `initialsOf` takes the first character of any script; Spectrum says no initials for non-Latin names | Generic avatar (neutral circle, S2 `User` icon) when the name has no Latin letters | S |
+| A3 | `apps/web/src/posts/PostCard.tsx:260,276`; `engagement/poll/usePollMenu.tsx:38`; `engagement/comments/CommentItem.tsx:131`; `composer/Composer.tsx:304`; `groups/GroupDialogs.tsx:66,100`; `groups/MembersPanel.tsx:316`; `groups/GroupHeader.tsx:99,127`; `announcements/useAnnouncementMenu.tsx:160`; `routes/admin-people.tsx:286,388`; `routes/announcement.tsx:229,246`; `routes/settings-profile.tsx:98,123` | Short-phrase toasts end with a full stop ("Post deleted.") | Spectrum punctuation: no full stop on short phrases in toasts ("Post deleted"); keep stops in full sentences ("You left Design.") | S |
+| A4 | `apps/web/src/lib/toast.ts:11` (15 negative toasts, e.g. `posts/PostCard.tsx:268`) | The wrapper can't pass an action, so failed actions have no "Try again" and successes no "Undo" | Expose `actionLabel`/`onAction`/`shouldCloseOnAction` from `ToastQueue` (a toast with an action doesn't time out) | S |
+| A5 | `apps/web/src/routes/group.tsx:56`, `routes/post.tsx:40`, `routes/person.tsx:92`, `router.tsx:84` | Whole pages load behind a centred `ProgressCircle`, though their layout is known | `Skeleton` around the real header and body (as `FeedSkeleton` does), one `role="status"` line | M |
+| A6 | `apps/web/src/posts/media/MediaImage.tsx:62` | Raw `<img>` with no error state: a failed image is a broken box | S2 `Image` (`renderError`, `srcSet` via `ImageSource`, `loading`) inside the existing ThumbHash frame; `ImageCoordinator` for grids | M |
+| A7 | `apps/web/src/routes/post.tsx:77`, `routes/announcement.tsx:96` (and admin subpages) | No `Breadcrumbs`: deep pages offer no way up except Back | `Breadcrumbs` above the page heading ("Design team › Post", "Announcements › Title") | M |
+| A8 | `apps/web/src/routes/admin-people.tsx:104` | `AdminNav` is hand-styled underline links imitating tabs | S2 `Tabs` with `Tab href` (routed tabs), or nested `SideNavItem`s under Admin | M |
+| A9 | `apps/web/src/routes/admin-people.tsx:346` | Pending invites `TableView` has `maxHeight: 480`: a list scrolling inside the page (layout rule 1) | No height; "Show more" like the audit log (`routes/admin-audit.tsx:182`) | S |
+| A10 | `apps/web/src/composer/attachments/AttachmentTray.tsx:247,259` | "Try again" and "Add description" are actions drawn as custom text buttons | `ActionButton isQuiet size="S"` | S |
+| A11 | `posts/RelativeTime.tsx:19`, `announcements/shared.tsx:9`, `posts/engagement/styles.ts:22`, `ui/AnnouncementBanner.tsx:56,64`, `posts/media/LinkPreviewCard.tsx:61`, `ui/TabBar.tsx:115`, `posts/PostCard.tsx:64`, `posts/media/Lightbox.tsx:50` (all under `apps/web/src/`) | Beacon's "meta" type (Geist Mono 12/16) is redefined in at least 9 places with arbitrary values | One shared `meta` style (and `metaStrong`) in `apps/web/src/ui/`, imported everywhere | S |
+| A12 | `apps/web/src/groups/AddMembersDialog.tsx:147` | React Aria `Autocomplete` + a hand-styled React Aria `ListBox` for picking people (S2's `ListBox` isn't exported) | S2 `ComboBox` (`loadingState`, items with `Avatar` and description) adding each pick to the `TagGroup`, then clearing | M |
+| A13 | `apps/web/src/posts/engagement/ReactionPicker.tsx:82,187` | React Aria `Toolbar`, `ToggleButton` and `Popover` styled by hand | **Justified** (a design-doc gap: pill-shaped emoji bar). Optional: S2 `ToggleButtonGroup` for the row once its Home/End behaviour is checked | M |
+| A14 | `apps/web/src/posts/media/Lightbox.tsx:116` | React Aria `ModalOverlay`/`Modal`/`Dialog` with a black stage | **Justified** (S2 has no media viewer). Optional: S2 `CustomDialog size="fullscreenTakeover" padding="none"` around the same stage, for S2's modal motion | M |
+| A15 | `apps/web/src/people/OrgChart.tsx:488` | React Aria `Tree` positioned by a custom layout, for both Chart and List | **Justified.** S2 `TreeView` can't do the List layout: fixed 40/50px single-line rows (no job line), no `Avatar` slot, virtualised in a fixed-height box (breaks layout rule 1), and Chart needs absolute positions | none |
+| A16 | `apps/web/src/composer/attachments/useFileDrop.ts:20` (`composer/Composer.tsx:552`) | Hand-rolled HTML drag events for dropping files on the composer | React Aria `useDrop` (paste path for keyboard and screen readers, announcements); S2 `DropZone` for dedicated upload areas | M |
+| A17 | `apps/web/src/ui/AnnouncementBanner.tsx:118` | The "Announcement" kind is plain grey text | S2 `Badge variant="neutral" fillStyle="subtle"`. The container itself stays custom (it needs focus management a `Card` can't take) | S |
+| A18 | `apps/web/src/posts/PostCard.tsx:32` | Custom post container | **Justified** (§4.8: a post isn't a preview card). Keep one separation method | none |
+| A19 | `apps/web/src/posts/PostCard.tsx:64` | "New since you last looked" divider drawn in accent blue | Neutral: S2 `Divider` lines with meta text in `neutral-subdued`; accent is for the primary action | S |
+| A20 | `apps/web/src/posts/media/LinkPreviewCard.tsx:141` | Hand-built link card | S2 `Card href` with `CardPreview` + `Image`, `Text slot="title"`/`"description"` for the wide layout; keep custom only for the side-image layout | M |
+| A21 | `apps/web/src/ui/NotificationsLink.tsx:55` | React Aria `Link` styled as a quiet icon button | **Justified:** S2 `ActionButton` is a button (no `aria-current`, no open-in-new-tab); `LinkButton` has only `Button` looks | none |
+| A22 | `apps/web/src/ui/TabBar.tsx:132` | Custom bottom tab bar | **Justified** (design-doc gap). Deviates from Spectrum's small-screen answer (side nav as an overlay from a hamburger) to match the native app; S2 `Tabs` are ARIA tabs, not page links | none |
+| A23 | `apps/web/src/app/AppShell.tsx:405` | Account button is a React Aria `Button` around `Initials` | **Justified:** an S2 `ActionButton` shrinks an `Avatar` to one line (about 18px). Put S2 `Avatar size={32}` inside the same button once photos land | S |
+| A24 | `apps/web/src/search/SearchResultItem.tsx:75` | Search results are a hand-styled `ul` of links | S2 `ListView` with `href` items (as people and groups do), keeping `HighlightedText` in `Text` | M |
+| A25 | `apps/web/src/posts/engagement/styles.ts:7` (used at `PostEngagement.tsx:97`, `SeenBy.tsx:26`, `poll/PollView.tsx:313`, `ReactionSummary.tsx:57`; and `routes/admin-audit.tsx:401`) | "Metadata buttons" (counts and times you can press) are styled per file | **Justified gap** (S2 has no text-style button in Geist Mono), but make it one documented `MetaButton` in `apps/web/src/ui/` | S |
+| A26 | `apps/web/src/groups/GroupForm.tsx:71,85` | No `ContextualHelp` anywhere; "Privacy" and "Who can post" explain nothing beyond help text | `contextualHelp` on those fields (and on "Ask everyone to acknowledge", audit retention, admin roles) | S |
+| A27 | `apps/web/src/routes/admin-people.tsx:346`, `routes/admin-audit.tsx:182` | Admin tables have no selection or bulk actions (the design doc plans them) | `selectionMode="multiple"` + `renderActionBar` + `ActionBar` in Enif and Fomalhaut | M |
+| A28 | `apps/web/src/routes/coming-soon.tsx:28` (all empty states) | `IllustratedMessage` without illustrations | **Owner decision** (§2.5): S2's linear illustrations (Apache-2.0) or an original Beacon set | — |
+| A29 | `apps/web/src/app/PageLayout.tsx:86` | Section headings (h2) use `title-lg` (Bold); Spectrum uses heading styles for sections and titles for object names | Consider `heading-xs` for `PageSection`; check on screenshots | S |
+| A30 | `apps/web/src/composer/TypeaheadPlugin.tsx:244` | Custom listbox for mentions and hashtags | **Justified:** it follows the editor's caret inside Lexical; S2 `ComboBox` needs its own input | none |
+| A31 | `apps/web/src/composer/Toolbar.tsx:183` | React Aria `Toolbar` around S2 buttons | **Justified:** S2's `Toolbar` isn't exported in 1.9.0 | none |
+| A32 | `apps/web/src/routes/changelog.tsx:17` | "What's new" with a straight apostrophe; the rest of the UI uses ’ | "What’s new" | S |
+| A33 | `apps/web/src/posts/Feed.tsx:75`, `posts/engagement/styles.ts:35`, `composer/TypeaheadPlugin.tsx:97` | Three copies of a visually-hidden style | React Aria's `VisuallyHidden` (already used in five files) | S |
+
+**Copy check.** Sampled every `Heading`, `AlertDialog`, toast and button label: sentence case throughout, verbs on buttons, confirmations repeat the verb, errors say what failed and offer "Try again", no exclamation marks, no "click", "enable" or "please". The only systematic issue is A3; A32 is a one-off.
+
+**Top 10 by user impact:**
+1. A1: no real avatars; people are hard to recognise (Canopus).
+2. A5: full-page spinners on group, post and profile pages; content jumps in.
+3. A4: failed actions can't be retried from the toast; no undo.
+4. A7: no breadcrumbs on deep pages.
+5. A6: broken images show as empty boxes.
+6. A16: dropping files on the composer has no keyboard or screen-reader equivalent beyond the attach button, and no announcements.
+7. A12: adding members uses a hand-made list instead of the S2 people picker.
+8. A26: no contextual help on privacy and posting permissions.
+9. A9: the pending-invites table scrolls inside the page.
+10. A2: wrong initials for non-Latin names.
+
+**`docs/ui/layout-rules.md` against Spectrum.**
+- Rule 1 (pages grow, the window scrolls): agrees with Spectrum's content-area guidance ("the page scrolls as one unit"). Note for S2 collections: give `ListView`/`TableView`/`TreeView`/`CardView` no height; A9 breaks this.
+- Rule 2 (footer after content): Spectrum is silent; fine.
+- Rule 3 (header): agrees with Spectrum's browsing header (56px; brand, search, global actions, the user at the end; one primary call to action).
+- Rule 4 (sticky bars and scroll padding): agrees with WCAG 2.4.11 and Spectrum's inclusive-design guidance.
+- Rule 5 (nothing widens the page, 320px): agrees (Spectrum supports 320px; too many tabs scroll or collapse, as S2 `Tabs` does).
+- Rule 6 (sizes): the 24×24 px minimum is WCAG AA; Spectrum publishes no minimum, and the foundations research recommends 44px hit areas on touch web. S2's large scale already gives 40px controls. Open point for the owner, not a conflict.
+- Rule 7 (themes, tokens): agrees.
+- **Not in the rules but in Spectrum:** one reading column of 50–75 characters (`PageLayout` does it), containers separated by one method, spacing from the scale only, and the side nav becoming an overlay below 768px (Beacon's tab bar replaces it on purpose, A22).
+
+---
+
+## 7. Verification status
+
+- **Checked on the Spectrum site on 2027-01-01:** the principles (`/page/principles/`); grammar and mechanics; usage guidance for avatar, badge, button, cards, action bar, alert dialog, contextual help, illustrated message, tabs, toast, tree view, side navigation, list view, combo box and status light.
+- **Not reachable on 2027-01-01:** the usage-guidance fragments for inline alert and skeleton returned 404. Those entries, and every component entry without *[site]*, are **from the S2 source; Spectrum site not consulted for that component** (props and doc comments in S2 1.9.0, plus the React Spectrum S2 docs).
+- **Foundations** (colour, type, spacing, icons, motion, states, voice and tone, errors, word list) come from `docs/research/spectrum-foundations.md`, checked live on 2026-12-30, with token names re-read from the S2 1.9.0 style macro. Spectrum's grid and several accessibility sub-pages were placeholders then.
+- **Verified in the S2 source:** every prop list in §3; that `ListBox`, `Toolbar` and `CoachMark` aren't exported; `Avatar` has no initials or error fallback; `ToastQueue` clamps timeouts to 5 seconds and never times out a toast with an action; `TreeView` rows are fixed-height and virtualised; a standalone `Card` is fixed-width and, with `href`, a link that must not contain interactive elements; `ActionButtonGroup` renders a React Aria `Toolbar`.
+- **Open owner decisions:** illustrations (§2.5); touch-target minimum on web (§6, layout rule 6).
