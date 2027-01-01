@@ -971,7 +971,8 @@ async fn previews_past_the_limit_wait_their_turn_within_their_time() {
     .await;
     let limits = Limits {
         max_concurrent: 1,
-        total_timeout: Duration::from_millis(500),
+        total_timeout: Duration::from_secs(1),
+        headers_timeout: Duration::from_millis(400),
         ..Limits::default()
     };
     let fetcher = fetcher(TestSeam::allowing(server.addr).limits(limits));
@@ -988,12 +989,75 @@ async fn previews_past_the_limit_wait_their_turn_within_their_time() {
     let error = fetcher.preview(&server.url("/page")).await.unwrap_err();
 
     assert!(matches!(error, PreviewError::Busy), "{error:?}");
-    assert!(started.elapsed() < Duration::from_secs(3));
+    // It waited while it still had the 400 ms its responses may take to start.
+    let waited = started.elapsed();
+    assert!(
+        waited >= Duration::from_millis(500) && waited < Duration::from_secs(3),
+        "waited {waited:?}"
+    );
     assert_eq!(server.paths(), ["/hang"]);
 
     drop(first);
     let preview = fetcher.preview(&server.url("/page")).await.unwrap();
     assert_eq!(preview.title.as_deref(), Some("Beacon & friends"));
+}
+
+#[tokio::test]
+async fn a_late_turn_means_busy_not_timeout() {
+    let server = Server::start(|request| match request.path.as_str() {
+        "/hang" => Reply::Hang,
+        _ => Reply::After(
+            Duration::from_millis(300),
+            Box::new(Reply::html("<title>Legitimate</title>")),
+        ),
+    })
+    .await;
+    let limits = Limits {
+        max_concurrent: 1,
+        total_timeout: Duration::from_secs(1),
+        ..Limits::default()
+    };
+    let fetcher = fetcher(TestSeam::allowing(server.addr).limits(limits));
+    let (hang, page) = (server.url("/hang"), server.url("/page"));
+
+    let (first, second) = tokio::join!(fetcher.preview(&hang), async {
+        tokio::time::sleep(Duration::from_millis(100)).await;
+        fetcher.preview(&page).await
+    });
+
+    assert!(matches!(first, Err(PreviewError::Timeout)), "{first:?}");
+    // A turn after the first's 1 s would leave less than the 3 s responses may take to start.
+    assert!(matches!(second, Err(PreviewError::Busy)), "{second:?}");
+    assert_eq!(server.paths(), ["/hang"]);
+}
+
+#[tokio::test]
+async fn ipv4_mapped_deny_entries_deny_the_ipv4_addresses_too() {
+    let server = Server::start(|_| Reply::html("<title>Reached</title>")).await;
+    let denying = |net: &str, len| {
+        let config = FetchConfig {
+            deny: vec![(net.parse().unwrap(), len)],
+            ..config()
+        };
+        Fetcher::with_test_seam(config, TestSeam::allowing(server.addr)).unwrap()
+    };
+
+    for (net, len) in [("::ffff:127.0.0.1", 128), ("::ffff:127.0.0.0", 104)] {
+        let error = denying(net, len)
+            .preview(&server.url("/"))
+            .await
+            .unwrap_err();
+        assert!(
+            matches!(error, PreviewError::AddressNotAllowed),
+            "{net}/{len}: {error:?}"
+        );
+    }
+    let preview = denying("::ffff:127.0.0.2", 128)
+        .preview(&server.url("/"))
+        .await
+        .unwrap();
+    assert_eq!(preview.title.as_deref(), Some("Reached"));
+    assert_eq!(server.paths(), ["/"]);
 }
 
 #[tokio::test]

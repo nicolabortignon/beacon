@@ -71,8 +71,8 @@ pub struct Limits {
     /// client skips `1xx` responses however many come, so endless `103 Early Hints` would
     /// otherwise cost CPU time for as long as the preview lasts.
     pub headers_timeout: Duration,
-    /// Previews fetched at once by a fetcher and its clones. Others wait their turn within their
-    /// time limit, and fail as [`PreviewError::Busy`] when it runs out.
+    /// Previews fetched at once by a fetcher and its clones. Others wait for a turn until only
+    /// `headers_timeout` of their `total_timeout` is left, then fail as [`PreviewError::Busy`].
     pub max_concurrent: usize,
 }
 
@@ -107,7 +107,8 @@ pub struct FetchConfig {
     /// Networks to refuse on top of everything [`crate::is_public`] refuses, as an address and a
     /// prefix length (32 for a single IPv4 address). It can only narrow what's allowed, and it
     /// covers IPv6 addresses that deliver to a denied IPv4 address (IPv4-mapped, IPv4-compatible,
-    /// NAT64 and 6to4).
+    /// NAT64 and 6to4). An IPv4-mapped network, such as `::ffff:203.0.113.7/128`, counts as the
+    /// IPv4 network it stands for.
     ///
     /// A link to the server's own public address can reach its router, whose admin page many
     /// routers serve to their own network; the same goes for machines on a network whose IPv6
@@ -177,8 +178,8 @@ pub enum PreviewError {
     /// The HTML parser panicked on the page: a bug, logged as an error.
     #[error("the page couldn't be parsed")]
     Unparsable,
-    /// Other previews kept the fetcher busy until this one's time ran out, so nothing was
-    /// fetched. Don't cache it: the link may have a preview.
+    /// Other previews kept the fetcher busy for 3 seconds, after which this one wouldn't have had
+    /// time enough to fetch, so nothing was fetched. Don't cache it: the link may have a preview.
     #[error("too many previews are being fetched")]
     Busy,
     /// Connecting, TLS or HTTP failed. The message includes every cause.
@@ -266,12 +267,14 @@ impl Fetcher {
         limits: Limits,
     ) -> Result<Fetcher, ConfigError> {
         let user_agent = user_agent(&config.version)?;
+        let mut deny = Vec::with_capacity(config.deny.len());
         for &(net, len) in &config.deny {
             if len > if net.is_ipv4() { 32 } else { 128 } {
                 return Err(ConfigError::InvalidDeny(net, len));
             }
+            deny.push(unmapped(net, len));
         }
-        let policy = Arc::new(policy.denying(config.deny.clone()));
+        let policy = Arc::new(policy.denying(deny));
         let client = Client::builder()
             .tls_backend_preconfigured(tls_config()?)
             // Stated outright, so another crate enabling reqwest's features can't change them:
@@ -305,16 +308,21 @@ impl Fetcher {
 
     /// Fetches the preview of `url`: the page's metadata and image, or the image it leads to.
     ///
-    /// Everything happens within 6 seconds, waiting for a turn included. When the page arrives in
-    /// time but its image doesn't, or the image fails, the preview comes without one.
+    /// Everything happens within 6 seconds. A preview waits at most 3 of them for its turn, so it
+    /// keeps at least the 3 its responses may take to start, and fails as [`PreviewError::Busy`]
+    /// if no turn comes by then. When the page arrives in time but its image doesn't, or the
+    /// image fails, the preview comes without one.
     pub async fn preview(&self, url: &Url) -> Result<PagePreview, PreviewError> {
         let deadline = Instant::now() + self.limits.total_timeout;
         // A link that can't have a preview fails at once, without waiting for a turn.
         let canonical = canonicalise(url.as_str()).ok_or(PreviewError::InvalidUrl)?;
         self.policy.check(&canonical)?;
-        // Waiting within the time limit means previews asked for faster than they can be fetched
-        // fail, rather than pile up.
-        let _turn = timeout_at(deadline, self.turns.acquire())
+        // Previews asked for faster than they can be fetched fail rather than pile up. A late
+        // turn would leave too little time, and a timeout is cached as if the link were at fault.
+        let last_chance = deadline
+            .checked_sub(self.limits.headers_timeout)
+            .unwrap_or_else(Instant::now);
+        let _turn = timeout_at(last_chance, self.turns.acquire())
             .await
             .ok()
             .and_then(Result::ok)
@@ -657,6 +665,19 @@ fn request_error(error: reqwest::Error) -> PreviewError {
         PreviewError::Timeout
     } else {
         PreviewError::Request(error)
+    }
+}
+
+/// An IPv4-mapped network, such as `::ffff:203.0.113.7/128`, as the IPv4 network it stands for,
+/// `203.0.113.7/32`: the deny list then refuses the IPv4 address however it's written, as it
+/// does for networks listed as IPv4.
+fn unmapped(net: IpAddr, len: u8) -> (IpAddr, u8) {
+    match net {
+        IpAddr::V6(v6) if len >= 96 => match v6.to_ipv4_mapped() {
+            Some(v4) => (IpAddr::V4(v4), len - 96),
+            None => (net, len),
+        },
+        _ => (net, len),
     }
 }
 
