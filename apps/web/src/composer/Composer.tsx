@@ -3,7 +3,8 @@ import {
   type GroupRef,
   parseBeaconMarkdown,
   POST_LIMITS,
-  type Post
+  type Post,
+  type UpdatePostRequest
 } from '@beacon/core';
 import {$isAutoLinkNode, LinkNode} from '@lexical/link';
 import {AutoLinkPlugin} from '@lexical/react/LexicalAutoLinkPlugin';
@@ -46,6 +47,10 @@ import {postsApi, storePost} from '../lib/posts';
 import {setupStatusQuery, useCurrentUser} from '../lib/session';
 import {toast} from '../lib/toast';
 import {sendNewPost} from '../lib/unsent';
+import {AttachButton} from './attachments/AttachButton';
+import {ComposerMediaPanel} from './attachments/ComposerMediaPanel';
+import {type ComposerMedia, useComposerMedia} from './attachments/useComposerMedia';
+import {dropTarget} from './attachments/useFileDrop';
 import {
   editable,
   editorArea,
@@ -83,13 +88,14 @@ const URL_MATCHERS = [
 
 /**
  * Why a body can't be sent as it is, or null. Mirrors the server's limits, and its words where it
- * has them.
+ * has them. A post with attachments may have no text (`allowsEmpty`).
  */
 export function bodyProblem(
   body: string,
-  {mentions, hashtags}: {mentions: number; hashtags: number}
+  {mentions, hashtags}: {mentions: number; hashtags: number},
+  {allowsEmpty = false}: {allowsEmpty?: boolean} = {}
 ): string | null {
-  if (body === '') return 'Write something first.';
+  if (body === '') return allowsEmpty ? null : 'Write something first.';
   const length = [...body].length;
   if (length > POST_LIMITS.maxLength) {
     return (
@@ -119,14 +125,19 @@ export function bodyProblem(
   return null;
 }
 
+/** Said when posting or saving while an upload has failed. */
+const FAILED_UPLOADS = 'Some files weren’t uploaded. Try them again or remove them.';
+
 /** The message for an edit the server refused. */
 function editError(error: unknown): string {
   const problem = problemOf(error);
   if (problem?.code === 'rate_limited') {
     return `You’re editing quickly. Try again ${formatWait(problem.retryAfterSeconds)}.`;
   }
-  const body = problem?.fieldErrors.body;
-  if (problem?.code === 'validation_failed' && body) return body;
+  const fields = problem?.fieldErrors ?? {};
+  const field =
+    fields.body ?? Object.entries(fields).find(([name]) => name.startsWith('attachments'))?.[1];
+  if (problem?.code === 'validation_failed' && field) return field;
   return errorMessage(error, {
     group_archived: 'The group has been archived, so its posts can’t change.',
     forbidden: 'You can’t edit this post.',
@@ -169,6 +180,9 @@ export function NewPostFrame({group, initialText, autoFocus}: NewPostFrameProps)
   const editorRef = useRef<LexicalEditor | null>(null);
   const [empty, setEmpty] = useState(!initialText?.trim());
   const [error, setError] = useState<string | null>(null);
+  // B4a's poll builder: a post has a poll or attachments, never both (pass `poll !== null`).
+  const media = useComposerMedia({hasPoll: false});
+  const [waitingToPost, setWaitingToPost] = useState(false);
   const audienceId = useId();
   const hintId = useId();
   // Choosing another group answers "Choose a group to post in."
@@ -178,20 +192,41 @@ export function NewPostFrame({group, initialText, autoFocus}: NewPostFrameProps)
   function submit() {
     const editor = editorRef.current;
     if (!editor || !me) return;
+    const {attachments} = media;
     const {body, counts} = readBody(editor);
-    const problem = bodyProblem(body, counts);
-    if (problem) {
-      setError(problem);
-      return;
-    }
-    if (!group) {
-      setError('Choose a group to post in.');
+    const problem = attachments.hasFailed
+      ? FAILED_UPLOADS
+      : bodyProblem(body, counts, {allowsEmpty: attachments.items.length > 0});
+    if (problem || !group) {
+      setWaitingToPost(false);
+      setError(problem ?? 'Choose a group to post in.');
       return;
     }
     setError(null);
+    if (attachments.isUploading) {
+      // It goes once the files are there (see below).
+      if (!waitingToPost) media.announce('Your post will go once your files have uploaded.');
+      setWaitingToPost(true);
+      return;
+    }
+    setWaitingToPost(false);
     editor.update(() => $getRoot().clear().append($createParagraphNode()));
-    void sendNewPost(queryClient, {group, author: userSummaryOf(me), body});
+    void sendNewPost(queryClient, {
+      group,
+      author: userSummaryOf(me),
+      body,
+      attachments: attachments.attachments(),
+      ...media.linkPreview.field(body)
+    });
+    media.reset();
   }
+
+  // A post waiting for its files goes when the last one has uploaded, or says why it can't.
+  const isUploading = media.attachments.isUploading;
+  useEffect(() => {
+    if (waitingToPost && !isUploading) submit();
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [waitingToPost, isUploading]);
 
   return (
     <>
@@ -201,6 +236,7 @@ export function NewPostFrame({group, initialText, autoFocus}: NewPostFrameProps)
         editorRef={editorRef}
         initialText={initialText}
         autoFocus={autoFocus}
+        media={media}
         onSubmit={submit}
         onEmptyChange={setEmpty}>
         <NewPostFooter
@@ -208,7 +244,9 @@ export function NewPostFrame({group, initialText, autoFocus}: NewPostFrameProps)
           orgName={orgName}
           audienceId={audienceId}
           hintId={hintId}
-          isPostDisabled={empty}
+          isPostDisabled={empty && media.attachments.items.length === 0}
+          isPostPending={waitingToPost}
+          actions={<AttachButton onFiles={media.attachments.add} isDisabled={media.hasPoll} />}
           onPost={submit}
         />
       </EditorFrame>
@@ -236,9 +274,14 @@ export function PostEditor({post, onDone}: PostEditorProps) {
   const unchanged = useRef<string | null>(null);
   const [empty, setEmpty] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const media = useComposerMedia({
+    hasPoll: post.poll !== null,
+    edit: {body: post.body, attachments: post.attachments, linkPreview: post.linkPreview}
+  });
+  const [waitingToSave, setWaitingToSave] = useState(false);
   const hintId = useId();
   const save = useMutation({
-    mutationFn: (body: string) => postsApi.edit(post.id, {body}),
+    mutationFn: (request: UpdatePostRequest) => postsApi.edit(post.id, request),
     onSuccess: updated => {
       storePost(queryClient, updated);
       toast('positive', 'Post updated.');
@@ -250,16 +293,40 @@ export function PostEditor({post, onDone}: PostEditorProps) {
   function submit() {
     const editor = editorRef.current;
     if (!editor || save.isPending) return;
+    const {attachments} = media;
     const {body, counts} = readBody(editor);
-    const problem = bodyProblem(body, counts);
+    const problem = attachments.hasFailed
+      ? FAILED_UPLOADS
+      : bodyProblem(body, counts, {allowsEmpty: attachments.items.length > 0});
     if (problem) {
+      setWaitingToSave(false);
       setError(problem);
       return;
     }
     setError(null);
-    if (body === unchanged.current || body === post.body) onDone();
-    else save.mutate(body);
+    if (attachments.isUploading) {
+      if (!waitingToSave) {
+        media.announce('Your changes will be saved once your files have uploaded.');
+      }
+      setWaitingToSave(true);
+      return;
+    }
+    setWaitingToSave(false);
+    const request: UpdatePostRequest = {
+      ...(body === unchanged.current || body === post.body ? {} : {body}),
+      ...(attachments.isChanged ? {attachments: attachments.inputs()} : {}),
+      ...media.linkPreview.field(body)
+    };
+    if (Object.keys(request).length === 0) onDone();
+    else save.mutate(request);
   }
+
+  // Saving waits for files being uploaded, as posting does.
+  const isUploading = media.attachments.isUploading;
+  useEffect(() => {
+    if (waitingToSave && !isUploading) submit();
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [waitingToSave, isUploading]);
 
   return (
     <div className={style({display: 'flex', flexDirection: 'column', gap: 8})}>
@@ -269,6 +336,7 @@ export function PostEditor({post, onDone}: PostEditorProps) {
         editorRef={editorRef}
         initialBody={post.body}
         autoFocus
+        media={media}
         onReady={editor => {
           unchanged.current = readBody(editor).body;
         }}
@@ -276,15 +344,16 @@ export function PostEditor({post, onDone}: PostEditorProps) {
         onEmptyChange={setEmpty}>
         <div className={footer}>
           <span id={hintId} className={hint}>{`${shortcut('Enter')} to save`}</span>
-          <div className={style({display: 'flex', gap: 8})}>
+          <div className={style({display: 'flex', alignItems: 'center', gap: 8})}>
+            <AttachButton onFiles={media.attachments.add} isDisabled={media.hasPoll} />
             <Button variant="secondary" onPress={onDone}>
               Cancel
             </Button>
             {/* Not accent: the composer above has the page's accent button. */}
             <Button
               variant="primary"
-              isDisabled={empty}
-              isPending={save.isPending}
+              isDisabled={empty && media.attachments.items.length === 0}
+              isPending={save.isPending || waitingToSave}
               onPress={submit}>
               Save
             </Button>
@@ -303,13 +372,20 @@ export function PostEditor({post, onDone}: PostEditorProps) {
 export interface DraftEditorProps {
   /** The text of a post that wasn't published. */
   body: string;
+  /** It has attachments, so it may have no text. */
+  allowsEmpty?: boolean;
   /** Called with the edited text, to send it. */
   onSubmit: (body: string) => void;
   onCancel: () => void;
 }
 
 /** Editing a post that wasn't published, in place, before sending it again. */
-export function DraftEditor({body: initialBody, onSubmit, onCancel}: DraftEditorProps) {
+export function DraftEditor({
+  body: initialBody,
+  allowsEmpty = false,
+  onSubmit,
+  onCancel
+}: DraftEditorProps) {
   const editorRef = useRef<LexicalEditor | null>(null);
   const [empty, setEmpty] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -319,7 +395,7 @@ export function DraftEditor({body: initialBody, onSubmit, onCancel}: DraftEditor
     const editor = editorRef.current;
     if (!editor) return;
     const {body, counts} = readBody(editor);
-    const problem = bodyProblem(body, counts);
+    const problem = bodyProblem(body, counts, {allowsEmpty});
     if (problem) {
       setError(problem);
       return;
@@ -343,7 +419,7 @@ export function DraftEditor({body: initialBody, onSubmit, onCancel}: DraftEditor
             <Button variant="secondary" onPress={onCancel}>
               Cancel
             </Button>
-            <Button variant="primary" isDisabled={empty} onPress={submit}>
+            <Button variant="primary" isDisabled={empty && !allowsEmpty} onPress={submit}>
               Post
             </Button>
           </div>
@@ -375,6 +451,7 @@ function EditorFrame({
   initialBody,
   initialText,
   autoFocus,
+  media,
   onReady,
   onSubmit,
   onEmptyChange,
@@ -383,6 +460,8 @@ function EditorFrame({
   label: string;
   describedBy: string;
   editorRef: React.RefObject<LexicalEditor | null>;
+  /** Attachments and the link preview, for posts that can have them. */
+  media?: ComposerMedia;
   /** A post's Beacon Markdown, to edit. */
   initialBody?: string;
   /** Plain text to start from (typed before the editor loaded). */
@@ -415,7 +494,9 @@ function EditorFrame({
   );
   return (
     <LexicalComposer initialConfig={initialConfig}>
-      <div className={frame}>
+      <div
+        className={media?.drop.isDropTarget ? `${frame} ${dropTarget}` : frame}
+        {...media?.drop.dropProps}>
         <Toolbar />
         <div className={editorArea}>
           <RichTextPlugin
@@ -436,6 +517,7 @@ function EditorFrame({
             ErrorBoundary={LexicalErrorBoundary}
           />
         </div>
+        {media && <ComposerMediaPanel media={media} />}
         {children}
       </div>
       <HistoryPlugin />

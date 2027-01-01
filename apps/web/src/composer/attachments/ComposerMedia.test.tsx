@@ -1,0 +1,540 @@
+import {IDEMPOTENCY_KEY_HEADER, type Poll} from '@beacon/core';
+import {fireEvent, screen, waitFor, within} from '@testing-library/react';
+import {beforeEach, describe, expect, it, vi} from 'vitest';
+import {
+  design,
+  groupRefOf,
+  groupSummaryOf,
+  owner,
+  postFixture,
+  summaryOf
+} from '../../test/fixtures';
+import {
+  fileFixture,
+  imageFixture,
+  linkPreviewFixture,
+  localFile,
+  stubObjectUrls,
+  uploadOf
+} from '../../test/mediaFixtures';
+import {json, type MockRequest, noContent, problem} from '../../test/mockApi';
+import {type MockXhr, mockXhr} from '../../test/mockXhr';
+import {renderApp} from '../../test/renderApp';
+import {renderComponent} from '../../test/renderComponent';
+import {PostEditor} from '../Composer';
+import {PostComposer, preloadComposer} from '../index';
+
+// The new post's editor shows at once, as it does once its chunk has loaded.
+await preloadComposer();
+
+const CREATE = 'POST /api/v1/groups/:id/posts';
+const EDIT = 'PATCH /api/v1/posts/:id';
+const DELETE = 'DELETE /api/v1/uploads/:id';
+const PREVIEW = 'POST /api/v1/link-previews';
+const sendShortcut = '{Control>}{Enter}{/Control}';
+
+/** How long a test waits for the link preview: the debounce, then the request. */
+const PREVIEW_ARRIVES = {timeout: 3000};
+
+/** The server's answer to a new post: what was sent, with the attachments' records. */
+function created({body}: MockRequest): Response {
+  const request = body as {body: string};
+  return json(
+    postFixture(50, {
+      body: request.body,
+      author: summaryOf(owner),
+      group: groupRefOf(design),
+      viewer: {canEdit: true, canDelete: true}
+    }),
+    {status: 201}
+  );
+}
+
+let xhr: MockXhr;
+beforeEach(() => {
+  xhr = mockXhr();
+  stubObjectUrls();
+});
+
+function renderComposer() {
+  const rendered = renderComponent(<PostComposer groups={[groupRefOf(design)]} />, {
+    routes: {
+      [CREATE]: created,
+      [DELETE]: () => noContent(),
+      [PREVIEW]: () => json({preview: linkPreviewFixture()})
+    }
+  });
+  return {...rendered, editor: () => screen.findByRole('textbox', {name: 'Write a post'})};
+}
+
+/** The composer's file picker, behind the attach button. */
+function filePicker(): HTMLInputElement {
+  const input = document.querySelector<HTMLInputElement>('input[type="file"]');
+  if (!input) throw new Error('No file picker');
+  return input;
+}
+
+const liveRegion = () => document.querySelector('[data-live-region="attachments"]')?.textContent;
+const tray = () => screen.getByRole('list', {name: 'Attachments'});
+const postButton = () => screen.getByRole('button', {name: 'Post'});
+
+/** Answers the upload of each file, in order, as the server would. */
+function answerUploads(files: File[], from = 1) {
+  files.forEach((file, index) => {
+    // The body holds a copy of the file, under its name.
+    const request = xhr.pending().find(candidate => candidate.file?.name === file.name);
+    if (!request) throw new Error(`${file.name} isn't being uploaded`);
+    request.respond(201, uploadOf(file, from + index));
+  });
+}
+
+describe('attaching files to a new post', () => {
+  it('uploads picked files at once, with their progress, and posts them', async () => {
+    const {api, user, editor} = renderComposer();
+    await editor();
+    const photo = localFile('beach.jpg', 'image/jpeg', 4000);
+    const agenda = localFile('agenda.pdf', 'application/pdf', 2000);
+
+    expect(screen.getByRole('button', {name: 'Attach images or files'})).toBeDefined();
+    await user.upload(filePicker(), [photo, agenda]);
+
+    expect(xhr.requests.map(request => request.file?.name)).toEqual(['beach.jpg', 'agenda.pdf']);
+    expect(within(tray()).getAllByRole('listitem')).toHaveLength(2);
+    expect(liveRegion()).toBe('Uploading 2 files.');
+    xhr.requests[0]!.progress(2000, 4000);
+    await waitFor(() =>
+      expect(
+        screen.getByRole('progressbar', {name: 'Uploading beach.jpg'}).getAttribute('aria-valuenow')
+      ).toBe('50')
+    );
+    expect(liveRegion()).toBe('beach.jpg: 50% uploaded.');
+
+    answerUploads([photo, agenda]);
+    await waitFor(() =>
+      expect(screen.getByRole('button', {name: 'Add description to beach.jpg'})).toBeDefined()
+    );
+    expect(screen.queryByRole('progressbar')).toBeNull();
+    expect(screen.getByRole('button', {name: 'Remove agenda.pdf'})).toBeDefined();
+
+    await user.click(await editor());
+    await user.keyboard(`Offsite plans${sendShortcut}`);
+
+    await waitFor(() => expect(api.calls(CREATE)).toHaveLength(1));
+    expect(api.calls(CREATE)[0]?.body).toEqual({
+      body: 'Offsite plans',
+      attachments: [{id: uploadOf(photo, 1).id, altText: ''}, {id: uploadOf(agenda, 2).id}]
+    });
+    // The composer is free for the next post.
+    expect(screen.queryByRole('list', {name: 'Attachments'})).toBeNull();
+  });
+
+  it('cancels an upload, or removes an uploaded file, and focus stays in the composer', async () => {
+    const {api, user, editor} = renderComposer();
+    const box = await editor();
+    const first = localFile('first.jpg', 'image/jpeg');
+    const second = localFile('second.jpg', 'image/jpeg');
+    await user.upload(filePicker(), [first, second]);
+    answerUploads([second], 2);
+    await waitFor(() =>
+      expect(screen.getByRole('button', {name: 'Remove second.jpg'})).toBeDefined()
+    );
+
+    await user.click(screen.getByRole('button', {name: 'Cancel upload of first.jpg'}));
+
+    expect(xhr.requests[0]!.aborted).toBe(true);
+    expect(liveRegion()).toBe('Upload of first.jpg cancelled.');
+    await waitFor(() =>
+      expect(document.activeElement).toBe(screen.getByRole('button', {name: 'Remove second.jpg'}))
+    );
+
+    await user.keyboard('{Enter}');
+
+    await waitFor(() => expect(screen.queryByRole('list', {name: 'Attachments'})).toBeNull());
+    expect(api.calls(DELETE).map(call => call.params.id)).toEqual([uploadOf(second, 2).id]);
+    await waitFor(() => expect(document.activeElement).toBe(box));
+  });
+
+  it('says why an upload failed, tries again on request, and won’t post until it’s settled', async () => {
+    const {api, user, editor} = renderComposer();
+    const photo = localFile('beach.jpg', 'image/jpeg');
+    await user.upload(filePicker(), [photo]);
+
+    xhr.latest().respond(503, {type: 'about:blank', title: 'x', status: 503});
+
+    expect(
+      await screen.findByText('Beacon ran into a problem. Try again in a moment.')
+    ).toBeDefined();
+    expect(liveRegion()).toBe(
+      'beach.jpg wasn’t uploaded. Beacon ran into a problem. Try again in a moment.'
+    );
+    await user.click(await editor());
+    await user.keyboard(`Beach day${sendShortcut}`);
+    expect(
+      await screen.findByText('Some files weren’t uploaded. Try them again or remove them.')
+    ).toBeDefined();
+    expect(api.calls(CREATE)).toHaveLength(0);
+
+    await user.click(screen.getByRole('button', {name: 'Try again to upload beach.jpg'}));
+    expect(xhr.requests).toHaveLength(2);
+    answerUploads([photo]);
+    await waitFor(() =>
+      expect(screen.getByRole('button', {name: 'Add description to beach.jpg'})).toBeDefined()
+    );
+  });
+
+  it('doesn’t offer to try again when the server would refuse the file again', async () => {
+    const {user, editor} = renderComposer();
+    await editor();
+    await user.upload(filePicker(), [localFile('huge.zip', 'application/zip')]);
+
+    xhr
+      .latest()
+      .respond(413, {type: 'about:blank', title: 'x', status: 413, code: 'upload_too_large'});
+
+    expect(await screen.findByText('This file is too large to upload.')).toBeDefined();
+    expect(screen.queryByRole('button', {name: /Try again/})).toBeNull();
+    expect(screen.getByRole('button', {name: 'Remove huge.zip'})).toBeDefined();
+  });
+
+  it('posts once the files have uploaded, when Post comes first', async () => {
+    const {api, user, editor} = renderComposer();
+    const photo = localFile('beach.jpg', 'image/jpeg');
+    await user.upload(filePicker(), [photo]);
+    await user.click(await editor());
+    await user.keyboard('Beach day');
+
+    await user.click(postButton());
+
+    expect(liveRegion()).toBe('Your post will go once your files have uploaded.');
+    expect(api.calls(CREATE)).toHaveLength(0);
+
+    answerUploads([photo]);
+
+    await waitFor(() => expect(api.calls(CREATE)).toHaveLength(1));
+    expect(api.calls(CREATE)[0]?.body).toEqual({
+      body: 'Beach day',
+      attachments: [{id: uploadOf(photo, 1).id, altText: ''}]
+    });
+  });
+
+  it('posts attachments without any text', async () => {
+    const {api, user, editor} = renderComposer();
+    await editor();
+    const photo = localFile('beach.jpg', 'image/jpeg');
+    expect(postButton().hasAttribute('disabled')).toBe(true);
+
+    await user.upload(filePicker(), [photo]);
+    answerUploads([photo]);
+    await waitFor(() => expect(postButton().hasAttribute('disabled')).toBe(false));
+    await user.click(postButton());
+
+    await waitFor(() =>
+      expect(api.calls(CREATE)[0]?.body).toEqual({
+        body: '',
+        attachments: [{id: uploadOf(photo, 1).id, altText: ''}]
+      })
+    );
+  });
+
+  it('describes an image, on one line and up to 1,000 characters', async () => {
+    const {api, user, editor} = renderComposer();
+    await editor();
+    const photo = localFile('beach.jpg', 'image/jpeg');
+    await user.upload(filePicker(), [photo]);
+    answerUploads([photo]);
+    const describe = await screen.findByRole('button', {name: 'Add description to beach.jpg'});
+
+    await user.click(describe);
+    const dialog = await screen.findByRole('dialog', {name: 'Describe this image'});
+    const field = within(dialog).getByRole('textbox', {name: 'Description'});
+    await waitFor(() => expect(document.activeElement).toBe(field));
+    fireEvent.change(field, {target: {value: 'x'.repeat(1001)}});
+    expect(
+      await within(dialog).findByText('Descriptions can be up to 1,000 characters.')
+    ).toBeDefined();
+    expect(within(dialog).getByRole('button', {name: 'Save'}).hasAttribute('disabled')).toBe(true);
+
+    await user.clear(field);
+    await user.type(field, 'Waves on the beach at sunset');
+    await user.click(within(dialog).getByRole('button', {name: 'Save'}));
+
+    await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
+    const edit = screen.getByRole('button', {name: 'Edit description of beach.jpg'});
+    await waitFor(() => expect(document.activeElement).toBe(edit));
+    await user.click(await editor());
+    await user.keyboard(sendShortcut);
+    await waitFor(() =>
+      expect(api.calls(CREATE)[0]?.body).toEqual({
+        body: '',
+        attachments: [{id: uploadOf(photo, 1).id, altText: 'Waves on the beach at sunset'}]
+      })
+    );
+  });
+
+  it('takes 10 files at most, and says how many were left out', async () => {
+    const {user, editor} = renderComposer();
+    await editor();
+    const files = Array.from({length: 12}, (_, index) => localFile(`p${index}.jpg`, 'image/jpeg'));
+
+    await user.upload(filePicker(), files);
+
+    expect(within(tray()).getAllByRole('listitem')).toHaveLength(10);
+    expect(xhr.requests).toHaveLength(10);
+    expect(screen.getByText('You can attach up to 10 files. 2 weren’t added.')).toBeDefined();
+  });
+
+  it('takes files dropped anywhere on the composer', async () => {
+    const {editor} = renderComposer();
+    await editor();
+    const frame = screen.getByRole('toolbar', {name: 'Formatting'}).parentElement!;
+    const photo = localFile('dropped.png', 'image/png');
+    const dataTransfer = {types: ['Files'], files: [photo], dropEffect: 'none'};
+
+    fireEvent.dragEnter(frame, {dataTransfer});
+    fireEvent.dragOver(frame, {dataTransfer});
+    expect(dataTransfer.dropEffect).toBe('copy');
+    fireEvent.drop(frame, {dataTransfer});
+
+    expect(xhr.latest().file?.name).toBe('dropped.png');
+    expect(within(tray()).getByText('dropped.png')).toBeDefined();
+  });
+
+  it('takes images pasted into the text, but not text that comes with a picture of itself', async () => {
+    // Lexical tells pastes apart by their classes, which jsdom lacks.
+    vi.stubGlobal('ClipboardEvent', class ClipboardEvent extends Event {});
+    vi.stubGlobal('DragEvent', class DragEvent extends Event {});
+    const {user, editor} = renderComposer();
+    const box = await editor();
+    await user.click(box);
+    const screenshot = localFile('Screenshot.png', 'image/png');
+
+    fireEvent.paste(box, {
+      clipboardData: {types: ['Files'], files: [screenshot], getData: () => ''}
+    });
+
+    expect(xhr.latest().file?.name).toBe('Screenshot.png');
+    expect(within(tray()).getByText('Screenshot.png')).toBeDefined();
+
+    fireEvent.paste(box, {
+      clipboardData: {
+        types: ['text/plain', 'Files'],
+        files: [localFile('cells.png', 'image/png')],
+        getData: (type: string) => (type === 'text/plain' ? 'Quarterly numbers' : '')
+      }
+    });
+
+    await waitFor(() => expect(box.textContent).toContain('Quarterly numbers'));
+    expect(xhr.requests).toHaveLength(1);
+  });
+});
+
+describe('link previews in the composer', () => {
+  it('fetches the first link’s preview once typing stops, and leaves it off when removed', async () => {
+    const {api, user, editor} = renderComposer();
+    const box = await editor();
+
+    await user.click(box);
+    await user.keyboard('See https://news.example/a and https://news.example/b');
+
+    // Not while typing.
+    expect(api.calls(PREVIEW)).toHaveLength(0);
+    expect(await screen.findByRole('status', {name: 'Loading the link preview'}, PREVIEW_ARRIVES))
+      .toBeDefined();
+    const card = await screen.findByRole('group', {name: 'Link preview'}, PREVIEW_ARRIVES);
+    expect(api.calls(PREVIEW).map(call => call.body)).toEqual([{url: 'https://news.example/a'}]);
+    expect(within(card).getByText('Northwind moves to Leeds')).toBeDefined();
+    expect(within(card).getByText('Example News')).toBeDefined();
+
+    await user.click(within(card).getByRole('button', {name: 'Remove link preview'}));
+
+    expect(screen.queryByRole('group', {name: 'Link preview'})).toBeNull();
+    await waitFor(() => expect(document.activeElement).toBe(box));
+    await user.keyboard(sendShortcut);
+    await waitFor(() =>
+      expect(api.calls(CREATE)[0]?.body).toEqual({
+        body: 'See https://news.example/a and https://news.example/b',
+        linkPreview: false
+      })
+    );
+  });
+
+  it('asks once per pause in typing, and a different first link brings the preview back', async () => {
+    const {api, user, editor} = renderComposer();
+    const box = await editor();
+    await user.click(box);
+    await user.keyboard('Read https://news.example/a');
+    const card = await screen.findByRole('group', {name: 'Link preview'}, PREVIEW_ARRIVES);
+    expect(api.calls(PREVIEW)).toHaveLength(1);
+    await user.click(within(card).getByRole('button', {name: 'Remove link preview'}));
+
+    await user.keyboard('{Control>}a{/Control}Read https://other.example/b instead');
+
+    expect(await screen.findByRole('group', {name: 'Link preview'}, PREVIEW_ARRIVES)).toBeDefined();
+    expect(api.calls(PREVIEW).map(call => call.body)).toEqual([
+      {url: 'https://news.example/a'},
+      {url: 'https://other.example/b'}
+    ]);
+    await user.keyboard(sendShortcut);
+    await waitFor(() =>
+      expect(api.calls(CREATE)[0]?.body).toEqual({body: 'Read https://other.example/b instead'})
+    );
+  });
+
+  it('shows no preview while the post has attachments', async () => {
+    const {api, user, editor} = renderComposer();
+    const box = await editor();
+    await user.upload(filePicker(), [localFile('beach.jpg', 'image/jpeg')]);
+
+    await user.click(box);
+    await user.keyboard('See https://news.example/a');
+    await new Promise(resolve => setTimeout(resolve, 1000));
+
+    expect(api.calls(PREVIEW)).toHaveLength(0);
+    expect(screen.queryByRole('group', {name: 'Link preview'})).toBeNull();
+  });
+});
+
+describe('editing a post’s attachments', () => {
+  const photo = imageFixture(1, {altText: 'The canal'});
+  const agenda = fileFixture(2, {name: 'agenda.pdf'});
+
+  function renderEditor(fields: Parameters<typeof postFixture>[1] = {}) {
+    const post = postFixture(1, {
+      body: 'Offsite',
+      attachments: [photo, agenda],
+      viewer: {canEdit: true},
+      ...fields
+    });
+    const onDone = vi.fn();
+    const rendered = renderComponent(<PostEditor post={post} onDone={onDone} />, {
+      routes: {
+        [EDIT]: () => json({...post, editedAt: '2026-12-31T10:00:00Z'}),
+        [DELETE]: () => noContent(),
+        [PREVIEW]: () => json({preview: null})
+      }
+    });
+    return {...rendered, onDone, editor: () => screen.findByRole('textbox', {name: 'Edit post'})};
+  }
+
+  it('shows the post’s attachments, and saves the list as changed', async () => {
+    const {api, user, onDone, editor} = renderEditor();
+    await editor();
+    expect(within(tray()).getAllByRole('listitem')).toHaveLength(2);
+    expect(screen.getByRole('button', {name: 'Edit description of photo-1.jpg'})).toBeDefined();
+
+    await user.click(screen.getByRole('button', {name: 'Remove agenda.pdf'}));
+    const added = localFile('terrace.jpg', 'image/jpeg');
+    await user.upload(filePicker(), [added]);
+    answerUploads([added], 7);
+    await waitFor(() =>
+      expect(screen.getByRole('button', {name: 'Add description to terrace.jpg'})).toBeDefined()
+    );
+    await user.click(screen.getByRole('button', {name: 'Save'}));
+
+    await waitFor(() => expect(onDone).toHaveBeenCalledOnce());
+    // The text is as it was, so only the list goes; the removed file stays until the server
+    // detaches it.
+    expect(api.calls(EDIT)[0]?.body).toEqual({
+      attachments: [
+        {id: photo.id, altText: 'The canal'},
+        {id: uploadOf(added, 7).id, altText: ''}
+      ]
+    });
+    expect(api.calls(DELETE)).toHaveLength(0);
+  });
+
+  it('changes nothing when nothing was changed', async () => {
+    const {api, user, onDone, editor} = renderEditor();
+    await editor();
+
+    await user.click(screen.getByRole('button', {name: 'Save'}));
+
+    await waitFor(() => expect(onDone).toHaveBeenCalledOnce());
+    expect(api.calls(EDIT)).toHaveLength(0);
+  });
+
+  it('shows the post’s link preview, and turns it off when it’s removed', async () => {
+    const {api, user, onDone, editor} = renderEditor({
+      body: 'See https://news.example/articles/office-move',
+      attachments: [],
+      linkPreview: linkPreviewFixture()
+    });
+    await editor();
+    const card = screen.getByRole('group', {name: 'Link preview'});
+
+    await user.click(within(card).getByRole('button', {name: 'Remove link preview'}));
+    await user.click(screen.getByRole('button', {name: 'Save'}));
+
+    await waitFor(() => expect(onDone).toHaveBeenCalledOnce());
+    expect(api.calls(EDIT)[0]?.body).toEqual({linkPreview: false});
+    // The post's own preview needed no fetching.
+    expect(api.calls(PREVIEW)).toHaveLength(0);
+  });
+
+  it('takes no attachments on a post with a poll', async () => {
+    const poll: Poll = {
+      options: [
+        {id: 'a', text: 'Tuesday', voteCount: 0},
+        {id: 'b', text: 'Thursday', voteCount: 0}
+      ],
+      multipleChoice: false,
+      closesAt: null,
+      closedAt: null,
+      voterCount: 0,
+      viewerVotes: [],
+      viewer: {canVote: true, canClose: true}
+    };
+    const {editor} = renderEditor({body: 'Which day?', attachments: [], poll});
+    await editor();
+
+    expect(
+      screen.getByRole('button', {name: 'Attach images or files'}).hasAttribute('disabled')
+    ).toBe(true);
+  });
+});
+
+describe('a new post with attachments that the server refused', () => {
+  it('shows them on the “Not posted” card, and sends them again with the same key', async () => {
+    let refuse = true;
+    const {api, user} = renderApp('/', {
+      routes: {
+        'GET /api/v1/groups': () => json({items: [groupSummaryOf(design)], nextCursor: null}),
+        'GET /api/v1/groups/:id': () => json(design),
+        'GET /api/v1/feed': () => json({items: [], nextCursor: null, seenPostId: null}),
+        'POST /api/v1/feed/seen': () => noContent(),
+        [CREATE]: request =>
+          refuse
+            ? problem(422, 'validation_failed', {
+                errors: [{field: 'attachments', message: 'Not available yet.'}]
+              })
+            : created(request)
+      }
+    });
+    const box = await screen.findByRole('textbox', {name: 'Write a post'});
+    const photo = localFile('beach.jpg', 'image/jpeg');
+    await user.upload(filePicker(), [photo]);
+    answerUploads([photo]);
+    await screen.findByRole('button', {name: 'Add description to beach.jpg'});
+    await user.click(box);
+    await user.keyboard(`Beach day${sendShortcut}`);
+
+    const unsent = await screen.findByText('Not posted');
+    const card = unsent.closest('article')!;
+    expect(within(card).getByText('Not available yet.')).toBeDefined();
+    expect(within(card).getByRole('button', {name: 'Image 1 of 1'})).toBeDefined();
+
+    refuse = false;
+    await user.click(within(card).getByRole('button', {name: 'Retry'}));
+
+    await waitFor(() => expect(api.calls(CREATE)).toHaveLength(2));
+    const [first, second] = api.calls(CREATE);
+    expect(second?.body).toEqual(first?.body);
+    expect(second?.body).toEqual({
+      body: 'Beach day',
+      attachments: [{id: uploadOf(photo, 1).id, altText: ''}]
+    });
+    expect(second?.headers.get(IDEMPOTENCY_KEY_HEADER)).toBe(
+      first?.headers.get(IDEMPOTENCY_KEY_HEADER)
+    );
+  });
+});
