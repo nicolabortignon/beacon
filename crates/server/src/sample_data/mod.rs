@@ -10,9 +10,10 @@
 //! - **Atomic.** Adding is one transaction and so is removing, on the run's connection. Progress
 //!   is written through other connections, so it can be read while the run works.
 
-mod generate;
+pub mod generate;
 mod names;
 mod remove;
+mod text;
 mod write;
 
 use std::borrow::Cow;
@@ -37,9 +38,9 @@ use crate::policy;
 pub use generate::{SEED, SampleOrg, generate};
 
 /// The advisory lock a run holds, as the two-key form (`classid`, `objid` in `pg_locks`), which
-/// can't collide with the one-key locks used elsewhere.
-const LOCK_CLASS: i32 = 0x5344_4154; // "SDAT"
-const LOCK_KEY: i32 = 1;
+/// can't collide with the one-key locks used elsewhere: `pg_advisory_lock(LOCK_CLASS, LOCK_KEY)`.
+pub const LOCK_CLASS: i32 = 0x5344_4154; // "SDAT"
+pub const LOCK_KEY: i32 = 1;
 
 /// What a failed run tells the owner.
 const ADD_FAILED: &str = "Sample data couldn't be added, so nothing was kept. Try again; if it \
@@ -242,10 +243,10 @@ async fn load_row(db: impl PgExecutor<'_>) -> Result<StatusRow, sqlx::Error> {
 }
 
 impl StatusRow {
-    /// The status as the owner sees it. `held_by_caller`: the caller holds the run lock itself,
-    /// so a row left adding or removing belongs to a run that never finished.
-    fn status(self, held_by_caller: bool) -> SampleDataStatus {
-        let live = self.running && !held_by_caller;
+    /// The status as the owner sees it: a row left adding or removing with nobody holding the
+    /// run lock belongs to a run that never finished.
+    fn status(self) -> SampleDataStatus {
+        let live = self.running;
         let (state, message) = match self.state.as_deref() {
             None if self.present => (SampleDataState::Ready, None),
             None => (SampleDataState::None, None),
@@ -292,7 +293,7 @@ impl StatusRow {
 
 /// The current status.
 pub async fn status_of(db: &PgPool) -> Result<SampleDataStatus, sqlx::Error> {
-    Ok(load_row(db).await?.status(false))
+    Ok(load_row(db).await?.status())
 }
 
 /// Refuses unless sample data is turned on: as if the endpoint didn't exist.
@@ -464,21 +465,17 @@ pub(crate) async fn add(
         .bind(size.people() as i32)
         .execute(&mut lock.conn)
         .await?;
-        Ok(load_row(&mut lock.conn).await?.status(true))
+        // The new run's row, with its lock held: adding, at 0%.
+        Ok(load_row(&mut lock.conn).await?.status())
     }
     .await;
-    let mut status = match started {
+    let status = match started {
         Ok(status) => status,
         Err(error) => {
             lock.release().await;
             return Err(error);
         }
     };
-    // The caller holds the lock, so the row reads as stale: say what it is.
-    status.state = SampleDataState::Adding;
-    status.message = None;
-    status.can_add = false;
-    status.can_remove = false;
 
     let requester = Requester {
         user: auth.user.id,
@@ -536,22 +533,17 @@ pub(crate) async fn remove(
         )
         .execute(&mut lock.conn)
         .await?;
+        // The new run's row, with its lock held: removing, at 0%.
         load_row(&mut lock.conn).await
     }
     .await;
-    let row = match started {
-        Ok(row) => row,
+    let status = match started {
+        Ok(row) => row.status(),
         Err(error) => {
             lock.release().await;
             return Err(error.into());
         }
     };
-    let mut status = row.status(true);
-    status.state = SampleDataState::Removing;
-    status.message = None;
-    status.progress = Some(0);
-    status.can_add = false;
-    status.can_remove = false;
 
     let requester = Requester {
         user: auth.user.id,

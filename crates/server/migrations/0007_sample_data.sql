@@ -9,6 +9,15 @@ alter table groups add column is_sample boolean not null default false;
 create index users_sample_idx on users (id) where is_sample;
 create index groups_sample_idx on groups (id) where is_sample;
 
+-- Removing sample data deletes sample people last, and Postgres checks each deleted person
+-- against every table that refers to people. Without an index, each check reads the whole table,
+-- including the rows the removal has just deleted: with 3,000 people that's billions of rows.
+-- These index the biggest such tables by person (also what a person's data export will need).
+create index post_views_user_idx on post_views (user_id);
+create index post_reactions_user_idx on post_reactions (user_id);
+create index comment_reactions_user_idx on comment_reactions (user_id);
+create index comments_author_idx on comments (author_id);
+
 -- The current or last run of adding or removing sample data: one row at most, and none when
 -- there's nothing to report. A run holds an advisory lock for as long as it works, so a row left
 -- 'adding' or 'removing' with nobody holding the lock is a run the server never finished.
