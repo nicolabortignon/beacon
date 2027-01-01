@@ -121,8 +121,8 @@ export const NOTIFICATION_LIMITS = { excerptMaxLength: 140, retentionDays: 90, m
 - **Retention:** the hourly clean-up deletes notifications created more than **90 days** ago, read or not, 10,000 rows a statement. Its report counts them (`old_notifications`).
 
 ### Events (the realtime hook)
-- Every notification is written by one function, `notifications::write`, which calls **`notifications::announce_created(conn, &created)`** with the rows it inserted (ID, recipient, kind), in the same transaction. That's the one hook for the realtime stream (Aldebaran): each row becomes a **`notification.created`** event for its recipient, `{"id": "<notification id>", "kind": "<kind>"}`. The event carries no content: clients refetch the first page and `GET /me/unread-counts`, which apply the visibility rules at that moment.
-- Until Aldebaran is on `develop`, the hook does nothing. Later, marking read may emit `notifications.read`, so a person's other devices update their badges.
+- Every notification is written by one function, `notifications::write`, which calls **`notifications::announce_created(conn, &created)`** with the rows it inserted (ID, recipient, kind), in the same transaction. That's the one hook for the realtime stream (Aldebaran): each row becomes a **`notification.created`** event for its recipient, a person (`P`) event in Aldebaran's terms, with `data` `{notificationId, kind}`: one `realtime_outbox` row each, `user_id` the recipient. The event carries no content: clients refetch the first page and `GET /me/unread-counts`, which apply the visibility rules at that moment.
+- Until Aldebaran is on `develop`, the hook only logs at debug level. Later, marking read may emit `notifications.read`, so a person's other devices update their badges.
 
 ### Policy
 - `policy::notify(group, recipient, is_actor, is_active)`: whether someone is told. Not the actor, active, and `read_posts` allows them.

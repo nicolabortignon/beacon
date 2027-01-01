@@ -225,8 +225,9 @@ async fn write(
 }
 
 /// The realtime hook (Aldebaran): called once per batch, in the transaction that wrote
-/// `created`. Each notification becomes a `notification.created` event for its recipient,
-/// `{"id", "kind"}`, with nothing of its content: clients refetch the first page and
+/// `created`. Each notification becomes a `notification.created` event for its recipient (a
+/// person event, one `realtime_outbox` row with `user_id` the recipient), with `data`
+/// `{notificationId, kind}` and nothing of its content: clients refetch the first page and
 /// `GET /me/unread-counts`, which apply the visibility rules at that moment. Until the event
 /// stream is there, it only logs.
 async fn announce_created(
