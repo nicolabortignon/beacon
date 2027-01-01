@@ -68,10 +68,12 @@ pub struct Worker {
 }
 
 impl Worker {
-    /// The worker at `path`, with the default limits.
+    /// The worker at `path`, with the default limits. A relative path is taken from the current
+    /// directory now: the worker runs in `/`, and is never looked for on a `PATH`.
     pub fn new(path: impl Into<PathBuf>) -> Self {
+        let path = path.into();
         Self {
-            path: path.into(),
+            path: std::path::absolute(&path).unwrap_or(path),
             memory: DEFAULT_MEMORY,
             probe_time: PROBE_TIME,
             grace: DECODE_GRACE,
@@ -656,6 +658,24 @@ printf 'BMW1\003\005\004\000%04d' "$n""#,
         );
         let answer = probe(&script.worker(), bytes(12)).await;
         assert!(answer.is_ok(), "{answer:?}");
+    }
+
+    #[test]
+    fn a_relative_path_is_taken_from_where_the_server_starts() {
+        let here = std::env::current_dir().unwrap();
+        assert_eq!(
+            Worker::new("bin/beacon-media-worker").path(),
+            here.join("bin/beacon-media-worker")
+        );
+        assert_eq!(
+            Worker::new(WORKER_NAME).path(),
+            here.join(WORKER_NAME),
+            "not looked for on a PATH"
+        );
+        assert_eq!(
+            Worker::new("/app/beacon-media-worker").path(),
+            Path::new("/app/beacon-media-worker")
+        );
     }
 
     #[test]
