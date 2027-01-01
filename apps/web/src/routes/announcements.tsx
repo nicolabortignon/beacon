@@ -6,13 +6,18 @@ import {
   Heading,
   IllustratedMessage,
   InlineAlert,
-  ProgressCircle,
-  StatusLight
+  ProgressCircle
 } from '@react-spectrum/s2';
-import {focusRing, style} from '@react-spectrum/s2/style' with {type: 'macro'};
+import {style} from '@react-spectrum/s2/style' with {type: 'macro'};
 import {useInfiniteQuery} from '@tanstack/react-query';
 import {useId, useRef} from 'react';
 import {Link} from 'react-aria-components';
+import {
+  AnnouncementStatus,
+  acknowledgementWords,
+  metadataLine,
+  titleLink
+} from '../announcements/shared';
 import {PageLayout} from '../app/PageLayout';
 import {announcementHref, announcementsQuery} from '../lib/announcements';
 import {errorMessage} from '../lib/errors';
@@ -46,27 +51,6 @@ const card = style({
 });
 
 const title = style({font: 'title', color: 'heading', margin: 0, overflowWrap: 'anywhere'});
-
-// S2's Link sets its own font when standalone, so the title is a React Aria link styled here.
-const titleLink = style({
-  ...focusRing(),
-  borderRadius: 'sm',
-  color: {default: 'heading', forcedColors: 'LinkText'},
-  textDecoration: {default: 'none', isHovered: 'underline', isFocusVisible: 'underline'}
-});
-
-// Metadata: Geist Mono at a fixed 12px.
-const metadata = style({
-  display: 'flex',
-  flexWrap: 'wrap',
-  columnGap: 4,
-  fontFamily: '--beacon-font-mono',
-  fontSize: '[12px]',
-  lineHeight: '[16px]',
-  color: 'gray-700',
-  margin: 0,
-  overflowWrap: 'anywhere'
-});
 
 /**
  * Company announcements, live and ended, newest published first, a page at a time, each linking
@@ -150,12 +134,10 @@ function AnnouncementItem({announcement}: {announcement: Announcement}) {
   const titleId = useId();
   const now = useNow();
   const {author, group, publishedAt, endedAt, report, viewer} = announcement;
-  const verb = announcement.requiresAcknowledgement ? 'acknowledged' : 'dismissed';
+  const {verb} = acknowledgementWords(announcement);
   return (
     <article aria-labelledby={titleId} className={card}>
-      <StatusLight variant={endedAt ? 'neutral' : 'positive'}>
-        {endedAt ? 'Ended' : 'Live'}
-      </StatusLight>
+      <AnnouncementStatus endedAt={endedAt} />
       <h2 id={titleId} className={title}>
         <Link
           href={
@@ -167,7 +149,7 @@ function AnnouncementItem({announcement}: {announcement: Announcement}) {
           {announcement.title}
         </Link>
       </h2>
-      <p className={metadata}>
+      <p className={metadataLine}>
         <span>{author.displayName}</span>
         <span aria-hidden="true">·</span>
         <span>{group.name}</span>
@@ -175,7 +157,7 @@ function AnnouncementItem({announcement}: {announcement: Announcement}) {
         <time dateTime={publishedAt}>{formatRelativeTime(publishedAt, now)}</time>
       </p>
       {report && (
-        <p className={metadata}>{`${report.acknowledged} of ${report.audience} ${verb}`}</p>
+        <p className={metadataLine}>{`${report.acknowledged} of ${report.audience} ${verb}`}</p>
       )}
     </article>
   );

@@ -9,7 +9,6 @@ import {
   LinkButton,
   Meter,
   ProgressCircle,
-  StatusLight,
   Tab,
   TabList,
   TabPanel,
@@ -19,6 +18,12 @@ import {style} from '@react-spectrum/s2/style' with {type: 'macro'};
 import {useMutation, useQuery, useQueryClient} from '@tanstack/react-query';
 import {useNavigate, useParams} from '@tanstack/react-router';
 import {useState} from 'react';
+import {
+  AnnouncementStatus,
+  acknowledgementWords,
+  metadata,
+  rowTime
+} from '../announcements/shared';
 import {PAGE_HEADING_ID, PageHeading} from '../app/PageHeading';
 import {PageLayout} from '../app/PageLayout';
 import {
@@ -34,38 +39,12 @@ import {postHref} from '../lib/links';
 import {toast} from '../lib/toast';
 import {PeopleList} from '../posts/engagement/PeopleList';
 
-// Metadata: Geist Mono at a fixed 12px.
-const metadata = style({
-  fontFamily: '--beacon-font-mono',
-  fontSize: '[12px]',
-  lineHeight: '[16px]',
-  color: 'gray-700',
-  margin: 0,
-  overflowWrap: 'anywhere'
-});
-
-const time = style({
-  fontFamily: '--beacon-font-mono',
-  fontSize: '[12px]',
-  lineHeight: '[16px]',
-  color: 'gray-700',
-  flexShrink: 0,
-  whiteSpace: 'nowrap'
-});
-
 const column = style({display: 'flex', flexDirection: 'column', gap: 16, minWidth: 0});
 const row = style({display: 'flex', flexWrap: 'wrap', alignItems: 'center', gap: 8});
 const body = style({font: 'body', color: 'body', margin: 0});
 const panel = style({paddingTop: 16});
 
 const GONE = 'It may have been unpublished, or its post deleted.';
-
-/** The words for acknowledging, or for dismissing when it doesn't ask to be acknowledged. */
-function wordsFor({requiresAcknowledgement}: Pick<Announcement, 'requiresAcknowledgement'>) {
-  return requiresAcknowledgement
-    ? {done: 'Acknowledged', verb: 'acknowledged'}
-    : {done: 'Dismissed', verb: 'dismissed'};
-}
 
 /**
  * One announcement, for its author and the organisation's owners and admins: how many of its
@@ -142,9 +121,7 @@ function Summary({announcement}: {announcement: Announcement}) {
   const {author, group, publishedAt, endedAt} = announcement;
   return (
     <div className={style({display: 'flex', flexDirection: 'column', gap: 4, minWidth: 0})}>
-      <StatusLight variant={endedAt ? 'neutral' : 'positive'}>
-        {endedAt ? 'Ended' : 'Live'}
-      </StatusLight>
+      <AnnouncementStatus endedAt={endedAt} />
       <p className={metadata}>
         {`Published by ${author.displayName} in ${group.name}, `}
         <time dateTime={publishedAt}>{formatDateTime(publishedAt)}</time>
@@ -182,7 +159,7 @@ function Report({
   announcement: Announcement;
   report: NonNullable<Announcement['report']>;
 }) {
-  const {done, verb} = wordsFor(announcement);
+  const {done, verb} = acknowledgementWords(announcement);
   const waiting = Math.max(0, report.audience - report.acknowledged);
   const list = (status: AcknowledgementStatus) => (
     <PeopleList
@@ -198,7 +175,7 @@ function Report({
       person={entry => entry.user}
       detail={entry =>
         entry.acknowledgedAt && (
-          <time dateTime={entry.acknowledgedAt} className={time}>
+          <time dateTime={entry.acknowledgedAt} className={rowTime}>
             {formatDateTime(entry.acknowledgedAt)}
           </time>
         )
