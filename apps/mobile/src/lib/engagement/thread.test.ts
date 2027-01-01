@@ -99,7 +99,7 @@ describe('loading comments', () => {
   it('takes new and edited comments from a background check, without moving what’s shown', () => {
     const state = loaded(
       { type: 'page', requestId: 1, page: page([comment(5), comment(6)]) },
-      { type: 'checked', page: page([comment(6, { body: 'Edited' }), comment(7)], 'older', 3) },
+      { type: 'checked', page: page([comment(6, { body: 'Edited' }), comment(7)], 'older', 3), since: 0 },
     );
     expect(shown(state)).toEqual(['5', '6', '7']);
     expect(state.comments[1]!.body).toBe('Edited');
@@ -200,5 +200,112 @@ describe('changes to comments', () => {
   it('counts how many comments a deletion takes away from the post', () => {
     expect(removedCommentCount(comment(1, { replyCount: 4 }))).toBe(5);
     expect(removedCommentCount(reply(2, 1))).toBe(1);
+  });
+});
+
+describe('answers to requests made before a change here', () => {
+  const liked = { ...noReactionsFixture(), counts: { ...noReactionsFixture().counts, like: 1 }, total: 1, viewerReaction: 'like' as const };
+  const base = () => loaded({ type: 'page', requestId: 1, page: page([comment(1, { replyCount: 2 }), comment(5)], null, 2) });
+
+  it('don’t undo a reaction or an edit confirmed after a background check started', () => {
+    const before = base();
+    const since = before.changes;
+    const state = run(
+      before,
+      { type: 'comment-updated', comment: comment(5, { reactions: liked }) },
+      { type: 'comment-updated', comment: comment(1, { replyCount: 2, body: 'Edited' }) },
+      { type: 'checked', page: page([comment(1, { replyCount: 2 }), comment(5)]), since },
+    );
+    expect(state.comments.map((item) => [item.body, item.reactions.viewerReaction])).toEqual([
+      ['Edited', null],
+      ['Comment 5', 'like'],
+    ]);
+  });
+
+  it('take a check that started after the change', () => {
+    const changed = run(base(), { type: 'comment-updated', comment: comment(5, { reactions: liked }) });
+    const state = run(changed, { type: 'checked', page: page([comment(1, { replyCount: 2 }), comment(5, { body: 'Edited elsewhere' })]), since: changed.changes });
+    expect(state.comments[1]).toMatchObject({ body: 'Edited elsewhere', reactions: noReactionsFixture() });
+  });
+
+  it('don’t bring back a comment deleted here', () => {
+    const before = run(base(), { type: 'pending-added', pending: pending('a') }, { type: 'pending-sent', localId: 'a', comment: comment(8) });
+    const since = before.changes;
+    const state = run(before, { type: 'comment-removed', commentId: cid(8) }, { type: 'checked', page: page([comment(1, { replyCount: 2 }), comment(5), comment(8)]), since });
+    expect(shown(state)).toEqual(['1', '  replies:show:View 2 replies', '5']);
+  });
+
+  it('keep a reply sent meanwhile in its comment’s count', () => {
+    const before = base();
+    const since = before.changes;
+    const state = run(
+      before,
+      { type: 'pending-added', pending: pending('r', cid(1)) },
+      { type: 'pending-sent', localId: 'r', comment: reply(9, 1) },
+      { type: 'checked', page: page([comment(1, { replyCount: 2 }), comment(5)]), since },
+    );
+    expect(state.comments[0]!.replyCount).toBe(3);
+  });
+
+  it('on a reload, keep what changed here and the comments sent meanwhile, and leave deleted ones out', () => {
+    const state = run(
+      base(),
+      { type: 'start', request: 'refresh', requestId: 2 },
+      { type: 'comment-updated', comment: comment(5, { reactions: liked }) },
+      { type: 'comment-removed', commentId: cid(1) },
+      { type: 'pending-added', pending: pending('a') },
+      { type: 'pending-sent', localId: 'a', comment: comment(8) },
+      { type: 'page', requestId: 2, page: page([comment(1, { replyCount: 2 }), comment(5), comment(6)]) },
+    );
+    expect(shown(state)).toEqual(['5', '6', '8']);
+    expect(state.comments[0]!.reactions.viewerReaction).toBe('like');
+  });
+
+  it('when loading earlier comments, don’t bring back one deleted here', () => {
+    const state = run(
+      loaded({ type: 'page', requestId: 1, page: page([comment(5), comment(6)], 'older-1') }),
+      { type: 'start', request: 'older', requestId: 2 },
+      { type: 'comment-removed', commentId: cid(5) },
+      { type: 'page', requestId: 2, page: page([comment(4), comment(5)], null) },
+    );
+    expect(shown(state)).toEqual(['4', '6']);
+  });
+
+  it('when loading replies, don’t bring back one deleted here or undo a reaction to one', () => {
+    const state = run(
+      base(),
+      { type: 'replies-start', parentId: cid(1), requestId: 2 },
+      { type: 'replies-page', parentId: cid(1), requestId: 2, page: { items: [reply(2, 1)], nextCursor: 'more' } },
+      { type: 'replies-start', parentId: cid(1), requestId: 3 },
+      { type: 'comment-updated', comment: reply(2, 1, { reactions: liked }) },
+      { type: 'replies-page', parentId: cid(1), requestId: 3, page: { items: [reply(2, 1), reply(3, 1)], nextCursor: null } },
+    );
+    expect(state.replies[cid(1)]!.items.map((item) => [Number(item.id.slice(-12)), item.reactions.viewerReaction])).toEqual([
+      [2, 'like'],
+      [3, null],
+    ]);
+
+    const deleted = run(
+      base(),
+      { type: 'replies-start', parentId: cid(1), requestId: 2 },
+      { type: 'replies-page', parentId: cid(1), requestId: 2, page: { items: [reply(2, 1)], nextCursor: 'more' } },
+      { type: 'replies-start', parentId: cid(1), requestId: 3 },
+      { type: 'comment-removed', commentId: cid(2) },
+      { type: 'replies-page', parentId: cid(1), requestId: 3, page: { items: [reply(2, 1), reply(3, 1)], nextCursor: null } },
+    );
+    expect(shown(deleted)).toEqual(['1', '  3', '  replies:hide:Hide replies', '5']);
+  });
+});
+
+describe('reply rows', () => {
+  it('say whose comment a reply answers, for screen readers', () => {
+    const grace: UserSummary = { id: 'u-grace', displayName: 'Grace Hopper', jobTitle: null, department: null };
+    const state = run(
+      loaded({ type: 'page', requestId: 1, page: page([comment(1, { replyCount: 1 })]) }),
+      { type: 'replies-start', parentId: cid(1), requestId: 2 },
+      { type: 'replies-page', parentId: cid(1), requestId: 2, page: { items: [reply(2, 1, { author: grace })], nextCursor: null } },
+    );
+    const rows = threadRows(state).filter((row) => row.kind === 'comment');
+    expect(rows.map((row) => (row.kind === 'comment' ? row.replyTo : undefined))).toEqual([null, 'Ada Lovelace']);
   });
 });

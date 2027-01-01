@@ -30,8 +30,17 @@ export interface CommentSendOutcome {
 const sameComment = (a: CommentDraft, b: CommentDraft) => a.postId === b.postId && a.body === b.body && a.parentId === b.parentId;
 
 /**
+ * Whether a refusal answers for an earlier try sent with the same key: only a refusal of the body
+ * does, since the same body would have been refused the first time too. Anything else (429, 403,
+ * 404, 409) says nothing about whether that try created the comment.
+ */
+const settlesEarlierTry = (error: ApiError) => error.kind === 'http' && error.code === 'validation_failed';
+
+/**
  * Creates the comment: with the unclear attempt's key when this is the same comment, otherwise with a
- * new key. A key the server turns down gets one more try with a new key.
+ * new key. A key the server turns down gets one more try with a new key. When the unclear attempt's
+ * key was reused and the answer doesn't settle whether it created the comment, it's kept, so the
+ * next try reuses the key again.
  */
 export async function sendComment(
   create: (draft: CommentDraft, key: string) => Promise<ApiResult<Comment>>,
@@ -39,15 +48,24 @@ export async function sendComment(
   unclear: CommentAttempt | null,
   newKey: () => string,
 ): Promise<CommentSendOutcome> {
-  let key = unclear !== null && sameComment(unclear, draft) ? unclear.key : newKey();
+  const reused = unclear !== null && sameComment(unclear, draft) ? unclear : null;
+  let key = reused?.key ?? newKey();
   let result = await create(draft, key);
   if (!result.ok && isKeyRejected(result.error)) {
     key = newKey();
     result = await create(draft, key);
   }
-  const maybeCreated = !result.ok && mayHaveBeenCreated(result.error);
-  return { result, unclear: maybeCreated ? { ...draft, key } : null };
+  if (result.ok) return { result, unclear: null };
+  if (mayHaveBeenCreated(result.error)) return { result, unclear: { ...draft, key } };
+  return { result, unclear: reused !== null && !settlesEarlierTry(result.error) ? reused : null };
 }
+
+/** The unclear attempt when the comment about to be sent differs from it (ask first: both could end up posted), or null. */
+export function commentChangedSinceUnclear(unclear: CommentAttempt | null, draft: CommentDraft): CommentAttempt | null {
+  return unclear === null || sameComment(unclear, draft) ? null : unclear;
+}
+
+export const EARLIER_COMMENT_WARNING = 'Your earlier try may have been sent. If it was, both will be posted.';
 
 export interface CommentFailure {
   readonly message: ErrorMessage;

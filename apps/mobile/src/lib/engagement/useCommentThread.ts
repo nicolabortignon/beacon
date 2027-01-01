@@ -1,18 +1,18 @@
 // Runs a post's comments (thread.ts) against React and the network: the newest page, earlier pages,
 // replies, sending comments optimistically (each with its own Idempotency-Key, reused only to retry
 // the same comment after an unclear failure), edits and deletions. Until realtime (0.0.5) the newest
-// page is checked again when the screen comes back into view and every minute.
+// page is checked again when the screen comes back into view, when the app returns to the
+// foreground, and every minute.
 
 import type { Comment, UserSummary } from '@beacon/core';
 import { useFocusEffect } from 'expo-router';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { AppState } from 'react-native';
 import { isProblem, type ApiClient, type ApiError } from '../api';
-import type { Segment } from '../composer/segments';
 import { createComment, deleteComment, editComment, listComments, listReplies } from '../engagementApi';
 import { FEED_CHECK_INTERVAL_MS } from '../feed';
 import { newIdempotencyKey } from '../idempotency';
-import type { ReplyTarget } from './commentDraft';
+import type { NewComment } from './commentDraft';
 import { commentFailure, sendComment, type CommentAttempt, type CommentDraft } from './commentSubmission';
 import { initialThreadState, removedCommentCount, threadReducer, threadRows, type ThreadAction, type ThreadRequest, type ThreadRow, type ThreadState } from './thread';
 
@@ -23,14 +23,6 @@ export interface UseCommentThreadOptions {
   readonly self: UserSummary | null;
   /** The post's comment count changed by `delta`: a comment was added, or deleted with its replies. */
   readonly onCountChange: (delta: number) => void;
-}
-
-export interface NewComment {
-  /** Beacon Markdown, as sent. */
-  readonly body: string;
-  /** What the person wrote, to put back in the comment bar if it isn't sent. */
-  readonly segments: readonly Segment[];
-  readonly replyTo: ReplyTarget | null;
 }
 
 export type ActionResult = { readonly ok: true } | { readonly ok: false; readonly error: ApiError };
@@ -94,11 +86,17 @@ export function useCommentThread({ api, postId, self, onCountChange }: UseCommen
     [api, postId, dispatch],
   );
 
+  // Requests for replies, by comment: a newer one replaces the older, and all stop with the screen.
+  const replyRequests = useRef(new Map<string, AbortController>());
+
   useEffect(() => {
     run('initial');
+    const replying = replyRequests.current;
     return () => {
       inFlight.current?.abort();
       checking.current?.abort();
+      for (const controller of replying.values()) controller.abort();
+      replying.clear();
     };
   }, [run]);
 
@@ -108,8 +106,10 @@ export function useCommentThread({ api, postId, self, onCountChange }: UseCommen
     checking.current?.abort();
     const controller = new AbortController();
     checking.current = controller;
+    // Changes made here while it's out aren't undone by its answer.
+    const since = latest.current.changes;
     const result = await listComments(api, postId, {}, controller.signal);
-    if (!controller.signal.aborted && result.ok) dispatch({ type: 'checked', page: result.data });
+    if (!controller.signal.aborted && result.ok) dispatch({ type: 'checked', page: result.data, since });
   }, [api, postId, dispatch]);
 
   const focusedBefore = useRef(false);
@@ -120,19 +120,27 @@ export function useCommentThread({ api, postId, self, onCountChange }: UseCommen
       const timer = setInterval(() => {
         if (AppState.currentState === 'active') check();
       }, FEED_CHECK_INTERVAL_MS);
+      const subscription = AppState.addEventListener('change', (next) => {
+        if (next === 'active') check();
+      });
       return () => {
         clearInterval(timer);
+        subscription.remove();
         checking.current?.abort();
       };
     }, [check]),
   );
 
-  const replyRequests = useRef(0);
+  const replyCount = useRef(0);
   const loadReplies = useCallback(
     async (parentId: string, cursor: string | null) => {
-      const requestId = ++replyRequests.current;
+      const requestId = ++replyCount.current;
       dispatch({ type: 'replies-start', parentId, requestId });
-      const result = await listReplies(api, parentId, { cursor });
+      replyRequests.current.get(parentId)?.abort();
+      const controller = new AbortController();
+      replyRequests.current.set(parentId, controller);
+      const result = await listReplies(api, parentId, { cursor }, controller.signal);
+      if (replyRequests.current.get(parentId) === controller) replyRequests.current.delete(parentId);
       if (result.ok) dispatch({ type: 'replies-page', parentId, requestId, page: result.data });
       else if (result.error.kind !== 'aborted') dispatch({ type: 'replies-failed', parentId, requestId, error: result.error });
     },
@@ -173,10 +181,11 @@ export function useCommentThread({ api, postId, self, onCountChange }: UseCommen
           createdAt: new Date().toISOString(),
           status: 'sending',
           failure: null,
-          unclear: null,
+          // A comment put back in the bar after a try that may have created it reuses that try's key.
+          unclear: comment.unclear,
         },
       });
-      attempt(localId, draft, null);
+      attempt(localId, draft, comment.unclear);
     },
     [postId, self, dispatch, attempt],
   );

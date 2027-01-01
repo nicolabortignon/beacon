@@ -1,6 +1,7 @@
 // @vitest-environment jsdom
 // useCommentThread against stand-in API calls that each test answers when it chooses: the first
-// page, replies, and sending comments optimistically with an Idempotency-Key per attempt.
+// page, replies, and sending comments optimistically with an Idempotency-Key per attempt. React
+// Native's AppState and Expo Router's focus effect are small stand-ins.
 
 import type { Comment, CommentsPage, RepliesPage, UserSummary } from '@beacon/core';
 import { act, cleanup, renderHook } from '@testing-library/react';
@@ -18,8 +19,26 @@ vi.mock('../engagementApi', () => ({
   deleteComment: vi.fn(),
 }));
 
-vi.mock('react-native', () => ({ AppState: { currentState: 'active', addEventListener: () => ({ remove: () => undefined }) } }));
-vi.mock('expo-router', () => ({ useFocusEffect: () => undefined }));
+/** The app's AppState listeners, for telling the hook the app came back to the foreground. */
+const appState = vi.hoisted(() => ({ listeners: new Set<(state: string) => void>() }));
+
+vi.mock('react-native', () => ({
+  AppState: {
+    currentState: 'active',
+    addEventListener: (_type: string, listener: (state: string) => void) => {
+      appState.listeners.add(listener);
+      return { remove: () => appState.listeners.delete(listener) };
+    },
+  },
+}));
+
+// The screen is focused while the hook is mounted.
+vi.mock('expo-router', async () => {
+  const React = await import('react');
+  return { useFocusEffect: (effect: () => undefined | (() => void)) => React.useEffect(() => effect(), [effect]) };
+});
+
+const changeAppState = (state: string) => act(() => appState.listeners.forEach((listener) => listener(state)));
 
 const api = {} as ApiClient;
 const me: UserSummary = { id: '01890a5d-ac96-774b-bcce-000000000003', displayName: 'Katherine Johnson', jobTitle: null, department: null };
@@ -79,7 +98,7 @@ describe('useCommentThread', () => {
     await first.answer(page([]));
     const created = deferred<ApiResult<Comment>>();
     vi.mocked(createComment).mockReturnValueOnce(created.promise);
-    act(() => thread().send({ body: 'Hello', segments: [{ kind: 'text', text: 'Hello' }], replyTo: null }));
+    act(() => thread().send({ body: 'Hello', segments: [{ kind: 'text', text: 'Hello' }], replyTo: null, unclear: null }));
     expect(thread().state.pending).toMatchObject([{ status: 'sending', draft: { body: 'Hello', parentId: null }, author: me }]);
     const [, postId, request, key] = vi.mocked(createComment).mock.calls[0]!;
     expect({ postId, request }).toEqual({ postId: 'p-1', request: { body: 'Hello', parentId: null } });
@@ -94,7 +113,7 @@ describe('useCommentThread', () => {
     const { first, thread } = render();
     await first.answer(page([comment('c-1')]));
     vi.mocked(createComment).mockReturnValueOnce(new Promise(() => undefined));
-    act(() => thread().send({ body: 'Yes', segments: [], replyTo: { parentId: 'c-1', commentId: 'c-4', author: me } }));
+    act(() => thread().send({ body: 'Yes', segments: [], replyTo: { parentId: 'c-1', commentId: 'c-4', author: me }, unclear: null }));
     expect(vi.mocked(createComment).mock.calls[0]![2]).toEqual({ body: 'Yes', parentId: 'c-1' });
   });
 
@@ -103,7 +122,7 @@ describe('useCommentThread', () => {
     await first.answer(page([]));
     const lost = deferred<ApiResult<Comment>>();
     vi.mocked(createComment).mockReturnValueOnce(lost.promise);
-    act(() => thread().send({ body: 'Hello', segments: [], replyTo: null }));
+    act(() => thread().send({ body: 'Hello', segments: [], replyTo: null, unclear: null }));
     await lost.answer({ ok: false, error: { kind: 'timeout' } });
     const [pending] = thread().state.pending;
     expect(pending).toMatchObject({ status: 'failed', failure: { retryable: true } });
@@ -147,6 +166,70 @@ describe('useCommentThread', () => {
     });
     expect(thread().state.comments).toEqual([]);
     expect(onCountChange).toHaveBeenCalledWith(-3);
+  });
+
+  it('sends a comment put back with Edit under its earlier key, when it may have been created and is unchanged', async () => {
+    const { first, thread, onCountChange } = render();
+    await first.answer(page([]));
+    const lost = deferred<ApiResult<Comment>>();
+    vi.mocked(createComment).mockReturnValueOnce(lost.promise);
+    act(() => thread().send({ body: 'Hello', segments: [], replyTo: null, unclear: null }));
+    await lost.answer({ ok: false, error: { kind: 'timeout' } });
+    const [pending] = thread().state.pending;
+    // Edit: the comment goes back in the bar with its try, and is sent again from there.
+    act(() => thread().discard(pending!.localId));
+    const again = deferred<ApiResult<Comment>>();
+    vi.mocked(createComment).mockReturnValueOnce(again.promise);
+    act(() => thread().send({ body: 'Hello', segments: [], replyTo: null, unclear: pending!.unclear }));
+    const calls = vi.mocked(createComment).mock.calls;
+    expect(calls[1]![3]).toBe(calls[0]![3]);
+    await again.answer({ ok: true, data: comment('c-9', { body: 'Hello' }) });
+    expect(thread().state.comments.map((item) => item.id)).toEqual(['c-9']);
+    expect(onCountChange).toHaveBeenCalledTimes(1);
+  });
+
+  it('keeps the key through a 429 after a timeout, so a third try can’t post the comment twice', async () => {
+    const { first, thread } = render();
+    await first.answer(page([]));
+    vi.mocked(createComment)
+      .mockResolvedValueOnce({ ok: false, error: { kind: 'timeout' } })
+      .mockResolvedValueOnce({
+        ok: false,
+        error: { kind: 'http', status: 429, code: 'rate_limited', title: null, detail: null, fieldErrors: [], retryAfterSeconds: 5 },
+      })
+      .mockReturnValueOnce(new Promise(() => undefined));
+    await act(async () => thread().send({ body: 'Hello', segments: [], replyTo: null, unclear: null }));
+    const localId = thread().state.pending[0]!.localId;
+    await act(async () => thread().retrySend(localId));
+    expect(thread().state.pending[0]).toMatchObject({ status: 'failed', unclear: { body: 'Hello' } });
+    await act(async () => thread().retrySend(localId));
+    const keys = vi.mocked(createComment).mock.calls.map((call) => call[3]);
+    expect(new Set(keys).size).toBe(1);
+  });
+
+  it('checks for new comments when the app comes back to the foreground', async () => {
+    const { first, thread } = render();
+    await first.answer(page([comment('c-1')]));
+    const check = deferred<ApiResult<CommentsPage>>();
+    vi.mocked(listComments).mockReturnValueOnce(check.promise);
+    changeAppState('background');
+    expect(listComments).toHaveBeenCalledTimes(1);
+    changeAppState('active');
+    expect(listComments).toHaveBeenCalledTimes(2);
+    expect(vi.mocked(listComments).mock.calls[1]![2]).toEqual({});
+    await check.answer(page([comment('c-1'), comment('c-2')]));
+    expect(thread().state.comments.map((item) => item.id)).toEqual(['c-1', 'c-2']);
+  });
+
+  it('stops asking for replies once the screen has gone', async () => {
+    const { hook, first, thread } = render();
+    await first.answer(page([comment('c-1', { replyCount: 2 })]));
+    vi.mocked(listReplies).mockReturnValueOnce(new Promise(() => undefined));
+    act(() => thread().showReplies('c-1'));
+    const signal = vi.mocked(listReplies).mock.calls[0]![3];
+    expect(signal?.aborted).toBe(false);
+    hook.unmount();
+    expect(signal?.aborted).toBe(true);
   });
 
   it('counts a comment that was already gone as deleted', async () => {

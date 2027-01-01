@@ -1,36 +1,48 @@
 // The body of a post's screen once the post has loaded: the post, then its comments ("View earlier
 // comments" above, replies under each comment on request), and the comment bar docked at the
 // bottom, above the keyboard. A long press on a comment opens an action sheet (React, Reply, Copy
-// text, Edit, Delete, as its viewer flags allow). People who can't comment see why instead of the bar.
+// text, Edit, Delete, as its viewer flags allow). People who can't comment see why instead of the bar,
+// except while editing a comment of theirs, which authors who left an open group can still do.
 
 import type { Comment, Post, ReactionType } from '@beacon/core';
 import { MAX_CONTENT_WIDTH, ProgressCircle, Text, useTheme } from '@beacon/ui-native';
 import * as Clipboard from 'expo-clipboard';
 import { useHeaderHeight } from 'expo-router/react-navigation';
 import { useCallback, useEffect, useMemo, useReducer, useRef, useState, type ComponentRef } from 'react';
-import { AccessibilityInfo, Alert, FlatList, KeyboardAvoidingView, Platform, TextInput, View } from 'react-native';
+import { Alert, FlatList, KeyboardAvoidingView, Platform, TextInput, View } from 'react-native';
 import { ErrorNotice } from '@/components/ErrorNotice';
 import { CommentBar } from '@/components/engagement/CommentBar';
 import { CommentRow, EarlierCommentsRow, PendingCommentRow, RepliesControlRow } from '@/components/engagement/CommentRows';
 import { CommentsClosedNotice } from '@/components/engagement/CommentsClosedNotice';
-import { showFailure } from '@/components/engagement/PostEngagement';
 import { PostScreenContext } from '@/components/engagement/PostScreenContext';
 import { ReactionPicker } from '@/components/engagement/ReactionPicker';
 import { useActionSheet } from '@/components/ActionSheetHost';
 import { PostCard } from '@/components/PostCard';
 import { serializeSegments } from '@/lib/composer/segments';
 import type { BodyRejection } from '@/lib/composer/submission';
-import { COMMENT_ACTION_HINTS, COMMENT_ACTION_LABELS, PENDING_ACTION_LABELS, commentActions, commentCopyText, pendingActions, type CommentAction, type PendingAction } from '@/lib/engagement/commentActions';
-import { commentBarReducer, initialCommentBar } from '@/lib/engagement/commentDraft';
+import {
+  COMMENT_ACTION_HINTS,
+  COMMENT_ACTION_LABELS,
+  PENDING_ACTION_LABELS,
+  commentActions,
+  commentCopyText,
+  discardPendingMessage,
+  pendingActions,
+  pendingFailedAnnouncement,
+  pendingSheetTitle,
+  replacePendingMessage,
+  type CommentAction,
+  type PendingAction,
+} from '@/lib/engagement/commentActions';
+import { commentBarReducer, commentBarVisible, initialCommentBar, type NewComment } from '@/lib/engagement/commentDraft';
 import { REACTION_LABELS } from '@/lib/engagement/reactions';
 import type { PendingComment, ThreadRow } from '@/lib/engagement/thread';
-import { useCommentThread, type NewComment } from '@/lib/engagement/useCommentThread';
+import { useCommentThread } from '@/lib/engagement/useCommentThread';
 import type { ReactionControls } from '@/lib/engagement/useReaction';
 import { useReportOpened } from '@/lib/engagement/useViewReporting';
 import { appEvents } from '@/lib/events';
+import { announce, showFailure } from '@/lib/feedback';
 import { useApi, useSession } from '@/lib/session';
-
-const announce = (message: string) => AccessibilityInfo.announceForAccessibilityWithOptions(message, { queue: true });
 
 interface PickerRequest {
   readonly subject: string;
@@ -66,6 +78,7 @@ export function PostThread({ post, now, onPressMore, onReloadPost, reloadingPost
     [user],
   );
   const selfId = user?.id ?? null;
+  const { canComment } = post.viewer;
   const latestPost = useRef(post);
   useEffect(() => {
     latestPost.current = post;
@@ -179,11 +192,14 @@ export function PostThread({ post, now, onPressMore, onReloadPost, reloadingPost
     [pick, reply, copy, focusBar, confirmDelete, showSheet],
   );
 
-  /** A comment that wasn't sent goes back in the bar, asking first if something else is being written. */
+  /**
+   * A comment that wasn't sent goes back in the bar, asking first if something else is being written.
+   * Its last try goes with it when that may have created it, so sending it unchanged can't post it twice.
+   */
   const editPending = useCallback(
     (pending: PendingComment) => {
       const restore = () => {
-        dispatchBar({ type: 'restore', segments: pending.segments, replyTo: pending.replyTo });
+        dispatchBar({ type: 'restore', segments: pending.segments, replyTo: pending.replyTo, unclear: pending.unclear });
         setRestoredRejection(pending.failure?.rejected ?? null);
         discard(pending.localId);
         focusBar();
@@ -194,7 +210,7 @@ export function PostThread({ post, now, onPressMore, onReloadPost, reloadingPost
       }
       Alert.alert(
         'Replace what you’re writing?',
-        'The comment that wasn’t sent goes back in the comment bar instead.',
+        replacePendingMessage(pending),
         [
           { text: 'Cancel', style: 'cancel' },
           { text: 'Replace', style: 'destructive', onPress: restore },
@@ -221,7 +237,7 @@ export function PostThread({ post, now, onPressMore, onReloadPost, reloadingPost
           case 'discard':
             Alert.alert(
               'Discard this comment?',
-              'It wasn’t sent, and what you wrote will be lost.',
+              discardPendingMessage(pending),
               [
                 { text: 'Cancel', style: 'cancel' },
                 { text: 'Discard', style: 'destructive', onPress: () => discard(pending.localId) },
@@ -232,8 +248,8 @@ export function PostThread({ post, now, onPressMore, onReloadPost, reloadingPost
         }
       };
       showSheet({
-        title: pending.status === 'failed' ? 'Comment not sent' : 'Sending comment',
-        actions: pendingActions(pending).map((action) => ({
+        title: pendingSheetTitle(pending),
+        actions: pendingActions(pending, { canComment }).map((action) => ({
           key: action,
           label: PENDING_ACTION_LABELS[action],
           destructive: action === 'discard',
@@ -241,20 +257,21 @@ export function PostThread({ post, now, onPressMore, onReloadPost, reloadingPost
         })),
       });
     },
-    [retrySend, editPending, copy, discard, showSheet],
+    [retrySend, editPending, copy, discard, showSheet, canComment],
   );
+  const copyPending = useCallback((pending: PendingComment) => copy(commentCopyText(pending.draft.body)), [copy]);
 
   // Screen readers hear what became of a comment being sent.
   const statuses = useRef(new Map<string, PendingComment['status']>());
   useEffect(() => {
-    const next = new Map(thread.state.pending.map((pending) => [pending.localId, pending.status] as const));
+    const byId = new Map(thread.state.pending.map((pending) => [pending.localId, pending] as const));
     for (const [localId, status] of statuses.current) {
       if (status !== 'sending') continue;
-      const now = next.get(localId);
-      if (now === undefined) announce('Comment sent.');
-      else if (now === 'failed') announce('Your comment wasn’t sent.');
+      const pending = byId.get(localId);
+      if (pending === undefined) announce('Comment sent.');
+      else if (pending.status === 'failed') announce(pendingFailedAnnouncement(pending));
     }
-    statuses.current = next;
+    statuses.current = new Map(thread.state.pending.map((pending) => [pending.localId, pending.status] as const));
   }, [thread.state.pending]);
 
   const send = useCallback(
@@ -272,9 +289,18 @@ export function PostThread({ post, now, onPressMore, onReloadPost, reloadingPost
       case 'earlier':
         return <EarlierCommentsRow status={item.status} onPress={item.status === 'error' ? retry : loadOlder} />;
       case 'comment':
-        return <CommentRow comment={item.comment} now={now} onReply={reply} onActions={openActions} onPickReaction={pick} onChanged={update} />;
+        return <CommentRow comment={item.comment} replyTo={item.replyTo} now={now} onReply={reply} onActions={openActions} onPickReaction={pick} onChanged={update} />;
       case 'pending':
-        return <PendingCommentRow pending={item.pending} onRetry={(pending) => retrySend(pending.localId)} onEdit={editPending} onActions={openPendingActions} />;
+        return (
+          <PendingCommentRow
+            pending={item.pending}
+            canComment={canComment}
+            onRetry={(pending) => retrySend(pending.localId)}
+            onEdit={editPending}
+            onCopy={copyPending}
+            onActions={openPendingActions}
+          />
+        );
       case 'replies':
         return (
           <RepliesControlRow
@@ -302,7 +328,7 @@ export function PostThread({ post, now, onPressMore, onReloadPost, reloadingPost
         ) : !state.loaded && state.status === 'error' && state.error !== null ? (
           <ErrorNotice error={state.error} onRetry={retry} />
         ) : state.loaded && state.comments.length === 0 && state.pending.length === 0 ? (
-          <Text tone="subdued">{post.viewer.canComment ? 'No comments yet. Start the conversation.' : 'No comments yet.'}</Text>
+          <Text tone="subdued">{canComment ? 'No comments yet. Start the conversation.' : 'No comments yet.'}</Text>
         ) : null}
         {state.loaded && state.status === 'error' && state.request === 'refresh' && state.error !== null ? <ErrorNotice error={state.error} onRetry={retry} /> : null}
       </View>
@@ -340,14 +366,15 @@ export function PostThread({ post, now, onPressMore, onReloadPost, reloadingPost
             alignSelf: 'center',
           }}
         />
-        {post.viewer.canComment ? (
+        {commentBarVisible(canComment, bar) ? (
           <CommentBar
             bar={bar}
             dispatch={dispatchBar}
             inputRef={input}
             onSend={send}
             onSaveEdit={saveEdit}
-            autoFocus={focusComment}
+            // Someone who can't comment gets the bar only to edit, so it's new then: it takes the caret itself.
+            autoFocus={focusComment || bar.mode.kind === 'edit'}
             rejected={restoredRejection}
           />
         ) : (

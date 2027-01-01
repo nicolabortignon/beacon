@@ -2,24 +2,24 @@
 // input shows mentions as a styled @Name and the segments behind it serialise to Beacon Markdown with
 // serializeMention. It offers people to mention for the `@` word at the caret, says "Replying to
 // {name}" or "Editing your comment" with a way to cancel, and shows what stops a comment from being
-// sent before it's sent (the post composer's checks, with the comment limit).
+// sent before it's sent (the post composer's checks, with the comment limit). A comment put back after
+// a try that may have created it goes again under that try's key; a changed version asks first.
 
 import { Avatar, ListItem, MAX_CONTENT_WIDTH, Text, useTheme } from '@beacon/ui-native';
 import { useEffect, useMemo, useState, type ComponentRef, type Dispatch, type RefObject } from 'react';
-import { AccessibilityInfo, ActivityIndicator, Pressable, StyleSheet, Text as NativeText, TextInput, View } from 'react-native';
+import { ActivityIndicator, Alert, Pressable, StyleSheet, Text as NativeText, TextInput, View } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { EngagementIcon } from '@/components/engagement/EngagementIcon';
-import { showFailure } from '@/components/engagement/PostEngagement';
 import { COMMENT_RULES, checkBody } from '@/lib/composer/limits';
 import { mentionLabel, prepareBody, serializeSegments } from '@/lib/composer/segments';
 import { sendFailure, type BodyRejection } from '@/lib/composer/submission';
-import { replyingToLabel, type CommentBarAction, type CommentBarState } from '@/lib/engagement/commentDraft';
-import type { ActionResult, NewComment } from '@/lib/engagement/useCommentThread';
+import { commentToSend, replyingToLabel, type CommentBarAction, type CommentBarState, type NewComment } from '@/lib/engagement/commentDraft';
+import { EARLIER_COMMENT_WARNING } from '@/lib/engagement/commentSubmission';
+import type { ActionResult } from '@/lib/engagement/useCommentThread';
 import { useMentionSuggestions } from '@/lib/engagement/useMentionSuggestions';
+import { announce, showFailure } from '@/lib/feedback';
 import { useApi } from '@/lib/session';
 import { useKeyboardVisible } from '@/lib/useKeyboardVisible';
-
-const announce = (message: string) => AccessibilityInfo.announceForAccessibilityWithOptions(message, { queue: true });
 
 export interface CommentBarProps {
   bar: CommentBarState;
@@ -71,8 +71,17 @@ export function CommentBar({ bar, dispatch, inputRef, onSend, onSaveEdit, autoFo
   const send = async () => {
     if (!canSend) return;
     if (mode.kind !== 'edit') {
-      onSend({ body: check.body, segments, replyTo: mode.kind === 'reply' ? mode.target : null });
-      dispatch({ type: 'sent' });
+      const { comment, earlier } = commentToSend(bar, check.body);
+      const go = () => {
+        onSend(comment);
+        dispatch({ type: 'sent' });
+      };
+      if (earlier === null) {
+        go();
+        return;
+      }
+      // A changed version goes with a new key, so both could end up posted: the person decides.
+      Alert.alert('Send this version?', EARLIER_COMMENT_WARNING, [{ text: 'Cancel', style: 'cancel' }, { text: 'Send', onPress: go }], { cancelable: true });
       return;
     }
     setSaving(true);

@@ -1,7 +1,7 @@
 // The rows of a post's comments: a comment (or a reply, indented), a comment being sent or that
 // wasn't sent, a thread's "View N replies", and "View earlier comments". A long press on a comment
 // opens its actions; screen readers find them in the actions of the comment's first element, the
-// author's link, which also says who wrote it and when.
+// author's link, which also says who wrote it, whether it's a reply and to whom, and when.
 
 import { parseBeaconMarkdown, type Comment } from '@beacon/core';
 import { Avatar, Button, ProgressCircle, Text, useTheme } from '@beacon/ui-native';
@@ -10,12 +10,12 @@ import { memo, useCallback, useEffect, useMemo, useRef, type ReactNode } from 'r
 import { Alert, Linking, Pressable, Text as NativeText, View } from 'react-native';
 import { BeaconMarkdown } from '@/components/BeaconMarkdown';
 import { EngagementIcon } from '@/components/engagement/EngagementIcon';
-import { showFailure } from '@/components/engagement/PostEngagement';
-import { hapticTap } from '@/components/engagement/ReactionPicker';
 import { ReactionSummaryButton } from '@/components/engagement/ReactionSummaryButton';
+import { commentAuthorLabel, pendingActions, pendingSpokenState, pendingStatus } from '@/lib/engagement/commentActions';
 import { reactionButton, reactionCountsParam } from '@/lib/engagement/reactions';
 import type { PendingComment, RepliesControl } from '@/lib/engagement/thread';
 import { useReaction, type ReactionControls } from '@/lib/engagement/useReaction';
+import { hapticTap, showFailure } from '@/lib/feedback';
 import { apiErrorMessage } from '@/lib/messages';
 import { useApi } from '@/lib/session';
 import { formatDateTime, formatTimeAgo, parseTime } from '@/lib/time';
@@ -150,6 +150,8 @@ function InlineAction({ label, hint, selected, emoji, onPress, onLongPress }: { 
 
 export interface CommentRowProps {
   comment: Comment;
+  /** For a reply, the author of the comment it's under. */
+  replyTo: string | null;
   now: number;
   onReply: (comment: Comment) => void;
   onActions: (comment: Comment, reaction: ReactionControls) => void;
@@ -158,7 +160,7 @@ export interface CommentRowProps {
   onChanged: (comment: Comment) => void;
 }
 
-export const CommentRow = memo(function CommentRow({ comment, now, onReply, onActions, onPickReaction, onChanged }: CommentRowProps) {
+export const CommentRow = memo(function CommentRow({ comment, replyTo, now, onReply, onActions, onPickReaction, onChanged }: CommentRowProps) {
   const api = useApi();
   const router = useRouter();
   const { spacing } = useTheme();
@@ -180,9 +182,12 @@ export const CommentRow = memo(function CommentRow({ comment, now, onReply, onAc
   const created = parseTime(comment.createdAt);
   const edited = comment.editedAt !== null;
   const time = [created === null ? null : formatTimeAgo(created, now), edited ? 'edited' : null].filter((part) => part !== null).join(' · ');
-  const spoken = [comment.author.displayName, created === null ? null : `${formatTimeAgo(created, now)}, ${formatDateTime(created)}`, edited ? 'edited' : null]
-    .filter((part) => part !== null)
-    .join(', ');
+  const spoken = commentAuthorLabel({
+    author: comment.author.displayName,
+    replyTo,
+    when: created === null ? null : `${formatTimeAgo(created, now)}, ${formatDateTime(created)}`,
+    edited,
+  });
   const button = reactionButton(reaction.shown);
   const actions = () => {
     hapticTap('open');
@@ -236,13 +241,19 @@ export const CommentRow = memo(function CommentRow({ comment, now, onReply, onAc
 
 export interface PendingCommentRowProps {
   pending: PendingComment;
+  /** Whether the person can still comment: if not, the comment can only be copied or discarded. */
+  canComment: boolean;
   onRetry: (pending: PendingComment) => void;
   onEdit: (pending: PendingComment) => void;
+  onCopy: (pending: PendingComment) => void;
   onActions: (pending: PendingComment) => void;
 }
 
-/** A comment being sent (faded, "Sending…"), or that wasn't sent: why, with Try again and Edit. */
-export const PendingCommentRow = memo(function PendingCommentRow({ pending, onRetry, onEdit, onActions }: PendingCommentRowProps) {
+/**
+ * A comment being sent (faded, "Sending…"), or that wasn't sent: why, with Try again and Edit, or Copy
+ * text for someone who can't comment any more. One whose last try may have created it says so.
+ */
+export const PendingCommentRow = memo(function PendingCommentRow({ pending, canComment, onRetry, onEdit, onCopy, onActions }: PendingCommentRowProps) {
   const router = useRouter();
   const { spacing } = useTheme();
   const links = useLinkHandlers();
@@ -250,8 +261,9 @@ export const PendingCommentRow = memo(function PendingCommentRow({ pending, onRe
   const indent = useIndent(reply);
   const blocks = useMemo(() => parseBeaconMarkdown(pending.draft.body), [pending.draft.body]);
   const failed = pending.status === 'failed';
-  const failure = pending.failure;
-  const status = failed ? `Not sent. ${failure?.message.title ?? ''}`.trim() : 'Sending…';
+  const offered = pendingActions(pending, { canComment });
+  // Where a comment's time would be, what's happening to it: "sending", "not sent".
+  const label = commentAuthorLabel({ author: pending.author.displayName, replyTo: pending.replyTo?.author.displayName ?? null, when: pendingSpokenState(pending), edited: false });
   const actions = () => {
     hapticTap('open');
     onActions(pending);
@@ -260,7 +272,7 @@ export const PendingCommentRow = memo(function PendingCommentRow({ pending, onRe
     <View style={{ flexDirection: 'row', gap: spacing[200], paddingLeft: indent, paddingTop: spacing[200] }}>
       <AuthorLink
         name={pending.author.displayName}
-        label={`${pending.author.displayName}, ${failed ? 'not sent' : 'sending'}`}
+        label={label}
         size={reply ? REPLY_AVATAR : AVATAR}
         onPress={() => {
           if (pending.author.id !== '') router.push({ pathname: '/people/[id]', params: { id: pending.author.id } });
@@ -272,18 +284,24 @@ export const PendingCommentRow = memo(function PendingCommentRow({ pending, onRe
           <BeaconMarkdown blocks={blocks} onPressLink={links.openLink} onPressMention={links.openPerson} onPressHashtag={links.openHashtag} />
         </Bubble>
         <Text variant="meta" tone={failed ? 'negative' : 'default'} accessibilityLiveRegion="polite" style={{ paddingLeft: spacing[200] }}>
-          {failed && failure !== null ? `${status} ${failure.message.detail}` : status}
+          {pendingStatus(pending)}
         </Text>
         {failed ? (
           <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: spacing[200], paddingLeft: spacing[200] }}>
-            {failure?.retryable === true ? (
+            {offered.includes('retry') ? (
               <Button variant="secondary" onPress={() => onRetry(pending)}>
                 Try again
               </Button>
             ) : null}
-            <Button variant="secondary" fillStyle="outline" onPress={() => onEdit(pending)} accessibilityHint="Puts the comment back in the comment bar">
-              Edit
-            </Button>
+            {offered.includes('edit') ? (
+              <Button variant="secondary" fillStyle="outline" onPress={() => onEdit(pending)} accessibilityHint="Puts the comment back in the comment bar">
+                Edit
+              </Button>
+            ) : (
+              <Button variant="secondary" fillStyle="outline" onPress={() => onCopy(pending)} accessibilityHint="Copies the comment’s text">
+                Copy text
+              </Button>
+            )}
           </View>
         ) : null}
       </View>
