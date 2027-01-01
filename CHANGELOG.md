@@ -16,6 +16,14 @@ Chat arrives on the server: one-to-one and group conversations, live over the ev
 - Sample data includes chats: one-to-ones and team groups between sample people, and three one-to-ones and a group with the owner who adds it, with unread messages, so chat has something to show on staging. Removing sample data removes them, and a group whose sample admin goes gets a real admin.
 - `@beacon/core` has the chat types, their limits, a conversation's title when it has no name ("Ada Lovelace, Bo Diddley and 3 others") and why a conversation can't take messages; `@beacon/realtime` has the chat events.
 
+## [0.0.26] - 2027-01-01
+
+Live updates in the mobile app: new posts, comments, reactions and seen-by counts show up as they happen.
+
+### Added
+- Live updates in the mobile app, over the realtime stream: comments, reactions, poll votes and seen-by counts change in place on the posts you're looking at, new comments appear at the end of an open post and its open threads, and others' edits and deletions show straight away. A post someone else deletes while you're reading it says so, rather than closing under you. Nothing new is slipped in under you: new posts wait behind a button at the top of the feed that says how many ("3 new posts", or "20+"), which shows them and takes screen readers to the first. Screen readers hear about new posts once, when the button appears.
+- New notifications reach the Notifications tab's badge at once, company announcements are pinned on Home as soon as they're published (and go when they end, or when you acknowledge them on another device), and the Groups tab and a group's page update when you're added, removed or approved elsewhere. While live updates are on, the checks for new posts, comments, notifications and announcements slow from every minute to every five minutes, and pick up again if the connection drops. The app keeps one connection, to your own Beacon server, signed in with your session, picks up where it left off after a dropped connection, and lets it go 30 seconds after you leave the app, taking it up again when you come back.
+
 ## [0.0.25] - 2027-01-01
 
 Company announcements in the mobile app: pinned at the top of Home until you acknowledge them, with a report of who has.

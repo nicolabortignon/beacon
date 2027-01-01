@@ -11,6 +11,7 @@ import type { ApiError } from '@/lib/api';
 import { SEARCH_DEBOUNCE_MS, normalizeQuery } from '@/lib/directory';
 import { appEvents } from '@/lib/events';
 import { discoverGroups, listMyGroups } from '@/lib/groupsApi';
+import { useLiveSignal } from '@/lib/live/context';
 import { canLoadMoreItems, createListReducer, initialListState, matchesSearch, searchAnnouncement, type ListRequest } from '@/lib/pagedList';
 import { useApi } from '@/lib/session';
 import { useNow } from '@/lib/useNow';
@@ -42,9 +43,13 @@ export default function GroupsScreen() {
   // Yours: up to 500 groups in one answer, filtered here as the person types.
   const [mine, setMine] = useState<MineState>({ status: 'loading' });
   const [refreshingMine, setRefreshingMine] = useState(false);
+  // Only the latest load's answer is used: reloads (focus, live membership changes) can overlap.
+  const mineLoads = useRef(0);
   const loadMine = useCallback(
     async (signal?: AbortSignal) => {
+      const load = ++mineLoads.current;
       const result = await listMyGroups(api, signal);
+      if (load !== mineLoads.current) return;
       if (result.ok) setMine({ status: 'loaded', groups: result.data.items });
       // A failed reload keeps the groups already shown.
       else if (result.error.kind !== 'aborted') setMine((current) => (current.status === 'loaded' ? current : { status: 'error', error: result.error }));
@@ -101,6 +106,14 @@ export default function GroupsScreen() {
       }),
     [loadMine, runDiscover],
   );
+
+  // The reader was added, removed, approved or given another role elsewhere (the realtime stream), or
+  // what was missed while away can't be replayed.
+  useLiveSignal((signal) => {
+    if (signal.type !== 'membership-changed' && signal.type !== 'resync') return;
+    loadMine();
+    if (requestCount.current > 0) runDiscover('refresh', latestQuery.current, null);
+  });
 
   const announcement = tab === 'discover' ? searchAnnouncement(discover, { one: 'group', other: 'groups' }) : null;
   useEffect(() => {

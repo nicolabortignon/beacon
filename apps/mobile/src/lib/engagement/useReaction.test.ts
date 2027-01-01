@@ -8,6 +8,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 import { noReactionsFixture } from '../../test/fixtures';
 import type { ApiClient, ApiResult } from '../api';
 import { removeReaction, setReaction } from '../engagementApi';
+import { localChangeKeys, localChanges } from '../live/localChanges';
 import { forgetConfirmedReactions, useReaction } from './useReaction';
 
 vi.mock('../engagementApi', () => ({ setReaction: vi.fn(), removeReaction: vi.fn() }));
@@ -34,11 +35,11 @@ function server() {
 const networkError: ApiResult<ReactionSummary> = { ok: false, error: { kind: 'network' } };
 
 /** `client` is the session's API client: a new one for each sign-in, server and signed-out state. */
-function renderReaction(initial: ReactionSummary, client: ApiClient = api) {
+function renderReaction(initial: ReactionSummary, client: ApiClient = api, id = 'p-1') {
   const onConfirmed = vi.fn();
   const onFailed = vi.fn();
   const hook = renderHook(
-    (props: { summary: ReactionSummary }) => useReaction({ api: client, target: { kind: 'post', id: 'p-1' }, summary: props.summary, onConfirmed, onFailed }),
+    (props: { summary: ReactionSummary }) => useReaction({ api: client, target: { kind: 'post', id }, summary: props.summary, onConfirmed, onFailed }),
     { initialProps: { summary: initial } },
   );
   return { hook, onConfirmed, onFailed, shown: () => hook.result.current.shown };
@@ -156,3 +157,30 @@ describe('useReaction', () => {
     expect(card.shown()).toEqual(summary({ love: 1 }, 'love'));
   });
 });
+
+// Posts of their own: other tests leave requests for post p-1 that never settle.
+describe('useReaction, as the reader’s own change', () => {
+  it('holds live counts back until the latest choice has been answered', async () => {
+    const calls = server();
+    const { hook, onConfirmed } = renderReaction(summary(), api, 'p-live');
+    const key = localChangeKeys.reaction('post', 'p-live');
+    act(() => hook.result.current.tap());
+    expect(localChanges.has(key)).toBe(true);
+    // A change of mind while the first is out is sent after it, as the same change.
+    act(() => hook.result.current.choose('love'));
+    await calls[0]!.answer({ ok: true, data: summary({ like: 1 }, 'like') });
+    expect(localChanges.has(key)).toBe(true);
+    await calls[1]!.answer({ ok: true, data: summary({ love: 1 }, 'love') });
+    expect(localChanges.has(key)).toBe(false);
+    expect(onConfirmed).toHaveBeenLastCalledWith(summary({ love: 1 }, 'love'));
+  });
+
+  it('lets them through once sending fails', async () => {
+    const calls = server();
+    const { hook } = renderReaction(summary(), api, 'p-failing');
+    act(() => hook.result.current.tap());
+    await calls[0]!.answer(networkError);
+    expect(localChanges.has(localChangeKeys.reaction('post', 'p-failing'))).toBe(false);
+  });
+});
+

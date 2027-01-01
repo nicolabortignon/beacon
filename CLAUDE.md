@@ -39,8 +39,9 @@ Read before working:
 
 ## Working in parallel
 - **Two agents.**
-  - **Martin**, the coordinator, owns features: the feature queue (design doc section 10), each feature's plan and tracks, and merges into `develop`. Track agents that Martin starts work under Martin's name.
-  - **Aston** owns the UI building blocks: the web app shell, shared custom web components, `packages/ui-native` and `packages/tokens`.
+  - **Martin**, the coordinator, keeps the feature queue (design doc section 10), reviews, merges into `develop` and releases, and leads the features on Martin's list. Track agents that Martin starts work under Martin's name.
+  - **Aston** leads whole features too, server included (the owner, 2027-01-01), and still owns the UI building blocks: the web app shell, shared custom web components, `packages/ui-native` and `packages/tokens`.
+  - Who leads which queue item, and how a feature is built (plan, TDD, contracts, gate, review, merge), is on the claims board under "Who leads what" and rule 10.
 - **Claims board.** `CLAIMS.md` on the `coordination` branch says who is working on what right now. Read it before starting: `git fetch origin coordination && git show origin/coordination:CLAIMS.md`. Claim your work there before writing code, and don't start anything that overlaps someone else's claim. The board explains how to edit it.
 - **Commit trailer.** Both agents commit as the owner, so end every commit message with `Agent: Martin` or `Agent: Aston`.
 

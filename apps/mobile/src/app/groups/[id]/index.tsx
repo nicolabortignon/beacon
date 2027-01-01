@@ -52,6 +52,7 @@ import {
 import { failureDialog } from '@/lib/messages';
 import { canLoadMoreItems, createListReducer, initialListState, type ListRequest } from '@/lib/pagedList';
 import { jobLine } from '@/lib/profile';
+import { useLiveSignal } from '@/lib/live/context';
 import { useApi, useSession } from '@/lib/session';
 import { formatDate, parseTime } from '@/lib/time';
 import { useFeed } from '@/lib/useFeed';
@@ -217,6 +218,16 @@ export default function GroupScreen() {
     }, [viewerKnown, checkSession]),
   );
 
+  // The reader's membership here changed elsewhere (added, removed, approved, another role), as the
+  // realtime stream says: the group loads again, and its posts with it if their access changed. After
+  // `resync`, the group loads again; its posts look for themselves.
+  useLiveSignal((signal) => {
+    if (signal.type === 'membership-changed' && signal.groupId === id) {
+      loadGroup();
+      refreshMembers();
+    } else if (signal.type === 'resync') loadGroup();
+  });
+
   // Pending requests, counted for admins and moderators.
   const canManage = group?.viewer.canManageMembers === true;
   const [requestCount, setRequestCount] = useState<number | null>(null);
@@ -233,7 +244,7 @@ export default function GroupScreen() {
 
   // Stable between renders, so the header and the list's rows aren't redone for unrelated changes.
   const screenOptions = useMemo(() => ({ title: group?.name ?? '' }), [group?.name]);
-  const listExtraData = useMemo(() => ({ now, group, me }), [now, group, me]);
+  const listExtraData = useMemo(() => ({ now, group, me, focusPostId: feed.focusPostId }), [now, group, me, feed.focusPostId]);
 
   if (group === null) {
     if (state.status === 'error') {
@@ -595,7 +606,14 @@ export default function GroupScreen() {
         keyExtractor={(row) => row.key}
         renderItem={({ item }) =>
           item.kind === 'feed' ? (
-            <FeedRowView row={item.row} showGroup={false} now={now} onPressMore={openPostMenu} />
+            <FeedRowView
+              row={item.row}
+              showGroup={false}
+              now={now}
+              onPressMore={openPostMenu}
+              takeFocus={item.row.kind === 'post' && item.row.post.id === feed.focusPostId}
+              onTookFocus={feed.tookFocus}
+            />
           ) : item.kind === 'about' ? (
             <AboutGroup group={group} />
           ) : (
