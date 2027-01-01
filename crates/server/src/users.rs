@@ -424,7 +424,7 @@ const MAX_PAGE: i64 = 100;
 /// Longest search query, in characters.
 const MAX_QUERY: usize = 100;
 /// How close a fuzzy match must be (pg_trgm word similarity, 0 to 1).
-const FUZZY_THRESHOLD: &str = "0.4";
+pub(crate) const FUZZY_THRESHOLD: &str = "0.4";
 
 /// Where a directory page ends. Opaque to clients: base64url-encoded JSON.
 #[derive(Debug, Serialize, Deserialize)]
@@ -589,43 +589,94 @@ macro_rules! search_sql {
     };
 }
 
-/// Active people matching `q` (lowercase), best first, after `cursor`: substring matches on
-/// name, email, job title and department, plus trigram matches that forgive typos. A query
-/// with `@` is an email address and must match exactly: everyone shares the domain, which
-/// would make every address a close match.
+/// Active people matching `q` (lowercase), best first, after `cursor`.
 async fn search_page(
     db: &PgPool,
     q: &str,
     cursor: Option<&Cursor>,
     limit: i64,
 ) -> Result<Vec<DirectoryRow>, sqlx::Error> {
-    let pattern = format!(
-        "%{}%",
-        q.replace('\\', "\\\\")
-            .replace('%', "\\%")
-            .replace('_', "\\_")
-    );
+    let mut tx = db.begin().await?;
+    set_fuzzy_threshold(&mut tx).await?;
+    let after = cursor.map(|cursor| PersonAfter {
+        score: cursor.score.unwrap_or_default(),
+        name: &cursor.name,
+        id: cursor.id,
+    });
+    let rows = search_people(&mut tx, q, after, limit).await?;
+    tx.commit().await?;
+    Ok(rows
+        .into_iter()
+        .map(|found| DirectoryRow {
+            summary: found.summary,
+            sort_name: found.sort_name,
+            score: Some(found.score),
+        })
+        .collect())
+}
+
+/// Sets, for the rest of the transaction on `conn`, how close a fuzzy match must be for
+/// [`search_people`] (and other trigram searches by word similarity).
+pub(crate) async fn set_fuzzy_threshold(conn: &mut PgConnection) -> Result<(), sqlx::Error> {
+    sqlx::query("select set_config('pg_trgm.word_similarity_threshold', $1, true)")
+        .bind(FUZZY_THRESHOLD)
+        .execute(conn)
+        .await?;
+    Ok(())
+}
+
+/// Someone a directory search found.
+#[derive(Debug, sqlx::FromRow)]
+pub(crate) struct PersonMatch {
+    #[sqlx(flatten)]
+    pub summary: UserSummary,
+    /// Their name as sorted (Postgres's `lower`).
+    pub sort_name: String,
+    /// How well they match, 0 to 1.
+    pub score: f32,
+}
+
+/// Where a page of [`search_people`] ends: its last person's score, sort name and ID.
+#[derive(Debug, Clone, Copy)]
+pub(crate) struct PersonAfter<'a> {
+    pub score: f32,
+    pub name: &'a str,
+    pub id: Uuid,
+}
+
+/// `q` for a LIKE pattern: with `\`, `%` and `_` escaped, so each matches only itself.
+pub(crate) fn like_escape(q: &str) -> String {
+    q.replace('\\', "\\\\")
+        .replace('%', "\\%")
+        .replace('_', "\\_")
+}
+
+/// Active people matching `q` (lowercase), best first, after `after`, at most `limit`: substring
+/// matches on name, email, job title and department, plus trigram matches that forgive typos
+/// (as close as [`set_fuzzy_threshold`] asks, in the transaction on `conn`). A query with `@` is
+/// an email address and must match exactly: everyone shares the domain, which would make every
+/// address a close match. Deactivated people are never found. The directory and search share it.
+pub(crate) async fn search_people(
+    conn: &mut PgConnection,
+    q: &str,
+    after: Option<PersonAfter<'_>>,
+    limit: i64,
+) -> Result<Vec<PersonMatch>, sqlx::Error> {
+    let pattern = format!("%{}%", like_escape(q));
     let sql = if q.contains('@') {
         search_sql!("u.search_text like $2")
     } else {
         search_sql!("u.search_text like $2 or $1 <% u.search_text")
     };
-    let mut tx = db.begin().await?;
-    sqlx::query("select set_config('pg_trgm.word_similarity_threshold', $1, true)")
-        .bind(FUZZY_THRESHOLD)
-        .execute(&mut *tx)
-        .await?;
-    let rows = sqlx::query_as(sql)
+    sqlx::query_as(sql)
         .bind(q)
         .bind(pattern)
         .bind(limit)
-        .bind(cursor.and_then(|cursor| cursor.score))
-        .bind(cursor.map(|cursor| cursor.name.as_str()))
-        .bind(cursor.map(|cursor| cursor.id))
-        .fetch_all(&mut *tx)
-        .await?;
-    tx.commit().await?;
-    Ok(rows)
+        .bind(after.map(|after| after.score))
+        .bind(after.map(|after| after.name))
+        .bind(after.map(|after| after.id))
+        .fetch_all(conn)
+        .await
 }
 
 /// A person's profile

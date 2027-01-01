@@ -241,18 +241,21 @@ async fn write(
         let groups: Vec<Uuid> = batch.iter().map(|p| group_of(p.place)).collect();
         let authors: Vec<Uuid> = batch.iter().map(|p| person(p.author)).collect();
         let bodies: Vec<&str> = batch.iter().map(|p| p.body.as_str()).collect();
+        let texts: Vec<&str> = batch.iter().map(|p| p.plain_text.as_str()).collect();
         let created: Vec<OffsetDateTime> = batch.iter().map(|p| p.created_at).collect();
         // Link previews off, so the server never fetches the (`.invalid`) links they hold.
         sqlx::query(
-            "insert into posts (id, group_id, author_id, body, created_at, link_preview_off) \
-             select p.id, p.group_id, p.author_id, p.body, p.created_at, true \
-             from unnest($1::uuid[], $2::uuid[], $3::uuid[], $4::text[], $5::timestamptz[]) \
-                 as p (id, group_id, author_id, body, created_at)",
+            "insert into posts \
+                 (id, group_id, author_id, body, plain_text, created_at, link_preview_off) \
+             select p.id, p.group_id, p.author_id, p.body, p.plain_text, p.created_at, true \
+             from unnest($1::uuid[], $2::uuid[], $3::uuid[], $4::text[], $5::text[], \
+                 $6::timestamptz[]) as p (id, group_id, author_id, body, plain_text, created_at)",
         )
         .bind(&ids)
         .bind(&groups)
         .bind(&authors)
         .bind(&bodies)
+        .bind(&texts)
         .bind(&created)
         .execute(&mut **tx)
         .await?;
@@ -341,17 +344,19 @@ async fn write(
             .collect();
         let authors: Vec<Uuid> = batch.iter().map(|c| person(c.author)).collect();
         let bodies: Vec<&str> = batch.iter().map(|c| c.body.as_str()).collect();
+        let texts: Vec<&str> = batch.iter().map(|c| c.plain_text.as_str()).collect();
         let created: Vec<OffsetDateTime> = batch.iter().map(|c| c.created_at).collect();
         sqlx::query(
-            "insert into comments (id, post_id, parent_id, author_id, body, created_at) \
+            "insert into comments (id, post_id, parent_id, author_id, body, plain_text, created_at) \
              select * from unnest($1::uuid[], $2::uuid[], $3::uuid[], $4::uuid[], $5::text[], \
-                 $6::timestamptz[])",
+                 $6::text[], $7::timestamptz[])",
         )
         .bind(&ids)
         .bind(&posts)
         .bind(&parents)
         .bind(&authors)
         .bind(&bodies)
+        .bind(&texts)
         .bind(&created)
         .execute(&mut **tx)
         .await?;

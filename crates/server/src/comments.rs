@@ -31,6 +31,7 @@ use crate::page::{self, Cursor};
 use crate::policy;
 use crate::posts;
 use crate::reactions;
+use crate::search;
 use crate::users::{User, UserSummary};
 
 /// Longest comment body, in characters (code points) after trimming.
@@ -532,8 +533,9 @@ pub(crate) async fn create(
         .rate_limiter()
         .check(&[(Limit::Create, rate_limit::user_key(auth.user.id))])?;
     let inserted: Option<Uuid> = sqlx::query_scalar(
-        "insert into comments (id, post_id, parent_id, author_id, body, idempotency_key) \
-         values ($1, $2, $3, $4, $5, $6) on conflict (author_id, idempotency_key) do nothing \
+        "insert into comments (id, post_id, parent_id, author_id, body, plain_text, \
+             idempotency_key) \
+         values ($1, $2, $3, $4, $5, $6, $7) on conflict (author_id, idempotency_key) do nothing \
          returning id",
     )
     .bind(Uuid::now_v7())
@@ -541,6 +543,7 @@ pub(crate) async fn create(
     .bind(thread)
     .bind(auth.user.id)
     .bind(&body)
+    .bind(search::stored_text(&extracted.plain_text))
     .bind(key.as_deref())
     .fetch_optional(&mut *tx)
     .await?;
@@ -656,11 +659,14 @@ pub(crate) async fn update(
         .bind(auth.user.id)
         .execute(&mut *tx)
         .await?;
-        sqlx::query("update comments set body = $2, edited_at = now() where id = $1")
-            .bind(current.id)
-            .bind(&body)
-            .execute(&mut *tx)
-            .await?;
+        sqlx::query(
+            "update comments set body = $2, plain_text = $3, edited_at = now() where id = $1",
+        )
+        .bind(current.id)
+        .bind(&body)
+        .bind(search::stored_text(&extracted.plain_text))
+        .execute(&mut *tx)
+        .await?;
         save_mentions(&mut tx, current.id, &extracted.mentions).await?;
     }
     let comment = load(&mut tx, current.id, &current.post, &auth.user).await?;

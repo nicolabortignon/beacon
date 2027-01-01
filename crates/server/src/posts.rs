@@ -29,6 +29,7 @@ use crate::media::attach::{self, Wanted};
 use crate::media::{Attachment, AttachmentInput, LinkPreview};
 use crate::policy::{self, Actor, GroupFacts};
 use crate::polls;
+use crate::search;
 use crate::users::{User, UserSummary};
 
 /// Longest post body, in characters (code points) after trimming.
@@ -872,15 +873,16 @@ pub(crate) async fn create(
         preview_off,
     );
     let inserted: Option<Uuid> = sqlx::query_scalar(
-        "insert into posts \
-             (id, group_id, author_id, body, idempotency_key, link_preview_url, link_preview_off) \
-         values ($1, $2, $3, $4, $5, $6, $7) on conflict (author_id, idempotency_key) do nothing \
+        "insert into posts (id, group_id, author_id, body, plain_text, idempotency_key, \
+             link_preview_url, link_preview_off) \
+         values ($1, $2, $3, $4, $5, $6, $7, $8) on conflict (author_id, idempotency_key) do nothing \
          returning id",
     )
     .bind(Uuid::now_v7())
     .bind(group.id)
     .bind(auth.user.id)
     .bind(&body)
+    .bind(search::stored_text(&extracted.plain_text))
     .bind(key.as_deref())
     .bind(&preview_url)
     .bind(preview_off)
@@ -1050,9 +1052,10 @@ pub(crate) async fn update(
         .bind(auth.user.id)
         .execute(&mut *tx)
         .await?;
-        sqlx::query("update posts set body = $2 where id = $1")
+        sqlx::query("update posts set body = $2, plain_text = $3 where id = $1")
             .bind(current.id)
             .bind(body)
+            .bind(search::stored_text(&extracted.plain_text))
             .execute(&mut *tx)
             .await?;
         save_extracted(&mut tx, current.id, current.group_id, extracted).await?;

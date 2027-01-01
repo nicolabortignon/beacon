@@ -25,6 +25,7 @@ pub mod polls;
 pub mod posts;
 pub mod reactions;
 pub mod sample_data;
+pub mod search;
 mod server;
 pub mod setup;
 mod state;
