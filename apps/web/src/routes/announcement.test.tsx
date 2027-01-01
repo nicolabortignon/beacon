@@ -53,6 +53,9 @@ describe('an announcement’s report', () => {
     expect(screen.getByRole('link', {name: 'Open the post'}).getAttribute('href')).toBe(
       `/posts/${postId(1)}`
     );
+    expect(screen.getByRole('link', {name: 'All announcements'}).getAttribute('href')).toBe(
+      '/admin/announcements'
+    );
     await waitFor(() => expect(document.title).toBe('Announcement number 1 · Beacon'));
   });
 
@@ -141,7 +144,9 @@ describe('an announcement’s report', () => {
     expect(screen.getByText(`Ended ${formatDateTime('2027-01-01T09:00:00Z')}`)).toBeDefined();
     expect(screen.getByRole('meter', {name: 'Acknowledged'})).toBeDefined();
     // The button went: focus goes to the page's heading.
-    await waitFor(() => expect(document.activeElement).toBe(screen.getByRole('heading', {level: 1})));
+    await waitFor(() =>
+      expect(document.activeElement).toBe(screen.getByRole('heading', {level: 1}))
+    );
   });
 
   it('unpublishes it after asking, and goes to the list of announcements', async () => {
@@ -154,7 +159,7 @@ describe('an announcement’s report', () => {
     const dialog = await screen.findByRole('alertdialog', {name: 'Unpublish this announcement?'});
     await user.click(within(dialog).getByRole('button', {name: 'Unpublish'}));
 
-    await waitFor(() => expect(router.state.location.pathname).toBe('/announcements'));
+    await waitFor(() => expect(router.state.location.pathname).toBe('/admin/announcements'));
     expect(await screen.findByText('Announcement unpublished.')).toBeDefined();
     expect(api.calls(UNPUBLISH)).toHaveLength(1);
   });
@@ -198,6 +203,8 @@ describe('an announcement’s report', () => {
     ).toBeDefined();
     expect(screen.queryByRole('meter')).toBeNull();
     expect(screen.getByRole('link', {name: 'Open the post'})).toBeDefined();
+    // The list of announcements is in Admin, for owners and admins.
+    expect(screen.queryByRole('link', {name: 'All announcements'})).toBeNull();
     expect(api.calls(ACKNOWLEDGEMENTS)).toHaveLength(0);
   });
 

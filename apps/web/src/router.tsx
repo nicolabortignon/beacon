@@ -224,13 +224,6 @@ const notificationsRoute = createRoute({
   component: pages.notifications
 });
 
-/** Company announcements, live and ended, for their authors, owners and admins. */
-const announcementsRoute = createRoute({
-  getParentRoute: () => shellRoute,
-  path: 'announcements',
-  component: pages.announcements
-});
-
 /** One announcement: who has acknowledged it and who hasn't, and ending or un-publishing it. */
 const announcementRoute = createRoute({
   getParentRoute: () => shellRoute,
@@ -327,6 +320,13 @@ const adminPeopleRoute = createRoute({
   component: pages.adminPeople
 });
 
+/** Company announcements, live and ended, each linking to its report. */
+const adminAnnouncementsRoute = createRoute({
+  getParentRoute: () => adminRoute,
+  path: 'announcements',
+  component: pages.announcements
+});
+
 const adminSampleDataRoute = createRoute({
   getParentRoute: () => adminRoute,
   path: 'sample-data',
@@ -405,7 +405,6 @@ const routeTree = rootRoute.addChildren([
     groupRoute,
     chatRoute,
     notificationsRoute,
-    announcementsRoute,
     announcementRoute,
     meRoute,
     peopleRoute,
@@ -419,6 +418,7 @@ const routeTree = rootRoute.addChildren([
     adminRoute.addChildren([
       adminIndexRoute,
       adminPeopleRoute,
+      adminAnnouncementsRoute,
       adminAuditRoute,
       adminSampleDataRoute
     ]),

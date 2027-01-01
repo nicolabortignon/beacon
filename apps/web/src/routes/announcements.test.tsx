@@ -2,14 +2,14 @@ import type {Announcement} from '@beacon/core';
 import {screen, waitFor, within} from '@testing-library/react';
 import {describe, expect, it} from 'vitest';
 import {announcementFixture, authorsAnnouncementFixture} from '../test/announcementFixtures';
-import {admin, postId} from '../test/fixtures';
+import {admin, member, postId} from '../test/fixtures';
 import {json, type MockRoutes} from '../test/mockApi';
 import {renderApp} from '../test/renderApp';
 
 const LIST = 'GET /api/v1/announcements';
 
 function renderList(items: Announcement[], routes: MockRoutes = {}) {
-  return renderApp('/announcements', {
+  return renderApp('/admin/announcements', {
     user: admin,
     routes: {
       [LIST]: () => json({items, nextCursor: null, viewerCanPublish: true}),
@@ -24,7 +24,10 @@ describe('the list of announcements', () => {
   it('lists live and ended announcements, newest first, each with its report', async () => {
     renderList([
       authorsAnnouncementFixture(3),
-      authorsAnnouncementFixture(2, {endedAt: '2027-01-01T09:00:00Z', report: {audience: 40, acknowledged: 40}})
+      authorsAnnouncementFixture(2, {
+        endedAt: '2027-01-01T09:00:00Z',
+        report: {audience: 40, acknowledged: 40}
+      })
     ]);
 
     const items = within(await list()).getAllByRole('listitem');
@@ -41,6 +44,24 @@ describe('the list of announcements', () => {
     ).toBe(`/announcements/${authorsAnnouncementFixture(3).id}`);
     expect(screen.getByRole('heading', {level: 1, name: 'Announcements'})).toBeDefined();
     await waitFor(() => expect(document.title).toBe('Announcements · Beacon'));
+  });
+
+  it('is one of the Admin pages, for owners and admins', async () => {
+    renderList([]);
+
+    const nav = await screen.findByRole('navigation', {name: 'Admin'});
+    expect(
+      within(nav).getByRole('link', {name: 'Announcements'}).getAttribute('aria-current')
+    ).toBe('page');
+  });
+
+  it('isn’t for members', async () => {
+    const {api} = renderApp('/admin/announcements', {user: member});
+
+    expect(
+      await screen.findByRole('heading', {level: 1, name: 'You don’t have access to Admin'})
+    ).toBeDefined();
+    expect(api.calls(LIST)).toHaveLength(0);
   });
 
   it('counts dismissals for announcements that don’t ask to be acknowledged', async () => {
@@ -62,9 +83,11 @@ describe('the list of announcements', () => {
   it('shows more a page at a time, moving focus to the first new one', async () => {
     const {user, api} = renderList([], {
       [LIST]: ({url}) =>
-        url.searchParams.get('cursor') === 'next'
-          ? json({items: [authorsAnnouncementFixture(1)], nextCursor: null, viewerCanPublish: true})
-          : json({items: [authorsAnnouncementFixture(2)], nextCursor: 'next', viewerCanPublish: true})
+        json({
+          items: [authorsAnnouncementFixture(url.searchParams.get('cursor') === 'next' ? 1 : 2)],
+          nextCursor: url.searchParams.get('cursor') === 'next' ? null : 'next',
+          viewerCanPublish: true
+        })
     });
     const announcements = await list();
 

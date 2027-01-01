@@ -70,8 +70,8 @@ const metadata = style({
 
 /**
  * Company announcements, live and ended, newest published first, a page at a time, each linking
- * to its report (or to its post, for readers who can't see the report). Reached from Home by
- * those who may publish, and from each report.
+ * to its report (or to its post, for readers who can't see the report). One of the Admin pages,
+ * for owners and admins (AdminLayout turns anyone else away), and linked from each report.
  */
 export function AnnouncementsPage() {
   const announcements = useInfiniteQuery(announcementsQuery);
@@ -83,8 +83,7 @@ export function AnnouncementsPage() {
   return (
     <PageLayout
       title="Announcements"
-      description="Live announcements are pinned at the top of everyone’s home feed until they acknowledge or dismiss them. Up to 3 can be live at once."
-      isNarrow>
+      description="Live announcements are pinned at the top of everyone’s home feed until they acknowledge or dismiss them. Up to 3 can be live at once.">
       <div className={area}>
         {announcements.isPending ? (
           <ProgressCircle isIndeterminate aria-label="Loading announcements" />
@@ -159,7 +158,11 @@ function AnnouncementItem({announcement}: {announcement: Announcement}) {
       </StatusLight>
       <h2 id={titleId} className={title}>
         <Link
-          href={viewer.canSeeReport ? announcementHref(announcement.id) : postHref(announcement.postId)}
+          href={
+            viewer.canSeeReport
+              ? announcementHref(announcement.id)
+              : postHref(announcement.postId)
+          }
           className={renderProps => titleLink(renderProps)}>
           {announcement.title}
         </Link>

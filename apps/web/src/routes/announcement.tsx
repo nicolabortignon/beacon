@@ -87,7 +87,9 @@ export function AnnouncementPage() {
     const notFound = problemOf(announcement.error)?.status === 404;
     return (
       <div className={style({display: 'flex', flexGrow: 1, justifyContent: 'center', padding: 32})}>
-        <title>{`${notFound ? 'Announcement not found' : 'Announcement unavailable'} · Beacon`}</title>
+        <title>
+          {`${notFound ? 'Announcement not found' : 'Announcement unavailable'} · Beacon`}
+        </title>
         <IllustratedMessage>
           <PageHeading>
             {notFound
@@ -156,15 +158,18 @@ function Summary({announcement}: {announcement: Announcement}) {
   );
 }
 
+/** The post, and for owners and admins (who may un-publish) the list of announcements in Admin. */
 function Links({announcement}: {announcement: Announcement}) {
   return (
     <div className={row}>
       <LinkButton href={postHref(announcement.postId)} variant="secondary">
         Open the post
       </LinkButton>
-      <LinkButton href="/announcements" variant="secondary">
-        All announcements
-      </LinkButton>
+      {announcement.viewer.canUnpublish && (
+        <LinkButton href="/admin/announcements" variant="secondary">
+          All announcements
+        </LinkButton>
+      )}
     </div>
   );
 }
@@ -250,13 +255,16 @@ function Actions({announcement}: {announcement: Announcement}) {
       requestAnimationFrame(() => document.getElementById(PAGE_HEADING_ID)?.focus());
     },
     onError: error =>
-      toast('negative', `The announcement wasn’t ended. ${errorMessage(error, {not_found: GONE})}`)
+      toast(
+        'negative',
+        `The announcement wasn’t ended. ${errorMessage(error, {not_found: GONE})}`
+      )
   });
 
   const unpublish = useMutation({
     mutationFn: () => announcementsApi.unpublish(announcement.id),
     onSuccess: () => {
-      void navigate({to: '/announcements', replace: true});
+      void navigate({to: '/admin/announcements', replace: true});
       queryClient.removeQueries({queryKey: announcementKeys.detail(announcement.id)});
       void queryClient.invalidateQueries({queryKey: announcementKeys.all});
       toast('positive', 'Announcement unpublished.');

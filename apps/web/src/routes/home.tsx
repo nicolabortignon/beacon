@@ -1,7 +1,7 @@
 import type {GroupRef} from '@beacon/core';
 import {ButtonGroup, Content, Heading, IllustratedMessage, LinkButton} from '@react-spectrum/s2';
 import {useQuery} from '@tanstack/react-query';
-import {AnnouncementsLink, PinnedAnnouncements} from '../announcements/PinnedAnnouncements';
+import {PinnedAnnouncements} from '../announcements/PinnedAnnouncements';
 import {PageLayout} from '../app/PageLayout';
 import {PostComposer} from '../composer';
 import {groupRefOf, myGroupsQuery} from '../lib/groups';
@@ -26,7 +26,7 @@ function useGroupsToPostIn(): GroupRef[] | undefined {
 export function HomePage() {
   const groups = useGroupsToPostIn();
   return (
-    <PageLayout title="Home" isNarrow actions={<AnnouncementsLink />}>
+    <PageLayout title="Home" isNarrow>
       <PinnedAnnouncements />
       {groups && groups.length > 0 && <PostComposer groups={groups} showPicker />}
       <Feed

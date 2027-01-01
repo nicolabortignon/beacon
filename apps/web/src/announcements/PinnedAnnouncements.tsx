@@ -1,5 +1,4 @@
 import type {Announcement} from '@beacon/core';
-import {LinkButton} from '@react-spectrum/s2';
 import {useMutation, useMutationState, useQuery, useQueryClient} from '@tanstack/react-query';
 import {useMemo} from 'react';
 import {
@@ -48,10 +47,10 @@ function useAcknowledge() {
         dropped?.requiresAcknowledgement === false
           ? 'The announcement wasn’t dismissed'
           : 'The announcement wasn’t acknowledged';
-      toast(
-        'negative',
-        `${what}. ${errorMessage(error, {forbidden: 'You can’t acknowledge your own announcement.'})}`
-      );
+      const reason = errorMessage(error, {
+        forbidden: 'You can’t acknowledge your own announcement.'
+      });
+      toast('negative', `${what}. ${reason}`);
     },
     onSettled: () => {
       if (queryClient.isMutating({mutationKey: ACKNOWLEDGE_KEY}) === 1) {
@@ -79,18 +78,4 @@ export function PinnedAnnouncements() {
     return (pending.data?.items ?? []).filter(item => !hidden.has(item.id)).map(bannerOf);
   }, [pending.data, inFlight]);
   return <AnnouncementStrip announcements={banners} onAcknowledge={id => acknowledge.mutate(id)} />;
-}
-
-/** For those who may publish announcements (the server says): the way to all of them. */
-export function AnnouncementsLink() {
-  const canPublish = useQuery({
-    ...pendingAnnouncementsQuery,
-    select: data => data.viewerCanPublish
-  }).data;
-  if (!canPublish) return null;
-  return (
-    <LinkButton href="/announcements" variant="secondary">
-      Announcements
-    </LinkButton>
-  );
 }

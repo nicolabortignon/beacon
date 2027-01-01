@@ -4,7 +4,7 @@ import {act, screen, waitFor, within} from '@testing-library/react';
 import {afterEach, describe, expect, it} from 'vitest';
 import {lastAnnouncement} from '../test/announcements';
 import {announcementFixture, pendingFixture} from '../test/announcementFixtures';
-import {admin, member, postFixture, postId} from '../test/fixtures';
+import {member, postFixture, postId} from '../test/fixtures';
 import {json, type MockRoutes, noContent, problem} from '../test/mockApi';
 import {renderApp} from '../test/renderApp';
 
@@ -12,20 +12,17 @@ const PENDING = 'GET /api/v1/announcements/pending';
 const ACKNOWLEDGE = 'POST /api/v1/announcements/:id/acknowledge';
 
 /**
- * The home page for a member (an admin with `viewerCanPublish`), with one post in the feed and
- * `announcements` pending until acknowledged.
+ * The home page for a member, with one post in the feed and `announcements` pending until
+ * acknowledged.
  */
-function renderHome(
-  announcements: Announcement[],
-  {routes = {}, viewerCanPublish = false}: {routes?: MockRoutes; viewerCanPublish?: boolean} = {}
-) {
+function renderHome(announcements: Announcement[], {routes = {}}: {routes?: MockRoutes} = {}) {
   let pending = announcements;
   return renderApp('/', {
-    user: viewerCanPublish ? admin : member,
+    user: member,
     routes: {
       'GET /api/v1/feed': () => json({items: [postFixture(1)], nextCursor: null, seenPostId: null}),
       'POST /api/v1/feed/seen': () => noContent(),
-      [PENDING]: () => json(pendingFixture(pending, viewerCanPublish)),
+      [PENDING]: () => json(pendingFixture(pending)),
       [ACKNOWLEDGE]: ({params}) => {
         const acknowledged = pending.find(item => item.id === params.id);
         pending = pending.filter(item => item.id !== params.id);
@@ -202,20 +199,5 @@ describe('announcements on the home feed', () => {
 
     const region = await strip();
     expect(within(region).queryByRole('button')).toBeNull();
-  });
-
-  it('links owners and admins to the list of announcements', async () => {
-    renderHome([], {viewerCanPublish: true});
-
-    const link = await screen.findByRole('link', {name: 'Announcements'});
-    expect(link.getAttribute('href')).toBe('/announcements');
-  });
-
-  it('has no such link for anyone else', async () => {
-    const {api} = renderHome([]);
-
-    await waitFor(() => expect(api.calls(PENDING)).toHaveLength(1));
-    await screen.findByRole('feed', {name: 'Home feed'});
-    expect(screen.queryByRole('link', {name: 'Announcements'})).toBeNull();
   });
 });
