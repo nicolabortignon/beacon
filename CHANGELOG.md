@@ -7,6 +7,12 @@ Each release opens with a one-line summary: a sentence under its heading, before
 
 ## [Unreleased]
 
+### Added
+- The iOS app can be built on a Mac and uploaded to TestFlight for internal testers with `scripts/ios/testflight.sh`, signed with an App Store Connect API key and without any cloud build service; `scripts/ios/README.md` has the one-time setup. The app declares that it uses only exempt encryption, so TestFlight doesn't ask on every build.
+
+### Fixed
+- The iOS app's Release build compiles: Reanimated and Worklets are pinned to the versions Expo SDK 58 supports, where npm had installed newer ones that Expo's worklets adapter can't compile against.
+
 ## [0.0.13] - 2027-01-01
 
 Company announcements reach the server: owners and admins pin a post for everyone until it's acknowledged, and see who has (the screens come next).
