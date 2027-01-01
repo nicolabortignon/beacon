@@ -62,7 +62,7 @@ impl From<NotCleaned> for ApiError {
             NotCleaned::Refused(error) => refused(error),
             NotCleaned::OverBudget => ApiError::invalid("file", OVER_BUDGET),
             NotCleaned::NoRoom => ApiError::Busy {
-                detail: "The server is busy with other images. Try again shortly.",
+                detail: "The server is busy processing other images. Try again in 30 seconds.",
                 retry_after_secs: BUSY_RETRY.as_secs(),
             },
             NotCleaned::Failed(error) => ApiError::Internal(error),
@@ -108,9 +108,13 @@ pub(crate) async fn clean_file(
     if size > media.max_image_file() {
         return Err(ApiError::invalid("file", TOO_BIG_TO_PROCESS));
     }
-    let queued = media.queue_image(uploader)?;
-    // One limit for both waits: a GIF's header, then the image.
+    let mut queued = media.queue_image(uploader)?;
+    // One limit for every wait: the image's turn among its uploader's, then a GIF's header, then
+    // the image.
     let wait_until = tokio::time::Instant::now() + media.image_wait();
+    if !queued.take_turn(wait_until).await {
+        return Err(NotCleaned::NoRoom.into());
+    }
     let limits = ImageLimits::default();
     let (file, queued, dimensions) =
         dimensions(media, (file, queued), size, format, wait_until).await?;

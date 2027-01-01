@@ -17,8 +17,13 @@
 #   BEACON_TRUSTED_PROXIES
 #                        optional: reverse proxies whose X-Forwarded-For/-Proto headers count
 #                        (both read by Beacon 0.0.2 and later; see docs/ops/nas.md)
+#   BEACON_UPLOAD_MAX_MB optional: the largest upload in MiB, 1 to 2048 (100 when empty)
+#   BEACON_LINK_PREVIEWS optional: on (the default) or off
+#   BEACON_LINK_PREVIEW_DENY
+#                        optional: addresses or CIDR ranges link previews never fetch from
+#                        (all three read by Beacon 0.0.4 and later; see docs/ops/nas.md)
 #   BEACON_SAMPLE_DATA   optional: `off` stops owners adding sample data here (on by default on
-#                        this staging stack only; read by Beacon 0.0.4 and later)
+#                        this staging stack only; read by Beacon 0.0.6 and later)
 #   BEACON_SWITCH_DB_VOLUME
 #                        optional, for beaconctl: lets a deploy switch PostgreSQL to the volume
 #                        named here, where it starts empty (docs/ops/nas.md)
@@ -75,8 +80,11 @@ services:
       BEACON_LOG: ${BEACON_LOG:-info}
       BEACON_PUBLIC_URL: ${BEACON_PUBLIC_URL:-}
       BEACON_TRUSTED_PROXIES: ${BEACON_TRUSTED_PROXIES:-}
+      BEACON_UPLOAD_MAX_MB: ${BEACON_UPLOAD_MAX_MB:-}
+      BEACON_LINK_PREVIEWS: ${BEACON_LINK_PREVIEWS:-}
+      BEACON_LINK_PREVIEW_DENY: ${BEACON_LINK_PREVIEW_DENY:-}
       # Staging only: owners may add a made-up organisation from Admin > Sample data, and remove
-      # it again (Beacon 0.0.4 and later). Off everywhere else, as it is by default.
+      # it again (Beacon 0.0.6 and later). Off everywhere else, as it is by default.
       BEACON_SAMPLE_DATA: ${BEACON_SAMPLE_DATA:-on}
     ports:
       - "${BEACON_HOST_PORT:?missing in .env}:8080"
@@ -85,7 +93,7 @@ services:
     read_only: true
     tmpfs:
       - /tmp
-    # No memory limit. If one is ever set, leave room for image processing: up to 512 MiB on top
+    # No memory limit. If one is ever set, leave room for image processing: up to 768 MiB on top
     # of what the server uses otherwise.
     cap_drop:
       - ALL

@@ -563,7 +563,8 @@ section "configuration"
 assert_ok "deploy/.env.example leaves the password empty, so Compose's guard stops an unedited copy" \
   grep -qx 'POSTGRES_PASSWORD=' "$ROOT/deploy/.env.example"
 for f in deploy/compose.yaml deploy/nas/compose.yaml; do
-  for setting in BEACON_PUBLIC_URL BEACON_TRUSTED_PROXIES; do
+  for setting in BEACON_PUBLIC_URL BEACON_TRUSTED_PROXIES BEACON_UPLOAD_MAX_MB BEACON_LINK_PREVIEWS \
+    BEACON_LINK_PREVIEW_DENY; do
     assert_ok "$f passes $setting on, empty by default" grep -qF "$setting: \${$setting:-}" "$ROOT/$f"
   done
 done
@@ -585,6 +586,19 @@ assert_fails "...which gives it no mode: COPY makes the directory 0755 whatever 
 assert_fails "...but doesn't set BEACON_MEDIA_DIR: without the volume, the server must refuse to start" \
   grep -q 'BEACON_MEDIA_DIR=' "$ROOT/deploy/Dockerfile"
 assert_fails "...or declare a VOLUME, which would keep uploads in an anonymous volume" grep -q '^VOLUME' "$ROOT/deploy/Dockerfile"
+# cargo-chef's recipe holds only the workspace's own manifests, so the builder must copy every
+# [patch] path (the vendored crates) before `cargo chef cook`: without it cargo can't resolve the
+# patch and the image doesn't build (v0.0.4).
+builder_stage="$(sed -n '/^FROM chef AS builder$/,/^FROM /p' "$ROOT/deploy/Dockerfile")"
+before_cook="$(sed -n '1,/^[^#]*cargo chef cook/p' <<< "$builder_stage")"
+patch_paths="$(sed -n '/^\[patch\./,/^\[/s/.*path *= *"\([^"]*\)".*/\1/p' "$ROOT/Cargo.toml")"
+if grep -q '^\[patch\.' "$ROOT/Cargo.toml"; then
+  assert_ok "Cargo.toml's [patch] paths can be read" test -n "$patch_paths"
+fi
+for p in $patch_paths; do
+  assert_ok "the Docker builder copies $p before cargo chef cook" \
+    grep -Eq "^COPY (--[^ ]+ )*(${p%%/*}|$p)/? " <<< "$before_cook"
+done
 # Recovery hints start Beacon without its dependencies: `compose up -d beacon` also brings up
 # postgres, and Compose 2.32 and later would recreate it on the volume compose.yaml names, empty if
 # a switch is pending, where Beacon would then start afresh.
@@ -592,7 +606,7 @@ assert_eq "" "$(grep -n 'beaconctl compose up' "$ROOT/deploy/nas/beaconctl" | gr
   "beaconctl's recovery hints never bring up PostgreSQL with Beacon"
 assert_eq "" "$(grep -n 'compose up' "$ROOT/docs/ops/nas.md" | grep -v -- '--no-deps' | grep -v 'updater')" \
   "...and neither do docs/ops/nas.md's"
-# Image processing takes up to 512 MiB on top of what the server uses otherwise: a memory limit on
+# Image processing takes up to 768 MiB on top of what the server uses otherwise: a memory limit on
 # beacon, if one is ever set, must leave that room (1 GiB in all, at least).
 memory_limit_mib() {  # <compose file>: beacon's memory limit in MiB, or nothing
   sed -n '/^  beacon:/,/^  [a-z]/p' "$1" | awk '

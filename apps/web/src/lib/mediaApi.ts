@@ -32,7 +32,9 @@ function problemFromXhr(xhr: XMLHttpRequest): ApiProblemError {
   return new ApiProblemError(
     xhr.status,
     problem,
-    xhr.status === 429 ? parseRetryAfter(xhr.getResponseHeader('Retry-After')) : undefined
+    xhr.status === 429 || xhr.status === 503
+      ? parseRetryAfter(xhr.getResponseHeader('Retry-After'))
+      : undefined
   );
 }
 
@@ -99,11 +101,24 @@ export function uploadFailure(error: unknown): {message: string; canRetry: boole
         message: 'Beacon has run out of space for uploads. Try again later.',
         canRetry: true
       };
+    // The server says which limit it is: too many a minute, or too much from one person at once.
     case 429:
       return {
-        message: `You’re uploading quickly. Try again ${formatWait(problem.retryAfterSeconds)}.`,
+        message:
+          problem.problem?.detail ??
+          `You’re uploading quickly. Try again ${formatWait(problem.retryAfterSeconds)}.`,
         canRetry: true
       };
+    case 503:
+      if (problem.code === 'busy') {
+        return {
+          message:
+            problem.problem?.detail ??
+            `The server is busy processing other images. Try again ${formatWait(problem.retryAfterSeconds)}.`,
+          canRetry: true
+        };
+      }
+      break;
     case 401:
       return {message: 'Your session has ended. Sign in again to upload.', canRetry: false};
   }

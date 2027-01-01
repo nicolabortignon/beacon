@@ -401,6 +401,31 @@ async fn an_upload_is_one_non_empty_part_named_file_with_a_file_name(db: PgPool)
 
 #[sqlx::test(migrator = "beacon_server::db::MIGRATOR")]
 #[cfg_attr(not(db_tests), ignore = "needs Postgres: set DATABASE_URL")]
+async fn an_upload_sent_a_byte_at_a_time_is_refused(db: PgPool) {
+    let root = tempfile::tempdir().unwrap();
+    let media = test_media(root.path());
+    let app = TestApp::with_state(AppState::for_tests().with_media(media), db);
+    let _owner = app.organisation().await;
+    let ada = app.person("Ada", "member").await;
+    let body = multipart_body(&[Part::file("notes.txt", &[b'a'; 100 * 1024])]);
+    let bytewise = tokio_util::io::ReaderStream::with_capacity(io::Cursor::new(body), 1);
+    let call = ada
+        .post("/api/v1/uploads")
+        .header(header::CONTENT_TYPE, &multipart_content_type())
+        .body(Body::from_stream(bytewise));
+
+    let (status, problem) = answer(app.send(call).await).await;
+
+    assert_eq!(status, StatusCode::BAD_REQUEST, "{problem}");
+    assert_eq!(
+        problem["detail"],
+        "The upload arrived in too many small pieces. Try again."
+    );
+    assert_eq!(objects_under(root.path()), 0);
+}
+
+#[sqlx::test(migrator = "beacon_server::db::MIGRATOR")]
+#[cfg_attr(not(db_tests), ignore = "needs Postgres: set DATABASE_URL")]
 async fn everything_around_the_file_takes_at_most_64_kib(db: PgPool) {
     let app = TestApp::new(db);
     let _owner = app.organisation().await;
@@ -632,6 +657,61 @@ async fn an_upload_of_unknown_length_holds_a_step_of_room_not_the_largest_upload
     stalled.abort();
     assert!(stalled.await.unwrap_err().is_cancelled());
     assert_eq!(media.uploads_in_flight(), 0);
+}
+
+#[sqlx::test(migrator = "beacon_server::db::MIGRATOR")]
+#[cfg_attr(not(db_tests), ignore = "needs Postgres: set DATABASE_URL")]
+async fn each_person_has_at_most_10_uploads_in_progress(db: PgPool) {
+    let root = tempfile::tempdir().unwrap();
+    let media = test_media(root.path());
+    let app = TestApp::with_state(AppState::for_tests().with_media(media.clone()), db);
+    let _owner = app.organisation().await;
+    let ada = app.person("Ada", "member").await;
+    let grace = app.person("Grace", "member").await;
+    let mut stalled = Vec::new();
+    for _ in 0..10 {
+        let (call, writer) = stalled_upload(&ada, Some(1024));
+        stalled.push((send_in_background(&app, call), writer));
+    }
+    for _ in 0..500 {
+        if media.uploads_in_progress() == 10 {
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(10)).await;
+    }
+    assert_eq!(media.uploads_in_progress(), 10);
+
+    // An 11th is refused before any of its body arrives.
+    let (eleventh, _writer) = stalled_upload(&ada, Some(1024));
+    let response = tokio::time::timeout(Duration::from_secs(5), app.send(eleventh))
+        .await
+        .expect("refused without waiting for its body");
+    assert_eq!(response.headers()[header::RETRY_AFTER], "10");
+    let (status, problem) = answer(response).await;
+    assert_eq!(
+        (status, &problem["code"]),
+        (StatusCode::TOO_MANY_REQUESTS, &json!("rate_limited"))
+    );
+    assert_eq!(
+        problem["detail"],
+        "You're uploading a lot of files at once. Wait for some to finish, then try again."
+    );
+
+    let graces = app.send(grace.upload("hers.pdf", PDF)).await;
+    assert_eq!(
+        graces.status(),
+        StatusCode::CREATED,
+        "others aren't held up"
+    );
+    let (ended, _writer) = stalled.pop().unwrap();
+    ended.abort();
+    assert!(ended.await.unwrap_err().is_cancelled());
+    let again = app.send(ada.upload("now.pdf", PDF)).await;
+    assert_eq!(
+        again.status(),
+        StatusCode::CREATED,
+        "one ended, so another may start"
+    );
 }
 
 #[sqlx::test(migrator = "beacon_server::db::MIGRATOR")]

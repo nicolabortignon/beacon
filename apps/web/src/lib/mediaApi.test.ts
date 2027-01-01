@@ -126,6 +126,24 @@ describe('uploadFailure', () => {
       canRetry: true
     });
   });
+  it('says in the server’s words why it won’t take more at once, or is busy with images', async () => {
+    const photos =
+      "You're sending a lot of photos at once. Wait for some to finish, then try again.";
+    expect(
+      uploadFailure(
+        await problemError(429, {code: 'rate_limited', detail: photos}, {'Retry-After': '15'})
+      )
+    ).toEqual({message: photos, canRetry: true});
+    const busy = 'The server is busy processing other images. Try again in 30 seconds.';
+    expect(
+      uploadFailure(await problemError(503, {code: 'busy', detail: busy}, {'Retry-After': '30'}))
+    ).toEqual({message: busy, canRetry: true});
+    // Without the server's words, the app says the same in its own.
+    expect(uploadFailure(await problemError(503, {code: 'busy'}, {'Retry-After': '30'}))).toEqual({
+      message: 'The server is busy processing other images. Try again in 30 seconds.',
+      canRetry: true
+    });
+  });
 });
 
 describe('deleteUpload', () => {

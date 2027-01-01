@@ -30,6 +30,7 @@ const KNOWN_CODES: Readonly<Record<ApiErrorCode, true>> = {
   poll_closed: true,
   upload_too_large: true,
   storage_full: true,
+  busy: true,
   sample_data_busy: true,
   sample_data_exists: true,
 };

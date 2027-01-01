@@ -145,6 +145,18 @@ describe('errors and retrying', () => {
     expect(uploadFailure(httpError(500))).toEqual({ message: "The server isn't available right now. Try again in a few minutes.", retryable: true });
     expect(uploadFailure(httpError(403, { code: 'forbidden' }))).toEqual({ message: "You don't have permission to do that. Ask an administrator if you need access.", retryable: false });
   });
+
+  it('says in the server’s words why it won’t take more at once, or is busy with images', () => {
+    const files = "You're uploading a lot of files at once. Wait for some to finish, then try again.";
+    expect(uploadFailure(httpError(429, { code: 'rate_limited', detail: files, retryAfterSeconds: 10 }))).toEqual({ message: files, retryable: true });
+    const busy = 'The server is busy processing other images. Try again in 30 seconds.';
+    expect(uploadFailure(httpError(503, { code: 'busy', detail: busy, retryAfterSeconds: 30 }))).toEqual({ message: busy, retryable: true });
+    // Without the server's words, the app says the same in its own.
+    expect(uploadFailure(httpError(503, { code: 'busy', retryAfterSeconds: 30 }))).toEqual({
+      message: 'The server is busy processing other images. Try again in 30 seconds.',
+      retryable: true,
+    });
+  });
 });
 
 describe('the limit', () => {

@@ -24,6 +24,15 @@ pub(crate) const FRAMING_LIMIT: usize = 64 * 1024;
 /// keeps what's held to about 64 KiB and a piece.
 const READ_AHEAD: usize = 64 * 1024;
 
+/// Pieces a body may arrive in whatever their size, on top of one for every
+/// [`BYTES_PER_PIECE`] it has brought. Each piece costs a trip through the server however few
+/// its bytes, so a body sent a byte at a time costs about as much CPU time per byte as others
+/// do per piece. Clients write large buffers, and TCP segments carry at least 536 bytes, so
+/// only a body meant to waste time comes near.
+const PIECES_ALLOWED: usize = 16_384;
+/// Bytes that earn a body one more piece past [`PIECES_ALLOWED`].
+const BYTES_PER_PIECE: usize = 256;
+
 /// Why a body isn't one `file` part.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum Refusal {
@@ -35,6 +44,8 @@ pub(crate) enum Refusal {
     NotOneFile,
     /// The body ends early, or isn't `multipart/form-data` as its headers say.
     Malformed,
+    /// The body came in more pieces than its size allows (see [`PIECES_ALLOWED`]).
+    TooManyPieces,
 }
 
 /// Why reading stopped.
@@ -96,6 +107,9 @@ pub(crate) struct FileUpload<S, E> {
     /// A read error that arrived right after pieces already taken in: it's reported once
     /// they're used, as it would be had they come one at a time.
     failed: Option<E>,
+    /// Pieces of the body taken in so far, and their bytes.
+    pieces: usize,
+    taken: usize,
 }
 
 impl<S, E> FileUpload<S, E>
@@ -112,6 +126,8 @@ where
             framing: 0,
             ended: false,
             failed: None,
+            pieces: 0,
+            taken: 0,
         }
     }
 
@@ -260,7 +276,7 @@ where
                 .await
                 .map_err(|_| Error::Stalled)?;
         match next {
-            Some(Ok(piece)) => self.buf.extend_from_slice(&piece),
+            Some(Ok(piece)) => self.take_in(&piece)?,
             Some(Err(error)) => return Err(Error::Read(error)),
             None => {
                 self.ended = true;
@@ -273,7 +289,11 @@ where
         poll_fn(|cx| {
             while self.buf.len() < READ_AHEAD {
                 match Pin::new(&mut self.body).poll_next(cx) {
-                    Poll::Ready(Some(Ok(piece))) => self.buf.extend_from_slice(&piece),
+                    Poll::Ready(Some(Ok(piece))) => {
+                        if let Err(refusal) = self.take_in(&piece) {
+                            return Poll::Ready(Err(refusal));
+                        }
+                    }
                     Poll::Ready(Some(Err(error))) => {
                         self.failed = Some(error);
                         break;
@@ -285,10 +305,22 @@ where
                     Poll::Pending => break,
                 }
             }
-            Poll::Ready(())
+            Poll::Ready(Ok(()))
         })
-        .await;
+        .await?;
         Ok(true)
+    }
+
+    /// Adds a piece of the body, counting it: refused once the body has come in more pieces
+    /// than its size allows.
+    fn take_in(&mut self, piece: &Bytes) -> Result<(), Refusal> {
+        self.pieces += 1;
+        self.taken = self.taken.saturating_add(piece.len());
+        if self.pieces > PIECES_ALLOWED + self.taken / BYTES_PER_PIECE {
+            return Err(Refusal::TooManyPieces);
+        }
+        self.buf.extend_from_slice(piece);
+        Ok(())
     }
 }
 
@@ -772,7 +804,7 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn a_body_in_tiny_pieces_is_handed_over_in_large_ones() {
+    async fn a_body_in_small_pieces_is_handed_over_in_large_ones() {
         let content: Vec<u8> = (0..256 * 1024).map(|at| (at % 251) as u8).collect();
         let sent = [
             body("--{b}\nContent-Disposition: form-data; name=\"file\"; filename=\"big.bin\"\n\n"),
@@ -780,7 +812,7 @@ mod tests {
             body("\n--{b}--\n"),
         ]
         .concat();
-        let mut upload = FileUpload::new(split(&sent, 1), BOUNDARY, Duration::from_secs(5));
+        let mut upload = FileUpload::new(split(&sent, 64), BOUNDARY, Duration::from_secs(5));
 
         upload.open().await.unwrap();
         let mut pieces = Vec::new();
@@ -795,16 +827,16 @@ mod tests {
 
     #[tokio::test]
     async fn the_framing_limit_holds_when_pieces_are_taken_in_together() {
-        // All in one-byte pieces that have all arrived: exactly the limit, and a byte over it.
-        let at_the_limit = parse(split(&framed(FRAMING_LIMIT), 1)).await;
+        // All in 8-byte pieces that have all arrived: exactly the limit, and a byte over it.
+        let at_the_limit = parse(split(&framed(FRAMING_LIMIT), 8)).await;
         assert_eq!(at_the_limit.unwrap().content, b"x");
-        let over = parse(split(&framed(FRAMING_LIMIT + 1), 1)).await;
+        let over = parse(split(&framed(FRAMING_LIMIT + 1), 8)).await;
         assert_eq!(refusal(over), Refusal::TooMuchFraming);
 
         // A header that never ends is refused with no more than the limit held.
         let head = body("--{b}\nContent-Disposition: form-data; name=\"file\"; filename=\"");
-        let mut pieces = split(&head, 1);
-        let endless = std::iter::repeat_n(Ok(Bytes::from_static(b"a")), 200_000);
+        let mut pieces = split(&head, 8);
+        let endless = std::iter::repeat_n(Ok(Bytes::from_static(b"aaaaaaaa")), 200_000);
         pieces.left.extend(endless);
         let mut upload = FileUpload::new(pieces, BOUNDARY, Duration::from_secs(5));
 
@@ -815,8 +847,93 @@ mod tests {
             Err(Error::Refused(Refusal::TooMuchFraming))
         ));
         let held = upload.buf.len();
-        assert!(held <= FRAMING_LIMIT, "held {held} bytes");
+        assert!(
+            held <= FRAMING_LIMIT + 8,
+            "held {held} bytes: the limit and a piece"
+        );
         assert!(upload.body.left.len() > 100_000, "the rest is left unread");
+    }
+
+    /// `content` as the file of a body whose every byte arrives as a piece of its own, made as
+    /// they're read, so a large body costs nothing until it's read.
+    struct Bytewise {
+        sent: Vec<u8>,
+        at: usize,
+    }
+
+    impl Bytewise {
+        fn new(content: &[u8]) -> Self {
+            let sent = [
+                body(
+                    "--{b}\nContent-Disposition: form-data; name=\"file\"; filename=\"a.bin\"\n\n",
+                ),
+                content.to_vec(),
+                body("\n--{b}--\n"),
+            ]
+            .concat();
+            Self { sent, at: 0 }
+        }
+
+        fn unread(&self) -> usize {
+            self.sent.len() - self.at
+        }
+    }
+
+    impl Stream for Bytewise {
+        type Item = Result<Bytes, &'static str>;
+
+        fn poll_next(mut self: Pin<&mut Self>, _: &mut Context<'_>) -> Poll<Option<Self::Item>> {
+            let at = self.at;
+            let byte = self.sent.get(at).copied();
+            self.at += usize::from(byte.is_some());
+            Poll::Ready(byte.map(|byte| Ok(Bytes::copy_from_slice(&[byte]))))
+        }
+    }
+
+    async fn read_all<S>(
+        upload: &mut FileUpload<S, &'static str>,
+    ) -> Result<Vec<u8>, Error<&'static str>>
+    where
+        S: Stream<Item = Result<Bytes, &'static str>> + Unpin,
+    {
+        upload.open().await?;
+        let mut content = Vec::new();
+        while let Some(piece) = upload.chunk().await? {
+            content.extend_from_slice(&piece);
+        }
+        upload.close().await?;
+        Ok(content)
+    }
+
+    #[tokio::test]
+    async fn a_body_in_tiny_pieces_is_refused_with_most_of_it_unread() {
+        let content = vec![b'a'; 1024 * 1024];
+        let mut upload = FileUpload::new(Bytewise::new(&content), BOUNDARY, Duration::from_secs(5));
+
+        let refused = read_all(&mut upload).await;
+
+        assert!(
+            matches!(refused, Err(Error::Refused(Refusal::TooManyPieces))),
+            "{refused:?}"
+        );
+        let unread = upload.body.unread();
+        assert!(unread > 1000 * 1024, "{unread} bytes left unread");
+    }
+
+    #[tokio::test]
+    async fn a_body_in_pieces_of_256_bytes_is_read() {
+        let content: Vec<u8> = (0..1024 * 1024).map(|at| (at % 251) as u8).collect();
+        let sent = [
+            body("--{b}\nContent-Disposition: form-data; name=\"file\"; filename=\"a.bin\"\n\n"),
+            content.clone(),
+            body("\n--{b}--\n"),
+        ]
+        .concat();
+
+        let pieces = OneByOne::new(split(&sent, 256));
+        let mut upload = FileUpload::new(pieces, BOUNDARY, Duration::from_secs(5));
+
+        assert_eq!(read_all(&mut upload).await.unwrap(), content);
     }
 
     #[test]

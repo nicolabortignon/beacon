@@ -227,7 +227,9 @@ export function uploadFailure(error: ApiError): UploadFailure {
   }
   if (error.status === 413 || error.code === 'upload_too_large') return { message: 'This file is too large to upload. Choose a smaller one.', retryable: false };
   if (error.status === 507 || error.code === 'storage_full') return { message: 'The server is out of storage space. Try again later.', retryable: true };
-  if (error.status === 429) return { message: `Too many uploads at once. ${retryAfterText(error.retryAfterSeconds)}`, retryable: true };
+  // The server says which limit it is: too many a minute, or too much from one person at once.
+  if (error.status === 429) return { message: error.detail ?? `Too many uploads at once. ${retryAfterText(error.retryAfterSeconds)}`, retryable: true };
+  if (error.code === 'busy') return { message: error.detail ?? `The server is busy processing other images. ${retryAfterText(error.retryAfterSeconds)}`, retryable: true };
   const onFile = error.fieldErrors.find((problem) => problem.field === 'file');
   if (onFile !== undefined) return { message: onFile.message, retryable: false };
   const { title, detail } = apiErrorMessage(error);

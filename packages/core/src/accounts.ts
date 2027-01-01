@@ -169,7 +169,8 @@ export type ApiErrorCode =
   | 'poll_closed'
   | 'upload_too_large'
   | 'storage_full'
-  // v0.0.4: sample data
+  | 'busy'
+  // v0.0.6: sample data
   | 'sample_data_busy'
   | 'sample_data_exists';
 
