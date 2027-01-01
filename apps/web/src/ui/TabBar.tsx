@@ -1,6 +1,7 @@
 import {baseColor, focusRing, style} from '@react-spectrum/s2/style' with {type: 'macro'};
 import type {ReactNode} from 'react';
 import {Link, type LinkProps} from 'react-aria-components';
+import {LabelWithUnread, UnreadBadge} from './unread';
 
 export interface TabBarItem {
   /** Identifies the item for `selectedId`. */
@@ -9,6 +10,8 @@ export interface TabBarItem {
   label: string;
   /** An S2 icon. It takes the label's colour and is hidden from screen readers. */
   icon: ReactNode;
+  /** How many unread things the item leads to, shown as a badge on its icon; none at 0. */
+  badge?: number;
 }
 
 interface TabBarProps {
@@ -89,6 +92,19 @@ const indicator = style<{isCurrent: boolean; isHovered: boolean}>({
   }
 });
 
+// The badge hangs off the icon's top end corner, over the space beside it.
+const iconWithBadge = style({
+  position: 'relative',
+  display: 'flex'
+});
+
+const badgePlace = style({
+  position: 'absolute',
+  top: '[-6px]',
+  insetStart: 12,
+  display: 'flex'
+});
+
 // Geist Mono at 12px, the native tab bar's label style. Bold keeps the same width in a monospaced
 // face, so selecting a tab doesn't shift its neighbours.
 const label = style<{isCurrent: boolean}>({
@@ -105,13 +121,14 @@ const label = style<{isCurrent: boolean}>({
 /**
  * The main navigation on narrow screens: a bar of icon-and-label links along the bottom, like a
  * phone app's tab bar. The items are links between pages, not ARIA tabs, so the current one is
- * marked `aria-current="page"`. Links navigate through the nearest React Aria RouterProvider.
+ * marked `aria-current="page"`. An item with unread things has a badge, and its name says how many
+ * ("Chat, 3 unread"). Links navigate through the nearest React Aria RouterProvider.
  */
 export function TabBar({'aria-label': ariaLabel, items, selectedId}: TabBarProps) {
   return (
     <nav aria-label={ariaLabel} className={bar}>
       <ul className={list}>
-        {items.map(({id, href, label: text, icon}) => (
+        {items.map(({id, href, label: text, icon, badge = 0}) => (
           <li key={id} className={item}>
             <Link
               href={href}
@@ -120,8 +137,13 @@ export function TabBar({'aria-label': ariaLabel, items, selectedId}: TabBarProps
               {({isCurrent, isHovered}) => (
                 <>
                   <span aria-hidden className={indicator({isCurrent, isHovered})} />
-                  {icon}
-                  <span className={label({isCurrent})}>{text}</span>
+                  <span className={iconWithBadge}>
+                    {icon}
+                    <UnreadBadge count={badge} className={badgePlace} />
+                  </span>
+                  <span className={label({isCurrent})}>
+                    <LabelWithUnread label={text} count={badge} />
+                  </span>
                 </>
               )}
             </Link>
