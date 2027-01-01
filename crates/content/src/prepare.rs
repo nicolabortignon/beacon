@@ -339,8 +339,8 @@ fn finish(
 /// New bare URLs that start in the runs of text, measured on the original text as linkify-it
 /// measures it. markdown-it's inline rule takes its URLs first, while inline content is parsed.
 /// The core rule then only sees the text tokens left, which end at the next URL or escape (see
-/// [`escapes`]), and never looks inside images. `in_images` picks the runs inside images or the
-/// others.
+/// [`escapes`]), and never looks inside images. Its pass runs only in a round where the inline
+/// rule finds nothing new. `in_images` picks the runs inside images or the others.
 ///
 /// Each pass looks at the places a URL may start in increasing order, so it takes linear time,
 /// however many there are.
@@ -385,16 +385,19 @@ fn find_urls(
             }
         }
     }
+    // The core rule's text tokens are what the inline rule's URLs leave, and those can change
+    // how emphasis pairs around them, so it waits for a round that parses them as plain text.
+    if !found.is_empty() {
+        return found;
+    }
 
-    let mut taken: Vec<Range<usize>> = known.iter().chain(&found).cloned().collect();
-    taken.sort_unstable_by_key(|url| url.start);
     let mut covered = 0;
     let mut finder = UrlFinder::new(original);
     for &(at, run_end, _, rule) in &candidates {
-        if rule != UrlRule::Core || at < covered || inside(&taken, at) {
+        if rule != UrlRule::Core || at < covered || inside(known, at) {
             continue;
         }
-        let limit = token_end(escapes, at, run_end.min(next_start(&taken, at)));
+        let limit = token_end(escapes, at, run_end.min(next_start(known, at)));
         if let Some(end) = finder.url_end(at, limit, rule) {
             found.push(at..end);
             covered = end;

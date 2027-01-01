@@ -3014,6 +3014,289 @@
     "ambiguousIndentLine": 2
   },
   {
+    "name": "an ordered list marker indented 4 columns after a paragraph in a list item",
+    "input": "1. First\n    2. Second",
+    "ast": [
+      {
+        "type": "list",
+        "ordered": true,
+        "start": 1,
+        "items": [
+          [
+            {
+              "type": "paragraph",
+              "children": [
+                {
+                  "type": "text",
+                  "text": "First"
+                },
+                {
+                  "type": "break"
+                },
+                {
+                  "type": "text",
+                  "text": "2. Second"
+                }
+              ]
+            }
+          ]
+        ]
+      }
+    ],
+    "mentions": [],
+    "hashtags": [],
+    "links": [],
+    "plainText": "First\n2. Second",
+    "ambiguousIndentLine": 2
+  },
+  {
+    "name": "an ordered list marker indented with a tab after a paragraph in a list item",
+    "input": "1. First\n\t2. Second",
+    "ast": [
+      {
+        "type": "list",
+        "ordered": true,
+        "start": 1,
+        "items": [
+          [
+            {
+              "type": "paragraph",
+              "children": [
+                {
+                  "type": "text",
+                  "text": "First"
+                },
+                {
+                  "type": "break"
+                },
+                {
+                  "type": "text",
+                  "text": "2. Second"
+                }
+              ]
+            }
+          ]
+        ]
+      }
+    ],
+    "mentions": [],
+    "hashtags": [],
+    "links": [],
+    "plainText": "First\n2. Second",
+    "ambiguousIndentLine": 2
+  },
+  {
+    "name": "an ordered list marker indented 4 columns after a paragraph in a two-digit list item",
+    "input": "10. Tenth\n    11. Eleventh",
+    "ast": [
+      {
+        "type": "list",
+        "ordered": true,
+        "start": 10,
+        "items": [
+          [
+            {
+              "type": "paragraph",
+              "children": [
+                {
+                  "type": "text",
+                  "text": "Tenth"
+                },
+                {
+                  "type": "break"
+                },
+                {
+                  "type": "text",
+                  "text": "11. Eleventh"
+                }
+              ]
+            }
+          ]
+        ]
+      }
+    ],
+    "mentions": [],
+    "hashtags": [],
+    "links": [],
+    "plainText": "Tenth\n11. Eleventh",
+    "ambiguousIndentLine": 2
+  },
+  {
+    "name": "a thematic break indented 6 columns after a paragraph in a list item",
+    "input": "- Item\n      ---",
+    "ast": [
+      {
+        "type": "list",
+        "ordered": false,
+        "start": null,
+        "items": [
+          [
+            {
+              "type": "paragraph",
+              "children": [
+                {
+                  "type": "text",
+                  "text": "Item"
+                },
+                {
+                  "type": "break"
+                },
+                {
+                  "type": "text",
+                  "text": "---"
+                }
+              ]
+            }
+          ]
+        ]
+      }
+    ],
+    "mentions": [],
+    "hashtags": [],
+    "links": [],
+    "plainText": "Item\n---",
+    "ambiguousIndentLine": 2
+  },
+  {
+    "name": "a quote marker indented 7 columns after a paragraph in a list item",
+    "input": "1. Step\n       > note",
+    "ast": [
+      {
+        "type": "list",
+        "ordered": true,
+        "start": 1,
+        "items": [
+          [
+            {
+              "type": "paragraph",
+              "children": [
+                {
+                  "type": "text",
+                  "text": "Step"
+                },
+                {
+                  "type": "break"
+                },
+                {
+                  "type": "text",
+                  "text": "> note"
+                }
+              ]
+            }
+          ]
+        ]
+      }
+    ],
+    "mentions": [],
+    "hashtags": [],
+    "links": [],
+    "plainText": "Step\n> note",
+    "ambiguousIndentLine": 2
+  },
+  {
+    "name": "a heading indented 6 columns after a paragraph in a list item",
+    "input": "- Notes:\n      # not a heading",
+    "ast": [
+      {
+        "type": "list",
+        "ordered": false,
+        "start": null,
+        "items": [
+          [
+            {
+              "type": "paragraph",
+              "children": [
+                {
+                  "type": "text",
+                  "text": "Notes:"
+                },
+                {
+                  "type": "break"
+                },
+                {
+                  "type": "text",
+                  "text": "# not a heading"
+                }
+              ]
+            }
+          ]
+        ]
+      }
+    ],
+    "mentions": [],
+    "hashtags": [],
+    "links": [],
+    "plainText": "Notes:\n# not a heading",
+    "ambiguousIndentLine": 2
+  },
+  {
+    "name": "a heading as a link destination on the next line in a list item",
+    "input": "- [r]:\n      #\n- #tag",
+    "ast": [
+      {
+        "type": "list",
+        "ordered": false,
+        "start": null,
+        "items": [
+          [],
+          [
+            {
+              "type": "paragraph",
+              "children": [
+                {
+                  "type": "hashtag",
+                  "tag": "tag",
+                  "text": "tag"
+                }
+              ]
+            }
+          ]
+        ]
+      }
+    ],
+    "mentions": [],
+    "hashtags": [
+      "tag"
+    ],
+    "links": [],
+    "plainText": "#tag",
+    "ambiguousIndentLine": 2
+  },
+  {
+    "name": "a heading as a link destination less indented than its list item, which markdown-it shows as code",
+    "input": "123.   [r]:\n     #\n       \\- @[V](user:0190a1b2-c3d4-7e5f-8a9b-0c1d2e3f4a5b)",
+    "ast": [
+      {
+        "type": "list",
+        "ordered": true,
+        "start": 123,
+        "items": [
+          [
+            {
+              "type": "paragraph",
+              "children": [
+                {
+                  "type": "text",
+                  "text": "[r]:"
+                }
+              ]
+            }
+          ]
+        ]
+      },
+      {
+        "type": "code",
+        "lang": null,
+        "text": " #\n   \\- @[V](user:0190a1b2-c3d4-7e5f-8a9b-0c1d2e3f4a5b)"
+      }
+    ],
+    "mentions": [],
+    "hashtags": [],
+    "links": [],
+    "plainText": "[r]:\n #\n   \\- @[V](user:0190a1b2-c3d4-7e5f-8a9b-0c1d2e3f4a5b)",
+    "ambiguousIndentLine": 2
+  },
+  {
     "name": "a list nested four columns in is not an ambiguous indent",
     "input": "- a\n    - b",
     "ast": [
@@ -5580,7 +5863,7 @@
   },
   {
     "name": "a URL inside link text is part of that link",
-    "input": "[see https://x.test/inner](https://x.test/outer) and [https://x.test/shown](javascript:x)",
+    "input": "[see https://x.test/inner](https://x.test/outer) and [https://x.test/a](https://x.test/b)",
     "ast": [
       {
         "type": "paragraph",
@@ -5597,7 +5880,17 @@
           },
           {
             "type": "text",
-            "text": " and https://x.test/shown"
+            "text": " and "
+          },
+          {
+            "type": "link",
+            "href": "https://x.test/b",
+            "children": [
+              {
+                "type": "text",
+                "text": "https://x.test/a"
+              }
+            ]
           }
         ]
       }
@@ -5605,9 +5898,10 @@
     "mentions": [],
     "hashtags": [],
     "links": [
-      "https://x.test/outer"
+      "https://x.test/outer",
+      "https://x.test/b"
     ],
-    "plainText": "see https://x.test/inner and https://x.test/shown"
+    "plainText": "see https://x.test/inner and https://x.test/a"
   },
   {
     "name": "URLs in HTML shown as text are links",

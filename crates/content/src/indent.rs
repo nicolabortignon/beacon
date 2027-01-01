@@ -7,10 +7,13 @@
 //! columns that starts like a list item, quote, fence, heading or thematic break can end the
 //! paragraph and the blocks around it, and then reads as indented code. CommonMark, and
 //! pulldown-cmark with it, keeps it as text of the paragraph.
+//!
+//! `packages/core/src/markdown/indent.ts` reads lines the same way for the clients.
 
 use crate::prepare::list_marker_length;
 
-/// A line that continues a paragraph or heading, read after its block quote markers.
+/// A line that continues a paragraph, heading or link definition, read after its block quote
+/// markers.
 pub(crate) struct ContinuationLine {
     /// How many block quote markers it starts with.
     pub(crate) quote_markers: usize,
@@ -21,9 +24,19 @@ pub(crate) struct ContinuationLine {
     pub(crate) text_start: usize,
 }
 
+impl ContinuationLine {
+    /// Whether the line is ambiguous in a block inside `quotes` block quotes and `items` list
+    /// items. Without a list item around, it must miss at least two of the quotes: when only the
+    /// innermost misses it, markdown-it reads it as CommonMark does.
+    pub(crate) fn is_ambiguous(&self, quotes: usize, items: usize) -> bool {
+        self.indented_block_start && (items > 0 || self.quote_markers + 2 <= quotes)
+    }
+}
+
 /// Reads `line` (without its newline) as CommonMark matches block quote markers: up to 3 columns
 /// of indentation, a `>`, and one optional space that belongs to the marker. Tab stops are every 4
-/// columns from the start of the line.
+/// columns from the start of the line. List items aren't taken into account, so a marker that a
+/// list item indents by 4 or more columns counts as text.
 pub(crate) fn read_continuation_line(line: &[u8]) -> ContinuationLine {
     let mut quote_markers = 0;
     let mut index = 0;

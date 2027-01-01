@@ -310,8 +310,7 @@ describe('nesting limit', () => {
 
 // Lines indented 4 columns after a paragraph, which markdown-it can read as code where CommonMark
 // continues the paragraph (see BeaconMarkdownExtract.ambiguousIndentLine). beacon-content's
-// robustness suite checks the same posts. It flags a few more, which markdown-it reads correctly;
-// those are null here.
+// robustness suite checks the same posts and expects the same lines.
 const INDENTS: [name: string, source: string, line: number | null][] = [
   ['a list marker after a paragraph in two quotes', '>> Hello\n    - there', 2],
   ['an ordered list marker after a paragraph in two quotes', '>> Hello\n    3. there', 2],
@@ -333,14 +332,23 @@ const INDENTS: [name: string, source: string, line: number | null][] = [
   ['a list marker after a link definition outside any block', '[foo]: /url\n    - bar', null],
   ['a list marker after a link definition in one quote', '> [r]: /u\n    2) y', null],
   ['indented code after a heading in a list item', '- # h\n    code', null],
-  // beacon-content flags these too.
-  ['a quote marker after a paragraph in two quotes', '>> Hello\n    > x', null],
-  ['a list marker after a paragraph in a list item in a quote', '> - a\n    - b', null],
-  ['a list marker indented 4 columns into a list item', '- a\n      - b', null],
-  ['an ordered list marker after a paragraph in a list item', '  1. x\n    3. y', null],
+  // markdown-it reads these as CommonMark does, as text of the paragraph; the writer most likely
+  // meant a new block.
+  ['a quote marker after a paragraph in two quotes', '>> Hello\n    > x', 2],
+  ['a list marker after a paragraph in a list item in a quote', '> - a\n    - b', 2],
+  ['a list marker indented 4 columns into a list item', '- a\n      - b', 2],
+  ['an ordered list marker after a paragraph in a list item', '  1. x\n    3. y', 2],
+  ['a list item indented under one with a two-digit number', '10. Tenth\n    11. Eleventh', 2],
+  // A link definition's destination on the next line continues the definition's paragraph.
+  ['a heading as a link destination in a list item', '- [r]:\n      #', 2],
+  ['a heading as a link destination, less indented than the list item', '123.   [r]:\n     #\n       \\- escaped', 2],
+  ['a heading as a link destination in a list item in a quote', '>    2) [r]:\n>     #\n  \t# heading\n>  \t***', 2],
+  ['a link destination on the next line outside any block', '[r]:\n    #', null],
+  // Known false positive: the quote marker that the list item indents 4 columns reads as text.
+  ['a quote continued inside a list item with a two-digit number', '10. > quoted\n    > more', 2],
 ];
 
-// Every combination of these, for both suites to check: beacon-content must flag every post
+// Every combination of these, for both suites to check: beacon-content must flag exactly the posts
 // flagged here, and reject every post that keeps a mention not shown here.
 const INDENT_FIRST_LINES = ['>> Hello', '> > Hello', '>>> Hello', '> - Hello', '- > Hello', '  1. Hello', '- 1.    Hello', '>>[r]: /u'];
 const INDENT_PREFIXES = ['    ', '\t', '     ', '   ', '>     ', '>    '];
@@ -366,9 +374,9 @@ function indentPosts(): string[] {
 // Which of those posts are flagged, and which show the mention, as `bitmap` writes them.
 // beacon-content's suite reads the same values.
 const INDENT_FLAGGED = [
-  'f3ef3e7cf7cf8ff0000000000000000cf8ff8f1ff1f3ef30000000000000000f3ef3e7cf7cf8ff000000',
-  'f3ef30000000000000000000000000000000000000000000000000000000000000000000000fff00eff1',
-  '0000000000000000000000000000000000000000000000000000cf8ff8f1ff1f3ef30000000000000000',
+  'ffff3efff7cffff0000000000000000cffff8ffff1ffff30000000000000000ffff3efff7cffff000000',
+  'ffff300000cffff8ffff1ffff3000000e0000000000c10008300007000000000000000000cffff8ffff1',
+  '8300000000000000000000000000000000000000000000000000cffff8ffff1ffff30000000000000000',
 ].join('');
 const INDENT_SHOWN = [
   '08108103003060069c00c6bd6b523103060060c00c0810852300bd6bd69c40c080080010010200294004',
@@ -402,7 +410,7 @@ describe('ambiguous indents', () => {
       shown: shown.filter(Boolean).length,
       flaggedBitmap: bitmap(flagged),
       shownBitmap: bitmap(shown),
-    }).toStrictEqual({ posts: 1008, flagged: 219, shown: 231, flaggedBitmap: INDENT_FLAGGED, shownBitmap: INDENT_SHOWN });
+    }).toStrictEqual({ posts: 1008, flagged: 339, shown: 231, flaggedBitmap: INDENT_FLAGGED, shownBitmap: INDENT_SHOWN });
   });
 });
 
