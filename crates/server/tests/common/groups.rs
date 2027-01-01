@@ -243,8 +243,8 @@ pub fn assert_no_media(post: &Value) {
     );
 }
 
-/// A post's engagement as 0.0.4's contract skeleton answers it, until track A4a loads it: no
-/// poll, no reactions, comments or views, and none of the new permissions.
+/// A post nobody has engaged with yet: no poll, no reactions, comments or views. (What the
+/// caller may do with it depends on who they are; each test checks that itself.)
 pub fn assert_no_engagement(post: &Value) {
     assert_eq!(
         fields_of(post, &["poll", "reactions", "commentCount", "seenCount"]),
@@ -263,14 +263,10 @@ pub fn assert_no_engagement(post: &Value) {
         }),
         "{post}"
     );
-    assert_eq!(
-        fields_of(&post["viewer"], &["canComment", "canReact", "canSeeSeenBy"]),
-        json!({"canComment": false, "canReact": false, "canSeeSeenBy": false}),
-        "{post}"
-    );
 }
 
-/// Both of the above: what every post answers until tracks A4a and A4b fill them in.
+/// Both of the above: a post without media that nobody has engaged with, as every post answers
+/// until track A4b loads media.
 pub fn assert_placeholders(post: &Value) {
     assert_no_media(post);
     assert_no_engagement(post);

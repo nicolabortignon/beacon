@@ -54,6 +54,8 @@ pub enum Denied {
     PrivacyWidening,
     /// The group already has [`MAX_PINNED`] pinned posts: `409 pin_limit`.
     PinLimit,
+    /// The poll is closed: `409 poll_closed`.
+    PollClosed,
 }
 
 /// A rule's answer.
@@ -69,6 +71,7 @@ impl From<Denied> for ApiError {
             Denied::LastAdmin => Self::LastAdmin,
             Denied::PrivacyWidening => Self::PrivacyWidening,
             Denied::PinLimit => Self::PinLimit,
+            Denied::PollClosed => Self::PollClosed,
         }
     }
 }
@@ -419,12 +422,17 @@ pub fn react(group: &GroupFacts, actor: &Actor) -> Decision {
     unless_archived(group)
 }
 
-/// Voting in a poll, changing or withdrawing votes: the group's members who can read the post.
-/// Never in an archived group. The poll must be open too.
-pub fn vote(group: &GroupFacts, actor: &Actor) -> Decision {
+/// Voting in a poll, changing or withdrawing votes: the group's members who can read the post,
+/// while the poll is `open`. Never in an archived group.
+pub fn vote(group: &GroupFacts, actor: &Actor, open: bool) -> Decision {
     read_engagement(group, actor)?;
     allow_if(actor.is_member(), "Only the group's members can vote.")?;
-    unless_archived(group)
+    unless_archived(group)?;
+    if open {
+        Ok(())
+    } else {
+        Err(Denied::PollClosed)
+    }
 }
 
 /// Closing a poll early: the post's author, and the group's admins and moderators. Never in an
@@ -533,7 +541,7 @@ mod group_tests {
     //! posting mode, group role and organisation role. Tables have one row per kind of group and
     //! one letter per group role (admin, moderator, member, not a member):
     //! `Y` allowed, `N` not found (404), `F` forbidden (403), `A` group archived (409),
-    //! `C` company group (409).
+    //! `C` company group (409), `X` poll closed (409).
 
     use super::*;
 
@@ -571,6 +579,7 @@ mod group_tests {
             Err(Denied::LastAdmin) => 'L',
             Err(Denied::PrivacyWidening) => 'W',
             Err(Denied::PinLimit) => 'P',
+            Err(Denied::PollClosed) => 'X',
         }
     }
 
@@ -1222,7 +1231,10 @@ mod group_tests {
 
     #[test]
     fn members_comment_react_and_vote_unless_the_group_is_archived() {
-        for rule in [comment, react, vote] {
+        fn vote_while_open(group: &GroupFacts, actor: &Actor) -> Decision {
+            vote(group, actor, true)
+        }
+        for rule in [comment, react, vote_while_open] {
             check(
                 rule,
                 &ANY_POSTING,
@@ -1239,6 +1251,26 @@ mod group_tests {
                 ],
             );
         }
+    }
+
+    #[test]
+    fn closed_polls_take_no_votes() {
+        // Only those who could vote in an open poll hear that it's closed.
+        check(
+            |g, a| vote(g, a, false),
+            &ANY_POSTING,
+            &EVERYONE,
+            [
+                ("open", "X X X F"),
+                ("open archived", "A A A F"),
+                ("closed", "X X X N"),
+                ("closed archived", "A A A N"),
+                ("secret", "X X X N"),
+                ("secret archived", "A A A N"),
+                ("company", "X X X F"),
+                ("company archived", "A A A F"),
+            ],
+        );
     }
 
     #[test]
@@ -1403,6 +1435,7 @@ mod group_tests {
                 "privacy_widening",
             ),
             (Denied::PinLimit, StatusCode::CONFLICT, "pin_limit"),
+            (Denied::PollClosed, StatusCode::CONFLICT, "poll_closed"),
         ];
         for (denied, status, code) in answers {
             let problem = ApiError::from(denied).problem();

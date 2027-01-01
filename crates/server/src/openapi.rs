@@ -32,6 +32,8 @@ use crate::http::{API_PREFIX, documented_api_routes};
         (name = "hashtags", description = "Hashtags in use."),
         (name = "comments", description = "Comments on posts, with one level of replies."),
         (name = "reactions", description = "Reactions to posts and comments, and who reacted."),
+        (name = "views", description = "Who has seen posts."),
+        (name = "polls", description = "Voting in polls, closing them, and who voted."),
     ),
     modifiers(&SecuritySchemes),
 )]

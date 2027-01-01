@@ -80,3 +80,26 @@ impl TestApp {
         body
     }
 }
+
+/// `time` from now, as RFC 3339.
+pub fn from_now(time: time::Duration) -> String {
+    (time::OffsetDateTime::now_utc() + time)
+        .format(&time::format_description::well_known::Rfc3339)
+        .unwrap()
+}
+
+impl TestApp {
+    /// Posts `body` to `group` as `by`, with `poll`, returning the post.
+    pub async fn write_poll(&self, by: &Person, group: &Value, body: &str, poll: Value) -> Value {
+        let (status, post) = answer(
+            self.send(
+                by.post(&super::groups::group_uri(group, "/posts"))
+                    .json(json!({"body": body, "poll": poll})),
+            )
+            .await,
+        )
+        .await;
+        assert_eq!(status, StatusCode::CREATED, "posting a poll: {post}");
+        post
+    }
+}

@@ -18,6 +18,7 @@ pub mod media;
 pub mod openapi;
 mod page;
 pub mod policy;
+pub mod polls;
 pub mod posts;
 pub mod reactions;
 mod server;
@@ -25,6 +26,7 @@ pub mod setup;
 mod state;
 pub mod users;
 mod validate;
+pub mod views;
 
 pub use http::app;
 pub use server::{run, serve};

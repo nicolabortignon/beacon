@@ -70,7 +70,7 @@ async fn members_post_and_anyone_who_can_read_sees_the_post(db: PgPool) {
         post["viewer"],
         json!({
             "canEdit": true, "canDelete": true, "canPin": true,
-            "canComment": false, "canReact": false, "canSeeSeenBy": false,
+            "canComment": true, "canReact": true, "canSeeSeenBy": true,
         })
     );
     let (status, seen) = answer(app.send(grace.get(&post_uri(&post, ""))).await).await;
@@ -744,7 +744,9 @@ async fn every_post_answer_carries_engagement_and_media_placeholders(db: PgPool)
 
 #[sqlx::test(migrator = "beacon_server::db::MIGRATOR")]
 #[cfg_attr(not(db_tests), ignore = "needs Postgres: set DATABASE_URL")]
-async fn new_posts_take_attachments_a_poll_and_link_preview_but_refuse_them_for_now(db: PgPool) {
+async fn new_posts_take_attachments_a_poll_and_link_preview_but_refuse_attachments_for_now(
+    db: PgPool,
+) {
     let app = TestApp::new(db);
     let _owner = app.organisation().await;
     let ada = app.person("Ada", "member").await;
@@ -771,17 +773,6 @@ async fn new_posts_take_attachments_a_poll_and_link_preview_but_refuse_them_for_
         (
             json!({"body": "Files", "attachments": [{"id": upload}]}),
             "attachments",
-        ),
-        (
-            json!({"body": "Lunch?", "poll": {"options": ["Yes", "No"]}}),
-            "poll",
-        ),
-        (
-            json!({"body": "Lunch?", "poll": {
-                "options": ["Yes", "No"], "multipleChoice": true,
-                "closesAt": "2027-01-02T12:00:00Z",
-            }}),
-            "poll",
         ),
     ];
     for (request, field) in not_yet {
@@ -865,8 +856,8 @@ async fn a_replay_ignores_the_link_preview_setting(db: PgPool) {
     .await;
     assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY);
     assert_eq!(
-        problem["errors"][0]["field"], "poll",
-        "no post has a poll yet"
+        problem["errors"][0]["field"], "Idempotency-Key",
+        "the post it created has no poll"
     );
 }
 

@@ -7,6 +7,8 @@
 //! Comments follow their post: whoever can read the post reads its comments, and who may write
 //! them is decided in [`crate::policy`].
 
+use std::collections::HashMap;
+
 use axum::Json;
 use axum::extract::{Path, State};
 use axum::http::{HeaderMap, StatusCode};
@@ -245,6 +247,30 @@ async fn load(
         .ok_or_else(|| anyhow::anyhow!("a comment vanished"))?;
     let mut comments = present(&mut *conn, vec![row], post, viewer).await?;
     Ok(comments.remove(0))
+}
+
+/// How many visible comments each of `posts` has, replies included, in one query. A reply is
+/// visible while it and its top-level comment are undeleted. Posts without comments are left
+/// out.
+pub(crate) async fn counts<'e>(
+    db: impl PgExecutor<'e>,
+    posts: &[Uuid],
+) -> Result<HashMap<Uuid, i64>, sqlx::Error> {
+    if posts.is_empty() {
+        return Ok(HashMap::new());
+    }
+    let rows: Vec<(Uuid, i64)> = sqlx::query_as(
+        "select t.post_id, (count(*) + sum(r.replies))::int8 \
+         from comments t \
+         cross join lateral (select count(*) as replies from comments r \
+                             where r.parent_id = t.id and r.deleted_at is null) r \
+         where t.post_id = any($1) and t.parent_id is null and t.deleted_at is null \
+         group by t.post_id",
+    )
+    .bind(posts)
+    .fetch_all(db)
+    .await?;
+    Ok(rows.into_iter().collect())
 }
 
 /// [`posts::check_markdown`] for a comment, on a blocking thread, since parsing up to 8,000

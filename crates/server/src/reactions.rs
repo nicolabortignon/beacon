@@ -241,6 +241,15 @@ async fn summaries<'e>(
     Ok(summaries)
 }
 
+/// The reactions to each of `posts`, as `viewer` sees them, in one query.
+pub(crate) async fn for_posts<'e>(
+    db: impl PgExecutor<'e>,
+    posts: &[Uuid],
+    viewer: Uuid,
+) -> Result<HashMap<Uuid, ReactionSummary>, ApiError> {
+    summaries(db, On::Post, posts, viewer).await
+}
+
 /// The reactions to each of `comments`, as `viewer` sees them, in one query.
 pub(crate) async fn for_comments<'e>(
     db: impl PgExecutor<'e>,

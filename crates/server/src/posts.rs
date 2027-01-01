@@ -2,6 +2,8 @@
 //! deleting and pinning. Mentions and hashtags are extracted on every write and kept in step
 //! with the body.
 
+use std::collections::HashMap;
+
 use axum::Json;
 use axum::extract::{Path, State};
 use axum::http::{HeaderMap, StatusCode};
@@ -19,11 +21,12 @@ use crate::audit::{self, Action};
 use crate::auth::rate_limit::{self, Limit};
 use crate::auth::session::AuthSession;
 use crate::content::{self, Extracted};
-use crate::engagement::{Poll, PollInput, ReactionSummary};
+use crate::engagement::{self, Poll, PollInput, PostTarget, ReactionSummary};
 use crate::groups::{self, GroupPosting, GroupPrivacy, GroupRef, GroupRole};
 use crate::http::{ApiError, ApiJson, FieldError, Problem};
 use crate::media::{Attachment, AttachmentInput, LinkPreview};
 use crate::policy::{self, Actor, GroupFacts};
+use crate::polls;
 use crate::users::{User, UserSummary};
 
 /// Longest post body, in characters (code points) after trimming.
@@ -100,24 +103,39 @@ pub(crate) struct PostExtras {
     pub can_see_seen_by: bool,
 }
 
-/// The one source of placeholders: what every post carries until tracks A4b (media) and A4a
-/// (engagement) load the real values, one query per page. No attachments, link preview or poll,
-/// no reactions, comments or views, and none of the new permissions. Each track replaces its
-/// own lines.
-pub(crate) fn placeholder_extras() -> PostExtras {
-    PostExtras {
-        // Media: track A4b.
-        attachments: Vec::new(),
-        link_preview: None,
-        // Engagement: track A4a.
-        poll: None,
-        reactions: ReactionSummary::default(),
-        comment_count: 0,
-        seen_count: 0,
-        can_comment: false,
-        can_react: false,
-        can_see_seen_by: false,
-    }
+/// What 0.0.4 adds to each of `rows`, as `viewer` sees it, loaded for all of them at once: a
+/// fixed number of queries however many posts there are. Media stays a placeholder until track
+/// A4b loads it: no attachments and no link preview.
+async fn load_extras(
+    conn: &mut PgConnection,
+    rows: &[PostRow],
+    viewer: &User,
+) -> Result<HashMap<Uuid, PostExtras>, ApiError> {
+    let targets = rows
+        .iter()
+        .map(|row| row.target(viewer))
+        .collect::<Result<Vec<_>, _>>()?;
+    let mut engagement = engagement::for_posts(conn, &targets, viewer).await?;
+    Ok(rows
+        .iter()
+        .map(|row| {
+            let engagement = engagement.remove(&row.id).unwrap_or_default();
+            let extras = PostExtras {
+                // Media: track A4b.
+                attachments: Vec::new(),
+                link_preview: None,
+                // Engagement.
+                poll: engagement.poll,
+                reactions: engagement.reactions,
+                comment_count: engagement.comment_count,
+                seen_count: engagement.seen_count,
+                can_comment: engagement.can_comment,
+                can_react: engagement.can_react,
+                can_see_seen_by: engagement.can_see_seen_by,
+            };
+            (row.id, extras)
+        })
+        .collect())
 }
 
 /// A post as stored, with its group and the caller's role in that group.
@@ -192,12 +210,22 @@ impl PostRow {
         Ok(policy::read_posts(&self.facts(), &self.actor(viewer)?)?)
     }
 
-    /// The post as `viewer` sees it, with what they may do with it.
-    pub fn into_post(self, viewer: &User) -> Result<Post, ApiError> {
+    /// What the rules about what's attached to the post need to know.
+    fn target(&self, viewer: &User) -> Result<PostTarget, ApiError> {
+        Ok(PostTarget {
+            id: self.id,
+            group_id: self.group_id,
+            author_id: self.author_id,
+            facts: self.facts(),
+            actor: self.actor(viewer)?,
+        })
+    }
+
+    /// The post as `viewer` sees it, with what 0.0.4 adds to it and what they may do with it.
+    fn into_post(self, viewer: &User, extras: PostExtras) -> Result<Post, ApiError> {
         let facts = self.facts();
         let actor = self.actor(viewer)?;
         let is_author = self.author_id == viewer.id;
-        let extras = placeholder_extras();
         Ok(Post {
             viewer: PostViewer {
                 can_edit: policy::edit_post(&facts, &actor, is_author).is_ok(),
@@ -233,9 +261,32 @@ impl PostRow {
     }
 }
 
-/// Turns rows into posts as `viewer` sees them.
-pub(crate) fn into_posts(rows: Vec<PostRow>, viewer: &User) -> Result<Vec<Post>, ApiError> {
-    rows.into_iter().map(|row| row.into_post(viewer)).collect()
+/// Turns rows into posts as `viewer` sees them, loading what 0.0.4 adds to them for all of them
+/// at once (see [`load_extras`]).
+pub(crate) async fn into_posts(
+    conn: &mut PgConnection,
+    rows: Vec<PostRow>,
+    viewer: &User,
+) -> Result<Vec<Post>, ApiError> {
+    let mut extras = load_extras(conn, &rows, viewer).await?;
+    rows.into_iter()
+        .map(|row| {
+            let extras = extras
+                .remove(&row.id)
+                .ok_or_else(|| anyhow::anyhow!("a post's extras are missing"))?;
+            row.into_post(viewer, extras)
+        })
+        .collect()
+}
+
+/// [`into_posts`] for a single post.
+pub(crate) async fn into_post(
+    conn: &mut PgConnection,
+    row: PostRow,
+    viewer: &User,
+) -> Result<Post, ApiError> {
+    let mut posts = into_posts(conn, vec![row], viewer).await?;
+    Ok(posts.remove(0))
 }
 
 /// The post `id`, deleted or not, with `viewer`'s role in its group.
@@ -339,23 +390,16 @@ const NOTHING_TO_CHANGE: &str = "Change the body, the attachments or the link pr
 /// What posts can't carry until their track lands.
 const NOT_AVAILABLE_YET: &str = "Not available yet.";
 
-/// Refuses what posts can't carry yet: attachments (until track A4b) and polls (until track
-/// A4a). An empty list of attachments and a `null` poll ask for nothing, so they're fine.
-fn refuse_unavailable(
-    attachments: Option<&[AttachmentInput]>,
-    poll: Option<&PollInput>,
-) -> Result<(), ApiError> {
-    let mut errors = Vec::new();
+/// Refuses what posts can't carry yet: attachments (until track A4b). An empty list of
+/// attachments asks for nothing, so it's fine.
+fn refuse_unavailable(attachments: Option<&[AttachmentInput]>) -> Result<(), ApiError> {
     if attachments.is_some_and(|attachments| !attachments.is_empty()) {
-        errors.push(FieldError::new("attachments", NOT_AVAILABLE_YET));
-    }
-    if poll.is_some() {
-        errors.push(FieldError::new("poll", NOT_AVAILABLE_YET));
-    }
-    if errors.is_empty() {
-        Ok(())
+        Err(ApiError::Validation(vec![FieldError::new(
+            "attachments",
+            NOT_AVAILABLE_YET,
+        )]))
     } else {
-        Err(ApiError::Validation(errors))
+        Ok(())
     }
 }
 
@@ -592,12 +636,13 @@ enum Earlier {
     Different,
 }
 
-/// What `auth`'s user posted with `key`, compared with posting `body` to `group`.
+/// What `auth`'s user posted with `key`, compared with posting `body` and `poll` to `group`.
 async fn posted_with(
     auth: &AuthSession,
     key: &str,
     group: Uuid,
     body: &str,
+    poll: Option<&PollInput>,
 ) -> Result<Earlier, ApiError> {
     let row = sqlx::query_as::<_, PostRow>(concat!(
         select_posts!(),
@@ -621,8 +666,15 @@ async fn posted_with(
     if row.group_id != group || first_body != normalise_body(body) {
         return Ok(Earlier::Different);
     }
+    // Once edited, only the body is compared (with the body it was first written with).
+    if row.edited_at.is_none() && !polls::same_as_created(&auth.db, row.id, poll).await? {
+        return Ok(Earlier::Different);
+    }
     row.readable_by(&auth.user)?;
-    Ok(Earlier::Same(Box::new(row.into_post(&auth.user)?)))
+    let mut conn = auth.db.acquire().await?;
+    Ok(Earlier::Same(Box::new(
+        into_post(&mut conn, row, &auth.user).await?,
+    )))
 }
 
 fn reused_key() -> ApiError {
@@ -671,13 +723,15 @@ pub(crate) async fn create(
     headers: HeaderMap,
     ApiJson(request): ApiJson<CreatePostRequest>,
 ) -> Result<Response, ApiError> {
-    refuse_unavailable(request.attachments.as_deref(), request.poll.as_ref())?;
+    refuse_unavailable(request.attachments.as_deref())?;
     let checked = check_body_in_background(request.body.clone()).await?;
     let key = idempotency_key(&headers);
     // A group the caller can't see is a 404 before anything is said about the request.
     let group = groups::visible(&auth, &id).await?;
     let earlier = match &key {
-        Ok(Some(key)) => posted_with(&auth, key, group.id, &request.body).await?,
+        Ok(Some(key)) => {
+            posted_with(&auth, key, group.id, &request.body, request.poll.as_ref()).await?
+        }
         _ => Earlier::Nothing,
     };
     if let Earlier::Same(post) = earlier {
@@ -692,6 +746,7 @@ pub(crate) async fn create(
         return Err(reused_key());
     }
     let (body, extracted) = checked?;
+    let poll = polls::validate(request.poll.as_ref())?;
     state
         .rate_limiter()
         .check(&[(Limit::Create, rate_limit::user_key(auth.user.id))])?;
@@ -711,21 +766,22 @@ pub(crate) async fn create(
         // A request with the same key got there first.
         drop(tx);
         let key = key.as_deref().unwrap_or_default();
-        return match posted_with(&auth, key, group.id, &body).await? {
+        return match posted_with(&auth, key, group.id, &body, request.poll.as_ref()).await? {
             Earlier::Same(post) => Ok((StatusCode::OK, Json(post)).into_response()),
             Earlier::Different => Err(reused_key()),
             Earlier::Nothing => Err(anyhow::anyhow!("the post with this key vanished").into()),
         };
     };
+    polls::create(&mut tx, post_id, poll.as_ref()).await?;
     save_extracted(&mut tx, post_id, group.id, &extracted).await?;
     sqlx::query("update groups set last_post_at = now() where id = $1")
         .bind(group.id)
         .execute(&mut *tx)
         .await?;
-    let post = load(&mut *tx, post_id, auth.user.id)
+    let row = load(&mut *tx, post_id, auth.user.id)
         .await?
-        .ok_or_else(|| anyhow::anyhow!("a new post vanished"))?
-        .into_post(&auth.user)?;
+        .ok_or_else(|| anyhow::anyhow!("a new post vanished"))?;
+    let post = into_post(&mut tx, row, &auth.user).await?;
     tx.commit().await?;
     Ok((StatusCode::CREATED, Json(post)).into_response())
 }
@@ -750,11 +806,12 @@ pub(crate) async fn create(
 )]
 pub(crate) async fn get(auth: AuthSession, Path(id): Path<String>) -> Result<Json<Post>, ApiError> {
     let id: Uuid = id.parse().map_err(|_| ApiError::NotFound)?;
-    let post = load(&auth.db, id, auth.user.id)
+    let mut conn = auth.db.acquire().await?;
+    let post = load(&mut *conn, id, auth.user.id)
         .await?
         .ok_or(ApiError::NotFound)?;
     post.readable_by(&auth.user)?;
-    Ok(Json(post.into_post(&auth.user)?))
+    Ok(Json(into_post(&mut conn, post, &auth.user).await?))
 }
 
 /// Edit a post
@@ -788,7 +845,7 @@ pub(crate) async fn update(
     if request.body.is_none() && request.attachments.is_none() && request.link_preview.is_none() {
         return Err(ApiError::invalid("body", NOTHING_TO_CHANGE));
     }
-    refuse_unavailable(request.attachments.as_deref(), None)?;
+    refuse_unavailable(request.attachments.as_deref())?;
     let checked = match request.body {
         Some(body) => Some(check_body_in_background(body).await?),
         None => None,
@@ -824,10 +881,10 @@ pub(crate) async fn update(
             save_extracted(&mut tx, current.id, current.group_id, &extracted).await?;
         }
     }
-    let post = load(&mut *tx, current.id, auth.user.id)
+    let row = load(&mut *tx, current.id, auth.user.id)
         .await?
-        .ok_or(ApiError::NotFound)?
-        .into_post(&auth.user)?;
+        .ok_or(ApiError::NotFound)?;
+    let post = into_post(&mut tx, row, &auth.user).await?;
     tx.commit().await?;
     Ok(Json(post))
 }
@@ -989,10 +1046,10 @@ async fn set_pinned(auth: AuthSession, id: &str, pin: bool) -> Result<Json<Post>
         )
         .await?;
     }
-    let post = load(&mut *tx, post.id, auth.user.id)
+    let row = load(&mut *tx, post.id, auth.user.id)
         .await?
-        .ok_or(ApiError::NotFound)?
-        .into_post(&auth.user)?;
+        .ok_or(ApiError::NotFound)?;
+    let post = into_post(&mut tx, row, &auth.user).await?;
     tx.commit().await?;
     Ok(Json(post))
 }

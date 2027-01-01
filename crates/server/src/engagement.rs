@@ -6,6 +6,8 @@
 //! Everything attached to a post follows the post: when the caller can't read it, whatever they
 //! ask about it answers `404 not_found` (see [`crate::policy::read_engagement`]).
 
+use std::collections::HashMap;
+
 use serde::{Deserialize, Serialize};
 use sqlx::{PgConnection, PgExecutor};
 use time::OffsetDateTime;
@@ -119,12 +121,18 @@ pub struct PollInput {
 pub(crate) struct PostTarget {
     pub id: Uuid,
     pub group_id: Uuid,
+    pub author_id: Uuid,
     pub facts: GroupFacts,
     /// The caller, in the post's group.
     pub actor: Actor,
 }
 
 impl PostTarget {
+    /// Whether the caller wrote the post.
+    pub fn by(&self, user: &User) -> bool {
+        self.author_id == user.id
+    }
+
     /// Refuses unless the caller may read what's attached to the post.
     pub fn readable(&self) -> Result<(), ApiError> {
         Ok(policy::read_engagement(&self.facts, &self.actor)?)
@@ -151,6 +159,7 @@ impl CommentTarget {
 struct PostTargetRow {
     post_id: Uuid,
     group_id: Uuid,
+    post_author_id: Uuid,
     #[sqlx(try_from = "String")]
     privacy: GroupPrivacy,
     #[sqlx(try_from = "String")]
@@ -165,6 +174,7 @@ impl PostTargetRow {
         Ok(PostTarget {
             id: self.post_id,
             group_id: self.group_id,
+            author_id: self.post_author_id,
             facts: GroupFacts {
                 privacy: self.privacy,
                 posting: self.posting,
@@ -192,7 +202,7 @@ struct CommentTargetRow {
 /// membership `vm` left-joined, as a literal for `concat!`.
 macro_rules! post_target_columns {
     () => {
-        "p.id as post_id, p.group_id, g.privacy, g.posting, \
+        "p.id as post_id, p.group_id, p.author_id as post_author_id, g.privacy, g.posting, \
          g.is_company, g.archived_at is not null as archived, vm.role as viewer_role"
     };
 }
@@ -223,6 +233,29 @@ pub(crate) async fn load_post<'e>(
     .fetch_optional(db)
     .await?;
     row.map(|row| row.into_target(viewer)).transpose()
+}
+
+/// The undeleted posts among `ids`, with what the rules need to know about `viewer` in their
+/// groups. IDs of posts that don't exist, or were deleted, are left out.
+pub(crate) async fn load_posts<'e>(
+    db: impl PgExecutor<'e>,
+    ids: &[Uuid],
+    viewer: &User,
+) -> Result<Vec<PostTarget>, ApiError> {
+    let rows: Vec<PostTargetRow> = sqlx::query_as(concat!(
+        "select ",
+        post_target_columns!(),
+        " from posts p ",
+        post_target_joins!(),
+        "where p.id = any($2) and p.deleted_at is null"
+    ))
+    .bind(viewer.id)
+    .bind(ids)
+    .fetch_all(db)
+    .await?;
+    rows.into_iter()
+        .map(|row| row.into_target(viewer))
+        .collect()
 }
 
 /// The visible comment `id`, with its post and what the rules need to know about `viewer`.
@@ -360,4 +393,52 @@ pub(crate) async fn lock_comment(
         .ok_or(ApiError::NotFound)?;
     allowed(&comment)?;
     Ok(comment)
+}
+
+// What engagement adds to posts.
+
+/// What a post's engagement adds to it, as the caller sees it.
+#[derive(Debug, Clone, Default, PartialEq)]
+pub(crate) struct PostEngagement {
+    pub poll: Option<Poll>,
+    pub reactions: ReactionSummary,
+    pub comment_count: i64,
+    pub seen_count: i64,
+    pub can_comment: bool,
+    pub can_react: bool,
+    pub can_see_seen_by: bool,
+}
+
+/// The engagement of each of `posts` (all readable by `viewer`), as `viewer` sees it, in a
+/// fixed number of queries however many posts there are: one each for reactions, comments and
+/// views, and two for polls.
+pub(crate) async fn for_posts(
+    conn: &mut PgConnection,
+    posts: &[PostTarget],
+    viewer: &User,
+) -> Result<HashMap<Uuid, PostEngagement>, ApiError> {
+    if posts.is_empty() {
+        return Ok(HashMap::new());
+    }
+    let ids: Vec<Uuid> = posts.iter().map(|post| post.id).collect();
+    let mut reactions = crate::reactions::for_posts(&mut *conn, &ids, viewer.id).await?;
+    let comments = crate::comments::counts(&mut *conn, &ids).await?;
+    let views = crate::views::counts(&mut *conn, &ids).await?;
+    let mut polls = crate::polls::for_posts(&mut *conn, posts, viewer).await?;
+    Ok(posts
+        .iter()
+        .map(|post| {
+            let engagement = PostEngagement {
+                poll: polls.remove(&post.id),
+                reactions: reactions.remove(&post.id).unwrap_or_default(),
+                comment_count: comments.get(&post.id).copied().unwrap_or(0),
+                seen_count: views.get(&post.id).copied().unwrap_or(0),
+                can_comment: policy::comment(&post.facts, &post.actor).is_ok(),
+                can_react: policy::react(&post.facts, &post.actor).is_ok(),
+                can_see_seen_by: policy::see_seen_by(&post.facts, &post.actor, post.by(viewer))
+                    .is_ok(),
+            };
+            (post.id, engagement)
+        })
+        .collect())
 }
