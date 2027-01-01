@@ -172,6 +172,31 @@ describe('admin: manage people', () => {
     }
   });
 
+  it('leads owners on to Sample data, marking the page they’re on', async () => {
+    const {user, router} = renderAdmin(owner);
+
+    const nav = await screen.findByRole('navigation', {name: 'Admin'});
+    const people = within(nav).getByRole('link', {name: 'People'});
+    const sampleData = within(nav).getByRole('link', {name: 'Sample data'});
+    expect(people.getAttribute('aria-current')).toBe('page');
+    expect(sampleData.getAttribute('aria-current')).toBeNull();
+
+    await user.click(sampleData);
+
+    expect(await screen.findByRole('heading', {level: 1, name: 'Sample data'})).toBeDefined();
+    expect(router.state.location.pathname).toBe('/admin/sample-data');
+    expect(sampleData.getAttribute('aria-current')).toBe('page');
+    expect(people.getAttribute('aria-current')).toBeNull();
+  });
+
+  it('leaves Sample data out for admins, as it is for owners only', async () => {
+    renderAdmin(admin);
+
+    await screen.findByRole('heading', {level: 1, name: 'Manage people'});
+    expect(screen.queryByRole('navigation', {name: 'Admin'})).toBeNull();
+    expect(screen.queryByRole('link', {name: 'Sample data'})).toBeNull();
+  });
+
   it('tells members that Admin is not for them', async () => {
     const {api} = renderAdmin(member);
 

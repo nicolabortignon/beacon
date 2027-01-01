@@ -32,7 +32,11 @@ pub async fn run(config: Config) -> anyhow::Result<()> {
         .with_public_url(config.public_url.clone())
         .with_trusted_proxies(config.trusted_proxies.clone())
         .with_media(media.clone())
-        .with_link_previews(link_previews);
+        .with_link_previews(link_previews)
+        .with_sample_data(config.sample_data);
+    if config.sample_data {
+        tracing::info!("owners may add and remove sample data (BEACON_SAMPLE_DATA=on)");
+    }
     let index = state.web_dir().join("index.html");
     if !index.is_file() {
         tracing::warn!(

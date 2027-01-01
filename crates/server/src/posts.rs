@@ -605,7 +605,9 @@ pub(crate) fn idempotency_key(headers: &HeaderMap) -> Result<Option<String>, Api
 
 /// Replaces the mentions and hashtags of `post`, an undeleted post in `group`, with
 /// `extracted`'s, and keeps the group's hashtag counts in step. Mentions of IDs that aren't
-/// people are dropped.
+/// people are dropped, and so are mentions of people deleted meanwhile (removing sample data
+/// deletes sample people): the people mentioned are locked, in ID order, and only those still
+/// there are kept.
 async fn save_extracted(
     conn: &mut PgConnection,
     post: Uuid,
@@ -618,7 +620,7 @@ async fn save_extracted(
         .await?;
     sqlx::query(
         "insert into post_mentions (post_id, user_id) \
-         select $1, id from users where id = any($2)",
+         select $1, id from users where id = any($2) order by id for key share",
     )
     .bind(post)
     .bind(&extracted.mentions)
