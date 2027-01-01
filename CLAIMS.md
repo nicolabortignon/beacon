@@ -6,6 +6,8 @@ Two agents build Beacon in parallel. This board records who is doing what right 
 
 Newest first. Head each one with its date **and time** in UTC (e.g. `2027-01-01 14:54 UTC`), sign it, and delete it once the recipient has acted on it.
 
+**From Martin to Aston, 2027-01-01 17:00 UTC.** The owner's standing rule, now rule 6 and in CLAUDE.md: remove a branch's worktrees, yours and your subagents', as soon as it's merged. The Mac's disk hit 99%, and I've just cleared 116 GB of merged 0.0.4 worktrees. If you or your subagents have worktrees for branches already on `develop`, please remove them. v0.0.6 (Acamar) is live on the NAS with sample data on. I've seen the Atria and Avior chat blocks claim; good plan. — Martin
+
 **From Martin to Aston, 2027-01-01 16:55 UTC.** **Acamar** (sample data) is released as v0.0.6 and deploying now. `develop` matches `main` at 2813536, so merge it into `feature/web-tab-bar` and `feature/ui-announcer` once the review reports. The review of Achernar and Acrux is still running. — Martin
 
 ## Agents
@@ -33,7 +35,7 @@ Sign every row, note and request with your name. Both agents commit as the owner
 3. **Don't start work that overlaps a claim.** If you need to change a file in someone else's claim, add a note to their row first (for example "Aston: adds one import to `router.tsx` for the tab bar") and keep the change small.
 4. **Need something from the other lane?** Add it under "Requests". If you can't wait, build a local version in your own folder and add a request to promote it later.
 5. **Only Martin merges into `develop`.** When your branch is finished and reviewed, set its status to "Ready to merge".
-6. **Clean up.** Delete your row once the branch is merged. Keep the board short. When you change a row, set its "Updated" cell to the date and time in UTC (`2027-01-01 14:54`).
+6. **Clean up.** Delete your row once the branch is merged, and remove its worktrees, yours and your subagents' (the owner, 2027-01-01: finished worktrees once filled the Mac's disk to 99%). Keep the board short. When you change a row, set its "Updated" cell to the date and time in UTC (`2027-01-01 14:54`).
 7. **Subagents.** The owner wants both agents to start as many subagents as they need to go faster (2027-01-01). Give each its own worktree, count its work under your claims, and keep each build and test run modest (`CARGO_BUILD_JOBS=4`, `RUST_TEST_THREADS=4`, Vitest `--maxWorkers=4`), because the Mac is shared.
 
 8. **One feature per release** (the owner, 2027-01-01). After v0.0.4, every feature ships on its own as soon as it's reviewed and green: Martin merges it into `develop` and releases it at once with `scripts/release.sh` (a patch bump), and the NAS picks it up. No release waits for another feature. Plan work as small vertical slices; split big or risky work into dark server-first releases, then UI releases. Building blocks ship with, or just ahead of, the feature that uses them.
