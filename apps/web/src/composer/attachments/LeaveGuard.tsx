@@ -140,8 +140,9 @@ function Blocker({what, when, settling = false, hasFailed, onLeave}: LeaveGuardP
           autoFocusButton="cancel"
           onPrimaryAction={() => {
             const go = takeSignOut();
-            // The uploads are deleted first, while the session can still do it.
-            void settledWithin(Promise.resolve(onLeave()), SIGN_OUT_WAITS_MS).then(() => go?.());
+            // The uploads are deleted first, while the session can still do it. A throw, even a
+            // synchronous one, still signs out.
+            void settledWithin(Promise.resolve().then(onLeave), SIGN_OUT_WAITS_MS).then(() => go?.());
           }}>
           {`${copy.waiting} If you sign out now, ${copy.lost}`}
         </AlertDialog>
