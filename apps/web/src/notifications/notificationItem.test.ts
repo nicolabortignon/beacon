@@ -37,6 +37,15 @@ describe('notificationItem', () => {
     expect(item.href).toBe(`/posts/${postId(1)}`);
   });
 
+  it('carries the actor’s account ID, so their initials have their own colour', () => {
+    const notification = notificationFixture(1);
+
+    expect(notificationItem(notification)).toMatchObject({
+      actorName: notification.actor.displayName,
+      actorId: notification.actor.id
+    });
+  });
+
   it('keeps the excerpt, the time and whether it’s been read', () => {
     const unread = notificationItem(notificationFixture(1, {excerpt: 'Launch on Friday?'}));
     const read = notificationItem(
