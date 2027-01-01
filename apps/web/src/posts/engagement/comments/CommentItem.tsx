@@ -150,23 +150,26 @@ export function CommentItem({comment, onReply, now}: CommentItemProps) {
 
   const remove = useMutation({
     mutationFn: () => engagementApi.deleteComment(comment.id),
-    onSuccess: async () => {
-      const next = focusAfterRemoving(rootRef.current);
-      await writeOverFetches(queryClient, commentFilters(comment), () => {
-        removeComment(queryClient, comment);
-        commentRemoved(queryClient, comment);
-      });
-      toast('positive', isReply ? 'Reply deleted.' : 'Comment deleted.');
-      requestAnimationFrame(() => next?.focus());
-    },
-    onError: error =>
-      toast(
-        'negative',
-        `The ${noun} wasn’t deleted. ${errorMessage(error, {
-          not_found: 'It may have been deleted already.'
-        })}`
-      )
+    onSuccess: () => takeAway('positive', isReply ? 'Reply deleted.' : 'Comment deleted.'),
+    onError: error => {
+      // Deleted already, by someone else or with its thread: it goes here too.
+      if (problemOf(error)?.code === 'not_found') {
+        return takeAway('info', `The ${noun} had been deleted already.`);
+      }
+      toast('negative', `The ${noun} wasn’t deleted. ${errorMessage(error)}`);
+    }
   });
+
+  /** Takes the comment away here, moving focus to the one that takes its place, and says so. */
+  async function takeAway(variant: 'positive' | 'info', message: string) {
+    const next = focusAfterRemoving(rootRef.current);
+    await writeOverFetches(queryClient, commentFilters(comment), () => {
+      removeComment(queryClient, comment);
+      commentRemoved(queryClient, comment);
+    });
+    toast(variant, message);
+    requestAnimationFrame(() => next?.focus());
+  }
 
   const hasMenu = !pending && !isEditing && (viewer.canEdit || viewer.canDelete);
   return (

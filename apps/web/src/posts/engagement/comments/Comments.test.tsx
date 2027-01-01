@@ -542,6 +542,24 @@ describe('Comments', () => {
     await waitFor(() => expect(document.activeElement).toBe(within(next).getAllByRole('link')[0]));
   });
 
+  it('takes away a comment that was deleted already, when asked to delete it', async () => {
+    const {user, commentCount} = renderComments({
+      [LIST]: () =>
+        json(commentsPageFixture([commentFixture(1, {viewer: {canDelete: true}}), commentFixture(2)])),
+      'DELETE /api/v1/comments/:id': () => problem(404, 'not_found')
+    });
+    const list = await commentList();
+
+    await user.click(within(list).getByRole('button', {name: /^Actions for the comment/}));
+    await user.click(await screen.findByRole('menuitem', {name: 'Delete…'}));
+    const dialog = await screen.findByRole('alertdialog', {name: 'Delete this comment?'});
+    await user.click(within(dialog).getByRole('button', {name: 'Delete'}));
+
+    await waitFor(() => expect(bodies(list)).toEqual(['Comment number 2']));
+    expect(commentCount()).toBe(1);
+    expect(await screen.findByText('The comment had been deleted already.')).toBeDefined();
+  });
+
   it('edits a comment in place', async () => {
     const {api, user} = renderComments({
       [LIST]: () =>
