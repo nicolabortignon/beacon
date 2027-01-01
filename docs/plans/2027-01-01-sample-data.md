@@ -1,6 +1,6 @@
 # Beacon sample data: implementation plan
 
-> **For Claude:** one track (`feature/sample-data`, from `feature/integrate-0.0.4`), test-first (superpowers:test-driven-development). The server and the web page can run in parallel once the contract is pushed. Ships with v0.0.4.
+> **For Claude:** one track (`feature/sample-data`, from `feature/integrate-0.0.4`), test-first (superpowers:test-driven-development). The server and the web page can run in parallel once the contract is pushed. Built for v0.0.4; ships on its own as v0.0.6, after v0.0.4 and its v0.0.5 hotfix.
 
 **Goal:** the owner asked to "populate the current org with fake users, reporting lines, etc." The staging org on the NAS is real, and agents can't run database commands there, so this is a server feature that an org owner starts from the web admin area: it adds a realistic, clearly marked sample organisation (people, a reporting tree, groups, posts, comments, reactions, polls and views) and removes it again exactly.
 
@@ -62,6 +62,7 @@ export interface AddSampleDataRequest { people: SampleDataSize }
 - `POST` and `DELETE` check everything, record the new state and answer `202`; a spawned task does the work.
 - **Liveness.** The task holds a Postgres advisory lock (`pg_advisory_lock(LOCK_CLASS, LOCK_KEY)`) on a connection taken out of the pool for the whole run. `GET` checks `pg_locks` (it never takes the lock), so a run whose server restarted or crashed (its connection, and lock, gone) shows as `failed`: "The server stopped before sample data was added, so nothing was kept. Try again." (or "…was removed, so nothing was deleted. Remove it again."). That works with several replicas too.
 - **Atomic.** Adding is one transaction, and so is removing. Progress goes to the status table through other connections, so `GET` sees it. The final status and the audit entry commit with the data.
+- **Never waits on the pool holding rows.** Requests waiting for the rows a run has locked can hold every connection of the pool. Progress is only for show, so a progress write that gets no connection within 100 ms is skipped. A failed or refused run records its status on its own connection, which rolls its transaction back first (freeing its rows), with the run lock still held; only if that connection is broken does it try the pool, once the lock has gone.
 - **Status table** (`sample_data`, one row; no row means `none`): state, people, progress, step, counts, message, started_at, finished_at.
 
 ### Migration `0007_sample_data.sql`
@@ -115,9 +116,9 @@ What stays: every real account, group and membership outside sample groups, and 
 - Real posts removed with sample groups have their attachments detached (and the `post_attachments` rows deleted), as editing a post does: the hourly clean-up deletes the files after 30 days, so removal itself touches no file.
 - **Refused while real people report to sample people.** Deleting their managers would change real rows (the key sets `manager_id` to null). Nothing writes reporting lines yet, but a directory sync might: the run fails, deleting nothing, with "Nothing was removed: 1 real person reports to a sample person. Give them another manager, then remove sample data again."
 - **Real groups keep a real admin.** In a real group, sample admins don't count towards its last admin (as deactivated admins don't), so a real admin can't leave one with only sample admins, which removal would leave with none.
-- **View reports** lock the posts they name (`for key share`, in ID order) and record only those still there, so a batch naming a post removal has just deleted records the rest.
+- **View reports** lock the posts they name (`for key share`, in ID order) and record only those still there, so a batch naming a post removal has just deleted records the rest. Saving a post's or comment's mentions does the same with the people mentioned, so mentioning a sample person as they're removed drops that mention instead of failing.
 - **Hashtag counts** of groups that stay are worked out before deleting (reading only) and changed last, just before the audit entry and the commit, as adding does, so Everyone's count rows are locked only for the final statements.
-- **Every foreign key** into people, groups, posts, comments, polls, poll options and media is listed in a test with what removal does about it; a new one fails the test until removal accounts for it.
+- **Every foreign key** in the schema is listed in a test with its delete action and what removal does about it; a new key, or a changed delete action, fails the test until removal accounts for it.
 
 ### Web (`apps/web`, feature folders)
 - **`routes/admin-sample-data.tsx`** at `/admin/sample-data`, for owners only (others are told only owners can use it), linked from the admin area (`AdminLayout` in `routes/admin-people.tsx`, owners only). The side navigation belongs to Aston's app shell and isn't changed.
