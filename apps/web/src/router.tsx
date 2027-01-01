@@ -48,6 +48,10 @@ const pages = {
   ),
   admin: lazyRouteComponent(() => import('./routes/admin-people'), 'AdminLayout'),
   adminPeople: lazyRouteComponent(() => import('./routes/admin-people'), 'AdminPeoplePage'),
+  adminSampleData: lazyRouteComponent(
+    () => import('./routes/admin-sample-data'),
+    'AdminSampleDataPage'
+  ),
   signIn: lazyRouteComponent(() => import('./routes/sign-in'), 'SignInPage'),
   setup: lazyRouteComponent(() => import('./routes/setup'), 'SetupPage'),
   invite: lazyRouteComponent(() => import('./routes/invite'), 'InvitePage')
@@ -230,6 +234,12 @@ const adminPeopleRoute = createRoute({
   component: pages.adminPeople
 });
 
+const adminSampleDataRoute = createRoute({
+  getParentRoute: () => adminRoute,
+  path: 'sample-data',
+  component: pages.adminSampleData
+});
+
 /**
  * Any other address, shown inside the app frame so the navigation stays available. (The router's
  * not-found handling would fall back to the root route here, because the frame is a pathless
@@ -288,7 +298,7 @@ const routeTree = rootRoute.addChildren([
     peopleRoute,
     personRoute,
     settingsRoute.addChildren([settingsIndexRoute, profileSettingsRoute, securitySettingsRoute]),
-    adminRoute.addChildren([adminIndexRoute, adminPeopleRoute]),
+    adminRoute.addChildren([adminIndexRoute, adminPeopleRoute, adminSampleDataRoute]),
     unknownPageRoute
   ]),
   signInRoute,
