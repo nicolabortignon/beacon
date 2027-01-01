@@ -37,6 +37,7 @@ const pages = {
   group: lazyRouteComponent(() => import('./routes/group'), 'GroupPage'),
   people: lazyRouteComponent(() => import('./routes/people'), 'PeoplePage'),
   person: lazyRouteComponent(() => import('./routes/person'), 'PersonPage'),
+  me: lazyRouteComponent(() => import('./routes/me'), 'MePage'),
   settings: lazyRouteComponent(() => import('./routes/settings'), 'SettingsLayout'),
   profileSettings: lazyRouteComponent(
     () => import('./routes/settings-profile'),
@@ -168,6 +169,25 @@ const chatRoute = createRoute({
       description="Your conversations with colleagues and groups will appear here."
     />
   )
+});
+
+const notificationsRoute = createRoute({
+  getParentRoute: () => shellRoute,
+  path: 'notifications',
+  component: () => (
+    <ComingSoon
+      title="Notifications"
+      heading="Notifications are on their way"
+      description="Mentions, replies and announcements will appear here."
+    />
+  )
+});
+
+// The Me tab on narrow screens: your profile, People, settings, Admin and signing out.
+const meRoute = createRoute({
+  getParentRoute: () => shellRoute,
+  path: 'me',
+  component: pages.me
 });
 
 const peopleRoute = createRoute({
@@ -303,6 +323,8 @@ const routeTree = rootRoute.addChildren([
     groupsRoute,
     groupRoute,
     chatRoute,
+    notificationsRoute,
+    meRoute,
     peopleRoute,
     personRoute,
     settingsRoute.addChildren([settingsIndexRoute, profileSettingsRoute, securitySettingsRoute]),
