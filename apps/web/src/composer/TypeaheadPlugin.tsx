@@ -314,7 +314,7 @@ function SuggestionContent({suggestion}: {suggestion: Suggestion}) {
     const {person} = suggestion;
     return (
       <>
-        <Initials name={person.displayName} />
+        <Initials name={person.displayName} id={person.id} />
         <span className={optionText}>
           <span>{person.displayName}</span>
           {roleLine(person) && <span className={metadata}>{roleLine(person)}</span>}
