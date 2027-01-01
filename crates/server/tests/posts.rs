@@ -1,15 +1,21 @@
 //! Posts: `POST /groups/{id}/posts`, `GET`/`PATCH`/`DELETE /posts/{id}`, pinning, idempotent
-//! creates, mentions, hashtags and revisions, and the creation rate limit.
+//! creates, mentions, hashtags and revisions, the creation rate limit, and what waits for a
+//! group's lock.
 //!
 //! Needs Postgres: set `DATABASE_URL` (see `deploy/compose.dev.yaml`).
 
 mod common;
 
+use std::time::Duration;
+
 use axum::http::{HeaderName, StatusCode, header};
 use common::accounts::{Call, TestApp};
-use common::groups::{Person, answer, assert_placeholders, code, group_uri, id_of, post_uri};
+use common::groups::{
+    Person, answer, assert_placeholders, code, group_uri, id_of, post_uri, send_in_background,
+};
 use serde_json::{Value, json};
-use sqlx::PgPool;
+use sqlx::postgres::{PgConnectOptions, PgPoolOptions};
+use sqlx::{Connection, PgConnection, PgPool};
 use uuid::Uuid;
 
 fn posting(by: &Person, group: &Value, body: &str) -> Call {
@@ -19,6 +25,39 @@ fn posting(by: &Person, group: &Value, body: &str) -> Call {
 
 fn with_key(call: Call, key: &str) -> Call {
     call.header(HeaderName::from_static("idempotency-key"), key)
+}
+
+/// Locks the group's row on a connection of the test's own, as a transaction busy with the group
+/// would, until the returned transaction commits or is dropped.
+async fn lock_group<'c>(
+    connection: &'c mut PgConnection,
+    group: &Value,
+) -> sqlx::Transaction<'c, sqlx::Postgres> {
+    let mut held = connection.begin().await.unwrap();
+    sqlx::query("select 1 from groups where id = $1 for update")
+        .bind(id_of(group))
+        .execute(&mut *held)
+        .await
+        .unwrap();
+    held
+}
+
+/// Waits until `count` sessions of the test's database wait for a lock, asking on `observer`.
+async fn until_waiting(observer: &mut PgConnection, count: i64) {
+    for _ in 0..1000 {
+        let waiting: i64 = sqlx::query_scalar(
+            "select count(*) from pg_stat_activity \
+             where datname = current_database() and wait_event_type = 'Lock'",
+        )
+        .fetch_one(&mut *observer)
+        .await
+        .unwrap();
+        if waiting >= count {
+            return;
+        }
+        tokio::time::sleep(Duration::from_millis(10)).await;
+    }
+    panic!("{count} requests never queued for the lock");
 }
 
 async fn stored_mentions(app: &TestApp, post: &Value) -> Vec<Uuid> {
@@ -710,6 +749,145 @@ async fn creating_posts_and_groups_shares_a_limit_of_20_a_minute(db: PgPool) {
 
 #[sqlx::test(migrator = "beacon_server::db::MIGRATOR")]
 #[cfg_attr(not(db_tests), ignore = "needs Postgres: set DATABASE_URL")]
+async fn editing_posts_is_limited_to_30_a_minute(db: PgPool) {
+    let app = TestApp::new(db);
+    let _owner = app.organisation().await;
+    let ada = app.person("Ada", "member").await;
+    let grace = app.person("Grace", "member").await;
+    let group = app.group(&ada, "Engines", "open").await;
+    app.make_member(&group, &grace, "member").await;
+    let post = app.write(&ada, &group, "Draft").await;
+    let hers = app.write(&grace, &group, "Mine").await;
+    let (uri, her_uri) = (post_uri(&post, ""), post_uri(&hers, ""));
+    for n in 0..30 {
+        let edit = ada.patch(&uri, json!({"body": format!("Draft {n}")}));
+        assert_eq!(app.send(edit).await.status(), StatusCode::OK, "edit {n}");
+    }
+
+    let response = app
+        .send(ada.patch(&uri, json!({"body": "One too many"})))
+        .await;
+    let retry_after = response.headers().get(header::RETRY_AFTER).cloned();
+    let (status, problem) = answer(response).await;
+    let invalid = app
+        .send(ada.patch(&uri, json!({"body": "A bell \u{0007}"})))
+        .await
+        .status();
+    let not_hers = app
+        .send(ada.patch(&her_uri, json!({"body": "Not mine"})))
+        .await
+        .status();
+    let graces = app
+        .send(grace.patch(&her_uri, json!({"body": "Still mine"})))
+        .await
+        .status();
+
+    assert_eq!(
+        (status, &problem["code"]),
+        (StatusCode::TOO_MANY_REQUESTS, &json!("rate_limited"))
+    );
+    assert!(retry_after.is_some());
+    assert_eq!(
+        invalid,
+        StatusCode::UNPROCESSABLE_ENTITY,
+        "what's wrong is said first"
+    );
+    assert_eq!(not_hers, StatusCode::FORBIDDEN, "and who may edit");
+    assert_eq!(graces, StatusCode::OK, "everyone has a limit of their own");
+}
+
+/// The probe from the review: every connection of a small pool is a keyed post queued for one
+/// group's lock. Each post, once the lock is its own, finishes on its own connection.
+#[sqlx::test(migrator = "beacon_server::db::MIGRATOR")]
+#[cfg_attr(not(db_tests), ignore = "needs Postgres: set DATABASE_URL")]
+async fn keyed_posts_queued_for_a_group_need_no_second_connection(
+    _options: PgPoolOptions,
+    connect: PgConnectOptions,
+) {
+    const POOL: u32 = 4;
+    let db = PgPoolOptions::new()
+        .max_connections(POOL)
+        .acquire_timeout(Duration::from_secs(3))
+        .connect_with(connect.clone())
+        .await
+        .unwrap();
+    let app = TestApp::new(db);
+    let _owner = app.organisation().await;
+    let ada = app.person("Ada", "member").await;
+    let group = app.group(&ada, "Engines", "open").await;
+    let mut holder = PgConnection::connect_with(&connect).await.unwrap();
+    let mut observer = PgConnection::connect_with(&connect).await.unwrap();
+    let held = lock_group(&mut holder, &group).await;
+    let queued: Vec<_> = (0..POOL)
+        .map(|n| {
+            let post = posting(&ada, &group, &format!("Post {n}"));
+            send_in_background(&app, with_key(post, &format!("key-{n}")))
+        })
+        .collect();
+    until_waiting(&mut observer, i64::from(POOL)).await;
+
+    held.commit().await.unwrap();
+
+    for post in queued {
+        let (status, body) = post.await.unwrap();
+        assert_eq!(status, StatusCode::CREATED, "{body}");
+    }
+}
+
+#[sqlx::test(migrator = "beacon_server::db::MIGRATOR")]
+#[cfg_attr(not(db_tests), ignore = "needs Postgres: set DATABASE_URL")]
+async fn posts_that_will_be_refused_never_wait_for_the_groups_lock(
+    _options: PgPoolOptions,
+    connect: PgConnectOptions,
+) {
+    let db = PgPoolOptions::new()
+        .connect_with(connect.clone())
+        .await
+        .unwrap();
+    let app = TestApp::new(db);
+    let _owner = app.organisation().await;
+    let ada = app.person("Ada", "member").await;
+    let grace = app.person("Grace", "member").await;
+    let group = app.group(&ada, "Engines", "open").await;
+    let announcements = app.group(&ada, "News", "open").await;
+    app.make_member(&announcements, &grace, "member").await;
+    sqlx::query("update groups set posting = 'admins' where id = $1")
+        .bind(id_of(&announcements))
+        .execute(&app.db)
+        .await
+        .unwrap();
+    for n in 0..18 {
+        app.write(&ada, &group, &format!("Post {n}")).await;
+    }
+    let mut holder = PgConnection::connect_with(&connect).await.unwrap();
+    let mut holder_too = PgConnection::connect_with(&connect).await.unwrap();
+    let _held = lock_group(&mut holder, &group).await;
+    let _held_too = lock_group(&mut holder_too, &announcements).await;
+    let quickly = |call: Call| {
+        let app = app.clone();
+        async move {
+            let answered = async move { answer(app.send(call).await).await };
+            tokio::time::timeout(Duration::from_secs(2), answered)
+                .await
+                .expect("answered without waiting for the lock")
+        }
+    };
+
+    let (invalid, _) = quickly(posting(&ada, &group, "  ")).await;
+    let (forbidden, _) = quickly(posting(&grace, &announcements, "Hi")).await;
+    let (limited, problem) = quickly(posting(&ada, &group, "One too many")).await;
+
+    assert_eq!(invalid, StatusCode::UNPROCESSABLE_ENTITY);
+    assert_eq!(forbidden, StatusCode::FORBIDDEN);
+    assert_eq!(
+        (limited, &problem["code"]),
+        (StatusCode::TOO_MANY_REQUESTS, &json!("rate_limited")),
+        "the 20th create of the minute was the last"
+    );
+}
+
+#[sqlx::test(migrator = "beacon_server::db::MIGRATOR")]
+#[cfg_attr(not(db_tests), ignore = "needs Postgres: set DATABASE_URL")]
 async fn every_post_answer_carries_engagement_and_media_placeholders(db: PgPool) {
     let app = TestApp::new(db);
     let _owner = app.organisation().await;
@@ -744,9 +922,7 @@ async fn every_post_answer_carries_engagement_and_media_placeholders(db: PgPool)
 
 #[sqlx::test(migrator = "beacon_server::db::MIGRATOR")]
 #[cfg_attr(not(db_tests), ignore = "needs Postgres: set DATABASE_URL")]
-async fn new_posts_take_attachments_a_poll_and_link_preview_but_refuse_attachments_for_now(
-    db: PgPool,
-) {
+async fn new_posts_take_attachments_a_poll_and_link_preview(db: PgPool) {
     let app = TestApp::new(db);
     let _owner = app.organisation().await;
     let ada = app.person("Ada", "member").await;
@@ -756,7 +932,7 @@ async fn new_posts_take_attachments_a_poll_and_link_preview_but_refuse_attachmen
 
     for request in [
         json!({"body": "Empty lists and null are nothing", "attachments": [], "poll": null}),
-        json!({"body": "Previews are accepted and ignored", "linkPreview": false}),
+        json!({"body": "The preview can be turned off", "linkPreview": false}),
         json!({"body": "Both ways", "linkPreview": true}),
     ] {
         let (status, post) = answer(app.send(create(request.clone())).await).await;
@@ -765,26 +941,50 @@ async fn new_posts_take_attachments_a_poll_and_link_preview_but_refuse_attachmen
         assert_placeholders(&post);
     }
 
-    let not_yet = [
-        (
-            json!({"body": "Photos", "attachments": [{"id": upload, "altText": "A photo"}]}),
-            "attachments",
-        ),
-        (
+    // Attachments work (see attachments.rs); an upload that isn't there is refused.
+    let (status, problem) = answer(
+        app.send(create(
             json!({"body": "Files", "attachments": [{"id": upload}]}),
-            "attachments",
-        ),
-    ];
-    for (request, field) in not_yet {
-        let (status, problem) = answer(app.send(create(request.clone())).await).await;
-        assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY, "{request}");
-        assert_eq!(problem["code"], "validation_failed");
-        assert_eq!(
-            problem["errors"],
-            json!([{"field": field, "message": "Not available yet."}]),
-            "{request}"
-        );
-    }
+        ))
+        .await,
+    )
+    .await;
+    assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY);
+    assert_eq!(problem["errors"][0]["field"], "attachments[0].id");
+
+    // Polls work too (see polls.rs).
+    let (status, post) = answer(
+        app.send(create(
+            json!({"body": "Lunch?", "poll": {"options": ["Yes", "No"]}}),
+        ))
+        .await,
+    )
+    .await;
+    assert_eq!(status, StatusCode::CREATED, "{post}");
+    assert_eq!(post["poll"]["options"].as_array().map(Vec::len), Some(2));
+    assert_eq!(post["attachments"], json!([]));
+    assert_eq!(post["linkPreview"], Value::Null);
+
+    // What's wrong with the body, the attachments and the poll comes in one answer, in that
+    // order.
+    let (status, problem) = answer(
+        app.send(create(json!({
+            "body": "\u{200B}",
+            "attachments": [{"id": upload}],
+            "poll": {"options": ["Only"]},
+        })))
+        .await,
+    )
+    .await;
+    assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY);
+    assert_eq!(
+        problem["errors"],
+        json!([
+            {"field": "body", "message": "Write something first."},
+            {"field": "attachments", "message": "A post with a poll can't have attachments."},
+            {"field": "poll.options", "message": "Give 2 to 10 options."},
+        ]),
+    );
 
     let malformed = [
         (json!({"body": "Hi", "attachments": null}), "attachments"),
@@ -822,7 +1022,58 @@ async fn new_posts_take_attachments_a_poll_and_link_preview_but_refuse_attachmen
         .fetch_one(&app.db)
         .await
         .unwrap();
-    assert_eq!(count, 3);
+    assert_eq!(count, 4);
+}
+
+#[sqlx::test(migrator = "beacon_server::db::MIGRATOR")]
+#[cfg_attr(not(db_tests), ignore = "needs Postgres: set DATABASE_URL")]
+async fn a_link_preview_turned_off_stays_off_through_edits_until_turned_on(db: PgPool) {
+    // Test servers have previews off: `linkPreviewOff` is the author's choice either way.
+    let app = TestApp::new(db);
+    let _owner = app.organisation().await;
+    let ada = app.person("Ada", "member").await;
+    let group = app.group(&ada, "Engines", "open").await;
+    let create = |request: Value| ada.post(&group_uri(&group, "/posts")).json(request);
+    let body = "See https://example.com/news";
+
+    let (_, default) = answer(app.send(create(json!({"body": body}))).await).await;
+    let (status, off) = answer(
+        app.send(create(json!({"body": body, "linkPreview": false})))
+            .await,
+    )
+    .await;
+
+    assert_eq!(default["linkPreviewOff"], false);
+    assert_eq!(
+        (status, &off["linkPreviewOff"]),
+        (StatusCode::CREATED, &json!(true))
+    );
+    let uri = post_uri(&off, "");
+    let (_, edited) = answer(
+        app.send(ada.patch(&uri, json!({"body": "See https://example.org/"})))
+            .await,
+    )
+    .await;
+    assert_eq!(
+        edited["linkPreviewOff"], true,
+        "an edit without linkPreview"
+    );
+    let (_, read) = answer(app.send(ada.get(&uri)).await).await;
+    assert_eq!(read["linkPreviewOff"], true);
+    let (_, on) = answer(
+        app.send(ada.patch(&uri, json!({"linkPreview": true})))
+            .await,
+    )
+    .await;
+    assert_eq!(on["linkPreviewOff"], false);
+    let (_, feed) = answer(app.send(ada.get(&group_uri(&group, "/posts"))).await).await;
+    let in_feed: Vec<&Value> = feed["items"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|post| &post["linkPreviewOff"])
+        .collect();
+    assert_eq!(in_feed, [&json!(false), &json!(false)]);
 }
 
 #[sqlx::test(migrator = "beacon_server::db::MIGRATOR")]
@@ -863,7 +1114,7 @@ async fn a_replay_ignores_the_link_preview_setting(db: PgPool) {
 
 #[sqlx::test(migrator = "beacon_server::db::MIGRATOR")]
 #[cfg_attr(not(db_tests), ignore = "needs Postgres: set DATABASE_URL")]
-async fn edits_change_at_least_one_field_and_refuse_attachments_and_polls_for_now(db: PgPool) {
+async fn edits_change_at_least_one_field_and_refuse_polls(db: PgPool) {
     let app = TestApp::new(db);
     let _owner = app.organisation().await;
     let ada = app.person("Ada", "member").await;
@@ -892,8 +1143,9 @@ async fn edits_change_at_least_one_field_and_refuse_attachments_and_polls_for_no
         ),
         (
             json!({"attachments": [{"id": Uuid::now_v7(), "altText": "A photo"}]}),
-            "attachments",
-            "Not available yet.",
+            "attachments[0].id",
+            "This upload isn't available: it may be on another post or deleted. Upload the file \
+             again.",
         ),
         (
             json!({"body": "With a poll", "poll": {"options": ["Yes", "No"]}}),

@@ -34,7 +34,8 @@ export interface paths {
         };
         /**
          * Readiness
-         * @description Ready once the database is connected, migrated and answering queries.
+         * @description Ready once the database is connected, migrated and answering queries, and the media directory
+         *     can be written. An answer stands for 5 seconds.
          */
         get: operations["getReadiness"];
         put?: never;
@@ -502,12 +503,14 @@ export interface paths {
          * @description Posts to a group, for members (or only admins and moderators, when posting is limited to
          *     them). Never in an archived group (`group_archived`). With an `Idempotency-Key`, repeating
          *     the request (same group, and the body the post was first written with, even after edits)
-         *     returns that post with `200` instead of posting again; until the post is edited, its poll
-         *     must match too. Reusing the key for a different post is `validation_failed` on
-         *     `Idempotency-Key`.
+         *     returns that post with `200` instead of posting again; until the post is edited, its
+         *     attachments and poll must match too. Reusing the key for a different post is
+         *     `validation_failed` on `Idempotency-Key`.
          *     Creating posts, comments and groups shares one limit: 20 a minute per person.
-         *     A `poll` is created with the post. Attachments aren't available yet: anything but an empty
-         *     list is `validation_failed` on `attachments`. `linkPreview` is accepted and ignored.
+         *     Attachments are up to 10 of the caller's unattached uploads, in display order; with them the
+         *     body may be empty. A `poll` is created with the post, which then can't have attachments. The
+         *     body's first link gets a preview, fetched in the background when the cache has none, unless
+         *     the post has attachments or a poll, or `linkPreview` is `false`.
          */
         post: operations["createPost"];
         delete?: never;
@@ -668,6 +671,34 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/link-previews": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Preview a link
+         * @description What a link's page says: its title, description, site name and image, from the cache or
+         *     fetched there and then (waiting at most 6 seconds). Composers call it, debounced, to show the
+         *     preview before posting, which also warms the cache for the post. `preview` is `null` when
+         *     previews are off, the address isn't allowed (private networks, other ports), the site gave
+         *     nothing usable, or it couldn't be fetched just now: it took longer than 6 seconds (the fetch
+         *     goes on, for the next request), the server was busy fetching others, or the person has had
+         *     their share of fetching (one fetch at a time, and 30 seconds of fetching in any 10 minutes).
+         *     When a preview has expired, that one is the answer until a new one is fetched. 30 a minute
+         *     per person.
+         */
+        post: operations["previewLink"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/me/sessions": {
         parameters: {
             query?: never;
@@ -729,6 +760,30 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/media/{id}/{variant}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * An image or file
+         * @description The bytes of one variant of an upload, attachment or link-preview image. Images have `full`,
+         *     `large` and `thumb` (link-preview images only `large`); files have `full` only. Attachments
+         *     are for anyone who can read their post, unattached uploads for their uploader, and link-preview
+         *     images for anyone signed in; everything else is `not_found`. Files are always downloads, and
+         *     `?download=1` downloads an image too. Supports `Range`, `If-Range` and `If-None-Match`.
+         */
+        get: operations["getMedia"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/post-views": {
         parameters: {
             query?: never;
@@ -778,10 +833,12 @@ export interface paths {
         head?: never;
         /**
          * Edit a post
-         * @description Replaces a post's body; the earlier version is kept. For its author, unless the group is
-         *     archived (`group_archived`). Send at least one field. Attachments aren't available yet:
-         *     anything but an empty list is `validation_failed` on `attachments`. `linkPreview` is accepted
-         *     and ignored.
+         * @description Changes a post's body, attachments or link preview setting; the earlier body is kept. For its
+         *     author, unless the group is archived (`group_archived`). Send at least one field.
+         *     `attachments` replaces the whole list: the post's own attachments and the author's
+         *     unattached uploads, in display order; those left out are detached. The body may be empty
+         *     while the post has attachments. `linkPreview: false` turns the link preview off until it's
+         *     turned on again with `true`. 30 edits a minute per person.
          */
         patch: operations["updatePost"];
         trace?: never;
@@ -1006,6 +1063,51 @@ export interface paths {
          */
         post: operations["completeSetup"];
         delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/uploads": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Upload a file
+         * @description Stores one image or file as an unattached upload, for the caller's next post or edit. Send
+         *     `multipart/form-data` with one part, named `file`, with a file name. Images are cleaned (no
+         *     metadata but the colour profile, orientation applied) and stored in three sizes; other files
+         *     are kept as they are. Unattached uploads are deleted after 24 hours. Up to
+         *     `BEACON_UPLOAD_MAX_MB` (100 MB unless configured); 30 a minute per person.
+         */
+        post: operations["createUpload"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/uploads/{id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post?: never;
+        /**
+         * Delete an upload
+         * @description Deletes one of the caller's uploads that no post has, files included. Anything else (someone
+         *     else's upload, an attachment, an unknown ID) is `not_found`.
+         */
+        delete: operations["deleteUpload"];
         options?: never;
         head?: never;
         patch?: never;
@@ -1292,19 +1394,23 @@ export interface components {
         /** @description A new post. */
         CreatePostRequest: {
             /**
-             * @description Up to 10 uploads of the caller's, in display order; not with a poll. Not available yet:
-             *     anything but an empty list is `validation_failed`.
+             * @description Up to 10 of the caller's unattached uploads, in display order; not with a poll. With
+             *     attachments the body may be empty.
              */
             attachments?: components["schemas"]["AttachmentInput"][];
             /**
-             * @description Beacon Markdown: 1 to 20,000 characters after trimming, at least one of them visible,
-             *     mentioning at most 50 people and using at most 30 hashtags. No control characters but tab
-             *     and newline. Lists and quotes nest at most 19 levels deep, and no line may be indented so
-             *     that the apps could show it as code where CommonMark continues a paragraph.
+             * @description Beacon Markdown: up to 20,000 characters after trimming, at least one of them visible
+             *     unless the body is empty, which only a post with attachments may be. Mentioning at most
+             *     50 people and using at most 30 hashtags. No control characters but tab and newline.
+             *     Lists and quotes nest at most 19 levels deep, and no line may be indented so that the
+             *     apps could show it as code where CommonMark continues a paragraph.
              * @example Welcome, @[Ada Lovelace](user:0190f5a4-1c2d-7e3f-8a9b-0c1d2e3f4a5b)! #hello
              */
             body: string;
-            /** @description `false` turns off the preview of the body's first link. Accepted and ignored for now. */
+            /**
+             * @description `false` turns off the preview of the body's first link. A post with attachments or a poll
+             *     has no preview anyway.
+             */
             linkPreview?: boolean;
             poll?: components["schemas"]["PollInput"] | null;
         };
@@ -1594,6 +1700,21 @@ export interface components {
             /** Format: int32 */
             width: number;
         };
+        /** @description `POST /link-previews` */
+        LinkPreviewRequest: {
+            /**
+             * @description An `http` or `https` link, such as the first of a draft's `links`.
+             * @example https://example.com/news/launch
+             */
+            url: string;
+        };
+        /**
+         * @description A link's preview, or `null`: previews are off, the address isn't allowed, the site gave
+         *     nothing usable, or it couldn't be fetched just now.
+         */
+        LinkPreviewResponse: {
+            preview: components["schemas"]["LinkPreview"] | null;
+        };
         /** @description Sign in with an email address and password. */
         LoginRequest: {
             client: components["schemas"]["ClientKind"];
@@ -1615,10 +1736,11 @@ export interface components {
         /** @description The server is running but can't serve requests yet. */
         NotReady: {
             /**
-             * @description What isn't ready: `database` while it's unreachable or being migrated.
+             * @description What isn't ready: `database` while it's unreachable or being migrated, `media` while the media
+             *     directory can't be written.
              * @enum {string}
              */
-            reason: "database";
+            reason: "database" | "media";
             /** @enum {string} */
             status: "unavailable";
         };
@@ -1712,6 +1834,11 @@ export interface components {
             /** Format: uuid */
             id: string;
             linkPreview: components["schemas"]["LinkPreview"] | null;
+            /**
+             * @description The author turned the link preview off (`linkPreview: false`). It stays off through edits
+             *     until an edit sends `linkPreview: true`.
+             */
+            linkPreviewOff: boolean;
             pinned: boolean;
             poll: components["schemas"]["Poll"] | null;
             reactions: components["schemas"]["ReactionSummary"];
@@ -1931,8 +2058,9 @@ export interface components {
          */
         UpdatePostRequest: {
             /**
-             * @description The whole new list, in display order: keep, reorder, add, remove or describe. Not
-             *     available yet: anything but an empty list is `validation_failed`.
+             * @description The whole new list, in display order: keep, reorder, add, remove or describe. Each is one
+             *     of the post's attachments or an unattached upload of the author's; those left out are
+             *     detached. A post with a poll takes none.
              */
             attachments?: components["schemas"]["AttachmentInput"][];
             /**
@@ -1942,9 +2070,18 @@ export interface components {
             body?: string;
             /**
              * @description `false` turns the link preview off and `true` back on; the setting sticks through edits
-             *     until it's sent again. Accepted and ignored for now.
+             *     until it's sent again.
              */
             linkPreview?: boolean;
+        };
+        /** @description `POST /uploads`: one part named `file`, with a file name. */
+        UploadRequest: {
+            /**
+             * Format: binary
+             * @description The file. Its bytes decide what it is, never the type the client sends: JPEG, PNG, GIF
+             *     and WebP become images; everything else is a file, served only as a download.
+             */
+            file: string;
         };
         /** @description A person in the organisation. */
         User: {
@@ -3601,7 +3738,7 @@ export interface operations {
                     "application/problem+json": components["schemas"]["ApiProblem"];
                 };
             };
-            /** @description `validation_failed`: the body, the poll, attachments (not available yet), or an `Idempotency-Key` that's malformed or was used for a different post. */
+            /** @description `validation_failed`: the body, attachments, the poll, or an `Idempotency-Key` that's malformed or was used for a different post. */
             422: {
                 headers: {
                     [name: string]: unknown;
@@ -4031,6 +4168,57 @@ export interface operations {
             };
         };
     };
+    previewLink: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["LinkPreviewRequest"];
+            };
+        };
+        responses: {
+            /** @description The preview, or `null`. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["LinkPreviewResponse"];
+                };
+            };
+            /** @description `unauthorized`. */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ApiProblem"];
+                };
+            };
+            /** @description `validation_failed`: no `url`. */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ApiProblem"];
+                };
+            };
+            /** @description `rate_limited`. */
+            429: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ApiProblem"];
+                };
+            };
+        };
+    };
     listMySessions: {
         parameters: {
             query?: never;
@@ -4119,6 +4307,80 @@ export interface operations {
             };
             /** @description `not_found`: no such active session of the caller's. */
             404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ApiProblem"];
+                };
+            };
+        };
+    };
+    getMedia: {
+        parameters: {
+            query?: {
+                /** @description `1` to download the item instead of showing it. */
+                download?: string;
+            };
+            header?: {
+                /** @description One range of bytes, such as `bytes=0-1023`. */
+                Range?: string | null;
+            };
+            path: {
+                /** @description The upload's or attachment's ID. */
+                id: string;
+                /** @description Which size: files have `full` only, link-preview images `large` only. */
+                variant: "full" | "large" | "thumb";
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The bytes, with the sniffed `Content-Type`. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/octet-stream": number[];
+                };
+            };
+            /** @description The range asked for. */
+            206: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/octet-stream": number[];
+                };
+            };
+            /** @description Not modified: the `If-None-Match` ETag still holds. */
+            304: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description `unauthorized`. */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ApiProblem"];
+                };
+            };
+            /** @description `not_found`: no such item or variant, or the caller can't read it. */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ApiProblem"];
+                };
+            };
+            /** @description The range is past the end. */
+            416: {
                 headers: {
                     [name: string]: unknown;
                 };
@@ -4336,8 +4598,17 @@ export interface operations {
                     "application/problem+json": components["schemas"]["ApiProblem"];
                 };
             };
-            /** @description `validation_failed`: the body, attachments (not available yet), a `poll`, or no field at all. */
+            /** @description `validation_failed`: the body, attachments, a `poll`, or no field at all. */
             422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ApiProblem"];
+                };
+            };
+            /** @description `rate_limited`. */
+            429: {
                 headers: {
                     [name: string]: unknown;
                 };
@@ -5219,6 +5490,159 @@ export interface operations {
             };
             /** @description `rate_limited`. */
             429: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ApiProblem"];
+                };
+            };
+        };
+    };
+    createUpload: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "multipart/form-data": components["schemas"]["UploadRequest"];
+            };
+        };
+        responses: {
+            /** @description Uploaded: an attachment that no post has yet, with an empty `altText`. */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Attachment"];
+                };
+            };
+            /** @description The body didn't arrive in full: the connection broke off. */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ApiProblem"];
+                };
+            };
+            /** @description `unauthorized`. */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ApiProblem"];
+                };
+            };
+            /** @description `forbidden`: a cookie without `X-Beacon-Client: web`. */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ApiProblem"];
+                };
+            };
+            /** @description The upload stalled: nothing arrived for 60 seconds. */
+            408: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ApiProblem"];
+                };
+            };
+            /** @description `upload_too_large`: over `BEACON_UPLOAD_MAX_MB`. */
+            413: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ApiProblem"];
+                };
+            };
+            /** @description Not `multipart/form-data`. */
+            415: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ApiProblem"];
+                };
+            };
+            /** @description `validation_failed` on `file`: not one part named `file` with a file name, more than 64 KiB of form data around the file (the preamble, the part's headers, the boundaries and the epilogue together), an empty file, or an image that's too large, can't be read, takes over 15 seconds to process, or whose file is over 128 MiB. */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ApiProblem"];
+                };
+            };
+            /** @description `rate_limited`. */
+            429: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ApiProblem"];
+                };
+            };
+            /** @description `storage_full`: the server would have less than 2 GiB free, counting the uploads in progress. */
+            507: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ApiProblem"];
+                };
+            };
+        };
+    };
+    deleteUpload: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The upload's ID. */
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Deleted. */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description `unauthorized`. */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ApiProblem"];
+                };
+            };
+            /** @description `forbidden`: a cookie without `X-Beacon-Client: web`. */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ApiProblem"];
+                };
+            };
+            /** @description `not_found`. */
+            404: {
                 headers: {
                     [name: string]: unknown;
                 };

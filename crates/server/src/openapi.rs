@@ -34,6 +34,7 @@ use crate::http::{API_PREFIX, documented_api_routes};
         (name = "reactions", description = "Reactions to posts and comments, and who reacted."),
         (name = "views", description = "Who has seen posts."),
         (name = "polls", description = "Voting in polls, closing them, and who voted."),
+        (name = "media", description = "Uploads, the images and files attached to posts, and link previews."),
     ),
     modifiers(&SecuritySchemes),
 )]

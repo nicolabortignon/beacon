@@ -2,10 +2,14 @@
 //! and shortcuts for setting up the organisation and signing people in.
 
 use std::net::SocketAddr;
+use std::path::Path;
+use std::sync::Arc;
 
 use axum::body::Body;
 use axum::extract::ConnectInfo;
 use axum::http::{Method, Request, Response, StatusCode, header};
+use beacon_server::media::Media;
+use beacon_server::media::store::LocalStore;
 use beacon_server::{AppState, app, setup};
 use serde_json::{Value, json};
 use sqlx::PgPool;
@@ -20,11 +24,15 @@ pub const CLIENT_IP: &str = "203.0.113.10";
 /// The `Host` test requests are sent to.
 pub const HOST: &str = "beacon.test";
 
-/// A Beacon server on a test database.
+/// The upload limit of test servers: 1 MiB, so tests can go past it cheaply.
+pub const UPLOAD_MAX_BYTES: u64 = 1024 * 1024;
+
+/// A Beacon server on a test database, with media in a temporary directory of its own.
 #[derive(Clone)]
 pub struct TestApp {
     pub state: AppState,
     pub db: PgPool,
+    media_root: Arc<tempfile::TempDir>,
 }
 
 impl TestApp {
@@ -32,9 +40,24 @@ impl TestApp {
         Self::with_state(AppState::for_tests(), db)
     }
 
+    /// A server with `state`, which gets media in a temporary directory unless it has some.
     pub fn with_state(state: AppState, db: PgPool) -> Self {
+        let media_root = Arc::new(tempfile::tempdir().expect("a temporary media directory"));
+        let state = match state.media() {
+            Some(_) => state,
+            None => state.with_media(test_media(media_root.path())),
+        };
         state.set_db(db.clone()).expect("a fresh state has no pool");
-        Self { state, db }
+        Self {
+            state,
+            db,
+            media_root,
+        }
+    }
+
+    /// The directory this server keeps media in.
+    pub fn media_root(&self) -> &Path {
+        self.media_root.path()
     }
 
     pub async fn send(&self, call: Call) -> Response<Body> {
@@ -123,6 +146,14 @@ impl TestApp {
     }
 }
 
+/// Media stored in `root`, with test servers' upload limit.
+pub fn test_media(root: &Path) -> Media {
+    Media::new(
+        LocalStore::open(root).expect("the media directory can be written"),
+        UPLOAD_MAX_BYTES,
+    )
+}
+
 #[derive(Debug, sqlx::FromRow)]
 pub struct AuditRow {
     pub actor_user_id: Option<Uuid>,
@@ -168,8 +199,14 @@ pub struct Call {
     method: Method,
     uri: String,
     headers: Vec<(header::HeaderName, String)>,
-    body: Option<Value>,
+    body: CallBody,
     peer: SocketAddr,
+}
+
+enum CallBody {
+    Empty,
+    Json(Value),
+    Raw(Body),
 }
 
 impl Call {
@@ -178,7 +215,7 @@ impl Call {
             method,
             uri: uri.to_owned(),
             headers: vec![(header::HOST, HOST.to_owned())],
-            body: None,
+            body: CallBody::Empty,
             peer: SocketAddr::new(CLIENT_IP.parse().unwrap(), 40_000),
         }
     }
@@ -204,7 +241,21 @@ impl Call {
     }
 
     pub fn json(mut self, body: Value) -> Self {
-        self.body = Some(body);
+        self.body = CallBody::Json(body);
+        self
+    }
+
+    /// Sends `bytes` as the body, with its `Content-Type` and `Content-Length`, as clients do.
+    pub fn bytes(self, content_type: &str, bytes: Vec<u8>) -> Self {
+        let length = bytes.len().to_string();
+        self.header(header::CONTENT_TYPE, content_type)
+            .header(header::CONTENT_LENGTH, &length)
+            .body(Body::from(bytes))
+    }
+
+    /// Sends `body` as it is: headers such as `Content-Type` are up to the caller.
+    pub fn body(mut self, body: Body) -> Self {
+        self.body = CallBody::Raw(body);
         self
     }
 
@@ -242,11 +293,12 @@ impl Call {
             request = request.header(name, value);
         }
         let body = match self.body {
-            Some(body) => {
+            CallBody::Json(body) => {
                 request = request.header(header::CONTENT_TYPE, "application/json");
                 Body::from(body.to_string())
             }
-            None => Body::empty(),
+            CallBody::Raw(body) => body,
+            CallBody::Empty => Body::empty(),
         };
         request
             .extension(ConnectInfo(self.peer))

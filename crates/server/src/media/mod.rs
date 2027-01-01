@@ -1,0 +1,603 @@
+//! Media: uploads, the images and files attached to posts, link previews, and serving them.
+//!
+//! The bytes live in a [`MediaStore`](store::MediaStore) (a directory, `BEACON_MEDIA_DIR`); the
+//! `media` table describes each item and who may read it. The API types mirror
+//! `packages/core/src/media.ts`.
+
+pub(crate) mod attach;
+pub(crate) mod multipart;
+pub mod pipeline;
+pub(crate) mod processing;
+pub(crate) mod serve;
+pub mod store;
+pub(crate) mod upload;
+
+use std::collections::BTreeMap;
+use std::fmt;
+use std::io;
+use std::sync::Arc;
+use std::sync::atomic::{AtomicU64, Ordering};
+use std::time::Duration;
+
+use axum::extract::FromRequestParts;
+use axum::http::StatusCode;
+use axum::http::request::Parts;
+use serde::{Deserialize, Serialize};
+use sqlx::PgExecutor;
+use time::OffsetDateTime;
+use tokio::sync::Semaphore;
+use utoipa::ToSchema;
+use uuid::Uuid;
+
+use crate::AppState;
+use crate::http::ApiError;
+use pipeline::{ProcessedImage, VariantName};
+use store::MediaStore;
+
+/// Uploads are refused (`storage_full`) when the media volume would have less than this free
+/// once they and the uploads in progress are stored.
+pub const MIN_FREE_SPACE: u64 = 2 * 1024 * 1024 * 1024;
+/// Bytes that images being processed may take in memory at once: each one's decoded size as
+/// `beacon-media` estimates it from the header, plus its file. It covers the worst single image:
+/// a 250-megapixel GIF peaks at about 670 MiB, a 64-megapixel progressive JPEG at about 584 MiB.
+pub const PROCESSING_BUDGET: u64 = 768 * 1024 * 1024;
+/// Images processed at once, whatever their size.
+pub const IMAGES_AT_ONCE: usize = 2;
+/// How long processing one image may take before it's refused as too slow.
+pub const IMAGE_DEADLINE: Duration = Duration::from_secs(15);
+/// The largest image file processed: a bigger one is refused before it's read into memory. It
+/// matters only when `BEACON_UPLOAD_MAX_MB` is raised above it.
+pub const MAX_IMAGE_FILE: u64 = 128 * 1024 * 1024;
+/// Where media is served: `{MEDIA_PATH}/{id}/{variant}`.
+pub const MEDIA_PATH: &str = "/api/v1/media";
+
+/// How the server stores and processes media. Clones share the same store and budget.
+#[derive(Clone)]
+pub struct Media {
+    inner: Arc<Inner>,
+}
+
+struct Inner {
+    store: Arc<dyn MediaStore>,
+    upload_max_bytes: u64,
+    free_space: Box<dyn Fn() -> io::Result<u64> + Send + Sync>,
+    /// Bytes of the media volume held for uploads in progress.
+    uploads_in_flight: AtomicU64,
+    /// [`PROCESSING_BUDGET`], one permit a byte.
+    budget: Arc<Semaphore>,
+    /// [`IMAGES_AT_ONCE`].
+    image_slots: Arc<Semaphore>,
+    image_deadline: Duration,
+    max_image_file: u64,
+}
+
+impl Media {
+    /// Media kept in `store`, taking uploads of up to `upload_max_bytes`.
+    pub fn new(store: impl MediaStore, upload_max_bytes: u64) -> Self {
+        let store: Arc<dyn MediaStore> = Arc::new(store);
+        let measured = store.clone();
+        Self {
+            inner: Arc::new(Inner {
+                store,
+                upload_max_bytes,
+                free_space: Box::new(move || measured.available_space()),
+                uploads_in_flight: AtomicU64::new(0),
+                budget: Arc::new(Semaphore::new(
+                    usize::try_from(PROCESSING_BUDGET).expect("the budget fits in memory"),
+                )),
+                image_slots: Arc::new(Semaphore::new(IMAGES_AT_ONCE)),
+                image_deadline: IMAGE_DEADLINE,
+                max_image_file: MAX_IMAGE_FILE,
+            }),
+        }
+    }
+
+    /// Replaces how free space is measured, so tests can pretend the volume is full. Call before
+    /// sharing.
+    pub fn with_free_space(
+        mut self,
+        free_space: impl Fn() -> io::Result<u64> + Send + Sync + 'static,
+    ) -> Self {
+        self.inner_mut().free_space = Box::new(free_space);
+        self
+    }
+
+    /// Replaces [`IMAGE_DEADLINE`], so tests can have images refused as too slow. Call before
+    /// sharing.
+    pub fn with_image_deadline(mut self, deadline: Duration) -> Self {
+        self.inner_mut().image_deadline = deadline;
+        self
+    }
+
+    /// Replaces [`MAX_IMAGE_FILE`], so tests can go past it cheaply. Call before sharing.
+    pub fn with_max_image_file(mut self, bytes: u64) -> Self {
+        self.inner_mut().max_image_file = bytes;
+        self
+    }
+
+    fn inner_mut(&mut self) -> &mut Inner {
+        Arc::get_mut(&mut self.inner).expect("media is configured only before it's shared")
+    }
+
+    pub fn store(&self) -> &dyn MediaStore {
+        self.inner.store.as_ref()
+    }
+
+    /// The largest upload, in bytes (`BEACON_UPLOAD_MAX_MB`).
+    pub fn upload_max_bytes(&self) -> u64 {
+        self.inner.upload_max_bytes
+    }
+
+    /// Bytes free on the media volume.
+    pub fn free_space(&self) -> io::Result<u64> {
+        (self.inner.free_space)()
+    }
+
+    /// Holds `bytes` of the media volume for an upload until the returned reservation is
+    /// dropped, however the upload ends. Refused (`storage_full`) when the volume's free space
+    /// doesn't cover [`MIN_FREE_SPACE`], the uploads already in progress and this one, so
+    /// uploads running at once can't take it under the margin together.
+    pub(crate) fn reserve_upload(&self, bytes: u64) -> Result<UploadReservation, ApiError> {
+        // Added first, then compared: of uploads reserving at once, each counts every one that
+        // added before it, so together they can't go past the margin. A refused one backs out
+        // when its reservation is dropped.
+        let before = self
+            .inner
+            .uploads_in_flight
+            .fetch_add(bytes, Ordering::SeqCst);
+        let reservation = UploadReservation {
+            media: self.clone(),
+            bytes,
+        };
+        let free = self
+            .free_space()
+            .map_err(|error| anyhow::Error::new(error).context("can't measure the media volume"))?;
+        if free < MIN_FREE_SPACE.saturating_add(before).saturating_add(bytes) {
+            tracing::warn!(
+                free,
+                in_flight = before,
+                upload = bytes,
+                "uploads refused: the media volume is nearly full"
+            );
+            return Err(ApiError::StorageFull);
+        }
+        Ok(reservation)
+    }
+
+    /// Bytes of the media volume held for uploads in progress right now, for tests and
+    /// diagnostics.
+    pub fn uploads_in_flight(&self) -> u64 {
+        self.inner.uploads_in_flight.load(Ordering::SeqCst)
+    }
+
+    /// Bytes of the processing budget not in use right now, for tests and diagnostics.
+    pub fn budget_free(&self) -> u64 {
+        self.inner.budget.available_permits() as u64
+    }
+
+    /// The memory that images being processed take at once: [`PROCESSING_BUDGET`].
+    pub(crate) fn budget(&self) -> &Arc<Semaphore> {
+        &self.inner.budget
+    }
+
+    /// The images being processed: [`IMAGES_AT_ONCE`].
+    pub(crate) fn image_slots(&self) -> &Arc<Semaphore> {
+        &self.inner.image_slots
+    }
+
+    pub(crate) fn image_deadline(&self) -> Duration {
+        self.inner.image_deadline
+    }
+
+    pub(crate) fn max_image_file(&self) -> u64 {
+        self.inner.max_image_file
+    }
+}
+
+/// Room on the media volume held for an upload in progress (see [`Media::reserve_upload`]),
+/// given back when dropped: once the upload is stored or fails, or its request is cancelled.
+#[must_use = "the room is given back as soon as this is dropped"]
+pub(crate) struct UploadReservation {
+    media: Media,
+    bytes: u64,
+}
+
+impl Drop for UploadReservation {
+    fn drop(&mut self) {
+        self.media
+            .inner
+            .uploads_in_flight
+            .fetch_sub(self.bytes, Ordering::SeqCst);
+    }
+}
+
+impl fmt::Debug for Media {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("Media")
+            .field("store", &self.inner.store)
+            .field("upload_max_bytes", &self.inner.upload_max_bytes)
+            .finish_non_exhaustive()
+    }
+}
+
+/// The media store, for handlers. Answers 503 on a server without one (only ever in tests:
+/// serving refuses to start without `BEACON_MEDIA_DIR`).
+impl FromRequestParts<AppState> for Media {
+    type Rejection = ApiError;
+
+    async fn from_request_parts(_: &mut Parts, state: &AppState) -> Result<Self, ApiError> {
+        state.media().cloned().ok_or_else(|| ApiError::Rejected {
+            status: StatusCode::SERVICE_UNAVAILABLE,
+            detail: "Media storage isn't available.".to_owned(),
+        })
+    }
+}
+
+/// A row of `media`: an upload, attachment or link-preview image.
+#[derive(Debug, Clone, sqlx::FromRow)]
+pub(crate) struct MediaRow {
+    pub id: Uuid,
+    /// `None` for link-preview images.
+    pub owner_id: Option<Uuid>,
+    #[sqlx(try_from = "String")]
+    pub kind: AttachmentKind,
+    pub name: String,
+    pub content_type: String,
+    /// The type of each stored variant of an image, by variant name; empty for files.
+    pub variant_types: sqlx::types::Json<BTreeMap<String, String>>,
+    pub size: i64,
+    pub width: Option<i32>,
+    pub height: Option<i32>,
+    pub animated: bool,
+    pub placeholder: Option<String>,
+    pub storage_key: String,
+    pub attached_at: Option<OffsetDateTime>,
+    pub detached_at: Option<OffsetDateTime>,
+}
+
+/// The columns of [`MediaRow`] on `media m`, as a literal for `concat!`.
+macro_rules! media_columns {
+    () => {
+        "m.id, m.owner_id, m.kind, m.name, m.content_type, m.variant_types, m.size, m.width, \
+         m.height, m.animated, m.placeholder, m.storage_key, m.attached_at, m.detached_at"
+    };
+}
+pub(crate) use media_columns;
+
+impl MediaRow {
+    /// A file, stored as uploaded.
+    pub fn file(
+        id: Uuid,
+        owner_id: Option<Uuid>,
+        name: String,
+        content_type: String,
+        size: u64,
+        storage_key: String,
+    ) -> Self {
+        Self {
+            id,
+            owner_id,
+            kind: AttachmentKind::File,
+            name,
+            content_type,
+            variant_types: sqlx::types::Json(BTreeMap::new()),
+            size: i64::try_from(size).unwrap_or(i64::MAX),
+            width: None,
+            height: None,
+            animated: false,
+            placeholder: None,
+            storage_key,
+            attached_at: None,
+            detached_at: None,
+        }
+    }
+
+    /// A processed image whose `stored` variants are kept, described by its `described` one:
+    /// `full` for uploads, `large` for link-preview images, which keep only that one.
+    pub fn image(
+        id: Uuid,
+        owner_id: Option<Uuid>,
+        name: &str,
+        processed: &ProcessedImage,
+        described: VariantName,
+        stored: &[VariantName],
+        storage_key: String,
+    ) -> Self {
+        let variant = processed.variant(described);
+        let dimension = |pixels: u32| Some(i32::try_from(pixels).unwrap_or(i32::MAX));
+        let variant_types = processed
+            .variants
+            .iter()
+            .filter(|variant| stored.contains(&variant.name))
+            .map(|variant| {
+                (
+                    variant.name.as_str().to_owned(),
+                    variant.content_type.to_owned(),
+                )
+            })
+            .collect();
+        Self {
+            id,
+            owner_id,
+            kind: AttachmentKind::Image,
+            name: name_for_type(name, variant.content_type),
+            content_type: variant.content_type.to_owned(),
+            variant_types: sqlx::types::Json(variant_types),
+            size: i64::try_from(variant.bytes.len()).unwrap_or(i64::MAX),
+            width: dimension(variant.width),
+            height: dimension(variant.height),
+            animated: processed.animated && described == VariantName::Full,
+            placeholder: Some(processed.placeholder.clone()),
+            storage_key,
+            attached_at: None,
+            detached_at: None,
+        }
+    }
+
+    /// Records the item.
+    pub async fn insert<'e>(&self, db: impl PgExecutor<'e>) -> Result<(), sqlx::Error> {
+        sqlx::query(
+            "insert into media (id, owner_id, kind, name, content_type, variant_types, size, \
+                                width, height, animated, placeholder, storage_key) \
+             values ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12)",
+        )
+        .bind(self.id)
+        .bind(self.owner_id)
+        .bind(self.kind.as_str())
+        .bind(&self.name)
+        .bind(&self.content_type)
+        .bind(&self.variant_types)
+        .bind(self.size)
+        .bind(self.width)
+        .bind(self.height)
+        .bind(self.animated)
+        .bind(&self.placeholder)
+        .bind(&self.storage_key)
+        .execute(db)
+        .await
+        .map(drop)
+    }
+
+    /// The type `variant` is stored as.
+    pub fn content_type_of(&self, variant: VariantName) -> &str {
+        self.variant_types
+            .get(variant.as_str())
+            .unwrap_or(&self.content_type)
+    }
+
+    /// The name `variant` is served under: the item's name with the extension of the variant's
+    /// type, or `image.<ext>` for a link-preview image, which has no name of its own.
+    pub fn served_name(&self, variant: VariantName) -> String {
+        let content_type = self.content_type_of(variant);
+        match self.owner_id {
+            Some(_) => name_for_type(&self.name, content_type),
+            None => name_for_type("image", content_type),
+        }
+    }
+
+    /// The item as an attachment with `alt_text`.
+    pub fn into_attachment(self, alt_text: String) -> Attachment {
+        Attachment {
+            urls: media_urls(self.id, self.kind),
+            id: self.id,
+            kind: self.kind,
+            name: self.name,
+            content_type: self.content_type,
+            size: self.size,
+            width: self.width,
+            height: self.height,
+            animated: self.animated,
+            placeholder: self.placeholder,
+            alt_text,
+        }
+    }
+}
+
+/// Where an item's variants are served.
+pub fn media_urls(id: Uuid, kind: AttachmentKind) -> MediaUrls {
+    let url = |variant: VariantName| format!("{MEDIA_PATH}/{id}/{}", variant.as_str());
+    let image = kind == AttachmentKind::Image;
+    MediaUrls {
+        full: url(VariantName::Full),
+        large: image.then(|| url(VariantName::Large)),
+        thumb: image.then(|| url(VariantName::Thumb)),
+    }
+}
+
+/// The file extensions of the image types Beacon stores, as downloads are named.
+fn image_extension(content_type: &str) -> Option<&'static str> {
+    match content_type {
+        "image/jpeg" => Some("jpg"),
+        "image/png" => Some("png"),
+        "image/gif" => Some("gif"),
+        "image/webp" => Some("webp"),
+        _ => None,
+    }
+}
+
+/// `name` with the extension of the image type it's stored as: a WebP stored as a JPEG is
+/// downloaded as `photo.jpg`, not `photo.webp`. Names stay within 200 characters.
+pub(crate) fn name_for_type(name: &str, content_type: &str) -> String {
+    const MAX_CHARS: usize = 200;
+    let Some(extension) = image_extension(content_type) else {
+        return name.to_owned();
+    };
+    let stem = match name.rsplit_once('.') {
+        Some((stem, current))
+            if !stem.is_empty()
+                && ["jpg", "jpeg", "jpe", "jfif", "png", "gif", "webp"]
+                    .iter()
+                    .any(|known| current.eq_ignore_ascii_case(known)) =>
+        {
+            stem
+        }
+        _ => name,
+    };
+    let room = MAX_CHARS - extension.len() - 1;
+    let stem: String = stem.chars().take(room).collect();
+    format!("{stem}.{extension}")
+}
+
+/// JPEG, PNG, GIF and WebP uploads become images; everything else is a file, served only as a
+/// download.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, ToSchema)]
+#[serde(rename_all = "lowercase")]
+pub enum AttachmentKind {
+    Image,
+    File,
+}
+
+impl AttachmentKind {
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::Image => "image",
+            Self::File => "file",
+        }
+    }
+}
+
+impl TryFrom<String> for AttachmentKind {
+    type Error = String;
+
+    fn try_from(value: String) -> Result<Self, String> {
+        match value.as_str() {
+            "image" => Ok(Self::Image),
+            "file" => Ok(Self::File),
+            _ => Err(format!("unknown media kind {value:?}")),
+        }
+    }
+}
+
+/// A size an item is stored in: `full` (long side up to 4,096 px), `large` (up to 1,600 px) or
+/// `thumb` (up to 400 px).
+// Only documents `GET /media/{id}/{variant}`: requests are read as `pipeline::VariantName`, and
+// an unknown variant is `not_found`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, ToSchema)]
+#[serde(rename_all = "lowercase")]
+pub enum MediaVariant {
+    Full,
+    Large,
+    Thumb,
+}
+
+/// Paths under the server's origin, such as `/api/v1/media/{id}/large`. Add `?download=1` to
+/// download. `full`: long side up to 4,096 px; `large`: up to 1,600 px; `thumb`: up to 400 px.
+/// Files have `full` only.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, ToSchema)]
+pub struct MediaUrls {
+    pub full: String,
+    #[schema(required = true)]
+    pub large: Option<String>,
+    #[schema(required = true)]
+    pub thumb: Option<String>,
+}
+
+/// A photo or file on a post, or an upload not attached yet.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, ToSchema)]
+#[serde(rename_all = "camelCase")]
+pub struct Attachment {
+    pub id: Uuid,
+    pub kind: AttachmentKind,
+    /// The cleaned file name.
+    pub name: String,
+    /// The type the server sniffed; never the one the client sent.
+    pub content_type: String,
+    /// Bytes of the `full` variant.
+    pub size: i64,
+    #[schema(required = true)]
+    pub width: Option<i32>,
+    #[schema(required = true)]
+    pub height: Option<i32>,
+    /// Animated GIF: `full` animates, `large` and `thumb` are stills.
+    pub animated: bool,
+    /// ThumbHash, base64, for a blurred placeholder while the image loads.
+    #[schema(required = true)]
+    pub placeholder: Option<String>,
+    /// The image's description; empty when there is none. Always empty for files.
+    pub alt_text: String,
+    pub urls: MediaUrls,
+}
+
+/// One entry of a post's attachments: display order is array order.
+#[derive(Debug, Clone, Deserialize, ToSchema)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct AttachmentInput {
+    /// An upload of the caller's that isn't attached yet, or one of the post's attachments.
+    pub id: Uuid,
+    /// Images only: 0 to 1,000 characters after trimming, on one line. Files leave it empty.
+    #[serde(default, deserialize_with = "crate::groups::not_null")]
+    #[schema(nullable = false)]
+    pub alt_text: Option<String>,
+}
+
+/// A link preview's image, stored and served by Beacon: its `large` variant.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, ToSchema)]
+#[serde(rename_all = "camelCase")]
+pub struct LinkPreviewImage {
+    /// A path under the server's origin.
+    pub url: String,
+    pub width: i32,
+    pub height: i32,
+    /// ThumbHash, base64.
+    #[schema(required = true)]
+    pub placeholder: Option<String>,
+}
+
+/// A preview of a post's first link, fetched and stored by the server: clients never contact
+/// the linked site. Render every field as plain text.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, ToSchema)]
+#[serde(rename_all = "camelCase")]
+pub struct LinkPreview {
+    /// The canonical URL of the link; the whole card links here.
+    pub url: String,
+    #[schema(required = true)]
+    pub title: Option<String>,
+    #[schema(required = true)]
+    pub description: Option<String>,
+    #[schema(required = true)]
+    pub site_name: Option<String>,
+    #[schema(required = true)]
+    pub image: Option<LinkPreviewImage>,
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn stored_images_are_named_for_their_type() {
+        for (name, content_type, named) in [
+            ("photo.webp", "image/jpeg", "photo.jpg"),
+            ("photo.JPEG", "image/jpeg", "photo.jpg"),
+            ("scan.png", "image/png", "scan.png"),
+            ("IMG_0001", "image/jpeg", "IMG_0001.jpg"),
+            ("notes.txt", "image/png", "notes.txt.png"),
+            (".jpg", "image/jpeg", ".jpg.jpg"),
+            ("report.pdf", "application/pdf", "report.pdf"),
+        ] {
+            assert_eq!(name_for_type(name, content_type), named, "{name}");
+        }
+        let long = format!("{}.webp", "é".repeat(198));
+        let renamed = name_for_type(&long, "image/jpeg");
+        assert_eq!(renamed.chars().count(), 200);
+        assert!(renamed.ends_with("é.jpg"), "{renamed}");
+    }
+
+    #[test]
+    fn files_have_full_only() {
+        let id: Uuid = "0192f3a4-1c2d-7e3f-8a9b-0c1d2e3f4a5b".parse().unwrap();
+
+        assert_eq!(
+            media_urls(id, AttachmentKind::File),
+            MediaUrls {
+                full: format!("/api/v1/media/{id}/full"),
+                large: None,
+                thumb: None,
+            }
+        );
+        assert_eq!(
+            media_urls(id, AttachmentKind::Image).thumb,
+            Some(format!("/api/v1/media/{id}/thumb"))
+        );
+    }
+}

@@ -262,11 +262,12 @@ export function noReactionsFixture(): ReactionSummary {
  */
 export function postPlaceholders(): Pick<
   Post,
-  'attachments' | 'linkPreview' | 'poll' | 'reactions' | 'commentCount' | 'seenCount'
+  'attachments' | 'linkPreview' | 'linkPreviewOff' | 'poll' | 'reactions' | 'commentCount' | 'seenCount'
 > {
   return {
     attachments: [],
     linkPreview: null,
+    linkPreviewOff: false,
     poll: null,
     reactions: noReactionsFixture(),
     commentCount: 0,

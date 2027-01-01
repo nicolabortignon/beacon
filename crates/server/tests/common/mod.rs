@@ -4,6 +4,7 @@
 pub mod accounts;
 pub mod engagement;
 pub mod groups;
+pub mod media;
 
 use axum::Router;
 use axum::body::{Body, Bytes, to_bytes};
