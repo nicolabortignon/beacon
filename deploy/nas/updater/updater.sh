@@ -18,6 +18,10 @@
 #   /stack/RESTORING (a restore that didn't finish), until a restore finishes. If a deploy exits 2
 #   without leaving NEEDS_ATTENTION (beaconctl couldn't write it), the updater writes it, or, if
 #   it can't either, holds every deploy until it's restarted.
+# - It never installs stack files (compose.yaml, beaconctl, itself): scripts/deploy-nas.sh does,
+#   and writes their version to /stack/stack-version (none there counts as version 1). A commit
+#   whose deploy/nas/stack-version is newer isn't built or deployed: it leaves NEEDS_ATTENTION
+#   saying to run scripts/deploy-nas.sh, which installs the new stack files and clears it.
 # - If the commit is already running (pushed from the Mac), or its image already exists, the
 #   build is skipped.
 # - Builds must not starve the NAS's other services. No build starts while MemAvailable is
@@ -103,6 +107,62 @@ write_state() {
 handled() {
   write_state "$LAST_MAIN" "$1"
   rm -f "$FAILED"
+}
+
+# write_attention <what happened> [what to do, one line each...]: write NEEDS_ATTENTION as
+# beaconctl does, atomically and owned like the stack directory. Fails if it can't.
+write_attention() {
+  local first="$1" line
+  shift
+  if {
+    printf '%s %s\n' "$(date -u +%Y-%m-%dT%H:%M:%SZ)" "$first"
+    for line in "$@"; do printf '  %s\n' "$line"; done
+  } > "$ATTENTION.tmp" 2> /dev/null && mv -f "$ATTENTION.tmp" "$ATTENTION" 2> /dev/null; then
+    chown "$(stack_owner)" "$ATTENTION" 2> /dev/null || true
+    return 0
+  fi
+  rm -f "$ATTENTION.tmp" 2> /dev/null
+  return 1
+}
+
+# stack_version_of <file>: the stack version it holds, a whole number; 1 if there's no such file
+# (stacks and commits from before stack versions). Prints nothing if it holds anything else.
+stack_version_of() {
+  local v
+  if [ ! -e "$1" ]; then echo 1; return 0; fi
+  v="$(tr -d '[:space:]' < "$1" 2> /dev/null)"
+  case "$v" in "" | *[!0-9]* | 0*) return 0 ;; esac
+  [ "${#v}" -le 6 ] && echo "$v"
+}
+
+# stack_ok <sha>: the commit checked out in $SRC needs the stack files (compose.yaml, beaconctl,
+# the updater) of the version in its deploy/nas/stack-version. The updater never installs stack
+# files: scripts/deploy-nas.sh does, and writes their version to $STACK/stack-version. If the
+# commit needs newer ones, it isn't deployed (a release that needs the media volume mustn't start
+# with an old compose.yaml): NEEDS_ATTENTION says to run scripts/deploy-nas.sh, which clears it
+# once they're installed. Its first line starts "Needs stack version <n>:" for that.
+stack_ok() {
+  local sha="$1" needed installed
+  needed="$(stack_version_of "$SRC/deploy/nas/stack-version")"
+  if [ -z "$needed" ]; then
+    log "${sha:0:7} has an invalid deploy/nas/stack-version (it should hold a whole number)"
+    write_state "$FAILED" "$sha"
+    return 1
+  fi
+  installed="$(stack_version_of "$STACK/stack-version")"
+  if [ -z "$installed" ]; then
+    log "Note: $STACK/stack-version doesn't hold a whole number; counting it as stack version 1"
+    installed=1
+  fi
+  [ "$needed" -gt "$installed" ] || return 0
+  if write_attention "Needs stack version $needed: $BRANCH at ${sha:0:7} needs newer stack files than the ones installed (version $installed), so the updater didn't deploy it." \
+    "Run scripts/deploy-nas.sh on the Mac: it installs the stack files (compose.yaml, beaconctl, the updater), clears this note and deploys." \
+    "Clearing it by hand (beaconctl resolve) doesn't help: the updater stops here again until the stack files are new enough."; then
+    note "Not deploying ${sha:0:7}: it needs stack version $needed, and the stack files installed are version $installed. Run scripts/deploy-nas.sh on the Mac to install them (NEEDS_ATTENTION says so too)"
+  else
+    note "Not deploying ${sha:0:7}: it needs stack version $needed, and the stack files installed are version $installed. Run scripts/deploy-nas.sh on the Mac to install them (Couldn't write $ATTENTION to say so)"
+  fi
+  return 1
 }
 
 ssh_command() {
@@ -374,6 +434,14 @@ cycle() {
   image="$(built_image "$sha")"
   if [ -n "$image" ]; then
     log "$image is already built: skipping the build"
+    # Its stack version is in the commit, checked out for that alone.
+    export GIT_SSH_COMMAND
+    GIT_SSH_COMMAND="$(ssh_command)"
+    if ! checkout "$sha"; then
+      log "Couldn't check out ${sha:0:7} to read the stack version it needs; trying again on the next poll"
+      return 1
+    fi
+    stack_ok "$sha" || return 1
   else
     # Checked before anything else, so a postponed build costs nothing but this check.
     if [ "$(date +%s)" -lt "$RETRY_AFTER" ]; then
@@ -399,6 +467,7 @@ cycle() {
       log "Couldn't check out ${sha:0:7}; trying again on the next poll"
       return 1
     fi
+    stack_ok "$sha" || return 1
     version="$(tr -d '[:space:]' < "$SRC/VERSION" 2>/dev/null || true)"
     if ! [[ "$version" =~ ^[0-9]+\.[0-9]+\.[0-9]+([.-][0-9A-Za-z.-]+)?$ ]]; then
       log "${sha:0:7} has no valid VERSION file"
@@ -444,14 +513,10 @@ cycle() {
       # beaconctl writes NEEDS_ATTENTION when it exits 2. If it couldn't (a full disk, say), write
       # it here, or else hold every deploy, so the next commit isn't deployed on top of the damage.
       if [ ! -e "$ATTENTION" ]; then
-        if printf '%s %s\n  %s\n' "$(date -u +%Y-%m-%dT%H:%M:%SZ)" \
-          "beaconctl deploy $image exited 2 (it needs a person) and left no NEEDS_ATTENTION." \
-          "See the updater's log (beaconctl logs updater) and beaconctl status. Once Beacon is fine: beaconctl resolve" \
-          > "$ATTENTION.tmp" 2> /dev/null && mv -f "$ATTENTION.tmp" "$ATTENTION" 2> /dev/null; then
-          chown "$(stack_owner)" "$ATTENTION" 2> /dev/null || true
+        if write_attention "beaconctl deploy $image exited 2 (it needs a person) and left no NEEDS_ATTENTION." \
+          "See the updater's log (beaconctl logs updater) and beaconctl status. Once Beacon is fine: beaconctl resolve"; then
           log "Wrote $ATTENTION, which beaconctl couldn't"
         else
-          rm -f "$ATTENTION.tmp" 2> /dev/null
           HOLD="deploying $image needed a person (exit 2) and $ATTENTION couldn't be written"
           log "Couldn't write $ATTENTION either: holding all deploys until the updater is restarted"
         fi

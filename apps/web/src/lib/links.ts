@@ -8,6 +8,8 @@ export type PostHref = `/posts/${string}`;
 export type HashtagHref = `/hashtags/${string}`;
 /** Links in posts to other sites, which open in a new tab. */
 export type ExternalHref = `http://${string}` | `https://${string}`;
+/** An attachment's bytes (`/api/v1/media/{id}/{variant}`): links to it download it. */
+export type MediaHref = `/api/v1/media/${string}`;
 
 export function personHref(id: string): PersonHref {
   return `/people/${encodeURIComponent(id)}`;

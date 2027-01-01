@@ -1,6 +1,6 @@
 {
   "name": "@beacon/web",
-  "version": "0.0.3",
+  "version": "0.0.4",
   "private": true,
   "description": "Beacon web app (React, React Spectrum S2, TanStack Router and Query), served by beacon-server.",
   "type": "module",
@@ -17,6 +17,7 @@
   "dependencies": {
     "@beacon/api": "*",
     "@beacon/core": "*",
+    "@internationalized/date": "^3.12.4",
     "@lexical/code-core": "~0.54.0",
     "@lexical/history": "~0.54.0",
     "@lexical/link": "~0.54.0",
@@ -32,7 +33,8 @@
     "lexical": "~0.54.0",
     "react": "19.3.0",
     "react-aria-components": "~1.23.0",
-    "react-dom": "19.3.0"
+    "react-dom": "19.3.0",
+    "thumbhash": "~0.1.1"
   },
   "devDependencies": {
     "@react-aria/optimize-locales-plugin": "~2.1.1",

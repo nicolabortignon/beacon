@@ -1,10 +1,27 @@
 import {ApiError} from '@beacon/api';
-import {type GroupRef, IDEMPOTENCY_KEY_HEADER, type Post, type UserSummary} from '@beacon/core';
+import {
+  type Attachment,
+  type CreatePostRequest,
+  type GroupRef,
+  IDEMPOTENCY_KEY_HEADER,
+  type PollInput,
+  type Post,
+  type SessionResponse,
+  type UserSummary
+} from '@beacon/core';
 import {notifyManager, type QueryClient, useQuery, useQueryClient} from '@tanstack/react-query';
+import {
+  isSameUnsentPoll,
+  isUnsentPoll,
+  pollInputAt,
+  type UnsentPoll
+} from '../composer/poll/pollDraft';
 import {errorMessage} from './errors';
 import {formatWait} from './format';
 import {problemOf} from './http';
 import {type FeedSource, newIdempotencyKey, postsApi, showNewPost} from './posts';
+import {sendAsMutation} from './sendAsMutation';
+import {sessionQueryKey} from './session';
 import {toast} from './toast';
 
 /**
@@ -18,6 +35,10 @@ export interface UnsentPost {
   group: GroupRef;
   author: UserSummary;
   body: string;
+  /** Its attachments, uploaded already, with their descriptions, in order. */
+  attachments?: Attachment[];
+  /** `false` when the author turned off the preview of its first link. */
+  linkPreview?: boolean;
   createdAt: string;
   /**
    * Sent with each attempt, so a retry after a lost answer can't publish the post twice. It
@@ -28,11 +49,26 @@ export interface UnsentPost {
   /** Why it wasn't published, once it failed. */
   error: string | null;
   /**
-   * Whether the last try may have published it after all, though it failed: no answer came, or
-   * the server ran into a problem. Sending the same text again is safe (same key); changed text
+   * Whether any try with `idempotencyKey` may have published it after all, though it failed: no
+   * answer came, or the server ran into a problem. A refusal since doesn't clear it, since it only
+   * says that try wasn't published. Sending the same text again is safe (same key); changed text
    * could then make a second post.
    */
   maybePosted: boolean;
+  /** The post's poll, its closing as chosen (a preset counts from each send), or none. */
+  poll?: UnsentPoll | null;
+  /**
+   * The poll's closing time as sent with `idempotencyKey`. Sending with that key again, because
+   * the last try may have been published, must send the same poll, or the server takes it for a
+   * different post.
+   */
+  pollClosesAt?: string | null;
+}
+
+/** A version of an unsent post, as edited: its text and poll. */
+export interface UnsentVersion {
+  body: string;
+  poll: UnsentPoll | null;
 }
 
 /** Where unsent posts are cached. The query client keeps them until sign-out (`gcTime`). */
@@ -75,8 +111,23 @@ function mayHaveBeenPosted(error: unknown): boolean {
  * Whether sending `body` in place of a failed post risks two posts: its last try may have been
  * published after all, and changed text goes with a new key.
  */
-export function risksTwoPosts(unsent: UnsentPost, body: string): boolean {
-  return unsent.maybePosted && stored(body) !== stored(unsent.body);
+export function risksTwoPosts(unsent: UnsentPost, version: UnsentVersion): boolean {
+  return unsent.maybePosted && isChanged(unsent, version);
+}
+
+/** Whether `version` would send another post than `unsent` did: other text, or another poll. */
+function isChanged(unsent: UnsentPost, version: UnsentVersion): boolean {
+  return (
+    stored(version.body) !== stored(unsent.body) ||
+    !isSameUnsentPoll(version.poll, unsent.poll ?? null)
+  );
+}
+
+/** The poll `unsent` sends with its key: as first sent with it, else counted from now. */
+function pollRequest(unsent: UnsentPost): PollInput | undefined {
+  if (!unsent.poll) return undefined;
+  const poll = pollInputAt(unsent.poll);
+  return unsent.pollClosesAt === undefined ? poll : {...poll, closesAt: unsent.pollClosesAt};
 }
 
 /** The server refused the key because it was used for different text or another group. */
@@ -109,14 +160,41 @@ function excerpt(body: string): string {
   return [...flat].length > 60 ? `${[...flat].slice(0, 60).join('')}…` : flat;
 }
 
-/** Why the server refused a new post, for the reader. */
+/**
+ * What to send for `unsent`, with `poll` as it goes with this try's key (see pollRequest). Fields
+ * it doesn't have are left out (the server refuses nulls). A post has attachments or a poll, never
+ * both: the composer offers one or the other.
+ */
+function createRequestOf(unsent: UnsentPost, poll: PollInput | undefined): CreatePostRequest {
+  return {
+    body: unsent.body,
+    ...(unsent.attachments?.length
+      ? {
+          attachments: unsent.attachments.map(({id, kind, altText}) =>
+            kind === 'image' ? {id, altText} : {id}
+          )
+        }
+      : {}),
+    ...(unsent.linkPreview === undefined ? {} : {linkPreview: unsent.linkPreview}),
+    ...(poll ? {poll} : {})
+  };
+}
+
+/**
+ * Why the server refused a new post, for the reader: what it said about the body, else about the
+ * attachments, else about the poll.
+ */
 function refusal(error: unknown): string {
   const problem = problemOf(error);
   if (problem?.code === 'rate_limited') {
     return `You’re posting quickly. Try again ${formatWait(problem.retryAfterSeconds)}.`;
   }
-  const body = problem?.fieldErrors.body;
-  if (problem?.code === 'validation_failed' && body) return body;
+  const fields = Object.entries(problem?.fieldErrors ?? {});
+  const field =
+    problem?.fieldErrors.body ??
+    fields.find(([name]) => name.startsWith('attachments'))?.[1] ??
+    fields.find(([name]) => name.startsWith('poll'))?.[1];
+  if (problem?.code === 'validation_failed' && field) return field;
   return errorMessage(error, {
     group_archived: 'The group has been archived, so nobody can post in it.',
     forbidden: 'You can’t post in this group.',
@@ -125,23 +203,37 @@ function refusal(error: unknown): string {
 }
 
 /**
+ * Whether its author is still the one signed in. If not (they signed out, or someone else signed
+ * in while it was being sent), nothing of the post may reach the query cache or a toast: they're
+ * someone else's now.
+ */
+function isStillTheirs(queryClient: QueryClient, unsent: UnsentPost): boolean {
+  return queryClient.getQueryData<SessionResponse>(sessionQueryKey)?.user.id === unsent.author.id;
+}
+
+/**
  * Sends `unsent` and settles it: once published, the post replaces it in the feeds; otherwise it
  * stays, marked as failed, with the reason. A toast says which, either way. Resolves with the
- * published post, or null.
+ * published post, or null. It's sent as a mutation of the query client, so a 401 signs out.
  */
 async function deliver(queryClient: QueryClient, unsent: UnsentPost): Promise<Post | null> {
   let key = unsent.idempotencyKey;
+  const create = (request: CreatePostRequest, withKey: string) =>
+    sendAsMutation(queryClient, () => postsApi.create(unsent.group.id, request, withKey));
   try {
     let post: Post;
     try {
-      post = await postsApi.create(unsent.group.id, {body: unsent.body}, key);
+      post = await create(createRequestOf(unsent, pollRequest(unsent)), key);
     } catch (error) {
-      if (!isReusedKey(error)) throw error;
-      // Once, with a fresh key, which this text keeps from now on.
+      if (!isReusedKey(error) || !isStillTheirs(queryClient, unsent)) throw error;
+      // Once, with a fresh key, which this text keeps from now on; a preset closing time counts
+      // from now with it.
       key = newIdempotencyKey();
-      patchUnsent(queryClient, unsent.id, {idempotencyKey: key});
-      post = await postsApi.create(unsent.group.id, {body: unsent.body}, key);
+      const fresh = unsent.poll ? pollInputAt(unsent.poll) : undefined;
+      patchUnsent(queryClient, unsent.id, {idempotencyKey: key, pollClosesAt: fresh?.closesAt ?? null});
+      post = await create(createRequestOf(unsent, fresh), key);
     }
+    if (!isStillTheirs(queryClient, unsent)) return null;
     if (post.group.id !== unsent.group.id || stored(post.body) !== stored(unsent.body)) {
       // The server answered with a post this key was used for before. That post exists, so it's
       // shown; this one keeps its text, and gets a key of its own.
@@ -168,11 +260,13 @@ async function deliver(queryClient: QueryClient, unsent: UnsentPost): Promise<Po
     toast('positive', `Posted in ${unsent.group.name}.`);
     return post;
   } catch (error) {
+    if (!isStillTheirs(queryClient, unsent)) return null;
     const reason = refusal(error);
     patchUnsent(queryClient, unsent.id, {
       status: 'failed',
       error: reason,
-      maybePosted: mayHaveBeenPosted(error)
+      // Sticky for its key: a refusal only says this try wasn't posted, not an earlier one.
+      maybePosted: (key === unsent.idempotencyKey && unsent.maybePosted) || mayHaveBeenPosted(error)
     });
     toast('negative', `Your post in ${unsent.group.name} wasn’t published. ${reason}`);
     return null;
@@ -185,42 +279,67 @@ async function deliver(queryClient: QueryClient, unsent: UnsentPost): Promise<Po
  */
 export function sendNewPost(
   queryClient: QueryClient,
-  {group, author, body}: {group: GroupRef; author: UserSummary; body: string}
+  {
+    group,
+    author,
+    body,
+    attachments,
+    linkPreview,
+    poll = null
+  }: {
+    group: GroupRef;
+    author: UserSummary;
+    body: string;
+    attachments?: Attachment[];
+    linkPreview?: boolean;
+    poll?: UnsentPoll | null;
+  }
 ): Promise<Post | null> {
   const unsent: UnsentPost = {
     id: `unsent:${newIdempotencyKey()}`,
     group,
     author,
     body,
+    ...(attachments?.length ? {attachments} : {}),
+    ...(linkPreview === undefined ? {} : {linkPreview}),
     createdAt: new Date().toISOString(),
     idempotencyKey: newIdempotencyKey(),
     status: 'sending',
     error: null,
-    maybePosted: false
+    maybePosted: false,
+    poll,
+    pollClosesAt: poll ? pollInputAt(poll).closesAt : null
   };
   updateUnsent(queryClient, posts => [unsent, ...posts]);
   return deliver(queryClient, unsent);
 }
 
 /**
- * Sends a failed post again, with `body` if the reader edited it. The same text keeps its key, so
- * a post that was published after all isn't published twice; changed text gets a new key.
+ * Sends a failed post again, as the reader edited it if they did (`version`). Unchanged, it keeps
+ * its key, so a post published after all isn't published twice; changed, it gets a new one. While
+ * any try with the key may have been published, the poll goes exactly as it did then; otherwise
+ * (only refusals, so nothing was published with the key) a preset closing time counts from now.
  */
 export function retryUnsentPost(
   queryClient: QueryClient,
   id: string,
-  body?: string
+  version?: UnsentVersion
 ): Promise<Post | null> {
   const current = readUnsent(queryClient).find(post => post.id === id);
   if (!current) return Promise.resolve(null);
-  const changed = body !== undefined && stored(body) !== stored(current.body);
+  const changed = version !== undefined && isChanged(current, version);
+  const replay = !changed && current.maybePosted;
+  const poll = changed ? version.poll : (current.poll ?? null);
   const next: UnsentPost = {
     ...current,
-    body: changed ? body : current.body,
+    body: changed ? version.body : current.body,
+    poll,
     idempotencyKey: changed ? newIdempotencyKey() : current.idempotencyKey,
+    pollClosesAt: replay ? current.pollClosesAt : poll ? pollInputAt(poll).closesAt : null,
     status: 'sending',
     error: null,
-    maybePosted: false
+    // Carried into this try, so a refusal can't clear it (see deliver).
+    maybePosted: replay
   };
   patchUnsent(queryClient, id, next);
   return deliver(queryClient, next);
@@ -245,6 +364,32 @@ function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === 'object' && value !== null;
 }
 
+const MEDIA_PATH = /^\/api\/v1\/media\/[^/?#\s]+\/(?:full|large|thumb)$/;
+
+function isMediaPath(value: unknown, nullable: boolean): boolean {
+  return (nullable && value === null) || (typeof value === 'string' && MEDIA_PATH.test(value));
+}
+
+/** Whether `value`, read back from storage, is an attachment as the server describes them. */
+function isKeptAttachment(value: unknown): value is Attachment {
+  if (!isRecord(value) || !isRecord(value.urls)) return false;
+  return (
+    typeof value.id === 'string' &&
+    (value.kind === 'image' || value.kind === 'file') &&
+    typeof value.name === 'string' &&
+    typeof value.contentType === 'string' &&
+    typeof value.size === 'number' &&
+    (value.width === null || typeof value.width === 'number') &&
+    (value.height === null || typeof value.height === 'number') &&
+    typeof value.animated === 'boolean' &&
+    (value.placeholder === null || typeof value.placeholder === 'string') &&
+    typeof value.altText === 'string' &&
+    isMediaPath(value.urls.full, false) &&
+    isMediaPath(value.urls.large, true) &&
+    isMediaPath(value.urls.thumb, true)
+  );
+}
+
 /** Whether `value`, read back from storage, is an unsent post as this module writes them. */
 function isUnsentPost(value: unknown): value is UnsentPost {
   if (!isRecord(value) || !isRecord(value.group) || !isRecord(value.author)) return false;
@@ -257,12 +402,19 @@ function isUnsentPost(value: unknown): value is UnsentPost {
     typeof value.author.id === 'string' &&
     typeof value.author.displayName === 'string' &&
     typeof value.body === 'string' &&
+    (value.attachments === undefined ||
+      (Array.isArray(value.attachments) && value.attachments.every(isKeptAttachment))) &&
+    (value.linkPreview === undefined || typeof value.linkPreview === 'boolean') &&
     typeof value.createdAt === 'string' &&
     typeof value.idempotencyKey === 'string' &&
     IDEMPOTENCY_KEY.test(value.idempotencyKey) &&
     value.status === 'failed' &&
     typeof value.error === 'string' &&
-    (value.maybePosted === undefined || typeof value.maybePosted === 'boolean')
+    (value.maybePosted === undefined || typeof value.maybePosted === 'boolean') &&
+    (value.poll === undefined || value.poll === null || isUnsentPoll(value.poll)) &&
+    (value.pollClosesAt === undefined ||
+      value.pollClosesAt === null ||
+      typeof value.pollClosesAt === 'string')
   );
 }
 

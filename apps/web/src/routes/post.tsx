@@ -15,6 +15,7 @@ import {errorMessage} from '../lib/errors';
 import {problemOf} from '../lib/http';
 import {groupHref} from '../lib/links';
 import {postQuery} from '../lib/posts';
+import {useReportViewOnOpen} from '../posts/engagement/useViewReport';
 import {PostCard} from '../posts/PostCard';
 
 /** A single post, as reached from its time link or a shared address. */
@@ -22,6 +23,7 @@ export function PostPage() {
   const {id} = useParams({from: '/shell/posts/$id'});
   const navigate = useNavigate();
   const post = useQuery(postQuery(id));
+  useReportViewOnOpen(post.data);
 
   if (post.isPending) {
     return (
@@ -66,6 +68,7 @@ export function PostPage() {
     <PageLayout title={`Post by ${author.displayName}`} isNarrow>
       <PostCard
         post={post.data}
+        showComments
         onDeleted={() => void navigate({href: groupHref(group.id), replace: true})}
       />
       <div>

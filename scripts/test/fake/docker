@@ -6,19 +6,33 @@
 #   tags/<repo>=<tag>   an image tag; holds the image ID
 #   ids/sha256=<rev>    an image: "<revision label> <architecture>"
 #   beacon              the beacon container: "<running|exited> <image ID>"
-#   postgres            exists while PostgreSQL runs; holds the volume it has mounted
+#   postgres            exists while PostgreSQL runs; holds the volume it has mounted at
+#                       /var/lib/postgresql, "folder:<path>" for a bind-mounted folder, or "-" for
+#                       nothing mounted there
+#   postgres-containers how many postgres containers there are (one by default)
 #   volume-data/<name>  the data of a volume PostgreSQL left (db is the data of the one it has)
 #   compose-checks-volumes
 #                       Compose 2.32 or later: `up` recreates a container whose mounted volume
 #                       differs from the compose file's. Otherwise, as before 2.32, renaming an
 #                       external volume doesn't change the configuration hash, so no recreate.
 #   db                  the database's content, one line; each version that starts adds "+<rev>".
-#                       Empty means no tables; "<missing>" means the database doesn't exist.
-#   volumes/<name>      Docker volumes; each holds its labels (Compose labels the ones it makes)
+#                       Empty means no tables; "<missing>" means the database doesn't exist;
+#                       "<invalid>" means a DROP was interrupted: the row is still in pg_database
+#                       (datconnlimit = -2), but nothing can connect to it.
+#   volumes/<name>      Docker volumes; each holds its labels (Compose labels the ones it makes).
+#                       `up postgres` needs the pgdata volume, `up beacon` the media volume.
 #   builder             the updater's BuildKit container: "<memory bytes> <cpu shares>"
 #   behaviour-<rev>     how that version runs: ok (default), never-ready, down
 #   fail-<operation>    makes that operation fail (see fail_if calls below); fail-query makes
-#                       psql queries fail as when PostgreSQL can't be reached
+#                       psql queries fail as when PostgreSQL can't be reached; fail-postgres makes
+#                       `up postgres` fail before it changes anything, fail-postgres-after-recreate
+#                       after it recreated the container on another volume
+#   lose-drop-reply     DROP DATABASE goes through, but psql fails anyway (its reply was lost)
+#   interrupt-drop      DROP DATABASE is interrupted halfway: the database is left invalid
+#   fail-inspect-postgres
+#                       `docker inspect` of the postgres container fails (Docker briefly busy)
+#   fail-inspect-after-query
+#                       the next psql query (how many tables) creates fail-inspect-postgres
 #   readonly-after-dump, readonly-after-start, readonly-after-restore
 #                       hold a directory to make read-only at that moment (a full disk)
 #   truncate-after-dump holds a file to empty right after the next pg_dump
@@ -26,6 +40,8 @@
 #                       holds a file to make unreadable once beacon starts (so .env can't be rewritten)
 #   kill-during-load    the next restore kills beaconctl (kill -9) halfway through the load
 #   dump-trailer        extra blank lines pg_dump writes after its end marker
+#   after-load          two paths: the next `docker load` copies the first file over the second
+#                       (something changes on the NAS while a push deploy runs)
 #   build-drains-memory the next build drops MemAvailable in $MEMINFO to this many kB
 #   build-waits         builds run until the builder is stopped
 #   calls               every invocation, one per line
@@ -85,21 +101,91 @@ project_name() {
   if [ -n "$PROJECT_NAME" ]; then printf '%s' "$PROJECT_NAME"; return; fi
   sed -n 's/^name: *//p' "$FILE" 2> /dev/null | head -n 1
 }
-# The database volume's Docker name (the one under the top-level volumes:), and whether it's external.
-db_volume() {
-  local named
-  named="$(sed -n '/^volumes:/,$p' "$FILE" 2> /dev/null | sed -n 's/^    name: *//p' | head -n 1)"
-  printf '%s' "${named:-$(project_name)_pgdata}"
+# volume_field <key> <field>: a field (name, external) of the top-level volume <key> (pgdata, media).
+volume_field() {
+  sed -n '/^volumes:/,$p' "$FILE" 2> /dev/null | awk -v key="  $1:" -v field="    $2:" '
+    $0 == key { on = 1; next }
+    /^  [^ ]/ { on = 0 }
+    on && index($0, field) == 1 { sub(/^[^:]*: */, ""); print; exit }'
 }
-db_volume_external() { sed -n '/^volumes:/,$p' "$FILE" 2> /dev/null | grep -q '^    external: true'; }
+volume_declared() { sed -n '/^volumes:/,$p' "$FILE" 2> /dev/null | grep -qx "  $1:"; }
+volume_name() { local named; named="$(volume_field "$1" name)"; printf '%s' "${named:-$(project_name)_$1}"; }
+volume_external() { [ "$(volume_field "$1" external)" = true ]; }
+# The database volume's Docker name, and whether it's external.
+db_volume() { volume_name pgdata; }
+db_volume_external() { volume_external pgdata; }
 
+# up_postgres <recreate policy: force, never or "">: `compose up postgres`, also run for beacon's
+# dependency unless --no-deps is given.
+up_postgres() {
+  local recreate="$1" volume mounted state
+  # Compose creates a project volume itself (with its labels), but an external one must
+  # already exist.
+  volume="$(db_volume)"
+  if db_volume_external; then
+    if [ ! -e "$F/volumes/$volume" ]; then
+      echo "external volume \"$volume\" not found" >&2
+      exit 1
+    fi
+  elif [ ! -e "$F/volumes/$volume" ]; then
+    echo "com.docker.compose.project=$(project_name) com.docker.compose.volume=pgdata" > "$F/volumes/$volume"
+  fi
+  fail_if postgres
+  if [ ! -e "$F/postgres" ]; then
+    echo "$volume" > "$F/postgres"
+  else
+    mounted="$(cat "$F/postgres")"
+    if [ "$mounted" != "$volume" ] && { [ "$recreate" = force ] ||
+      { [ "$recreate" != never ] && [ -e "$F/compose-checks-volumes" ]; }; }; then
+      # Recreated on the other volume, whose data it then has.
+      mkdir -p "$F/volume-data"
+      cat "$F/db" > "$F/volume-data/$(key "$mounted")"
+      if [ -f "$F/volume-data/$volume" ]; then cat "$F/volume-data/$volume" > "$F/db"; else echo "" > "$F/db"; fi
+      echo "$volume" > "$F/postgres"
+      state="$(beacon_state)"
+      echo "postgres recreated on $volume, beacon ${state:-removed}" >> "$F/events"
+      fail_if postgres-after-recreate  # recreated, but it doesn't become healthy
+    fi
+  fi
+}
+
+up_beacon() {
+  local tag id rev db media
+  fail_if up-beacon
+  # The media volume it mounts: Compose creates a project volume itself, but an external one
+  # must already exist.
+  if volume_declared media; then
+    media="$(volume_name media)"
+    if volume_external media; then
+      if [ ! -e "$F/volumes/$media" ]; then echo "external volume \"$media\" not found" >&2; exit 1; fi
+    elif [ ! -e "$F/volumes/$media" ]; then
+      echo "com.docker.compose.project=$(project_name) com.docker.compose.volume=media" > "$F/volumes/$media"
+    fi
+  fi
+  tag="$(env_value BEACON_IMAGE_TAG)"
+  id="$(image_id "beacon-staging:${tag:-none}")"
+  if [ -z "$id" ]; then
+    echo "Error response from daemon: No such image: beacon-staging:${tag:-none}" >&2
+    exit 1
+  fi
+  echo "running $id" > "$F/beacon"
+  rev="$(image_field "$id" 1)"
+  db="$(cat "$F/db")"
+  case "$db" in *"+$rev"*) ;; *) echo "$db+$rev" > "$F/db" ;; esac
+  make_readonly readonly-after-start
+  if [ -f "$F/unreadable-after-start" ]; then chmod 000 "$(cat "$F/unreadable-after-start")"; rm -f "$F/unreadable-after-start"; fi
+}
+
+# up [service]: beacon depends on postgres, so without --no-deps postgres comes up (and may be
+# recreated) first; no service means both (the updater has a profile of its own).
 compose_up() {
-  local service="" recreate=""
+  local service="" recreate="" deps=1
   while [ $# -gt 0 ]; do
     case "$1" in
       --force-recreate) recreate=force ;;
       --no-recreate) recreate=never ;;
-      --detach | -d | --no-deps | --wait | --build) ;;
+      --no-deps) deps=0 ;;
+      --detach | -d | --wait | --build) ;;
       --wait-timeout) shift ;;
       -*) unsupported "compose up $1" ;;
       *) service="$1" ;;
@@ -107,53 +193,13 @@ compose_up() {
     shift
   done
   case "$service" in
-    postgres)
-      # Compose creates a project volume itself (with its labels), but an external one must
-      # already exist.
-      local volume
-      volume="$(db_volume)"
-      if db_volume_external; then
-        if [ ! -e "$F/volumes/$volume" ]; then
-          echo "external volume \"$volume\" not found" >&2
-          exit 1
-        fi
-      elif [ ! -e "$F/volumes/$volume" ]; then
-        echo "com.docker.compose.project=$(project_name) com.docker.compose.volume=pgdata" > "$F/volumes/$volume"
-      fi
-      fail_if postgres
-      local mounted
-      if [ ! -e "$F/postgres" ]; then
-        echo "$volume" > "$F/postgres"
-      else
-        mounted="$(cat "$F/postgres")"
-        if [ "$mounted" != "$volume" ] && { [ "$recreate" = force ] ||
-          { [ "$recreate" != never ] && [ -e "$F/compose-checks-volumes" ]; }; }; then
-          # Recreated on the other volume, whose data it then has.
-          mkdir -p "$F/volume-data"
-          cat "$F/db" > "$F/volume-data/$mounted"
-          if [ -f "$F/volume-data/$volume" ]; then cat "$F/volume-data/$volume" > "$F/db"; else echo "" > "$F/db"; fi
-          echo "$volume" > "$F/postgres"
-          echo "postgres recreated on $volume, beacon $(beacon_state)" >> "$F/events"
-        fi
-      fi
-      ;;
+    postgres) up_postgres "$recreate" ;;
     beacon)
-      fail_if up-beacon
-      local tag id rev db
-      tag="$(env_value BEACON_IMAGE_TAG)"
-      id="$(image_id "beacon-staging:${tag:-none}")"
-      if [ -z "$id" ]; then
-        echo "Error response from daemon: No such image: beacon-staging:${tag:-none}" >&2
-        exit 1
-      fi
-      echo "running $id" > "$F/beacon"
-      rev="$(image_field "$id" 1)"
-      db="$(cat "$F/db")"
-      case "$db" in *"+$rev"*) ;; *) echo "$db+$rev" > "$F/db" ;; esac
-      make_readonly readonly-after-start
-      if [ -f "$F/unreadable-after-start" ]; then chmod 000 "$(cat "$F/unreadable-after-start")"; rm -f "$F/unreadable-after-start"; fi
+      if [ "$deps" = 1 ]; then up_postgres "$recreate"; fi
+      up_beacon
       ;;
-    updater) : > "$F/updater-running" ;;
+    "") up_postgres "$recreate"; up_beacon ;;
+    updater) fail_if up-updater; : > "$F/updater-running" ;;
     *) unsupported "compose up $service" ;;
   esac
 }
@@ -182,7 +228,13 @@ compose_ps() {
       fi
       ;;
     updater) if [ -e "$F/updater-running" ]; then echo cid-updater; fi ;;
-    postgres) if [ -e "$F/postgres" ]; then echo cid-postgres; fi ;;
+    postgres)
+      if [ -e "$F/postgres" ]; then
+        echo cid-postgres
+        local n=2
+        while [ "$n" -le "$(cat "$F/postgres-containers" 2> /dev/null || echo 1)" ]; do echo "cid-postgres-$n"; n=$((n + 1)); done
+      fi
+      ;;
     *) unsupported "compose ps $service" ;;
   esac
 }
@@ -234,12 +286,18 @@ compose_rm() {
     exit 1
   fi
   rm -f "$F/beacon"
+  # Removed, but reports an error anyway.
+  fail_if rm
 }
 
 fake_pg_dump() {
   fail_if pg_dump
   if [ "$(cat "$F/db")" = "<missing>" ]; then
     echo 'pg_dump: error: connection to server failed: FATAL:  database "beacon" does not exist' >&2
+    return 1
+  fi
+  if [ "$(cat "$F/db")" = "<invalid>" ]; then
+    echo 'pg_dump: error: connection to server failed: FATAL:  cannot connect to invalid database "beacon"' >&2
     return 1
   fi
   local extra
@@ -272,23 +330,42 @@ fake_psql() {
     echo 'psql: error: FATAL:  database "beacon" does not exist' >&2
     return 2
   fi
+  if [ "$dbname" = beacon ] && [ "$(cat "$F/db")" = "<invalid>" ]; then
+    echo 'psql: error: FATAL:  cannot connect to invalid database "beacon"' >&2
+    return 2
+  fi
   case "$commands" in
     *"SELECT count(*) FROM pg_catalog.pg_tables"*)  # how many tables Beacon's database has
       fail_query
+      if [ -e "$F/fail-inspect-after-query" ]; then rm -f "$F/fail-inspect-after-query"; : > "$F/fail-inspect-postgres"; fi
       if [ -z "$(cat "$F/db")" ]; then echo 0; else echo 7; fi
       return 0
       ;;
     *"FROM pg_database WHERE datname = 'beacon'"*)  # whether Beacon's database exists
       fail_query
-      if [ "$(cat "$F/db")" = "<missing>" ]; then echo 0; else echo 1; fi
+      case "$(cat "$F/db")" in
+        "<missing>") echo 0 ;;
+        "<invalid>") case "$commands" in *"datconnlimit <> -2"*) echo 0 ;; *) echo 1 ;; esac ;;
+        *) echo 1 ;;
+      esac
       return 0
       ;;
     *DROP\ DATABASE* | *CREATE\ DATABASE*)  # in one call or two: DROP leaves no database, CREATE an empty one
       case "$commands" in
         *DROP\ DATABASE*)
           fail_if drop
+          if [ -e "$F/interrupt-drop" ]; then
+            echo "<invalid>" > "$F/db"
+            echo "drop interrupted" >> "$F/events"
+            echo "psql: error: server closed the connection unexpectedly" >&2
+            exit 2
+          fi
           echo "<missing>" > "$F/db"
           echo "dropped" >> "$F/events"
+          if [ -e "$F/lose-drop-reply" ]; then
+            echo "psql: error: server closed the connection unexpectedly" >&2
+            exit 2
+          fi
           ;;
       esac
       case "$commands" in
@@ -461,7 +538,7 @@ image_cmd() {
 }
 
 inspect_cmd() {
-  local format="" target="" memory shares out
+  local format="" target="" memory shares out mount
   while [ $# -gt 0 ]; do
     case "$1" in
       --format | -f) format="$2"; shift ;;
@@ -480,8 +557,18 @@ inspect_cmd() {
       ;;
     cid-postgres)
       [ -f "$F/postgres" ] || { echo "Error: No such object: $target" >&2; exit 1; }
+      fail_if inspect-postgres
       case "$format" in
-        *'.Destination "/var/lib/postgresql"'*'.Name'*) cat "$F/postgres" ;;
+        *'.Destination "/var/lib/postgresql"'*'.Name'*)
+          # What the template prints: a volume's name; a folder has no name, so only a template
+          # that asks for its .Source shows it; nothing mounted there prints nothing.
+          mount="$(cat "$F/postgres")"
+          case "$mount" in
+            folder:*) case "$format" in *'(folder {{.Source}})'*) echo "(folder ${mount#folder:})" ;; *) echo ;; esac ;;
+            -) echo ;;
+            *) echo "$mount" ;;
+          esac
+          ;;
         *) unsupported "inspect --format $format" ;;
       esac
       ;;
@@ -628,6 +715,7 @@ case "$command" in
     [ "${magic:-}" = fake-image ] || { echo "fake docker: not an image archive" >&2; exit 1; }
     register "$ref" "$rev" "$arch"
     echo "Loaded image: $ref"
+    if [ -f "$F/after-load" ]; then cp "$(sed -n 1p "$F/after-load")" "$(sed -n 2p "$F/after-load")"; rm -f "$F/after-load"; fi
     ;;
   buildx) buildx_cmd "$@" ;;
   rm | stop) ;;

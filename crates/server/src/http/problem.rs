@@ -79,6 +79,14 @@ pub enum ErrorCode {
     PrivacyWidening,
     /// The group already has the most pinned posts it can have.
     PinLimit,
+    /// The poll is closed: it takes no more votes.
+    PollClosed,
+    /// The upload is larger than the server allows (`BEACON_UPLOAD_MAX_MB`).
+    UploadTooLarge,
+    /// The server's media storage is nearly full, so it takes no uploads.
+    StorageFull,
+    /// The server is too busy to do this now; retry after the `Retry-After` header's seconds.
+    Busy,
 }
 
 /// One rejected field of a request.
@@ -198,6 +206,13 @@ pub enum ApiError {
     NotFound,
     #[error("rate limited")]
     RateLimited { retry_after_secs: u64 },
+    /// Too much at once from one person: 429 `rate_limited` with its own detail, and a
+    /// `Retry-After` of `retry_after_secs`.
+    #[error("throttled: {detail}")]
+    Throttled {
+        detail: &'static str,
+        retry_after_secs: u64,
+    },
     #[error("validation failed")]
     Validation(Vec<FieldError>),
     #[error("group archived")]
@@ -210,11 +225,23 @@ pub enum ApiError {
     PrivacyWidening,
     #[error("pin limit")]
     PinLimit,
+    #[error("poll closed")]
+    PollClosed,
+    #[error("upload too large")]
+    UploadTooLarge,
+    #[error("storage full")]
+    StorageFull,
     #[error("unsupported media type")]
     UnsupportedMediaType,
     /// The request couldn't be read, such as a body over the size limit.
     #[error("rejected: {detail}")]
     Rejected { status: StatusCode, detail: String },
+    /// The server is too busy to do this now: 503, with a `Retry-After` of `retry_after_secs`.
+    #[error("busy: {detail}")]
+    Busy {
+        detail: &'static str,
+        retry_after_secs: u64,
+    },
     /// The database isn't connected yet.
     #[error("database unavailable")]
     Unavailable,
@@ -279,6 +306,9 @@ impl ApiError {
                     "Too many attempts. Try again in {retry_after_secs} seconds."
                 ))
             }
+            Self::Throttled { detail, .. } => {
+                problem(StatusCode::TOO_MANY_REQUESTS, C::RateLimited).with_detail(*detail)
+            }
             Self::Validation(errors) => {
                 problem(StatusCode::UNPROCESSABLE_ENTITY, C::ValidationFailed)
                     .with_detail("Some fields need attention.")
@@ -299,12 +329,24 @@ impl ApiError {
             ),
             Self::PinLimit => problem(StatusCode::CONFLICT, C::PinLimit)
                 .with_detail("A group can have at most 3 pinned posts. Unpin one first."),
+            Self::PollClosed => problem(StatusCode::CONFLICT, C::PollClosed)
+                .with_detail("This poll is closed, so it takes no more votes."),
+            Self::UploadTooLarge => problem(StatusCode::PAYLOAD_TOO_LARGE, C::UploadTooLarge)
+                .with_detail("This file is larger than this server accepts."),
+            Self::StorageFull => problem(StatusCode::INSUFFICIENT_STORAGE, C::StorageFull)
+                .with_detail(
+                    "The server is running out of space, so it can't take uploads right now. \
+                     Try again later, or tell an administrator.",
+                ),
             Self::UnsupportedMediaType => Problem::from_status(StatusCode::UNSUPPORTED_MEDIA_TYPE)
                 .with_detail(
                     "Send the request body as JSON, with `Content-Type: application/json`.",
                 ),
             Self::Rejected { status, detail } => {
                 Problem::from_status(*status).with_detail(detail.clone())
+            }
+            Self::Busy { detail, .. } => {
+                problem(StatusCode::SERVICE_UNAVAILABLE, C::Busy).with_detail(*detail)
             }
             Self::Unavailable => Problem::from_status(StatusCode::SERVICE_UNAVAILABLE)
                 .with_detail("The database isn't available yet. Try again shortly."),
@@ -328,7 +370,13 @@ impl IntoResponse for ApiError {
         let mut response = self.problem().into_response();
         let headers = response.headers_mut();
         match self {
-            Self::RateLimited { retry_after_secs } => {
+            Self::RateLimited { retry_after_secs }
+            | Self::Throttled {
+                retry_after_secs, ..
+            }
+            | Self::Busy {
+                retry_after_secs, ..
+            } => {
                 headers.insert(header::RETRY_AFTER, HeaderValue::from(retry_after_secs));
             }
             Self::Unauthorized { clear_cookie: true } => {
@@ -412,6 +460,29 @@ mod tests {
         ));
     }
 
+    #[test]
+    fn closed_polls_and_refused_uploads_have_their_own_status_and_code() {
+        for (error, status, code) in [
+            (ApiError::PollClosed, StatusCode::CONFLICT, "poll_closed"),
+            (
+                ApiError::UploadTooLarge,
+                StatusCode::PAYLOAD_TOO_LARGE,
+                "upload_too_large",
+            ),
+            (
+                ApiError::StorageFull,
+                StatusCode::INSUFFICIENT_STORAGE,
+                "storage_full",
+            ),
+        ] {
+            let problem = serde_json::to_value(error.problem()).unwrap();
+
+            assert_eq!(problem["status"], status.as_u16(), "{code}");
+            assert_eq!(problem["code"], code);
+            assert!(problem["detail"].is_string(), "{code}");
+        }
+    }
+
     #[tokio::test]
     async fn rate_limits_say_when_to_retry() {
         let response = ApiError::RateLimited {
@@ -422,6 +493,21 @@ mod tests {
         assert_eq!(response.status(), StatusCode::TOO_MANY_REQUESTS);
         assert_eq!(response.headers()[header::RETRY_AFTER], "42");
         assert_eq!(json(response).await["code"], "rate_limited");
+    }
+
+    #[tokio::test]
+    async fn a_busy_server_says_when_to_retry() {
+        let response = ApiError::Busy {
+            detail: "Too busy.",
+            retry_after_secs: 30,
+        }
+        .into_response();
+
+        assert_eq!(response.status(), StatusCode::SERVICE_UNAVAILABLE);
+        assert_eq!(response.headers()[header::RETRY_AFTER], "30");
+        let body = json(response).await;
+        assert_eq!(body["detail"], "Too busy.");
+        assert_eq!(body["code"], "busy");
     }
 
     #[tokio::test]

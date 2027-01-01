@@ -18,22 +18,31 @@ Only `/volume1/docker/beacon-staging` belongs to Beacon. Leave `/volume1/docker/
 | `compose.yaml` | The stack: `postgres`, `beacon`, and the optional `updater`. A copy of `deploy/nas/compose.yaml`. |
 | `.env` | Settings and secrets (mode 600), created by the first push deploy. See [Settings](#settings). |
 | `beaconctl` | Deploys and day-to-day operations. A copy of `deploy/nas/beaconctl`. |
+| `stack-version` | The version of the stack files installed here (`compose.yaml`, `beaconctl`, the updater), copied from `deploy/nas/stack-version` by the push deploy. None counts as version 1. The updater doesn't deploy a release that needs a newer one (see [The auto-updater](#the-auto-updater)). |
 | `backups/` | Database dumps: `beacon-<UTC time>-<tag that was running>.sql.gz`, newest 14 kept |
 | `logs/` | Output of each deploy, rollback, restore and push deploy (`<command>-<UTC time>….log`, private), newest 20 of each kept |
 | `deploy.log` | Deploy history, one line per deploy, rollback or restore |
 | `deploy.lock` | Makes sure only one deploy runs at a time |
 | `NEEDS_ATTENTION` | Only when something needs a person: what happened and what to do. Deploys wait until `beaconctl resolve` (see [When Beacon needs a person](#when-beacon-needs-a-person)). |
 | `RESTORING` | Only while a restore runs, or after one was interrupted (the database is then empty). Deploys wait until a restore finishes. |
-| `db-volume` | The database volume PostgreSQL had mounted at the last good deploy. A deploy refuses to start on an empty database unless PostgreSQL has another volume mounted now, and also when `db-volume` is missing. |
+| `db-volume` | The database volume PostgreSQL had mounted at the last good deploy. Only a hint: when a deploy finds the database empty, `NEEDS_ATTENTION` names this volume if it's another one, since the data may still be there. |
 | `fonts/` | The Switzer web fonts (local-only, not in git), copied by the push deploy for NAS builds |
 | `src/` | The updater's checkout of `main` |
 | `updater/` | The updater's build files, deploy key, `known_hosts`, state (`last-main`, `failed`) and build logs |
 
-PostgreSQL's data lives in the Docker volume `beacon-staging_db`, not in this folder: UGOS's shared-folder permissions stop the database's own user (uid 999) from using a bind-mounted folder. The dumps in `backups/` are plain SQL you can copy anywhere. The volume is declared `external` in `compose.yaml`, so `beaconctl compose down -v` can't delete it. `beaconctl` and `scripts/deploy-nas.sh` create it with `docker volume create` when it's missing, so it carries none of Compose's labels: even `docker compose -p beacon-staging down -v`, which finds a project's volumes by those labels without any compose file, leaves it alone. Deleting the data takes an explicit `docker volume rm beacon-staging_db`.
+PostgreSQL's data lives in the Docker volume `beacon-staging_db`, not in this folder: UGOS's shared-folder permissions stop the database's own user (uid 999) from using a bind-mounted folder. The dumps in `backups/` are plain SQL you can copy anywhere. Uploaded photos and files (Beacon 0.0.4 and later) live in a second volume, `beacon-staging_media`, mounted at `/var/lib/beacon/media` in the `beacon` container (`BEACON_MEDIA_DIR`). The image has that directory, owned by Beacon's non-root user, so the new volume takes that owner. The server refuses to start without `BEACON_MEDIA_DIR`, so a stack without the volume can't keep uploads inside the container. Both volumes are declared `external` in `compose.yaml`, so `beaconctl compose down -v` can't delete them. `beaconctl` and `scripts/deploy-nas.sh` create them with `docker volume create` when they're missing, so they carry none of Compose's labels: even `docker compose -p beacon-staging down -v`, which finds a project's volumes by those labels without any compose file, leaves them alone. Deleting the data takes an explicit `docker volume rm beacon-staging_db` (or `beacon-staging_media`).
 
-### The switch to `beacon-staging_db` (once)
+### Switching the database volume
 
-Until then, the data lived in `beacon-staging_pgdata`. Compose made that volume, so it carries Compose's labels and a project-wide `down -v` could delete it. The switch comes with the first push deploy that installs the new `compose.yaml` (`scripts/deploy-nas.sh`; the updater never updates the stack files, so it can't make it). That deploy creates `beacon-staging_db`, sees that PostgreSQL still has `beacon-staging_pgdata` mounted, stops Beacon and recreates PostgreSQL on the new volume, empty. `beaconctl` does that itself, whatever the Compose version: renaming an external volume doesn't change the service's configuration, so Compose before 2.32 would keep the old volume, and 2.32 and later would switch it while Beacon still ran on it. Nothing is copied: staging held only the instance created at `/setup`, so claim it again afterwards (`beaconctl setup-token`, then `http://<NAS address>:8100/setup`). The empty-database guard (see [When Beacon needs a person](#when-beacon-needs-a-person)) lets that one deploy through because it moved PostgreSQL to another volume. On the NAS this happened with the push deploy of 0.0.2. `beacon-staging_pgdata` is left as it was; once you don't need it, remove it with `docker volume rm beacon-staging_pgdata`.
+Until the push deploy of 0.0.2, the data lived in `beacon-staging_pgdata`. Compose made that volume, so it carries Compose's labels and a project-wide `down -v` could delete it. That deploy switched PostgreSQL to `beacon-staging_db`, empty (staging held only the instance created at `/setup`, which was claimed again). `beacon-staging_pgdata` is left as it was; once you don't need it, remove it with `docker volume rm beacon-staging_pgdata`.
+
+A switch starts PostgreSQL empty on the new volume: nothing is copied. So if `compose.yaml` ever names another database volume than the one PostgreSQL has mounted, a deploy doesn't switch by itself: it refuses, changing nothing, and writes `NEEDS_ATTENTION`. A folder mounted for PostgreSQL's data, or nothing mounted there, counts as another volume; with more than one postgres container, the deploy stops (status 1) rather than guess which one holds the data. `beaconctl backup` and `beaconctl restore` keep using the volume PostgreSQL has. To switch on purpose:
+
+1. Stop Beacon and take a backup: `beaconctl compose stop beacon`, then `beaconctl backup`.
+2. Add `BEACON_SWITCH_DB_VOLUME=<the volume compose.yaml names>` to `.env`, run `beaconctl resolve`, and deploy again. The deploy removes Beacon's container (so a reboot can't start it on the new volume's empty database), recreates PostgreSQL on the new volume, finds the database empty and stops there with `NEEDS_ATTENTION` (see [When Beacon needs a person](#when-beacon-needs-a-person)), leaving Beacon stopped.
+3. Load the backup: `beaconctl restore backups/<it> --yes`. It starts Beacon on the new volume. Then `beaconctl resolve`.
+
+If the switch fails while PostgreSQL still has the old volume (Beacon couldn't be stopped, say, or the recreate failed), nothing changed: Beacon starts again if it was running, and the deploy exits with status 1. If PostgreSQL lost the old volume, Beacon stays stopped, its container removed, and `NEEDS_ATTENTION` says what to do. `beaconctl` recreates PostgreSQL itself, whatever the Compose version: renaming an external volume doesn't change the service's configuration, so Compose before 2.32 would keep the old volume, and 2.32 and later would switch it on any `compose up`, even while Beacon still ran on it. (That's also why bringing the stack up by hand with Compose after such a change switches the volume without asking, as does starting Beacon that way without `--no-deps`: use `beaconctl deploy`, and `beaconctl start` to start Beacon again.) The old volume is left as it was.
 
 Containers: `beacon-staging-postgres-1` (no host port), `beacon-staging-beacon-1` (port 8100 → 8080) and, when enabled, `beacon-staging-updater-1`. Images are called `beacon-staging:<version>-<sha7>` (for example `beacon-staging:0.0.1-abc1234`), plus the moving tags `beacon-staging:current` and `beacon-staging:previous`.
 
@@ -41,7 +50,7 @@ Containers: `beacon-staging-postgres-1` (no host port), `beacon-staging-beacon-1
 
 `beaconctl deploy beacon-staging:<tag>` runs these steps, under `deploy.lock`:
 
-1. Check the image: it exists, it's built for the NAS's architecture, and it carries its commit in the `org.opencontainers.image.revision` label. Create the database volume if it's missing, and start PostgreSQL if it isn't running; if it has another volume mounted than `compose.yaml` names, stop Beacon and recreate it on that volume. If `.env` names a version that was deployed but the database has no tables, its data was lost: stop (see [When Beacon needs a person](#when-beacon-needs-a-person)). If PostgreSQL can't be asked, stop too, with status 1.
+1. Check the image: it exists, it's built for the NAS's architecture, and it carries its commit in the `org.opencontainers.image.revision` label. Create the database and media volumes if they're missing, and start PostgreSQL if it isn't running. If it has another volume mounted than `compose.yaml` names, stop, changing nothing, unless `.env` asks for that switch (see [Switching the database volume](#switching-the-database-volume)). If `.env` names a version that was deployed but the database has no tables, its data was lost or isn't on this volume: stop (see [When Beacon needs a person](#when-beacon-needs-a-person)). If PostgreSQL can't be asked, or Docker can't say which volume it has mounted, stop too, with status 1.
 2. Stop the running version. From here on, nothing writes to the database.
 3. Dump the database into `backups/`. If the dump fails, start the old version again and stop.
 4. Start the new version. It applies its database migrations on startup.
@@ -87,10 +96,13 @@ Deploying the version that's already running and healthy does nothing. `beaconct
 
 ```sh
 source scripts/dev/env.sh
-scripts/deploy-nas.sh --dry-run      # show the plan; builds nothing and doesn't connect
-scripts/deploy-nas.sh                # build, upload and deploy the current commit
-scripts/deploy-nas.sh --allow-dirty  # deploy uncommitted work (tag ends in -dirty-<time>)
+scripts/deploy-nas.sh --dry-run            # show the plan; builds nothing and doesn't connect
+scripts/deploy-nas.sh                      # build, upload and deploy the current commit
+scripts/deploy-nas.sh --allow-dirty        # deploy uncommitted work (tag ends in -dirty-<time>)
+scripts/deploy-nas.sh --allow-older-stack  # deploy an older commit, though the NAS has newer stack files
 ```
+
+A push deploy also rebuilds the auto-updater, if it's running, from the stack files it installed. If that rebuild fails, the deploy still counts, and the script says so and prints the command to try again.
 
 To run `beaconctl` from the Mac, add this helper to your shell:
 
@@ -106,6 +118,7 @@ beaconctl() { (. ~/.config/beacon/nas.env && ssh -i "$NAS_KEY" -p "${NAS_PORT:-2
 | `beaconctl status` | Running version, commit, readiness, last deploy, backups, updater state, containers |
 | `beaconctl logs [service] [-f]` | Recent logs of `beacon`, `postgres` or `updater` (default: all, last 200 lines) |
 | `beaconctl rollback` | Deploy the previous version again, with the same checks. The database stays as it is (see below). |
+| `beaconctl start` | Start the version `.env` names again, after a failure left Beacon stopped. PostgreSQL is started as it is, never recreated: starting Beacon through Compose without `--no-deps` brings PostgreSQL up too, and Compose 2.32 and later recreate it on the volume `compose.yaml` names, maybe an empty one. Refuses while `RESTORING` exists or when the database is empty. |
 | `beaconctl setup-token` | Print the one-time token for the first-run `/setup` page (0.0.2 and later) |
 | `beaconctl backup` | Dump the database into `backups/` now |
 | `beaconctl restore <file> --yes` | Replace the database with a dump (see [Restoring a backup](#restoring-a-backup)) |
@@ -125,6 +138,8 @@ beaconctl() { (. ~/.config/beacon/nas.env && ssh -i "$NAS_KEY" -p "${NAS_PORT:-2
 - Deleting `updater/last-main` makes the updater handle `main`'s current commit again: after a manual rollback or a push from the Mac, that deploys `main` (building it first if its image is gone). If that commit is already running, it only records it: nothing is rebuilt or redeployed.
 - Each build's log goes to `updater/build-<sha7>.log` (the newest 5 are kept).
 - The updater only builds and deploys images. Changes to `compose.yaml`, `beaconctl` or the updater itself arrive with the next `scripts/deploy-nas.sh`; until then the updater logs a note that they differ.
+- **Releases that need new stack files.** `deploy/nas/stack-version` numbers the stack files, and goes up when a release can't run with the old ones (version 2, with 0.0.4: the media volume). The push deploy copies it to `stack-version` with them. Before it builds or deploys a commit, the updater compares the commit's number with the installed one. If the commit needs newer stack files, it deploys nothing, logs why and writes `NEEDS_ATTENTION` ("Needs stack version 2: …"), so a release never starts with an old `compose.yaml`. Run `scripts/deploy-nas.sh`: it goes ahead despite that note, installs the stack files, clears the note and deploys. `beaconctl resolve` alone doesn't help: the updater stops again. The commit isn't marked failed, so the updater deploys `main` once the stack files are new enough, if the push didn't already. (The server's required `BEACON_MEDIA_DIR` is a second line of defence: without the media volume, 0.0.4 doesn't start and is rolled back.) Updaters installed before stack versions existed don't check them: to have the check for 0.0.4 itself, run `scripts/deploy-nas.sh` from a checkout that has `deploy/nas/stack-version` (`develop` once it has it) before releasing; otherwise run it straight after the release.
+- **Older stack files.** The push deploy installs the stack files of the checkout it runs from. From a checkout with a lower `deploy/nas/stack-version` than the NAS's `stack-version` (an older commit, say), it stops before building, because it would put older stack files back. `--allow-older-stack` deploys that commit anyway. Checkouts from before this check don't stop at all. So after deploying an older commit from the Mac, either way, run `scripts/deploy-nas.sh` again from a current checkout as soon as you're done: until then, the NAS runs the older stack files, the updater included.
 - To pause it: `beaconctl compose --profile updater stop updater` (it comes back after a NAS reboot). A stop waits up to 10 minutes for a deploy in progress to finish. A build in progress is stopped within seconds and starts again when the updater does (the layers already built are kept). To turn it off until you start it again: `beaconctl compose --profile updater rm --stop --force updater`.
 
 ### When Beacon needs a person
@@ -134,15 +149,19 @@ Some failures can't be fixed by an automatic rollback. `beaconctl` then exits wi
 | What happened | State it leaves | What to do |
 |---|---|---|
 | A deploy failed and its dump couldn't be restored | Beacon's container is removed, not just stopped, so a reboot (`restart: always`) can't start it on an empty database. `.env` names the version that matches the dump. | Fix the cause (`beaconctl logs postgres`), then `beaconctl restore <the dump it names> --yes` |
-| A deploy was cancelled before the new version started (the backup failed, `.env` couldn't be written, `beaconctl` stopped), and the previous version didn't start again | Nothing runs; the database wasn't changed | `beaconctl logs beacon`, then `beaconctl compose up -d beacon` |
+| A deploy was cancelled before the new version started (the backup failed, `.env` couldn't be written, `beaconctl` stopped), and the previous version didn't start again | Nothing runs; the database wasn't changed | `beaconctl logs beacon`, then `beaconctl start` |
 | A deploy failed, the dump was restored, but the previous version isn't healthy either | The previous version is left running, in case it recovers by itself | `beaconctl status`, `beaconctl logs beacon` |
 | `beaconctl restore` couldn't load the dump | Beacon's container is removed | `beaconctl restore <the safety dump it names> --yes` |
-| `beaconctl restore`, or a rollback's restore, failed before it touched the database (it couldn't be dropped, say) | Beacon's container is removed; the database is unchanged (after a rollback, it holds what the failed version left) | Fix the cause (`beaconctl logs postgres`), then restore again; after a plain restore, `beaconctl compose up -d beacon` also brings Beacon back as it was |
+| `beaconctl restore`, or a rollback's restore, failed before it touched the database (it couldn't be dropped, and PostgreSQL confirms it's still there) | Beacon's container is removed; the database is unchanged (after a rollback, it holds what the failed version left) | Fix the cause (`beaconctl logs postgres`), then restore again; after a plain restore, `beaconctl start` also brings Beacon back as it was |
 | `beaconctl restore` loaded the dump, but the running version isn't healthy with it | The version is left running | Deploy the version the dump came from, or restore the safety dump |
-| A deploy found the database empty, though `.env` names a version that was deployed on it: its data was lost (an interrupted restore, a removed volume), or `db-volume` is missing, so where it lived is unknown | Nothing is stopped or deployed (status 3) | `beaconctl restore <the newest good dump> --yes`, then `beaconctl resolve`. To start over on the empty database on purpose, empty `BEACON_IMAGE_TAG` in `.env` instead. |
+| A deploy found the database empty, though `.env` names a version that was deployed: its data was lost (an interrupted restore, a removed volume) or isn't on this volume. There's no exception. | Nothing is stopped or deployed (status 3). After a switch of database volume, Beacon is stopped (its container removed) and the data is still on the old volume. | `beaconctl restore <the newest good dump> --yes`, then `beaconctl resolve`. To start over on the empty database on purpose, empty `BEACON_IMAGE_TAG` in `.env` instead. |
+| A deploy found PostgreSQL on another volume than `compose.yaml` names, and `.env` doesn't ask for that switch | Nothing is stopped or changed (status 3) | Install a `compose.yaml` that names the volume with the data, or switch on purpose (see [Switching the database volume](#switching-the-database-volume)) |
+| A switch of database volume failed after PostgreSQL lost the old volume (it isn't healthy on the new one, say), or PostgreSQL couldn't be asked about the data afterwards | Beacon is stopped, its container removed; the data is still on the old volume | `beaconctl logs postgres`; once PostgreSQL is healthy, load a dump taken before the switch (`beaconctl restore … --yes`) |
+| A switch of database volume failed while PostgreSQL still had the old volume, and Beacon, stopped for it, didn't start again | Nothing runs; the database wasn't changed | `beaconctl logs beacon`, then `beaconctl start` |
+| The updater found a commit on `main` that needs newer stack files than the ones installed (written by the updater, not `beaconctl`; its first line starts "Needs stack version") | Nothing was built or deployed; the running version carries on | `scripts/deploy-nas.sh` on the Mac: it installs the stack files, clears this note and deploys |
 | A restore was interrupted (`beaconctl` killed, the NAS restarted) | `RESTORING` is left behind, the database may be empty or gone, and there may be no `NEEDS_ATTENTION` | `beaconctl restore <the dump RESTORING names> --yes` (it still tries a safety dump, and goes on without one if there's no database to save) |
 
-Every restore writes `RESTORING` before it drops the database, and removes it once the dump is loaded, or when the database couldn't be dropped; if it can't write it (a full disk), it doesn't touch the database at all. While `NEEDS_ATTENTION` or `RESTORING` exists, `beaconctl deploy` and `beaconctl rollback` refuse to run (status 3), so nothing deploys on top of a broken database: `scripts/deploy-nas.sh` stops before it builds anything, and the updater waits (its log says why). `restore`, `status` and `logs` still work, and so does `backup`, except while `RESTORING` exists (it would dump an empty database and push good dumps out). `beaconctl status` shows their content at the top. A restore that finishes removes `RESTORING`. Once Beacon is fine again, clear `NEEDS_ATTENTION`:
+Every restore writes `RESTORING` before it drops the database, and removes it once the dump is loaded, or when the database couldn't be dropped and PostgreSQL confirms it's still there. (`psql` can report a failure after the server dropped it, say when the connection breaks: if the database is gone, or PostgreSQL can't be asked, `RESTORING` stays.) If it can't write `RESTORING` (a full disk), it doesn't touch the database at all. While `NEEDS_ATTENTION` or `RESTORING` exists, `beaconctl deploy` and `beaconctl rollback` refuse to run (status 3), so nothing deploys on top of a broken database: `scripts/deploy-nas.sh` stops before it builds anything (except for the updater's note asking for newer stack files, which it clears once it has installed them), and the updater waits (its log says why). `restore`, `status` and `logs` still work, and so does `backup`, except while `RESTORING` exists (it would dump an empty database and push good dumps out). `beaconctl status` shows their content at the top. A restore that finishes removes `RESTORING`. Once Beacon is fine again, clear `NEEDS_ATTENTION`:
 
 ```sh
 beaconctl resolve
@@ -157,8 +176,10 @@ Dumps are in `backups/`. The name says when the dump was taken (UTC) and which v
    beaconctl restore backups/beacon-20261230T221500Z-0.0.1-abc1234.sql.gz --yes
    ```
    It takes a safety dump of the current database first (`…-pre-restore.sql.gz`), stops Beacon, restores into a fresh database, starts the current version again and checks it. A newer version can run on an older dump, because it migrates the database forward on startup.
-2. If the dump comes from a **newer** version than the one running, the restore reports that Beacon isn't healthy. Deploy the version named in the file instead: `beaconctl deploy beacon-staging:<that tag>`. If that image is no longer on the NAS, check out that commit on the Mac and run `scripts/deploy-nas.sh`.
+2. If the dump comes from a **newer** version than the one running, the restore reports that Beacon isn't healthy. Deploy the version named in the file instead: `beaconctl deploy beacon-staging:<that tag>`. If that image is no longer on the NAS, check out that commit on the Mac and run `scripts/deploy-nas.sh` (with `--allow-older-stack` if it says the NAS has newer stack files). When you're done, run `scripts/deploy-nas.sh` again from a current checkout, to put the current stack files back (see [The auto-updater](#the-auto-updater)).
 3. To undo the restore, restore the safety dump the same way.
+
+**Media isn't in the dumps.** They hold the database only: the photos and files in `beacon-staging_media` stay as they are through a restore, and the restored database keeps using them. That's safe because media files never change once written and are named by their ID, so a file can't come to stand for another upload. Files uploaded after the dump was taken are left on the volume with nothing pointing at them. A dump older than the clean-up's grace periods (24 hours for uploads never attached, 30 days for detached attachments) can point at files the clean-up has removed since: those show as missing. Backing up the media volume, and a restore drill of the whole stack, come with 0.0.10.
 
 By hand, from `/volume1/docker/beacon-staging` (the same steps `beaconctl restore` runs):
 
@@ -168,7 +189,7 @@ By hand, from `/volume1/docker/beacon-staging` (the same steps `beaconctl restor
   -c 'DROP DATABASE IF EXISTS beacon WITH (FORCE)' -c 'CREATE DATABASE beacon OWNER beacon'
 { echo 'BEGIN;' && gunzip -c backups/<file>.sql.gz && echo 'COMMIT;'; } |
   ./beaconctl compose exec -T postgres psql -U beacon -d beacon -v ON_ERROR_STOP=1 -q
-./beaconctl compose up -d beacon
+./beaconctl compose up -d --no-deps beacon   # --no-deps: leave PostgreSQL as it is
 ```
 
 The load is one explicit transaction: if the stream is cut short, nothing of it is committed (`--single-transaction` would commit whatever arrived).
@@ -192,11 +213,15 @@ The load is one explicit transaction: if the stream is cut short, nothing of it 
 | `UPDATER_MIN_AVAILABLE_MB` | the cap + 512 (`2048`) | MemAvailable a build waits for before it starts |
 | `UPDATER_WATCHDOG_MB` | `512` | A running build is stopped (and retried later) when MemAvailable drops below this |
 | `UPDATER_MIN_FREE_GB` | `5` | Free disk (GB) on the stack's volume a build needs before it starts |
+| `BEACON_SWITCH_DB_VOLUME` | empty | Lets a deploy switch PostgreSQL to this volume when `compose.yaml` names it and PostgreSQL has another one mounted. It starts empty there. See [Switching the database volume](#switching-the-database-volume). |
 | `BEACON_LOG` | `info` | Server log filter |
 | `BEACON_PUBLIC_URL` | empty | The address people use, if it isn't `http://<nas>:<port>` (e.g. behind a proxy). Requests from that origin pass the server's origin check. Read from 0.0.2 on. |
 | `BEACON_TRUSTED_PROXIES` | empty | Reverse proxies whose `X-Forwarded-For` and `X-Forwarded-Proto` headers the server believes: a comma-separated list of IPs or CIDRs. Empty ignores those headers. Leave it empty when people reach the NAS port directly (Docker's port publishing shows their real addresses); set it to the proxy's address or network when Beacon sits behind Caddy or another reverse proxy. Read from 0.0.2 on. |
+| `BEACON_UPLOAD_MAX_MB` | `100` | The largest upload, in MiB: a whole number from 1 to 2048. Image files over 128 MiB are refused whatever it says. Read from 0.0.4 on. |
+| `BEACON_LINK_PREVIEWS` | `on` | `on` or `off`. Off, Beacon fetches no link previews and shows none. Read from 0.0.4 on. |
+| `BEACON_LINK_PREVIEW_DENY` | empty | Addresses link previews never fetch from, on top of the built-in rules, which allow only public addresses on ports 80 and 443: a comma-separated list of IPs or CIDRs. List the public address the NAS's network reaches the internet from, so a preview can't come back into the LAN through the router. Read from 0.0.4 on. |
 
-`BEACON_PUBLIC_URL` and `BEACON_TRUSTED_PROXIES` are read by Beacon 0.0.2 and later; 0.0.1 ignores them. After changing them, run `beaconctl compose up -d beacon` to recreate the container with the new values. After changing updater settings, run `beaconctl compose --profile updater up -d updater`. A new `UPDATER_BUILD_MEMORY` recreates the build container and keeps its cache. If NAS builds keep hitting the memory cap, raise `UPDATER_BUILD_MEMORY` (the memory builds wait for follows it), or deploy from the Mac. `scripts/deploy-nas.sh` reads `NAS_PORT` (default 22), `NAS_STACK_DIR` and `NAS_PLATFORM` (default `linux/amd64`) from `nas.env` when they're set.
+`BEACON_PUBLIC_URL` and `BEACON_TRUSTED_PROXIES` are read by Beacon 0.0.2 and later; 0.0.1 ignores them. `BEACON_UPLOAD_MAX_MB`, `BEACON_LINK_PREVIEWS` and `BEACON_LINK_PREVIEW_DENY` are read by 0.0.4 and later. After changing any of them, run `beaconctl start` to recreate the container with the new values. Beacon refuses to start with a value it can't use, and `beaconctl logs beacon` says which. After changing updater settings, run `beaconctl compose --profile updater up -d updater`. A new `UPDATER_BUILD_MEMORY` recreates the build container and keeps its cache. If NAS builds keep hitting the memory cap, raise `UPDATER_BUILD_MEMORY` (the memory builds wait for follows it), or deploy from the Mac. `scripts/deploy-nas.sh` reads `NAS_PORT` (default 22), `NAS_STACK_DIR` and `NAS_PLATFORM` (default `linux/amd64`) from `nas.env` when they're set.
 
 ## Build times
 
@@ -212,6 +237,6 @@ Record real numbers here after the first full build of the server. The research 
 - **A deploy failed.** Its output says which step failed. The push deploy's full output is in `logs/deploy-<time>.log`, the history in `deploy.log`, and the failed version's last log lines are printed before the rollback. `beaconctl status` shows what's running now.
 - **A deploy is refused with status 3.** `NEEDS_ATTENTION` exists: `beaconctl status` shows why. See [When Beacon needs a person](#when-beacon-needs-a-person).
 - **"Another deploy is running".** `beaconctl` waits up to 15 minutes for the lock, then exits with status 75. The updater retries on its next poll.
-- **Beacon isn't answering after a NAS reboot.** All containers use `restart: always`. Check with `beaconctl status`, then `beaconctl compose up -d`.
-- **The updater does nothing.** `beaconctl logs updater` says why: no deploy key yet, `REPO_SSH_URL` unset, a failed commit waiting for a new one, or a build waiting for memory.
+- **Beacon isn't answering after a NAS reboot.** All containers use `restart: always`. Check with `beaconctl status`, then `beaconctl start`.
+- **The updater does nothing.** `beaconctl logs updater` says why: no deploy key yet, `REPO_SSH_URL` unset, a failed commit waiting for a new one, a build waiting for memory, or a release that needs newer stack files (run `scripts/deploy-nas.sh`).
 - **Disk space.** The updater doesn't start a build with less than 5 GB free. Images: `docker image ls beacon-staging`. The updater's build cache: `beaconctl compose --profile updater exec updater docker buildx du --builder beacon-staging-builder`.

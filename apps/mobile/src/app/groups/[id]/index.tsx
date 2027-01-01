@@ -7,12 +7,13 @@ import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { useActionSheet } from '@/components/ActionSheetHost';
 import { EmptyState } from '@/components/EmptyState';
 import { ErrorNotice } from '@/components/ErrorNotice';
-import { FeedRowView, NewPostsOverlay, feedEmpty, feedFooter, feedRefreshing } from '@/components/FeedList';
+import { FeedRowView, NewPostsOverlay, feedEmpty, feedFooter, feedRefreshing, feedRowPost } from '@/components/FeedList';
 import { GroupAvatar } from '@/components/GroupAvatar';
 import { Icon } from '@/components/Icon';
 import { usePostMenu } from '@/components/PostCard';
 import { isProblem, type ApiError, type ApiResult } from '@/lib/api';
 import { SEARCH_DEBOUNCE_MS, normalizeQuery } from '@/lib/directory';
+import { usePostViewability } from '@/lib/engagement/useViewReporting';
 import { appEvents } from '@/lib/events';
 import type { FeedRow } from '@/lib/feed';
 import {
@@ -75,6 +76,9 @@ type TabRow =
 
 const membersReducer = createListReducer<GroupMember>((member) => member.user.id);
 
+/** The post in a row of the Posts tab, for reporting which posts the person has seen. */
+const tabRowPost = (row: TabRow) => (row.kind === 'feed' ? feedRowPost(row.row) : null);
+
 const announce = (message: string) => AccessibilityInfo.announceForAccessibilityWithOptions(message, { queue: true });
 
 /** Beacon's own "not found": the group is gone, or secret to the person. A proxy's 404 isn't. */
@@ -97,6 +101,7 @@ export default function GroupScreen() {
   const now = useNow();
   const showSheet = useActionSheet();
   const openPostMenu = usePostMenu();
+  const reportViews = usePostViewability(tabRowPost);
   const list = useRef<FlatList<TabRow>>(null);
   const [state, setState] = useState<GroupState>({ status: 'loading' });
   const [tab, setTab] = useState<Tab>('posts');
@@ -614,6 +619,7 @@ export default function GroupScreen() {
         onRefresh={refresh}
         keyboardDismissMode="on-drag"
         keyboardShouldPersistTaps="handled"
+        viewabilityConfigCallbackPairs={reportViews}
         style={{ flex: 1 }}
         contentContainerStyle={{
           paddingHorizontal: spacing[400],

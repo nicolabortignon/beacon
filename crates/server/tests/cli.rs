@@ -1,6 +1,7 @@
-//! `beacon-server setup-token`: prints a new one-time setup token while setup is incomplete.
+//! The command line: `beacon-server setup-token` prints a new one-time setup token while setup is
+//! incomplete, and `serve` refuses to start without a media directory it can write to.
 //!
-//! Needs Postgres: with `deploy/compose.dev.yaml` running, set
+//! The setup-token tests need Postgres: with `deploy/compose.dev.yaml` running, set
 //! `DATABASE_URL=postgres://beacon:beacon@localhost:5432/beacon`.
 
 use std::process::Output;
@@ -93,4 +94,61 @@ async fn the_command_refuses_once_set_up(_: PgPoolOptions, options: PgConnectOpt
     assert!(output.stdout.is_empty());
     assert!(String::from_utf8_lossy(&output.stderr).contains("already set up"));
     assert_eq!(stored_hash(&db).await, None);
+}
+
+/// Runs `beacon-server serve` with `media_dir` as `BEACON_MEDIA_DIR` (unset for `None`), and
+/// returns how it ended, or `None` if it was still running after 10 seconds.
+async fn serve_with_media_dir(media_dir: Option<std::path::PathBuf>) -> Option<Output> {
+    tokio::task::spawn_blocking(move || {
+        let mut command = std::process::Command::new(env!("CARGO_BIN_EXE_beacon-server"));
+        command
+            .arg("serve")
+            .env("BEACON_BIND", "127.0.0.1:0")
+            .env_remove("BEACON_DATABASE_URL")
+            .stdout(std::process::Stdio::piped())
+            .stderr(std::process::Stdio::piped());
+        match media_dir {
+            Some(dir) => command.env("BEACON_MEDIA_DIR", dir),
+            None => command.env_remove("BEACON_MEDIA_DIR"),
+        };
+        let mut child = command.spawn().expect("the binary runs");
+        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(10);
+        while std::time::Instant::now() < deadline {
+            if child.try_wait().unwrap().is_some() {
+                return Some(child.wait_with_output().unwrap());
+            }
+            std::thread::sleep(std::time::Duration::from_millis(50));
+        }
+        child.kill().unwrap();
+        child.wait().unwrap();
+        None
+    })
+    .await
+    .unwrap()
+}
+
+#[tokio::test]
+async fn serving_refuses_to_start_without_a_media_directory() {
+    let output = serve_with_media_dir(None)
+        .await
+        .expect("the server refused to start");
+
+    assert!(!output.status.success());
+    let stderr = String::from_utf8_lossy(&output.stderr);
+    assert!(stderr.contains("BEACON_MEDIA_DIR"), "{stderr}");
+}
+
+#[tokio::test]
+async fn serving_refuses_to_start_when_the_media_directory_cannot_be_written() {
+    let root = tempfile::tempdir().unwrap();
+    let not_a_directory = root.path().join("media");
+    std::fs::write(&not_a_directory, b"a file").unwrap();
+
+    let output = serve_with_media_dir(Some(not_a_directory))
+        .await
+        .expect("the server refused to start");
+
+    assert!(!output.status.success());
+    let stderr = String::from_utf8_lossy(&output.stderr);
+    assert!(stderr.contains("BEACON_MEDIA_DIR"), "{stderr}");
 }

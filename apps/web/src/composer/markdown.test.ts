@@ -1,4 +1,4 @@
-import {type Block, parseBeaconMarkdown} from '@beacon/core';
+import {type Block, extractBeaconMarkdown, parseBeaconMarkdown} from '@beacon/core';
 import {$createCodeNode} from '@lexical/code-core';
 import {$createAutoLinkNode, $createLinkNode} from '@lexical/link';
 import {$createListItemNode, $createListNode} from '@lexical/list';
@@ -261,6 +261,21 @@ describe('editing a post’s Markdown', () => {
     );
   });
 
+  // Known composer differences, fixed in a follow-up: a URL that readers see as text is written as
+  // a bare URL, which becomes a link (and, from 0.0.4, a preview). The follow-up makes the editor's
+  // autolinking match the reader's linkify, writes a URL that's text as `https\\://` and takes
+  // `unchanged` once the editor's transforms have run. These fail as expected until then.
+  for (const body of [
+    'Example: https\\://example.com (not a link)',
+    '[https://x.test/shown](javascript:x)',
+    'Old site: [https://old.example](/archive)',
+    'https:\\//example.com'
+  ]) {
+    it.fails(`keeps a URL that readers see as text as text (known difference): ${body}`, () => {
+      expect(extractBeaconMarkdown(edited(body)).links).toEqual([]);
+    });
+  }
+
   it('keeps the formatting around mentions', () => {
     const body = `*cc @[Theo](user:${THEO})* and **@[Theo](user:${THEO})**`;
     expect(edited(body)).toBe(body);
@@ -367,7 +382,7 @@ describe('editing from the parser’s AST', () => {
           children: [
             {
               type: 'link',
-              href: 'https://Example.com/Path',
+              href: 'https://example.com/Path',
               children: [{type: 'text', text: 'HTTPS://Example.com/Path'}]
             }
           ]

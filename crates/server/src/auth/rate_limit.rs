@@ -1,7 +1,8 @@
 //! In-memory rate limits for the public endpoints that check secrets (sign-in, setup and invite
-//! acceptance) and for creating posts and groups. An attempt counts against every (limit, key)
-//! it carries, each over its own sliding window. Limits are per server process, which is fine
-//! for one replica.
+//! acceptance), for creating posts, comments and groups, for editing posts, for reactions and
+//! votes, for view reports, and for uploads and link previews. An attempt counts against every
+//! (limit, key) it carries, each over its own sliding window. Limits are per server process,
+//! which is fine for one replica.
 //!
 //! Sign-in counts failures only (a successful attempt is forgiven). Each address gets 10
 //! failures a minute. Each email gets 50 failures in 15 minutes, but that cap only holds back
@@ -34,8 +35,18 @@ pub enum Limit {
     Setup,
     /// `POST /invites/{token}/accept`, per IP address and per invite: 10 a minute.
     InviteAccept,
-    /// Posts and groups created by one person, together: 20 a minute.
+    /// Posts, comments and groups created by one person, together: 20 a minute.
     Create,
+    /// Reactions and poll votes by one person, set or taken back: 120 a minute.
+    React,
+    /// Requests reporting which posts one person has seen: 60 a minute.
+    ViewReport,
+    /// Edits one person makes to posts: 30 a minute.
+    Edit,
+    /// Files one person uploads: 30 a minute.
+    Upload,
+    /// Link previews one person asks for: 30 a minute.
+    LinkPreview,
 }
 
 impl Limit {
@@ -46,6 +57,9 @@ impl Limit {
             Self::LoginFailedHere => usize::MAX,
             Self::Setup => 5,
             Self::Create => 20,
+            Self::React => 120,
+            Self::ViewReport => 60,
+            Self::Edit | Self::Upload | Self::LinkPreview => 30,
         }
     }
 
@@ -69,7 +83,7 @@ pub fn ip_key(ip: IpAddr) -> String {
     }
 }
 
-/// The key that limits what one person creates.
+/// The key that limits what one person does.
 pub fn user_key(user: uuid::Uuid) -> String {
     format!("user:{user}")
 }

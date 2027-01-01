@@ -13,6 +13,9 @@
 #   NAS image without emulation. The final stage only copies files: it has no RUN.
 # - Dependency layers are cached apart from source code (npm manifests first, cargo-chef).
 # - The Switzer font files are optional: without them the web app uses the system UI font.
+# - /var/lib/beacon/media is there, owned by the nonroot user, for the media volume. The image
+#   doesn't set BEACON_MEDIA_DIR: the compose files do, with the volume, and the server refuses
+#   to start without it, so a stack without the volume can't keep uploads in the container.
 #
 # Build args:
 #   VERSION, GIT_SHA   build identity (labels, and the commit reported by /api/health)
@@ -80,7 +83,8 @@ RUN printf '%s\n' '#!/bin/sh' \
 WORKDIR /src
 
 FROM chef AS planner
-COPY --exclude=apps --exclude=packages --exclude=fonts . .
+# The changelog is only for the web app: editing it doesn't rebuild the server.
+COPY --exclude=apps --exclude=packages --exclude=fonts --exclude=CHANGELOG.md . .
 RUN cargo chef prepare --recipe-path recipe.json
 
 FROM chef AS builder
@@ -98,7 +102,7 @@ RUN --mount=type=cache,target=/usr/local/cargo/registry,sharing=locked \
     if [ -z "$CARGO_BUILD_JOBS" ]; then unset CARGO_BUILD_JOBS; fi; \
     if [ -z "$CARGO_PROFILE_RELEASE_LTO" ]; then unset CARGO_PROFILE_RELEASE_LTO; fi; \
     cargo chef cook --release --zigbuild --target "$target" --recipe-path recipe.json
-COPY --exclude=apps --exclude=packages --exclude=fonts . .
+COPY --exclude=apps --exclude=packages --exclude=fonts --exclude=CHANGELOG.md . .
 RUN --mount=type=cache,target=/usr/local/cargo/registry,sharing=locked \
     --mount=type=cache,target=/usr/local/cargo/git,sharing=locked \
     set -eu; \
@@ -108,10 +112,19 @@ RUN --mount=type=cache,target=/usr/local/cargo/registry,sharing=locked \
     cargo zigbuild --release --locked --target "$target" -p beacon-server; \
     install -D -m 0755 "target/$target/release/beacon-server" /out/beacon-server
 
+# ---------------------------------------------------------------- media directory
+# The media volume is mounted on /var/lib/beacon/media (BEACON_MEDIA_DIR in the compose files). A
+# new, empty volume takes the owner and mode of the directory it's mounted on, so the image has
+# that directory, owned by the nonroot user. The runtime stage has no shell to make it: it's made
+# here, empty, and copied. (COPY makes it 0755, whatever the mode here.)
+FROM --platform=$BUILDPLATFORM node:${NODE_VERSION}-alpine AS media-dir
+RUN mkdir -p /out/media
+
 # ---------------------------------------------------------------- runtime
 FROM gcr.io/distroless/static-debian13:nonroot AS runtime
 COPY --from=builder /out/beacon-server /app/beacon-server
 COPY --from=web /src/apps/web/dist /app/web
+COPY --from=media-dir --chown=65532:65532 /out/media /var/lib/beacon/media
 ENV BEACON_BIND=0.0.0.0:8080 \
     BEACON_WEB_DIR=/app/web \
     BEACON_LOG_FORMAT=json

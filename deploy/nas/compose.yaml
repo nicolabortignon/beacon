@@ -17,6 +17,14 @@
 #   BEACON_TRUSTED_PROXIES
 #                        optional: reverse proxies whose X-Forwarded-For/-Proto headers count
 #                        (both read by Beacon 0.0.2 and later; see docs/ops/nas.md)
+#   BEACON_UPLOAD_MAX_MB optional: the largest upload in MiB, 1 to 2048 (100 when empty)
+#   BEACON_LINK_PREVIEWS optional: on (the default) or off
+#   BEACON_LINK_PREVIEW_DENY
+#                        optional: addresses or CIDR ranges link previews never fetch from
+#                        (all three read by Beacon 0.0.4 and later; see docs/ops/nas.md)
+#   BEACON_SWITCH_DB_VOLUME
+#                        optional, for beaconctl: lets a deploy switch PostgreSQL to the volume
+#                        named here, where it starts empty (docs/ops/nas.md)
 #
 # Images: beacon-staging:<version>-<sha7>, plus beacon-staging:current and :previous.
 
@@ -65,14 +73,23 @@ services:
         condition: service_healthy
     environment:
       BEACON_DATABASE_URL: postgres://beacon:${POSTGRES_PASSWORD:?missing in .env}@postgres:5432/beacon
+      # Uploaded photos and files (Beacon 0.0.4 and later), in the media volume mounted below.
+      BEACON_MEDIA_DIR: /var/lib/beacon/media
       BEACON_LOG: ${BEACON_LOG:-info}
       BEACON_PUBLIC_URL: ${BEACON_PUBLIC_URL:-}
       BEACON_TRUSTED_PROXIES: ${BEACON_TRUSTED_PROXIES:-}
+      BEACON_UPLOAD_MAX_MB: ${BEACON_UPLOAD_MAX_MB:-}
+      BEACON_LINK_PREVIEWS: ${BEACON_LINK_PREVIEWS:-}
+      BEACON_LINK_PREVIEW_DENY: ${BEACON_LINK_PREVIEW_DENY:-}
     ports:
       - "${BEACON_HOST_PORT:?missing in .env}:8080"
+    volumes:
+      - media:/var/lib/beacon/media
     read_only: true
     tmpfs:
       - /tmp
+    # No memory limit. If one is ever set, leave room for image processing: up to 768 MiB on top
+    # of what the server uses otherwise.
     cap_drop:
       - ALL
     security_opt:
@@ -131,3 +148,9 @@ volumes:
   pgdata:
     external: true
     name: beacon-staging_db
+  # Uploaded photos and files (Beacon 0.0.4 and later), mounted at /var/lib/beacon/media in the
+  # beacon service. External and made with `docker volume create`, like the database's, so no
+  # `down -v` deletes it. It isn't in the database dumps: see docs/ops/nas.md (Restoring a backup).
+  media:
+    external: true
+    name: beacon-staging_media

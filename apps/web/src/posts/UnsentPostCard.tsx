@@ -16,9 +16,12 @@ import {
   discardUnsentPost,
   retryUnsentPost,
   risksTwoPosts,
-  type UnsentPost
+  type UnsentPost,
+  type UnsentVersion
 } from '../lib/unsent';
 import {BeaconMarkdown} from './BeaconMarkdown';
+import {UnsentPollPreview} from './engagement/poll/UnsentPollPreview';
+import {PostMedia} from './media/PostMedia';
 import {Byline, byline, card, header, metaRow} from './PostCard';
 import {metadata} from './RelativeTime';
 
@@ -72,14 +75,14 @@ export function UnsentPostCard({
   const [isEditing, setEditing] = useState(false);
   const [confirmingDiscard, setConfirmingDiscard] = useState(false);
   // An edited version waiting for the reader to say it may go, though both could be posted.
-  const [riskyVersion, setRiskyVersion] = useState<string | null>(null);
+  const [riskyVersion, setRiskyVersion] = useState<UnsentVersion | null>(null);
   const failed = unsent.status === 'failed';
 
-  async function send(body?: string) {
+  async function send(version?: UnsentVersion) {
     setEditing(false);
     // The buttons go while it's being sent: focus stays on the post.
     articleRef.current?.focus();
-    const post = await retryUnsentPost(queryClient, unsent.id, body);
+    const post = await retryUnsentPost(queryClient, unsent.id, version);
     if (post) onPosted?.(post.id);
   }
 
@@ -129,9 +132,12 @@ export function UnsentPostCard({
         {isEditing ? (
           <DraftEditor
             body={unsent.body}
-            onSubmit={body => {
-              if (risksTwoPosts(unsent, body)) setRiskyVersion(body);
-              else void send(body);
+            allowsEmpty={(unsent.attachments?.length ?? 0) > 0}
+            poll={unsent.poll ?? null}
+            onSubmit={(body, poll) => {
+              const version = {body, poll};
+              if (risksTwoPosts(unsent, version)) setRiskyVersion(version);
+              else void send(version);
             }}
             onCancel={() => {
               setEditing(false);
@@ -142,6 +148,8 @@ export function UnsentPostCard({
           <BeaconMarkdown blocks={blocks} />
         )}
       </div>
+      {!isEditing && unsent.attachments && <PostMedia attachments={unsent.attachments} />}
+      {unsent.poll && !isEditing && <UnsentPollPreview poll={unsent.poll} />}
       {failed && !isEditing && (
         <ButtonGroup>
           <Button variant="secondary" onPress={() => void send()}>
