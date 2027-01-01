@@ -2,7 +2,9 @@
 // comments" above, replies under each comment on request), and the comment bar docked at the
 // bottom, above the keyboard. A long press on a comment opens an action sheet (React, Reply, Copy
 // text, Edit, Delete, as its viewer flags allow). People who can't comment see why instead of the bar,
-// except while editing a comment of theirs, which authors who left an open group can still do.
+// except while editing a comment of theirs, which authors who left an open group can still do. Opened
+// from a link to a comment (a notification), it loads the thread until that comment is there, scrolls
+// to it and moves screen readers to it.
 
 import type { Comment, Post, ReactionType } from '@beacon/core';
 import { MAX_CONTENT_WIDTH, ProgressCircle, Text, useTheme } from '@beacon/ui-native';
@@ -20,6 +22,7 @@ import { useActionSheet } from '@/components/ActionSheetHost';
 import { PostCard } from '@/components/PostCard';
 import { serializeSegments } from '@/lib/composer/segments';
 import type { BodyRejection } from '@/lib/composer/submission';
+import type { CommentTarget } from '@/lib/engagement/commentTarget';
 import {
   COMMENT_ACTION_HINTS,
   COMMENT_ACTION_LABELS,
@@ -37,6 +40,7 @@ import {
 import { commentBarReducer, commentBarVisible, initialCommentBar, type NewComment } from '@/lib/engagement/commentDraft';
 import { REACTION_LABELS } from '@/lib/engagement/reactions';
 import type { PendingComment, ThreadRow } from '@/lib/engagement/thread';
+import { useCommentTarget } from '@/lib/engagement/useCommentTarget';
 import { useCommentThread } from '@/lib/engagement/useCommentThread';
 import type { ReactionControls } from '@/lib/engagement/useReaction';
 import { useReportOpened } from '@/lib/engagement/useViewReporting';
@@ -59,9 +63,14 @@ export interface PostThreadProps {
   reloadingPost: boolean;
   /** Opened with a post's Comment button: the comment bar gets the caret. */
   focusComment: boolean;
+  /** Opened from a link to a comment: shown once it has loaded. */
+  target?: CommentTarget | null;
 }
 
-export function PostThread({ post, now, onPressMore, onReloadPost, reloadingPost, focusComment }: PostThreadProps) {
+/** Where a comment a link pointed to sits once scrolled to: near the top, under the header. */
+const TARGET_VIEW_POSITION = 0.2;
+
+export function PostThread({ post, now, onPressMore, onReloadPost, reloadingPost, focusComment, target = null }: PostThreadProps) {
   const api = useApi();
   const { user } = useSession();
   const { colors, spacing } = useTheme();
@@ -91,6 +100,30 @@ export function PostThread({ post, now, onPressMore, onReloadPost, reloadingPost
   }, []);
   const thread = useCommentThread({ api, postId: post.id, self, onCountChange });
   const { send: sendComment, retrySend, discard, update, saveEdit, remove, showReplies, moreReplies, hideReplies, loadOlder, retry, refresh: refreshComments } = thread;
+
+  // A link's comment: scrolled to once it's in the list, then screen readers move to it.
+  const targetKey = useCommentTarget(thread, target);
+  const [focusKey, setFocusKey] = useState<string | null>(null);
+  const tookFocus = useCallback(() => setFocusKey(null), []);
+  const latestRows = useRef(thread.rows);
+  useEffect(() => {
+    latestRows.current = thread.rows;
+  });
+  useEffect(() => {
+    if (targetKey === null) return;
+    const index = latestRows.current.findIndex((row) => row.key === targetKey);
+    if (index < 0) return;
+    list.current?.scrollToIndex({ index, viewPosition: TARGET_VIEW_POSITION, animated: true });
+    setFocusKey(targetKey);
+  }, [targetKey]);
+  // Rows further down than those measured so far can't be scrolled to directly: get near, then try again.
+  const scrollRetries = useRef(0);
+  const scrollToIndexFailed = useCallback((info: { index: number; averageItemLength: number }) => {
+    list.current?.scrollToOffset({ offset: info.averageItemLength * info.index, animated: false });
+    if (scrollRetries.current >= 3) return;
+    scrollRetries.current += 1;
+    setTimeout(() => list.current?.scrollToIndex({ index: info.index, viewPosition: TARGET_VIEW_POSITION, animated: true }), 100);
+  }, []);
 
   const [bar, dispatchBar] = useReducer(commentBarReducer, initialCommentBar);
   const latestBar = useRef(bar);
@@ -285,12 +318,27 @@ export function PostThread({ post, now, onPressMore, onReloadPost, reloadingPost
     [sendComment],
   );
 
+  // Rows render again when the time moves on, or when one takes focus.
+  const rowsExtra = useMemo(() => ({ now, focusKey }), [now, focusKey]);
+
   const renderRow = ({ item }: { item: ThreadRow }) => {
     switch (item.kind) {
       case 'earlier':
         return <EarlierCommentsRow status={item.status} onPress={item.status === 'error' ? retry : loadOlder} />;
       case 'comment':
-        return <CommentRow comment={item.comment} replyTo={item.replyTo} now={now} onReply={reply} onActions={openActions} onPickReaction={pick} onChanged={update} />;
+        return (
+          <CommentRow
+            comment={item.comment}
+            replyTo={item.replyTo}
+            now={now}
+            onReply={reply}
+            onActions={openActions}
+            onPickReaction={pick}
+            onChanged={update}
+            takeFocus={item.key === focusKey}
+            onTookFocus={tookFocus}
+          />
+        );
       case 'pending':
         return (
           <PendingCommentRow
@@ -346,9 +394,10 @@ export function PostThread({ post, now, onPressMore, onReloadPost, reloadingPost
         <FlatList<ThreadRow>
           ref={list}
           data={thread.rows}
-          extraData={now}
+          extraData={rowsExtra}
           keyExtractor={(row) => row.key}
           renderItem={renderRow}
+          onScrollToIndexFailed={scrollToIndexFailed}
           ListHeaderComponent={header}
           refreshing={reloadingPost || (state.request === 'refresh' && state.status === 'loading')}
           onRefresh={() => {
