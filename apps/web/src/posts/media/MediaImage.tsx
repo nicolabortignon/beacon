@@ -1,6 +1,6 @@
 import {style} from '@react-spectrum/s2/style' with {type: 'macro'};
 import {useMemo, useState} from 'react';
-import {placeholderUrl} from './media';
+import {isLocalSource, placeholderUrl} from './media';
 
 const frame = style<{fit: 'cover' | 'contain'}>({
   display: 'block',
@@ -36,7 +36,7 @@ export interface MediaImageProps {
 
 /**
  * One of Beacon's images (its own server's, so the session cookie goes along), filling its frame,
- * over its blurred placeholder until it has loaded.
+ * over its blurred placeholder until it has loaded. An address on another origin isn't loaded.
  */
 export function MediaImage({
   src,
@@ -55,7 +55,7 @@ export function MediaImage({
       className={frame({fit})}
       style={showPlaceholder ? {backgroundImage: `url("${blurred}")`} : undefined}>
       <img
-        src={src}
+        src={isLocalSource(src) ? src : undefined}
         alt={alt}
         width={width}
         height={height}

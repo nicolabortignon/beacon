@@ -5,6 +5,15 @@ import {thumbHashToDataURL} from 'thumbhash';
 // sizes and icons. Nothing here renders.
 
 /**
+ * Whether an image may load from `src`: Beacon's own server (a path on this origin), or the
+ * reader's own copy (`blob:`) or a drawn placeholder (`data:`). Nothing else, so a post can never
+ * make the browser contact another site.
+ */
+export function isLocalSource(src: string): boolean {
+  return /^\/(?![/\\])/.test(src) || /^(?:blob|data):/i.test(src);
+}
+
+/**
  * A blurred stand-in for an image while it loads: its ThumbHash (base64), drawn as a PNG data
  * URL, or null when there's none or it can't be read. Drawn here, so it loads nothing.
  */

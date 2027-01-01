@@ -17,7 +17,7 @@ import {focusRing, iconStyle, style} from '@react-spectrum/s2/style' with {type:
 import {type FormEvent, useEffect, useRef, useState} from 'react';
 import {Button as AriaButton} from 'react-aria-components';
 import {FileKindIcon} from '../../posts/media/FileList';
-import {formatFileSize} from '../../posts/media/media';
+import {formatFileSize, isLocalSource} from '../../posts/media/media';
 import {cleanAltText, type DraftAttachment, type DraftAttachments} from './useDraftAttachments';
 
 const tray = style({
@@ -95,6 +95,10 @@ const failure = style({
 const textButton = style({
   ...focusRing(),
   alignSelf: 'start',
+  display: 'inline-flex',
+  alignItems: 'center',
+  // A target of at least 24 pixels (WCAG 2.5.8).
+  minHeight: 24,
   padding: 0,
   borderStyle: 'none',
   borderRadius: 'sm',
@@ -177,7 +181,7 @@ export function AttachmentTray({
           {items.map((item, index) => (
             <li key={item.key} className={tile}>
               <div className={preview}>
-                {item.kind === 'image' && item.previewUrl ? (
+                {item.kind === 'image' && item.previewUrl && isLocalSource(item.previewUrl) ? (
                   <img src={item.previewUrl} alt="" className={previewImage} draggable={false} />
                 ) : (
                   <FileKindIcon
@@ -263,7 +267,7 @@ export function AttachmentTray({
                 <Heading slot="title">Describe this image</Heading>
                 <Content>
                   <div className={dialogBody}>
-                    {describedItem.previewUrl && (
+                    {describedItem.previewUrl && isLocalSource(describedItem.previewUrl) && (
                       <img src={describedItem.previewUrl} alt="" className={dialogPreview} />
                     )}
                     <Form

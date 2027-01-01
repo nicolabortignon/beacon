@@ -248,6 +248,15 @@ describe('PostMedia: link previews', () => {
     expect(card.textContent).toContain('example.org');
   });
 
+  it('never loads an image from the linked site, even if one were offered', () => {
+    const preview = linkPreviewFixture({
+      image: {url: 'https://news.example/og.png', width: 1200, height: 630, placeholder: null}
+    });
+    renderComponent(<PostMedia attachments={[]} linkPreview={preview} />);
+
+    expect(screen.getByRole('link').querySelector('img')?.hasAttribute('src')).toBe(false);
+  });
+
   it('isn’t shown with attachments, nor for an address that isn’t http or https', () => {
     const {rerender} = renderComponent(
       <PostMedia attachments={[fileFixture(1)]} linkPreview={linkPreviewFixture()} />

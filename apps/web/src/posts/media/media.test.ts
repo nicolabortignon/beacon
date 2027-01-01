@@ -1,6 +1,13 @@
 import {rgbaToThumbHash} from 'thumbhash';
 import {describe, expect, it} from 'vitest';
-import {fileIconName, formatFileSize, gridLayout, placeholderUrl, variantWidth} from './media';
+import {
+  fileIconName,
+  formatFileSize,
+  gridLayout,
+  isLocalSource,
+  placeholderUrl,
+  variantWidth
+} from './media';
 
 /** The base64 ThumbHash of a small image of one colour, as the server would send it. */
 function solidThumbHash(r: number, g: number, b: number): string {
@@ -19,6 +26,19 @@ describe('placeholderUrl', () => {
     expect(placeholderUrl(null)).toBeNull();
     expect(placeholderUrl('')).toBeNull();
     expect(placeholderUrl('not base64!')).toBeNull();
+  });
+});
+
+describe('isLocalSource', () => {
+  it('allows Beacon’s own paths, the reader’s own copies and drawn placeholders, nothing else', () => {
+    expect(isLocalSource('/api/v1/media/0190/large')).toBe(true);
+    expect(isLocalSource('blob:http://localhost/1234')).toBe(true);
+    expect(isLocalSource('data:image/png;base64,iVBORw0KGgo=')).toBe(true);
+    expect(isLocalSource('https://elsewhere.example/og.png')).toBe(false);
+    expect(isLocalSource('//elsewhere.example/og.png')).toBe(false);
+    expect(isLocalSource('/\\elsewhere.example/og.png')).toBe(false);
+    expect(isLocalSource('javascript:alert(1)')).toBe(false);
+    expect(isLocalSource('')).toBe(false);
   });
 });
 
