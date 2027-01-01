@@ -15,6 +15,7 @@
     ],
     "mentions": [],
     "hashtags": [],
+    "links": [],
     "plainText": "Hello, world."
   },
   {
@@ -23,6 +24,7 @@
     "ast": [],
     "mentions": [],
     "hashtags": [],
+    "links": [],
     "plainText": ""
   },
   {
@@ -31,6 +33,7 @@
     "ast": [],
     "mentions": [],
     "hashtags": [],
+    "links": [],
     "plainText": ""
   },
   {
@@ -58,6 +61,7 @@
     ],
     "mentions": [],
     "hashtags": [],
+    "links": [],
     "plainText": "First paragraph.\nSecond paragraph."
   },
   {
@@ -83,6 +87,7 @@
     ],
     "mentions": [],
     "hashtags": [],
+    "links": [],
     "plainText": "Line one\nLine two"
   },
   {
@@ -115,6 +120,7 @@
     ],
     "mentions": [],
     "hashtags": [],
+    "links": [],
     "plainText": "a\nb\nc"
   },
   {
@@ -156,6 +162,7 @@
     ],
     "mentions": [],
     "hashtags": [],
+    "links": [],
     "plainText": "one\ntwo\nthree\nfour"
   },
   {
@@ -174,6 +181,7 @@
     ],
     "mentions": [],
     "hashtags": [],
+    "links": [],
     "plainText": "Hello"
   },
   {
@@ -213,6 +221,7 @@
     ],
     "mentions": [],
     "hashtags": [],
+    "links": [],
     "plainText": "One\nTwo\nThree"
   },
   {
@@ -252,6 +261,7 @@
     ],
     "mentions": [],
     "hashtags": [],
+    "links": [],
     "plainText": "Four\nFive\nSix"
   },
   {
@@ -281,6 +291,7 @@
     ],
     "mentions": [],
     "hashtags": [],
+    "links": [],
     "plainText": "Title\nSub"
   },
   {
@@ -299,6 +310,7 @@
     ],
     "mentions": [],
     "hashtags": [],
+    "links": [],
     "plainText": "####### Seven"
   },
   {
@@ -361,6 +373,7 @@
     ],
     "mentions": [],
     "hashtags": [],
+    "links": [],
     "plainText": "bold italic also gone"
   },
   {
@@ -415,6 +428,7 @@
     ],
     "mentions": [],
     "hashtags": [],
+    "links": [],
     "plainText": "both and bold inner text"
   },
   {
@@ -753,6 +767,7 @@
     ],
     "mentions": [],
     "hashtags": [],
+    "links": [],
     "plainText": "x.#tag"
   },
   {
@@ -780,6 +795,7 @@
     ],
     "mentions": [],
     "hashtags": [],
+    "links": [],
     "plainText": "~not struck~ and struck"
   },
   {
@@ -798,6 +814,7 @@
     ],
     "mentions": [],
     "hashtags": [],
+    "links": [],
     "plainText": "snake_case_name and *open and __half"
   },
   {
@@ -816,6 +833,7 @@
     ],
     "mentions": [],
     "hashtags": [],
+    "links": [],
     "plainText": "*not emphasis* [not a link](x) `not code` ~~not struck~~"
   },
   {
@@ -834,6 +852,7 @@
     ],
     "mentions": [],
     "hashtags": [],
+    "links": [],
     "plainText": "& <b> © AB &bogus; �"
   },
   {
@@ -859,6 +878,7 @@
     "hashtags": [
       "real"
     ],
+    "links": [],
     "plainText": "#literal and #also and #too and #real"
   },
   {
@@ -894,6 +914,7 @@
       "0190a1b2-c3d4-7e5f-8a9b-0c1d2e3f4a5c"
     ],
     "hashtags": [],
+    "links": [],
     "plainText": "@@Ana @@Ben"
   },
   {
@@ -928,6 +949,7 @@
     ],
     "mentions": [],
     "hashtags": [],
+    "links": [],
     "plainText": "Use #notatag and @[Ana](user:0190a1b2-c3d4-7e5f-8a9b-0c1d2e3f4a5b) here"
   },
   {
@@ -942,6 +964,7 @@
     ],
     "mentions": [],
     "hashtags": [],
+    "links": [],
     "plainText": "const tag = '#x';\n@[Ana](user:0190a1b2-c3d4-7e5f-8a9b-0c1d2e3f4a5b)"
   },
   {
@@ -961,6 +984,7 @@
     ],
     "mentions": [],
     "hashtags": [],
+    "links": [],
     "plainText": "plain\nfn main() {}"
   },
   {
@@ -984,6 +1008,7 @@
     ],
     "mentions": [],
     "hashtags": [],
+    "links": [],
     "plainText": "#not a tag\nline two\nafter"
   },
   {
@@ -998,6 +1023,7 @@
     ],
     "mentions": [],
     "hashtags": [],
+    "links": [],
     "plainText": "a\n\n  b"
   },
   {
@@ -1213,6 +1239,7 @@
     "hashtags": [
       "a"
     ],
+    "links": [],
     "plainText": "#a",
     "tooDeep": true
   },
@@ -1427,6 +1454,7 @@
     "hashtags": [
       "d"
     ],
+    "links": [],
     "plainText": "#d",
     "tooDeep": true
   },
@@ -1535,6 +1563,7 @@
     ],
     "mentions": [],
     "hashtags": [],
+    "links": [],
     "plainText": "Normal text",
     "tooDeep": true
   },
@@ -1660,6 +1689,7 @@
     "hashtags": [
       "ok"
     ],
+    "links": [],
     "plainText": "Normal text\nx\nHi #ok"
   },
   {
@@ -1686,6 +1716,7 @@
     ],
     "mentions": [],
     "hashtags": [],
+    "links": [],
     "plainText": "a ` b and c"
   },
   {
@@ -1700,6 +1731,7 @@
     ],
     "mentions": [],
     "hashtags": [],
+    "links": [],
     "plainText": "#x"
   },
   {
@@ -1737,6 +1769,7 @@
     "hashtags": [
       "tag"
     ],
+    "links": [],
     "plainText": "code\n@Ben #tag"
   },
   {
@@ -1763,6 +1796,7 @@
     "hashtags": [
       "tag"
     ],
+    "links": [],
     "plainText": "code\n#tag"
   },
   {
@@ -1789,6 +1823,7 @@
     "hashtags": [
       "tag"
     ],
+    "links": [],
     "plainText": "code\n#tag"
   },
   {
@@ -1815,6 +1850,7 @@
     "hashtags": [
       "tag"
     ],
+    "links": [],
     "plainText": "code\n#tag"
   },
   {
@@ -1841,6 +1877,7 @@
     "hashtags": [
       "tag"
     ],
+    "links": [],
     "plainText": "code\n#tag"
   },
   {
@@ -1867,6 +1904,7 @@
     "hashtags": [
       "tag"
     ],
+    "links": [],
     "plainText": "code\n#tag"
   },
   {
@@ -1925,6 +1963,7 @@
       "a",
       "b"
     ],
+    "links": [],
     "plainText": "code\n#a\ncode\n#b"
   },
   {
@@ -1953,6 +1992,7 @@
     ],
     "mentions": [],
     "hashtags": [],
+    "links": [],
     "plainText": "```\ncode\n#tag"
   },
   {
@@ -2009,6 +2049,7 @@
     ],
     "mentions": [],
     "hashtags": [],
+    "links": [],
     "plainText": "one\ntwo\nthree"
   },
   {
@@ -2047,6 +2088,7 @@
     ],
     "mentions": [],
     "hashtags": [],
+    "links": [],
     "plainText": "three\nfour"
   },
   {
@@ -2085,6 +2127,7 @@
     ],
     "mentions": [],
     "hashtags": [],
+    "links": [],
     "plainText": "a\nb"
   },
   {
@@ -2161,6 +2204,7 @@
     ],
     "mentions": [],
     "hashtags": [],
+    "links": [],
     "plainText": "a\nmore a\nb\nb1\nb2"
   },
   {
@@ -2189,6 +2233,7 @@
     ],
     "mentions": [],
     "hashtags": [],
+    "links": [],
     "plainText": "x"
   },
   {
@@ -2237,6 +2282,7 @@
     "hashtags": [
       "alpha"
     ],
+    "links": [],
     "plainText": "#alpha\nwith @Ben"
   },
   {
@@ -2275,6 +2321,7 @@
     ],
     "mentions": [],
     "hashtags": [],
+    "links": [],
     "plainText": "[ ] todo\n[x] done"
   },
   {
@@ -2314,6 +2361,7 @@
     ],
     "mentions": [],
     "hashtags": [],
+    "links": [],
     "plainText": "quoted\nstill\nafter"
   },
   {
@@ -2376,6 +2424,7 @@
     "hashtags": [
       "deep"
     ],
+    "links": [],
     "plainText": "outer\ninner #deep\nitem"
   },
   {
@@ -2445,6 +2494,7 @@
     "hashtags": [
       "spam"
     ],
+    "links": [],
     "plainText": "-   -   -   -   -   -   -   -   x\nHi @Victim #spam"
   },
   {
@@ -2507,6 +2557,7 @@
       "a",
       "b"
     ],
+    "links": [],
     "plainText": "#a\n#b\n   #c"
   },
   {
@@ -2531,6 +2582,7 @@
     ],
     "mentions": [],
     "hashtags": [],
+    "links": [],
     "plainText": "code #x"
   },
   {
@@ -2579,6 +2631,7 @@
     "hashtags": [
       "a"
     ],
+    "links": [],
     "plainText": "x #a\n y #b"
   },
   {
@@ -2610,6 +2663,7 @@
     "hashtags": [
       "a"
     ],
+    "links": [],
     "plainText": "#a\n> #b"
   },
   {
@@ -2688,6 +2742,10 @@
       "t",
       "u"
     ],
+    "links": [
+      "https://x.test/a_b_",
+      "https://y.test/(c)"
+    ],
     "plainText": "<b> https://x.test/a_b_ #t\nsee https://y.test/(c) #u"
   },
   {
@@ -2721,6 +2779,7 @@
     ],
     "mentions": [],
     "hashtags": [],
+    "links": [],
     "plainText": "Hello\n- there",
     "ambiguousIndentLine": 2
   },
@@ -2845,6 +2904,7 @@
     ],
     "mentions": [],
     "hashtags": [],
+    "links": [],
     "plainText": "Hello\n- there",
     "tooDeep": true,
     "ambiguousIndentLine": 2
@@ -2880,6 +2940,7 @@
     ],
     "mentions": [],
     "hashtags": [],
+    "links": [],
     "plainText": "x\n2) #m",
     "ambiguousIndentLine": 2
   },
@@ -2913,6 +2974,7 @@
     ],
     "mentions": [],
     "hashtags": [],
+    "links": [],
     "plainText": "x\n> #m",
     "ambiguousIndentLine": 2
   },
@@ -2947,6 +3009,7 @@
     ],
     "mentions": [],
     "hashtags": [],
+    "links": [],
     "plainText": "a\n# b",
     "ambiguousIndentLine": 2
   },
@@ -2993,6 +3056,7 @@
     ],
     "mentions": [],
     "hashtags": [],
+    "links": [],
     "plainText": "a\nb"
   },
   {
@@ -3027,6 +3091,7 @@
     ],
     "mentions": [],
     "hashtags": [],
+    "links": [],
     "plainText": "a\ncode"
   },
   {
@@ -3057,6 +3122,7 @@
     ],
     "mentions": [],
     "hashtags": [],
+    "links": [],
     "plainText": "a\nb"
   },
   {
@@ -3093,6 +3159,7 @@
     ],
     "mentions": [],
     "hashtags": [],
+    "links": [],
     "plainText": "above\nbelow"
   },
   {
@@ -3122,6 +3189,7 @@
     "hashtags": [
       "x"
     ],
+    "links": [],
     "plainText": "a <b>bold</b> <span title=\"#x\">c</span>"
   },
   {
@@ -3170,6 +3238,7 @@
     "hashtags": [
       "there"
     ],
+    "links": [],
     "plainText": "<div>\nhi #there\n</div>"
   },
   {
@@ -3207,6 +3276,7 @@
     "hashtags": [
       "urgent"
     ],
+    "links": [],
     "plainText": "<div>\n<#urgent"
   },
   {
@@ -3232,6 +3302,7 @@
     ],
     "mentions": [],
     "hashtags": [],
+    "links": [],
     "plainText": "<!-- note -->\n<script>alert(1)</script>"
   },
   {
@@ -3276,6 +3347,7 @@
     ],
     "mentions": [],
     "hashtags": [],
+    "links": [],
     "plainText": "Hello\n<div>#tag</div>\n<p>\nTitle"
   },
   {
@@ -3316,6 +3388,9 @@
     ],
     "mentions": [],
     "hashtags": [],
+    "links": [
+      "https://example.com/#a"
+    ],
     "plainText": "<a href=\"x\">link <b></a>"
   },
   {
@@ -3368,6 +3443,10 @@
     ],
     "mentions": [],
     "hashtags": [],
+    "links": [
+      "https://example.com",
+      "http://example.com/a"
+    ],
     "plainText": "site plain mail"
   },
   {
@@ -3386,6 +3465,7 @@
     ],
     "mentions": [],
     "hashtags": [],
+    "links": [],
     "plainText": "click and x and y"
   },
   {
@@ -3404,6 +3484,7 @@
     ],
     "mentions": [],
     "hashtags": [],
+    "links": [],
     "plainText": "x y z"
   },
   {
@@ -3422,6 +3503,7 @@
     ],
     "mentions": [],
     "hashtags": [],
+    "links": [],
     "plainText": "a b c"
   },
   {
@@ -3440,6 +3522,7 @@
     ],
     "mentions": [],
     "hashtags": [],
+    "links": [],
     "plainText": "home anchor bare proto"
   },
   {
@@ -3467,6 +3550,7 @@
     ],
     "mentions": [],
     "hashtags": [],
+    "links": [],
     "plainText": "bold text"
   },
   {
@@ -3492,6 +3576,7 @@
     "hashtags": [
       "general"
     ],
+    "links": [],
     "plainText": "#general and x#no"
   },
   {
@@ -3525,6 +3610,9 @@
     ],
     "mentions": [],
     "hashtags": [],
+    "links": [
+      "https://example.com/x"
+    ],
     "plainText": "bold #tag"
   },
   {
@@ -3563,6 +3651,10 @@
     ],
     "mentions": [],
     "hashtags": [],
+    "links": [
+      "https://example.com/a%20b",
+      "https://example.com/u"
+    ],
     "plainText": "t u"
   },
   {
@@ -3587,6 +3679,9 @@
     ],
     "mentions": [],
     "hashtags": [],
+    "links": [
+      "https://xn--bcher-kva.example/%C3%A4?q=%C3%A9"
+    ],
     "plainText": "x"
   },
   {
@@ -3622,6 +3717,9 @@
       "0190a1b2-c3d4-7e5f-8a9b-0c1d2e3f4a5b"
     ],
     "hashtags": [],
+    "links": [
+      "https://example.com/docs"
+    ],
     "plainText": "docs and @Ana"
   },
   {
@@ -3640,6 +3738,7 @@
     ],
     "mentions": [],
     "hashtags": [],
+    "links": [],
     "plainText": "Text^1"
   },
   {
@@ -3696,6 +3795,9 @@
     ],
     "mentions": [],
     "hashtags": [],
+    "links": [
+      "https://example.com/x"
+    ],
     "plainText": "https://example.com/x mailto:ana@example.com ana@example.com ftp://example.com/f"
   },
   {
@@ -3715,6 +3817,9 @@
     ],
     "mentions": [],
     "hashtags": [],
+    "links": [
+      "https://example.com"
+    ],
     "plainText": ""
   },
   {
@@ -3761,6 +3866,10 @@
     ],
     "mentions": [],
     "hashtags": [],
+    "links": [
+      "https://example.com/path",
+      "http://example.org"
+    ],
     "plainText": "See https://example.com/path and http://example.org."
   },
   {
@@ -3779,6 +3888,7 @@
     ],
     "mentions": [],
     "hashtags": [],
+    "links": [],
     "plainText": "example.com www.example.com ana@example.com ftp://example.com mailto:ana@example.com"
   },
   {
@@ -3831,6 +3941,11 @@
     ],
     "mentions": [],
     "hashtags": [],
+    "links": [
+      "https://example.com/#/route",
+      "https://example.com/a?tag=#x",
+      "https://example.com/page#top"
+    ],
     "plainText": "https://example.com/#/route https://example.com/a?tag=#x https://example.com/page#top"
   },
   {
@@ -3877,6 +3992,10 @@
     ],
     "mentions": [],
     "hashtags": [],
+    "links": [
+      "https://example.com/a#b",
+      "https://example.com/wiki/Foo_(bar)#x"
+    ],
     "plainText": "(see https://example.com/a#b) and (https://example.com/wiki/Foo_(bar)#x)"
   },
   {
@@ -3911,6 +4030,9 @@
     "mentions": [],
     "hashtags": [
       "b"
+    ],
+    "links": [
+      "https://example.com/a"
     ],
     "plainText": "https://example.com/a(#b"
   },
@@ -3950,6 +4072,10 @@
     ],
     "mentions": [],
     "hashtags": [],
+    "links": [
+      "https://example.com/_a_#frag",
+      "https://example.com/q?x=_y_&z=*w*1"
+    ],
     "plainText": "https://example.com/_a_#frag and https://example.com/q?x=_y_&z=*w*1"
   },
   {
@@ -4024,6 +4150,12 @@
     ],
     "mentions": [],
     "hashtags": [],
+    "links": [
+      "https://example.com/a",
+      "https://example.com/b",
+      "https://example.com/c",
+      "https://example.com/d"
+    ],
     "plainText": "Go to https://example.com/a, https://example.com/b! https://example.com/c? \"https://example.com/d\""
   },
   {
@@ -4042,6 +4174,7 @@
     ],
     "mentions": [],
     "hashtags": [],
+    "links": [],
     "plainText": "https://example.com/#x"
   },
   {
@@ -4066,6 +4199,9 @@
     ],
     "mentions": [],
     "hashtags": [],
+    "links": [
+      "https://EXAMPLE.COM/#Tag"
+    ],
     "plainText": "HTTPS://EXAMPLE.COM/#Tag"
   },
   {
@@ -4118,6 +4254,10 @@
     ],
     "mentions": [],
     "hashtags": [],
+    "links": [
+      "http://x.test/A",
+      "https://x.test/B"
+    ],
     "plainText": "a HTTP://x.test/A b"
   },
   {
@@ -4150,6 +4290,9 @@
     ],
     "mentions": [],
     "hashtags": [],
+    "links": [
+      "https://example.com/#b"
+    ],
     "plainText": "xhttps://example.com/#a and (https://example.com/#b)"
   },
   {
@@ -4174,6 +4317,9 @@
     ],
     "mentions": [],
     "hashtags": [],
+    "links": [
+      "https://y.test"
+    ],
     "plainText": "see https://x.test/_a_#f"
   },
   {
@@ -4206,6 +4352,9 @@
     ],
     "mentions": [],
     "hashtags": [],
+    "links": [
+      "https://x.test/%60a%60"
+    ],
     "plainText": "https://x.test/`a` and code"
   },
   {
@@ -4248,6 +4397,10 @@
     ],
     "mentions": [],
     "hashtags": [],
+    "links": [
+      "https://x.test/%60a",
+      "https://y.test/(#b)"
+    ],
     "plainText": "https://x.test/`a https://y.test/(#b) `"
   },
   {
@@ -4286,6 +4439,10 @@
     ],
     "mentions": [],
     "hashtags": [],
+    "links": [
+      "https://x.test/a%5C",
+      "https://y.test"
+    ],
     "plainText": "see https://x.test/a\\https://y.test"
   },
   {
@@ -4324,6 +4481,10 @@
     ],
     "mentions": [],
     "hashtags": [],
+    "links": [
+      "https://x.test/",
+      "https://y.test/"
+    ],
     "plainText": "a.https://x.test/https://y.test/"
   },
   {
@@ -4359,6 +4520,9 @@
     "hashtags": [
       "tag"
     ],
+    "links": [
+      "https://y.test"
+    ],
     "plainText": "see <div> https://x.test/_a_ #tag"
   },
   {
@@ -4393,6 +4557,9 @@
     "mentions": [],
     "hashtags": [
       "tag"
+    ],
+    "links": [
+      "https://y.test"
     ],
     "plainText": "https://x.test/\"a#tag\""
   },
@@ -4431,6 +4598,9 @@
     "mentions": [],
     "hashtags": [
       "tag"
+    ],
+    "links": [
+      "https://x.test/%60a"
     ],
     "plainText": "``` https://x.test/`a\n#tag"
   },
@@ -4475,6 +4645,9 @@
     "hashtags": [
       "b"
     ],
+    "links": [
+      "http://%60"
+    ],
     "plainText": "```http://` #b`"
   },
   {
@@ -4514,7 +4687,977 @@
     "hashtags": [
       "c"
     ],
+    "links": [
+      "https://x.test/%60a%60b"
+    ],
     "plainText": "``` https://x.test/`a`b #c"
+  },
+  {
+    "name": "an autolink keeps its backslashes, query and fragment as written",
+    "input": "<https://x.test/a\\_b?q=1&r=2#f> and <HTTPS://X.test/Up>",
+    "ast": [
+      {
+        "type": "paragraph",
+        "children": [
+          {
+            "type": "link",
+            "href": "https://x.test/a%5C_b?q=1&r=2#f",
+            "children": [
+              {
+                "type": "text",
+                "text": "https://x.test/a\\_b?q=1&r=2#f"
+              }
+            ]
+          },
+          {
+            "type": "text",
+            "text": " and "
+          },
+          {
+            "type": "link",
+            "href": "https://X.test/Up",
+            "children": [
+              {
+                "type": "text",
+                "text": "HTTPS://X.test/Up"
+              }
+            ]
+          }
+        ]
+      }
+    ],
+    "mentions": [],
+    "hashtags": [],
+    "links": [
+      "https://x.test/a%5C_b?q=1&r=2#f",
+      "https://X.test/Up"
+    ],
+    "plainText": "https://x.test/a\\_b?q=1&r=2#f and HTTPS://X.test/Up"
+  },
+  {
+    "name": "bare URLs leave out trailing punctuation, but linkify-it keeps a colon",
+    "input": "Read https://x.test/a. Or https://x.test/b; https://x.test/c: (https://x.test/d). \"https://x.test/e's\" https://x.test/f... https://x.test/g)",
+    "ast": [
+      {
+        "type": "paragraph",
+        "children": [
+          {
+            "type": "text",
+            "text": "Read "
+          },
+          {
+            "type": "link",
+            "href": "https://x.test/a",
+            "children": [
+              {
+                "type": "text",
+                "text": "https://x.test/a"
+              }
+            ]
+          },
+          {
+            "type": "text",
+            "text": ". Or "
+          },
+          {
+            "type": "link",
+            "href": "https://x.test/b",
+            "children": [
+              {
+                "type": "text",
+                "text": "https://x.test/b"
+              }
+            ]
+          },
+          {
+            "type": "text",
+            "text": "; "
+          },
+          {
+            "type": "link",
+            "href": "https://x.test/c:",
+            "children": [
+              {
+                "type": "text",
+                "text": "https://x.test/c:"
+              }
+            ]
+          },
+          {
+            "type": "text",
+            "text": " ("
+          },
+          {
+            "type": "link",
+            "href": "https://x.test/d",
+            "children": [
+              {
+                "type": "text",
+                "text": "https://x.test/d"
+              }
+            ]
+          },
+          {
+            "type": "text",
+            "text": "). \""
+          },
+          {
+            "type": "link",
+            "href": "https://x.test/e's",
+            "children": [
+              {
+                "type": "text",
+                "text": "https://x.test/e's"
+              }
+            ]
+          },
+          {
+            "type": "text",
+            "text": "\" "
+          },
+          {
+            "type": "link",
+            "href": "https://x.test/f",
+            "children": [
+              {
+                "type": "text",
+                "text": "https://x.test/f"
+              }
+            ]
+          },
+          {
+            "type": "text",
+            "text": "... "
+          },
+          {
+            "type": "link",
+            "href": "https://x.test/g",
+            "children": [
+              {
+                "type": "text",
+                "text": "https://x.test/g"
+              }
+            ]
+          },
+          {
+            "type": "text",
+            "text": ")"
+          }
+        ]
+      }
+    ],
+    "mentions": [],
+    "hashtags": [],
+    "links": [
+      "https://x.test/a",
+      "https://x.test/b",
+      "https://x.test/c:",
+      "https://x.test/d",
+      "https://x.test/e's",
+      "https://x.test/f",
+      "https://x.test/g"
+    ],
+    "plainText": "Read https://x.test/a. Or https://x.test/b; https://x.test/c: (https://x.test/d). \"https://x.test/e's\" https://x.test/f... https://x.test/g)"
+  },
+  {
+    "name": "links, autolinks, images and URLs in code are not links",
+    "input": "``[a](https://x.test/a)`` `<https://x.test/b>`\n\n```\nhttps://x.test/c ![i](https://x.test/d)\n```\n\n    <https://x.test/e>",
+    "ast": [
+      {
+        "type": "paragraph",
+        "children": [
+          {
+            "type": "code",
+            "text": "[a](https://x.test/a)"
+          },
+          {
+            "type": "text",
+            "text": " "
+          },
+          {
+            "type": "code",
+            "text": "<https://x.test/b>"
+          }
+        ]
+      },
+      {
+        "type": "code",
+        "lang": null,
+        "text": "https://x.test/c ![i](https://x.test/d)"
+      },
+      {
+        "type": "code",
+        "lang": null,
+        "text": "<https://x.test/e>"
+      }
+    ],
+    "mentions": [],
+    "hashtags": [],
+    "links": [],
+    "plainText": "[a](https://x.test/a) <https://x.test/b>\nhttps://x.test/c ![i](https://x.test/d)\n<https://x.test/e>"
+  },
+  {
+    "name": "links are listed once, in order of first appearance",
+    "input": "[a](https://x.test/same) https://x.test/same <https://x.test/same> ![i](https://x.test/same) [b](https://x.test/other) [c](HTTPS://x.test/same)",
+    "ast": [
+      {
+        "type": "paragraph",
+        "children": [
+          {
+            "type": "link",
+            "href": "https://x.test/same",
+            "children": [
+              {
+                "type": "text",
+                "text": "a"
+              }
+            ]
+          },
+          {
+            "type": "text",
+            "text": " "
+          },
+          {
+            "type": "link",
+            "href": "https://x.test/same",
+            "children": [
+              {
+                "type": "text",
+                "text": "https://x.test/same"
+              }
+            ]
+          },
+          {
+            "type": "text",
+            "text": " "
+          },
+          {
+            "type": "link",
+            "href": "https://x.test/same",
+            "children": [
+              {
+                "type": "text",
+                "text": "https://x.test/same"
+              }
+            ]
+          },
+          {
+            "type": "text",
+            "text": " "
+          },
+          {
+            "type": "link",
+            "href": "https://x.test/same",
+            "children": [
+              {
+                "type": "text",
+                "text": "i"
+              }
+            ]
+          },
+          {
+            "type": "text",
+            "text": " "
+          },
+          {
+            "type": "link",
+            "href": "https://x.test/other",
+            "children": [
+              {
+                "type": "text",
+                "text": "b"
+              }
+            ]
+          },
+          {
+            "type": "text",
+            "text": " "
+          },
+          {
+            "type": "link",
+            "href": "https://x.test/same",
+            "children": [
+              {
+                "type": "text",
+                "text": "c"
+              }
+            ]
+          }
+        ]
+      }
+    ],
+    "mentions": [],
+    "hashtags": [],
+    "links": [
+      "https://x.test/same",
+      "https://x.test/other"
+    ],
+    "plainText": "a https://x.test/same https://x.test/same i b c"
+  },
+  {
+    "name": "links that encode to the same href are listed once",
+    "input": "[a](https://x.test/ä) https://x.test/%C3%A4 [b](<https://x.test/ä >)",
+    "ast": [
+      {
+        "type": "paragraph",
+        "children": [
+          {
+            "type": "link",
+            "href": "https://x.test/%C3%A4",
+            "children": [
+              {
+                "type": "text",
+                "text": "a"
+              }
+            ]
+          },
+          {
+            "type": "text",
+            "text": " "
+          },
+          {
+            "type": "link",
+            "href": "https://x.test/%C3%A4",
+            "children": [
+              {
+                "type": "text",
+                "text": "https://x.test/%C3%A4"
+              }
+            ]
+          },
+          {
+            "type": "text",
+            "text": " "
+          },
+          {
+            "type": "link",
+            "href": "https://x.test/%C3%A4",
+            "children": [
+              {
+                "type": "text",
+                "text": "b"
+              }
+            ]
+          }
+        ]
+      }
+    ],
+    "mentions": [],
+    "hashtags": [],
+    "links": [
+      "https://x.test/%C3%A4"
+    ],
+    "plainText": "a https://x.test/%C3%A4 b"
+  },
+  {
+    "name": "mailto, email autolinks and javascript are not in links",
+    "input": "[mail](mailto:ana@example.com) <mailto:ben@example.com> <cy@example.com> [js](javascript:alert(1)) ![x](javascript:alert(2)) [ok](https://x.test/ok)",
+    "ast": [
+      {
+        "type": "paragraph",
+        "children": [
+          {
+            "type": "link",
+            "href": "mailto:ana@example.com",
+            "children": [
+              {
+                "type": "text",
+                "text": "mail"
+              }
+            ]
+          },
+          {
+            "type": "text",
+            "text": " "
+          },
+          {
+            "type": "link",
+            "href": "mailto:ben@example.com",
+            "children": [
+              {
+                "type": "text",
+                "text": "mailto:ben@example.com"
+              }
+            ]
+          },
+          {
+            "type": "text",
+            "text": " "
+          },
+          {
+            "type": "link",
+            "href": "mailto:cy@example.com",
+            "children": [
+              {
+                "type": "text",
+                "text": "cy@example.com"
+              }
+            ]
+          },
+          {
+            "type": "text",
+            "text": " js x "
+          },
+          {
+            "type": "link",
+            "href": "https://x.test/ok",
+            "children": [
+              {
+                "type": "text",
+                "text": "ok"
+              }
+            ]
+          }
+        ]
+      }
+    ],
+    "mentions": [],
+    "hashtags": [],
+    "links": [
+      "https://x.test/ok"
+    ],
+    "plainText": "mail mailto:ben@example.com cy@example.com js x ok"
+  },
+  {
+    "name": "internationalised hosts become punycode in links",
+    "input": "https://münchen.example/straße and <https://例え.テスト/パス>",
+    "ast": [
+      {
+        "type": "paragraph",
+        "children": [
+          {
+            "type": "link",
+            "href": "https://xn--mnchen-3ya.example/stra%C3%9Fe",
+            "children": [
+              {
+                "type": "text",
+                "text": "https://münchen.example/straße"
+              }
+            ]
+          },
+          {
+            "type": "text",
+            "text": " and "
+          },
+          {
+            "type": "link",
+            "href": "https://xn--r8jz45g.xn--zckzah/%E3%83%91%E3%82%B9",
+            "children": [
+              {
+                "type": "text",
+                "text": "https://例え.テスト/パス"
+              }
+            ]
+          }
+        ]
+      }
+    ],
+    "mentions": [],
+    "hashtags": [],
+    "links": [
+      "https://xn--mnchen-3ya.example/stra%C3%9Fe",
+      "https://xn--r8jz45g.xn--zckzah/%E3%83%91%E3%82%B9"
+    ],
+    "plainText": "https://münchen.example/straße and https://例え.テスト/パス"
+  },
+  {
+    "name": "percent-encoding in links",
+    "input": "[a](https://x.test/a%20b%2Fc) [b](https://x.test/100%) [c](<https://x.test/a b|c>) https://x.test/q?x=a^b&y={z}",
+    "ast": [
+      {
+        "type": "paragraph",
+        "children": [
+          {
+            "type": "link",
+            "href": "https://x.test/a%20b%2Fc",
+            "children": [
+              {
+                "type": "text",
+                "text": "a"
+              }
+            ]
+          },
+          {
+            "type": "text",
+            "text": " "
+          },
+          {
+            "type": "link",
+            "href": "https://x.test/100%25",
+            "children": [
+              {
+                "type": "text",
+                "text": "b"
+              }
+            ]
+          },
+          {
+            "type": "text",
+            "text": " "
+          },
+          {
+            "type": "link",
+            "href": "https://x.test/a%20b%7Cc",
+            "children": [
+              {
+                "type": "text",
+                "text": "c"
+              }
+            ]
+          },
+          {
+            "type": "text",
+            "text": " "
+          },
+          {
+            "type": "link",
+            "href": "https://x.test/q?x=a%5Eb&y=%7Bz%7D",
+            "children": [
+              {
+                "type": "text",
+                "text": "https://x.test/q?x=a^b&y={z}"
+              }
+            ]
+          }
+        ]
+      }
+    ],
+    "mentions": [],
+    "hashtags": [],
+    "links": [
+      "https://x.test/a%20b%2Fc",
+      "https://x.test/100%25",
+      "https://x.test/a%20b%7Cc",
+      "https://x.test/q?x=a%5Eb&y=%7Bz%7D"
+    ],
+    "plainText": "a b c https://x.test/q?x=a^b&y={z}"
+  },
+  {
+    "name": "reference links use their definitions, and unused definitions are not links",
+    "input": "[one][r], [two][R], [r][], [r] and ![img][three]\n\n[r]: <https://x.test/ref> \"T\"\n[three]: https://x.test/three\n[unused]: https://x.test/unused",
+    "ast": [
+      {
+        "type": "paragraph",
+        "children": [
+          {
+            "type": "link",
+            "href": "https://x.test/ref",
+            "children": [
+              {
+                "type": "text",
+                "text": "one"
+              }
+            ]
+          },
+          {
+            "type": "text",
+            "text": ", "
+          },
+          {
+            "type": "link",
+            "href": "https://x.test/ref",
+            "children": [
+              {
+                "type": "text",
+                "text": "two"
+              }
+            ]
+          },
+          {
+            "type": "text",
+            "text": ", "
+          },
+          {
+            "type": "link",
+            "href": "https://x.test/ref",
+            "children": [
+              {
+                "type": "text",
+                "text": "r"
+              }
+            ]
+          },
+          {
+            "type": "text",
+            "text": ", "
+          },
+          {
+            "type": "link",
+            "href": "https://x.test/ref",
+            "children": [
+              {
+                "type": "text",
+                "text": "r"
+              }
+            ]
+          },
+          {
+            "type": "text",
+            "text": " and "
+          },
+          {
+            "type": "link",
+            "href": "https://x.test/three",
+            "children": [
+              {
+                "type": "text",
+                "text": "img"
+              }
+            ]
+          }
+        ]
+      }
+    ],
+    "mentions": [],
+    "hashtags": [],
+    "links": [
+      "https://x.test/ref",
+      "https://x.test/three"
+    ],
+    "plainText": "one, two, r, r and img"
+  },
+  {
+    "name": "links follow the text, not where definitions are",
+    "input": "[r]: https://x.test/def\n\nSee https://x.test/bare and [ref][r]",
+    "ast": [
+      {
+        "type": "paragraph",
+        "children": [
+          {
+            "type": "text",
+            "text": "See "
+          },
+          {
+            "type": "link",
+            "href": "https://x.test/bare",
+            "children": [
+              {
+                "type": "text",
+                "text": "https://x.test/bare"
+              }
+            ]
+          },
+          {
+            "type": "text",
+            "text": " and "
+          },
+          {
+            "type": "link",
+            "href": "https://x.test/def",
+            "children": [
+              {
+                "type": "text",
+                "text": "ref"
+              }
+            ]
+          }
+        ]
+      }
+    ],
+    "mentions": [],
+    "hashtags": [],
+    "links": [
+      "https://x.test/bare",
+      "https://x.test/def"
+    ],
+    "plainText": "See https://x.test/bare and ref"
+  },
+  {
+    "name": "images are links, also in a link shown as text, but not inside a link",
+    "input": "![logo](https://x.test/logo.png \"Logo\") ![](https://x.test/empty.png) ![rel](logo.png) [![a](https://x.test/img)](javascript:x) [![b](https://x.test/inner.png)](https://x.test/outer)",
+    "ast": [
+      {
+        "type": "paragraph",
+        "children": [
+          {
+            "type": "link",
+            "href": "https://x.test/logo.png",
+            "children": [
+              {
+                "type": "text",
+                "text": "logo"
+              }
+            ]
+          },
+          {
+            "type": "text",
+            "text": " "
+          },
+          {
+            "type": "link",
+            "href": "https://x.test/empty.png",
+            "children": []
+          },
+          {
+            "type": "text",
+            "text": " rel "
+          },
+          {
+            "type": "link",
+            "href": "https://x.test/img",
+            "children": [
+              {
+                "type": "text",
+                "text": "a"
+              }
+            ]
+          },
+          {
+            "type": "text",
+            "text": " "
+          },
+          {
+            "type": "link",
+            "href": "https://x.test/outer",
+            "children": [
+              {
+                "type": "text",
+                "text": "b"
+              }
+            ]
+          }
+        ]
+      }
+    ],
+    "mentions": [],
+    "hashtags": [],
+    "links": [
+      "https://x.test/logo.png",
+      "https://x.test/empty.png",
+      "https://x.test/img",
+      "https://x.test/outer"
+    ],
+    "plainText": "logo  rel a b"
+  },
+  {
+    "name": "links in headings, quotes and lists",
+    "input": "# [Title](https://x.test/h)\n\n> https://x.test/q\n\n- <https://x.test/l>\n- ![i](https://x.test/i)",
+    "ast": [
+      {
+        "type": "heading",
+        "level": 1,
+        "children": [
+          {
+            "type": "link",
+            "href": "https://x.test/h",
+            "children": [
+              {
+                "type": "text",
+                "text": "Title"
+              }
+            ]
+          }
+        ]
+      },
+      {
+        "type": "quote",
+        "children": [
+          {
+            "type": "paragraph",
+            "children": [
+              {
+                "type": "link",
+                "href": "https://x.test/q",
+                "children": [
+                  {
+                    "type": "text",
+                    "text": "https://x.test/q"
+                  }
+                ]
+              }
+            ]
+          }
+        ]
+      },
+      {
+        "type": "list",
+        "ordered": false,
+        "start": null,
+        "items": [
+          [
+            {
+              "type": "paragraph",
+              "children": [
+                {
+                  "type": "link",
+                  "href": "https://x.test/l",
+                  "children": [
+                    {
+                      "type": "text",
+                      "text": "https://x.test/l"
+                    }
+                  ]
+                }
+              ]
+            }
+          ],
+          [
+            {
+              "type": "paragraph",
+              "children": [
+                {
+                  "type": "link",
+                  "href": "https://x.test/i",
+                  "children": [
+                    {
+                      "type": "text",
+                      "text": "i"
+                    }
+                  ]
+                }
+              ]
+            }
+          ]
+        ]
+      }
+    ],
+    "mentions": [],
+    "hashtags": [],
+    "links": [
+      "https://x.test/h",
+      "https://x.test/q",
+      "https://x.test/l",
+      "https://x.test/i"
+    ],
+    "plainText": "Title\nhttps://x.test/q\nhttps://x.test/l\ni"
+  },
+  {
+    "name": "escapes and character references in a destination are decoded first",
+    "input": "[a](https://x.test/a&amp;b) [b](https://x.test/\\_c\\_) [c](https://x.test/&#x41;&#66;)",
+    "ast": [
+      {
+        "type": "paragraph",
+        "children": [
+          {
+            "type": "link",
+            "href": "https://x.test/a&b",
+            "children": [
+              {
+                "type": "text",
+                "text": "a"
+              }
+            ]
+          },
+          {
+            "type": "text",
+            "text": " "
+          },
+          {
+            "type": "link",
+            "href": "https://x.test/_c_",
+            "children": [
+              {
+                "type": "text",
+                "text": "b"
+              }
+            ]
+          },
+          {
+            "type": "text",
+            "text": " "
+          },
+          {
+            "type": "link",
+            "href": "https://x.test/AB",
+            "children": [
+              {
+                "type": "text",
+                "text": "c"
+              }
+            ]
+          }
+        ]
+      }
+    ],
+    "mentions": [],
+    "hashtags": [],
+    "links": [
+      "https://x.test/a&b",
+      "https://x.test/_c_",
+      "https://x.test/AB"
+    ],
+    "plainText": "a b c"
+  },
+  {
+    "name": "a URL inside link text is part of that link",
+    "input": "[see https://x.test/inner](https://x.test/outer) and [https://x.test/shown](javascript:x)",
+    "ast": [
+      {
+        "type": "paragraph",
+        "children": [
+          {
+            "type": "link",
+            "href": "https://x.test/outer",
+            "children": [
+              {
+                "type": "text",
+                "text": "see https://x.test/inner"
+              }
+            ]
+          },
+          {
+            "type": "text",
+            "text": " and https://x.test/shown"
+          }
+        ]
+      }
+    ],
+    "mentions": [],
+    "hashtags": [],
+    "links": [
+      "https://x.test/outer"
+    ],
+    "plainText": "see https://x.test/inner and https://x.test/shown"
+  },
+  {
+    "name": "URLs in HTML shown as text are links",
+    "input": "<div>https://x.test/html</div> <a href=\"https://x.test/attr\">x</a>",
+    "ast": [
+      {
+        "type": "paragraph",
+        "children": [
+          {
+            "type": "text",
+            "text": "<div>"
+          },
+          {
+            "type": "link",
+            "href": "https://x.test/html",
+            "children": [
+              {
+                "type": "text",
+                "text": "https://x.test/html"
+              }
+            ]
+          },
+          {
+            "type": "text",
+            "text": "</div> <a href=\""
+          },
+          {
+            "type": "link",
+            "href": "https://x.test/attr",
+            "children": [
+              {
+                "type": "text",
+                "text": "https://x.test/attr"
+              }
+            ]
+          },
+          {
+            "type": "text",
+            "text": "\">x</a>"
+          }
+        ]
+      }
+    ],
+    "mentions": [],
+    "hashtags": [],
+    "links": [
+      "https://x.test/html",
+      "https://x.test/attr"
+    ],
+    "plainText": "<div>https://x.test/html</div> <a href=\"https://x.test/attr\">x</a>"
   },
   {
     "name": "mention",
@@ -4543,6 +5686,7 @@
       "0190a1b2-c3d4-7e5f-8a9b-0c1d2e3f4a5b"
     ],
     "hashtags": [],
+    "links": [],
     "plainText": "Thanks @Ana Lima!"
   },
   {
@@ -4574,6 +5718,7 @@
       "0190a1b2-c3d4-7e5f-8a9b-0c1d2e3f4a5c"
     ],
     "hashtags": [],
+    "links": [],
     "plainText": "@Ana and @@Ben"
   },
   {
@@ -4614,6 +5759,7 @@
       "0190a1b2-c3d4-7e5f-8a9b-0c1d2e3f4a5c"
     ],
     "hashtags": [],
+    "links": [],
     "plainText": "@Ana @Ana again @Ben"
   },
   {
@@ -4635,6 +5781,7 @@
       "0190a1b2-c3d4-7e5f-8a9b-0c1d2e3f4a5b"
     ],
     "hashtags": [],
+    "links": [],
     "plainText": "@Ana L."
   },
   {
@@ -4656,6 +5803,7 @@
       "0190a1b2-c3d4-7e5f-8a9b-0c1d2e3f4a5b"
     ],
     "hashtags": [],
+    "links": [],
     "plainText": "@Ana [admin] \\o/"
   },
   {
@@ -4677,6 +5825,7 @@
       "0190a1b2-c3d4-7e5f-8a9b-0c1d2e3f4a5b"
     ],
     "hashtags": [],
+    "links": [],
     "plainText": "@Ana Lima"
   },
   {
@@ -4695,6 +5844,7 @@
     ],
     "mentions": [],
     "hashtags": [],
+    "links": [],
     "plainText": "@Ana @Ben @Cy @Di @Ed @Flo"
   },
   {
@@ -4713,6 +5863,7 @@
     ],
     "mentions": [],
     "hashtags": [],
+    "links": [],
     "plainText": "@ and @"
   },
   {
@@ -4764,6 +5915,7 @@
       "0190a1b2-c3d4-7e5f-8a9b-0c1d2e3f4a5c"
     ],
     "hashtags": [],
+    "links": [],
     "plainText": "Hi @Ana\ncc @Ben"
   },
   {
@@ -4785,6 +5937,7 @@
       "0190a1b2-c3d4-7e5f-8a9b-0c1d2e3f4a5b"
     ],
     "hashtags": [],
+    "links": [],
     "plainText": "@Ana"
   },
   {
@@ -4830,6 +5983,9 @@
       "0190a1b2-c3d4-7e5f-8a9b-0c1d2e3f4a5c"
     ],
     "hashtags": [],
+    "links": [
+      "https://x.test"
+    ],
     "plainText": "@user:0190a1b2-c3d4-7e5f-8a9b-0c1d2e3f4a5b and a @user:0190a1b2-c3d4-7e5f-8a9b-0c1d2e3f4a5c b and c user:0190a1b2-c3d4-7e5f-8a9b-0c1d2e3f4a5b d"
   },
   {
@@ -4860,6 +6016,7 @@
       "0190a1b2-c3d4-7e5f-8a9b-0c1d2e3f4a5b"
     ],
     "hashtags": [],
+    "links": [],
     "plainText": "@@Ana"
   },
   {
@@ -4881,6 +6038,7 @@
       "0190a1b2-c3d4-7e5f-8a9b-0c1d2e3f4a5b"
     ],
     "hashtags": [],
+    "links": [],
     "plainText": "@Ada [Lovelace]"
   },
   {
@@ -4902,6 +6060,7 @@
       "0190a1b2-c3d4-7e5f-8a9b-0c1d2e3f4a5b"
     ],
     "hashtags": [],
+    "links": [],
     "plainText": "@A*B*C"
   },
   {
@@ -4923,6 +6082,7 @@
       "0190a1b2-c3d4-7e5f-8a9b-0c1d2e3f4a5b"
     ],
     "hashtags": [],
+    "links": [],
     "plainText": "@O'Brien & Co <x>"
   },
   {
@@ -4944,6 +6104,7 @@
       "0190a1b2-c3d4-7e5f-8a9b-0c1d2e3f4a5b"
     ],
     "hashtags": [],
+    "links": [],
     "plainText": "@back\\slash"
   },
   {
@@ -4965,6 +6126,7 @@
       "0190a1b2-c3d4-7e5f-8a9b-0c1d2e3f4a5b"
     ],
     "hashtags": [],
+    "links": [],
     "plainText": "@!\"#$%&'()*+,-./:;<=>?@[\\]^_`{|}~"
   },
   {
@@ -4986,6 +6148,7 @@
       "0190a1b2-c3d4-7e5f-8a9b-0c1d2e3f4a5b"
     ],
     "hashtags": [],
+    "links": [],
     "plainText": "@👩‍💻 Zoë דנה دانة‌ها ‏é (she/her)"
   },
   {
@@ -5017,6 +6180,7 @@
       "0190a1b2-c3d4-7e5f-8a9b-0c1d2e3f4a5c"
     ],
     "hashtags": [],
+    "links": [],
     "plainText": "@ABC @Tom & Jerry"
   },
   {
@@ -5052,6 +6216,7 @@
       "launch",
       "beacon_2"
     ],
+    "links": [],
     "plainText": "#launch day for #Beacon_2 and #2fast"
   },
   {
@@ -5077,6 +6242,7 @@
     "hashtags": [
       "ok"
     ],
+    "links": [],
     "plainText": "C# page#top a#b 1#c #ok"
   },
   {
@@ -5176,6 +6342,7 @@
       "seven",
       "eight"
     ],
+    "links": [],
     "plainText": "(#one) [#two] {#three} \"#four\" '#five' “#six” ‘#seven’ «#eight»"
   },
   {
@@ -5194,6 +6361,7 @@
     ],
     "mentions": [],
     "hashtags": [],
+    "links": [],
     "plainText": "x,#a .#b -#c /#d :#e @#f )#g >#h"
   },
   {
@@ -5256,6 +6424,7 @@
       "tag",
       "tag2"
     ],
+    "links": [],
     "plainText": "#tag. #tag2, #tag-name #tag's #tag#more"
   },
   {
@@ -5295,6 +6464,7 @@
     "hashtags": [
       "rust"
     ],
+    "links": [],
     "plainText": "#Rust #rust #RUST"
   },
   {
@@ -5320,6 +6490,7 @@
     "hashtags": [
       "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
     ],
+    "links": [],
     "plainText": "#aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa #bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"
   },
   {
@@ -5341,6 +6512,7 @@
     "hashtags": [
       "漢漢漢漢漢漢漢漢漢漢漢漢漢漢漢漢漢漢漢漢漢漢漢漢漢漢漢漢漢漢漢漢漢漢漢漢漢漢漢漢漢漢漢漢漢漢漢漢漢漢"
     ],
+    "links": [],
     "plainText": "#漢漢漢漢漢漢漢漢漢漢漢漢漢漢漢漢漢漢漢漢漢漢漢漢漢漢漢漢漢漢漢漢漢漢漢漢漢漢漢漢漢漢漢漢漢漢漢漢漢漢"
   },
   {
@@ -5402,6 +6574,7 @@
       "हिन्दी",
       "ไทย"
     ],
+    "links": [],
     "plainText": "#日本語 #Ελλάδα #Москва #हिन्दी #ไทย"
   },
   {
@@ -5448,6 +6621,7 @@
       "עברית",
       "عربي"
     ],
+    "links": [],
     "plainText": "שלום #עברית @דנה مرحبا #عربي"
   },
   {
@@ -5469,6 +6643,7 @@
     "hashtags": [
       "می‌خواهم"
     ],
+    "links": [],
     "plainText": "#می‌خواهم"
   },
   {
@@ -5494,6 +6669,7 @@
     "hashtags": [
       "ශ්‍රීලංකා"
     ],
+    "links": [],
     "plainText": "#ශ්‍රීලංකා x"
   },
   {
@@ -5525,6 +6701,7 @@
       "team",
       "ok"
     ],
+    "links": [],
     "plainText": "#team👩‍💻 #ok"
   },
   {
@@ -5564,6 +6741,7 @@
       "می",
       "ok"
     ],
+    "links": [],
     "plainText": "#‌no #می‌ #ok‍‌."
   },
   {
@@ -5589,6 +6767,7 @@
     "hashtags": [
       "a‌a‌a‌a‌a‌a‌a‌a‌a‌a‌a‌a‌a‌a‌a‌a‌a‌a‌a‌a‌a‌a‌a‌a‌ab"
     ],
+    "links": [],
     "plainText": "#a‌a‌a‌a‌a‌a‌a‌a‌a‌a‌a‌a‌a‌a‌a‌a‌a‌a‌a‌a‌a‌a‌a‌a‌ab #a‌a‌a‌a‌a‌a‌a‌a‌a‌a‌a‌a‌a‌a‌a‌a‌a‌a‌a‌a‌a‌a‌a‌a‌a‌a"
   },
   {
@@ -5634,6 +6813,7 @@
       "ltr",
       "alm"
     ],
+    "links": [],
     "plainText": "‏#rtl ‎#ltr ؜#alm"
   },
   {
@@ -5666,6 +6846,7 @@
     "hashtags": [
       "עברית"
     ],
+    "links": [],
     "plainText": "‏שלום‏ #עברית\n‎(‫x‬)"
   },
   {
@@ -5706,6 +6887,7 @@
       "café",
       "å"
     ],
+    "links": [],
     "plainText": "#Café #café #Å"
   },
   {
@@ -5741,6 +6923,7 @@
       "é",
       "𝒜"
     ],
+    "links": [],
     "plainText": "#_x #1a #́a #é #𝒜"
   },
   {
@@ -5802,6 +6985,7 @@
       "bold",
       "after"
     ],
+    "links": [],
     "plainText": "Release #v2\n#bold x#after"
   },
   {
@@ -5830,6 +7014,7 @@
     "hashtags": [
       "second"
     ],
+    "links": [],
     "plainText": "first\n#second"
   },
   {
@@ -5851,6 +7036,7 @@
       "0190a1b2-c3d4-7e5f-8a9b-0c1d2e3f4a5b"
     ],
     "hashtags": [],
+    "links": [],
     "plainText": "@#team"
   },
   {
@@ -5875,6 +7061,9 @@
     ],
     "mentions": [],
     "hashtags": [],
+    "links": [
+      "https://example.com/v.png"
+    ],
     "plainText": "A nice view"
   },
   {
@@ -5900,6 +7089,7 @@
     "hashtags": [
       "chart"
     ],
+    "links": [],
     "plainText": "#chart x"
   },
   {
@@ -5924,6 +7114,9 @@
     ],
     "mentions": [],
     "hashtags": [],
+    "links": [
+      "https://example.com"
+    ],
     "plainText": "logo home"
   },
   {
@@ -5943,6 +7136,9 @@
     ],
     "mentions": [],
     "hashtags": [],
+    "links": [
+      "https://example.com/a.png"
+    ],
     "plainText": ""
   },
   {
@@ -5992,6 +7188,9 @@
     "hashtags": [
       "tag"
     ],
+    "links": [
+      "https://x.test"
+    ],
     "plainText": "a ~b~ c and ~ #tag"
   },
   {
@@ -6024,6 +7223,7 @@
     ],
     "mentions": [],
     "hashtags": [],
+    "links": [],
     "plainText": "| a | b |\n|---|---|\n| 1 | 2 |"
   },
   {
@@ -6149,6 +7349,9 @@
     "hashtags": [
       "release"
     ],
+    "links": [
+      "https://example.com/n"
+    ],
     "plainText": "Plan\nShip v0.0.3 with @Ana #release\nnotes\ncode\nquote\nblock\nEnd"
   },
   {
@@ -6167,6 +7370,7 @@
     ],
     "mentions": [],
     "hashtags": [],
+    "links": [],
     "plainText": "a�b"
   },
   {
@@ -6200,6 +7404,9 @@
     ],
     "mentions": [],
     "hashtags": [],
+    "links": [
+      "https://example.com/a"
+    ],
     "plainText": "see https://example.com/a"
   },
   {
@@ -6262,6 +7469,9 @@
       "two",
       "three"
     ],
+    "links": [
+      "https://example.com"
+    ],
     "plainText": "@Ana#one x#two c#three"
   },
   {
@@ -6298,6 +7508,7 @@
       "0190a1b2-c3d4-7e5f-8a9b-0c1d2e3f4a5c"
     ],
     "hashtags": [],
+    "links": [],
     "plainText": "@Ana@Ben ana@Ana"
   },
   {
@@ -6343,6 +7554,7 @@
       "ideographic",
       "tab"
     ],
+    "links": [],
     "plainText": "a #nbsp b　#ideographic c\t#tab"
   },
   {
@@ -6375,6 +7587,7 @@
     "hashtags": [
       "news"
     ],
+    "links": [],
     "plainText": "#news\nC#"
   },
   {
@@ -6411,6 +7624,7 @@
       "old",
       "new"
     ],
+    "links": [],
     "plainText": "#old #new"
   },
   {
@@ -6441,6 +7655,7 @@
     "hashtags": [
       "tag"
     ],
+    "links": [],
     "plainText": "#tag~ x"
   },
   {
@@ -6475,6 +7690,7 @@
     "hashtags": [
       "tag"
     ],
+    "links": [],
     "plainText": "x ~#tag y"
   },
   {
@@ -6493,6 +7709,7 @@
     ],
     "mentions": [],
     "hashtags": [],
+    "links": [],
     "plainText": ". ~~~#t ~~~*"
   },
   {
@@ -6511,6 +7728,7 @@
     ],
     "mentions": [],
     "hashtags": [],
+    "links": [],
     "plainText": "_\" ~~~**!~~~x y"
   },
   {
@@ -6542,6 +7760,9 @@
     ],
     "mentions": [],
     "hashtags": [],
+    "links": [
+      "https://example.com"
+    ],
     "plainText": "one\ntwo"
   },
   {
@@ -6580,6 +7801,7 @@
     ],
     "mentions": [],
     "hashtags": [],
+    "links": [],
     "plainText": "zero\none"
   },
   {
@@ -6599,6 +7821,7 @@
     ],
     "mentions": [],
     "hashtags": [],
+    "links": [],
     "plainText": "int x;"
   },
   {
@@ -6617,6 +7840,7 @@
     ],
     "mentions": [],
     "hashtags": [],
+    "links": [],
     "plainText": ""
   }
 ]

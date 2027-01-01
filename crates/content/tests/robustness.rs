@@ -643,6 +643,14 @@ fn check_invariants(source: &str, extracted: &Extracted) {
             "tag in {source:?}"
         );
     }
+    let unique: HashSet<_> = extracted.links.iter().collect();
+    assert_eq!(unique.len(), extracted.links.len(), "links of {source:?}");
+    for link in &extracted.links {
+        assert!(
+            link.starts_with("http:") || link.starts_with("https:"),
+            "link {link:?} in {source:?}"
+        );
+    }
     let plain = &extracted.plain_text;
     assert_eq!(plain.trim(), plain, "plain text of {source:?}");
     assert!(!plain.contains('\u{1}'), "plain text of {source:?}");
