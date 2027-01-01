@@ -1,0 +1,146 @@
+# Atria: chat on the web
+
+> **For Claude:** one branch (`feature/atria-chat-web`: `develop` + `feature/atria-chat-blocks` + `feature/arcturus-chat-server`), test-first with Vitest, the mock API (`test/mockApi.ts`) and the fake WebSocket (`test/fakeWebSocket.ts`). Web only: no server, contract or `packages/*` changes. It builds on Arcturus (`docs/plans/2027-01-01-arcturus-chat-server.md`) and Aston's chat blocks in `apps/web/src/ui/chat/`, which stay API-agnostic: the mapping lives in `apps/web/src/chat/`. **Avior** builds the same on mobile from the same server plan; behaviour and copy match wherever both apply.
+
+**Goal:** people chat on the web: a list of their conversations with unread counts, a conversation that updates live, starting a one-to-one from someone's profile or a "New chat" dialog, and making a group. The Chat tab's badge counts conversations with unread messages.
+
+**Feature:** F23 (messaging) and F24's per-conversation unread count in `docs/research/workplace-features.md`; queue row 19 in the design doc (§10).
+
+**Not in this release:**
+- **Managing a group:** renaming, adding and removing people, changing roles. Each needs its own dialogs, confirmations and tests, they're for group admins only, and `conversation.updated` already keeps this client right when another client changes them. **Leaving** is in: without it nobody could get out of a group they were added to. A follow-up adds the rest, on the same API.
+- **Side by side** (list beside conversation) on wide screens: it needs a selected row in `ConversationList` (not in the block yet) and screenshots to check at 1024 and 1280, and the dev browser is down. Follow-up.
+- **Bellatrix** (attachments, reactions, replies, editing, deleting) and **Betelgeuse** (typing, "Seen", presence, `conversation.read` across devices). The blocks' `typingNames`, `onTyping` and the `seen` status stay unused.
+- Keeping unsent messages across a reload (the outbox lives in the tab's memory), search in chats, push and email.
+
+---
+
+## Contracts
+
+### Routes (`router.tsx`)
+
+| Path | Page | Layout |
+|---|---|---|
+| `/chat` | `routes/chat.tsx`, `ChatPage` (replaces Coming soon) | A normal page (`PageLayout`, narrow column): heading "Chat", a **New chat** button beside it, the `ConversationList`, then **Show more conversations** (`useShowMore`). It grows with its rows and the window scrolls (layout rule 1). |
+| `/chat/$id` | `routes/chat-conversation.tsx`, `ConversationPage` | **Fills the window below the header** (and above the tab bar on narrow screens): a header row, then `ChatThread`, which scrolls inside itself, then `ChatComposer` at the foot. |
+
+- **Separate pages at every width.** On narrow and wide screens alike, the list and a conversation are two pages; a conversation's header has a back link to the list ("All conversations", a chevron). The side navigation and tab bar mark Chat on both.
+- **The conversation page is the one exception to layout rule 1.** The route says so with `staticData: {fillsWindow: true}`; `AppShell` (Aston's shell) reads it from the matched routes and then sizes its grid to the window (`height: 100dvh`, main row `minmax(0, 1fr)`) instead of `minHeight: 100vh`. Nothing else in the shell changes: the footer stays after the content (under the composer), the header and tab bar stay where they are, and no new sticky bar is added. `docs/ui/layout-rules.md` gets a line naming the exception.
+- `/chat/$id` with an ID that isn't a UUID is the not-found page (no request). Its loader prefetches the conversation, so the heading (the focus target after navigating) is there on arrival; errors are left to the page.
+- Links: `chatHref(id)` → `/chat/{id}` (`lib/links.ts`, type `ChatHref`, added to `RouterConfig`'s `href` union in `AppShell.tsx`).
+
+### Entry points
+
+- **New chat** (button on `/chat`): a dialog, modelled on groups' `AddMembersDialog`. "Find people" (a search field over the directory's matches, the signed-in person left out), the people chosen as removable tags, and, once two or more are chosen, **Group name (optional)** (up to `CHAT_LIMITS.nameMaxLength`).
+  - One person: **Start chat** → `POST /conversations/direct` → their conversation (new or existing).
+  - Two or more: **Start group chat** → `POST /conversations {memberIds, name}` → the new group. At most `CHAT_LIMITS.maxMembers - 1` people besides you; the field says so once reached.
+  - Refusals show in the dialog (an `InlineAlert`); it stays open.
+- **Message** (button on someone's profile, `routes/person.tsx`): for active people other than yourself. `POST /conversations/direct`, then their conversation. While it's on its way the button shows progress; a failure is a toast. (One import and one button: Canopus is changing the same page.)
+- **View profile** in a one-to-one's menu goes the other way.
+
+### The conversation page
+
+- **Header row:** back link, the conversation's initials (a one-to-one's person in their colour, a group grey), the title as the page's `h1` (`conversationTitle` from `@beacon/core`), and under it, in Geist Mono: a one-to-one's job line (`roleLine`) or "Account deactivated"; a group's "N people". A **More actions** menu (S2 `ActionMenu`): **View profile** (one-to-ones), **People** (groups: a dialog listing everyone from `GET /conversations/{id}/members`, admins marked "Admin", deactivated people "Deactivated") and **Leave conversation** (groups, `viewer.canLeave`).
+- **Leaving:** an `AlertDialog` ("Leave this conversation?" / "You'll stop getting its messages, and you can only come back if someone adds you again." / Leave, Cancel) → `DELETE /conversations/{id}/members/{me}` → the conversation leaves every cache, the list opens, and a toast says "You left {title}."
+- **Thread:** `ChatThread`, keyed by conversation, `aria-label` "Messages in {title}", `headingLevel` 2; `lastReadMessageId` as below; `onLoadOlder` while the oldest page's `olderCursor` isn't null; `onRetry` for failed messages.
+- **Composer:** `ChatComposer`, `aria-label` "Message {title}", `maxLength` `CHAT_LIMITS.messageMaxLength`, `isDisabled` `!viewer.canSend`, `disabledReason` `cannotSendReason(conversation)` from `@beacon/core` (today: a one-to-one whose other person is deactivated: "{Name}'s account is deactivated, so they can't receive messages.").
+- **Not available** (404: never a member, left or removed, or a wrong link): "This conversation isn't available" / "You may have left it or been removed, or the link is wrong." / **Go to Chat**. Other failures: "This conversation couldn't be loaded", the reason, **Try again**. Messages that can't be loaded: an inline alert in the thread's place with **Try again**; older messages: an inline alert above the thread with **Try again**.
+
+### Message bodies
+
+- `ChatMessage` from `ConversationMessage`: `{id, authorId: author.id, authorName: author.displayName, text: beaconMarkdownPlainText(parseBeaconMarkdown(body)), sentAt: createdAt, isOwn: author.id === me, status: isOwn ? 'sent' : undefined}`. Each body is parsed once (a `WeakMap` on the message object), not on every render.
+- `renderBody` renders the parsed blocks with the posts' `BeaconMarkdown` (AST to React elements). Never raw HTML: a body with `<b>` in it shows the characters.
+- Messages on their way come from the outbox: `id` `outbox:{key}`, the reader's own body parsed the same way, `status` `sending` or `failed`.
+
+### The data layer (`lib/chat.ts`, `chat/`)
+
+`chatApi` wraps each Arcturus endpoint through the generated client (`contractData`); sending carries `Idempotency-Key`.
+
+| Query key | What | Notes |
+|---|---|---|
+| `['chat', 'list']` | `GET /conversations`, infinite (`nextCursor`) | Polled every minute, every 5 minutes while live (`useLivePollInterval`), while `/chat` is open. |
+| `['chat', 'conversation', id]` | `GET /conversations/{id}` | Prefetched by the route. |
+| `['chat', 'messages', id]` | `GET /conversations/{id}/messages`, infinite: the newest page first, each next page older (`before` = `olderCursor`) | The thread shows the pages reversed, each oldest first. Polled as the list is, while open. |
+| `['chat', 'members', id]` | `GET /conversations/{id}/members` | Loaded when People opens. |
+| `['chat-outbox', id]` | Local only: the reader's messages on their way or failed | `gcTime` and `staleTime` Infinity (set in `createQueryClient`), outside `['chat']` so invalidating chat never touches it; cleared with everything else at sign-out. |
+
+**The outbox** (`chat/outbox.ts`):
+- Sending adds an entry `{key: newIdempotencyKey(), body, createdAt, status: 'sending'}` at once; the thread scrolls to it and shows "Sending…".
+- Sends in a conversation go **one after another**, in the order written, so the server numbers them in that order.
+- **Sent:** the server's message joins the newest page of `['chat', 'messages', id]` (unless an event put it there first: by ID), the entry goes in the same write, and the list's copy gets it as its last message with `unreadCount` 0 (sending marks read).
+- **Failed:** the entry stays, as "Not sent" with **Try again**, and a toast says why: "Your message wasn't sent. {reason}" (offline; "You're sending messages quickly. Try again in N seconds."; the server's field error for a refused body; `forbidden`: "You can't send messages in this conversation."; `not_found`: "This conversation isn't available any more.").
+- **Try again** sends the same body with **the same key**, so a message the server did get isn't sent twice. If the server says the key was used for another body (422 on `Idempotency-Key`), it goes once more with a new key, as comments do.
+- Requests go through `sendAsMutation`, so a 401 signs the reader out as anywhere else.
+- All cache writes go through `writeOverFetches`, so a poll landing just after can't take a message away.
+
+### Realtime (`chat/liveChat.ts`, registered beside `routeLiveEvents` in `LiveUpdates`)
+
+A conversation is **shown** when its messages query has an observer (its page is open) and the tab is visible.
+
+| Event | What the tab does |
+|---|---|
+| `message.created {conversationId, message}` | **Messages:** if that conversation's messages are cached, the message joins the newest page (once: by ID). **List:** if it's in the cached list, its `lastMessage` (excerpt: the body's plain text, whitespace collapsed, cut at 140 characters with "…", as the server does), `lastActivityAt` and place (first) change; its `unreadCount` goes up by one (to at most 100) for someone else's message while it isn't shown, and to 0 for the reader's own (from another device: sending marks read). Not in the cached list: the list is invalidated. **Badge:** `GET /me/unread-counts` is asked again (gathered over 200 ms) when the count can change: someone else's message in a conversation not shown and not already unread in the cached list, or the reader's own in one that was unread. |
+| `conversation.updated {conversationId}` | Invalidates the conversation, its members and the list, spread over up to 5 s (it reaches every member's tabs). Only what's on screen refetches. |
+| `conversation.membership.changed {conversationId, role}` | `role` set (added, made admin or member): invalidates the list and the conversation (200 ms). `null` (left or removed): it goes from the cached list, its cached conversation, messages and members are dropped (refetched, and shown as not available, if its page is open), and the badge is asked again. |
+| `resync` | Invalidates `['chat']` (the unread counts are invalidated by Alioth's routing already). |
+
+### Marking read (`chat/useMarkRead.ts`)
+
+- While a conversation is shown, whenever its newest message from the server is from someone else and isn't known to be read (the conversation's `lastReadMessageId` when it loaded, or the last one marked here), it's marked read: `POST /conversations/{id}/read {upTo: newest}`.
+- **At most once a second per conversation:** the first goes at once, later ones wait for the second to be up and then send the newest ID then. Leaving the page sends a waiting one at once, so the list it returns to is right.
+- The answer (`UnreadCounts`) is written to the badge's query; the list's and the conversation's copies get `unreadCount` 0 and the new `lastReadMessageId`. Failures are silent: the next message or visit marks it again.
+- A hidden tab marks nothing; coming back to it marks what arrived.
+
+### The unread line
+
+`lastReadMessageId` for `ChatThread` is captured once, when the conversation's messages first load: the conversation's `lastReadMessageId` if its `unreadCount` was above 0 then, otherwise `undefined` (so messages arriving while it's open don't draw a line). It doesn't move while the page stays open, even as messages are marked read.
+
+### The badge
+
+The Chat tab and side navigation item already show `UnreadCounts.chat` (Aston's shell, from `LiveUnreadCounts`), which Arcturus now counts. Atria keeps it current: marking read writes the server's counts, and `message.created` asks again as above.
+
+### Accessibility (WCAG 2.2 AA)
+
+- The list is an S2 `ListView`: one tab stop, arrow keys between rows, Enter opens; each row reads "Design team, 3 unread, 5 minutes ago. Ben Carter: …" (the block).
+- The conversation's title is the page's `h1`, focused after navigating (as every page). The thread is a labelled, focusable region that keyboard users can scroll; day separators and "Unread messages" are headings; others' new messages are announced once through the shared announcer (the block). The composer is labelled "Message {title}", Enter sends and Shift+Enter adds a line; a disabled composer says why, tied to the field.
+- The back link, the menu and every dialog control have names; dialogs trap and return focus (S2). A failed message's **Try again** is described by the message it retries.
+- Sizes and fonts as everywhere: metadata in Geist Mono at 12px, targets at least 24 px.
+
+### Copy (shared with Avior where it applies)
+
+Every user-facing string is listed in the branch's report, so Aston can reconcile web and mobile.
+
+---
+
+## Tests (Vitest, `--maxWorkers=2`)
+
+- **`lib/chat.test.ts`:** each call's method, path, query and body; the `Idempotency-Key` header; the keys.
+- **`chat/conversationItem.test.ts`:** title, a one-to-one's colour, "You: " and group author prefixes, the href.
+- **`chat/messages.test.ts`:** server messages and outbox entries into `ChatMessage`s, pages reversed, the outbox after them, bodies parsed once.
+- **`chat/outbox.test.ts`:** optimistic entry, order within a conversation, sent (joins the messages once, even after the event), failed (kept, toast with the reason, 429's wait), retry with the same key, a reused key once with a new one, a 401 signing out.
+- **`chat/liveChat.test.ts`:** each event's cache changes; unread counting only for conversations not shown (hidden tab counts as not shown); the badge asked only when it can change; membership loss drops caches; resync.
+- **`chat/useMarkRead.test.tsx`:** once a second per conversation, the newest ID, flushed on leaving, nothing while hidden, nothing for the reader's own newest message, counts written.
+- **`routes/chat.test.tsx`:** the list (rows, order, unread, "99+"), empty and error states, Show more, the Chat badge; New chat: one person opens their one-to-one, two or more make a group with or without a name, the signed-in person isn't offered, refusals show in the dialog.
+- **`routes/chat-conversation.test.tsx`:** messages with Markdown (and no raw HTML), the unread line, older pages, sending (Sending…, then Sent), failure and retry, a live message appears and is announced, marking read, the deactivated person's composer, the not-available state, People and Leave.
+- **`routes/person.test.tsx`:** Message opens the one-to-one; not on your own or a deactivated person's profile.
+- **`app/AppShell.test.tsx` / `router.test.tsx`:** the conversation page fills the window (`data-fills-window`), other pages don't.
+
+## Accepted limits
+
+- An own message's event can arrive a moment before the send's answer: both show for that moment, then one.
+- Unsent messages are lost on reload or sign-out.
+- A conversation opened with no read marker (`lastReadMessageId` null) and unread messages opens at the latest message with no line.
+- The list's excerpt for a live message is computed in the browser (the server's rules, approximately) until the next refetch brings the server's.
+- No screenshots: the dev browser was down. The conversation page's height (the shell change) needs checking at 390, 768 and 1280, light and dark, before release.
+
+## Changelog (`[Unreleased]`)
+
+> Chat on the web: your conversations, live, with unread counts on the Chat tab.
+> ### Added
+> - Chat on the web: …
+
+## Follow-ups
+
+- Group management on web (rename, add, remove, roles), on the same API.
+- Side by side from 1024 px, once `ConversationList` has a selected row.
+- Keep unsent messages across reloads, as posts do (`lib/unsent.ts`).
+- Betelgeuse: typing, "Seen", presence and `conversation.read`, through the blocks' props already there.
