@@ -55,6 +55,8 @@ pub struct Limits {
     pub total_timeout: Duration,
     /// Redirects followed, at most.
     pub max_redirects: usize,
+    /// Requests a whole preview may make, at most: the page's, its redirects, and its images'.
+    pub max_requests: usize,
     /// HTML read, at most.
     pub max_html_bytes: usize,
     /// The largest image kept.
@@ -67,6 +69,7 @@ impl Limits {
         connect_timeout: Duration::from_secs(3),
         total_timeout: Duration::from_secs(6),
         max_redirects: 5,
+        max_requests: 10,
         max_html_bytes: MIB,
         max_image_bytes: 5 * MIB,
     };
@@ -125,6 +128,9 @@ pub enum PreviewError {
     Unresolved,
     #[error("there are too many redirects")]
     TooManyRedirects,
+    /// The preview's 10 requests (page, redirects and images together) ran out.
+    #[error("the preview needs more requests than it may make")]
+    TooManyRequests,
     #[error("the redirects go round in a loop")]
     RedirectLoop,
     #[error("a redirect's Location isn't a URL")]
@@ -270,7 +276,10 @@ impl Fetcher {
     /// or the image fails, the preview comes without one.
     pub async fn preview(&self, url: &Url) -> Result<PagePreview, PreviewError> {
         let deadline = Instant::now() + self.limits.total_timeout;
-        let page = timeout_at(deadline, self.page(url))
+        let mut requests = Requests {
+            left: self.limits.max_requests,
+        };
+        let page = timeout_at(deadline, self.page(url, &mut requests))
             .await
             .map_err(|_| PreviewError::Timeout)??;
         let (final_url, head) = match page {
@@ -286,7 +295,9 @@ impl Fetcher {
             }
             Page::Html { final_url, head } => (final_url, head),
         };
-        let image = self.first_image(&head.images, &final_url, deadline).await;
+        let image = self
+            .first_image(&head.images, &final_url, deadline, &mut requests)
+            .await;
         if head.title.is_none() && head.description.is_none() && image.is_none() {
             return Err(PreviewError::Empty);
         }
@@ -299,8 +310,8 @@ impl Fetcher {
         })
     }
 
-    async fn page(&self, url: &Url) -> Result<Page, PreviewError> {
-        let (final_url, response) = self.get(url, ACCEPT_PAGE).await?;
+    async fn page(&self, url: &Url, requests: &mut Requests) -> Result<Page, PreviewError> {
+        let (final_url, response) = self.get(url, ACCEPT_PAGE, requests).await?;
         let kind = sniff::kind(
             response
                 .headers()
@@ -324,17 +335,19 @@ impl Fetcher {
     }
 
     /// The first of the page's images that can be fetched before `deadline`. Candidates that
-    /// can't be fetched at all are skipped without a request, and each URL is tried once, for at
-    /// most three requests.
+    /// can't be fetched at all are skipped without a request. At most three URLs are tried, each
+    /// once, and only while the preview's requests last, since each try may follow redirects.
     async fn first_image(
         &self,
         candidates: &[String],
         base: &Url,
         deadline: Instant,
+        requests: &mut Requests,
     ) -> Option<FetchedImage> {
         let mut tried: Vec<Url> = Vec::new();
         for candidate in candidates {
-            if tried.len() == MAX_IMAGE_ATTEMPTS || Instant::now() >= deadline {
+            if tried.len() == MAX_IMAGE_ATTEMPTS || requests.left == 0 || Instant::now() >= deadline
+            {
                 break;
             }
             let Some(url) = self.image_url(candidate, base) else {
@@ -343,7 +356,7 @@ impl Fetcher {
             if tried.contains(&url) {
                 continue;
             }
-            if let Ok(Ok(image)) = timeout_at(deadline, self.image(&url)).await {
+            if let Ok(Ok(image)) = timeout_at(deadline, self.image(&url, requests)).await {
                 return Some(image);
             }
             tried.push(url);
@@ -359,8 +372,12 @@ impl Fetcher {
     }
 
     /// A preview image. Its `Content-Type` is ignored: only its bytes count.
-    async fn image(&self, url: &Url) -> Result<FetchedImage, PreviewError> {
-        let (final_url, response) = self.get(url, ACCEPT_IMAGE).await?;
+    async fn image(
+        &self,
+        url: &Url,
+        requests: &mut Requests,
+    ) -> Result<FetchedImage, PreviewError> {
+        let (final_url, response) = self.get(url, ACCEPT_IMAGE, requests).await?;
         let bytes = self.read_image(response).await?;
         Ok(FetchedImage {
             url: final_url,
@@ -370,11 +387,17 @@ impl Fetcher {
 
     /// Requests `url` and follows redirects by hand, checking every hop as thoroughly as the
     /// first. Returns the final URL and its successful response.
-    async fn get(&self, url: &Url, accept: &'static str) -> Result<(Url, Response), PreviewError> {
+    async fn get(
+        &self,
+        url: &Url,
+        accept: &'static str,
+        requests: &mut Requests,
+    ) -> Result<(Url, Response), PreviewError> {
         let mut url = canonicalise(url.as_str()).ok_or(PreviewError::InvalidUrl)?;
         let mut visited = vec![url.clone()];
         loop {
             self.policy.check(&url)?;
+            requests.take_one()?;
             let response = self
                 .client
                 .get(url.clone())
@@ -479,6 +502,21 @@ impl Fetcher {
 enum Page {
     Html { final_url: Url, head: Head },
     Image(FetchedImage),
+}
+
+/// The requests a preview may still make.
+struct Requests {
+    left: usize,
+}
+
+impl Requests {
+    fn take_one(&mut self) -> Result<(), PreviewError> {
+        self.left = self
+            .left
+            .checked_sub(1)
+            .ok_or(PreviewError::TooManyRequests)?;
+        Ok(())
+    }
 }
 
 /// Parses the HTML read so far on tokio's blocking pool, within `budget`, so no page can stall

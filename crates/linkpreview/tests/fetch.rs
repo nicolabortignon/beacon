@@ -782,6 +782,38 @@ async fn at_most_three_images_are_tried() {
 }
 
 #[tokio::test]
+async fn a_preview_makes_at_most_ten_requests() {
+    // The page, then images that each redirect five times and end in a 404.
+    let server = Server::start(|request| {
+        if request.path == "/" {
+            return Reply::html(
+                r#"<meta property="og:title" content="T">
+                <meta property="og:image" content="/a/0"><meta property="og:image" content="/b/0">
+                <meta property="og:image" content="/c/0">"#,
+            );
+        }
+        let (series, hop) = request.path[1..].split_once('/').unwrap();
+        let hop: usize = hop.parse().unwrap();
+        if hop < 5 {
+            Reply::redirect(&format!("/{series}/{}", hop + 1))
+        } else {
+            Reply::status(404)
+        }
+    })
+    .await;
+
+    let preview = fetcher_for(&server)
+        .preview(&server.url("/"))
+        .await
+        .unwrap();
+
+    assert!(preview.image.is_none());
+    let paths = server.paths();
+    assert_eq!(paths.len(), 10, "{paths:?}");
+    assert_eq!(paths[7..], ["/b/0", "/b/1", "/b/2"]);
+}
+
+#[tokio::test]
 async fn a_page_built_to_burn_cpu_is_cut_short() {
     // A 1 MiB tag of distinct attribute names, which html5ever reads in quadratic time, with
     // strings that look like the end of the head to make the fetcher parse it again and again.
@@ -884,6 +916,7 @@ async fn the_production_limits_are_the_plans() {
             connect_timeout: Duration::from_secs(3),
             total_timeout: Duration::from_secs(6),
             max_redirects: 5,
+            max_requests: 10,
             max_html_bytes: MIB,
             max_image_bytes: 5 * MIB,
         }

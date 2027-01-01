@@ -12,7 +12,8 @@
 //!     addresses in URLs are checked before connecting. Host names go through a resolver that
 //!     drops every other address and fails when none is left, and connections go only to the
 //!     addresses it returned;
-//!   - redirects are followed by hand, at most 5, each checked again from scratch;
+//!   - redirects are followed by hand, at most 5, each checked again from scratch, and a whole
+//!     preview makes at most 10 requests, its images' included;
 //!   - 3 seconds to connect, and 6 for the whole preview, image included;
 //!   - HTML is read up to 1 MiB and no further than `</head>`: `og:*`, then `twitter:*`, then
 //!     `<title>` and `<meta name="description">`;
