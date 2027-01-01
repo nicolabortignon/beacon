@@ -7,6 +7,8 @@ const disk = vi.hoisted(() => ({
   /** File URIs, with when each was last modified. */
   files: new Map<string, number>(),
   directories: new Set<string>(),
+  /** Folders whose contents can't be listed. */
+  unreadable: new Set<string>(),
 }));
 
 vi.mock('expo-file-system', () => {
@@ -27,7 +29,7 @@ vi.mock('expo-file-system', () => {
       return disk.directories.has(this.uri);
     }
     list() {
-      if (!this.exists) throw new Error(`No folder at ${this.uri}`);
+      if (!this.exists || disk.unreadable.has(this.uri)) throw new Error(`Can’t read ${this.uri}`);
       return [
         ...[...disk.directories].filter((uri) => directlyIn(this.uri, uri)).map((uri) => new Directory(uri)),
         ...[...disk.files.keys()].filter((uri) => directlyIn(this.uri, uri)).map((uri) => new File(uri)),
@@ -76,6 +78,7 @@ const contents = () => [...disk.files.keys()].map((uri) => uri.replace('file:///
 beforeEach(() => {
   disk.files.clear();
   disk.directories.clear();
+  disk.unreadable.clear();
   disk.directories.add('file:///cache');
 });
 
@@ -107,6 +110,15 @@ describe('sweepDownloads', () => {
     sweepDownloads(NOW, 'm-sharing');
     expect(contents()).toEqual(['beacon-downloads/m-recent/Recent.pdf', 'beacon-downloads/m-sharing/Sharing.pdf']);
     expect(disk.directories.has('file:///cache/beacon-downloads/m-empty')).toBe(false);
+  });
+
+  it('goes on past a folder it can’t read', () => {
+    put('beacon-downloads/m-a/A.pdf', NOW - 2 * DOWNLOAD_MAX_AGE_MS);
+    put('beacon-downloads/m-b/B.pdf', NOW - 2 * DOWNLOAD_MAX_AGE_MS);
+    disk.unreadable.add('file:///cache/beacon-downloads/m-a');
+
+    sweepDownloads(NOW);
+    expect(contents()).toEqual(['beacon-downloads/m-a/A.pdf']);
   });
 
   it('is fine when nothing has been downloaded', () => {

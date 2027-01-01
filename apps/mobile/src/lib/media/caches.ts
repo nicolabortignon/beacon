@@ -49,20 +49,22 @@ function lastChange(folder: Directory): number | null {
 
 /** Deletes downloads older than DOWNLOAD_MAX_AGE_MS, and empty ones, except the folder named `keep`. */
 export function sweepDownloads(now: number, keep: string | null = null): void {
+  let entries: (Directory | File)[];
   try {
     const root = new Directory(Paths.cache, DOWNLOADS_DIRECTORY);
     if (!root.exists) return;
-    for (const entry of root.list()) {
-      if (entry.name === keep) continue;
-      if (!(entry instanceof Directory)) {
-        deleteQuietly(entry);
-        continue;
-      }
-      const changed = lastChange(entry);
-      if (changed === null || now - changed > DOWNLOAD_MAX_AGE_MS) deleteQuietly(entry);
-    }
+    entries = root.list();
   } catch {
-    // A folder that can't be read now is swept another time.
+    return;
+  }
+  for (const entry of entries) {
+    if (entry.name === keep) continue;
+    try {
+      const changed = entry instanceof Directory ? lastChange(entry) : null;
+      if (changed === null || now - changed > DOWNLOAD_MAX_AGE_MS) deleteQuietly(entry);
+    } catch {
+      // A folder that can't be read now is swept another time.
+    }
   }
 }
 
