@@ -99,6 +99,20 @@ pub fn claims_to_be(width: u16, height: u16) -> Vec<u8> {
     jpeg
 }
 
+/// A WebP that's only its extended header: a `width` × `height` canvas with transparency, and no
+/// image data. Tiny to send, it's judged from its header; decoding it would find nothing to read.
+pub fn transparent_webp_header(width: u32, height: u32) -> Vec<u8> {
+    let mut vp8x = vec![0x10, 0, 0, 0]; // The flags: transparency.
+    vp8x.extend_from_slice(&(width - 1).to_le_bytes()[..3]);
+    vp8x.extend_from_slice(&(height - 1).to_le_bytes()[..3]);
+    let mut webp = b"RIFF".to_vec();
+    webp.extend_from_slice(&u32::try_from(12 + vp8x.len()).unwrap().to_le_bytes());
+    webp.extend_from_slice(b"WEBPVP8X");
+    webp.extend_from_slice(&u32::try_from(vp8x.len()).unwrap().to_le_bytes());
+    webp.extend_from_slice(&vp8x);
+    webp
+}
+
 /// A GIF of two 8 × 8 frames, red then blue, that loops forever.
 pub fn animation() -> Vec<u8> {
     let mut out = Vec::new();

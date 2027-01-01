@@ -2,20 +2,25 @@
 //! at a time, within
 //! [`PROCESSING_BUDGET`] bytes of memory as `beacon-media` estimates it, each stopped after
 //! [`IMAGE_DEADLINE`](super::IMAGE_DEADLINE), and none over
-//! [`MAX_IMAGE_FILE`](super::MAX_IMAGE_FILE) bytes of file.
+//! [`MAX_IMAGE_FILE`](super::MAX_IMAGE_FILE) bytes of file or needing more than the whole budget.
+//! Uploaded images also wait at most [`UPLOAD_IMAGE_WAIT`](super::UPLOAD_IMAGE_WAIT) for their
+//! turn, and each person has at most [`IMAGES_PER_PERSON`](super::IMAGES_PER_PERSON) queued or
+//! processing.
 //!
 //! The permits move into the blocking thread that does the work, along with reading the file, so
 //! they're held exactly as long as the work. A caller that stops waiting (a client gone, the
 //! upload deadline, a job's time limit) can't cancel a decode already running, and doesn't free
-//! memory that decode still uses.
+//! memory that decode still uses. An uploaded image's place in its uploader's count goes with
+//! them.
 
 use std::time::{Duration, Instant};
 
 use tempfile::NamedTempFile;
 use tokio::io::AsyncReadExt;
+use uuid::Uuid;
 
 use super::pipeline::{self, Dimensions, ImageFormat, ImageLimits, MediaError, ProcessedImage};
-use super::{Media, PROCESSING_BUDGET};
+use super::{BUSY_RETRY, Media, PROCESSING_BUDGET, QueuedImage};
 use crate::http::ApiError;
 
 /// How much of a JPEG, PNG or WebP is read to find its dimensions. GIFs are read whole: their
@@ -27,11 +32,18 @@ const PROBE_BYTES: u64 = 1024 * 1024;
 pub(crate) const TOO_BIG_TO_PROCESS: &str =
     "This image file is too large to process. Save a smaller copy and try again.";
 
+/// What an image answers when, by its header, it needs more memory than the whole
+/// [`PROCESSING_BUDGET`].
+pub(crate) const OVER_BUDGET: &str = "This image is too large to process. Resize it and try again.";
+
 /// Why an image wasn't cleaned.
 #[derive(Debug)]
 pub(crate) enum NotCleaned {
     /// The image was refused: the file's doing.
     Refused(MediaError),
+    /// The image would need more than the whole budget, so it could never be processed within
+    /// it.
+    OverBudget,
     /// The budget had no room in the time allowed.
     NoRoom,
     /// The server failed.
@@ -48,9 +60,10 @@ impl From<NotCleaned> for ApiError {
     fn from(not_cleaned: NotCleaned) -> Self {
         match not_cleaned {
             NotCleaned::Refused(error) => refused(error),
-            NotCleaned::NoRoom => ApiError::Rejected {
-                status: axum::http::StatusCode::SERVICE_UNAVAILABLE,
-                detail: "The server is busy with other images. Try again shortly.".to_owned(),
+            NotCleaned::OverBudget => ApiError::invalid("file", OVER_BUDGET),
+            NotCleaned::NoRoom => ApiError::Busy {
+                detail: "The server is busy with other images. Try again shortly.",
+                retry_after_secs: BUSY_RETRY.as_secs(),
             },
             NotCleaned::Failed(error) => ApiError::Internal(error),
         }
@@ -80,10 +93,14 @@ pub(crate) fn refused(error: MediaError) -> ApiError {
     ApiError::invalid("file", &message)
 }
 
-/// Cleans a spooled image: refuses it from its size or header, then reads it whole, decodes it
-/// and encodes it again on a blocking thread, within the limits.
+/// Cleans a spooled image that `uploader` sent: refuses it from its size or header, then reads it
+/// whole, decodes it and encodes it again on a blocking thread, within the limits. It counts
+/// against the uploader's [`IMAGES_PER_PERSON`](super::IMAGES_PER_PERSON) from here until its
+/// processing ends, and gives up as busy when it's waited
+/// [`UPLOAD_IMAGE_WAIT`](super::UPLOAD_IMAGE_WAIT) for its turn.
 pub(crate) async fn clean_file(
     media: &Media,
+    uploader: Uuid,
     file: NamedTempFile,
     size: u64,
     format: ImageFormat,
@@ -91,20 +108,22 @@ pub(crate) async fn clean_file(
     if size > media.max_image_file() {
         return Err(ApiError::invalid("file", TOO_BIG_TO_PROCESS));
     }
+    let queued = media.queue_image(uploader)?;
+    // One limit for both waits: a GIF's header, then the image.
+    let wait_until = tokio::time::Instant::now() + media.image_wait();
     let limits = ImageLimits::default();
-    let (file, dimensions) = dimensions(media, file, size, format).await?;
+    let (file, queued, dimensions) =
+        dimensions(media, (file, queued), size, format, wait_until).await?;
     limits.check(&dimensions).map_err(refused)?;
+    let weight = weight(dimensions.memory_estimate, size)?;
     let deadline = media.image_deadline();
-    let cleaned = run_budgeted(
-        media,
-        weight(dimensions.memory_estimate, size),
-        None,
-        move || {
-            let bytes = std::fs::read(file.path()).map_err(NotCleaned::failed)?;
-            drop(file);
-            clean(&bytes, format, limits, deadline)
-        },
-    )
+    let cleaned = run_budgeted(media, weight, Some(wait_until), move || {
+        // Dropped when the work ends, whether or not its client is still there.
+        let _queued = queued;
+        let bytes = std::fs::read(file.path()).map_err(NotCleaned::failed)?;
+        drop(file);
+        clean(&bytes, format, limits, deadline)
+    })
     .await?;
     Ok(cleaned?)
 }
@@ -121,13 +140,12 @@ pub(crate) async fn clean_bytes(
     let dimensions = pipeline::probe(&bytes, format).map_err(NotCleaned::Refused)?;
     limits.check(&dimensions).map_err(NotCleaned::Refused)?;
     let size = u64::try_from(bytes.len()).unwrap_or(u64::MAX);
+    let weight = weight(dimensions.memory_estimate, size)?;
     let deadline = media.image_deadline();
-    run_budgeted(
-        media,
-        weight(dimensions.memory_estimate, size),
-        wait,
-        move || clean(&bytes, format, limits, deadline),
-    )
+    let wait_until = wait.map(|wait| tokio::time::Instant::now() + wait);
+    run_budgeted(media, weight, wait_until, move || {
+        clean(&bytes, format, limits, deadline)
+    })
     .await?
 }
 
@@ -146,18 +164,24 @@ fn clean(
 }
 
 /// What an image takes from the budget: its decoded size, as estimated from its header, and its
-/// file, which is read into memory too. One image can take the whole budget, but no more.
-fn weight(memory_estimate: u64, size: u64) -> u64 {
-    memory_estimate.saturating_add(size).min(PROCESSING_BUDGET)
+/// file, which is read into memory too. One that would take more than the whole budget is refused
+/// with [`NotCleaned::OverBudget`]: processing it would use more memory than the budget allows.
+fn weight(memory_estimate: u64, size: u64) -> Result<u64, NotCleaned> {
+    let weight = memory_estimate.saturating_add(size);
+    if weight > PROCESSING_BUDGET {
+        return Err(NotCleaned::OverBudget);
+    }
+    Ok(weight)
 }
 
-/// Runs `work` on a blocking thread once one of the [`IMAGES_AT_ONCE`](super::IMAGES_AT_ONCE) slots is free and the
-/// budget has room for `weight` bytes, waiting at most `wait` for both. The permits are held by
-/// the blocking thread until `work` returns, whether or not anyone still waits for it.
+/// Runs `work` on a blocking thread once one of the [`IMAGES_AT_ONCE`](super::IMAGES_AT_ONCE)
+/// slots is free and the budget has room for `weight` bytes, waiting for both until `wait_until`
+/// at the latest. The permits, and whatever `work` holds, are held by the blocking thread until
+/// `work` returns, whether or not anyone still waits for it.
 pub(crate) async fn run_budgeted<T: Send + 'static>(
     media: &Media,
     weight: u64,
-    wait: Option<Duration>,
+    wait_until: Option<tokio::time::Instant>,
     work: impl FnOnce() -> T + Send + 'static,
 ) -> Result<T, NotCleaned> {
     let permits = async {
@@ -169,8 +193,8 @@ pub(crate) async fn run_budgeted<T: Send + 'static>(
             .await?;
         Ok((slot, budget))
     };
-    let permits = match wait {
-        Some(wait) => tokio::time::timeout(wait, permits)
+    let permits = match wait_until {
+        Some(until) => tokio::time::timeout_at(until, permits)
             .await
             .map_err(|_| NotCleaned::NoRoom)?,
         None => permits.await,
@@ -186,29 +210,31 @@ pub(crate) async fn run_budgeted<T: Send + 'static>(
 
 /// The image's dimensions from its header. JPEG, PNG and WebP headers come first in the file;
 /// GIFs, and the odd file whose header is further in, are read whole on a blocking thread,
-/// within the limits. The file comes back for processing.
+/// within the limits, waiting for their turn until `wait_until`. The file and its place in its
+/// uploader's count come back for processing; that thread holds the place while it runs.
 async fn dimensions(
     media: &Media,
-    file: NamedTempFile,
+    (file, queued): (NamedTempFile, QueuedImage),
     size: u64,
     format: ImageFormat,
-) -> Result<(NamedTempFile, Dimensions), NotCleaned> {
+    wait_until: tokio::time::Instant,
+) -> Result<(NamedTempFile, QueuedImage, Dimensions), NotCleaned> {
     if format != ImageFormat::Gif {
         let head = read_head(&file, PROBE_BYTES.min(size)).await?;
         match pipeline::probe(&head, format) {
-            Ok(dimensions) => return Ok((file, dimensions)),
+            Ok(dimensions) => return Ok((file, queued, dimensions)),
             Err(error) if size <= PROBE_BYTES => return Err(NotCleaned::Refused(error)),
             Err(_) => {}
         }
     }
-    let (file, probed) = run_budgeted(media, size, None, move || {
+    let (file, queued, probed) = run_budgeted(media, size, Some(wait_until), move || {
         let probed = std::fs::read(file.path())
             .map_err(NotCleaned::failed)
             .and_then(|bytes| pipeline::probe(&bytes, format).map_err(NotCleaned::Refused));
-        (file, probed)
+        (file, queued, probed)
     })
     .await?;
-    Ok((file, probed?))
+    Ok((file, queued, probed?))
 }
 
 async fn read_head(file: &NamedTempFile, length: u64) -> Result<Vec<u8>, NotCleaned> {
@@ -346,7 +372,8 @@ mod tests {
         });
         until(|| free_budget(&media) == 0).await;
 
-        let gave_up = run_budgeted(&media, MIB, Some(Duration::from_millis(20)), || ()).await;
+        let soon = tokio::time::Instant::now() + Duration::from_millis(20);
+        let gave_up = run_budgeted(&media, MIB, Some(soon), || ()).await;
 
         assert!(matches!(gave_up, Err(NotCleaned::NoRoom)), "{gave_up:?}");
         finish.send(()).unwrap();
@@ -354,10 +381,36 @@ mod tests {
     }
 
     #[test]
-    fn an_image_weighs_its_estimate_and_its_file_up_to_the_whole_budget() {
-        assert_eq!(weight(10 * MIB, 2 * MIB), 12 * MIB);
-        assert_eq!(weight(u64::MAX, MIB), PROCESSING_BUDGET);
-        assert_eq!(weight(PROCESSING_BUDGET, MIB), PROCESSING_BUDGET);
+    fn an_image_weighs_its_estimate_and_its_file_and_none_weighs_more_than_the_budget() {
+        assert!(matches!(weight(10 * MIB, 2 * MIB), Ok(weight) if weight == 12 * MIB));
+        assert!(matches!(
+            weight(PROCESSING_BUDGET - MIB, MIB),
+            Ok(PROCESSING_BUDGET)
+        ));
+        assert!(matches!(
+            weight(PROCESSING_BUDGET, 1),
+            Err(NotCleaned::OverBudget)
+        ));
+        assert!(matches!(weight(u64::MAX, MIB), Err(NotCleaned::OverBudget)));
+    }
+
+    #[tokio::test]
+    async fn a_link_preview_image_that_needs_more_than_the_budget_is_refused_undecoded() {
+        let root = tempfile::tempdir().unwrap();
+        let media = media(&root);
+        // A WebP that's only its header: 8000 × 8000 with transparency. Decoded, it would be
+        // unreadable.
+        let mut webp = b"RIFF\x16\0\0\0WEBPVP8X\x0a\0\0\0\x10\0\0\0".to_vec();
+        webp.extend_from_slice(&[0x3F, 0x1F, 0, 0x3F, 0x1F, 0]);
+        let wait = Some(Duration::from_secs(10));
+
+        let refused = clean_bytes(&media, webp, ImageFormat::WebP, wait).await;
+
+        assert!(
+            matches!(refused, Err(NotCleaned::OverBudget)),
+            "{refused:?}"
+        );
+        assert_eq!(free_budget(&media), PROCESSING_BUDGET);
     }
 
     #[test]

@@ -12,11 +12,11 @@ pub(crate) mod serve;
 pub mod store;
 pub(crate) mod upload;
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, HashMap};
 use std::fmt;
 use std::io;
-use std::sync::Arc;
 use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::time::Duration;
 
 use axum::extract::FromRequestParts;
@@ -25,7 +25,7 @@ use axum::http::request::Parts;
 use serde::{Deserialize, Serialize};
 use sqlx::PgExecutor;
 use time::OffsetDateTime;
-use tokio::sync::Semaphore;
+use tokio::sync::{OwnedSemaphorePermit, Semaphore};
 use utoipa::ToSchema;
 use uuid::Uuid;
 
@@ -34,15 +34,35 @@ use crate::http::ApiError;
 use pipeline::{ProcessedImage, VariantName};
 use store::MediaStore;
 
-/// Uploads are refused (`storage_full`) when the media volume would have less than this free
-/// once they and the uploads in progress are stored.
+/// Uploads are refused (`storage_full`) when the media volume would have less than this free,
+/// counting the room the uploads in progress hold (see [`UPLOAD_STEP`]).
 pub const MIN_FREE_SPACE: u64 = 2 * 1024 * 1024 * 1024;
+/// Room on the media volume an upload holds ahead of the file it spools: a step this size, or
+/// what's left of its declared length when that's less, reserved before it's written into. Once
+/// the step is written the volume's free space counts its bytes, so it's given back and the next
+/// one reserved. An upload that has sent none of its file holds nothing.
+pub const UPLOAD_STEP: u64 = 8 * 1024 * 1024;
 /// Bytes that images being processed may take in memory at once: each one's decoded size as
-/// `beacon-media` estimates it from the header, plus its file. It covers the worst single image:
-/// a 250-megapixel GIF peaks at about 670 MiB, a 64-megapixel progressive JPEG at about 584 MiB.
+/// `beacon-media` estimates it from the header, plus its file. An image that would need more than
+/// all of it is refused as too large to process, never let past it. Most images within the limits
+/// fit (a 250-megapixel GIF peaks at about 670 MiB, a 64-megapixel progressive JPEG at about
+/// 584 MiB), but the largest WebPs with transparency or animation don't.
 pub const PROCESSING_BUDGET: u64 = 768 * 1024 * 1024;
 /// Images processed at once, whatever their size.
 pub const IMAGES_AT_ONCE: usize = 2;
+/// Uploaded images each person may have queued or processing at once. Another is refused
+/// (`rate_limited`) until one of them is done; files don't count.
+pub const IMAGES_PER_PERSON: usize = 2;
+/// The `Retry-After` of an image refused because its uploader already has [`IMAGES_PER_PERSON`]
+/// queued or processing: [`IMAGE_DEADLINE`], the longest processing one takes once it starts. A
+/// retry sends the whole file again, so it's better late than refused again.
+pub const IMAGES_PER_PERSON_RETRY: Duration = IMAGE_DEADLINE;
+/// How long an uploaded image may wait, in all, for one of the [`IMAGES_AT_ONCE`] slots and room
+/// in the budget before it's refused as busy (503).
+pub const UPLOAD_IMAGE_WAIT: Duration = Duration::from_secs(120);
+/// The `Retry-After` of an image refused as busy after waiting [`UPLOAD_IMAGE_WAIT`]: the queue
+/// was full for that long, so it won't empty at once.
+pub const BUSY_RETRY: Duration = Duration::from_secs(30);
 /// How long processing one image may take before it's refused as too slow.
 pub const IMAGE_DEADLINE: Duration = Duration::from_secs(15);
 /// The largest image file processed: a bigger one is refused before it's read into memory. It
@@ -67,6 +87,9 @@ struct Inner {
     budget: Arc<Semaphore>,
     /// [`IMAGES_AT_ONCE`].
     image_slots: Arc<Semaphore>,
+    /// Images queued or processing, by the account that uploaded them.
+    queued_images: Mutex<HashMap<Uuid, usize>>,
+    image_wait: Duration,
     image_deadline: Duration,
     max_image_file: u64,
 }
@@ -86,6 +109,8 @@ impl Media {
                     usize::try_from(PROCESSING_BUDGET).expect("the budget fits in memory"),
                 )),
                 image_slots: Arc::new(Semaphore::new(IMAGES_AT_ONCE)),
+                queued_images: Mutex::new(HashMap::new()),
+                image_wait: UPLOAD_IMAGE_WAIT,
                 image_deadline: IMAGE_DEADLINE,
                 max_image_file: MAX_IMAGE_FILE,
             }),
@@ -99,6 +124,13 @@ impl Media {
         free_space: impl Fn() -> io::Result<u64> + Send + Sync + 'static,
     ) -> Self {
         self.inner_mut().free_space = Box::new(free_space);
+        self
+    }
+
+    /// Replaces [`UPLOAD_IMAGE_WAIT`], so tests can have images refused as busy without waiting
+    /// two minutes. Call before sharing.
+    pub fn with_image_wait(mut self, wait: Duration) -> Self {
+        self.inner_mut().image_wait = wait;
         self
     }
 
@@ -133,35 +165,38 @@ impl Media {
         (self.inner.free_space)()
     }
 
-    /// Holds `bytes` of the media volume for an upload until the returned reservation is
-    /// dropped, however the upload ends. Refused (`storage_full`) when the volume's free space
-    /// doesn't cover [`MIN_FREE_SPACE`], the uploads already in progress and this one, so
-    /// uploads running at once can't take it under the margin together.
-    pub(crate) fn reserve_upload(&self, bytes: u64) -> Result<UploadReservation, ApiError> {
-        // Added first, then compared: of uploads reserving at once, each counts every one that
-        // added before it, so together they can't go past the margin. A refused one backs out
-        // when its reservation is dropped.
-        let before = self
-            .inner
-            .uploads_in_flight
-            .fetch_add(bytes, Ordering::SeqCst);
-        let reservation = UploadReservation {
+    /// Refuses (`storage_full`) an upload whose first `bytes` wouldn't fit (see
+    /// [`UploadReservation::step`]), before its body is read. Holds nothing: room is held only
+    /// as the file arrives.
+    pub(crate) fn check_room(&self, bytes: u64) -> Result<(), ApiError> {
+        self.fits(self.uploads_in_flight(), bytes)
+    }
+
+    /// Room for an upload, holding nothing until its first step. Whatever it holds is given back
+    /// when it's dropped, however the upload ends.
+    pub(crate) fn upload_reservation(&self) -> UploadReservation {
+        UploadReservation {
             media: self.clone(),
-            bytes,
-        };
+            bytes: 0,
+        }
+    }
+
+    /// Whether `bytes` more fit on the volume past [`MIN_FREE_SPACE`] and the `held` bytes of
+    /// uploads in progress; `storage_full` if not.
+    fn fits(&self, held: u64, bytes: u64) -> Result<(), ApiError> {
         let free = self
             .free_space()
             .map_err(|error| anyhow::Error::new(error).context("can't measure the media volume"))?;
-        if free < MIN_FREE_SPACE.saturating_add(before).saturating_add(bytes) {
+        if free < MIN_FREE_SPACE.saturating_add(held).saturating_add(bytes) {
             tracing::warn!(
                 free,
-                in_flight = before,
+                in_flight = held,
                 upload = bytes,
                 "uploads refused: the media volume is nearly full"
             );
             return Err(ApiError::StorageFull);
         }
-        Ok(reservation)
+        Ok(())
     }
 
     /// Bytes of the media volume held for uploads in progress right now, for tests and
@@ -175,6 +210,48 @@ impl Media {
         self.inner.budget.available_permits() as u64
     }
 
+    /// Counts an image uploaded by `account` as queued or processing until the returned guard is
+    /// dropped. Refused (`rate_limited`) when the account already has [`IMAGES_PER_PERSON`].
+    pub(crate) fn queue_image(&self, account: Uuid) -> Result<QueuedImage, ApiError> {
+        let mut queued = self.queued_images();
+        let count = queued.entry(account).or_default();
+        if *count >= IMAGES_PER_PERSON {
+            return Err(ApiError::RateLimited {
+                retry_after_secs: IMAGES_PER_PERSON_RETRY.as_secs(),
+            });
+        }
+        *count += 1;
+        Ok(QueuedImage {
+            media: self.clone(),
+            account,
+        })
+    }
+
+    /// Images queued or processing right now, whoever uploaded them, for tests and diagnostics.
+    pub fn images_queued(&self) -> usize {
+        self.queued_images().values().sum()
+    }
+
+    fn queued_images(&self) -> MutexGuard<'_, HashMap<Uuid, usize>> {
+        // Every change under the lock is a single step, so a panic can't leave one half made.
+        self.inner
+            .queued_images
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+    }
+
+    /// Takes every one of the [`IMAGES_AT_ONCE`] slots until the returned permit is dropped, so
+    /// tests can keep images queued.
+    pub async fn hold_image_slots(&self) -> OwnedSemaphorePermit {
+        let slots = u32::try_from(IMAGES_AT_ONCE).expect("a handful of slots");
+        self.inner
+            .image_slots
+            .clone()
+            .acquire_many_owned(slots)
+            .await
+            .expect("the image slots are never closed")
+    }
+
     /// The memory that images being processed take at once: [`PROCESSING_BUDGET`].
     pub(crate) fn budget(&self) -> &Arc<Semaphore> {
         &self.inner.budget
@@ -183,6 +260,11 @@ impl Media {
     /// The images being processed: [`IMAGES_AT_ONCE`].
     pub(crate) fn image_slots(&self) -> &Arc<Semaphore> {
         &self.inner.image_slots
+    }
+
+    /// How long an uploaded image may wait for its turn: [`UPLOAD_IMAGE_WAIT`].
+    pub(crate) fn image_wait(&self) -> Duration {
+        self.inner.image_wait
     }
 
     pub(crate) fn image_deadline(&self) -> Duration {
@@ -194,20 +276,72 @@ impl Media {
     }
 }
 
-/// Room on the media volume held for an upload in progress (see [`Media::reserve_upload`]),
-/// given back when dropped: once the upload is stored or fails, or its request is cancelled.
+/// Room on the media volume held for an upload in progress, a step at a time (see
+/// [`UPLOAD_STEP`]). It's given back when dropped: once the upload is stored, refused or failed,
+/// or its request is cancelled.
 #[must_use = "the room is given back as soon as this is dropped"]
 pub(crate) struct UploadReservation {
     media: Media,
     bytes: u64,
 }
 
-impl Drop for UploadReservation {
-    fn drop(&mut self) {
+impl UploadReservation {
+    /// Gives back the step held, whose bytes are written by now, then holds the next `bytes`.
+    /// Refused (`storage_full`), holding nothing, when the volume's free space doesn't cover
+    /// [`MIN_FREE_SPACE`], the room the other uploads hold and `bytes`, so uploads running at
+    /// once can't take it under the margin together.
+    pub(crate) fn step(&mut self, bytes: u64) -> Result<(), ApiError> {
+        // Given back first: the volume's free space counts the written step now, and counting it
+        // here too would count it twice.
+        self.give_back();
+        // Added first, then compared: of uploads reserving at once, each counts every one that
+        // added before it, so together they can't go past the margin.
+        let others = self
+            .media
+            .inner
+            .uploads_in_flight
+            .fetch_add(bytes, Ordering::SeqCst);
+        self.bytes = bytes;
+        let fits = self.media.fits(others, bytes);
+        if fits.is_err() {
+            self.give_back();
+        }
+        fits
+    }
+
+    fn give_back(&mut self) {
         self.media
             .inner
             .uploads_in_flight
             .fetch_sub(self.bytes, Ordering::SeqCst);
+        self.bytes = 0;
+    }
+}
+
+impl Drop for UploadReservation {
+    fn drop(&mut self) {
+        self.give_back();
+    }
+}
+
+/// An image counted against its uploader's [`IMAGES_PER_PERSON`] (see [`Media::queue_image`])
+/// until dropped. It goes with the image into the blocking thread that processes it, so an image
+/// counts until its processing ends, even when nobody waits for it any more.
+#[must_use = "the image stops counting as soon as this is dropped"]
+pub(crate) struct QueuedImage {
+    media: Media,
+    account: Uuid,
+}
+
+impl Drop for QueuedImage {
+    fn drop(&mut self) {
+        let mut queued = self.media.queued_images();
+        if let Some(count) = queued.get_mut(&self.account) {
+            *count = count.saturating_sub(1);
+            if *count == 0 {
+                queued.remove(&self.account);
+            }
+        }
     }
 }
 

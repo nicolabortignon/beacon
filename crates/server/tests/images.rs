@@ -10,15 +10,16 @@ use std::path::Path;
 use std::time::Duration;
 
 use axum::http::{StatusCode, header};
-use beacon_media::{ImageFormat, probe};
+use beacon_media::{ImageFormat, ImageLimits, probe};
 use beacon_server::AppState;
 use beacon_server::media::store::LocalStore;
 use beacon_server::media::{Media, PROCESSING_BUDGET};
 use common::accounts::{TestApp, test_media};
 use common::body_bytes;
-use common::groups::{answer, group_uri};
+use common::groups::{answer, code, group_uri, send_in_background};
 use common::media::{
-    GPS_SECRET, animation, claims_to_be, contains, inline, media_uri, phone_photo, transparent_logo,
+    GPS_SECRET, PDF, animation, claims_to_be, contains, inline, media_uri, phone_photo,
+    transparent_logo, transparent_webp_header,
 };
 use serde_json::{Value, json};
 use sqlx::PgPool;
@@ -226,6 +227,33 @@ async fn images_too_large_or_unreadable_are_refused_and_nothing_is_kept(db: PgPo
     assert_eq!((rows, stored_files(&app)), (0, 0));
 }
 
+#[sqlx::test(migrator = "beacon_server::db::MIGRATOR")]
+#[cfg_attr(not(db_tests), ignore = "needs Postgres: set DATABASE_URL")]
+async fn an_image_that_needs_more_memory_than_the_budget_is_refused_from_its_header(db: PgPool) {
+    let app = TestApp::new(db);
+    let _owner = app.organisation().await;
+    let ada = app.person("Ada", "member").await;
+    // 64 megapixels with transparency: within the limits, but estimated to need more memory than
+    // the whole budget. It's only a header, so had it been decoded it would be unreadable.
+    let webp = transparent_webp_header(8000, 8000);
+    let dimensions = probe(&webp, ImageFormat::WebP).unwrap();
+    assert_eq!(ImageLimits::default().check(&dimensions), Ok(()));
+    let weight = dimensions.memory_estimate + webp.len() as u64;
+    assert!(weight > PROCESSING_BUDGET, "{weight}");
+
+    let (status, problem) = answer(app.send(ada.upload("huge.webp", &webp)).await).await;
+
+    assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY, "{problem}");
+    assert_eq!(
+        problem["errors"],
+        json!([{
+            "field": "file",
+            "message": "This image is too large to process. Resize it and try again.",
+        }])
+    );
+    assert_eq!((media_rows(&app).await, stored_files(&app)), (0, 0));
+}
+
 /// A server whose media, in `root`, is set up by `configure`.
 fn app_with_media(db: PgPool, root: &Path, configure: impl FnOnce(Media) -> Media) -> TestApp {
     let media = configure(test_media(root));
@@ -273,7 +301,100 @@ async fn the_processing_budget_outlasts_an_upload_whose_client_went_away(db: PgP
         media.budget_free() < PROCESSING_BUDGET,
         "the decode still running still holds its budget"
     );
+    assert_eq!(
+        media.images_queued(),
+        1,
+        "and still counts against its uploader"
+    );
     until(|| media.budget_free() == PROCESSING_BUDGET).await;
+    until(|| media.images_queued() == 0).await;
+}
+
+#[sqlx::test(migrator = "beacon_server::db::MIGRATOR")]
+#[cfg_attr(not(db_tests), ignore = "needs Postgres: set DATABASE_URL")]
+async fn each_person_has_at_most_two_images_queued_or_processing(db: PgPool) {
+    let root = tempfile::tempdir().unwrap();
+    let media = test_media(root.path());
+    let app = TestApp::with_state(AppState::for_tests().with_media(media.clone()), db);
+    let _owner = app.organisation().await;
+    let ada = app.person("Ada", "member").await;
+    let grace = app.person("Grace", "member").await;
+    let photo = phone_photo(32, 32, 1);
+    // Other images take both slots, so Ada's wait their turn.
+    let slots = media.hold_image_slots().await;
+    let first = send_in_background(&app, ada.upload("1.jpg", &photo));
+    let second = send_in_background(&app, ada.upload("2.jpg", &photo));
+    until(|| media.images_queued() == 2).await;
+
+    let third = tokio::time::timeout(
+        Duration::from_secs(10),
+        app.send(ada.upload("3.jpg", &photo)),
+    )
+    .await
+    .expect("refused without waiting its turn");
+    assert_eq!(third.headers()[header::RETRY_AFTER], "15");
+    assert_eq!(
+        code(third).await,
+        (StatusCode::TOO_MANY_REQUESTS, json!("rate_limited"))
+    );
+    // Files don't count, nor do other people's images.
+    app.upload(&ada, "notes.pdf", PDF).await;
+    let graces = send_in_background(&app, grace.upload("g.jpg", &photo));
+    until(|| media.images_queued() == 3).await;
+
+    drop(slots);
+    for upload in [first, second, graces] {
+        let (status, body) = upload.await.unwrap();
+        assert_eq!(status, StatusCode::CREATED, "{body}");
+    }
+    assert_eq!(media.images_queued(), 0);
+    app.upload(&ada, "3.jpg", &photo).await;
+}
+
+#[sqlx::test(migrator = "beacon_server::db::MIGRATOR")]
+#[cfg_attr(not(db_tests), ignore = "needs Postgres: set DATABASE_URL")]
+async fn an_image_whose_client_goes_away_while_it_waits_stops_counting(db: PgPool) {
+    let root = tempfile::tempdir().unwrap();
+    let media = test_media(root.path());
+    let app = TestApp::with_state(AppState::for_tests().with_media(media.clone()), db);
+    let _owner = app.organisation().await;
+    let ada = app.person("Ada", "member").await;
+    let _slots = media.hold_image_slots().await;
+    let waiting = send_in_background(&app, ada.upload("photo.jpg", &phone_photo(32, 32, 1)));
+    until(|| media.images_queued() == 1).await;
+
+    waiting.abort();
+    assert!(waiting.await.unwrap_err().is_cancelled());
+
+    assert_eq!(media.images_queued(), 0);
+}
+
+#[sqlx::test(migrator = "beacon_server::db::MIGRATOR")]
+#[cfg_attr(not(db_tests), ignore = "needs Postgres: set DATABASE_URL")]
+async fn an_image_that_waits_too_long_for_its_turn_is_refused_as_busy(db: PgPool) {
+    let root = tempfile::tempdir().unwrap();
+    let media = test_media(root.path()).with_image_wait(Duration::from_millis(200));
+    let app = TestApp::with_state(AppState::for_tests().with_media(media.clone()), db);
+    let _owner = app.organisation().await;
+    let ada = app.person("Ada", "member").await;
+    let _slots = media.hold_image_slots().await;
+
+    let response = tokio::time::timeout(
+        Duration::from_secs(10),
+        app.send(ada.upload("photo.jpg", &phone_photo(32, 32, 1))),
+    )
+    .await
+    .expect("refused once its wait is over");
+
+    assert_eq!(response.headers()[header::RETRY_AFTER], "30");
+    let (status, problem) = answer(response).await;
+    assert_eq!(status, StatusCode::SERVICE_UNAVAILABLE, "{problem}");
+    assert_eq!(
+        problem["detail"],
+        "The server is busy with other images. Try again shortly."
+    );
+    assert_eq!(media.images_queued(), 0);
+    assert_eq!((media_rows(&app).await, files_in(root.path())), (0, 0));
 }
 
 #[sqlx::test(migrator = "beacon_server::db::MIGRATOR")]
@@ -301,6 +422,29 @@ async fn an_image_that_takes_too_long_to_process_is_refused(db: PgPool) {
         }])
     );
     assert_eq!((media_rows(&app).await, files_in(root.path())), (0, 0));
+}
+
+/// The deadline is processing time: it starts once the image holds its slot and budget, inside
+/// the blocking task, so waiting its turn doesn't use it up.
+#[sqlx::test(migrator = "beacon_server::db::MIGRATOR")]
+#[cfg_attr(not(db_tests), ignore = "needs Postgres: set DATABASE_URL")]
+async fn waiting_for_a_turn_takes_nothing_from_an_images_deadline(db: PgPool) {
+    let root = tempfile::tempdir().unwrap();
+    let deadline = Duration::from_secs(2);
+    let media = test_media(root.path()).with_image_deadline(deadline);
+    let app = TestApp::with_state(AppState::for_tests().with_media(media.clone()), db);
+    let _owner = app.organisation().await;
+    let ada = app.person("Ada", "member").await;
+    let slots = media.hold_image_slots().await;
+    let waiting = send_in_background(&app, ada.upload("photo.jpg", &phone_photo(32, 32, 1)));
+    until(|| media.images_queued() == 1).await;
+
+    // It waits its turn for longer than it may take to process.
+    tokio::time::sleep(deadline + Duration::from_millis(500)).await;
+    drop(slots);
+
+    let (status, body) = waiting.await.unwrap();
+    assert_eq!(status, StatusCode::CREATED, "{body}");
 }
 
 #[sqlx::test(migrator = "beacon_server::db::MIGRATOR")]
