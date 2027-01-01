@@ -1,0 +1,193 @@
+/**
+ * Beacon chat (Arcturus): one-to-one and group conversations, messages in Beacon Markdown, and
+ * each member's "last read" marker, with unread counts.
+ *
+ * Mirrors the contract in docs/plans/2027-01-01-arcturus-chat-server.md. chat.contract.ts checks
+ * that these are exactly the types generated from the server's OpenAPI contract (@beacon/api).
+ * All timestamps are RFC 3339 strings; all IDs are UUIDv7 strings.
+ *
+ * Only members can read a conversation or learn that it exists (organisation admins included),
+ * and members see the messages sent since they joined.
+ */
+
+import type { Page, UserSummary } from './accounts';
+
+/** Between exactly two people (one per pair), or a group of 2 to 250. */
+export type ConversationKind = 'direct' | 'group';
+
+/** A group's admins rename it, add and remove people and change roles. One-to-ones: both `member`. */
+export type ChatRole = 'admin' | 'member';
+
+export const CONVERSATION_KINDS: readonly ConversationKind[] = ['direct', 'group'];
+export const CHAT_ROLES: readonly ChatRole[] = ['admin', 'member'];
+
+/** Someone in a conversation. */
+export interface ConversationMember {
+  user: UserSummary;
+  role: ChatRole;
+  /** When they joined (for a one-to-one, when it was started). */
+  joinedAt: string;
+  /** `false` once their account is deactivated: they receive nothing until it's reactivated. */
+  active: boolean;
+}
+
+/**
+ * A message. `body` is Beacon Markdown: render it with `parseBeaconMarkdown`, never as HTML. For
+ * the chat blocks' plain `text`, use `beaconMarkdownPlainText(parseBeaconMarkdown(body))`.
+ */
+export interface ConversationMessage {
+  id: string;
+  conversationId: string;
+  author: UserSummary;
+  body: string;
+  createdAt: string;
+}
+
+/** A conversation's newest message, for the list. */
+export interface ConversationMessagePreview {
+  id: string;
+  author: UserSummary;
+  /** Plain text, at most 140 characters; render as text. `null` when there's no text. */
+  excerpt: string | null;
+  createdAt: string;
+}
+
+/** What the caller may do in a conversation. */
+export interface ConversationViewer {
+  /** `false` in a one-to-one with someone whose account is deactivated (see `cannotSendReason`). */
+  canSend: boolean;
+  canRename: boolean;
+  /** Add people, remove others and change roles. */
+  canManageMembers: boolean;
+  canLeave: boolean;
+}
+
+/** A conversation the caller is in. */
+export interface Conversation {
+  id: string;
+  kind: ConversationKind;
+  /** A group's name, or `null` (name it with `conversationTitle`); always `null` for a one-to-one. */
+  name: string | null;
+  /** Up to 5 of the other people (never the caller), those there longest first; a one-to-one's other person. */
+  members: ConversationMember[];
+  /** Everyone in it, the caller included. */
+  memberCount: number;
+  lastMessage: ConversationMessagePreview | null;
+  /** Messages from others after the caller's last read one, up to 100, which stands for "99+". */
+  unreadCount: number;
+  /** The newest message the caller has read; "New messages" come after it. `null` when none. */
+  lastReadMessageId: string | null;
+  createdAt: string;
+  /** When its last message was sent, or when it was started: the list's order. */
+  lastActivityAt: string;
+  viewer: ConversationViewer;
+}
+
+/** `GET /conversations`, latest activity first. */
+export type ConversationsPage = Page<Conversation>;
+
+/** `GET /conversations/{id}/messages`: the newest page first, oldest first within each page. */
+export interface ConversationMessagesPage {
+  items: ConversationMessage[];
+  /** Pass as `before` for the page of older messages; `null` on the oldest page the caller can see. */
+  olderCursor: string | null;
+}
+
+/** `GET /conversations/{id}/members`: admins first, then by name. */
+export interface ConversationMembers {
+  items: ConversationMember[];
+}
+
+/** `POST /conversations`: a new group, the caller as its admin. */
+export interface CreateConversationRequest {
+  /** 1 to 249 active people besides the caller. */
+  memberIds: string[];
+  /** Up to 80 characters; left out, `null` or blank for none. */
+  name?: string | null;
+}
+
+/** `POST /conversations/direct`: the pair's one-to-one (`200`), or a new one (`201`). */
+export interface StartDirectConversationRequest {
+  userId: string;
+}
+
+/** `PATCH /conversations/{id}`: `null` or blank takes the name away. */
+export interface UpdateConversationRequest {
+  name: string | null;
+}
+
+/** `POST /conversations/{id}/members`: those already in it are skipped. */
+export interface AddConversationMembersRequest {
+  userIds: string[];
+}
+
+/** `PATCH /conversations/{id}/members/{userId}`. */
+export interface ChangeConversationRoleRequest {
+  role: ChatRole;
+}
+
+/** `POST /conversations/{id}/messages`, with an `Idempotency-Key` from the outbox. */
+export interface SendMessageRequest {
+  body: string;
+}
+
+/**
+ * `POST /conversations/{id}/read`, answered with `UnreadCounts`. `upTo`: read up to and including
+ * this message (pass the newest one shown); left out, up to the newest. The marker never moves back.
+ */
+export interface MarkConversationReadRequest {
+  upTo?: string;
+}
+
+export const CHAT_LIMITS = {
+  /** Longest message, in characters (code points) after trimming: the composer's `maxLength`. */
+  messageMaxLength: 4000,
+  /** Longest group name, in characters. */
+  nameMaxLength: 80,
+  /** Most people in a group, its creator included. */
+  maxMembers: 250,
+  /** Other people shown on a conversation (`members`). */
+  previewMembers: 5,
+  /** Messages a minute per person. */
+  messagesPerMinute: 60,
+  /** Marking conversations read: requests a minute per person. Debounce to once a second. */
+  markReadPerMinute: 300,
+  /** Unread counts stop here; it stands for "99+". */
+  maxUnreadCount: 100,
+  /** Longest `lastMessage.excerpt`, in characters, "…" included. */
+  excerptMaxLength: 140,
+} as const;
+
+/**
+ * What to call a conversation: its name; a one-to-one's other person; otherwise its people, as
+ * "Ada Lovelace", "Ada Lovelace and Bo Diddley", "Ada Lovelace, Bo Diddley and Cy Twombly", or
+ * "Ada Lovelace, Bo Diddley and 3 others". "Only you" once everyone else has left.
+ */
+export function conversationTitle(
+  conversation: Pick<Conversation, 'name' | 'members' | 'memberCount'>,
+): string {
+  if (conversation.name !== null) return conversation.name;
+  const names = conversation.members.map(member => member.user.displayName);
+  const others = Math.max(conversation.memberCount - 1, names.length);
+  const [first, second, third] = names;
+  if (first === undefined) return 'Only you';
+  if (second === undefined) return first;
+  if (others === 2) return `${first} and ${second}`;
+  if (others === 3 && third !== undefined) return `${first}, ${second} and ${third}`;
+  return `${first}, ${second} and ${others - 2} others`;
+}
+
+/**
+ * Why the caller can't send to a conversation, for the composer's `disabledReason`; `null` when
+ * they can. Today the one reason is a one-to-one whose other person is deactivated.
+ */
+export function cannotSendReason(
+  conversation: Pick<Conversation, 'kind' | 'members' | 'viewer'>,
+): string | null {
+  if (conversation.viewer.canSend) return null;
+  const other = conversation.kind === 'direct' ? conversation.members[0] : undefined;
+  if (other && !other.active) {
+    return `${other.user.displayName}'s account is deactivated, so they can't receive messages.`;
+  }
+  return "You can't send messages in this conversation.";
+}
