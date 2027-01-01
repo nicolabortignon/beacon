@@ -367,7 +367,7 @@ describe('editing from the parser’s AST', () => {
           children: [
             {
               type: 'link',
-              href: 'https://Example.com/Path',
+              href: 'https://example.com/Path',
               children: [{type: 'text', text: 'HTTPS://Example.com/Path'}]
             }
           ]

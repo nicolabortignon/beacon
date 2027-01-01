@@ -34,3 +34,31 @@ fn keeps_the_brackets_around_an_ipv6_host() {
         ]
     );
 }
+
+#[test]
+fn a_link_reads_as_url_parsers_read_its_destination() {
+    // The host is mapped before punycode, as WHATWG URL parsers map it: markdown-it alone would
+    // write `https://xn--MNCHEN-psa.de/`, which they refuse.
+    for destination in [
+        "https://MÜNCHEN.de/events",
+        "https://Ärzteblatt.de",
+        "https://École.fr/Cours",
+        "https://İstanbul.example",
+        "https://Пример.рф",
+        "https://ΟΔΟΣ.gr",
+        "https://ＥＸＡＭＰＬＥ.com/a",
+        "https://ｅｘａｍｐｌｅ．ｃｏｍ/b",
+        "https://X.test/Path?Q#F",
+        "http://[2001:DB8::1]:8080/",
+    ] {
+        let extracted = beacon_content::extract(&format!("[x](<{destination}>)"));
+        let [href] = extracted.links.as_slice() else {
+            panic!("{destination}: links {:?}", extracted.links);
+        };
+        assert_eq!(
+            url::Url::parse(href).map(String::from),
+            url::Url::parse(destination).map(String::from),
+            "{destination}"
+        );
+    }
+}

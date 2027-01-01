@@ -2,13 +2,14 @@ import MarkdownIt from 'markdown-it';
 import type { MarkdownIt as MarkdownItInstance, Token } from 'markdown-it';
 import type { Block, Inline } from './ast';
 import { splitHashtags } from './hashtags';
+import { createHrefEncoder } from './href';
 import { ambiguousIndentLine } from './indent';
 import { classifyDestination } from './links';
 import { normaliseBlockTabs, trimWhiteSpace } from './text';
 
 interface Parser {
   md: MarkdownItInstance;
-  /** markdown-it's own normalizeLink: percent-encoding and punycode for allowed hrefs. */
+  /** markdown-it's normalizeLink, host mapping added (see href.ts): percent-encoding and punycode. */
   encodeHref: (url: string) => string;
 }
 
@@ -19,7 +20,7 @@ let parser: Parser | undefined;
 function getParser(): Parser {
   if (parser !== undefined) return parser;
   const md = new MarkdownIt('commonmark', { html: false, linkify: true });
-  const encodeHref = md.normalizeLink.bind(md);
+  const encodeHref = createHrefEncoder(md.utils.lib.mdurl);
   // Raw HTML is text. text_join would merge escapes and character references into the text
   // around them; they're kept apart so an escaped `#` or `@` stays literal.
   md.disable(['html_block', 'html_inline', 'text_join']);
@@ -173,7 +174,7 @@ function withoutFinalNewline(text: string): string {
 
 /**
  * The `href` of an allowed destination: its scheme in lowercase, so renderers can compare it
- * exactly, then markdown-it's percent-encoding and punycode. Allowed destinations start with
+ * exactly, then percent-encoding and punycode (see href.ts). Allowed destinations start with
  * `http:`, `https:` or `mailto:`, so the first colon ends the scheme.
  */
 function linkHref(destination: string, encodeHref: (url: string) => string): string {

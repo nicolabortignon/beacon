@@ -4469,7 +4469,7 @@
         "children": [
           {
             "type": "link",
-            "href": "https://EXAMPLE.COM/#Tag",
+            "href": "https://example.com/#Tag",
             "children": [
               {
                 "type": "text",
@@ -4483,7 +4483,7 @@
     "mentions": [],
     "hashtags": [],
     "links": [
-      "https://EXAMPLE.COM/#Tag"
+      "https://example.com/#Tag"
     ],
     "plainText": "HTTPS://EXAMPLE.COM/#Tag"
   },
@@ -4998,7 +4998,7 @@
           },
           {
             "type": "link",
-            "href": "https://X.test/Up",
+            "href": "https://x.test/Up",
             "children": [
               {
                 "type": "text",
@@ -5013,7 +5013,7 @@
     "hashtags": [],
     "links": [
       "https://x.test/a%5C_b?q=1&r=2#f",
-      "https://X.test/Up"
+      "https://x.test/Up"
     ],
     "plainText": "https://x.test/a\\_b?q=1&r=2#f and HTTPS://X.test/Up"
   },
@@ -5442,6 +5442,292 @@
       "https://xn--r8jz45g.xn--zckzah/%E3%83%91%E3%82%B9"
     ],
     "plainText": "https://münchen.example/straße and https://例え.テスト/パス"
+  },
+  {
+    "name": "a capitalised internationalised host is lowercased before punycode",
+    "input": "Visit https://MÜNCHEN.de/events",
+    "ast": [
+      {
+        "type": "paragraph",
+        "children": [
+          {
+            "type": "text",
+            "text": "Visit "
+          },
+          {
+            "type": "link",
+            "href": "https://xn--mnchen-3ya.de/events",
+            "children": [
+              {
+                "type": "text",
+                "text": "https://MÜNCHEN.de/events"
+              }
+            ]
+          }
+        ]
+      }
+    ],
+    "mentions": [],
+    "hashtags": [],
+    "links": [
+      "https://xn--mnchen-3ya.de/events"
+    ],
+    "plainText": "Visit https://MÜNCHEN.de/events"
+  },
+  {
+    "name": "hosts are mapped as URL parsers map them: lowercase, each letter on its own",
+    "input": "[a](https://Ärzteblatt.de) [b](https://École.fr/Cours) [c](https://İstanbul.example) [d](https://Пример.рф) [e](https://ΟΔΟΣ.gr)",
+    "ast": [
+      {
+        "type": "paragraph",
+        "children": [
+          {
+            "type": "link",
+            "href": "https://xn--rzteblatt-u2a.de",
+            "children": [
+              {
+                "type": "text",
+                "text": "a"
+              }
+            ]
+          },
+          {
+            "type": "text",
+            "text": " "
+          },
+          {
+            "type": "link",
+            "href": "https://xn--cole-9oa.fr/Cours",
+            "children": [
+              {
+                "type": "text",
+                "text": "b"
+              }
+            ]
+          },
+          {
+            "type": "text",
+            "text": " "
+          },
+          {
+            "type": "link",
+            "href": "https://xn--istanbul-o0e.example",
+            "children": [
+              {
+                "type": "text",
+                "text": "c"
+              }
+            ]
+          },
+          {
+            "type": "text",
+            "text": " "
+          },
+          {
+            "type": "link",
+            "href": "https://xn--e1afmkfd.xn--p1ai",
+            "children": [
+              {
+                "type": "text",
+                "text": "d"
+              }
+            ]
+          },
+          {
+            "type": "text",
+            "text": " "
+          },
+          {
+            "type": "link",
+            "href": "https://xn--pxavbq.gr",
+            "children": [
+              {
+                "type": "text",
+                "text": "e"
+              }
+            ]
+          }
+        ]
+      }
+    ],
+    "mentions": [],
+    "hashtags": [],
+    "links": [
+      "https://xn--rzteblatt-u2a.de",
+      "https://xn--cole-9oa.fr/Cours",
+      "https://xn--istanbul-o0e.example",
+      "https://xn--e1afmkfd.xn--p1ai",
+      "https://xn--pxavbq.gr"
+    ],
+    "plainText": "a b c d e"
+  },
+  {
+    "name": "fullwidth hosts are mapped to ASCII",
+    "input": "https://ＥＸＡＭＰＬＥ.com/a and <https://ｅｘａｍｐｌｅ．ｃｏｍ/b>",
+    "ast": [
+      {
+        "type": "paragraph",
+        "children": [
+          {
+            "type": "link",
+            "href": "https://example.com/a",
+            "children": [
+              {
+                "type": "text",
+                "text": "https://ＥＸＡＭＰＬＥ.com/a"
+              }
+            ]
+          },
+          {
+            "type": "text",
+            "text": " and "
+          },
+          {
+            "type": "link",
+            "href": "https://example.com/b",
+            "children": [
+              {
+                "type": "text",
+                "text": "https://ｅｘａｍｐｌｅ．ｃｏｍ/b"
+              }
+            ]
+          }
+        ]
+      }
+    ],
+    "mentions": [],
+    "hashtags": [],
+    "links": [
+      "https://example.com/a",
+      "https://example.com/b"
+    ],
+    "plainText": "https://ＥＸＡＭＰＬＥ.com/a and https://ｅｘａｍｐｌｅ．ｃｏｍ/b"
+  },
+  {
+    "name": "links to the same mapped host are listed once",
+    "input": "https://münchen.de/x https://MÜNCHEN.de/x [same](https://xn--mnchen-3ya.de/x) [other](https://X.test/) [case](https://x.test/)",
+    "ast": [
+      {
+        "type": "paragraph",
+        "children": [
+          {
+            "type": "link",
+            "href": "https://xn--mnchen-3ya.de/x",
+            "children": [
+              {
+                "type": "text",
+                "text": "https://münchen.de/x"
+              }
+            ]
+          },
+          {
+            "type": "text",
+            "text": " "
+          },
+          {
+            "type": "link",
+            "href": "https://xn--mnchen-3ya.de/x",
+            "children": [
+              {
+                "type": "text",
+                "text": "https://MÜNCHEN.de/x"
+              }
+            ]
+          },
+          {
+            "type": "text",
+            "text": " "
+          },
+          {
+            "type": "link",
+            "href": "https://xn--mnchen-3ya.de/x",
+            "children": [
+              {
+                "type": "text",
+                "text": "same"
+              }
+            ]
+          },
+          {
+            "type": "text",
+            "text": " "
+          },
+          {
+            "type": "link",
+            "href": "https://x.test/",
+            "children": [
+              {
+                "type": "text",
+                "text": "other"
+              }
+            ]
+          },
+          {
+            "type": "text",
+            "text": " "
+          },
+          {
+            "type": "link",
+            "href": "https://x.test/",
+            "children": [
+              {
+                "type": "text",
+                "text": "case"
+              }
+            ]
+          }
+        ]
+      }
+    ],
+    "mentions": [],
+    "hashtags": [],
+    "links": [
+      "https://xn--mnchen-3ya.de/x",
+      "https://x.test/"
+    ],
+    "plainText": "https://münchen.de/x https://MÜNCHEN.de/x same other case"
+  },
+  {
+    "name": "a host that mapping would turn into punctuation is only lowercased",
+    "input": "[x](https://a.test＠b.test/) [y](https://evil.test／paypal.test/)",
+    "ast": [
+      {
+        "type": "paragraph",
+        "children": [
+          {
+            "type": "link",
+            "href": "https://a.xn--testb-sj33a.test/",
+            "children": [
+              {
+                "type": "text",
+                "text": "x"
+              }
+            ]
+          },
+          {
+            "type": "text",
+            "text": " "
+          },
+          {
+            "type": "link",
+            "href": "https://evil.xn--testpaypal-gg99c.test/",
+            "children": [
+              {
+                "type": "text",
+                "text": "y"
+              }
+            ]
+          }
+        ]
+      }
+    ],
+    "mentions": [],
+    "hashtags": [],
+    "links": [
+      "https://a.xn--testb-sj33a.test/",
+      "https://evil.xn--testpaypal-gg99c.test/"
+    ],
+    "plainText": "x y"
   },
   {
     "name": "percent-encoding in links",
