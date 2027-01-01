@@ -25,7 +25,8 @@ LICENSE-APACHE). The workspace `Cargo.toml` swaps it in with `[patch.crates-io]`
   times over: a 16 × 16 image padded with 95 MiB took 223 MiB. `Vp8Decoder::decode_frame` now
   takes the frame's length, which `decoder.rs` gives as the bytes of the chunk the file holds
   (fewer than its header says when the file is cut short), and a partition the frame can't hold is
-  refused before anything is allocated for it.
+  refused before anything is allocated for it. Beacon's estimate counts the chunk once, and
+  Beacon refuses one larger than 4 bytes a pixel and a megabyte.
 
 - **No dev-dependencies** (`Cargo.toml`). They include bindings to libwebp, which is C, and
   Beacon never builds this crate's own tests. The published `Cargo.lock`, which listed them, is

@@ -363,11 +363,14 @@ fn probe_webp(bytes: &[u8]) -> Result<Dimensions, MediaError> {
         return Err(bad("no RIFF WebP signature"));
     }
     let data = bytes.get(20..).unwrap_or_default();
-    // Whether lossless data may be decoded: a lossless image, or alpha, or frames of either.
-    let (width, height, animated, alpha, lossless) = match bytes.get(12..16) {
+    // Whether lossless data may be decoded: a lossless image, or alpha, or frames of either. And
+    // the bytes of lossy data decoded, which the decoder holds while it decodes.
+    let (width, height, animated, alpha, lossless, lossy_len) = match bytes.get(12..16) {
         Some(b"VP8 ") => {
-            let (width, height) = vp8_size(data)?;
-            (width, height, false, false, false)
+            let chunk = riff_chunk(bytes, 12).ok_or_else(|| bad("too short"))?;
+            let (width, height) = vp8_size(chunk.data)?;
+            let len = check_lossy_len(chunk.data, (width, height))?;
+            (width, height, false, false, false, len)
         }
         Some(b"VP8L") => {
             let header = data.get(..5).ok_or_else(|| bad("too short"))?;
@@ -381,6 +384,7 @@ fn probe_webp(bytes: &[u8]) -> Result<Dimensions, MediaError> {
                 false,
                 false,
                 true,
+                0,
             )
         }
         Some(b"VP8X") => {
@@ -389,8 +393,15 @@ fn probe_webp(bytes: &[u8]) -> Result<Dimensions, MediaError> {
             let height = le24(header, 7).unwrap_or_default() + 1;
             let animated = header[0] & 0x02 != 0;
             let alpha = header[0] & 0x10 != 0;
-            let lossy = check_lossy_size(bytes, (width, height), animated)?;
-            (width, height, animated, alpha, animated || alpha || !lossy)
+            let (lossy, len) = check_lossy_size(bytes, (width, height), animated)?;
+            (
+                width,
+                height,
+                animated,
+                alpha,
+                animated || alpha || !lossy,
+                len,
+            )
         }
         _ => return Err(bad("unknown first chunk")),
     };
@@ -398,8 +409,9 @@ fn probe_webp(bytes: &[u8]) -> Result<Dimensions, MediaError> {
         return Err(bad("zero size"));
     }
     // RGBA output and the decoder's own buffers: a second RGBA image for a lossless image without
-    // alpha, YUV planes for a lossy one, and for its alpha a plane and, decoded losslessly, another
-    // RGBA image; an animation's first frame also needs its canvas and the frame's own buffers.
+    // alpha, YUV planes for a lossy one and its data, and for its alpha a plane and, decoded
+    // losslessly, another RGBA image; an animation's first frame also needs its canvas and the
+    // frame's own buffers.
     let pixels = u64::from(width) * u64::from(height);
     let per_pixel = if animated {
         13
@@ -408,7 +420,9 @@ fn probe_webp(bytes: &[u8]) -> Result<Dimensions, MediaError> {
     } else {
         8
     };
-    let decoding = pixels * per_pixel + if lossless { LOSSLESS_PREFIX_CODES } else { 0 };
+    let decoding = (pixels * per_pixel)
+        .saturating_add(if lossless { LOSSLESS_PREFIX_CODES } else { 0 })
+        .saturating_add(lossy_len);
     Ok(Dimensions {
         width,
         height,
@@ -466,14 +480,19 @@ fn riff_chunk(bytes: &[u8], at: usize) -> Option<RiffChunk<'_>> {
 /// bitstream is found as image-webp finds it: the first VP8 chunk among the top-level chunks, or
 /// the first frame's first chunk, where whatever follows an ALPH chunk is read as VP8.
 ///
-/// For a still, it tells whether the image is lossy: a top-level VP8 chunk, and no frames the
-/// decoder could take another bitstream from.
-fn check_lossy_size(bytes: &[u8], canvas: (u32, u32), animated: bool) -> Result<bool, MediaError> {
+/// It tells whether a still is lossy (a top-level VP8 chunk, and no frames the decoder could
+/// take another bitstream from), and the bytes of the lossy bitstream decoded, if any, which are
+/// checked with [`check_lossy_len`].
+fn check_lossy_size(
+    bytes: &[u8],
+    canvas: (u32, u32),
+    animated: bool,
+) -> Result<(bool, u64), MediaError> {
     let bad = |reason: String| MediaError::unreadable(format!("WebP: {reason}"));
     let check = |data: &[u8], expected: (u32, u32)| {
         let found = vp8_size(data)?;
         if found == expected {
-            Ok(())
+            check_lossy_len(data, expected)
         } else {
             Err(bad(format!(
                 "image data of {}×{} for a {}×{} image",
@@ -501,13 +520,13 @@ fn check_lossy_size(bytes: &[u8], canvas: (u32, u32), animated: bool) -> Result<
     }
     if !animated {
         return match lossy {
-            Some(data) => check(data, canvas).map(|()| frame.is_none()),
-            None => Ok(false),
+            Some(data) => Ok((frame.is_none(), check(data, canvas)?)),
+            None => Ok((false, 0)),
         };
     }
     // An animation without frames is refused by the decoder.
     let Some(frame) = frame else {
-        return Ok(false);
+        return Ok((false, 0));
     };
     let (Some(width), Some(height)) = (le24(bytes, frame + 6), le24(bytes, frame + 9)) else {
         return Err(bad("animation frame too short".to_owned()));
@@ -516,11 +535,28 @@ fn check_lossy_size(bytes: &[u8], canvas: (u32, u32), animated: bool) -> Result<
         return Err(bad("animation frame without image data".to_owned()));
     };
     let lossy = match first.name {
-        b"VP8L" => return Ok(false),
+        b"VP8L" => return Ok((false, 0)),
         b"ALPH" => riff_chunk(bytes, first.next).map_or(&[][..], |after| after.data),
         _ => first.data,
     };
-    check(lossy, (width + 1, height + 1)).map(|()| false)
+    Ok((false, check(lossy, (width + 1, height + 1))?))
+}
+
+/// The bytes of `data`, a lossy bitstream for an image of `size`, which the decoder holds while it
+/// decodes. More than 4 bytes a pixel and a megabyte is far beyond what an encoder writes (noise at
+/// the highest quality takes under 3) and refused: the rest could only be padding, costing memory
+/// and drawing nothing.
+fn check_lossy_len(data: &[u8], (width, height): (u32, u32)) -> Result<u64, MediaError> {
+    let len = data.len() as u64;
+    let limit = (u64::from(width) * u64::from(height))
+        .saturating_mul(4)
+        .saturating_add(1 << 20);
+    if len > limit {
+        return Err(MediaError::unreadable(format!(
+            "WebP: {len} bytes of lossy data for a {width}×{height} image"
+        )));
+    }
+    Ok(len)
 }
 
 /// What walking a GIF's blocks found.
@@ -1157,6 +1193,93 @@ pub(crate) mod tests {
             assert!(
                 estimate >= per_pixel * pixels,
                 "{estimate} for {per_pixel} a pixel"
+            );
+        }
+    }
+
+    #[test]
+    fn lossy_webp_data_is_budgeted_once_and_bounded_by_its_pixels() {
+        let chunk = |name: &[u8; 4], data: &[u8]| {
+            let mut out = name.to_vec();
+            out.extend_from_slice(&(data.len() as u32).to_le_bytes());
+            out.extend_from_slice(data);
+            if data.len() % 2 == 1 {
+                out.push(0);
+            }
+            out
+        };
+        let file = |chunks: &[Vec<u8>]| {
+            let body = chunks.concat();
+            let mut out = b"RIFF".to_vec();
+            out.extend_from_slice(&(4 + body.len() as u32).to_le_bytes());
+            out.extend_from_slice(b"WEBP");
+            out.extend_from_slice(&body);
+            out
+        };
+        let size_minus_one = |width: u32, height: u32| {
+            [
+                &(width - 1).to_le_bytes()[..3],
+                &(height - 1).to_le_bytes()[..3],
+            ]
+            .concat()
+        };
+        // A VP8 chunk of `len` bytes for a `side` × `side` key frame.
+        let vp8 = |side: u16, len: usize| {
+            let mut data = vec![0x10, 0x02, 0x00, 0x9D, 0x01, 0x2A];
+            data.extend_from_slice(&side.to_le_bytes());
+            data.extend_from_slice(&side.to_le_bytes());
+            data.resize(len, 0);
+            chunk(b"VP8 ", &data)
+        };
+        // Every way a WebP holds the lossy data the decoder reads: a plain or extended still,
+        // one with alpha, and an animation's first frame, on a canvas of `canvas` a side.
+        let kinds = |canvas: u32, side: u16, len: usize| {
+            let frame = [
+                &[0; 6][..],
+                &size_minus_one(side.into(), side.into()),
+                &[100, 0, 0, 0],
+                &vp8(side, len),
+            ]
+            .concat();
+            let vp8x = |flags: u8| {
+                chunk(
+                    b"VP8X",
+                    &[&[flags, 0, 0, 0][..], &size_minus_one(canvas, canvas)].concat(),
+                )
+            };
+            [
+                file(&[vp8(side, len)]),
+                file(&[vp8x(0), vp8(side, len)]),
+                file(&[vp8x(0x10), chunk(b"ALPH", &[0, 0]), vp8(side, len)]),
+                file(&[vp8x(0x02), chunk(b"ANIM", &[0; 6]), chunk(b"ANMF", &frame)]),
+            ]
+        };
+        // The decoder holds that data once, so the estimate counts it once.
+        let estimate = |bytes: &[u8]| probe(bytes, ImageFormat::WebP).unwrap().memory_estimate;
+        let more = 8 << 20;
+        for (small, large) in kinds(8000, 8000, 100)
+            .iter()
+            .zip(kinds(8000, 8000, 100 + more))
+        {
+            assert_eq!(estimate(&large) - estimate(small), more as u64);
+        }
+        // More than 4 bytes a pixel and a megabyte is far beyond what an encoder writes (noise at
+        // the highest quality takes under 3), and refused.
+        let limit = 4 * 64 * 64 + (1 << 20);
+        for bytes in kinds(64, 64, limit) {
+            assert!(probe(&bytes, ImageFormat::WebP).is_ok());
+        }
+        // An animation's limit is its first frame's, the one decoded, whatever the canvas.
+        let mut over = kinds(64, 64, limit + 1).to_vec();
+        over.push(kinds(640, 64, limit + 1)[3].clone());
+        for bytes in over {
+            assert!(
+                matches!(
+                    probe(&bytes, ImageFormat::WebP),
+                    Err(MediaError::Unreadable { .. })
+                ),
+                "{}",
+                bytes.len()
             );
         }
     }

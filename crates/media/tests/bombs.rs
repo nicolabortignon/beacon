@@ -359,8 +359,9 @@ fn lossy_webp_data_is_held_once() {
     // that grew as it went and then copied it, holding it up to three times over; the patched
     // decoder reads it once, into a buffer of its size (vendor/image-webp/BEACON-PATCH.md).
     let padding = 32 << 20;
-    let bytes = webp_file(&[vp8_padded(64, 64, padding)]);
+    // Under the turn: a large allocation would fail while another test caps the allocator.
     let _turn = TURN.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
+    let bytes = webp_file(&[vp8_padded(64, 64, padding)]);
     let mut decoder = image_webp::WebPDecoder::new(std::io::Cursor::new(&bytes)).unwrap();
     let mut pixels = vec![0; decoder.output_buffer_size().unwrap()];
     ALLOCATOR
@@ -369,6 +370,50 @@ fn lossy_webp_data_is_held_once() {
     let result = decoder.read_image(&mut pixels);
     ALLOCATOR.set_limit(usize::MAX).unwrap();
     result.expect("decoded with one copy of its data");
+}
+
+#[test]
+fn lossy_webp_data_far_beyond_its_pixels_is_refused() {
+    // 95 MiB of padding made a 16 × 16 image take 223 MiB. More lossy data than 4 bytes a pixel and
+    // a megabyte is refused from the chunk headers, in a still or an animation's first frame.
+    let padding = 2 << 20;
+    // Made under the turn: a large allocation would fail while another test caps the allocator.
+    let files = {
+        let _turn = TURN.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
+        [
+            webp_file(&[vp8_padded(16, 16, 95 << 20)]),
+            webp_file(&[vp8x(0, 16, 16), vp8_padded(16, 16, padding)]),
+            webp_file(&[
+                vp8x(0x02, 16, 16),
+                riff_chunk(b"ANIM", &[0; 6]),
+                anmf(16, 16, &[vp8_padded(16, 16, padding)]),
+            ]),
+        ]
+    };
+    for bytes in files {
+        let error = refuse(&bytes, ImageFormat::WebP);
+        assert!(matches!(error, MediaError::Unreadable { .. }), "{error:?}");
+    }
+}
+
+#[test]
+fn lossy_webp_data_up_to_its_limit_stays_under_its_estimate() {
+    // A chunk of exactly 4 bytes a pixel and a megabyte, nearly all of it last partition.
+    let (width, height) = (1024_u16, 1024_u16);
+    let pixels = usize::from(width) * usize::from(height);
+    let partition = 16 + pixels / 256;
+    let padding = 4 * pixels + (1 << 20) - 10 - 2 * partition;
+    let _turn = TURN.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
+    let bytes = webp_file(&[vp8_padded(width, height, padding)]);
+    let estimate = beacon_media::probe(&bytes, ImageFormat::WebP)
+        .unwrap()
+        .memory_estimate as usize;
+    ALLOCATOR
+        .set_limit(ALLOCATOR.allocated() + estimate)
+        .unwrap();
+    let result = process_image(&bytes, ImageFormat::WebP, &ImageLimits::default());
+    ALLOCATOR.set_limit(usize::MAX).unwrap();
+    assert!(result.is_ok(), "{result:?}");
 }
 
 #[test]
