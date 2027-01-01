@@ -30,7 +30,8 @@ export type IconName =
   | 'quote'
   | 'code'
   | 'link'
-  | 'checkmark';
+  | 'checkmark'
+  | 'options';
 
 export interface IconProps {
   name: IconName;
@@ -185,6 +186,15 @@ export function Icon({ name, color, size = 24, filled = false }: IconProps) {
       {name === 'checkmark' && <Path strokeWidth={2} d="m4.75 10.25 3.5 3.5 7-7.5" />}
       {name === 'link' && (
         <Path d="M8.75 11.25a3 3 0 0 0 4.25 0l2.5-2.5a3 3 0 0 0-4.25-4.25l-.6.6M11.25 8.75a3 3 0 0 0-4.25 0l-2.5 2.5a3 3 0 0 0 4.25 4.25l.6-.6" />
+      )}
+      {/* Sliders, for Options. */}
+      {name === 'options' && (
+        <>
+          <Path d="M3.25 5.25h2.5M9.25 5.25h7.5M3.25 10h7.5M14.25 10h2.5M3.25 14.75h4M10.75 14.75h6" />
+          <Circle fill={fill} cx={7.5} cy={5.25} r={1.75} />
+          <Circle fill={fill} cx={12.5} cy={10} r={1.75} />
+          <Circle fill={fill} cx={9} cy={14.75} r={1.75} />
+        </>
       )}
     </Svg>
   );
