@@ -765,6 +765,15 @@ pub(crate) async fn create(
     if matches!(earlier, Earlier::Different) {
         return Err(reused_key());
     }
+    // A request with the same key may have posted while this one queued for the group's lock:
+    // it's a replay, and must be answered as one before its attachments look taken.
+    if let (Some(key), Earlier::Nothing) = (key.as_deref(), &earlier) {
+        match posted_with(&state, &auth, key, group.id, &request.body, &attachment_ids).await? {
+            Earlier::Same(post) => return Ok((StatusCode::OK, Json(post)).into_response()),
+            Earlier::Different => return Err(reused_key()),
+            Earlier::Nothing => {}
+        }
+    }
     let (body, extracted) = checked?;
     let wanted = wanted?;
     attach::check_uploads(&mut tx, auth.user.id, None, &wanted).await?;

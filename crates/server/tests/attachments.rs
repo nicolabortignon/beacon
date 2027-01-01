@@ -8,7 +8,10 @@ mod common;
 
 use axum::http::{HeaderName, StatusCode};
 use common::accounts::{Call, TestApp};
-use common::groups::{Person, answer, code, group_uri, id_of, post_uri};
+use common::groups::{
+    Person, answer, code, group_uri, hold_row, id_of, post_uri, send_in_background,
+    until_waiting_for_locks,
+};
 use common::media::{PDF, media_uri};
 use serde_json::{Value, json};
 use sqlx::PgPool;
@@ -580,6 +583,36 @@ async fn replays_match_the_attachments_in_order_until_the_post_is_edited(db: PgP
     );
     let count = post_count(&app).await;
     assert_eq!(count, 1);
+}
+
+#[sqlx::test(migrator = "beacon_server::db::MIGRATOR")]
+#[cfg_attr(not(db_tests), ignore = "needs Postgres: set DATABASE_URL")]
+async fn a_retry_racing_its_original_with_attachments_is_a_replay(db: PgPool) {
+    let app = TestApp::new(db);
+    let _owner = app.organisation().await;
+    let ada = app.person("Ada", "member").await;
+    let group = app.group(&ada, "Engines", "open").await;
+    let upload = image_upload(&app, &ada).await;
+    let request = json!({"body": "Look", "attachments": [{"id": upload["id"]}]});
+    // Both requests look for the key before either has posted, then queue for the group.
+    let held = hold_row(&app, "groups", id_of(&group)).await;
+    let first = send_in_background(&app, with_key(posting(&ada, &group, request.clone()), "k1"));
+    let retry = send_in_background(&app, with_key(posting(&ada, &group, request), "k1"));
+    until_waiting_for_locks(&app, 2).await;
+
+    held.commit().await.unwrap();
+    let (first, retry) = (first.await.unwrap(), retry.await.unwrap());
+
+    let mut statuses = [first.0, retry.0];
+    statuses.sort();
+    assert_eq!(
+        statuses,
+        [StatusCode::OK, StatusCode::CREATED],
+        "{first:?} {retry:?}"
+    );
+    assert_eq!(first.1["id"], retry.1["id"]);
+    assert_eq!(ids_of(&first.1["attachments"]), [upload["id"].clone()]);
+    assert_eq!(post_count(&app).await, 1);
 }
 
 #[sqlx::test(migrator = "beacon_server::db::MIGRATOR")]
