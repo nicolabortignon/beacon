@@ -6,6 +6,8 @@ export interface SegmentedControlOption<T extends string> {
   value: T;
   /** A word or two, in sentence case, e.g. "Discover". */
   label: string;
+  /** What screen readers say, when the label isn't words (an emoji and a count, say). Defaults to the label. */
+  accessibilityLabel?: string;
   /** What choosing the segment shows, e.g. "Shows groups you can join". */
   accessibilityHint?: string;
 }
@@ -56,7 +58,7 @@ export function SegmentedControl<T extends string>({ label, options, value, onCh
           <Pressable
             key={option.value}
             accessibilityRole={IOS ? 'button' : 'tab'}
-            accessibilityLabel={option.label}
+            accessibilityLabel={option.accessibilityLabel ?? option.label}
             accessibilityValue={IOS ? { text: segmentPosition(index, options.length) } : undefined}
             accessibilityHint={option.accessibilityHint}
             accessibilityState={{ selected }}

@@ -2,7 +2,9 @@ import type { ReactionSummary, ReactionType } from '@beacon/core';
 import { describe, expect, it } from 'vitest';
 import {
   initialReactionSync,
+  parseReactionCountsParam,
   reactionButton,
+  reactionCountsParam,
   reactionCountLabel,
   reactionRequest,
   reactionSummaryLabel,
@@ -141,5 +143,26 @@ describe('reaction sync', () => {
   it('ignores a duplicate start while a request is in flight', () => {
     const sending = run(start(summary()), { type: 'choose', reaction: 'like' }, { type: 'sending', reaction: 'like' });
     expect(reactionSyncReducer(sending, { type: 'sending', reaction: 'like' })).toBe(sending);
+  });
+});
+
+describe('counts for the "Who reacted" screen', () => {
+  it('passes the types people used, most used first, and reads them back', () => {
+    const counts = reactionCountsParam(summary({ love: 3, like: 8, thanks: 1 }));
+    expect(counts).toBe('like:8,love:3,thanks:1');
+    expect(parseReactionCountsParam(counts)).toEqual([
+      { type: 'like', count: 8 },
+      { type: 'love', count: 3 },
+      { type: 'thanks', count: 1 },
+    ]);
+  });
+
+  it('ignores anything it can’t read, such as a link typed by hand', () => {
+    expect(parseReactionCountsParam('like:2,wow:5,love:x,sad:-1,funny:3')).toEqual([
+      { type: 'like', count: 2 },
+      { type: 'funny', count: 3 },
+    ]);
+    expect(parseReactionCountsParam(undefined)).toEqual([]);
+    expect(parseReactionCountsParam(['like:1'])).toEqual([]);
   });
 });

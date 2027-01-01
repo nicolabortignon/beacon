@@ -132,3 +132,23 @@ export function reactionRequest(state: ReactionSyncState): { readonly reaction: 
   if (state.sending || state.desired === state.confirmed.viewerReaction) return null;
   return { reaction: state.desired };
 }
+
+// Counts for the "Who reacted" screen, passed as a route parameter
+
+/** "like:8,love:3": the types people used, most used first. */
+export function reactionCountsParam(summary: ReactionSummary): string {
+  return topReactions(summary, REACTION_TYPES.length)
+    .map((type) => `${type}:${summary.counts[type]}`)
+    .join(',');
+}
+
+/** The types and counts in a route parameter, leaving out anything malformed. */
+export function parseReactionCountsParam(param: unknown): { readonly type: ReactionType; readonly count: number }[] {
+  if (typeof param !== 'string' || param === '') return [];
+  return param.split(',').flatMap((part) => {
+    const [type, value] = part.split(':');
+    const count = Number(value);
+    if (type === undefined || !(REACTION_TYPES as readonly string[]).includes(type) || !Number.isSafeInteger(count) || count <= 0) return [];
+    return [{ type: type as ReactionType, count }];
+  });
+}
