@@ -8,6 +8,7 @@ use axum::Json;
 use axum::extract::{Path, Request, State};
 use axum::http::{HeaderMap, StatusCode, header};
 use serde::Deserialize;
+use sqlx::PgPool;
 use tempfile::NamedTempFile;
 use tokio::io::AsyncWriteExt;
 use utoipa::ToSchema;
@@ -196,7 +197,13 @@ fn upload_error(error: multipart::Error<axum::Error>) -> ApiError {
     }
 }
 
-/// Sniffs a received upload, cleans it if it's an image, stores it and records it.
+/// What's kept of an upload besides its row.
+enum Content {
+    File(NamedTempFile),
+    Image(ProcessedImage),
+}
+
+/// Sniffs a received upload, cleans it if it's an image, records it and stores it.
 async fn store(
     auth: &AuthSession,
     media: &Media,
@@ -205,16 +212,18 @@ async fn store(
     let id = Uuid::now_v7();
     let key = storage_key(id);
     let name = pipeline::sanitise_file_name(&received.name);
-    let row = match pipeline::sniff(&received.head, &name) {
-        Sniffed::File { content_type } => {
-            let size = received.size;
-            media
-                .store()
-                .put_file(&format!("{key}/full"), received.file)
-                .await
-                .map_err(anyhow::Error::new)?;
-            MediaRow::file(id, Some(auth.user.id), name, content_type, size, key)
-        }
+    let (row, content) = match pipeline::sniff(&received.head, &name) {
+        Sniffed::File { content_type } => (
+            MediaRow::file(
+                id,
+                Some(auth.user.id),
+                name,
+                content_type,
+                received.size,
+                key,
+            ),
+            Content::File(received.file),
+        ),
         Sniffed::Image(format) => {
             let processed =
                 processing::clean_file(media, received.file, received.size, format).await?;
@@ -227,18 +236,44 @@ async fn store(
                 &VariantName::ALL,
                 key,
             );
-            store_variants(media, &row.storage_key, processed, &VariantName::ALL).await?;
-            row
+            (row, Content::Image(processed))
         }
     };
-    if let Err(error) = row.insert(&auth.db).await {
-        // Nothing refers to the stored bytes: take them back.
-        if let Err(error) = media.store().delete_prefix(&row.storage_key).await {
-            tracing::warn!(%error, "can't remove the files of an upload that wasn't recorded");
+    // On record before any file is written: an upload cut off from here on is an unattached one,
+    // which the clean-up removes, files and all.
+    row.insert(&auth.db).await?;
+    let written = match content {
+        Content::File(file) => media
+            .store()
+            .put_file(&format!("{}/full", row.storage_key), file)
+            .await
+            .map_err(|error| ApiError::from(anyhow::Error::new(error))),
+        Content::Image(processed) => {
+            store_variants(media, &row.storage_key, processed, &VariantName::ALL).await
         }
-        return Err(error.into());
+    };
+    if let Err(error) = written {
+        take_back(&auth.db, media, &row).await;
+        return Err(error);
     }
     Ok(row.into_attachment(String::new()))
+}
+
+/// Takes back an item whose files couldn't all be written: its files, then its row, now rather
+/// than at the next clean-up. The row stays when its files can't be removed, so the clean-up
+/// still finds them.
+pub(crate) async fn take_back(db: &PgPool, media: &Media, row: &MediaRow) {
+    if let Err(error) = media.store().delete_prefix(&row.storage_key).await {
+        tracing::warn!(%error, "can't remove the files of an item that wasn't stored; the clean-up will");
+        return;
+    }
+    if let Err(error) = sqlx::query("delete from media where id = $1")
+        .bind(row.id)
+        .execute(db)
+        .await
+    {
+        tracing::warn!(%error, "can't remove the row of an item that wasn't stored; the clean-up will");
+    }
 }
 
 /// Stores `variants` of a processed image under `key`, handing their bytes over as they are.

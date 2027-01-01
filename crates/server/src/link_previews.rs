@@ -33,7 +33,7 @@ use crate::jobs::{self, LINK_PREVIEW_FETCH};
 use crate::media::pipeline::{self, Sniffed, VariantName};
 use crate::media::processing::{self, NotCleaned};
 use crate::media::store::storage_key;
-use crate::media::upload::store_variants;
+use crate::media::upload::{store_variants, take_back};
 use crate::media::{LinkPreview, LinkPreviewImage, MEDIA_PATH, Media, MediaRow};
 use crate::{AppState, VERSION};
 
@@ -333,18 +333,17 @@ async fn store_image(media: &Media, db: &PgPool, image: FetchedImage) -> Option<
     let key = storage_key(id);
     let large = [VariantName::Large];
     let row = MediaRow::image(id, None, &name, &processed, VariantName::Large, &large, key);
-    let stored = async {
-        store_variants(media, &row.storage_key, processed, &large).await?;
-        row.insert(db).await?;
-        Ok::<_, ApiError>(())
-    };
-    match stored.await {
+    // On record before its file is written: one cut off from here on is an unused preview image,
+    // which the clean-up removes.
+    if let Err(error) = row.insert(db).await {
+        tracing::warn!(%error, "can't record a link preview's image");
+        return None;
+    }
+    match store_variants(media, &row.storage_key, processed, &large).await {
         Ok(()) => Some(id),
         Err(error) => {
             tracing::warn!(?error, "can't store a link preview's image");
-            if let Err(error) = media.store().delete_prefix(&row.storage_key).await {
-                tracing::warn!(%error, "can't remove a link preview image that wasn't recorded");
-            }
+            take_back(db, media, &row).await;
             None
         }
     }

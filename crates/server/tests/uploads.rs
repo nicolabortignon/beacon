@@ -6,16 +6,26 @@
 
 mod common;
 
+use std::io;
+use std::ops::Range;
+use std::path::Path;
+use std::sync::Arc;
 use std::time::Duration;
 
 use axum::body::Body;
 use axum::http::{StatusCode, header};
-use beacon_server::AppState;
+use beacon_server::media::Media;
+use beacon_server::media::store::{BoxFuture, ByteReader, LocalStore, MediaStore};
+use beacon_server::{AppState, cleanup};
 use common::accounts::{Call, TestApp, UPLOAD_MAX_BYTES, test_media};
 use common::groups::{answer, code};
-use common::media::{BOUNDARY, HTML, PDF, Part, SVG, multipart_body, multipart_content_type};
+use common::media::{
+    BOUNDARY, HTML, PDF, Part, SVG, multipart_body, multipart_content_type, phone_photo,
+};
 use serde_json::{Value, json};
 use sqlx::PgPool;
+use tempfile::NamedTempFile;
+use tokio::sync::Notify;
 use uuid::Uuid;
 
 fn upload_id(upload: &Value) -> Uuid {
@@ -38,6 +48,150 @@ fn stored_variants(app: &TestApp, upload: &Value) -> Vec<String> {
         .collect();
     names.sort();
     names
+}
+
+/// Every stored object under a media directory.
+fn objects_under(root: &Path) -> usize {
+    fn count(dir: &Path) -> usize {
+        std::fs::read_dir(dir).map_or(0, |entries| {
+            entries
+                .flatten()
+                .map(|entry| match entry.file_type().unwrap().is_dir() {
+                    true => count(&entry.path()),
+                    false => 1,
+                })
+                .sum()
+        })
+    }
+    count(&root.join("objects"))
+}
+
+async fn media_rows(app: &TestApp) -> i64 {
+    sqlx::query_scalar("select count(*) from media")
+        .fetch_one(&app.db)
+        .await
+        .unwrap()
+}
+
+/// A local store that writes an image's `full` variant, then trips on its `large` one: it fails,
+/// or, with `stall`, never finishes (after saying so), like a hung disk.
+#[derive(Debug)]
+struct TripsOnLarge {
+    store: LocalStore,
+    stall: Option<Arc<Notify>>,
+}
+
+impl MediaStore for TripsOnLarge {
+    fn spool(&self) -> io::Result<NamedTempFile> {
+        self.store.spool()
+    }
+
+    fn put_file<'a>(&'a self, key: &'a str, file: NamedTempFile) -> BoxFuture<'a, io::Result<()>> {
+        self.store.put_file(key, file)
+    }
+
+    fn put_bytes<'a>(&'a self, key: &'a str, bytes: Vec<u8>) -> BoxFuture<'a, io::Result<()>> {
+        if !key.ends_with("/large") {
+            return self.store.put_bytes(key, bytes);
+        }
+        let stall = self.stall.clone();
+        Box::pin(async move {
+            match stall {
+                Some(reached) => {
+                    reached.notify_one();
+                    std::future::pending().await
+                }
+                None => Err(io::Error::other("the disk failed")),
+            }
+        })
+    }
+
+    fn size<'a>(&'a self, key: &'a str) -> BoxFuture<'a, io::Result<Option<u64>>> {
+        self.store.size(key)
+    }
+
+    fn read<'a>(
+        &'a self,
+        key: &'a str,
+        range: Range<u64>,
+    ) -> BoxFuture<'a, io::Result<Option<ByteReader>>> {
+        self.store.read(key, range)
+    }
+
+    fn delete_prefix<'a>(&'a self, prefix: &'a str) -> BoxFuture<'a, io::Result<()>> {
+        self.store.delete_prefix(prefix)
+    }
+
+    fn check_writable(&self) -> BoxFuture<'_, io::Result<()>> {
+        self.store.check_writable()
+    }
+
+    fn available_space(&self) -> io::Result<u64> {
+        self.store.available_space()
+    }
+
+    fn remove_stale_spools(&self, age: Duration) -> BoxFuture<'_, io::Result<usize>> {
+        self.store.remove_stale_spools(age)
+    }
+}
+
+fn tripping_media(root: &Path, stall: Option<Arc<Notify>>) -> Media {
+    let store = TripsOnLarge {
+        store: LocalStore::open(root).unwrap(),
+        stall,
+    };
+    Media::new(store, UPLOAD_MAX_BYTES)
+}
+
+#[sqlx::test(migrator = "beacon_server::db::MIGRATOR")]
+#[cfg_attr(not(db_tests), ignore = "needs Postgres: set DATABASE_URL")]
+async fn a_failure_after_one_variant_is_written_leaves_nothing_behind(db: PgPool) {
+    let root = tempfile::tempdir().unwrap();
+    let media = tripping_media(root.path(), None);
+    let app = TestApp::with_state(AppState::for_tests().with_media(media), db);
+    let _owner = app.organisation().await;
+    let ada = app.person("Ada", "member").await;
+
+    let response = app
+        .send(ada.upload("photo.jpg", &phone_photo(32, 32, 1)))
+        .await;
+
+    assert_eq!(response.status(), StatusCode::INTERNAL_SERVER_ERROR);
+    assert_eq!(
+        (media_rows(&app).await, objects_under(root.path())),
+        (0, 0),
+        "the written variant and the row are taken back"
+    );
+}
+
+#[sqlx::test(migrator = "beacon_server::db::MIGRATOR")]
+#[cfg_attr(not(db_tests), ignore = "needs Postgres: set DATABASE_URL")]
+async fn an_upload_cut_off_while_its_files_are_written_is_found_by_the_clean_up(db: PgPool) {
+    let root = tempfile::tempdir().unwrap();
+    let stalled = Arc::new(Notify::new());
+    let media = tripping_media(root.path(), Some(stalled.clone()));
+    let app = TestApp::with_state(AppState::for_tests().with_media(media.clone()), db);
+    let _owner = app.organisation().await;
+    let ada = app.person("Ada", "member").await;
+    let upload = ada.upload("photo.jpg", &phone_photo(32, 32, 1));
+
+    let request = tokio::spawn({
+        let app = app.clone();
+        async move { app.send(upload).await }
+    });
+    stalled.notified().await;
+    // The client goes away while `large` is being written.
+    request.abort();
+    assert!(request.await.unwrap_err().is_cancelled());
+
+    assert_eq!(objects_under(root.path()), 1, "full was written");
+    assert_eq!(media_rows(&app).await, 1, "and is on record, unattached");
+    sqlx::query("update media set created_at = now() - interval '25 hours'")
+        .execute(&app.db)
+        .await
+        .unwrap();
+    cleanup::run(&app.db, &media).await.unwrap();
+    assert_eq!((media_rows(&app).await, objects_under(root.path())), (0, 0));
 }
 
 #[sqlx::test(migrator = "beacon_server::db::MIGRATOR")]
