@@ -7,6 +7,8 @@ Each release opens with a one-line summary: a sentence under its heading, before
 
 ## [Unreleased]
 
+## [0.0.24] - 2027-01-01
+
 Live updates on the web: new posts, comments, reactions and seen-by counts show up as they happen.
 
 ### Added
