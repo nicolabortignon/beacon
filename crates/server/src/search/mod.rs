@@ -252,7 +252,7 @@ struct Query {
 }
 
 /// `q` without control characters (as spaces) and surrounding whitespace.
-fn clean(q: Option<&str>) -> String {
+pub(crate) fn clean(q: Option<&str>) -> String {
     q.unwrap_or_default()
         .chars()
         .map(|c| if c.is_control() { ' ' } else { c })
@@ -371,7 +371,8 @@ impl SearchCursor {
     }
 }
 
-/// The cursor's fields for a page of `kind`; `validation_failed` when it's another list's.
+/// The cursor's fields for a page of `kind`; `validation_failed` when it's another list's, or
+/// carries a name no result could have.
 fn cursor_for(
     cursor: Option<SearchCursor>,
     kind: CursorKind,
@@ -382,7 +383,9 @@ fn cursor_for(
     let fits = cursor.kind == kind
         && match kind {
             CursorKind::People | CursorKind::Groups => {
-                cursor.score_bits.is_some() && cursor.name.is_some() && cursor.reference.is_none()
+                cursor.score_bits.is_some()
+                    && cursor.name.as_deref().is_some_and(page::fits_cursor)
+                    && cursor.reference.is_none()
             }
             CursorKind::Posts | CursorKind::Comments | CursorKind::All => {
                 cursor.score_bits.is_some() && cursor.name.is_none() && cursor.reference.is_some()

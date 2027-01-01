@@ -9,6 +9,8 @@ use std::collections::HashSet;
 use std::time::{Duration, Instant};
 
 use axum::http::StatusCode;
+use base64::Engine;
+use base64::engine::general_purpose::URL_SAFE_NO_PAD;
 use beacon_server::AppState;
 use common::accounts::TestApp;
 use common::engagement::comment_uri;
@@ -872,6 +874,43 @@ async fn cursors_walk_every_result_once(db: PgPool) {
         .await;
         assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY, "{params}: {body}");
         assert_eq!(body["errors"][0]["field"], "cursor", "{params}");
+    }
+}
+
+#[sqlx::test(migrator = "beacon_server::db::MIGRATOR")]
+#[cfg_attr(not(db_tests), ignore = "needs Postgres: set DATABASE_URL")]
+async fn cursors_with_names_no_result_could_have_are_refused(db: PgPool) {
+    let app = TestApp::new(db);
+    let owner = app.organisation().await;
+    // Made by hand: the fields of a people or groups cursor, base64url-encoded JSON.
+    let cursor = |kind: &str, name: &str| {
+        URL_SAFE_NO_PAD.encode(
+            json!({"k": kind, "s": 0.5f64.to_bits(), "n": name, "i": Uuid::nil()}).to_string(),
+        )
+    };
+    for name in ["ada lovelace".to_owned(), "a".repeat(200)] {
+        for kind in ["people", "groups"] {
+            let params = format!("type={kind}&q=ada&cursor={}", cursor(kind, &name));
+            app.search(&owner, &params).await;
+        }
+    }
+
+    // Names can't hold control characters, and a NUL can't even reach Postgres.
+    for name in [
+        "nul\u{0}byte".to_owned(),
+        "bell\u{7}".to_owned(),
+        "a".repeat(201),
+    ] {
+        for kind in ["people", "groups"] {
+            let params = format!("type={kind}&q=ada&cursor={}", cursor(kind, &name));
+            let (status, body) = answer(
+                app.send(owner.get(&format!("/api/v1/search?{params}")))
+                    .await,
+            )
+            .await;
+            assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY, "{name:?}: {body}");
+            assert_eq!(body["errors"][0]["field"], "cursor", "{name:?}");
+        }
     }
 }
 

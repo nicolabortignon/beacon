@@ -492,12 +492,10 @@ pub(crate) async fn list(
             .filter(|limit| (1..=MAX_PAGE).contains(limit))
             .ok_or_else(|| ApiError::invalid("limit", "Use a number from 1 to 100."))?,
     };
-    let search = query
-        .q
-        .as_deref()
-        .map(str::trim)
+    // Control characters are spaces, as in search (a NUL can't even reach Postgres).
+    let search = Some(crate::search::clean(query.q.as_deref()))
         .filter(|q| !q.is_empty())
-        .map(str::to_lowercase);
+        .map(|q| q.to_lowercase());
     if search
         .as_ref()
         .is_some_and(|q| q.chars().count() > MAX_QUERY)
@@ -508,7 +506,10 @@ pub(crate) async fn list(
         None => None,
         Some(text) => Some(
             Cursor::decode(text)
-                .filter(|cursor| cursor.score.is_some() == search.is_some())
+                .filter(|cursor| {
+                    cursor.score.is_some() == search.is_some()
+                        && crate::page::fits_cursor(&cursor.name)
+                })
                 .ok_or_else(|| {
                     ApiError::invalid("cursor", "This cursor isn't valid for this list.")
                 })?,
