@@ -4,7 +4,9 @@ import {ViewReporter} from './views';
 
 const id = (n: number) => `0190a5d3-0000-7000-c000-${String(n).padStart(12, '0')}`;
 
-function reporter(send = vi.fn(async () => undefined)) {
+type Send = (postIds: string[], options: {keepalive: boolean}) => Promise<unknown>;
+
+function reporter(send = vi.fn<Send>(async () => undefined)) {
   return {send, views: new ViewReporter(send)};
 }
 
@@ -49,7 +51,7 @@ describe('ViewReporter', () => {
     for (let n = 1; n <= 120; n++) views.report(id(n));
     vi.advanceTimersByTime(5000);
 
-    expect(send.mock.calls.map(([ids]) => (ids as string[]).length)).toEqual([50, 50, 20]);
+    expect(send.mock.calls.map(([ids]) => ids.length)).toEqual([50, 50, 20]);
   });
 
   it('sends what’s waiting straight away, to outlive the page, when the page is hidden', () => {
@@ -77,7 +79,7 @@ describe('ViewReporter', () => {
 
   it('tries again later when a report doesn’t arrive, and gives up on refusals', async () => {
     const send = vi
-      .fn<(ids: string[], options: {keepalive: boolean}) => Promise<undefined>>()
+      .fn<Send>()
       .mockRejectedValueOnce(new TypeError('Failed to fetch'))
       .mockRejectedValueOnce(new ApiProblemError(400))
       .mockResolvedValue(undefined);
